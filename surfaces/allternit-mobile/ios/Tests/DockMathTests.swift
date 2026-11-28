@@ -44,3 +44,44 @@ final class DockMathTests: XCTestCase {
         XCTAssertLessThan(DockMath.progress(t: f.t, n: 9, letter: 8), 1)
     }
 }
+
+/// CONTRACT.md Amendment A1 vectors: "NEEDS YOU", cols 50, S 2.2, width 390, barCenter 71.
+final class DockLeadingMathTests: XCTestCase {
+    private let width: CGFloat = 390, cols = 50, barCenter: CGFloat = 71
+
+    func testDockXRootAndBackButton() {
+        XCTAssertEqual(DockMath.dockX(leadEnd: 0), 16)
+        XCTAssertEqual(DockMath.dockX(leadEnd: 42), 54)
+    }
+
+    func testRTLAnchorMirrors() {
+        let o = DockMath.smallOrigin(width: width, leadEnd: 0, cols: cols, barCenter: barCenter, hasSub: false, rtl: true)
+        XCTAssertEqual(o.x, 264, accuracy: 0.001)  // subtitle ends at width - 16 = 374
+        XCTAssertEqual(width - DockMath.dockX(leadEnd: 0), 374)
+    }
+
+    func testSubtitleFrame() {
+        let a = DockMath.barSubtitleFrame(t: 0.82)
+        XCTAssertEqual(a.opacity, 0, accuracy: 1e-9); XCTAssertEqual(a.blur, 3, accuracy: 1e-9); XCTAssertEqual(a.rise, 4, accuracy: 1e-9)
+        let b = DockMath.barSubtitleFrame(t: 0.91)
+        XCTAssertEqual(b.opacity, 0.5, accuracy: 1e-9); XCTAssertEqual(b.blur, 1.5, accuracy: 1e-9); XCTAssertEqual(b.rise, 2, accuracy: 1e-9)
+        let c = DockMath.barSubtitleFrame(t: 1)
+        XCTAssertEqual(c.opacity, 1, accuracy: 1e-9); XCTAssertEqual(c.blur, 0, accuracy: 1e-9); XCTAssertEqual(c.rise, 0, accuracy: 1e-9)
+    }
+
+    func testSy0WithAndWithoutSubtitle() {
+        let n = DockMath.smallOrigin(width: width, leadEnd: 0, cols: cols, barCenter: barCenter, hasSub: false, rtl: false)
+        let s = DockMath.smallOrigin(width: width, leadEnd: 0, cols: cols, barCenter: barCenter, hasSub: true, rtl: false)
+        XCTAssertEqual(n.y, 65.5, accuracy: 1e-9)
+        XCTAssertEqual(s.y, 58.5, accuracy: 1e-9)
+        XCTAssertEqual(n.x, 16)
+    }
+
+    func testSubtitleRule() {
+        XCTAssertTrue(DockMath.barSubtitleAllowed("4 waiting"))
+        XCTAssertFalse(DockMath.barSubtitleAllowed(nil))
+        XCTAssertFalse(DockMath.barSubtitleAllowed(""))
+        XCTAssertFalse(DockMath.barSubtitleAllowed(String(repeating: "x", count: 25)))
+        XCTAssertTrue(DockMath.barSubtitleAllowed(String(repeating: "x", count: 24)))
+    }
+}

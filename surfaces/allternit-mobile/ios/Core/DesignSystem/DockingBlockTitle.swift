@@ -41,6 +41,40 @@ enum DockMath {
                      descDrift: y * Double(PolishTokens.descriptionDrift))
     }
 
+    /// Docked x origin (A1): the title starts at the page edge, or 12 after the
+    /// bar's leading control. `leadEnd` is 0 when the bar has none.
+    nonisolated static func dockX(leadEnd: CGFloat, base: CGFloat = PolishTokens.dockLeadRoot) -> CGFloat {
+        max(base, leadEnd + PolishTokens.dockLeadGap)
+    }
+
+    /// Top-left of the docked (small) title block. LTR: x = dockX. RTL: the
+    /// anchor mirrors (glyph order unchanged). y rises 7 when a subtitle shows.
+    nonisolated static func smallOrigin(width: CGFloat, leadEnd: CGFloat, cols: Int,
+                                        barCenter: CGFloat, hasSub: Bool, rtl: Bool,
+                                        base: CGFloat = PolishTokens.dockLeadRoot) -> CGPoint {
+        let dx = dockX(leadEnd: leadEnd, base: base)
+        let s = PolishTokens.smallHeight / 5
+        let x = rtl ? width - dx - CGFloat(cols) * s : dx
+        let y = barCenter - PolishTokens.smallHeight / 2 - (hasSub ? PolishTokens.dockSubRaise : 0)
+        return CGPoint(x: x, y: y)
+    }
+
+    struct SubtitleFrame: Equatable { var opacity: Double; var blur: CGFloat; var rise: CGFloat }
+
+    nonisolated static func barSubtitleFrame(t: Double) -> SubtitleFrame {
+        let start = PolishTokens.dockSubStart
+        let op = ease(clamp((t - start) / (1 - start)))
+        return SubtitleFrame(opacity: op,
+                             blur: CGFloat(1 - op) * PolishTokens.dockSubBlur,
+                             rise: CGFloat(1 - op) * PolishTokens.dockSubRise)
+    }
+
+    /// One line, 1...24 characters; anything else is not drawn.
+    nonisolated static func barSubtitleAllowed(_ s: String?) -> Bool {
+        guard let s, !s.isEmpty, !s.contains("\n") else { return false }
+        return s.count <= PolishTokens.dockSubMaxChars
+    }
+
     /// Letter progress for letter `l`.
     nonisolated static func progress(t: Double, n: Int, letter l: Int) -> Double {
         ease(clamp(t * (Double(n) + 0.6) - Double(l)))
@@ -118,7 +152,9 @@ enum DockChrome: Equatable {
     /// drawn above. `barCenter` is the y of the bar's centre, measured from the
     /// top of the page's safe-area-extended frame (the page's own top when it
     /// does not reach a safe-area edge); negative when the bar sits above it.
-    case overlay(barCenter: CGFloat)
+    /// `leading` is the x where the docked title starts (default 16); pass
+    /// the trailing edge of the bar's leading control plus 12 when it has one.
+    case overlay(barCenter: CGFloat, leading: CGFloat = PolishTokens.dockLeadRoot)
 }
 
 private struct DockOffsetKey: PreferenceKey {
@@ -144,6 +180,8 @@ private struct DockContentHeightKey: PreferenceKey {
 struct DockingTitleScrollView<Content: View>: View {
     let title: String
     var description: String?
+    /// Short line (max 24 chars) shown under the docked title in the bar (A1).
+    var barSubtitle: String?
     /// Freeweights uses a taller header: top 112, bar centre 75 in the mockup.
     var taller = false
     var chrome: DockChrome = .navigationBar
@@ -160,21 +198,35 @@ struct DockingTitleScrollView<Content: View>: View {
     @State private var room: CGFloat = 0
     /// iOS 17 ScrollView only: content height without the room.
     @State private var contentH: CGFloat = 0
+    /// Trailing edge of the bar's leading control, in this view's x (A1).
+    @State private var leadEnd: CGFloat = 0
+    @Environment(\.layoutDirection) private var layoutDirection
 
-    init(title: String, description: String? = nil, taller: Bool = false,
+    private var subtitle: String? {
+        guard let barSubtitle else { return nil }
+        if DockMath.barSubtitleAllowed(barSubtitle) { return barSubtitle }
+        #if DEBUG
+        print("[DockingTitle] barSubtitle \"\(barSubtitle)\" not shown: one line, at most \(PolishTokens.dockSubMaxChars) characters")
+        #endif
+        return nil
+    }
+    private var hasSub: Bool { subtitle != nil }
+
+    init(title: String, description: String? = nil, barSubtitle: String? = nil, taller: Bool = false,
          chrome: DockChrome = .navigationBar,
          @ViewBuilder content: @escaping () -> Content) {
         self.title = title
         self.description = description
+        self.barSubtitle = barSubtitle
         self.taller = taller
         self.chrome = chrome
         self.content = content
         _layout = State(initialValue: DockTitleLayout(text: title))
     }
 
-    fileprivate init(listTitle title: String, description: String?, chrome: DockChrome,
+    fileprivate init(listTitle title: String, description: String?, barSubtitle: String?, chrome: DockChrome,
                      @ViewBuilder content: @escaping () -> Content) {
-        self.init(title: title, description: description, chrome: chrome, content: content)
+        self.init(title: title, description: description, barSubtitle: barSubtitle, chrome: chrome, content: content)
         self.isList = true
     }
 
@@ -236,6 +288,9 @@ struct DockingTitleScrollView<Content: View>: View {
             .preference(key: ScrollOffsetKey.self, value: max(0, offset))
         }
         .modifier(DockNavChrome(enabled: usesNavBar))
+        .background {
+            if usesNavBar { DockLeadProbe { leadEnd = $0 } }
+        }
         .onChange(of: frame.landed) { old, new in
             if new == layout.letters, new > 0 { Haptics.soft() }
             else if new > old { Haptics.selection() }
@@ -266,8 +321,8 @@ struct DockingTitleScrollView<Content: View>: View {
     @ViewBuilder
     private func scroller(safeTop: CGFloat, titleH: CGFloat, f: DockMath.Frame) -> some View {
         let descView = Group {
-            if let description {
-                Text(description)
+            if let line = description ?? subtitle {
+                Text(line)
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color("TextSecondary"))
                     .lineSpacing(3)
@@ -333,8 +388,14 @@ struct DockingTitleScrollView<Content: View>: View {
         // inline nav bar ends where the safe area does (safeTop), so its centre
         // is 22 above that.
         let barCenter: CGFloat = {
-            if case .overlay(let c) = chrome { return c }
+            if case .overlay(let c, _) = chrome { return c }
             return safeTop - 22
+        }()
+        let rtl = layoutDirection == .rightToLeft
+        // dockX(leadEnd:) is max(16, leadEnd + 12); an overlay's `leading` is already dockX.
+        let leadEndForMath: CGFloat = {
+            if case .overlay(_, let l) = chrome { return l - PolishTokens.dockLeadGap }
+            return leadEnd
         }()
         // A bar above the page's frame (ACI and Library headers, a sheet bar)
         // needs room above the layer for the docked letters and their hop, or
@@ -359,15 +420,42 @@ struct DockingTitleScrollView<Content: View>: View {
                 .frame(width: width, height: max(0, bandH))
                 .offset(y: top - 8)
             if reduceMotion {
-                letters(fixed: 0, f: f, width: width, top: top, hc: hc, bigH: bigH, flash: nil)
-                    .opacity(f.reducedDone ? 0 : 1)
-                letters(fixed: 1, f: f, width: width, top: top, hc: hc, bigH: bigH, flash: nil)
-                    .opacity(f.reducedDone ? 1 : 0)
+                DockRaiseHost(raise: hasSub ? PolishTokens.dockSubRaise : 0) { raise in
+                    letters(fixed: 0, f: f, width: width, top: top, hc: hc, bigH: bigH, flash: nil,
+                            leadEnd: leadEndForMath, rtl: rtl, raise: raise)
+                }
+                .opacity(f.reducedDone ? 0 : 1)
+                DockRaiseHost(raise: hasSub ? PolishTokens.dockSubRaise : 0) { raise in
+                    letters(fixed: 1, f: f, width: width, top: top, hc: hc, bigH: bigH, flash: nil,
+                            leadEnd: leadEndForMath, rtl: rtl, raise: raise)
+                }
+                .opacity(f.reducedDone ? 1 : 0)
             } else {
                 TimelineView(.animation(paused: flashStart == nil)) { tl in
-                    letters(fixed: nil, f: f, width: width, top: top, hc: hc, bigH: bigH,
-                            flash: flashStart.map { tl.date.timeIntervalSince($0) })
+                    DockRaiseHost(raise: hasSub ? PolishTokens.dockSubRaise : 0) { raise in
+                        letters(fixed: nil, f: f, width: width, top: top, hc: hc, bigH: bigH,
+                                flash: flashStart.map { tl.date.timeIntervalSince($0) },
+                                leadEnd: leadEndForMath, rtl: rtl, raise: raise)
+                    }
                 }
+            }
+            if let sub = subtitle {
+                // Reduced motion crossfades with the title at DOCK / 2.
+                let sf = DockMath.barSubtitleFrame(t: f.t)
+                let op = reduceMotion ? (f.reducedDone ? 1.0 : 0.0) : sf.opacity
+                let dx = DockMath.dockX(leadEnd: leadEndForMath)
+                Text(sub)
+                    .font(.system(size: PolishTokens.dockSubSize))
+                    .foregroundStyle(Color("TextSecondary"))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(rtl ? .trailing : .leading, dx)
+                    .frame(width: width, alignment: rtl ? .topTrailing : .topLeading)
+                    .offset(y: hc + PolishTokens.dockSubTop + (reduceMotion ? 0 : sf.rise))
+                    .blur(radius: reduceMotion ? 0 : sf.blur)
+                    .opacity(op)
+                    .animation(.easeInOut(duration: 0.2), value: f.reducedDone)
+                    .accessibilityHidden(true)
             }
             Rectangle().fill(PolishTokens.glassBorder).frame(width: width, height: 0.5)
                 .offset(y: hc + 22).opacity(hairline ? 1 : 0)
@@ -379,12 +467,13 @@ struct DockingTitleScrollView<Content: View>: View {
         .offset(y: -lift)
         .allowsHitTesting(false)
         .accessibilityElement()
-        .accessibilityLabel(title)
+        .accessibilityLabel(subtitle.map { "\(title), \($0)" } ?? title)
         .accessibilityAddTraits(f.docked ? .isHeader : [])
     }
 
     private func letters(fixed: Double?, f: DockMath.Frame, width: CGFloat,
-                         top: CGFloat, hc: CGFloat, bigH: CGFloat, flash: TimeInterval?) -> some View {
+                         top: CGFloat, hc: CGFloat, bigH: CGFloat, flash: TimeInterval?,
+                         leadEnd: CGFloat, rtl: Bool, raise: CGFloat) -> some View {
         let n = layout.letters
         let pairs = layout.pairs
         let scrollY = offset
@@ -392,8 +481,11 @@ struct DockingTitleScrollView<Content: View>: View {
         return Canvas { ctx, _ in
             let bigB = bigH / 5
             let smallS = PolishTokens.smallHeight / 5
-            let sx0 = width / 2 - CGFloat(layout.smallCols) * smallS / 2
-            let sy0 = hc - PolishTokens.smallHeight / 2
+            // A1: starts at the leading edge; rises by `raise` (0 to 7) with a subtitle.
+            let origin = DockMath.smallOrigin(width: width, leadEnd: leadEnd, cols: layout.smallCols,
+                                              barCenter: hc, hasSub: false, rtl: rtl)
+            let sx0 = origin.x
+            let sy0 = origin.y - raise
             let ratio = CGFloat(BlockGlyphs.block / BlockGlyphs.cell)
             let radius = CGFloat(BlockGlyphs.radius / BlockGlyphs.cell)
             let scroll = max(0, scrollY - PolishTokens.dock)
@@ -439,11 +531,12 @@ struct DockingTitleScrollView<Content: View>: View {
 struct DockingTitleList<Content: View>: View {
     let title: String
     var description: String?
+    var barSubtitle: String?
     var chrome: DockChrome = .navigationBar
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        DockingTitleScrollView(listTitle: title, description: description,
+        DockingTitleScrollView(listTitle: title, description: description, barSubtitle: barSubtitle,
                                chrome: chrome, content: content)
     }
 }
@@ -573,5 +666,99 @@ extension View {
     /// Fade, blur and drift for the grey line under a docking title.
     fileprivate func dockDescription(frame: DockMath.Frame) -> some View {
         modifier(DockDescriptionModifier(frame: frame))
+    }
+}
+
+/// Animates the 7 pt subtitle raise over 0.2 s when `hasSub` changes while docked
+/// (Canvas does not interpolate its own inputs; this re-runs the body per frame).
+private struct DockRaiseHost<Content: View>: View, Animatable {
+    var raise: CGFloat
+    let content: (CGFloat) -> Content
+    init(raise: CGFloat, @ViewBuilder content: @escaping (CGFloat) -> Content) {
+        self.raise = raise
+        self.content = content
+    }
+    var animatableData: CGFloat {
+        get { raise }
+        set { raise = newValue }
+    }
+    var body: some View { content(raise) }
+}
+
+/// Reads the trailing edge of the nav bar's leading control (system back
+/// button, a leading Close or menu item) so the docked title can start 12 pt
+/// after it (A1, D2). 0 when the bar has none. Zero size, no touches. See
+/// handoffs/dock-leading-2026-11-28/SPIKE-ios.md.
+private struct DockLeadProbe: UIViewRepresentable {
+    var onChange: (CGFloat) -> Void
+
+    func makeUIView(context: Context) -> ProbeView {
+        let v = ProbeView()
+        v.isUserInteractionEnabled = false
+        v.isAccessibilityElement = false
+        v.onChange = onChange
+        return v
+    }
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        uiView.onChange = onChange
+        uiView.schedule()
+    }
+
+    final class ProbeView: UIView {
+        var onChange: ((CGFloat) -> Void)?
+        private var last: CGFloat = -1
+        private var pending = 0
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            schedule()
+        }
+
+        /// A push animates the bar, so measure again after it settles.
+        func schedule() {
+            guard window != nil else { return }
+            pending += 1
+            for delay in [0.0, 0.1, 0.45, 0.9] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    self?.measure()
+                }
+            }
+        }
+
+        private func navBar() -> UINavigationBar? {
+            var r: UIResponder? = self
+            while let n = r {
+                if let vc = n as? UIViewController, let bar = vc.navigationController?.navigationBar { return bar }
+                r = n.next
+            }
+            return nil
+        }
+
+        private func measure() {
+            guard window != nil, let bar = navBar() else { return }
+            var edge: CGFloat = 0
+            func scan(_ v: UIView) {
+                for s in v.subviews {
+                    let name = String(describing: type(of: s))
+                    let isControl = name.contains("BarButton") || name.contains("BackButton")
+                        || name.contains("BackIndicator")
+                    if isControl, !s.isHidden, s.alpha > 0.01, s.bounds.width > 1 {
+                        let r = s.convert(s.bounds, to: bar)
+                        // Leading side only; the centred principal placeholder and trailing items are ignored.
+                        if r.minX < bar.bounds.width / 3, r.maxX < bar.bounds.width * 0.6 {
+                            let mx = convert(s.convert(CGPoint(x: s.bounds.maxX, y: 0), to: nil), from: nil).x
+                            edge = max(edge, mx)
+                        }
+                    } else {
+                        scan(s)
+                    }
+                }
+            }
+            scan(bar)
+            let v = edge.rounded()
+            guard v != last else { return }
+            last = v
+            onChange?(v)
+        }
     }
 }
