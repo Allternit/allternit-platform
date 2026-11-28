@@ -684,7 +684,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         openPicker = newBotPicker,
         onCreated = { ids -> newBotOpen = false; newBotPicker = false; scope.launch { store.refreshAll(); ids.firstOrNull()?.let { nav.open(BotRoute.Chat(it, null)) } } },
     )
-    if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }) { t ->
+    if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }) { t ->
         templatesOpen = false
         scope.launch {
             when (val r = BotsApi.createFromTemplate(t.id)) {

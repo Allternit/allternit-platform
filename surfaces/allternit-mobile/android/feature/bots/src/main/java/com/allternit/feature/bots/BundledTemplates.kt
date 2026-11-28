@@ -2,7 +2,19 @@ package com.allternit.feature.bots
 
 import android.content.Context
 import androidx.compose.foundation.clickable
+import android.widget.Toast
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -30,17 +42,29 @@ import kotlinx.serialization.json.JsonPrimitive
 /** A bot template from the bundled catalog (`meet-bot-catalog.json`, the same asset onboarding reads). */
 data class BundledBotTemplate(val id: String, val name: String, val tagline: String, val category: String, internal val createBody: JsonObject?)
 
-data class BundledPlanStep(val id: String, val title: String, val botId: String, val approvalGate: Boolean)
+data class BundledPlanStep(
+    val id: String, val title: String, val botId: String, val approvalGate: Boolean,
+    val objective: String = "", val dependsOn: List<String> = emptyList(), val output: String? = null, val checklist: List<String> = emptyList(),
+)
+
+/** A team routine: installed paused. Exactly one of [cron] / [event] is set (web TemplateRoutine.schedule). */
+data class TeamRoutine(val label: String, val prompt: String, val cron: String?, val event: String?)
 
 /** A team template: a set of bots plus a plan with approval gates. */
 data class TeamTemplate(
     val id: String, val title: String, val tagline: String, val description: String,
-    val botIds: List<String>, val plan: List<BundledPlanStep>, val routines: List<String>, val budgetUsd: Double?,
+    val botIds: List<String>, val plan: List<BundledPlanStep>, val routines: List<TeamRoutine>, val budgetUsd: Double?,
+    val version: String? = null, val briefLabel: String = "What should this team work on?", val exampleGoal: String = "",
 )
 
-/** Starts a team from a template. The sheet shows "Start this team" only when one is provided. */
+sealed interface TeamStartResult {
+    data class Ok(val title: String, val notes: List<String> = emptyList()) : TeamStartResult
+    data class Failed(val message: String) : TeamStartResult
+}
+
+/** Starts a team from a template with the owner's brief. The sheet shows "Start this team" only when one is provided. */
 interface TeamTemplateStarter {
-    fun start(team: TeamTemplate)
+    suspend fun start(team: TeamTemplate, brief: String): TeamStartResult
 }
 
 /**
@@ -55,6 +79,9 @@ object BundledTemplates {
     }
 
     @Volatile private var cached: Catalog? = null
+
+    /** The catalog if [get] has loaded it (the sheet that starts a team has). */
+    internal fun cached(): Catalog? = cached
 
     fun get(context: Context): Catalog = cached ?: synchronized(this) { cached ?: load(context.applicationContext).also { cached = it } }
 
@@ -87,10 +114,19 @@ object BundledTemplates {
                 botIds = strings(o["bots"]),
                 plan = o.list("plan").mapNotNull { s ->
                     val sid = s.str("id") ?: return@mapNotNull null
-                    BundledPlanStep(sid, s.str("title") ?: sid, s.str("bot").orEmpty(), (s["approvalGate"] as? JsonPrimitive)?.content == "true")
+                    BundledPlanStep(
+                        sid, s.str("title") ?: sid, s.str("bot").orEmpty(), (s["approvalGate"] as? JsonPrimitive)?.content == "true",
+                        objective = s.str("objective").orEmpty(), dependsOn = strings(s["dependsOn"]), output = s.str("output")?.takeIf { it.isNotEmpty() },
+                        checklist = strings(s["checklist"]),
+                    )
                 },
-                routines = o.list("routines").mapNotNull { r -> r.str("label")?.takeIf { it.isNotEmpty() } },
+                routines = o.list("routines").mapNotNull { r ->
+                    val label = r.str("label")?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                    TeamRoutine(label, r.str("prompt").orEmpty(), r.str("cron")?.takeIf { it.isNotEmpty() }, r.str("event")?.takeIf { it.isNotEmpty() })
+                },
                 budgetUsd = o.num("budgetUsd"),
+                version = o.str("version"), briefLabel = (o["brief"] as? JsonObject).str("label") ?: "What should this team work on?",
+                exampleGoal = o.str("exampleGoal").orEmpty(),
             )
         }
         return Catalog(bots, teams)
@@ -129,12 +165,38 @@ internal fun BundledTemplatesSection(catalog: BundledTemplates.Catalog, onPickBo
 @Composable
 internal fun TeamTemplateSheet(team: TeamTemplate, catalog: BundledTemplates.Catalog, starter: TeamTemplateStarter?, onDismiss: () -> Unit) {
     val c = AllternitTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var brief by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
     LibrarySheet(
         title = team.title, testTag = "teamTemplateSheet", onDismiss = onDismiss, leading = LibrarySheetAction("Close", onClick = onDismiss),
-        trailing = starter?.let { s -> LibrarySheetAction("Start this team", bold = true, testTag = "teamTemplateStart") { onDismiss(); s.start(team) } },
+        trailing = starter?.let { s ->
+            LibrarySheetAction(if (working) "Starting…" else "Start this team", enabled = brief.isNotBlank() && !working, bold = true, testTag = "teamTemplateStart") {
+                working = true; failure = null
+                scope.launch {
+                    when (val r = s.start(team, brief.trim())) {
+                        is TeamStartResult.Ok -> { Toast.makeText(context, (listOf("Team started: ${r.title}") + r.notes).joinToString("\n"), Toast.LENGTH_LONG).show(); onDismiss() }
+                        is TeamStartResult.Failed -> { failure = r.message; working = false }
+                    }
+                }
+            }
+        },
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 620.dp).verticalScroll(rememberScrollState()).padding(20.dp)) {
             if (team.description.isNotEmpty()) Text(team.description, color = c.textSecondary, fontSize = 14.sp)
+            if (starter != null) {
+                Text(team.briefLabel, color = c.textTertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                Box(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(vertical = 4.dp)) {
+                    if (brief.isEmpty() && team.exampleGoal.isNotEmpty()) Text(team.exampleGoal, color = c.textTertiary, fontSize = 14.sp)
+                    BasicTextField(
+                        brief, { brief = it }, enabled = !working, textStyle = TextStyle(color = c.textPrimary, fontSize = 14.sp),
+                        cursorBrush = SolidColor(c.textPrimary), modifier = Modifier.fillMaxWidth().testTag("teamTemplateBrief"),
+                    )
+                }
+                failure?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp).testTag("teamTemplateError")) }
+            }
             Text("Bots", color = c.textTertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
             Text(team.botIds.joinToString(", ") { catalog.botName(it) }, color = c.textPrimary, fontSize = 14.sp)
             Text("Plan", color = c.textTertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
@@ -145,7 +207,7 @@ internal fun TeamTemplateSheet(team: TeamTemplate, catalog: BundledTemplates.Cat
             }
             if (team.routines.isNotEmpty()) {
                 Text("Routines", color = c.textTertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-                team.routines.forEach { Text(it, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 2.dp)) }
+                team.routines.forEach { Text(it.label, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 2.dp)) }
             }
             team.budgetUsd?.let {
                 Text("Budget", color = c.textTertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
