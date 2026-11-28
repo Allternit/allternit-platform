@@ -15,13 +15,12 @@
 //! | [`relay`] | Owner requests go up to cloud-api for the phone push; the phone's decision comes back through the runtime relay to [`routes`] (step 18) |
 //! | [`secrets`] | `secret.use`: bind a credential by handle, first use toward a new host is human-only `secret_new_host` (step 10) |
 //! | [`redact`] | The one redactor every tool result passes before it reaches the model: attached values + credential shapes (step 10) |
-//! | [`adapters`] | Plan step 11a: the old stores (`factory_approvals`, `ApprovalStore` + ACI grants) create, resolve and redeem through this one |
+//! | [`adapters`] | Plan step 11a: the old stores (`factory_approvals`, `ApprovalStore` + ACI grants, `gateway_approvals`, `cowork_approvals`, `task_grants`) create, resolve and redeem through this one |
 //! | [`budget`] | `budget.reserve` / `commit` / `release` over the existing spend limits, receipted (step 12) |
 //! | [`leases`] | `LeaseV1` view and `lease` calls over `computer_control_lease.rs`; `GET /api/v1/kernel/leases` (step 12) |
 //! | [`routes`] | `POST /api/v1/kernel/approvals/{request,resolve,redeem}`; `GET /api/v1/kernel/receipts[/verify]`; resolve and verify need a person's session |
 //!
-//! Not here yet: gateway, cowork and task-grant adapters (11a, second run),
-//! cloud-api `platform_approvals` (11b).
+//! Not here yet: cloud-api `platform_approvals` and sign requests (11b).
 
 pub mod adapters;
 pub mod approvals;
