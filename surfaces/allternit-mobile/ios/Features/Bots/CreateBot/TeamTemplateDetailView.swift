@@ -98,7 +98,7 @@ struct TeamTemplateDetailView: View {
                 }
 
                 if starter != nil {
-                    section(template.brief.label) {
+                    section("What should this team work on?") {
                         ZStack(alignment: .topLeading) {
                             if brief.isEmpty {
                                 Text(template.exampleGoal)
