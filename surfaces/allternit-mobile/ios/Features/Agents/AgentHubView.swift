@@ -22,6 +22,7 @@ struct AgentHubView: View {
     @State private var detailAgent: AgentRecord? = nil
     @State private var isTemplateSheetPresented = false
     @State private var startedTeamTitle: String? = nil
+    @State private var startedTeamNotes: [String] = []
     @State private var isBotSelectionPresented = false
     @State private var agentPendingDeletion: AgentRecord? = nil
     @State private var isDeleteConfirmPresented = false
@@ -107,8 +108,9 @@ struct AgentHubView: View {
         .sheet(isPresented: $isTemplateSheetPresented) {
             AgentTemplateSheet(
                 onConfirm: createFromTemplate,
-                teamStarter: TeamTemplateStarterImpl(onStarted: { _, title in
+                teamStarter: TeamTemplateStarterImpl(onStarted: { _, title, notes in
                     isTemplateSheetPresented = false
+                    startedTeamNotes = notes
                     startedTeamTitle = title
                 })
             )
@@ -116,7 +118,7 @@ struct AgentHubView: View {
         .alert("Team started", isPresented: Binding(get: { startedTeamTitle != nil }, set: { if !$0 { startedTeamTitle = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("\(startedTeamTitle ?? "") is in your Projects. Its routines are paused until you turn them on.")
+            Text((["\(startedTeamTitle ?? "") is in your Projects. Its routines are paused until you turn them on."] + startedTeamNotes).joined(separator: "\n\n"))
         }
         .sheet(isPresented: $isBotSelectionPresented) {
             BotSelectionSheet()

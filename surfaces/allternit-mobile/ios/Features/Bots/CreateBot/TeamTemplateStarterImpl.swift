@@ -57,9 +57,11 @@ struct TeamStartError: LocalizedError {
 struct TeamTemplateStarterImpl: TeamTemplateStarter {
     var api: TeamStartAPI = LiveTeamStartAPI()
     /// Called on the main actor with the new project's id and title.
-    var onStarted: (@MainActor (_ projectId: String, _ title: String) -> Void)? = nil
+    /// `notes` lists parts that did not finish (paused routines, the first threads) so the person can see them.
+    var onStarted: (@MainActor (_ projectId: String, _ title: String, _ notes: [String]) -> Void)? = nil
 
     func start(_ template: MeetTeamTemplate, brief rawBrief: String) async throws {
+        var notes: [String] = []
         let brief = rawBrief.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !brief.isEmpty else { throw TeamStartError("\(template.brief.label) is needed to start this team.") }
         var made: [String] = []
@@ -88,7 +90,8 @@ struct TeamTemplateStarterImpl: TeamTemplateStarter {
                 if let t = MeetBotCatalog.shared.template(id) {
                     let name = t.name
                     for r in t.routines where r.cron != nil || r.event != nil {
-                        try? await api.installRoutine(botId: botId, botName: name, title: r.label, prompt: r.prompt, cron: r.cron, event: r.event, enabled: false)
+                        do { try await api.installRoutine(botId: botId, botName: name, title: r.label, prompt: r.prompt, cron: r.cron, event: r.event, enabled: false) }
+                        catch { notes.append("The “\(r.label)” routine for \(name) wasn’t added. Add it from the bot’s page.") }
                     }
                 }
             } catch { throw fail(error, "add the \(id) bot") }
@@ -129,8 +132,10 @@ struct TeamTemplateStarterImpl: TeamTemplateStarter {
         if let first = template.plan.first, let owner = botIds[first.bot] {
             let ownerName = roster.first(where: { $0.id == owner })?.displayName ?? template.title
             for r in template.routines where r.cron != nil || r.event != nil {
-                try? await api.installRoutine(botId: owner, botName: ownerName, title: "\(template.title): \(r.label)",
-                                              prompt: r.prompt, cron: r.cron, event: r.event, enabled: false)
+                do {
+                    try await api.installRoutine(botId: owner, botName: ownerName, title: "\(template.title): \(r.label)",
+                                                 prompt: r.prompt, cron: r.cron, event: r.event, enabled: false)
+                } catch { notes.append("The “\(r.label)” routine wasn’t added. Add it from \(ownerName)’s page.") }
             }
         }
         // Start the roots (apply.ts:216-240): work begins now. The coordinator runs them in the
@@ -138,9 +143,12 @@ struct TeamTemplateStarterImpl: TeamTemplateStarter {
         let roots = template.plan.filter { $0.dependsOn.isEmpty }.compactMap { step in
             threadIds[step.id].map { (threadId: $0, text: Self.kickoffMessage(template, step, brief)) }
         }
-        if !roots.isEmpty { try? await api.startThreads(projectId: projectId, threads: roots) }
+        if !roots.isEmpty {
+            do { try await api.startThreads(projectId: projectId, threads: roots) }
+            catch { notes.append("The first threads didn’t start. Open the project and start them there.") }
+        }
         AgentHubStore.shared.fetchAgentsIfNeeded(force: true)
-        if let onStarted { await onStarted(projectId, title) }
+        if let onStarted { await onStarted(projectId, title, notes) }
     }
 
     /// `kickoffMessage` (apply.ts:122): objective, the brief, what it hands on, gate, checklist.
