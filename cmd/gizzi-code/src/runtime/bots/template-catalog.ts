@@ -8,6 +8,7 @@
  */
 import catalog from "./catalog/allternit-templates.json"
 import type { CreateBotInput } from "@/runtime/bots/bot-store"
+import { templateRoutineWords } from "@/runtime/bots/routine-words"
 
 export interface TemplateRoutine {
   id: string
@@ -55,7 +56,7 @@ export function templateToCreateBotInput(t: BotTemplate): CreateBotInput {
 export function routinesNote(t: BotTemplate): string {
   if (t.routines.length === 0) return ""
   const words = t.routines
-    .map((r) => `${r.title || r.label}${r.scheduleLabel ? ` (${r.scheduleLabel})` : ""}`)
+    .map((r) => `${r.title || r.label}${templateRoutineWords(r) ? ` (${templateRoutineWords(r)})` : ""}`)
     .join("; ")
   return `Routines: ${words}. Not installed yet — turn them on in the app, or add one with: gizzi agents bot routine add ${t.id} --schedule <cron> --prompt <text>`
 }

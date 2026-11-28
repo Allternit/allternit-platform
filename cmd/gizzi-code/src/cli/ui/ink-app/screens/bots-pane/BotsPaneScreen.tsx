@@ -27,6 +27,7 @@ import { useKeybinding } from '../../keybindings/useKeybinding'
 import { useAppState, useSetAppState } from '../../state/AppState'
 import { useRegisterOverlay } from '../../context/overlayContext'
 import { getBotRosterRows } from '@/runtime/bots/bot-roster.js'
+import { fetchReportLine } from '@/runtime/bots/report-card.js'
 import { createBot, deleteBot, BotStoreError } from '@/runtime/bots/bot-store.js'
 import {
   botTemplates,
@@ -86,6 +87,19 @@ export function BotsPaneScreen(): React.ReactNode {
   }, [refreshTick])
 
   const selectedRow = rows.length > 0 ? rows[Math.min(selected, rows.length - 1)] : undefined
+
+  const [reportLine, setReportLine] = React.useState('')
+  const selectedPlatformId = selectedRow?.platformId ?? null
+  React.useEffect(() => {
+    let cancelled = false
+    setReportLine('')
+    fetchReportLine(selectedPlatformId).then(line => {
+      if (!cancelled) setReportLine(line)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedPlatformId])
 
   const browsing = mode === 'list' && !deleteConfirm
   useKeybinding('bots:exit', exitPane, { context: 'Bots', isActive: browsing })
@@ -308,6 +322,11 @@ export function BotsPaneScreen(): React.ReactNode {
               {'▌'}
             </Text>
           </Box>
+        ) : null}
+        {reportLine && mode === 'list' ? (
+          <Text dimColor wrap="truncate-end">
+            {truncate(reportLine, columns - 2)}
+          </Text>
         ) : null}
         {info.map((line, i) => (
           <Text key={i} dimColor wrap="truncate-end">
