@@ -16,6 +16,8 @@ final class WebhookTriggersStore: ObservableObject {
     @Published private(set) var triggers: [WebhookTrigger] = []
     @Published private(set) var isLoading = false
     @Published private(set) var loadError: String? = nil
+    /// True once a list load succeeded; routine rows offer "Set up" only then (no blind duplicates).
+    @Published private(set) var hasLoaded = false
 
     /// Delivery logs keyed by trigger id — populated on row expansion
     /// (`refreshDeliveries`), evicted with their trigger on delete.
@@ -57,6 +59,7 @@ final class WebhookTriggersStore: ObservableObject {
             }
             do {
                 self.triggers = try await self.client.listTriggers()
+                self.hasLoaded = true
             } catch is CancellationError {
                 // View went away mid-flight — keep current state.
             } catch {
@@ -70,6 +73,7 @@ final class WebhookTriggersStore: ObservableObject {
         loadError = nil
         do {
             triggers = try await client.listTriggers()
+            hasLoaded = true
         } catch is CancellationError {
             // View went away mid-flight — keep current state.
         } catch {
@@ -88,12 +92,52 @@ final class WebhookTriggersStore: ObservableObject {
         return trigger
     }
 
+    /// Creates a trigger with source, events and mode; returns it with the secret (shown once).
+    func createTrigger(_ body: CreateWebhookTriggerBody) async throws -> (trigger: WebhookTrigger, secret: String?) {
+        let made = try await client.createTrigger(body)
+        triggers.insert(made.trigger, at: 0)
+        return (made.trigger, made.secret)
+    }
+
+    /// Gives a trigger its internet address (webhook-api.ts `createWebhookAddress`):
+    /// cloud-api makes a route, then the trigger stores `route_id` + `public_url`.
+    func makeAddress(for trigger: WebhookTrigger) async throws -> WebhookTrigger {
+        guard let runtimeId = EnvironmentStore.shared.pairedRuntimeId, !runtimeId.isEmpty else {
+            throw WebhookAddressError.message("Sign in to your Allternit account on this computer to get a public address.")
+        }
+        struct Route: Decodable { let id: String; let url: String }
+        let api = APIClient.shared
+        let url = AppConfig.cloudAPIBaseURL.appendingPathComponent("api/v1/channel-inbound-routes")
+        var request = try await api.authorizedRequest(url: url, method: "POST")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "runtimeId": runtimeId, "provider": "webhook_trigger",
+            "label": trigger.name, "botId": trigger.targetBotId,
+        ])
+        let (data, response) = try await api.session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 || status == 403 {
+            throw WebhookAddressError.message("Your Allternit sign-in has expired on this computer. Sign out and back in, then try again.")
+        }
+        guard (200..<300).contains(status), let route = try? JSONDecoder().decode(Route.self, from: data) else {
+            throw WebhookAddressError.message("Couldn't make a public address (\(status)).")
+        }
+        return try await updateTrigger(id: trigger.id, routeId: route.id, publicUrl: route.url)
+    }
+
+    /// Sends a sample event; the result says why nothing ran, if so.
+    func sendTest(id: String) async throws -> WebhookTriggerTestResult {
+        try await client.testTrigger(id: id)
+    }
+
     /// Applies a partial update and splices the server-returned row back in
     /// (the PATCH answers `{ trigger }`, so no resync round trip is needed).
     @discardableResult
     func updateTrigger(id: String, name: String? = nil, targetBotId: String? = nil,
-                       active: Bool? = nil) async throws -> WebhookTrigger {
+                       active: Bool? = nil, routeId: String? = nil,
+                       publicUrl: String? = nil) async throws -> WebhookTrigger {
         var body = UpdateWebhookTriggerBody()
+        body.routeId = routeId
+        body.publicUrl = publicUrl
         body.name = name
         body.targetBotId = targetBotId
         body.active = active
@@ -138,4 +182,9 @@ final class WebhookTriggersStore: ObservableObject {
             deliveries[id] = deliveries[id] ?? []
         }
     }
+}
+
+enum WebhookAddressError: LocalizedError {
+    case message(String)
+    var errorDescription: String? { if case .message(let m) = self { return m }; return nil }
 }

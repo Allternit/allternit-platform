@@ -282,9 +282,35 @@ struct BotRoutinesView: View {
     @State private var editing: AutomationRoutine?
     @State private var saving = false
     @State private var saveError: String?
+    /// Event routines (manual schedule + config.trigger) and the one-time webhook list they check.
+    @State private var eventRoutines: [AutomationRoutine] = []
+    @StateObject private var webhooks = WebhookTriggersStore.shared
+    @State private var setup: WebhookSetupPrefill?
 
     var body: some View {
         List {
+            if !eventRoutines.isEmpty {
+                Section {
+                    ForEach(eventRoutines) { r in
+                        if let event = r.eventTrigger {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(Self.title(r.name, bot: bot)).foregroundColor(Color("TextPrimary")).lineLimit(2)
+                                Text([EventRoutine.label(event), r.isEnabled ? nil : "Paused"].compactMap { $0 }.joined(separator: " · "))
+                                    .font(.caption)
+                                    .foregroundColor(Color("TextSecondary"))
+                                if webhooks.hasLoaded, webhooks.loadError == nil,
+                                   !EventRoutine.hasWebhook(botId: bot.id, event: event, triggers: webhooks.triggers) {
+                                    EventRoutineNeedsWebhook(event: event) {
+                                        setup = WebhookSetupPrefill(botId: bot.id, event: event)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("When something happens")
+                }
+            }
             if !scheduled.isEmpty {
                 Section {
                     ForEach(scheduled) { r in
@@ -309,12 +335,12 @@ struct BotRoutinesView: View {
                     Text("On a schedule")
                 }
             }
-            if isLoading && routines.isEmpty && scheduled.isEmpty {
+            if isLoading && routines.isEmpty && scheduled.isEmpty && eventRoutines.isEmpty {
                 ProgressView().frame(maxWidth: .infinity)
             } else if let error {
                 FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load routines",
                                   message: error, actionTitle: "Retry", action: { Task { await load() } })
-            } else if routines.isEmpty && scheduled.isEmpty {
+            } else if routines.isEmpty && scheduled.isEmpty && eventRoutines.isEmpty {
                 Text("\(bot.botDisplayName) has no routines yet. Add one from Automation.")
                     .font(.footnote)
                     .foregroundColor(Color("TextSecondary"))
@@ -336,6 +362,10 @@ struct BotRoutinesView: View {
         .navigationTitle("Routines")
         .refreshable { await load() }
         .task { await load() }
+        .task { webhooks.fetchTriggersIfNeeded() }
+        .sheet(item: $setup) { prefill in
+            WebhookTriggerEditorSheet(trigger: nil, bots: AgentHubStore.shared.agents.filter(\.isBot), prefill: prefill)
+        }
         .sheet(item: $editing) { r in
             RoutineScheduleEditor(
                 title: Self.title(r.name, bot: bot),
@@ -376,6 +406,7 @@ struct BotRoutinesView: View {
         defer { isLoading = false }
         if let rows = try? await AutomationClient.shared.listRoutines(recentRuns: 0) {
             scheduled = rows.filter { $0.agentId == bot.id && $0.scheduleType == "cron" }
+            eventRoutines = rows.filter { $0.agentId == bot.id && $0.eventTrigger != nil }
         }
         do {
             routines = try await RoutinesClient.shared.listRoutines().filter { $0.agentId == bot.id }

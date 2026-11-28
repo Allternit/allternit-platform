@@ -221,11 +221,16 @@ struct ProjectRoutineRow: Decodable, Identifiable, Hashable, Sendable {
     let scheduleType: String
     let scheduleExpression: String
     let nextRunAt: String?
+    /// The bot that runs it (`agent_id`).
+    let agentId: String?
+    /// `config.trigger` of an event routine (manual schedule); nil otherwise.
+    let eventTrigger: String?
     private let workspaceId: String?
     private let metadataProjectId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, status, metadata
+        case id, name, status, metadata, config
+        case agentId = "agent_id"
         case scheduleType = "schedule_type"
         case scheduleExpression = "schedule_expression"
         case nextRunAt = "next_run_at"
@@ -241,6 +246,11 @@ struct ProjectRoutineRow: Decodable, Identifiable, Hashable, Sendable {
         scheduleExpression = try c.decodeIfPresent(String.self, forKey: .scheduleExpression) ?? ""
         nextRunAt = try? c.decodeIfPresent(String.self, forKey: .nextRunAt)
         workspaceId = try? c.decodeIfPresent(String.self, forKey: .workspaceId)
+        agentId = try? c.decodeIfPresent(String.self, forKey: .agentId)
+        var trigger: String? = nil
+        if scheduleType == "manual", case .object(let cfg)? = try? c.decodeIfPresent(JSONValue.self, forKey: .config),
+           case .string(let t)? = cfg["trigger"], !t.isEmpty, t != "startup" { trigger = t }
+        eventTrigger = trigger
         var projectId: String? = nil
         switch try? c.decodeIfPresent(JSONValue.self, forKey: .metadata) {
         case .object(let bag)?:
@@ -260,7 +270,8 @@ struct ProjectRoutineRow: Decodable, Identifiable, Hashable, Sendable {
 
     /// "Every day at 9:00 AM · Active"
     var scheduleLine: String {
-        let schedule = CronWords.describe(type: scheduleType, expression: scheduleExpression)
+        let schedule = eventTrigger.map(EventRoutine.label)
+            ?? CronWords.describe(type: scheduleType, expression: scheduleExpression)
         let word = status == "active" ? "Active" : (status == "paused" ? "Paused" : status.capitalized)
         return "\(schedule) · \(word)"
     }

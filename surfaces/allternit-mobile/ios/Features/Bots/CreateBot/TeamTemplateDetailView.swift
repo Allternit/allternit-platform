@@ -159,7 +159,7 @@ struct TeamTemplateDetailView: View {
         if let cron = routine.cron, !cron.isEmpty {
             return CronWords.describe(type: "cron", expression: cron)
         }
-        if routine.event != nil { return "When something happens in the project" }
+        if let event = routine.event { return EventRoutine.label(event) }
         return "Manual"
     }
 

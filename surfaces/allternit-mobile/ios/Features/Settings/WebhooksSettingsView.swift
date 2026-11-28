@@ -410,7 +410,7 @@ struct WebhooksSettingsView: View {
 /// WebhooksSettingsPanel.tsx:200-264): name field + target-bot picker.
 /// Save POSTs a new trigger or PATCHes `{ name, target_bot_id }` on the
 /// existing one.
-private struct WebhookTriggerEditorSheet: View {
+struct WebhookTriggerEditorSheet: View {
     /// nil when creating.
     let trigger: WebhookTrigger?
     /// Bots only (`isBot`), resolved by the parent from AgentHubStore.
@@ -423,12 +423,25 @@ private struct WebhookTriggerEditorSheet: View {
     @State private var selectedBotId: String
     @State private var isSaving = false
     @State private var saveError: String? = nil
+    /// Create only: where events come from, which events, and what a delivery does.
+    @State private var source: String
+    @State private var event: String
+    @State private var runsRoutine: Bool
+    /// Set once created: the connect panel (address, secret, steps) replaces the form.
+    @State private var made: (trigger: WebhookTrigger, secret: String?)? = nil
 
-    init(trigger: WebhookTrigger?, bots: [AgentRecord]) {
+    /// `prefill` (from a routine row that needs a webhook) starts a create with
+    /// source, event, bot and the "Run the bot's routine" mode filled in.
+    init(trigger: WebhookTrigger?, bots: [AgentRecord], prefill: WebhookSetupPrefill? = nil) {
         self.trigger = trigger
         self.bots = bots
-        _name = State(initialValue: trigger?.name ?? "")
-        _selectedBotId = State(initialValue: trigger?.targetBotId ?? bots.first?.id ?? "")
+        _name = State(initialValue: trigger?.name
+            ?? prefill.flatMap { p in bots.first { $0.id == p.botId }.map { "\(EventRoutine.source(for: p.event) == "github" ? "GitHub" : "Webhook") → \($0.botDisplayName)" } }
+            ?? "")
+        _selectedBotId = State(initialValue: trigger?.targetBotId ?? prefill?.botId ?? bots.first?.id ?? "")
+        _source = State(initialValue: prefill.map { EventRoutine.source(for: $0.event) } ?? "custom")
+        _event = State(initialValue: prefill?.event ?? "*")
+        _runsRoutine = State(initialValue: prefill != nil)
     }
 
     private var canSave: Bool {
@@ -438,6 +451,9 @@ private struct WebhookTriggerEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+              if let made {
+                WebhookConnectPanel(trigger: made.trigger, secret: made.secret)
+              } else {
                 Section {
                     TextField("e.g. GitHub issue opened", text: $name)
                         .autocorrectionDisabled()
@@ -462,7 +478,27 @@ private struct WebhookTriggerEditorSheet: View {
                             }
                         }
                     }
-                } footer: {
+                }
+
+                if trigger == nil {
+                    Section {
+                        Picker("Source", selection: $source) {
+                            Text("GitHub").tag("github")
+                            Text("Other").tag("custom")
+                        }
+                        TextField("Events, e.g. pull_request.merged", text: $event)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        Picker("What it does", selection: $runsRoutine) {
+                            Text("Start a bot run").tag(false)
+                            Text("Run the bot's routine").tag(true)
+                        }
+                    } header: {
+                        Text("When it runs")
+                    }
+                }
+
+                Section {} footer: {
                     if trigger == nil {
                         Text("The signing secret is generated on the server and never returned by the API — callers sign requests with the secret managed outside this app.")
                     }
@@ -473,14 +509,16 @@ private struct WebhookTriggerEditorSheet: View {
                         .font(.caption)
                         .foregroundColor(Theme.statusWarning)
                 }
+              }
             }
-            .navigationTitle(trigger == nil ? "Create Trigger" : "Edit Trigger")
+            .navigationTitle(made != nil ? "Connect" : (trigger == nil ? "Create Trigger" : "Edit Trigger"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
+                    Button(made != nil ? "Done" : "Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                  if made == nil {
                     Button(action: save) {
                         if isSaving {
                             ProgressView()
@@ -490,6 +528,7 @@ private struct WebhookTriggerEditorSheet: View {
                         }
                     }
                     .disabled(isSaving || !canSave)
+                  }
                 }
             }
         }
@@ -506,7 +545,14 @@ private struct WebhookTriggerEditorSheet: View {
                         id: trigger.id, name: trimmedName, targetBotId: selectedBotId
                     )
                 } else {
-                    try await store.createTrigger(name: trimmedName, targetBotId: selectedBotId)
+                    let body = CreateWebhookTriggerBody(
+                        name: trimmedName, targetBotId: selectedBotId,
+                        source: source,
+                        eventType: event.trimmingCharacters(in: .whitespaces).isEmpty ? "*" : event.trimmingCharacters(in: .whitespaces),
+                        executionMode: runsRoutine ? WebhookTrigger.routineMode : nil)
+                    made = try await store.createTrigger(body)
+                    isSaving = false
+                    return
                 }
                 dismiss()
             } catch {
