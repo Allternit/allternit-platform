@@ -35,6 +35,32 @@ Each built-in template has a default character (its `look`, one of the Gizzi You
 
 A bot template creates one bot and opens its main chat with the bot's greeting (the template's `welcome`). Nothing is sent for you: the template's first task is the first suggestion chip under the greeting, followed by its starter prompts, so the bot only starts work when you tap or type. See [Bots greet you first](/surfaces/bots#bots-greet-you-first). If the chat cannot open, the bot is still created; open its bot screen and check the connected runtime before retrying.
 
+## Engineering templates
+
+Four templates cover routine engineering upkeep. Each works on your GitHub repo and opens pull requests. None of them merges, pushes to main or deploys: the merge stays with you.
+
+| Template | Kind | What it does | Default schedule |
+| --- | --- | --- | --- |
+| **Code Health Engineer** | Bot | Looks for dead code, stale feature flags, outdated dependencies and known vulnerabilities. Opens one small pull request per item, with the checks it ran. Deletes code only on a pull request branch, and only when nothing references it. | Mondays 7:00 |
+| **Technical Writer** | Bot | Reads what merged to main since the last commit it documented, updates the docs, READMEs and diagrams those changes made wrong, and opens one docs pull request per run. It changes docs only, and it saves the newest covered commit so the next run starts there. | Daily 8:00, a catch-up on main |
+| **Software Factory** | Team | Scans a product area you name for bugs, polish and performance items, then stops so you pick what goes ahead. The Engineer opens one small pull request per picked item, the Code Reviewer reviews each, and QA checks each change in the running product. | Mondays 9:00, starts a new sweep of the named area |
+| **Migration Engineer** | Team | Lists every use of an old library or pattern, splits the move into slices in `MIGRATION.md`, and proves it on one pilot slice you review. After that it rolls out the remaining slices as small tracked pull requests and checks that the old path is unused. | Fridays 16:00, posts a progress note from `MIGRATION.md` |
+
+All schedules use your local time. As with every routine, they are installed off until you turn them on (see [Routines](#routines)).
+
+**What you need**
+
+- A GitHub connection. The two bots require it; connect it before the first run. The two teams work through an Engineer, a Code Reviewer and a QA reviewer, so connect GitHub for those bots as well.
+- A computer. Both bots run on a dedicated computer, where they read the repo, run the tests and open the pull requests. The team bots also need to read the code and run the tests.
+
+**What stays with you**
+
+- Merging every pull request, and any deploy.
+- Picking the items in Software Factory. Nothing is built until you choose from its list.
+- Approving the pilot in Migration Engineer before the rollout starts.
+
+The first run of Code Health Engineer is a read-only report: it ranks what it finds and changes nothing until you ask.
+
 ## Routines
 
 Template routines are installed paused unless you explicitly enable them during setup. Review the schedule and required tools in bot home before enabling recurring work. A recipe's written approval points must also be reviewed before using it for consequential actions.
