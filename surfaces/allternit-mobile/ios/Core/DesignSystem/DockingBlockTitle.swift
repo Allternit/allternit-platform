@@ -725,6 +725,18 @@ private struct DockLeadProbe: UIViewRepresentable {
             }
         }
 
+        /// Trailing edge of the iOS 26 glass back button: 16 pt inset + 44 pt circle.
+        static let fallbackLeadEnd: CGFloat = 60
+
+        private func navController() -> UINavigationController? {
+            var r: UIResponder? = self
+            while let n = r {
+                if let vc = n as? UIViewController, let nav = vc.navigationController { return nav }
+                r = n.next
+            }
+            return nil
+        }
+
         private func navBar() -> UINavigationBar? {
             var r: UIResponder? = self
             while let n = r {
@@ -755,6 +767,15 @@ private struct DockLeadProbe: UIViewRepresentable {
                 }
             }
             scan(bar)
+            // Fallback through public API when the class-name scan finds nothing
+            // (UIKit renames its private bar views between releases): a back
+            // button or leading items exist, so dock after the iOS 26 glass
+            // back circle (16 inset + 44 wide) instead of under it.
+            if edge == 0, let nav = navController(), let item = nav.topViewController?.navigationItem {
+                let hasBack = nav.viewControllers.count > 1 && !item.hidesBackButton
+                let hasLeading = !(item.leftBarButtonItems ?? []).isEmpty
+                if hasBack || hasLeading { edge = Self.fallbackLeadEnd }
+            }
             let v = edge.rounded()
             guard v != last else { return }
             last = v
