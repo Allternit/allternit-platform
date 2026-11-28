@@ -57,7 +57,7 @@ export function routinesNote(t: BotTemplate): string {
   const words = t.routines
     .map((r) => `${r.title || r.label}${r.scheduleLabel ? ` (${r.scheduleLabel})` : ""}`)
     .join("; ")
-  return `Routines: ${words} — turn on in the app or with /bots routines`
+  return `Routines: ${words}. Not installed yet — turn them on in the app, or add one with: gizzi agents bot routine add ${t.id} --schedule <cron> --prompt <text>`
 }
 
 /** Lines printed when a team is chosen. Teams only run in the Allternit app. */

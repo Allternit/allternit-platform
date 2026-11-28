@@ -29,7 +29,7 @@ describe("template-catalog", () => {
     const t = { id: "a", name: "A", tagline: "", description: "", instructions: "", routines: [
       { id: "r", label: "Daily triage", cron: "0 9 * * *", event: null, prompt: "p", scheduleLabel: "daily at 9am" },
     ] }
-    expect(routinesNote(t)).toBe("Routines: Daily triage (daily at 9am) — turn on in the app or with /bots routines")
+    expect(routinesNote(t)).toBe(`Routines: Daily triage (daily at 9am). Not installed yet — turn them on in the app, or add one with: gizzi agents bot routine add ${t.id} --schedule <cron> --prompt <text>`)
     expect(routinesNote({ ...t, routines: [] })).toBe("")
   })
 
