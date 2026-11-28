@@ -38,7 +38,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use super::approvals::{SqlAuthority, REQUEST_SCHEMA_ID};
-use super::audit::{append, ReceiptInput, DEFAULT_TENANT};
+use super::audit::{append, ReceiptInput};
 use super::check::{Action, CheckCtx, Classified, Mode, Source};
 use super::redact::{looks_like_secret, Redactor};
 use super::tokens;
@@ -300,7 +300,7 @@ pub fn secret_use_blocking(
     let target = target_of(body)?;
     let purpose = purpose_str(body.purpose);
     let mode = ctx.mode();
-    let tenant = ctx.tenant.clone().unwrap_or_else(|| DEFAULT_TENANT.to_string());
+    let tenant = ctx.tenant.clone();
     let run_id = ctx.run_id.clone().unwrap_or_else(|| "tool:secret_use".into());
     let use_hash = tokens::action_hash(&use_payload(&body.secret_ref, &target, purpose))
         .map_err(|e| AuthorityError::kernel_unavailable(format!("secret.use payload: {e}")))?;
@@ -339,7 +339,7 @@ pub fn secret_use_blocking(
 
     // New host: human-only. A token approved by a person for this exact use, or nothing binds.
     let caller = Caller { kind: ctx.caller_kind, principal: ctx.user_id.clone() };
-    let kernel = SqlAuthority::new(ctx.db.clone(), signer.clone()).with_tenant(ctx.tenant.clone()).at(now);
+    let kernel = SqlAuthority::new(ctx.db.clone(), signer.clone()).with_tenant(Some(ctx.tenant.clone())).at(now);
     let token = body.approval_token.clone().flatten().filter(|t| !t.trim().is_empty());
     if let Some(token) = token {
         return match kernel.redeem(&caller, ApprovalRedeemBody { token, action_hash: use_hash.clone() }) {
@@ -426,7 +426,7 @@ pub fn classify_credential_use(ctx: &CheckCtx, args: &Value) -> Classified {
     let class = (|| {
         let handle = computer_handle(args)?;
         let conn = ctx.db.connect().ok()?;
-        let tenant = ctx.tenant.clone().unwrap_or_else(|| DEFAULT_TENANT.to_string());
+        let tenant = ctx.tenant.clone();
         known(&conn, &ctx.user_id, &tenant, &handle, &computer_target(args)).ok()?.then_some(ActionClass::Read)
     })();
     match class {
@@ -452,7 +452,7 @@ pub fn bind_computer_credential_blocking(
     }
     let handle = computer_handle(args).ok_or_else(|| bad("use_credential needs the credential's name"))?;
     let target = computer_target(args);
-    let tenant = ctx.tenant.clone().unwrap_or_else(|| DEFAULT_TENANT.to_string());
+    let tenant = ctx.tenant.clone();
     let run_id = ctx.run_id.clone().unwrap_or_else(|| "tool:computer".into());
     let action_hash = tokens::action_hash(&Action::new(Source::Computer, "use_credential", args).payload())
         .map_err(|e| AuthorityError::kernel_unavailable(format!("use_credential payload: {e}")))?;
