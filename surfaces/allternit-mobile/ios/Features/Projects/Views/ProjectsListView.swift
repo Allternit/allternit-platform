@@ -118,6 +118,13 @@ struct ProjectsListView: View {
             }
     }
 
+    /// "N projects" from the loaded list (archived excluded); nil while loading, errored or none.
+    private var barSubtitle: String? {
+        guard !projectStore.isLoading, projectStore.loadError == nil else { return nil }
+        let n = allProjects.filter { !$0.isArchived }.count
+        return n > 0 ? (n == 1 ? "1 project" : "\(n) projects") : nil
+    }
+
     private func count(_ category: Category) -> Int {
         allProjects.filter { category == .all || $0.mode.rawValue == category.rawValue }.count
     }
@@ -129,6 +136,7 @@ struct ProjectsListView: View {
                 PolishedTabPage(
                     title: "Projects",
                     description: "Keep a job's chats, tasks and board together, and see what is working.",
+                    barSubtitle: barSubtitle,
                     introKey: .projects,
                     hero: { ProjectsIntroHero() }
                 ) {

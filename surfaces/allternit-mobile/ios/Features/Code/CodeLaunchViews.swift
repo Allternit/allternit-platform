@@ -723,9 +723,10 @@ struct CodeStartScreen: View {
         GeometryReader { proxy in
             ZStack(alignment: .top) {
                 // The GIZZI CODE block title sits above the greeting and docks
-                // into the back button's row if the page ever scrolls (T8: it
-                // stays big while everything fits).
-                DockingTitleScrollView(title: "GIZZI CODE", chrome: .overlay(barCenter: 30)) {
+                // into the back button's row, 12 pt after the button, if the page
+                // ever scrolls (T8: it stays big while everything fits; A1).
+                DockingTitleScrollView(title: "GIZZI CODE",
+                                       chrome: .overlay(barCenter: 30, leading: CodeGlassRoundButton.dockLeading)) {
                     VStack(spacing: 0) {
                         // Room for the back button's row.
                         Color.clear.frame(height: 52)
@@ -901,6 +902,10 @@ struct CodeGlassRoundButton: View {
     let icon: String
     let label: String
     let action: () -> Void
+
+    /// Docked title x (A1, D2) for a header row that puts this button first at
+    /// 12 pt horizontal padding: 12 + the 44 pt frame + 12.
+    static let dockLeading: CGFloat = 12 + 44 + PolishTokens.dockLeadGap
 
     var body: some View {
         Button(action: action) {

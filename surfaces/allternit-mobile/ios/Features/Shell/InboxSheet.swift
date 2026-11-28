@@ -143,8 +143,15 @@ struct InboxSheet: View {
         if store.hasLoaded, store.isAvailable, !(store.error != nil && store.items.isEmpty && store.kernelItems.isEmpty), !(store.items.isEmpty && store.kernelItems.isEmpty) {
             list
         } else {
-            DockingTitleScrollView(title: "Needs you", chrome: .navigationBar) { state }
+            DockingTitleScrollView(title: "Needs you", barSubtitle: barSubtitle, chrome: .navigationBar) { state }
         }
+    }
+
+    /// "N waiting" in the bar (regular and kernel rows); nil while loading, unavailable, errored or empty.
+    private var barSubtitle: String? {
+        let waiting = store.items.count + store.kernelItems.count
+        guard store.hasLoaded, store.isAvailable, store.error == nil, waiting > 0 else { return nil }
+        return "\(waiting) waiting"
     }
 
     /// Loading, no computer, error and all-caught-up under the docking title.
@@ -189,7 +196,7 @@ struct InboxSheet: View {
     private var list: some View {
         Group {
             ScrollViewReader { proxy in
-            DockingTitleList(title: "Needs you") {
+            DockingTitleList(title: "Needs you", barSubtitle: barSubtitle) {
                 if focusedIsGone { alreadyHandledNote }
                 ForEach(store.kernelItems) { approval in
                     KernelApprovalRow(approval: approval) { kernelDetail = approval }

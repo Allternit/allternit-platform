@@ -102,9 +102,9 @@ private struct BotFormSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                // The title docks into the header's centre as the form scrolls (T9).
+                // The title docks into the header bar, 12 pt after Close, as the form scrolls (T9, A1).
                 DockingTitleScrollView(title: model.isEditing ? "Edit bot" : "Create bot",
-                                       chrome: .overlay(barCenter: Self.barCenter)) {
+                                       chrome: .overlay(barCenter: Self.barCenter, leading: Self.dockLeading)) {
                     VStack(alignment: .leading, spacing: 14) {
                         if !auth.isSignedIn {
                             Text(model.isEditing ? "Sign in to edit this bot." : "Sign in to make a bot.")
@@ -166,7 +166,10 @@ private struct BotFormSheet: View {
     /// The header bar: 12 pt top padding + a 44 pt row, so its centre is 34 pt down.
     private static let barCenter: CGFloat = 34
 
-    /// Close only. The title is drawn by the dock, centred on the bar.
+    /// Docked title x (A1, D2): 14 pt padding + the 44 pt Close frame + 12.
+    private static let dockLeading: CGFloat = 14 + 44 + PolishTokens.dockLeadGap
+
+    /// Close only. The title is drawn by the dock, 12 pt after Close.
     private var header: some View {
         HStack(spacing: 10) {
             GlassCircleButton(systemImage: "xmark", label: "Close") { dismiss() }

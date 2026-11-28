@@ -71,6 +71,9 @@ struct ConnectionsSettingsView: View {
     @State private var status: ConnStatusFilter = .all
     @State private var query = ""
     @State private var isSearching = false
+    /// Height of the open search field, which sits between the header and the
+    /// page; the docked title's bar centre moves up by it (0 when closed).
+    @State private var searchFieldHeight: CGFloat = 0
     @AppStorage("connections.layout") private var layoutRaw = OverviewLayout.list.rawValue
     @Environment(\.dismiss) private var dismiss
     @State private var actionError: String?
@@ -88,6 +91,12 @@ struct ConnectionsSettingsView: View {
             header
             if isSearching || !query.isEmpty {
                 ProjectsSearchField(query: $query, placeholder: "Search connections")
+                    .background(GeometryReader { g in
+                        Color.clear
+                            .onAppear { searchFieldHeight = g.size.height }
+                            .onChange(of: g.size.height) { _, h in searchFieldHeight = h }
+                    })
+                    .onDisappear { searchFieldHeight = 0 }
             }
             pageContent
         }
@@ -117,11 +126,8 @@ struct ConnectionsSettingsView: View {
     // MARK: - Header
 
     private var header: some View {
+        // No title here: the page's block title docks into this header (see pageContent).
         ZStack {
-            Text("Connections")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(Color("TextPrimary"))
-                .accessibilityAddTraits(.isHeader)
             HStack {
                 CodeGlassRoundButton(icon: "chevron.left", label: "Back") { dismiss() }
                 Spacer()
@@ -146,7 +152,11 @@ struct ConnectionsSettingsView: View {
     }
 
     private var pageContent: some View {
-        PhoneSettingsPage(title: "Connections") {
+        // Header = 44 pt back button + 4 pt vertical padding each side = 52 pt tall, directly
+        // above this page, so its centre is 26 pt above the page's top. Title starts after the
+        // back button: 12 pt padding + 44 pt + gap. An open search field sits between the
+        // header and the page, so the centre moves up by its height.
+        PhoneSettingsPage(title: "Connections", chrome: .overlay(barCenter: -26 - searchFieldHeight, leading: CodeGlassRoundButton.dockLeading)) {
             SettingsDescription(text: "Everything Allternit uses, in one place. Each one connects the same way and shows the same status.")
             if let loadError = store.loadError {
                 SettingsErrorBanner(message: "Couldn't load your connections. \(loadError)")

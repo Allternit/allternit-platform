@@ -207,8 +207,9 @@ struct CodeSessionsOverview: View {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let items = q.isEmpty ? result.items : result.items.filter { ($0.name ?? "").lowercased().contains(q) }
         return ZStack(alignment: .top) {
-            // The block title docks into the header's centre as the list scrolls.
-            DockingTitleList(title: "Code sessions", chrome: .overlay(barCenter: windowSafeTop + 30)) {
+            // The block title docks into the header, 12 pt after the back button, as the list scrolls (A1).
+            DockingTitleList(title: "Code sessions",
+                             chrome: .overlay(barCenter: windowSafeTop + 30, leading: CodeGlassRoundButton.dockLeading)) {
                 if searching || !query.isEmpty {
                     ProjectsSearchField(query: $query, placeholder: "Search code").plainCodeRow()
                 }
