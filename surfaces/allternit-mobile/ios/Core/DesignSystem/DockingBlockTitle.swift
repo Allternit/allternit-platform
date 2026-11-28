@@ -671,7 +671,7 @@ extension View {
 
 /// Animates the 7 pt subtitle raise over 0.2 s when `hasSub` changes while docked
 /// (Canvas does not interpolate its own inputs; this re-runs the body per frame).
-private struct DockRaiseHost<Content: View>: View, Animatable {
+private struct DockRaiseHost<Content: View>: View, @preconcurrency Animatable {
     var raise: CGFloat
     let content: (CGFloat) -> Content
     init(raise: CGFloat, @ViewBuilder content: @escaping (CGFloat) -> Content) {
