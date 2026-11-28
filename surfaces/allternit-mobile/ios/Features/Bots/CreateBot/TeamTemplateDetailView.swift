@@ -4,7 +4,7 @@ import SwiftUI
 /// The implementation lands with the "start a team" step; the detail view only
 /// shows its button when a starter is passed in, so nothing unfinished ships.
 protocol TeamTemplateStarter {
-    func start(_ template: MeetTeamTemplate) async throws
+    func start(_ template: MeetTeamTemplate, brief: String) async throws
 }
 
 /// One team template: what it is, its bots, the plan in order, routines in
@@ -16,6 +16,8 @@ struct TeamTemplateDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var starting = false
     @State private var startError: String?
+    @State private var brief = ""
+    private var briefReady: Bool { !brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var botNames: [String] {
         let templates = MeetBotCatalog.shared.templates
@@ -95,13 +97,36 @@ struct TeamTemplateDetailView: View {
                         .foregroundColor(.red)
                 }
 
+                if starter != nil {
+                    section(template.brief.label) {
+                        ZStack(alignment: .topLeading) {
+                            if brief.isEmpty {
+                                Text(template.exampleGoal)
+                                    .font(.system(size: 14))
+                                    .foregroundColor(Color("TextTertiary"))
+                                    .padding(.horizontal, 17).padding(.vertical, 20)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
+                            TextEditor(text: $brief)
+                                .font(.system(size: 14))
+                                .foregroundColor(Color("TextPrimary"))
+                                .scrollContentBackground(.hidden)
+                                .padding(8)
+                                .frame(minHeight: 96)
+                                .accessibilityLabel("What should this team work on?")
+                        }
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))
+                    }
+                }
+
                 if let starter {
                     Button {
                         starting = true
                         startError = nil
                         Task {
                             do {
-                                try await starter.start(template)
+                                try await starter.start(template, brief: brief)
                                 starting = false
                                 dismiss()
                             } catch {
@@ -120,7 +145,8 @@ struct TeamTemplateDetailView: View {
                         .background(Capsule().fill(Color("TextPrimary")))
                     }
                     .buttonStyle(.plain)
-                    .disabled(starting)
+                    .disabled(starting || !briefReady)
+                    .opacity(briefReady ? 1 : 0.5)
                 }
             }
             .padding(20)

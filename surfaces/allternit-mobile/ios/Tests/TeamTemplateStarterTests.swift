@@ -19,6 +19,10 @@ private final class StubTeamAPI: TeamStartAPI {
         calls.append("project"); return "proj-1"
     }
     func setProjectBots(projectId: String, botIds: [String]) async throws { calls.append("setBots:\(botIds.count)") }
+    var started: [(threadId: String, text: String)] = []
+    func startThreads(projectId: String, threads: [(threadId: String, text: String)]) async throws {
+        calls.append("start:\(threads.count)"); started = threads
+    }
     func createThread(_ thread: TeamThreadDraft) async throws -> String {
         n += 1; calls.append("thread:\(thread.title)"); threads.append(thread); return "t\(n)"
     }
@@ -30,7 +34,7 @@ final class TeamTemplateStarterTests: XCTestCase {
     func testStartOrderBotsProjectBotsThreadsThenPausedRoutines() async throws {
         let template = try XCTUnwrap(team)
         let api = StubTeamAPI()
-        try await TeamTemplateStarterImpl(api: api).start(template)
+        try await TeamTemplateStarterImpl(api: api).start(template, brief: "Ship the billing fix")
         let firstBot = api.calls.firstIndex(where: { $0.hasPrefix("bot:") })
         let project = try XCTUnwrap(api.calls.firstIndex(of: "project"))
         let setBots = try XCTUnwrap(api.calls.firstIndex(where: { $0.hasPrefix("setBots:") }))
@@ -43,12 +47,17 @@ final class TeamTemplateStarterTests: XCTestCase {
         // Team routines come after the last thread (bot-template routines come with their bots, before the project).
         let teamRoutines = api.calls.indices.filter { api.calls[$0].hasPrefix("routine:") && $0 > lastThread }
         XCTAssertEqual(teamRoutines.count, template.routines.filter { $0.cron != nil || $0.event != nil }.count)
+        // The kickoff is last, for the roots only, and carries the brief.
+        let roots = template.plan.filter { $0.dependsOn.isEmpty }
+        XCTAssertEqual(api.calls.last, "start:\(roots.count)")
+        XCTAssertEqual(api.started.count, roots.count)
+        XCTAssertTrue(api.started.allSatisfy { $0.text.contains("Ship the billing fix") })
     }
 
     func testThreadsFollowDependsOnOrderAndCarryChecklist() async throws {
         let template = try XCTUnwrap(team)
         let api = StubTeamAPI()
-        try await TeamTemplateStarterImpl(api: api).start(template)
+        try await TeamTemplateStarterImpl(api: api).start(template, brief: "Ship the billing fix")
         XCTAssertEqual(api.threads.map(\.title), template.plan.map(\.title))
         for (step, thread) in zip(template.plan, api.threads) {
             XCTAssertEqual(thread.dependsOn.count, step.dependsOn.count)
@@ -58,12 +67,23 @@ final class TeamTemplateStarterTests: XCTestCase {
         }
     }
 
+    func testEmptyBriefIsRefusedBeforeAnythingIsMade() async throws {
+        let template = try XCTUnwrap(team)
+        let api = StubTeamAPI()
+        do {
+            try await TeamTemplateStarterImpl(api: api).start(template, brief: "  \n")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertTrue(api.calls.isEmpty)
+        }
+    }
+
     func testFailureNamesWhatWasMade() async throws {
         let template = try XCTUnwrap(team)
         let api = StubTeamAPI()
         api.failProject = true
         do {
-            try await TeamTemplateStarterImpl(api: api).start(template)
+            try await TeamTemplateStarterImpl(api: api).start(template, brief: "Ship the billing fix")
             XCTFail("expected an error")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("create the project"))

@@ -751,6 +751,20 @@ final class BotProjectClient: @unchecked Sendable {
         return created.thread.id
     }
 
+    /// `POST /api/v1/projects/:id/start` { threads: [{ threadId, text }] } (coordinator.ts:61,
+    /// startProjectThreads): the coordinator starts the threads in the background.
+    /// Returns the thread ids it accepted plus those already working.
+    @discardableResult
+    func startThreads(projectId: String, threads: [(threadId: String, text: String)]) async throws -> [String] {
+        struct Item: Encodable { let threadId: String; let text: String }
+        struct Body: Encodable { let threads: [Item] }
+        struct Result: Decodable { let accepted: [String]?; let skipped: [String]? }
+        let r: Result = try await client.post(
+            path: "projects/\(Self.escape(projectId))/start",
+            body: Body(threads: threads.map { Item(threadId: $0.threadId, text: $0.text) }))
+        return (r.accepted ?? []) + (r.skipped ?? [])
+    }
+
     // MARK: Routines
 
     func routines(projectId: String) async throws -> [ProjectRoutineRow] {

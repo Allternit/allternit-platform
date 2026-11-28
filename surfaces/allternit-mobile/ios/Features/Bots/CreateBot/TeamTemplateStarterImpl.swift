@@ -9,6 +9,7 @@ protocol TeamStartAPI {
     func createProject(title: String, description: String, metadata: String) async throws -> String
     func setProjectBots(projectId: String, botIds: [String]) async throws
     func createThread(_ thread: TeamThreadDraft) async throws -> String
+    func startThreads(projectId: String, threads: [(threadId: String, text: String)]) async throws
 }
 
 struct LiveTeamStartAPI: TeamStartAPI {
@@ -36,6 +37,10 @@ struct LiveTeamStartAPI: TeamStartAPI {
     func createThread(_ thread: TeamThreadDraft) async throws -> String {
         try await BotProjectClient.shared.createThread(thread)
     }
+
+    func startThreads(projectId: String, threads: [(threadId: String, text: String)]) async throws {
+        try await BotProjectClient.shared.startThreads(projectId: projectId, threads: threads)
+    }
 }
 
 struct TeamStartError: LocalizedError {
@@ -54,9 +59,9 @@ struct TeamTemplateStarterImpl: TeamTemplateStarter {
     /// Called on the main actor with the new project's id and title.
     var onStarted: (@MainActor (_ projectId: String, _ title: String) -> Void)? = nil
 
-    func start(_ template: MeetTeamTemplate) async throws {
-        // The detail view has no brief field yet; the template's example goal is the objective.
-        let brief = template.exampleGoal.trimmingCharacters(in: .whitespacesAndNewlines)
+    func start(_ template: MeetTeamTemplate, brief rawBrief: String) async throws {
+        let brief = rawBrief.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !brief.isEmpty else { throw TeamStartError("\(template.brief.label) is needed to start this team.") }
         var made: [String] = []
         func fail(_ error: Error, _ part: String) -> TeamStartError {
             let why = FriendlyErrorMessage.from(error.localizedDescription)
@@ -128,8 +133,26 @@ struct TeamTemplateStarterImpl: TeamTemplateStarter {
                                               prompt: r.prompt, cron: r.cron, event: r.event, enabled: false)
             }
         }
+        // Start the roots (apply.ts:216-240): work begins now. The coordinator runs them in the
+        // background and starts dependents. A refusal leaves the threads startable from Project home.
+        let roots = template.plan.filter { $0.dependsOn.isEmpty }.compactMap { step in
+            threadIds[step.id].map { (threadId: $0, text: Self.kickoffMessage(template, step, brief)) }
+        }
+        if !roots.isEmpty { try? await api.startThreads(projectId: projectId, threads: roots) }
         AgentHubStore.shared.fetchAgentsIfNeeded(force: true)
         if let onStarted { await onStarted(projectId, title) }
+    }
+
+    /// `kickoffMessage` (apply.ts:122): objective, the brief, what it hands on, gate, checklist.
+    static func kickoffMessage(_ team: MeetTeamTemplate, _ step: MeetTeamPlanStep, _ brief: String) -> String {
+        var lines = ["\(step.title): \(step.objective)", "", "\(team.brief.label) \(brief.trimmingCharacters(in: .whitespacesAndNewlines))"]
+        if let output = step.output { lines += ["", "Hand on: \(output)."] }
+        if step.approvalGate { lines += ["", "Stop and ask me to approve before this result moves on."] }
+        if !step.checklist.isEmpty {
+            lines += ["", "End your report with this checklist, marking [x] only for steps you actually finished:", "Checklist:"]
+            for (i, text) in step.checklist.enumerated() { lines.append("[ ] \(i + 1). \(text)") }
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// `JSON.stringify({ kind, template, templateVersion, objective })` (apply.ts:158).
