@@ -124,3 +124,12 @@ CREATE TABLE IF NOT EXISTS kernel_secret_hosts (
     last_used_at      TEXT NOT NULL,
     PRIMARY KEY (owner_user_id, tenant, secret_ref, host)
 );
+
+-- Plan step 11a: the old approval stores write through approval_requests. Additive only.
+-- A kernel row points back at its old row with (source_store, source_ref).
+CREATE INDEX IF NOT EXISTS idx_approval_requests_source
+    ON approval_requests (source_store, source_ref);
+
+-- factory_approvals (V238) keeps the kernel request id; NULL for rows made before step 11a
+-- (they get one lazily on their first resolve).
+ALTER TABLE factory_approvals ADD COLUMN kernel_request_id TEXT;
