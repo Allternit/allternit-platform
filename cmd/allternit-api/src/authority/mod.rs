@@ -47,7 +47,9 @@ pub fn kernel_scope(user: &crate::auth::AuthUser) -> String {
 /// The caller's organization id, else its tenant id (empty strings count as none). This is the
 /// value `execute_tool_internal` and the MCP server already receive as their org id.
 pub fn org_or_tenant(user: &crate::auth::AuthUser) -> Option<&str> {
-    let nonempty = |v: Option<&str>| v.map(str::trim).filter(|s| !s.is_empty());
+    fn nonempty(v: Option<&str>) -> Option<&str> {
+        v.map(str::trim).filter(|s| !s.is_empty())
+    }
     nonempty(user.organization_id.as_deref()).or_else(|| nonempty(user.tenant_id.as_deref()))
 }
 
