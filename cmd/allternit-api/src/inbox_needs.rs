@@ -20,6 +20,7 @@
 //! | `factory_approval` | `factory_approvals` pending (a Factory node waiting on you) | approve / reject |
 //! | `gizzi_permission` | `cowork_approvals` from a coding session's permission ask (`source = gizzi-permission`) | approve / deny |
 //! | `attention`   | `attention_items` unresolved (failed or missed routine, no bot, lost run record …) | retry / dismiss |
+//! | `kernel_approval` | `approval_requests` open + unexpired, assigned to the caller (AllternitOS kernel) | snooze only; decide via `POST /kernel/approvals/resolve` |
 //! | `memory_import` | active `memory_facts` not yet in the Memory Drive (no import yet) | open Settings → Memory |
 //!
 //! `inbox_state` (V232) only remembers dismissals and snoozes. Routes live in
@@ -32,6 +33,11 @@
 //! when known, `trust`. Items on a bot thread carry `sessionId`. An approve
 //! that sends a `contentHash` that no longer matches answers 409
 //! `{"error":"changed"}` and approves nothing.
+//!
+//! A `kernel_approval` row (id `kernel:<request_id>`) carries `kernel {requestId, runId, assignee,
+//! actionClass, actionSummary, actionHash, deadline, humanOnly}` (CONTRACT 6.4). Approve and
+//! dismiss on it answer 409 `USE_KERNEL_ROUTE`: only `/api/v1/kernel/approvals/resolve`
+//! decides it (human session + presence). Snooze hides it; its deadline still applies.
 
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
@@ -185,6 +191,24 @@ fn with_provenance(it: &mut Value, detail: &Value) {
 pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlite::Result<Vec<Value>> {
     let now = Utc::now();
     let mut out: Vec<Value> = Vec::new();
+
+    // Kernel approval requests (AllternitOS): pending and unexpired only. Expired ones drop out
+    // here and get their `expired` receipt from `authority::routes::sweep_expired`.
+    for k in crate::authority::approvals::pending_requests(conn, user_id, now)? {
+        let summary = k["actionSummary"].as_str().unwrap_or("").to_string();
+        let mut it = item(
+            format!("kernel:{}", k["requestId"].as_str().unwrap_or("")), "kernel_approval", "kernel", "", "", None, None,
+            summary.clone(), k["createdAt"].as_str().unwrap_or(""), ("open", "Review"), false,
+        );
+        it["title"] = json!(summary);
+        it["actions"] = json!(["snooze"]);
+        it["attentionId"] = k["attentionId"].clone();
+        it["kernel"] = json!({
+            "requestId": k["requestId"], "runId": k["runId"], "assignee": k["assignee"], "actionClass": k["actionClass"],
+            "actionSummary": k["actionSummary"], "actionHash": k["actionHash"], "deadline": k["deadline"], "humanOnly": k["humanOnly"],
+        });
+        out.push(it);
+    }
 
     // Held outbound email.
     let mut st = conn.prepare(
@@ -577,6 +601,21 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
     Ok(out)
 }
 
+const KERNEL_ID_PREFIX: &str = "kernel:";
+
+/// A kernel row is decided only by `POST /api/v1/kernel/approvals/resolve` (human session,
+/// presence, action hash). The legacy verbs never touch it.
+fn use_kernel_route(id: &str) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": "This is a kernel approval. Decide it with POST /api/v1/kernel/approvals/resolve; the inbox approve and dismiss verbs cannot resolve it.",
+            "code": "USE_KERNEL_ROUTE", "id": id, "route": "/api/v1/kernel/approvals/resolve",
+        })),
+    )
+        .into_response()
+}
+
 fn err(status: StatusCode, code: &str, msg: &str) -> Response {
     (status, Json(json!({ "error": msg, "code": code }))).into_response()
 }
@@ -628,7 +667,17 @@ fn body(b: Option<Json<ActBody>>) -> ActBody {
     b.map(|Json(b)| b).unwrap_or_default()
 }
 
-async fn approve(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(id): Path<String>, headers: axum::http::HeaderMap, b: Option<Json<ActBody>>) -> Response {
+async fn approve(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    Path(id): Path<String>,
+    headers: axum::http::HeaderMap,
+    b: Option<Json<ActBody>>,
+) -> Response {
+    if id.starts_with(KERNEL_ID_PREFIX) {
+        return use_kernel_route(&id);
+    }
     let b = body(b);
     let approve = match b.decision.as_deref() {
         None | Some("approve") => true,
@@ -666,7 +715,8 @@ async fn approve(State(state): State<Arc<AppState>>, Extension(user): Extension<
         "approval" | "held_send" => {
             let aid = id.trim_start_matches("approval:").to_string();
             let tx = crate::gateway_runner::transport(&state);
-            match crate::gateway_runner::respond_approval(&state.db, tx.as_ref(), &user.user_id, &aid, if approve { "approve" } else { "deny" }, ("user", &user.user_id)).await {
+            let gate = crate::authority::adapters::gate(&state, &headers, &user, credential.is_some()).await;
+            match crate::gateway_runner::respond_approval(&state.db, tx.as_ref(), &user.user_id, &aid, if approve { "approve" } else { "deny" }, ("user", &user.user_id), &gate).await {
                 Err(e) => Err(e.into_response()),
                 Ok(v) if approve && it["kind"] == "held_send" => {
                     // A held iMessage already ran its send inside respond_approval.
@@ -700,14 +750,15 @@ async fn approve(State(state): State<Arc<AppState>>, Extension(user): Extension<
         }
         "factory_approval" => {
             let aid = id.trim_start_matches("factory:");
-            match crate::factory_approvals::resolve(&state, aid, approve, &user.user_id, crate::factory_approvals::Provenance::app(), None).await {
+            let gate = crate::authority::adapters::gate(&state, &headers, &user, credential.is_some()).await;
+            match crate::factory_approvals::resolve(&state, aid, approve, &user.user_id, &gate, crate::factory_approvals::Provenance::app(), None).await {
                 Ok(a) => Ok(json!({ "state": a.state, "approval": a.to_json() })),
                 Err(e) => Err(e.into_response()),
             }
         }
         "gizzi_permission" => {
             let rid = id.trim_start_matches("permission:");
-            crate::cowork_routes::decide_from_inbox(&state, &user, &headers, rid, approve).await
+            crate::cowork_routes::decide_from_inbox(&state, &user, credential.clone(), &headers, rid, approve).await
         }
         _ => Err(err(StatusCode::BAD_REQUEST, "NOT_APPROVABLE", "open this item to deal with it, or dismiss it")),
     };
@@ -782,6 +833,9 @@ async fn send_held(state: &Arc<AppState>, owner: &str, approval_id: &str) -> Val
 }
 
 async fn dismiss(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(id): Path<String>) -> Response {
+    if id.starts_with(KERNEL_ID_PREFIX) {
+        return use_kernel_route(&id);
+    }
     let it = match find(&state, &user.user_id, &id) {
         Ok(i) => i,
         Err(r) => return r,
@@ -1233,5 +1287,154 @@ mod tests {
         let (dismissed, decision): (i64, Option<String>) = c.query_row("SELECT dismissed, decision FROM cowork_approvals WHERE id = 'per_9'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((dismissed, decision.as_deref()), (1, Some("rejected")));
         assert!(collect(&c, "user-a", 30).unwrap().iter().all(|i| i["id"] != "permission:per_9"));
+    }
+
+    fn kernel_req(c: &Connection, id: &str, owner: &str, class: &str, assignee: &str, deadline_in_min: i64) {
+        let dl = (Utc::now() + Duration::minutes(deadline_in_min)).to_rfc3339();
+        c.execute(
+            "INSERT INTO approval_requests (request_id, owner_user_id, caller_kind, source_store, run_id, principal, assignee, action_class,
+                 action_summary, action_payload, action_hash, deadline, on_expiry, attention_id, check_id, status, token_ttl_secs, created_at)
+             VALUES (?1, ?2, 'run', 'kernel', 'run_1', 'agent_1', ?3, ?4, 'Send invoice in_1 for $40.00', '{}', 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', ?5, 'reject', ?6, 'chk_1', 'open', 300, ?7)",
+            params![id, owner, assignee, class, dl, format!("att_{id}"), ago(1)],
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn kernel_request_is_in_the_feed_with_its_kernel_object() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        kernel_req(&c, "apr_1", "user-a", "money", "owner", 30);
+        kernel_req(&c, "apr_2", "user-a", "file_write", "user-a", 30);
+        kernel_req(&c, "apr_other", "user-b", "money", "owner", 30);
+        kernel_req(&c, "apr_elsewhere", "user-a", "money", "someone-else", 30);
+        let items = collect(&c, "user-a", 30).unwrap();
+        let rows: Vec<&Value> = items.iter().filter(|i| i["kind"] == "kernel_approval").collect();
+        assert_eq!(rows.len(), 2, "own pending requests only: {items:?}");
+        let m = rows.iter().find(|i| i["id"] == "kernel:apr_1").unwrap();
+        assert_eq!(m["title"], "Send invoice in_1 for $40.00");
+        assert_eq!(m["attentionId"], "att_apr_1");
+        assert_eq!(m["actions"], json!(["snooze"]));
+        let k = &m["kernel"];
+        assert_eq!((k["requestId"].as_str(), k["runId"].as_str(), k["assignee"].as_str(), k["actionClass"].as_str()), (Some("apr_1"), Some("run_1"), Some("owner"), Some("money")));
+        assert_eq!((k["actionSummary"].as_str(), k["actionHash"].as_str(), k["humanOnly"].as_bool()), (Some("Send invoice in_1 for $40.00"), Some("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), Some(true)));
+        assert!(k["deadline"].as_str().is_some());
+        let f = rows.iter().find(|i| i["id"] == "kernel:apr_2").unwrap();
+        assert_eq!(f["kernel"]["humanOnly"], false);
+    }
+
+    #[tokio::test]
+    async fn approve_and_dismiss_on_a_kernel_row_answer_409_and_resolve_nothing() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        kernel_req(&c, "apr_1", "user-a", "money", "owner", 30);
+        let app = Router::new().merge(needs_router()).with_state(st.clone());
+        for verb in ["approve", "dismiss"] {
+            let (s, v) = call(&app, "user-a", &format!("/inbox/kernel:apr_1/{verb}"), json!({})).await;
+            assert_eq!(s, StatusCode::CONFLICT, "{verb}: {v}");
+            assert_eq!(v["code"], "USE_KERNEL_ROUTE");
+            assert_eq!(v["route"], "/api/v1/kernel/approvals/resolve");
+        }
+        let (s, _) = call(&app, "user-a", "/inbox/kernel:apr_1/approve", json!({ "decision": "deny" })).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        let status: String = c.query_row("SELECT status FROM approval_requests WHERE request_id = 'apr_1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(status, "open");
+        assert!(collect(&c, "user-a", 30).unwrap().iter().any(|i| i["id"] == "kernel:apr_1"), "still in the feed");
+        // Snooze is allowed and hides it.
+        let (s, _) = call(&app, "user-a", "/inbox/kernel:apr_1/snooze", json!({ "minutes": 10 })).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(collect(&c, "user-a", 30).unwrap().iter().all(|i| i["id"] != "kernel:apr_1"));
+    }
+
+    #[tokio::test]
+    async fn expired_kernel_request_is_not_in_the_feed() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        kernel_req(&c, "apr_old", "user-a", "money", "owner", -5);
+        kernel_req(&c, "apr_new", "user-a", "money", "owner", 30);
+        let ids: Vec<String> = collect(&c, "user-a", 30).unwrap().iter().filter(|i| i["kind"] == "kernel_approval").map(|i| i["id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ids, ["kernel:apr_new"]);
+        // The direct list agrees with the feed.
+        let list = crate::authority::approvals::pending_requests(&c, "user-a", Utc::now()).unwrap();
+        assert_eq!(list.len(), 1);
+    }
+
+    // ---- plan step 11a: cowork_approvals through the authority kernel
+
+    async fn call_with(app: &Router, user_id: &str, path: &str, body: Value, headers: &[(&str, String)]) -> (StatusCode, Value) {
+        let mut req = Request::builder().method("POST").uri(path).header("content-type", "application/json").extension(user(user_id));
+        for (k, v) in headers {
+            req = req.header(*k, v.as_str());
+        }
+        let resp = app.clone().oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    const CW_KERNEL_ROWS: &str = "SELECT COUNT(*) FROM approval_requests WHERE source_store = 'cowork' AND source_ref = ?1";
+    const CW_KERNEL_APPROVED: &str = "SELECT COUNT(*) FROM approval_requests WHERE source_store = 'cowork' AND source_ref = ?1 AND status = 'approved'";
+    const CW_APPROVE_RECEIPTS: &str = "SELECT COUNT(*) FROM kernel_receipts WHERE kind = 'approval' AND decision = 'approve' AND json_extract(payload, '$.request_id') IN (SELECT request_id FROM approval_requests WHERE source_store = 'cowork' AND source_ref = ?1)";
+
+    fn cw_count(c: &Connection, sql: &str, id: &str) -> i64 {
+        c.query_row(sql, params![id], |r| r.get(0)).unwrap()
+    }
+
+    fn permission_ask(st: &Arc<AppState>, id: &str) {
+        let c = st.db.connect().unwrap();
+        let content = json!({ "actionId": id, "sessionId": "", "summary": "edit requested by edit", "toolName": "edit", "requestId": id, "details": { "actionType": "edit", "target": "src/a.rs" } }).to_string();
+        crate::v1_routes::record_gizzi_permission_ask(&c, "user-a", id, &content).unwrap();
+        crate::authority::adapters::cowork::link_row(&st.db, id);
+    }
+
+    /// A person approving a coding-session ask from the inbox resolves its kernel row: one
+    /// `approval_requests` row, one approve receipt (whatever happens to the gizzi relay).
+    #[tokio::test]
+    async fn cowork_inbox_approve_writes_one_kernel_row_and_one_receipt() {
+        let st = setup().await;
+        permission_ask(&st, "per_k1");
+        let c = st.db.connect().unwrap();
+        assert_eq!(cw_count(&c, CW_KERNEL_ROWS, "per_k1"), 1, "create opened one kernel request");
+        let app = Router::new().merge(needs_router()).with_state(st.clone());
+        let proof = crate::subscription_routes::test_desktop_proof();
+        let (s, v) = call_with(&app, "user-a", "/inbox/permission:per_k1/approve", json!({}), &[("x-allternit-human-proof", proof)]).await;
+        assert!(s == StatusCode::OK || s == StatusCode::BAD_GATEWAY, "{s} {v}");
+        assert_eq!(cw_count(&c, CW_KERNEL_ROWS, "per_k1"), 1);
+        assert_eq!(cw_count(&c, CW_KERNEL_APPROVED, "per_k1"), 1);
+        assert_eq!(cw_count(&c, CW_APPROVE_RECEIPTS, "per_k1"), 1);
+    }
+
+    /// An agent credential deciding a cowork card is refused with 403; the card stays open and
+    /// the kernel row unresolved.
+    #[tokio::test]
+    async fn cowork_inbox_refuses_agent_credentials() {
+        let st = setup().await;
+        permission_ask(&st, "per_k2");
+        let app = Router::new().merge(needs_router()).with_state(st.clone());
+        let (s, v) = call_with(&app, "user-a", "/inbox/permission:per_k2/approve", json!({}), &[("x-allternit-agent-id", "agent_1".into())]).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+        let c = st.db.connect().unwrap();
+        let dismissed: i64 = c.query_row("SELECT dismissed FROM cowork_approvals WHERE id = 'per_k2'", [], |r| r.get(0)).unwrap();
+        assert_eq!(dismissed, 0);
+        assert_eq!(cw_count(&c, CW_KERNEL_APPROVED, "per_k2"), 0);
+        assert_eq!(cw_count(&c, CW_APPROVE_RECEIPTS, "per_k2"), 0);
+    }
+
+    /// The gateway `approval` item in the inbox: a machine credential is refused before the
+    /// gateway row or its kernel row move.
+    #[tokio::test]
+    async fn gateway_inbox_item_refuses_agent_credentials() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        thread(&c, "t-k", "bot-a", "user-a", "needs_you", "");
+        let cx = crate::gateway_runner::Cx { owner: "user-a".into(), thread_id: "t-k".into(), bot_id: "bot-a".into(), generation: 1, session_id: String::new(), exec: json!({}) };
+        let aid = crate::gateway_runner::create_approval(&st.db, &cx, "allternit", "post to slack", None, json!({ "text": "hi" }), None).unwrap_or_else(|_| panic!("create_approval"));
+        let app = Router::new().merge(needs_router()).with_state(st.clone());
+        let (s, v) = call_with(&app, "user-a", &format!("/inbox/approval:{aid}/approve"), json!({}), &[("x-allternit-agent-id", "agent_1".into())]).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+        let state: String = c.query_row("SELECT state FROM gateway_approvals WHERE id = ?1", params![aid], |r| r.get(0)).unwrap();
+        assert_eq!(state, "pending");
+        let approved: i64 = c.query_row("SELECT COUNT(*) FROM approval_requests WHERE source_store = 'gateway' AND source_ref = ?1 AND status = 'approved'", params![aid], |r| r.get(0)).unwrap();
+        assert_eq!(approved, 0);
     }
 }

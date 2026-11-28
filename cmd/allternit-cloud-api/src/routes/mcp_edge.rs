@@ -1345,6 +1345,55 @@ impl<'a> ProdBackend<'a> {
     fn new(state: &'a Arc<ApiState>) -> Self {
         Self { state, events: crate::routes::mcp_events::PgEventsStore { db: &state.db }, skills: crate::routes::cloud_skills::PgSkillStore { db: &state.db }, apps: super::mcp_edge_apps::PgAppsStore { state } }
     }
+
+    /// The authority kernel's one check for a project key's server-side tool call (phone, mail,
+    /// `decide`, `respond`). `Ok(args)` = run it with these arguments (`kernel_approval_token`
+    /// taken out); `Err(refusal)` = do not run it (it carries the approval request id). Shadow
+    /// mode records and returns `Ok`.
+    ///
+    /// Phone holds count as the approval: `phone.sms.send` / `phone.call.dial` always wait on the
+    /// owner's Desktop phone guard (the owner approves there; the device verifies), and a retry
+    /// with `hold_id` carries a hold the owner approved. The hold's resolution is written to the
+    /// owner's cloud chain when the Desktop reports it (`phones::on_approval_event`).
+    async fn kernel_gate(&self, key: &crate::routes::platform_v1::PlatformCaller, name: &str, args: &Value) -> Result<Value, Value> {
+        let (args, token) = crate::kernel_approvals::split_token(args);
+        let c = crate::kernel_tools::edge_class(name, &args);
+        let hold = phone_hold(name, &args);
+        let tool = crate::kernel::Tool {
+            surface: "mcp_edge",
+            name,
+            args: &args,
+            class: c.class,
+            known: c.known,
+            approved_by: hold.as_deref(),
+            ask_to: Some(crate::kernel_approvals::AskTo { project_id: &key.project_id, assignee: Some(&key.owner_user_id) }),
+            token: token.as_deref(),
+        };
+        match crate::kernel::check(&self.state.db, &key.owner_user_id, &format!("edge:{}", key.key_id), &tool).await.refusal() {
+            Some(refusal) => Err(refusal),
+            None => Ok(args),
+        }
+    }
+}
+
+/// The phone hold that stands in for the kernel approval on a phone tool, if any: the Desktop
+/// phone guard's own hold for SMS, dial and device-control input, or the approved `hold_id` of a retry.
+fn phone_hold(name: &str, args: &Value) -> Option<String> {
+    if !name.starts_with("phone_") {
+        return None;
+    }
+    if let Some(h) = args.get("hold_id").and_then(Value::as_str).map(str::trim).filter(|h| !h.is_empty() && h.len() <= 128) {
+        return Some(format!("phone_hold:{h}"));
+    }
+    match (name, args.get("name").and_then(Value::as_str)) {
+        ("phone_tool", Some("phone.sms.send" | "phone.call.dial")) => Some("phone_hold:device_guard".to_string()),
+        // Device-control taps, typing and app opens: the device's own phone guard is the gate, the
+        // cloud records the receipt. Payments and anything that leaves the device as a message
+        // (SMS/dial above aside) and agent runs (`phone_task`, `phone_skill_run`) stay under the kernel.
+        ("phone_tap" | "phone_type" | "phone_open_app", _) => Some("phone_hold:device_guard".to_string()),
+        ("phone_tool", Some("phone.tap" | "phone.type" | "phone.swipe" | "phone.open_app" | "phone.key" | "phone.back" | "phone.home")) => Some("phone_hold:device_guard".to_string()),
+        _ => None,
+    }
 }
 
 #[async_trait::async_trait]
@@ -1382,22 +1431,29 @@ impl EdgeBackend for ProdBackend<'_> {
 
     async fn phone_call(&self, key: &crate::routes::platform_v1::PlatformCaller, name: &str, args: &Value) -> Value {
         use crate::routes::platform_v1::phones;
+        let args = match self.kernel_gate(key, name, args).await {
+            Ok(a) => a,
+            Err(refusal) => return json!({ "content": [{ "type": "text", "text": refusal.to_string() }], "structuredContent": refusal, "isError": true }),
+        };
         let host = phones::ProdPhoneHost(self.state.clone());
-        phones::mcp_result(phones::mcp_call(&self.state.db, &host, key, name, args).await)
+        phones::mcp_result(phones::mcp_call(&self.state.db, &host, key, name, &args).await)
     }
     // ─── mail tools (scope `mail`) ───
     async fn mail_tool(&self, key: &crate::routes::platform_v1::PlatformCaller, name: &str, args: &Value) -> Result<Value, String> {
         use crate::routes::platform_v1::mailboxes;
-        mailboxes::mcp_call(self.state, key, &mailboxes::ProdMailHost, name, args).await.map_err(|e| format!("{}: {}", e.code, e.message))
+        let args = self.kernel_gate(key, name, args).await.map_err(|r| r.to_string())?;
+        mailboxes::mcp_call(self.state, key, &mailboxes::ProdMailHost, name, &args).await.map_err(|e| format!("{}: {}", e.code, e.message))
     }
 
     // ─── decide / respond tools ───
     async fn model_tool(&self, key: &crate::routes::platform_v1::PlatformCaller, name: &str, args: &Value) -> Result<Value, String> {
         use crate::routes::platform_v1 as p;
+        // `mcp_edge::model_tool_call` reaches here (also through `OwnedProdBackend`): one check per call.
+        let args = self.kernel_gate(key, name, args).await.map_err(|r| r.to_string())?;
         // Lanes 1 and 2 expose these two functions.
         let out = match name {
-            "decide" => p::decisions::decide_for_mcp(self.state, key, args.clone()).await,
-            _ => p::responses::respond_for_mcp(self.state, key, args.clone()).await,
+            "decide" => p::decisions::decide_for_mcp(self.state, key, args).await,
+            _ => p::responses::respond_for_mcp(self.state, key, args).await,
         };
         out.map_err(|e| format!("{}: {}", e.code, e.message))
     }
@@ -2423,5 +2479,53 @@ mod tests {
             assert!(headers[header::WWW_AUTHENTICATE].to_str().unwrap().contains("oauth-protected-resource"), "{u}");
         }
         std::env::remove_var("MCP_PUBLIC_URL");
+    }
+
+    #[tokio::test]
+    async fn edge_tools_get_one_kernel_check_shadow_records_enforce_refuses_ask_class() {
+        use crate::kernel::{set_test_kernel, Mode};
+        use crate::routes::test_support::{test_state, MockGateway};
+        let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
+        sqlx::raw_sql(include_str!("../../migrations_pg/171_kernel_approval_relay.sql")).execute(&state.db).await.unwrap();
+        let key = crate::routes::platform_v1::PlatformCaller {
+            project_id: "proj_e".into(),
+            project_env: crate::routes::platform_v1::ProjectEnv::Sandbox,
+            account_id: None,
+            key_id: "ak_proj_e".into(),
+            scopes: vec!["phones".into(), "mail".into(), "inference".into()],
+            owner_user_id: "owner_e".into(),
+            org_id: None,
+            plan: crate::routes::platform_v1::caller::Plan::Sandbox,
+            rpm_override: None,
+            call_cap_override: None,
+        };
+        let backend = ProdBackend::new(&state);
+        let count = || async { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM kernel_receipts WHERE principal = 'owner_e'").fetch_one(&state.db).await.unwrap() };
+        let sms = json!({ "serial": "S1", "name": "phone.sms.send", "arguments": { "to": "+1", "text": "hi" } });
+
+        // Shadow: recorded, not refused.
+        set_test_kernel(Some(Mode::Shadow));
+        assert!(backend.kernel_gate(&key, "phone_tool", &sms).await.is_ok());
+        assert_eq!(count().await, 1);
+
+        // Enforce: the SMS send and a tap pass on the device's phone guard (the owner approves it
+        // there, no second ask, receipt approved_by `phone_hold:device_guard`); a `phone_task`
+        // run and an unlisted tool are refused through the real executors with the action hash;
+        // a read and `respond` pass the gate.
+        set_test_kernel(Some(Mode::Enforce));
+        assert!(backend.kernel_gate(&key, "phone_tool", &sms).await.is_ok());
+        let tap = json!({ "serial": "S1", "x": 1, "y": 2 });
+        assert!(backend.kernel_gate(&key, "phone_tap", &tap).await.is_ok());
+        let task = json!({ "serial": "S1", "goal": "pay the invoice" });
+        let out = backend.phone_call(&key, "phone_task", &task).await;
+        assert_eq!(out["isError"], true);
+        assert_eq!(out["structuredContent"]["code"], "approval_required");
+        assert!(out["structuredContent"]["action_hash"].as_str().is_some_and(|h| h.starts_with("sha256:")));
+        let err = backend.mail_tool(&key, "mail_read_otp", &json!({})).await.unwrap_err();
+        assert!(err.contains("approval_required"), "{err}");
+        assert!(backend.kernel_gate(&key, "mail_read", &json!({})).await.is_ok());
+        assert!(backend.kernel_gate(&key, "respond", &json!({})).await.is_ok());
+        assert_eq!(count().await, 7, "one receipt per call");
+        set_test_kernel(None);
     }
 }

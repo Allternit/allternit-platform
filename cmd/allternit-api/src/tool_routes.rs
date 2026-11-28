@@ -111,6 +111,13 @@ pub struct ExecuteToolRequest {
     /// providers that support prompt caching (e.g. Anthropic).
     #[serde(default)]
     pub cache: Option<bool>,
+    /// An `ApprovalTokenV1.token` for an ask or human-only tool (authority kernel `check`). Kept
+    /// outside `args`, so it is not part of the hashed action.
+    #[serde(default)]
+    pub approval_token: Option<String>,
+    /// The run this call belongs to (receipt chain context).
+    #[serde(default)]
+    pub run_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -216,7 +223,7 @@ async fn execute_tool(
             );
         }
         PermissionAction::Ask => {
-            let approval_id = state.approval_store.create(&user.user_id, &body.tool, &body.args);
+            let approval_id = state.approval_store.create_in(&user.user_id, crate::authority::org_or_tenant(&user), &body.tool, &body.args);
             info!("Policy asked for approval '{}' for tool '{}'", approval_id, body.tool);
             return (
                 StatusCode::ACCEPTED,
@@ -235,7 +242,9 @@ async fn execute_tool(
 
     let cache_enabled = body.cache.unwrap_or(false);
 
-    let org_id = user.organization_id.as_deref().or(user.tenant_id.as_deref());
+    // Organization-or-tenant id: the server-tool org and the kernel chain scope (one rule,
+    // `authority::kernel_scope`).
+    let org_id = crate::authority::org_or_tenant(&user);
     let result = match execute_tool_internal(&state, &body, &user.user_id, org_id).await {
         Ok(result) => {
             let cache_control = tool_result_cache_control(&result, cache_enabled);
@@ -245,6 +254,14 @@ async fn execute_tool(
                 "execution_time_ms": start.elapsed().as_millis() as u64,
                 "cache_control": cache_control,
             })
+        }
+        // The authority kernel wants a person's approval first: same 202 shape as the policy ask.
+        Err(e) if crate::authority::check::is_approval_required(&e) => {
+            let mut out = serde_json::from_str::<Value>(&e).unwrap_or_else(|_| json!({}));
+            out["status"] = json!("approval_required");
+            out["tool"] = json!(body.tool);
+            out["kernel"] = json!(true);
+            return (StatusCode::ACCEPTED, Json(out));
         }
         Err(e) => {
             warn!("Tool '{}' failed: {}", body.tool, e);
@@ -259,10 +276,46 @@ async fn execute_tool(
     (StatusCode::OK, Json(result))
 }
 
+/// The person check and kernel write-through shared by approve and deny (plan step 11a).
+///
+/// Before step 11a these two routes took no `AuthUser` at all: any caller that passed the
+/// router's auth (an agent token, an API key) could approve any approval id. Now: only the
+/// record's owner (others read "not found"), only a person's session (agent, run, API-key,
+/// MCP and service credentials are refused), and the authority kernel resolves the linked
+/// `approval_requests` row first (one receipt).
+async fn decide_tool_execution(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    credential: Option<&crate::enterprise_auth::CredentialContext>,
+    headers: &HeaderMap,
+    id: &str,
+    approve: bool,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let not_found = || (StatusCode::NOT_FOUND, Json(json!({ "error": "Approval request not found" })));
+    match state.approval_store.get(id) {
+        Some(req) if req.user_id == user.user_id => {}
+        _ => return Err(not_found()),
+    }
+    let gate = crate::authority::adapters::gate(state, headers, user, credential.is_some()).await;
+    if let crate::authority::adapters::Gate::Refuse(why) = &gate {
+        return Err((StatusCode::FORBIDDEN, Json(json!({ "error": why, "code": "forbidden_caller" }))));
+    }
+    crate::authority::adapters::tool_approvals::resolve(state, &gate, id, approve, &user.user_id).await.map_err(|e| {
+        let status = if e.code == allternit_authority::ErrorCode::NotFound { StatusCode::NOT_FOUND } else if e.code == allternit_authority::ErrorCode::Conflict { StatusCode::CONFLICT } else { StatusCode::FORBIDDEN };
+        (status, Json(json!({ "error": e.message, "code": e.code, "receipt_id": e.receipt_id })))
+    })
+}
+
 async fn approve_tool_execution(
     State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    if let Err(refused) = decide_tool_execution(&state, &user, credential.as_ref().map(|c| &c.0), &headers, &id, true).await {
+        return refused;
+    }
     if state.approval_store.approve(&id) {
         (
             StatusCode::OK,
@@ -278,8 +331,14 @@ async fn approve_tool_execution(
 
 async fn deny_tool_execution(
     State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    if let Err(refused) = decide_tool_execution(&state, &user, credential.as_ref().map(|c| &c.0), &headers, &id, false).await {
+        return refused;
+    }
     if state.approval_store.deny(&id) {
         (
             StatusCode::OK,
@@ -295,10 +354,53 @@ async fn deny_tool_execution(
 
 // ─── Tool Implementations ───────────────────────────────────────────────────
 
-/// `pub(crate)`: also called by `mcp_server_routes.rs`'s `tools/call` handler,
+/// Every tool name the match in [`execute_tool_internal`] runs. A name missing here is refused as
+/// unknown before the kernel check, so the list can only fail closed.
+const NATIVE_TOOLS: &[&str] = &[
+    "shell.exec", "shell.eval", "bash", "code_execution", "file.read", "file.write", "file.list", "file.exists",
+    "file.remove", "system.info", "system.env", "http.get", "http.post", "document_to_markdown", "url_to_markdown",
+    "time.now", "echo", "api_capture_record", "api_capture_stop", "api_capture_replay", "computer_screenshot",
+    "computer_mouse", "computer_keyboard", "computer_shell", "computer_file_read", "computer_file_write",
+    "computer_create", "computer_list", "computer_start", "computer_stop", "computer_resize", "computer_clone",
+];
+
+/// Every tool result, `Ok` or `Err`, passes the authority kernel's one redactor before it is
+/// returned (plan step 10): the account's vault secrets and every value the kernel attached are
+/// masked, as is anything credential-shaped. An approved read of a `.env` or credential file
+/// (`file.read`, `computer_file_read`) also masks every assignment value. Callers: the HTTP route,
+/// MCP `tools/call`, the routine scheduler — all get the masked result.
+pub(crate) async fn execute_tool_internal(
+    state: &Arc<AppState>,
+    request: &ExecuteToolRequest,
+    user_id: &str,
+    tenant_id: Option<&str>,
+) -> Result<Value, String> {
+    let out = execute_tool_unredacted(state, request, user_id, tenant_id).await;
+    let redactor = crate::authority::secrets::result_redactor(user_id, request.run_id.as_deref());
+    let credential_read = matches!(request.tool.as_str(), "file.read" | "computer_file_read")
+        && request.args.get("path").and_then(Value::as_str).is_some_and(crate::authority::redact::is_credential_path);
+    match out {
+        Ok(mut v) if credential_read => {
+            mask_credential_file(&redactor, &mut v);
+            Ok(v)
+        }
+        other => redactor.result(other),
+    }
+}
+
+fn mask_credential_file(r: &crate::authority::redact::Redactor, v: &mut Value) {
+    match v {
+        Value::String(s) => *s = r.credential_file(s),
+        Value::Array(items) => items.iter_mut().for_each(|i| mask_credential_file(r, i)),
+        Value::Object(map) => map.values_mut().for_each(|i| mask_credential_file(r, i)),
+        _ => {}
+    }
+}
+
+/// `pub(crate)` via [`execute_tool_internal`]: also called by `mcp_server_routes.rs`'s `tools/call` handler,
 /// so the same tool set is reachable both as a plain REST call and as an
 /// MCP server tool — one registry, two front doors, same auth gate.
-pub(crate) async fn execute_tool_internal(
+async fn execute_tool_unredacted(
     state: &Arc<AppState>,
     request: &ExecuteToolRequest,
     user_id: &str,
@@ -313,14 +415,40 @@ pub(crate) async fn execute_tool_internal(
         ));
     }
 
+    // Authority kernel context (plan step 9). Every caller reaches this function, HTTP or not
+    // (MCP `tools/call`, the routine scheduler), so the gate lives here and not in the route.
+    // `tenant_id` is the caller's organization-or-tenant id (`authority::org_or_tenant`), so the
+    // chain scope matches `authority::kernel_scope` and the receipts route.
+    let kernel_ctx = crate::authority::check::CheckCtx::new(state.db.clone(), user_id, tenant_id)
+        .with_run_id(request.run_id.clone())
+        .with_token(request.approval_token.clone());
+
     // Server-side tools take precedence over native tools when registered for
-    // the caller's organization. They run inside the platform sandbox.
+    // the caller's organization. They run inside the platform sandbox, and are
+    // checked inside `execute_server_tool` once it knows the tool exists.
     if let Some(org_id) = tenant_id {
-        match crate::server_tool_routes::execute_server_tool(state, &request.tool, &request.args, org_id).await {
+        match crate::server_tool_routes::execute_server_tool(state, &kernel_ctx, &request.tool, &request.args, org_id).await {
             Ok(Some(result)) => return Ok(result),
             Ok(None) => {}
             Err(e) => return Err(e),
         }
+    }
+
+    // One kernel check for a native tool, before anything runs. A refusal (approval required,
+    // denied, kernel unavailable in enforce mode) comes back as a JSON error string.
+    // A name not in NATIVE_TOOLS runs nothing: refuse it before the check, so enforce mode opens
+    // no approval request for a tool that does not exist. Fails closed: a new match arm that is
+    // missing from the list answers "Unknown tool" instead of running unchecked.
+    if !NATIVE_TOOLS.contains(&request.tool.as_str()) {
+        return Err(if request.tool.starts_with("mcp:") {
+            format!("MCP tool execution not yet implemented for '{}'", request.tool)
+        } else {
+            format!("Unknown tool: '{}'", request.tool)
+        });
+    }
+    {
+        use crate::authority::check::{check, Action, Source};
+        check(&kernel_ctx, &Action::new(Source::Native, &request.tool, &request.args)).await.into_tool_result()?;
     }
 
     match request.tool.as_str() {
@@ -2025,9 +2153,53 @@ mod tests {
         let approval_id = json["approval_id"].as_str().unwrap();
         assert_eq!(json["status"], "approval_required");
 
-        // Approve the request and verify the store reflects it.
-        let approve_response = approve_tool_execution(State(state.clone()), Path(approval_id.to_string())).await;
+        // Approve the request (a person's session) and verify the store reflects it.
+        let approve_response =
+            approve_tool_execution(State(state.clone()), Extension(test_user("user-1")), None, person_headers(), Path(approval_id.to_string())).await;
         assert_eq!(approve_response.into_response().status(), StatusCode::OK);
+
+        // Plan step 11a: one kernel row for this approval, approved, and one approve receipt.
+        let count = |sql: &str| -> i64 { state.db.connect().unwrap().query_row(sql, [approval_id], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM approval_requests WHERE source_ref = ?1"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM approval_requests WHERE source_ref = ?1 AND source_store = 'permission_policy' AND status = 'approved'"), 1);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM kernel_receipts WHERE kind = 'approval' AND decision = 'approve' AND json_extract(payload, '$.request_id') = (SELECT request_id FROM approval_requests WHERE source_ref = ?1)"),
+            1
+        );
+        assert!(state.approval_store.get(approval_id).unwrap().kernel_token.is_some(), "the kernel token is kept for the redeem");
+    }
+
+    fn test_user(id: &str) -> AuthUser {
+        AuthUser { user_id: id.into(), email: None, name: None, avatar_url: None, tenant_id: None, organization_id: None, organization_role: None, organization_slug: None }
+    }
+
+    fn person_headers() -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("x-allternit-human-proof", crate::subscription_routes::test_desktop_proof().parse().unwrap());
+        h
+    }
+
+    /// Plan step 11a: `/beta/approvals/:id/approve` took no caller at all before. An agent
+    /// credential (even for the owner's account) and another account are refused now, and the
+    /// approval and its kernel row stay open.
+    #[tokio::test]
+    async fn beta_approve_refuses_agents_and_other_accounts() {
+        let state = state_with_policy(PermissionPolicy { name: "empty".to_string(), rules: vec![] }, "empty").await;
+        let id = state.approval_store.create("user-1", "file.write", &json!({ "path": "/etc/hosts", "content": "x" }));
+        let mut agent = HeaderMap::new();
+        agent.insert("x-allternit-agent-id", "agent_1".parse().unwrap());
+        let res = approve_tool_execution(State(state.clone()), Extension(test_user("user-1")), None, agent, Path(id.clone())).await;
+        assert_eq!(res.into_response().status(), StatusCode::FORBIDDEN);
+        let res = approve_tool_execution(State(state.clone()), Extension(test_user("user-2")), None, person_headers(), Path(id.clone())).await;
+        assert_eq!(res.into_response().status(), StatusCode::NOT_FOUND);
+        assert_eq!(state.approval_store.get(&id).unwrap().status, crate::permission_policy::ApprovalStatus::Pending);
+        let open: i64 = state
+            .db
+            .connect()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM approval_requests WHERE source_ref = ?1 AND status = 'open'", [&id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(open, 1);
     }
 
     #[tokio::test]
@@ -2040,9 +2212,10 @@ mod tests {
             "empty",
         )
         .await;
-        let response = approve_tool_execution(State(state.clone()), Path("nope".to_string())).await;
+        let response =
+            approve_tool_execution(State(state.clone()), Extension(test_user("user-1")), None, person_headers(), Path("nope".to_string())).await;
         assert_eq!(response.into_response().status(), StatusCode::NOT_FOUND);
-        let response = deny_tool_execution(State(state), Path("nope".to_string())).await;
+        let response = deny_tool_execution(State(state), Extension(test_user("user-1")), None, person_headers(), Path("nope".to_string())).await;
         assert_eq!(response.into_response().status(), StatusCode::NOT_FOUND);
     }
 }
