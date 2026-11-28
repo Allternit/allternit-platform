@@ -11,8 +11,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -26,6 +28,8 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -41,12 +45,20 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Text
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -83,6 +95,17 @@ object DockSpec {
     const val GLYPH_PITCH = 6
     const val GLYPH_SPACE = 3
 
+    // CONTRACT.md Amendment A1: leading dock + bar subtitle.
+    const val DOCK_LEAD_ROOT = 16f
+    const val DOCK_LEAD_GAP = 12f
+    const val DOCK_SUB_RAISE = 7f
+    const val DOCK_SUB_TOP = 3f
+    const val DOCK_SUB_SIZE = 10.5f
+    const val DOCK_SUB_START = 0.82f
+    const val DOCK_SUB_BLUR = 3f
+    const val DOCK_SUB_RISE = 4f
+    const val DOCK_SUB_MAX_CHARS = 24
+
     /** Letter spring (stiffness, damping) for letter [i]: 520 - (i % 9) * 25, damping 28. */
     fun letterStiffness(i: Int): Float = 520f - (i % 9) * 25f
     const val LETTER_DAMPING = 28f
@@ -106,6 +129,48 @@ fun dockEase(v: Float): Float {
     val u = -2f * v + 2f
     return 1f - u * u * u / 2f
 }
+
+/** Docked x of the title: `max(base, leadEnd + DOCK_LEAD_GAP)`; [leadEnd] is 0 when no leading control. */
+fun dockX(leadEnd: Float, base: Float = DockSpec.DOCK_LEAD_ROOT): Float =
+    max(base, leadEnd + DockSpec.DOCK_LEAD_GAP)
+
+/** Docked row anchor x: [dockX] for LTR; mirrored (`viewW - dockX - cols * S`) for RTL. Add `smallX * S` per cell. */
+fun dockSmallOriginX(viewW: Float, dockX: Float, cols: Int, rtl: Boolean): Float =
+    if (rtl) viewW - dockX - cols * (DockSpec.SH / 5f) else dockX
+
+/** Docked row top: `barCenter - SH / 2`, raised by DOCK_SUB_RAISE when a bar subtitle shows. */
+fun dockSmallOriginY(barCenter: Float, raise: Float): Float = barCenter - DockSpec.SH / 2f - raise
+
+/** Docked cell origin (x1, y1) for a small cell at ([smallX], [smallY]); [raise] is 0 or DOCK_SUB_RAISE (animated). */
+fun dockSmallOrigin(
+    viewW: Float,
+    dockX: Float,
+    cols: Int,
+    smallX: Int,
+    smallY: Int,
+    barCenter: Float,
+    raise: Float,
+    rtl: Boolean,
+): Pair<Float, Float> {
+    val s = DockSpec.SH / 5f
+    return Pair(
+        dockSmallOriginX(viewW, dockX, cols, rtl) + smallX * s,
+        dockSmallOriginY(barCenter, raise) + smallY * s,
+    )
+}
+
+/** Bar subtitle motion: opacity 0..1, blur dp, rise dp. */
+data class BarSubFrame(val opacity: Float, val blur: Float, val rise: Float)
+
+fun barSubtitleFrame(t: Float, reduced: Boolean, done: Boolean): BarSubFrame {
+    if (reduced) return BarSubFrame(if (done) 1f else 0f, 0f, 0f)
+    val op = dockEase(((t - DockSpec.DOCK_SUB_START) / (1f - DockSpec.DOCK_SUB_START)).coerceIn(0f, 1f))
+    return BarSubFrame(op, (1f - op) * DockSpec.DOCK_SUB_BLUR, (1f - op) * DockSpec.DOCK_SUB_RISE)
+}
+
+/** One line, non-blank, at most DOCK_SUB_MAX_CHARS characters. */
+fun barSubtitleAllowed(s: String?): Boolean =
+    s != null && s.isNotBlank() && '\n' !in s && s.length <= DockSpec.DOCK_SUB_MAX_CHARS
 
 fun dockFrame(y: Float, n: Int, reduced: Boolean): DockFrame {
     val yy = max(0f, y)
@@ -389,10 +454,48 @@ fun rememberDockSourceLazyListState(): LazyListState {
  */
 val LocalDockOffset = compositionLocalOf<(() -> Float)?> { null }
 
+/**
+ * Where the bar's leading control ends, in window pixels (both edges, so RTL works). Reported by
+ * [dockLeadAnchor]; the docking title converts it into its own coordinate space with [leadEndDp].
+ */
+@Stable
+class DockLeadState {
+    var anchorLeftPx by mutableFloatStateOf(Float.NaN)
+        private set
+    var anchorRightPx by mutableFloatStateOf(Float.NaN)
+        private set
+
+    fun report(leftPx: Float, rightPx: Float) { anchorLeftPx = leftPx; anchorRightPx = rightPx }
+    fun clear() { anchorLeftPx = Float.NaN; anchorRightPx = Float.NaN }
+
+    /**
+     * leadEnd in dp measured from the overlay's leading edge, or 0 with no anchor. The overlay spans
+     * [overlayLeftPx]..[overlayRightPx] in window pixels.
+     */
+    fun leadEndDp(overlayLeftPx: Float, overlayRightPx: Float, density: Float, rtl: Boolean): Float {
+        val px = if (rtl) overlayRightPx - anchorLeftPx else anchorRightPx - overlayLeftPx
+        return if (px.isNaN()) 0f else max(0f, px / density)
+    }
+}
+
+val LocalDockLeadState = staticCompositionLocalOf<DockLeadState?> { null }
+
+/** Marks the bar's leading control: its trailing edge is where the docked title starts (+12 dp). */
+@Composable
+fun Modifier.dockLeadAnchor(): Modifier {
+    val state = LocalDockLeadState.current ?: return this
+    DisposableEffect(state) { onDispose { state.clear() } }
+    return this.onGloballyPositioned { c ->
+        val b = c.boundsInWindow()
+        state.report(b.left, b.right)
+    }
+}
+
 /** Gives headers inside [content] (LibraryHeader, SPage, ACI headers) the page scroll [offset] in dp. */
 @Composable
 fun ProvideDockScroll(offset: () -> Float, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalDockOffset provides offset, content = content)
+    val lead = remember { DockLeadState() }
+    CompositionLocalProvider(LocalDockOffset provides offset, LocalDockLeadState provides lead, content = content)
 }
 
 @Composable
@@ -412,7 +515,9 @@ fun DockingBlockTitle(
     top: Dp = DockSpec.TOP.dp,
     reduceMotion: Boolean = rememberSystemReduceMotion(),
     markLabel: String? = null,
-) = DockingBlockTitle(text, rememberDockOffset(scrollState), barCenter, modifier, top, reduceMotion, markLabel)
+    dockStart: Dp? = null,
+    barSubtitle: String? = null,
+) = DockingBlockTitle(text, rememberDockOffset(scrollState), barCenter, modifier, top, reduceMotion, markLabel, dockStart, barSubtitle)
 
 @Composable
 fun DockingBlockTitle(
@@ -423,7 +528,9 @@ fun DockingBlockTitle(
     top: Dp = DockSpec.TOP.dp,
     reduceMotion: Boolean = rememberSystemReduceMotion(),
     markLabel: String? = null,
-) = DockingBlockTitle(text, rememberDockOffset(listState), barCenter, modifier, top, reduceMotion, markLabel)
+    dockStart: Dp? = null,
+    barSubtitle: String? = null,
+) = DockingBlockTitle(text, rememberDockOffset(listState), barCenter, modifier, top, reduceMotion, markLabel, dockStart, barSubtitle)
 
 /**
  * The page title that moves into the top bar one letter per scroll step. Draw it as an overlay over
@@ -435,6 +542,8 @@ fun DockingBlockTitle(
  * Freeweights 75 dp); the hairline sits at the bottom of the bar, 2 x [barCenter].
  * [markLabel] is the accessibility label (default [text]). Short pages (no overflow) never dock: use
  * [rememberDockOffset] (or [ProvideDockScroll]) so the offset stays 0.
+ * [dockStart] overrides where the docked title starts (default: 12 dp after the [dockLeadAnchor] control, else 16 dp;
+ * mirrored under RTL). [barSubtitle] is the explicit one-line subtitle under the docked title (<= 24 chars).
  * Haptics: [Haptics.Kind.Tap] each time a letter lands, [Haptics.Kind.Success] when the title docks
  * (the closest shared kinds to selection and soft).
  */
@@ -447,6 +556,8 @@ fun DockingBlockTitle(
     top: Dp = DockSpec.TOP.dp,
     reduceMotion: Boolean = rememberSystemReduceMotion(),
     markLabel: String? = null,
+    dockStart: Dp? = null,
+    barSubtitle: String? = null,
 ) {
     val cells = remember(text) { titleCells(text) }
     val n = cells.n
@@ -506,12 +617,37 @@ fun DockingBlockTitle(
     val doneState = remember(scrollOffset) { derivedStateOf { reduceMotion && scrollOffset() >= DockSpec.DOCK / 2f } }
     val fade = animateFloatAsState(if (doneState.value) 1f else 0f, tween(150), label = "dock-crossfade")
 
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val density = LocalDensity.current.density
+    val lead = LocalDockLeadState.current
+    var overlayL by remember { mutableFloatStateOf(0f) }
+    var overlayR by remember { mutableFloatStateOf(0f) }
+    val leadEnd = lead?.leadEndDp(overlayL, overlayR, density, rtl) ?: 0f
+    val dockXv = dockStart?.value ?: dockX(leadEnd)
+    val sub = barSubtitle?.takeIf { barSubtitleAllowed(it) }
+    val hasSub = sub != null
+    val raise by animateFloatAsState(
+        if (hasSub) DockSpec.DOCK_SUB_RAISE else 0f,
+        if (reduceMotion) tween(0) else tween(200),
+        label = "dock-sub-raise",
+    )
+    val baseLabel = markLabel ?: text
+    val label = if (sub != null) "$baseLabel, $sub" else baseLabel
+    val subColor = colors.textSecondary
+
+    Box(
+        modifier.fillMaxSize().onGloballyPositioned { c ->
+            val b = c.boundsInWindow()
+            overlayL = b.left
+            overlayR = b.right
+        },
+    ) {
     Canvas(
-        modifier
+        Modifier
             .fillMaxSize()
             .semantics {
                 heading()
-                contentDescription = markLabel ?: text
+                contentDescription = label
             },
     ) {
         val d = density
@@ -524,8 +660,8 @@ fun DockingBlockTitle(
         val s = sh / 5f
         val topDp = top.value
         val hc = barCenter.value
-        val sx0 = viewW / 2f - cells.cols * s / 2f
-        val sy0 = hc - sh / 2f
+        val sx0 = dockSmallOriginX(viewW, dockXv, cells.cols, rtl)
+        val sy0 = dockSmallOriginY(hc, raise)
 
         // Band that holds the waiting letters; collapses at t .82 -> 1.
         val titleH = cells.lines * bh + (cells.lines - 1) * (bh * 1.36f - bh)
@@ -589,6 +725,31 @@ fun DockingBlockTitle(
             }
             cellRect(x, yy, sz, rot, color, d)
         }
+    }
+    if (sub != null) {
+        Text(
+            sub,
+            modifier = Modifier
+                .padding(start = dockXv.dp, top = (barCenter.value + DockSpec.DOCK_SUB_TOP).dp)
+                .clearAndSetSemantics {}
+                .graphicsLayer {
+                    val f = barSubtitleFrame(
+                        dockFrame(max(0f, scrollOffset()), n, reduceMotion).t,
+                        reduceMotion,
+                        false,
+                    )
+                    alpha = if (reduceMotion) fade.value else f.opacity
+                    translationY = f.rise * density
+                    renderEffect = if (f.blur > 0.01f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        BlurEffect(f.blur * density, f.blur * density, TileMode.Decal)
+                    } else null
+                },
+            color = subColor,
+            fontSize = DockSpec.DOCK_SUB_SIZE.sp,
+            maxLines = 1,
+            textAlign = TextAlign.Start,
+        )
+    }
     }
 }
 

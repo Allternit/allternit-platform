@@ -78,6 +78,10 @@ import com.allternit.feature.bots.RoutineScheduleEditor
 import com.allternit.feature.chat.ChatBackend
 import kotlinx.coroutines.launch
 import com.allternit.core.design.R as DesignR
+import androidx.compose.runtime.CompositionLocalProvider
+import com.allternit.core.design.DockLeadState
+import com.allternit.core.design.LocalDockLeadState
+import com.allternit.core.design.dockLeadAnchor
 
 /** What the shell gives Automation (iOS AutomationTasksPhoneView's bindings): the relay, the menu button, sign-in. */
 class AutomationHost(
@@ -218,6 +222,8 @@ fun AutomationRoot(host: AutomationHost) {
         }
 
         // The title is drawn over the page, under the header buttons, and docks into the bar as the list scrolls.
+        // A1: it lands 12 dp after the glass menu, which reports its edge with dockLeadAnchor in this scope.
+        CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {
         DockingBlockTitle(
             PAGE_TITLE, listState, Modifier.fillMaxSize(),
             barCenter = statusTop + (HEADER_HEIGHT / 2).dp, top = titleTop,
@@ -227,13 +233,14 @@ fun AutomationRoot(host: AutomationHost) {
             Modifier.fillMaxWidth().statusBarsPadding().height(HEADER_HEIGHT.dp).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Box(Modifier.glassSurface(CircleShape), contentAlignment = Alignment.Center) { host.menuButton() }
+            Box(Modifier.dockLeadAnchor().glassSurface(CircleShape), contentAlignment = Alignment.Center) { host.menuButton() }
             if (host.signedIn && top == Top.Scheduled && listMode) {
                 GlassCircleButton(
                     onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" },
                     contentDescription = "Search tasks", modifier = Modifier.testTag("automationSearchButton"),
                 ) { Icon(painterResource(DesignR.drawable.ph_magnifying_glass), null, tint = c.textPrimary, modifier = Modifier.size(18.dp)) }
             }
+        }
         }
 
         if (host.signedIn) {

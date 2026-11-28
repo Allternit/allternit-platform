@@ -60,10 +60,17 @@ struct ConnectorsListView: View {
         }
     }
 
+    /// "N connected" (connected ones only); nil while loading, errored or none.
+    private var barSubtitle: String? {
+        guard !isLoading, loadError == nil else { return nil }
+        let n = connectors.filter(\.isConnected).count
+        return n > 0 ? "\(n) connected" : nil
+    }
+
     var body: some View {
         NavigationStack {
             // Dot title that docks into the bar on scroll (UI feedback I16).
-            DockingTitleScrollView(title: "Connectors", chrome: .navigationBar) {
+            DockingTitleScrollView(title: "Connectors", barSubtitle: barSubtitle, chrome: .navigationBar) {
                 searchBar
                 Divider().background(Color("BorderSubtle"))
                 // Meetings: the calendar step, until a calendar is connected.

@@ -80,6 +80,14 @@ import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.chat.ChatBackend
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 
 /** What the shell hands ACI mode (iOS ACITabView's bindings). */
 data class AciHost(
@@ -128,12 +136,25 @@ fun AciRoot(host: AciHost) {
     }
     val showPair = devices?.isEmpty() == true && !pairSeen && (tab == AciTab.Agent || tab == AciTab.Computers)
 
+    // The ☰'s trailing edge in dp from the screen's leading edge (LocalAciMenuEnd); null while the row is hidden.
+    var menuEnd by remember { mutableStateOf<Float?>(null) }
+    val density = LocalDensity.current.density
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val screenWpx = LocalConfiguration.current.screenWidthDp * density
+    CompositionLocalProvider(LocalAciMenuEnd provides menuEnd) {
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("aciScreen")) {
         // The browser and a run bring their own top bar.
         if (tab != AciTab.Agent || landing) {
             // On the landing the ACI wordmark (the word alone) sits centred in the bar, like Home, Bots and Code.
             Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-                host.menuButton()
+                // A1: report the ☰'s trailing edge so AciDockPage titles dock 12 dp after it.
+                Box(Modifier.onGloballyPositioned { lc ->
+                    val b = lc.boundsInRoot()
+                    menuEnd = if (rtl) (screenWpx - b.left) / density else b.right / density
+                }) {
+                    DisposableEffect(Unit) { onDispose { menuEnd = null } }
+                    host.menuButton()
+                }
                 if (tab == AciTab.Agent && landing) {
                     Box(Modifier.align(Alignment.Center).semantics(mergeDescendants = true) { heading() }) {
                         PixelWordmark(height = 16.dp, suffix = "ACI", wordOnly = true)
@@ -211,6 +232,7 @@ fun AciRoot(host: AciHost) {
                 host.composerControls(false) { destination = AciDestination.Landing }
             }
         }
+    }
     }
     if (AciNav.teachOpen) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { AciNav.teachOpen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -447,7 +469,12 @@ internal fun AciDockPage(title: String, scroll: ScrollState, modifier: Modifier 
     val offset = rememberDockOffset(scroll)
     Box(modifier) {
         content()
-        AciDockOverlay(title, offset, counterScroll = false, titleTop = { y -> (y + DockSpec.TOP).dp }, barCenter = { DockSpec.BAR_CENTER.dp })
+        // A1: the bar it docks into is the ACI menu row, outside any ProvideDockScroll, so no anchor reaches it:
+        // start 12 dp after the measured ☰ (LocalAciMenuEnd), else 16 dp.
+        AciDockOverlay(
+            title, offset, counterScroll = false, titleTop = { y -> (y + DockSpec.TOP).dp }, barCenter = { DockSpec.BAR_CENTER.dp },
+            dockStart = aciMenuDockStart(),
+        )
     }
 }
 

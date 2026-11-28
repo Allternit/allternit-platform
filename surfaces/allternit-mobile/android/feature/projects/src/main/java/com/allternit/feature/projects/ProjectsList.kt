@@ -98,6 +98,9 @@ import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.artifacts.LibrarySpinner
 import com.allternit.feature.artifacts.PillRow
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.CompositionLocalProvider
+import com.allternit.core.design.DockLeadState
+import com.allternit.core.design.LocalDockLeadState
 
 /** Where a project screen sends the person outside the Projects section (the shell owns chat). */
 class ProjectsNav(
@@ -222,6 +225,9 @@ fun ProjectsListScreen(
             }
         }
     val openCount = store.projects.count { !it.isArchived && !it.closed }
+    // A1 / D9 bar subtitle: only from a full, settled load; nothing when 0, loading or a source failed.
+    val projectsSubtitle = if (store.loaded && !store.loading && store.failures.isEmpty() && openCount > 0)
+        (if (openCount == 1) "1 project" else "$openCount projects") else null
     val working = store.projects.sumOf { it.working }
     val needs = store.projects.sumOf { it.waiting }
 
@@ -305,15 +311,19 @@ fun ProjectsListScreen(
         // The block title docks into the bar as the page scrolls; the header sits on top of its band.
         // A short grid still docks at its bottom; one that does not overflow never docks.
         val dockOffset = rememberDockOffset(gridState)
-        DockingBlockTitle("Projects", dockOffset, modifier = Modifier.fillMaxSize().statusBarsPadding())
-        Column(Modifier.statusBarsPadding()) {
-            LibraryHeader(
-                title = "", onBack = null, leading = leading, glass = true,
-                trailing = {
-                    LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search projects", "projectsSearch") { searching = !searching }
-                    LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Filter and layout", "projectsFilter") { filterOpen = true }
-                },
-            )
+        // A1: docks 12 dp after the glass menu (LibraryHeader's dockLeadAnchor); lead state only, so the blank
+        // header title does not dock again.
+        CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {
+            DockingBlockTitle("Projects", dockOffset, modifier = Modifier.fillMaxSize().statusBarsPadding(), barSubtitle = projectsSubtitle)
+            Column(Modifier.statusBarsPadding()) {
+                LibraryHeader(
+                    title = "", onBack = null, leading = leading, glass = true,
+                    trailing = {
+                        LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search projects", "projectsSearch") { searching = !searching }
+                        LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Filter and layout", "projectsFilter") { filterOpen = true }
+                    },
+                )
+            }
         }
         // iOS ProjectsNewButton: the floating "New project" capsule.
         androidx.compose.animation.AnimatedVisibility(

@@ -39,6 +39,11 @@ paths = [
   # placeholder-only template (all values are REPLACE_WITH_*)
   '''^infrastructure/vps-desktop-cloud/api\.env\.template$''',
 
+  # AllternitOS redaction conformance vectors: secret-shaped inputs the redactor must mask
+  # (spec/Contracts/os/v1), and the Desktop presence-proof test's fixed fake secret.
+  '''^spec/Contracts/os/v1/conformance/redaction-vectors\.json$''',
+  '''^surfaces/allternit-desktop/src/main/presence\.test\.ts$''',
+
   # Files drive key test vectors: fixed bytes (01 02 03 ...) shared by the engine,
   # cloud-api and client tests (contracts/files-drive/SPEC.md section 13), never real keys
   '''^contracts/files-drive/vectors/''',

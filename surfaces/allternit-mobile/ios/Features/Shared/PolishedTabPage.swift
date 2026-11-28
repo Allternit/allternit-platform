@@ -139,9 +139,11 @@ struct EmptyRowCard: View {
 struct PolishedTabPage<Content: View, Hero: View>: View {
     let title: String
     var description: String?
+    /// Optional second line under the title in the bar once it docks (nil = none).
+    var barSubtitle: String? = nil
     var taller = false
-    /// `.navigationBar` inside a NavigationStack; a page under its own header
-    /// (Artifacts' LibrarySectionHeader) passes `.overlay(barCenter:)`.
+    /// `.navigationBar` inside a NavigationStack (Artifacts uses it too); a page
+    /// under its own custom header passes `.overlay(barCenter:leading:)`.
     var chrome: DockChrome = .navigationBar
     var introKey: IntroKey?
     @ViewBuilder var hero: () -> Hero
@@ -159,7 +161,7 @@ struct PolishedTabPage<Content: View, Hero: View>: View {
     }
 
     private var page: some View {
-        DockingTitleScrollView(title: title, description: description, taller: taller, chrome: chrome) {
+        DockingTitleScrollView(title: title, description: description, barSubtitle: barSubtitle, taller: taller, chrome: chrome) {
             VStack(alignment: .leading, spacing: 16) {
                 content()
             }
@@ -170,10 +172,11 @@ struct PolishedTabPage<Content: View, Hero: View>: View {
 }
 
 extension PolishedTabPage where Hero == EmptyView {
-    init(title: String, description: String? = nil, taller: Bool = false,
+    init(title: String, description: String? = nil, barSubtitle: String? = nil, taller: Bool = false,
          @ViewBuilder content: @escaping () -> Content) {
         self.title = title
         self.description = description
+        self.barSubtitle = barSubtitle
         self.taller = taller
         self.introKey = nil
         self.hero = { EmptyView() }

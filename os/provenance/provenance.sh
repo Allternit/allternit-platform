@@ -124,7 +124,7 @@ sbom)
   fi
 
   # Rust binaries and the crates each one links, resolved by cargo (Cargo.lock) for the musl target.
-  for m in init authority-stub shell update; do
+  for m in init authority shell update; do
     pname=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$OS_DIR/$m/Cargo.toml" | head -1)
     bname=$(awk '/^\[\[bin\]\]/{b=1;next} b&&/^name = /{gsub(/"/,"",$3);print $3;exit}' "$OS_DIR/$m/Cargo.toml")
     [ -f "$BIN_DIR/$bname" ] || die "sbom: no binary $BIN_DIR/$bname"

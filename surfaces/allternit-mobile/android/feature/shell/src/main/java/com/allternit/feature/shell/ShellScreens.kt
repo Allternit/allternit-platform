@@ -75,6 +75,10 @@ import com.allternit.core.design.ModeAccents
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.onboarding.R as OnboardingR
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.CompositionLocalProvider
+import com.allternit.core.design.DockLeadState
+import com.allternit.core.design.LocalDockLeadState
+import com.allternit.core.design.dockLeadAnchor
 
 /**
  * The shell's sans face: Roboto, bundled by :feature:onboarding so the app reads the same on
@@ -181,12 +185,19 @@ internal fun ShellHome(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var phoneArmed by remember { mutableStateOf(false) }
+    // A1: Code's home title docks into this bar 12 dp after the ☰. The header and the Code home sit in different
+    // subtrees, so both get this one lead state: the ☰ reports its edge, CodeHome's DockingBlockTitle reads it.
+    val codeDockLead = remember { DockLeadState() }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         PhoneHeader(
             // Home's title is the A://TERNIT wordmark, centred in the bar (titleContent).
             title = if (mode == ShellMode.Home) "" else mode.label,
             wideSides = mode == ShellMode.Home,
-            leading = menuButton,
+            leading = {
+                CompositionLocalProvider(LocalDockLeadState provides codeDockLead) {
+                    Box(Modifier.dockLeadAnchor()) { menuButton() }
+                }
+            },
             trailing = {
                 if (mode == ShellMode.Home) {
                     Box {
@@ -235,7 +246,9 @@ internal fun ShellHome(
                     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
                         com.allternit.feature.code.CodeWhatsNewButton()
                     }
-                    Box(Modifier.weight(1f).fillMaxWidth()) { codeHome() }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        CompositionLocalProvider(LocalDockLeadState provides codeDockLead) { codeHome() }
+                    }
                 }
             } else ModeArrives(mode)
         }

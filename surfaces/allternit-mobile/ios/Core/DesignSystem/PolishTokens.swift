@@ -20,6 +20,19 @@ enum PolishTokens {
     nonisolated static let flashDuration: Double = 0.9
     nonisolated static let flashDelayPerColumn: Double = 0.012
 
+    // MARK: Leading dock + bar subtitle (CONTRACT.md Amendment A1)
+    nonisolated static let dockLeadRoot: CGFloat = 16
+    nonisolated static let dockLeadGap: CGFloat = 12
+    /// Desktop pane base (= VIEW_TITLE_INSET); unused on iOS.
+    nonisolated static let dockLeadPane: CGFloat = 32
+    nonisolated static let dockSubRaise: CGFloat = 7
+    nonisolated static let dockSubTop: CGFloat = 3
+    nonisolated static let dockSubSize: CGFloat = 10.5
+    nonisolated static let dockSubStart: Double = 0.82
+    nonisolated static let dockSubBlur: CGFloat = 3
+    nonisolated static let dockSubRise: CGFloat = 4
+    nonisolated static let dockSubMaxChars = 24
+
     // MARK: Intro
     /// Continue stays disabled grey for this long (ms), then fades to ink in 350 ms.
     static let introUnlockMs = 1200
