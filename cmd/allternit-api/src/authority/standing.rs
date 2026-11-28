@@ -42,7 +42,8 @@ pub fn is_granted(db: &DbHandle, user_id: &str, tool: &str) -> bool {
 fn granted_in(conn: &Connection, user_id: &str, tool: &str) -> bool {
     let Ok(mut st) = conn.prepare("SELECT tool FROM kernel_standing_grants WHERE owner_user_id = ?1") else { return false };
     let Ok(rows) = st.query_map(params![user_id], |r| r.get::<_, String>(0)) else { return false };
-    rows.flatten().any(|g| matches(&g, tool))
+    let found = rows.flatten().any(|g| matches(&g, tool));
+    found
 }
 
 pub fn set(conn: &Connection, user_id: &str, tool: &str, allow: bool) -> rusqlite::Result<()> {
