@@ -71,6 +71,7 @@ pub fn bot_event_router() -> Router<Arc<AppState>> {
             get(list_bot_events).post(append_bot_event),
         )
         .route("/bots/:bot_id/operational-state", get(get_operational_state))
+        .route("/bots/:bot_id/report-card", get(get_report_card))
 }
 
 // ─── Wire types ─────────────────────────────────────────────────────────────
@@ -424,6 +425,54 @@ async fn get_operational_state(
     view.updated_at = chrono::Utc::now().to_rfc3339();
 
     Json(view).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct ReportCardQuery {
+    days: Option<i64>,
+}
+
+/// GET /api/v1/bots/:bot_id/report-card?days=30 (owner only): PR and run
+/// numbers folded from the bot's ledger (see `pr_ledger`).
+async fn get_report_card(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(bot_id): Path<String>,
+    Query(query): Query<ReportCardQuery>,
+) -> impl IntoResponse {
+    if !verify_bot_ownership(&state, &user.user_id, &bot_id).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "bot not found or access denied"})),
+        )
+            .into_response();
+    }
+    let days = query.days.unwrap_or(30).clamp(1, 365);
+    let db = state.db.clone();
+    let bot_id_for_task = bot_id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        crate::pr_ledger::load_events(&db, &bot_id_for_task, days)
+    })
+    .await;
+    match result {
+        Ok(Ok(events)) => Json(crate::pr_ledger::fold(&events, days, chrono::Utc::now())).into_response(),
+        Ok(Err(e)) => {
+            warn!(bot_id, error = %e, "Failed to load report card");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "failed to build report card"})),
+            )
+                .into_response()
+        }
+        Err(e) => {
+            warn!(bot_id, error = %e, "DB task panicked building report card");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "failed to build report card"})),
+            )
+                .into_response()
+        }
+    }
 }
 
 // ─── Persistence ────────────────────────────────────────────────────────────

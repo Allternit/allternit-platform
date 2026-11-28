@@ -1797,6 +1797,8 @@ pub async fn execute<D: RoutineDriver>(db: &DbHandle, driver: &D, r: &LocalRouti
             Some(model) => driver.send_turn_on_model(&session, agent_id, &text, model, &marker).await?,
             None => driver.send_turn(&session, agent_id, &text, &marker).await?,
         };
+        // A PR the bot opened says so in a receipt line: the report card's ledger.
+        crate::pr_ledger::record_receipts(db, &r.user_id, agent_id, &reply);
         Ok((reply, "succeeded", None))
     };
     let timed = async {
