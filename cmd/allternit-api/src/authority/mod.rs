@@ -16,16 +16,20 @@
 //! | [`secrets`] | `secret.use`: bind a credential by handle, first use toward a new host is human-only `secret_new_host` (step 10) |
 //! | [`redact`] | The one redactor every tool result passes before it reaches the model: attached values + credential shapes (step 10) |
 //! | [`adapters`] | Plan step 11a: the old stores (`factory_approvals`, `ApprovalStore` + ACI grants) create, resolve and redeem through this one |
+//! | [`budget`] | `budget.reserve` / `commit` / `release` over the existing spend limits, receipted (step 12) |
+//! | [`leases`] | `LeaseV1` view and `lease` calls over `computer_control_lease.rs`; `GET /api/v1/kernel/leases` (step 12) |
 //! | [`routes`] | `POST /api/v1/kernel/approvals/{request,resolve,redeem}`; `GET /api/v1/kernel/receipts[/verify]`; resolve and verify need a person's session |
 //!
 //! Not here yet: gateway, cowork and task-grant adapters (11a, second run),
-//! cloud-api `platform_approvals` (11b), budgets and leases (12).
+//! cloud-api `platform_approvals` (11b).
 
 pub mod adapters;
 pub mod approvals;
 pub mod audit;
+pub mod budget;
 pub mod check;
 pub mod keystore;
+pub mod leases;
 pub mod presence;
 pub mod relay;
 pub mod redact;
