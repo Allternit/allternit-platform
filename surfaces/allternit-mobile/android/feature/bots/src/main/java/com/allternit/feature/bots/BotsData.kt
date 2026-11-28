@@ -296,7 +296,9 @@ object BotsApi {
     }
 
     suspend fun createFromTemplate(templateId: String): BotsResult<String> =
-        when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot")) {
+        if (templateId.startsWith(BundledTemplates.ID_PREFIX)) {
+            BundledTemplates.createBody(templateId)?.let { createAgent(it) } ?: BotsResult.Failed("This template can't be created on this device.")
+        } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot")) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.child("agent")?.str("id") ?: r.value.obj?.str("agent_id") ?: r.value.obj?.str("id").orEmpty())
             is BotsResult.Failed -> r
         }
