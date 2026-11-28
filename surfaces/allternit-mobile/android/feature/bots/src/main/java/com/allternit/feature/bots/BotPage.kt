@@ -238,7 +238,8 @@ internal fun BotRoutinesView(bot: BotRecord) {
     var scheduled by remember { mutableStateOf<List<AutomationRoutine>>(emptyList()) }
     var others by remember { mutableStateOf<List<AutomationRoutine>>(emptyList()) }
     var editing by remember { mutableStateOf<AutomationRoutine?>(null) }
-    var triggers by remember { mutableStateOf<List<WebhookTriggerRow>>(emptyList()) }
+    // null = the trigger list didn't load: no "Needs a webhook" line (Set up could duplicate an existing trigger).
+    var triggers by remember { mutableStateOf<List<WebhookTriggerRow>?>(null) }
     var setupFor by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -254,8 +255,8 @@ internal fun BotRoutinesView(bot: BotRecord) {
             }
             is BotsResult.Failed -> error = r.message
         }
-        // Once per screen load; a failed load leaves the list empty, which shows "Set up" (safe: it only offers to create).
-        triggers = BotsApi.listWebhookTriggers().orNull().orEmpty()
+        // Once per screen load; a failed load leaves null, which hides the "Set up" line.
+        triggers = BotsApi.listWebhookTriggers().orNull()
         loading = false
     }
     LaunchedEffect(bot.id) { load() }
@@ -281,7 +282,7 @@ internal fun BotRoutinesView(bot: BotRecord) {
                         Text(title(r.name), color = c.textPrimary, fontSize = 15.sp, maxLines = 1)
                         val ev = r.eventTrigger
                         Text(listOfNotNull(if (ev != null) eventRoutineLabel(ev) else r.scheduleType, if (r.isEnabled) null else "Paused").joinToString(" · "), color = c.textSecondary, fontSize = 12.5.sp)
-                        if (ev != null && !hasWebhookForEvent(bot.id, ev, triggers)) {
+                        if (ev != null && triggers != null && !hasWebhookForEvent(bot.id, ev, triggers.orEmpty())) {
                             Text("Needs a ${if (ev.startsWith("pull_request")) "GitHub " else ""}webhook · Set up", color = c.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.clickable { setupFor = ev }.testTag("botRoutineSetup${r.id}").padding(top = 4.dp))
                         }

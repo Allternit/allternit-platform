@@ -45,6 +45,20 @@ internal fun EventWebhookSetupSheet(bot: BotRecord, event: String, onDismiss: ()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var made by remember { mutableStateOf<CreatedWebhook?>(null) }
+    var addrBusy by remember { mutableStateOf(false) }
+    var addrError by remember { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val relay = remember { com.allternit.feature.chat.RuntimeRelay(com.allternit.feature.artifacts.LibraryNet.okHttp, com.allternit.feature.artifacts.LibraryNet.config, context) }
+    fun makeAddress(hook: CreatedWebhook) {
+        addrBusy = true; addrError = null
+        scope.launch {
+            when (val r = BotsApi.createWebhookAddress(relay, hook, bot.id)) {
+                is BotsResult.Ok -> made = hook.copy(address = r.value)
+                is BotsResult.Failed -> addrError = r.message
+            }
+            addrBusy = false
+        }
+    }
     var copied by remember { mutableStateOf<String?>(null) }
     val steps = if (github) listOf(
         "Open the repo’s Settings → Webhooks → Add webhook",
@@ -68,14 +82,19 @@ internal fun EventWebhookSetupSheet(bot: BotRecord, event: String, onDismiss: ()
                         busy = true; error = null
                         scope.launch {
                             when (val r = BotsApi.createRoutineWebhook("${if (github) "GitHub" else "Webhook"} → ${bot.displayName}", if (github) "github" else "custom", event, bot.id)) {
-                                is BotsResult.Ok -> made = r.value
+                                is BotsResult.Ok -> { made = r.value; if (r.value.address == null) makeAddress(r.value) }
                                 is BotsResult.Failed -> error = r.message
                             }
                             busy = false
                         }
                     }.padding(horizontal = 16.dp, vertical = 12.dp).testTag("eventWebhookCreate"))
             } else {
-                CopyRow("Address", m.address, "No public address yet. Finish the address from Webhooks on the web.", "addr", copied) { copied = "addr"; it?.let { v -> clipboard.setText(AnnotatedString(v)) } }
+                CopyRow("Address", m.address, if (addrBusy) "Making a public address…" else "No public address yet.", "addr", copied) { copied = "addr"; it?.let { v -> clipboard.setText(AnnotatedString(v)) } }
+                if (m.address == null && !addrBusy) {
+                    addrError?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("eventWebhookAddressError")) }
+                    Text("Retry", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).clickable { makeAddress(m) }.padding(horizontal = 16.dp, vertical = 12.dp).testTag("eventWebhookAddressRetry"))
+                }
                 CopyRow("Secret (shown once)", m.secret, "The sender makes the secret for this webhook.", "secret", copied) { copied = "secret"; it?.let { v -> clipboard.setText(AnnotatedString(v)) } }
                 steps.forEachIndexed { i, t ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

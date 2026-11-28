@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.allternit.core.api.ApiCall
+import com.allternit.core.api.ApiJson
 import com.allternit.core.api.ApiResult
 import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.bool
@@ -16,7 +18,9 @@ import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.parseTime
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ChatBackend
+import com.allternit.feature.chat.RelayPick
 import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.RuntimeRelay
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -231,7 +235,7 @@ fun hasWebhookForEvent(botId: String, event: String, triggers: List<WebhookTrigg
 }
 
 /** A freshly created trigger: the address (when the runtime has one) and the secret, shown once. */
-data class CreatedWebhook(val id: String, val address: String?, val secret: String?)
+data class CreatedWebhook(val id: String, val address: String?, val secret: String?, val name: String = "", val targetAgentId: String? = null)
 
 /** iOS AgentSession (the rows `agent-sessions` returns), cut to what Bots mode reads. */
 data class BotSessionRow(val id: String, val name: String, val agentId: String?, val agentName: String?, val messageCount: Int, val updatedAt: String)
@@ -503,10 +507,40 @@ object BotsApi {
             is BotsResult.Ok -> {
                 val o = r.value.obj
                 val t = o.child("trigger")
-                BotsResult.Ok(CreatedWebhook(t.str("id").orEmpty(), t.str("public_url"), o.str("secret")))
+                BotsResult.Ok(CreatedWebhook(t.str("id").orEmpty(), t.str("public_url"), o.str("secret"), t.str("name") ?: name, t.str("target_agent_id")))
             }
             is BotsResult.Failed -> r
         }
+
+    /**
+     * The public address step (web createWebhookAddress, webhook-api.ts:177): cloud-api `POST /api/v1/channel-inbound-routes`
+     * {runtimeId, provider:'webhook_trigger', label, botId} -> {id, url}, then `PATCH webhook-triggers/:id` {route_id, public_url}.
+     * Returns the public url. Safe to re-run: it is also the Retry.
+     */
+    suspend fun createWebhookAddress(relay: RuntimeRelay, hook: CreatedWebhook, botId: String): BotsResult<String> {
+        val runtimeId = when (val pick = relay.resolve()) {
+            is RelayPick.Computer -> pick.runtimeId
+            else -> return BotsResult.Failed("Connect a computer to get a public address.")
+        }
+        val url = LibraryNet.config.cloudBaseUrl.newBuilder().addPathSegments("api/v1/channel-inbound-routes").build()
+        val body = buildJsonObject {
+            put("runtimeId", runtimeId); put("provider", "webhook_trigger"); put("label", hook.name); put("botId", hook.targetAgentId ?: botId)
+        }.toString()
+        val route = when (val r = ApiCall.execute(LibraryNet.okHttp, ApiJson.default, ApiCall.request("POST", url, body), JsonElement.serializer())) {
+            is ApiResult.Ok -> r.value.obj
+            is ApiResult.HttpError -> return BotsResult.Failed(
+                if (r.status == 401 || r.status == 403) "Your Allternit sign-in has expired. Sign out and back in, then try again."
+                else "Couldn't make a public address (${r.status}).", r.status)
+            is ApiResult.Network -> return BotsResult.Failed("You're offline. Check your connection and try again.")
+            is ApiResult.Decode -> return BotsResult.Failed("Couldn't make a public address.")
+        }
+        val routeId = route.str("id"); val publicUrl = route.str("url")
+        if (routeId == null || publicUrl == null) return BotsResult.Failed("Couldn't make a public address.")
+        return when (val p = send("PATCH", "webhook-triggers/${esc(hook.id)}", buildJsonObject { put("route_id", routeId); put("public_url", publicUrl) }, "save the public address")) {
+            is BotsResult.Ok -> BotsResult.Ok(publicUrl)
+            is BotsResult.Failed -> p
+        }
+    }
 
     suspend fun updateSchedule(id: String, cron: String): BotsResult<JsonElement> =
         send("PATCH", "automation/routines/${esc(id)}", buildJsonObject { put("scheduleType", "cron"); put("scheduleExpression", cron); put("timezone", java.util.TimeZone.getDefault().id) }, "save the schedule")
