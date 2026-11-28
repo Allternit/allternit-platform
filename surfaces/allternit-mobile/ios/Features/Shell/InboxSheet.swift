@@ -110,8 +110,14 @@ struct InboxSheet: View {
         if store.hasLoaded, store.isAvailable, !(store.error != nil && store.items.isEmpty), !store.items.isEmpty {
             list
         } else {
-            DockingTitleScrollView(title: "Needs you", chrome: .navigationBar) { state }
+            DockingTitleScrollView(title: "Needs you", barSubtitle: barSubtitle, chrome: .navigationBar) { state }
         }
+    }
+
+    /// "N waiting" in the bar; nil while loading, unavailable, errored or empty.
+    private var barSubtitle: String? {
+        guard store.hasLoaded, store.isAvailable, store.error == nil, !store.items.isEmpty else { return nil }
+        return "\(store.items.count) waiting"
     }
 
     /// Loading, no computer, error and all-caught-up under the docking title.
@@ -156,7 +162,7 @@ struct InboxSheet: View {
     private var list: some View {
         Group {
             ScrollViewReader { proxy in
-            DockingTitleList(title: "Needs you") {
+            DockingTitleList(title: "Needs you", barSubtitle: barSubtitle) {
                 if focusedIsGone { alreadyHandledNote }
                 ForEach(store.items) { item in
                     InboxRow(item: item, onOpen: { open(item) }, onReview: { reviewing = item })

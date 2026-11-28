@@ -448,6 +448,8 @@ struct PhoneToggleRow: View {
 /// A pushed settings page: scrolls, 16pt gutter, page background.
 struct PhoneSettingsPage<Content: View>: View {
     let title: String
+    /// Optional second line under the title in the nav bar once it docks (nil = none).
+    var barSubtitle: String? = nil
     @ViewBuilder let content: Content
 
     @Environment(\.settingsPageSymbol) private var pageSymbol
@@ -455,9 +457,9 @@ struct PhoneSettingsPage<Content: View>: View {
     @State private var shown = false
 
     var body: some View {
-        // The title is a block title that spells itself into the nav bar as the
-        // page scrolls (DockingTitleScrollView, chrome .navigationBar).
-        DockingTitleScrollView(title: title, chrome: .navigationBar) {
+        // The title is a block title that docks into the nav bar's leading edge,
+        // after the back button, as the page scrolls (DockingTitleScrollView, chrome .navigationBar).
+        DockingTitleScrollView(title: title, barSubtitle: barSubtitle, chrome: .navigationBar) {
             VStack(alignment: .leading, spacing: 0) {
                 content
             }
