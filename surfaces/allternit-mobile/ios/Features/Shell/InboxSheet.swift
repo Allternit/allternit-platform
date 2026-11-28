@@ -147,10 +147,11 @@ struct InboxSheet: View {
         }
     }
 
-    /// "N waiting" in the bar; nil while loading, unavailable, errored or empty.
+    /// "N waiting" in the bar (regular and kernel rows); nil while loading, unavailable, errored or empty.
     private var barSubtitle: String? {
-        guard store.hasLoaded, store.isAvailable, store.error == nil, !store.items.isEmpty else { return nil }
-        return "\(store.items.count) waiting"
+        let waiting = store.items.count + store.kernelItems.count
+        guard store.hasLoaded, store.isAvailable, store.error == nil, waiting > 0 else { return nil }
+        return "\(waiting) waiting"
     }
 
     /// Loading, no computer, error and all-caught-up under the docking title.
