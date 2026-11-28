@@ -184,7 +184,7 @@ async fn request(
     let caller = caller_for(&state, &headers, &user, credential.is_some()).await;
     // Step 18: a request for the owner also goes to cloud-api, which pushes it to their phones.
     let (handle, owner) = (tokio::runtime::Handle::current(), user.user_id.clone());
-    with_kernel(&state, user.tenant_id.clone(), move |k| {
+    with_kernel(&state, Some(super::kernel_scope(&user)), move |k| {
         let created = k.request(&caller, body)?;
         super::relay::notify(&handle, &created, &owner);
         Ok(created)
@@ -208,11 +208,11 @@ async fn resolve(
     let (caller, proof) = caller_and_proof(&state, &headers, &user, credential.is_some()).await;
     if caller.kind == CallerKind::Human && presence_missing(proof, &body, &headers, chrono::Utc::now().timestamp()) {
         tracing::info!("kernel approvals: Desktop approve without a user-presence proof, refused");
-        return with_kernel(&state, user.tenant_id.clone(), move |k| Err::<Value, _>(k.refuse_without_presence(&caller, &body))).await;
+        return with_kernel(&state, Some(super::kernel_scope(&user)), move |k| Err::<Value, _>(k.refuse_without_presence(&caller, &body))).await;
     }
     // Step 18: a decision made here closes the phone's copy on cloud-api.
     let handle = tokio::runtime::Handle::current();
-    with_kernel(&state, user.tenant_id.clone(), move |k| {
+    with_kernel(&state, Some(super::kernel_scope(&user)), move |k| {
         let resolved = k.resolve(&caller, body)?;
         match &resolved {
             Resolution::Approved(t) => super::relay::notify_closed(&handle, &t.request_id, "approved", &t.expires_at),
@@ -236,7 +236,7 @@ async fn redeem(
         Err(r) => return r,
     };
     let caller = caller_for(&state, &headers, &user, credential.is_some()).await;
-    with_kernel(&state, user.tenant_id.clone(), move |k| k.redeem(&caller, body)).await
+    with_kernel(&state, Some(super::kernel_scope(&user)), move |k| k.redeem(&caller, body)).await
 }
 
 /// Close the caller's requests that are past their deadline (an `expired` receipt each), so the
@@ -246,7 +246,7 @@ async fn redeem(
 pub async fn sweep_expired(state: &AppState, user: &AuthUser) {
     let data_dir = state.db.path().parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let Ok(signer) = tokens::kernel_signer(&data_dir) else { return };
-    let (db, owner, tenant) = (state.db.clone(), user.user_id.clone(), user.tenant_id.clone());
+    let (db, owner, tenant) = (state.db.clone(), user.user_id.clone(), Some(super::kernel_scope(user)));
     let done = tokio::task::spawn_blocking(move || SqlAuthority::new(db, signer).with_tenant(tenant).expire_due(&owner)).await;
     if let Ok(Err(e)) = done {
         tracing::warn!("kernel approvals: expiry sweep failed: {}", e.message);
@@ -303,8 +303,13 @@ async fn own_scope(
             "only a person's session can read the receipt log",
         )));
     }
-    let tenant = user.tenant_id.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| audit::DEFAULT_TENANT.to_string());
-    Ok(Scope { principal: caller.principal, tenant })
+    Ok(receipt_scope(caller.principal, user))
+}
+
+/// The chain a person's receipt routes read: their account and [`super::kernel_scope`], the same
+/// scope `check` writes to.
+pub(crate) fn receipt_scope(principal: String, user: &AuthUser) -> Scope {
+    Scope { principal, tenant: super::kernel_scope(user) }
 }
 
 #[derive(serde::Deserialize)]
