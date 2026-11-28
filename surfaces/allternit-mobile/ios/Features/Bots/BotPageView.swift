@@ -32,6 +32,7 @@ struct BotPageView: View {
                 banner
                 BotSummaryTiles(bot: bot, model: summary)
                 rows
+                BotReportCardSection(bot: bot)
                 recentActivity
             }
             .padding(.bottom, 32)
