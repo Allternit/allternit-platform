@@ -144,6 +144,10 @@ impl CiService {
             )
         })
     }
+    /// Public GET for callers outside this module (PR ledger reconcile).
+    pub async fn get(&self, token: &str, path: &str) -> Result<Value, Error> {
+        self.read(token, path).await
+    }
     async fn read(&self, token: &str, path: &str) -> Result<Value, Error> {
         self.request(token, reqwest::Method::GET, path, None).await
     }
@@ -401,6 +405,21 @@ fn credential(
         return Err(error(StatusCode::CONFLICT, "Reconnect GitHub in Settings."));
     }
     Ok((user, row.id.clone(), token))
+}
+/// The user's own GitHub token (first connected account), or None. Same
+/// lookup as `credential`, without HTTP errors, for background reconcile.
+pub fn user_token(db: &DbHandle, user: &str) -> Option<String> {
+    let conn = db.connect().ok()?;
+    let rows = crate::connector_routes::load_accounts(&conn, "github", user).ok()?;
+    let row = crate::connector_routes::pick_account(&rows, None, None).ok()??;
+    if row.status != "connected" {
+        return None;
+    }
+    let sealed: String = conn
+        .query_row("SELECT COALESCE(access_token,'') FROM connector_connections WHERE id=?1", params![row.id], |r| r.get(0))
+        .ok()?;
+    let token = crate::token_crypto::open(&sealed);
+    (!token.is_empty()).then_some(token)
 }
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()

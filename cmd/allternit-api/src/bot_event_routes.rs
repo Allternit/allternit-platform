@@ -449,6 +449,10 @@ async fn get_report_card(
     }
     let days = query.days.unwrap_or(30).clamp(1, 365);
     let db = state.db.clone();
+    // Best effort: ask GitHub about still-open PRs; any problem is skipped.
+    if let Some(fetcher) = crate::pr_ledger::GithubFetcher::for_user(&db, &user.user_id) {
+        crate::pr_ledger::reconcile(&db, &bot_id, &fetcher).await;
+    }
     let bot_id_for_task = bot_id.clone();
     let result = tokio::task::spawn_blocking(move || {
         crate::pr_ledger::load_events(&db, &bot_id_for_task, days)

@@ -56,8 +56,11 @@ fn pr_url(repo: &str, number: i64) -> String {
     format!("https://github.com/{repo}/pull/{number}")
 }
 
-fn ledger_append(db: &DbHandle, bot_id: &str, event_type: &str, repo: &str, number: i64, review_id: Option<i64>, actor: ActorBody, occurred_at: &str) -> Result<bool, rusqlite::Error> {
+fn ledger_append(db: &DbHandle, bot_id: &str, event_type: &str, repo: &str, number: i64, review_id: Option<i64>, decided_at: Option<&str>, actor: ActorBody, occurred_at: &str) -> Result<bool, rusqlite::Error> {
     let mut payload = json!({ "repo": repo, "number": number, "url": pr_url(repo, number) });
+    if let Some(d) = decided_at {
+        payload["decidedAt"] = json!(d);
+    }
     let mut key = format!("pr:{repo}#{number}:{event_type}");
     if let Some(id) = review_id {
         payload["reviewId"] = json!(id);
@@ -95,7 +98,7 @@ pub fn record_receipts(db: &DbHandle, owner: &str, bot_id: &str, reply: &str) ->
     let mut added = 0;
     for (repo, number) in receipts {
         let actor = ActorBody { r#type: "bot".into(), id: bot_id.to_string() };
-        match ledger_append(db, bot_id, "pr.opened", &repo, number, None, actor, &now) {
+        match ledger_append(db, bot_id, "pr.opened", &repo, number, None, None, actor, &now) {
             Ok(true) => added += 1,
             Ok(false) => {}
             Err(e) => warn!(bot_id, repo, number, error = %e, "failed to ledger PR receipt"),
@@ -148,7 +151,7 @@ pub fn record_pr_webhook(db: &DbHandle, owner: &str, github_event: &str, payload
     let mut added = 0;
     for bot in bots {
         let actor = ActorBody { r#type: "webhook".into(), id: "github".into() };
-        match ledger_append(db, &bot, event_type, repo, number, review_id, actor, &occurred_at) {
+        match ledger_append(db, &bot, event_type, repo, number, review_id, matches!(event_type, "pr.merged" | "pr.closed").then_some(occurred_at.as_str()), actor, &occurred_at) {
             Ok(true) => added += 1,
             Ok(false) => {}
             Err(e) => warn!(bot, repo, number, error = %e, "failed to ledger PR webhook"),
@@ -208,6 +211,12 @@ fn parse_time(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc))
 }
 
+/// When a merge or close happened: payload `decidedAt` (GitHub's merged_at /
+/// closed_at) wins over the row's `occurred_at` (when we recorded it).
+fn decision_time(e: &LedgerEvent) -> Option<DateTime<Utc>> {
+    e.payload.get("decidedAt").and_then(Value::as_str).and_then(parse_time).or_else(|| parse_time(&e.occurred_at))
+}
+
 fn pr_key(e: &LedgerEvent) -> Option<(String, i64)> {
     Some((e.payload.get("repo")?.as_str()?.to_string(), e.payload.get("number")?.as_i64()?))
 }
@@ -246,12 +255,12 @@ pub fn fold(events: &[LedgerEvent], window_days: i64, now: DateTime<Utc>) -> Rep
         let decision = events
             .iter()
             .filter(|e| matches!(e.event_type.as_str(), "pr.merged" | "pr.closed") && pr_key(e).as_ref() == Some(&key))
-            .filter_map(|e| parse_time(&e.occurred_at).map(|t| (t, e)))
+            .filter_map(|e| decision_time(e).map(|t| (t, e)))
             .filter(|(t, _)| Some(*t) >= opened_at)
             .min_by_key(|(t, _)| *t);
         let (state, decided_at) = match &decision {
-            Some((_, e)) if e.event_type == "pr.merged" => ("merged", Some(e.occurred_at.clone())),
-            Some((_, e)) => ("closed", Some(e.occurred_at.clone())),
+            Some((t, e)) if e.event_type == "pr.merged" => ("merged", Some(t.to_rfc3339())),
+            Some((t, _)) => ("closed", Some(t.to_rfc3339())),
             None => ("open", None),
         };
         match state {
@@ -305,6 +314,119 @@ pub fn load_events(db: &DbHandle, bot_id: &str, window_days: i64) -> Result<Vec<
         Ok(LedgerEvent { event_type: r.get(0)?, payload: serde_json::from_str(&payload).unwrap_or(Value::Null), occurred_at: r.get(2)? })
     })?;
     rows.collect()
+}
+
+// ─── Reconcile with GitHub ──────────────────────────────────────────────────
+
+const RECONCILE_MAX_PRS: usize = 20;
+const RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
+
+type FetchFuture<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, ()>> + Send + 'a>>;
+
+/// One GitHub GET (path like `/repos/a/b/pulls/1`). Abstract so tests never
+/// touch the network; any failure is just `Err(())`.
+pub trait PrFetcher: Send + Sync {
+    fn get<'a>(&'a self, path: &'a str) -> FetchFuture<'a>;
+}
+
+/// Real fetcher: the user's own GitHub token through `github_ci`'s client.
+pub struct GithubFetcher {
+    svc: crate::github_ci::CiService,
+    token: String,
+}
+
+impl GithubFetcher {
+    /// None when the owner has no connected GitHub account.
+    pub fn for_user(db: &DbHandle, owner: &str) -> Option<Self> {
+        let token = crate::github_ci::user_token(db, owner)?;
+        Some(Self { svc: crate::github_ci::CiService::new(db.clone()), token })
+    }
+}
+
+impl PrFetcher for GithubFetcher {
+    fn get<'a>(&'a self, path: &'a str) -> FetchFuture<'a> {
+        Box::pin(async move { self.svc.get(&self.token, path).await.map_err(|_| ()) })
+    }
+}
+
+fn reconcile_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// True (and starts the 10-minute window) if `bot_id` has not reconciled recently.
+fn cache_allows(bot_id: &str) -> bool {
+    let Ok(mut m) = reconcile_cache().lock() else { return false };
+    let now = std::time::Instant::now();
+    if m.get(bot_id).is_some_and(|t| now.duration_since(*t) < RECONCILE_EVERY) {
+        return false;
+    }
+    m.insert(bot_id.to_string(), now);
+    true
+}
+
+/// PRs the ledger holds as still open, newest opened first, at most `max`.
+fn open_prs(events: &[LedgerEvent], max: usize) -> Vec<(String, i64)> {
+    let mut opened: Vec<&LedgerEvent> = events.iter().filter(|e| e.event_type == "pr.opened").collect();
+    opened.sort_by_key(|e| std::cmp::Reverse(parse_time(&e.occurred_at)));
+    let mut out: Vec<(String, i64)> = Vec::new();
+    for o in opened {
+        let Some(key) = pr_key(o) else { continue };
+        let decided = events.iter().any(|e| matches!(e.event_type.as_str(), "pr.merged" | "pr.closed") && pr_key(e).as_ref() == Some(&key));
+        if !decided && !out.contains(&key) {
+            out.push(key);
+            if out.len() == max {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Ask GitHub about the bot's still-open PRs and append merged / closed /
+/// review events it has not recorded. At most once per bot per 10 minutes.
+/// Never creates `pr.opened`; any GitHub failure skips that PR silently.
+/// Returns events added.
+pub async fn reconcile(db: &DbHandle, bot_id: &str, fetcher: &dyn PrFetcher) -> usize {
+    if !cache_allows(bot_id) {
+        return 0;
+    }
+    let events = match load_events(db, bot_id, 365) {
+        Ok(e) => e,
+        Err(_) => return 0,
+    };
+    let mut added = 0;
+    for (repo, number) in open_prs(&events, RECONCILE_MAX_PRS) {
+        if !valid_repo(&repo) {
+            continue;
+        }
+        let base = format!("/repos/{repo}/pulls/{number}");
+        let Ok(pr) = fetcher.get(&base).await else { continue };
+        let actor = || ActorBody { r#type: "webhook".into(), id: "github".into() };
+        let now = Utc::now().to_rfc3339();
+        if pr["state"].as_str() == Some("closed") {
+            let merged_at = pr["merged_at"].as_str().filter(|s| parse_time(s).is_some());
+            let closed_at = pr["closed_at"].as_str().filter(|s| parse_time(s).is_some());
+            let decision = match (merged_at, closed_at) {
+                (Some(m), _) => Some(("pr.merged", m)),
+                (None, Some(c)) => Some(("pr.closed", c)),
+                _ => None,
+            };
+            if let Some((ty, at)) = decision {
+                if matches!(ledger_append(db, bot_id, ty, &repo, number, None, Some(at), actor(), &now), Ok(true)) {
+                    added += 1;
+                }
+            }
+        }
+        let Ok(reviews) = fetcher.get(&format!("{base}/reviews")).await else { continue };
+        for r in reviews.as_array().into_iter().flatten() {
+            let (Some(id), Some(at)) = (r["id"].as_i64(), r["submitted_at"].as_str().filter(|s| parse_time(s).is_some())) else { continue };
+            if matches!(ledger_append(db, bot_id, "pr.review", &repo, number, Some(id), None, actor(), at), Ok(true)) {
+                added += 1;
+            }
+        }
+    }
+    added
 }
 
 #[cfg(test)]
@@ -414,5 +536,98 @@ mod tests {
         assert_eq!((count(&state, "pr.opened"), count(&state, "pr.merged"), count(&state, "pr.review"), count(&state, "pr.closed")), (1, 1, 1, 1));
         // an unknown PR never creates pr.opened
         assert_eq!(count(&state, "pr.opened"), 1);
+    }
+
+    #[test]
+    fn fold_prefers_payload_decided_at() {
+        let mut merged = ev("pr.merged", "a/b", 1, "2026-11-27T00:00:00Z"); // recorded late
+        merged.payload["decidedAt"] = json!("2026-11-20T06:00:00Z");
+        let card = fold(&[ev("pr.opened", "a/b", 1, "2026-11-20T00:00:00Z"), merged], 30, now());
+        assert_eq!(card.median_hours_to_decision, Some(6.0));
+        assert_eq!(card.items[0].decided_at.as_deref(), Some("2026-11-20T06:00:00+00:00"));
+    }
+
+    struct Fake {
+        calls: std::sync::Mutex<Vec<String>>,
+        pulls: std::collections::HashMap<String, Value>,
+        reviews: Value,
+        fail: bool,
+    }
+    impl PrFetcher for Fake {
+        fn get<'a>(&'a self, path: &'a str) -> FetchFuture<'a> {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push(path.to_string());
+                if self.fail {
+                    return Err(());
+                }
+                if path.ends_with("/reviews") {
+                    return Ok(self.reviews.clone());
+                }
+                self.pulls.get(path).cloned().ok_or(())
+            })
+        }
+    }
+    fn fake(pulls: &[(&str, Value)], reviews: Value, fail: bool) -> Fake {
+        Fake { calls: Default::default(), pulls: pulls.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(), reviews, fail }
+    }
+    fn add_bot(state: &crate::AppState, id: &str) {
+        state.db.connect().unwrap().execute("INSERT INTO agents (id, user_id, name, model, provider) VALUES (?1, 'user-a', 'Bot', 'm', 'p')", params![id]).unwrap();
+    }
+    fn count_b(state: &crate::AppState, bot: &str, ty: &str) -> i64 {
+        state.db.connect().unwrap().query_row("SELECT COUNT(*) FROM bot_events WHERE bot_id = ?1 AND event_type = ?2", params![bot, ty], |r| r.get(0)).unwrap()
+    }
+    fn open_two(state: &crate::AppState, bot: &str) {
+        record_receipts(&state.db, "user-a", bot, "Opened PR: https://github.com/a/b/pull/1\nOpened PR: https://github.com/a/b/pull/2");
+    }
+
+    #[tokio::test]
+    async fn reconcile_open_to_merged_and_closed_with_reviews_once() {
+        let state = setup("recon").await;
+        add_bot(&state, "bot-r1");
+        open_two(&state, "bot-r1");
+        let f = fake(
+            &[
+                ("/repos/a/b/pulls/1", json!({"state": "closed", "merged_at": "2026-11-28T01:00:00Z", "closed_at": "2026-11-28T01:00:00Z"})),
+                ("/repos/a/b/pulls/2", json!({"state": "closed", "merged_at": null, "closed_at": "2026-11-28T02:00:00Z"})),
+            ],
+            json!([{"id": 11, "submitted_at": "2026-11-28T00:30:00Z"}, {"id": 12}]),
+            false,
+        );
+        // 2 decisions + review 11 on each PR (12 is pending: no submitted_at)
+        assert_eq!(reconcile(&state.db, "bot-r1", &f).await, 4);
+        assert_eq!((count_b(&state, "bot-r1", "pr.opened"), count_b(&state, "bot-r1", "pr.merged"), count_b(&state, "bot-r1", "pr.closed"), count_b(&state, "bot-r1", "pr.review")), (2, 1, 1, 2));
+        let events = load_events(&state.db, "bot-r1", 30).unwrap();
+        let merged = events.iter().find(|e| e.event_type == "pr.merged").unwrap();
+        assert_eq!(merged.payload["decidedAt"], "2026-11-28T01:00:00Z");
+        // decided PRs are no longer open, so a later pass (cache cleared) asks nothing
+        reconcile_cache().lock().unwrap().remove("bot-r1");
+        let before = f.calls.lock().unwrap().len();
+        assert_eq!(reconcile(&state.db, "bot-r1", &f).await, 0);
+        assert_eq!(f.calls.lock().unwrap().len(), before);
+    }
+
+    #[tokio::test]
+    async fn reconcile_open_pr_gets_reviews_once_and_cache_skips_second_call() {
+        let state = setup("recon-open").await;
+        add_bot(&state, "bot-r2");
+        record_receipts(&state.db, "user-a", "bot-r2", "Opened PR: https://github.com/a/b/pull/1");
+        let f = fake(&[("/repos/a/b/pulls/1", json!({"state": "open"}))], json!([{"id": 5, "submitted_at": "2026-11-28T00:30:00Z"}]), false);
+        assert_eq!(reconcile(&state.db, "bot-r2", &f).await, 1);
+        let calls = f.calls.lock().unwrap().len();
+        assert_eq!(reconcile(&state.db, "bot-r2", &f).await, 0); // cache
+        assert_eq!(f.calls.lock().unwrap().len(), calls);
+        reconcile_cache().lock().unwrap().remove("bot-r2");
+        assert_eq!(reconcile(&state.db, "bot-r2", &f).await, 0); // review already in ledger
+        assert_eq!((count_b(&state, "bot-r2", "pr.review"), count_b(&state, "bot-r2", "pr.merged")), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn reconcile_error_changes_nothing() {
+        let state = setup("recon-err").await;
+        add_bot(&state, "bot-r3");
+        open_two(&state, "bot-r3");
+        let f = fake(&[], json!([]), true);
+        assert_eq!(reconcile(&state.db, "bot-r3", &f).await, 0);
+        assert_eq!((count_b(&state, "bot-r3", "pr.opened"), count_b(&state, "bot-r3", "pr.merged"), count_b(&state, "bot-r3", "pr.closed"), count_b(&state, "bot-r3", "pr.review")), (2, 0, 0, 0));
     }
 }
