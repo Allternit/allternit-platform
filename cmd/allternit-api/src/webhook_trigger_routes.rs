@@ -815,6 +815,24 @@ fn check_signature(verify: &str, secret: Option<&str>, headers: &HeaderMap, body
 /// The event name in the sender's own words: `pull_request.opened`,
 /// `invoice.paid`, `Issue.create`, `orders/create`…
 fn event_name(verify: &str, headers: &HeaderMap, payload: &Value) -> String {
+    event_names(verify, headers, payload).remove(0)
+}
+
+/// Every name a delivery answers to, most specific first. A merged GitHub PR is
+/// `pull_request.merged` and also `pull_request.closed`, so filters on either match.
+fn event_names(verify: &str, headers: &HeaderMap, payload: &Value) -> Vec<String> {
+    let base = event_name_single(verify, headers, payload);
+    let merged = verify == "github"
+        && base == "pull_request.closed"
+        && payload.pointer("/pull_request/merged").and_then(Value::as_bool) == Some(true);
+    if merged {
+        vec!["pull_request.merged".into(), base]
+    } else {
+        vec![base]
+    }
+}
+
+fn event_name_single(verify: &str, headers: &HeaderMap, payload: &Value) -> String {
     let field = |k: &str| payload.get(k).and_then(Value::as_str).map(str::to_string);
     match verify {
         "github" => match (header(headers, "x-github-event"), field("action")) {
@@ -837,10 +855,14 @@ fn event_name(verify: &str, headers: &HeaderMap, payload: &Value) -> String {
 }
 
 /// `event_type` is a comma list; `*` or empty matches all; `pull_request` matches `pull_request.opened`.
-fn event_matches(filter: &str, event: &str) -> bool {
+/// Matches if the filter matches ANY of the delivery's names.
+fn event_matches(filter: &str, events: &[String]) -> bool {
     let wanted: Vec<&str> = filter.split(',').map(str::trim).filter(|f| !f.is_empty()).collect();
     wanted.is_empty()
-        || wanted.iter().any(|f| *f == "*" || f.eq_ignore_ascii_case(event) || event.to_ascii_lowercase().starts_with(&format!("{}.", f.to_ascii_lowercase())))
+        || wanted.iter().any(|f| {
+            *f == "*"
+                || events.iter().any(|event| f.eq_ignore_ascii_case(event) || event.to_ascii_lowercase().starts_with(&format!("{}.", f.to_ascii_lowercase())))
+        })
 }
 
 /// Deliveries that start a bot, per trigger per hour. Anything past this is refused.
@@ -860,7 +882,8 @@ enum Arrival {
 async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: &HeaderMap, body: &[u8], arrival: Arrival) -> Response {
     let trigger = loaded.trigger;
     let payload: Value = serde_json::from_slice(body).unwrap_or_else(|_| json!({ "raw": base64_encoded(body) }));
-    let event = event_name(&trigger.verify, headers, &payload);
+    let names = event_names(&trigger.verify, headers, &payload);
+    let event = names[0].clone();
 
     // A direct (unrelayed) delivery always needs a signature: without the
     // relay, nothing else shows it came from the sender.
@@ -895,7 +918,7 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
     let ping = signature_valid && (event == "ping" || event.starts_with("ping."));
     let (status, reason) = if status == "pending" && ping {
         ("accepted", Some("Connection check from the sender. No bot run.".to_string()))
-    } else if status == "pending" && !event_matches(&trigger.event_type, &event) {
+    } else if status == "pending" && !event_matches(&trigger.event_type, &names) {
         ("rejected", Some(format!("Skipped: {event} isn't one of this trigger's events.")))
     } else {
         (status, reason)
@@ -1573,8 +1596,34 @@ mod tests {
         assert_eq!(check_signature("stripe", Some("other"), &h, body, now), SigCheck::Invalid);
         assert_eq!(check_signature("stripe", None, &h, body, now), SigCheck::NoSecret);
         assert_eq!(event_name("stripe", &h, &json!({"type":"invoice.paid"})), "invoice.paid");
-        assert!(event_matches("invoice.paid, customer", "customer.created"));
-        assert!(!event_matches("invoice.paid", "invoice.payment_failed"));
+        assert!(event_matches("invoice.paid, customer", &["customer.created".to_string()]));
+        assert!(!event_matches("invoice.paid", &["invoice.payment_failed".to_string()]));
+    }
+
+    fn gh_names(payload: Value) -> Vec<String> {
+        let mut h = HeaderMap::new();
+        h.insert("x-github-event", "pull_request".parse().unwrap());
+        event_names("github", &h, &payload)
+    }
+
+    #[test]
+    fn merged_pr_has_merged_and_closed_names() {
+        let names = gh_names(json!({"action":"closed","pull_request":{"merged":true}}));
+        assert_eq!(names, vec!["pull_request.merged", "pull_request.closed"]);
+        assert!(event_matches("pull_request.merged", &names));
+        assert!(event_matches("pull_request.closed", &names));
+        assert!(event_matches("pull_request", &names));
+    }
+
+    #[test]
+    fn closed_unmerged_pr_is_not_merged() {
+        let names = gh_names(json!({"action":"closed","pull_request":{"merged":false}}));
+        assert_eq!(names, vec!["pull_request.closed"]);
+        assert!(!event_matches("pull_request.merged", &names));
+        assert!(event_matches("pull_request.closed", &names));
+        assert!(event_matches("pull_request", &names));
+        let opened = gh_names(json!({"action":"opened"}));
+        assert_eq!(opened, vec!["pull_request.opened"]);
     }
 
     /// Senders that can't sign (Zapier, forms) use the private public address:
