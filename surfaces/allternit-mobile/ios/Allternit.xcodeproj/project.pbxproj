@@ -1081,6 +1081,8 @@
 		FEB8E6984D1F9B73C03B7BBD /* WidgetFace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97212F4BDDE5652FF47596FD /* WidgetFace.swift */; };
 		FF0D640B1FC2ED46EF885F3B /* NodesModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB6BCD8D1CBF7A72E2286396 /* NodesModels.swift */; };
 		FFEBE0249A2059122766EEAB /* AppLockStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF6F3A42020EF5A1EC87EF83 /* AppLockStore.swift */; };
+		7E1A0C5D4B2F46A89C3D1E73 /* TeamTemplateStarterImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A0C5D4B2F46A89C3D1E72 /* TeamTemplateStarterImpl.swift */; };
+		7E1A0C5D4B2F46A89C3D1E75 /* TeamTemplateStarterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A0C5D4B2F46A89C3D1E74 /* TeamTemplateStarterTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2146,6 +2148,8 @@
 		FFAF8DAD050F9ACFB1BFB4C4 /* DictationPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationPanel.swift; sourceTree = "<group>"; };
 		FFD3099ACF04769B3FDE215B /* SubagentFaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentFaceView.swift; sourceTree = "<group>"; };
 		FFF283EBCA1007FFA2E30C0F /* FwIdentityFace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FwIdentityFace.swift; sourceTree = "<group>"; };
+		7E1A0C5D4B2F46A89C3D1E72 /* TeamTemplateStarterImpl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamTemplateStarterImpl.swift; sourceTree = "<group>"; };
+		7E1A0C5D4B2F46A89C3D1E74 /* TeamTemplateStarterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamTemplateStarterTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -3083,6 +3087,7 @@
 				48BB72A06AD4E8BB1521A12C /* AccountProjectsTests.swift */,
 				1DF87CE1FA367D8BEDF0C38E /* AccountSwitchTests.swift */,
 				312D421EBF496A9F624D1385 /* AgentEvalClientTests.swift */,
+				7E1A0C5D4B2F46A89C3D1E74 /* TeamTemplateStarterTests.swift */,
 				031AE953DBEBE86BDC8884BD /* AgentFrameTests.swift */,
 				87918A785F9680BF0238ED4D /* AppearanceClientTests.swift */,
 				45DC9DCDFA78B094CADB5ABF /* ArtifactCollabRulesTests.swift */,
@@ -3716,6 +3721,7 @@
 				04121F7ECE6C6C2E89B41C14 /* BotFormModel.swift */,
 				AA92C0E7B1EBF19705E0BD37 /* BotFormSheet.swift */,
 				7E1A0C5D4B2F46A89C3D1E70 /* TeamTemplateDetailView.swift */,
+				7E1A0C5D4B2F46A89C3D1E72 /* TeamTemplateStarterImpl.swift */,
 				17C9903B793A7B2B004B70D4 /* BotLookEditor.swift */,
 			);
 			path = CreateBot;
@@ -4814,6 +4820,7 @@
 				7FA40BA5BDAFC2DF328DAD0D /* AccountProjectsTests.swift in Sources */,
 				5158386BD5118ED2D4A8126E /* AccountSwitchTests.swift in Sources */,
 				E4AD05644487DE2B8CE96277 /* AgentEvalClientTests.swift in Sources */,
+				7E1A0C5D4B2F46A89C3D1E75 /* TeamTemplateStarterTests.swift in Sources */,
 				EB97D1807803D491A3541887 /* AgentFrameTests.swift in Sources */,
 				EB20AD81DCE4D386834E7DBF /* AppearanceClientTests.swift in Sources */,
 				921131E004A2FEBF67F0F012 /* ArtifactCollabRulesTests.swift in Sources */,
@@ -5029,6 +5036,7 @@
 				CF133711F3DABE67BF22605F /* BotFormModel.swift in Sources */,
 				10AB4C9EBC28E64DF00809FE /* BotFormSheet.swift in Sources */,
 				7E1A0C5D4B2F46A89C3D1E71 /* TeamTemplateDetailView.swift in Sources */,
+				7E1A0C5D4B2F46A89C3D1E73 /* TeamTemplateStarterImpl.swift in Sources */,
 				860A8E013E82F6ECA2BAE87C /* BotHermesViews.swift in Sources */,
 				D9794CED8248EA9A17185B68 /* BotHomeTabsView.swift in Sources */,
 				0FD3C1D2F8B1E026C5E7A287 /* BotHomeView.swift in Sources */,

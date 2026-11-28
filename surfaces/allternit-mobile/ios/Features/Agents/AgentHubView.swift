@@ -21,6 +21,7 @@ struct AgentHubView: View {
     /// on the new agent's detail without tap injection.
     @State private var detailAgent: AgentRecord? = nil
     @State private var isTemplateSheetPresented = false
+    @State private var startedTeamTitle: String? = nil
     @State private var isBotSelectionPresented = false
     @State private var agentPendingDeletion: AgentRecord? = nil
     @State private var isDeleteConfirmPresented = false
@@ -104,7 +105,18 @@ struct AgentHubView: View {
             }
         }
         .sheet(isPresented: $isTemplateSheetPresented) {
-            AgentTemplateSheet(onConfirm: createFromTemplate)
+            AgentTemplateSheet(
+                onConfirm: createFromTemplate,
+                teamStarter: TeamTemplateStarterImpl(onStarted: { _, title in
+                    isTemplateSheetPresented = false
+                    startedTeamTitle = title
+                })
+            )
+        }
+        .alert("Team started", isPresented: Binding(get: { startedTeamTitle != nil }, set: { if !$0 { startedTeamTitle = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("\(startedTeamTitle ?? "") is in your Projects. Its routines are paused until you turn them on.")
         }
         .sheet(isPresented: $isBotSelectionPresented) {
             BotSelectionSheet()
