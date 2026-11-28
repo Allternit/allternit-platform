@@ -1294,7 +1294,7 @@ mod tests {
         c.execute(
             "INSERT INTO approval_requests (request_id, owner_user_id, caller_kind, source_store, run_id, principal, assignee, action_class,
                  action_summary, action_payload, action_hash, deadline, on_expiry, attention_id, check_id, status, token_ttl_secs, created_at)
-             VALUES (?1, ?2, 'run', 'kernel', 'run_1', 'agent_1', ?3, ?4, 'Send invoice in_1 for $40.00', '{}', 'sha256:abc', ?5, 'reject', ?6, 'chk_1', 'open', 300, ?7)",
+             VALUES (?1, ?2, 'run', 'kernel', 'run_1', 'agent_1', ?3, ?4, 'Send invoice in_1 for $40.00', '{}', 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', ?5, 'reject', ?6, 'chk_1', 'open', 300, ?7)",
             params![id, owner, assignee, class, dl, format!("att_{id}"), ago(1)],
         )
         .unwrap();
@@ -1317,7 +1317,7 @@ mod tests {
         assert_eq!(m["actions"], json!(["snooze"]));
         let k = &m["kernel"];
         assert_eq!((k["requestId"].as_str(), k["runId"].as_str(), k["assignee"].as_str(), k["actionClass"].as_str()), (Some("apr_1"), Some("run_1"), Some("owner"), Some("money")));
-        assert_eq!((k["actionSummary"].as_str(), k["actionHash"].as_str(), k["humanOnly"].as_bool()), (Some("Send invoice in_1 for $40.00"), Some("sha256:abc"), Some(true)));
+        assert_eq!((k["actionSummary"].as_str(), k["actionHash"].as_str(), k["humanOnly"].as_bool()), (Some("Send invoice in_1 for $40.00"), Some("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), Some(true)));
         assert!(k["deadline"].as_str().is_some());
         let f = rows.iter().find(|i| i["id"] == "kernel:apr_2").unwrap();
         assert_eq!(f["kernel"]["humanOnly"], false);

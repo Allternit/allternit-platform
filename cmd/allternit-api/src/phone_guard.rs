@@ -1395,7 +1395,7 @@ mod tests {
     async fn late_retry_is_refused() {
         let st = setup("late").await;
         let id = hold_id(&check(&st.db, None, &pay_tap("task-3", "Pay now")).unwrap());
-        resolve(&st, &id, "approved", (chrono::Utc::now() - chrono::Duration::minutes(11)).to_rfc3339());
+        resolve(&st, &id, "approved", (chrono::Utc::now() - chrono::Duration::minutes(16)).to_rfc3339());
         let mut retry = pay_tap("task-3", "Pay now");
         retry.hold_id = Some(id.clone());
         assert_ne!(hold_id(&check(&st.db, None, &retry).unwrap()), id);

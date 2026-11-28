@@ -2817,7 +2817,7 @@ async fn decide_approval(
     let gate = crate::authority::adapters::gate(&state, &headers, &auth_user, credential.is_some()).await;
     if let (crate::authority::adapters::Gate::Refuse(why), false) = (&gate, matches!(outcome, ApprovalOutcome::Dismissed)) {
         warn!(approval_id = %id_for_response, "refused an approval decision from a machine credential");
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "forbidden_caller", "detail": why}))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "person_required", "detail": why}))).into_response();
     }
 
     let result = tokio::task::spawn_blocking(move || {
