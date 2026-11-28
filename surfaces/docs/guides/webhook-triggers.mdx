@@ -42,6 +42,14 @@ Open a webhook under **Yours** to see:
 
 A webhook starts at most 120 bot runs an hour. Deliveries past that are skipped and listed.
 
+## Run the bot's routine on an event
+
+A routine can run when a pull request merges or opens. Open the routine row and choose **Set up**. This creates a webhook trigger in **Run the bot's routine** mode, so the event runs the routine instead of starting a new thread.
+
+- The bot gets only checked facts: repo, PR number, base branch, commit, merged, and a link. It never gets the PR title, description or branch name.
+- A test event checks the address and secret. It does not run the routine.
+- If your computer is off, missed events wait up to 24 hours in the relay. Keep a daily catch-up routine for work that must not be missed, as Technical Writer does.
+
 ## Limits
 
 - Webhooks start Allternit bots. A bot that runs on another vendor can't take webhook events.

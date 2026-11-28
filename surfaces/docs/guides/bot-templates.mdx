@@ -65,6 +65,16 @@ The first run of Code Health Engineer is a read-only report: it ranks what it fi
 
 Template routines are installed paused unless you explicitly enable them during setup. Review the schedule and required tools in bot home before enabling recurring work. A recipe's written approval points must also be reviewed before using it for consequential actions.
 
+## Event routines
+
+A routine can run when something happens instead of on a schedule, for example when a pull request merges or opens. Event routines need a webhook trigger in **Run the bot's routine** mode. Set it up from the routine row's **Set up**; see [Start a bot from another app](/guides/webhook-triggers#run-the-bots-routine-on-an-event).
+
+- The bot only gets checked facts: repo, PR number, base branch, commit, merged, and a link. It never gets the PR title, description or branch name.
+- A test event checks the address and secret. It does not run the routine.
+- Technical Writer keeps a daily catch-up routine as well, because your computer may be off when a PR merges. Missed events wait up to 24 hours in the relay.
+
+Pull requests a bot opens are tracked on its [report card](/guides/bot-report-card).
+
 ## Save and reuse
 
 Save as template stores a reusable bot or team recipe. Saved templates can be private or organization-visible and can record which template they were forked from. The recipe excludes credentials, memory, and live threads; reconnect the required tools and accounts for each new use. The API additionally strips secret-looking fields before storage.
