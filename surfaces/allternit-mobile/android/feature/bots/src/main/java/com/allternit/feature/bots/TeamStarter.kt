@@ -107,7 +107,8 @@ class TeamStarter(private val onBotsChanged: suspend () -> Unit = {}) : TeamTemp
     /** Null when installed and paused; otherwise the note to show the owner. */
     private suspend fun installPausedRoutine(r: TeamRoutine, team: TeamTemplate, botId: String, botName: String): String? {
         val cron = r.cron
-        val title = "${team.title}: ${r.label}"
+        val shown = r.event?.let(::eventRoutineLabel) ?: r.label
+        val title = "${team.title}: $shown"
         val body = buildJsonObject {
             put("name", "[bot:$botName] $title")
             put("description", r.prompt)
@@ -119,7 +120,7 @@ class TeamStarter(private val onBotsChanged: suspend () -> Unit = {}) : TeamTemp
             put("config", buildJsonObject { put("jobType", "agent"); put("prompt", r.prompt); if (cron == null) r.event?.let { put("trigger", it) } })
             put("metadata", buildJsonObject { put("source", "bot-routine"); put("botName", botName); put("title", title); put("fromTemplate", true) })
         }
-        val missed = "The \u201C${r.label}\u201D routine wasn\u2019t added. Add it from $botName\u2019s page."
+        val missed = "The \u201C$shown\u201D routine wasn\u2019t added. Add it from $botName\u2019s page."
         val created = BotsApi.call("POST", "automation/routines", body, "add the routine") as? BotsResult.Ok ?: return missed
         val id = created.value.obj?.str("id") ?: created.value.obj?.child("routine")?.str("id") ?: return missed
         // The server creates routines active; pause it, or remove it rather than leave one running (pauseNewRoutine).

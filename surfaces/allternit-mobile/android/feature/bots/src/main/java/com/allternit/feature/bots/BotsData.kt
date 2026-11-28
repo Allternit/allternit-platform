@@ -211,7 +211,27 @@ data class MarketplaceListing(
 data class AgentTemplate(val id: String, val name: String, val description: String, val category: String?)
 
 /** iOS AutomationRoutine (the scheduled ones `automation/routines` returns). */
-data class AutomationRoutine(val id: String, val name: String, val agentId: String?, val scheduleType: String?, val scheduleExpression: String, val isEnabled: Boolean)
+data class AutomationRoutine(val id: String, val name: String, val agentId: String?, val scheduleType: String?, val scheduleExpression: String, val isEnabled: Boolean, val eventTrigger: String? = null)
+
+/** Plain label for an event routine's trigger (web eventRoutineLabel, bot-routine.service.ts:494). */
+fun eventRoutineLabel(event: String): String = when (event) {
+    "pull_request.merged" -> "When a pull request merges"
+    "pull_request.opened" -> "When a pull request opens"
+    "booking.created" -> "When a booking comes in"
+    else -> "When $event happens"
+}
+
+/** A webhook trigger on the runtime (web WebhookTrigger, webhook-api.ts:20), cut to what the routine check reads. */
+data class WebhookTriggerRow(val id: String, val botId: String?, val eventType: String, val executionMode: String, val active: Boolean)
+
+/** True when an active ROUTINE trigger targets this bot and covers the event; `pull_request` / `pull_request.closed` also cover merged (web hasWebhookForEvent, bot-routine.service.ts:503). */
+fun hasWebhookForEvent(botId: String, event: String, triggers: List<WebhookTriggerRow>): Boolean = triggers.any { t ->
+    t.executionMode == "ROUTINE" && t.active && t.botId == botId &&
+        (t.eventType == event || (event == "pull_request.merged" && (t.eventType == "pull_request" || t.eventType == "pull_request.closed")))
+}
+
+/** A freshly created trigger: the address (when the runtime has one) and the secret, shown once. */
+data class CreatedWebhook(val id: String, val address: String?, val secret: String?)
 
 /** iOS AgentSession (the rows `agent-sessions` returns), cut to what Bots mode reads. */
 data class BotSessionRow(val id: String, val name: String, val agentId: String?, val agentName: String?, val messageCount: Int, val updatedAt: String)
@@ -462,9 +482,31 @@ object BotsApi {
         j.listUnder("routines").mapNotNull { o ->
             AutomationRoutine(o.str("id") ?: return@mapNotNull null, o.str("name").orEmpty(), o.str("agentId") ?: o.str("agent_id"),
                 o.str("scheduleType") ?: o.str("schedule_type"), o.str("scheduleExpression") ?: o.str("schedule_expression").orEmpty(),
-                (o.bool("isEnabled") ?: o.bool("enabled")) != false)
+                (o.bool("isEnabled") ?: o.bool("enabled")) != false,
+                (o.child("config").str("trigger") ?: o.str("trigger"))?.takeIf { it.isNotEmpty() && it != "startup" })
         }
     }
+
+    suspend fun listWebhookTriggers(): BotsResult<List<WebhookTriggerRow>> = get("webhook-triggers", "load webhook triggers") { j ->
+        j.listUnder("triggers").mapNotNull { o ->
+            WebhookTriggerRow(o.str("id") ?: return@mapNotNull null, o.str("target_bot_id") ?: o.str("target_agent_id"),
+                o.str("event_type").orEmpty(), o.str("execution_mode").orEmpty(), o.bool("active") != false)
+        }
+    }
+
+    /** `POST webhook-triggers` with the web createWebhookTrigger body (webhook-api.ts:102, Webhooks.tsx:303): mode ROUTINE. */
+    suspend fun createRoutineWebhook(name: String, source: String, event: String, botId: String): BotsResult<CreatedWebhook> =
+        when (val r = send("POST", "webhook-triggers", buildJsonObject {
+            put("name", name); put("source", source); put("event_type", event); put("target_bot_id", botId)
+            put("prompt_template", JsonNull); put("execution_mode", "ROUTINE"); put("verify", if (source == "github") "github" else "allternit")
+        }, "set up the webhook")) {
+            is BotsResult.Ok -> {
+                val o = r.value.obj
+                val t = o.child("trigger")
+                BotsResult.Ok(CreatedWebhook(t.str("id").orEmpty(), t.str("public_url"), o.str("secret")))
+            }
+            is BotsResult.Failed -> r
+        }
 
     suspend fun updateSchedule(id: String, cron: String): BotsResult<JsonElement> =
         send("PATCH", "automation/routines/${esc(id)}", buildJsonObject { put("scheduleType", "cron"); put("scheduleExpression", cron); put("timezone", java.util.TimeZone.getDefault().id) }, "save the schedule")

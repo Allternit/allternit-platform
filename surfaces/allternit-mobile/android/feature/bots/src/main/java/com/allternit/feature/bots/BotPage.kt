@@ -238,6 +238,8 @@ internal fun BotRoutinesView(bot: BotRecord) {
     var scheduled by remember { mutableStateOf<List<AutomationRoutine>>(emptyList()) }
     var others by remember { mutableStateOf<List<AutomationRoutine>>(emptyList()) }
     var editing by remember { mutableStateOf<AutomationRoutine?>(null) }
+    var triggers by remember { mutableStateOf<List<WebhookTriggerRow>>(emptyList()) }
+    var setupFor by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     fun title(name: String): String = if (name.startsWith("[bot:")) name.substringAfter("]").trim() else name
@@ -252,6 +254,8 @@ internal fun BotRoutinesView(bot: BotRecord) {
             }
             is BotsResult.Failed -> error = r.message
         }
+        // Once per screen load; a failed load leaves the list empty, which shows "Set up" (safe: it only offers to create).
+        triggers = BotsApi.listWebhookTriggers().orNull().orEmpty()
         loading = false
     }
     LaunchedEffect(bot.id) { load() }
@@ -275,13 +279,19 @@ internal fun BotRoutinesView(bot: BotRecord) {
                 others.forEachIndexed { i, r ->
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Text(title(r.name), color = c.textPrimary, fontSize = 15.sp, maxLines = 1)
-                        Text(listOfNotNull(r.scheduleType, if (r.isEnabled) null else "Paused").joinToString(" · "), color = c.textSecondary, fontSize = 12.5.sp)
+                        val ev = r.eventTrigger
+                        Text(listOfNotNull(if (ev != null) eventRoutineLabel(ev) else r.scheduleType, if (r.isEnabled) null else "Paused").joinToString(" · "), color = c.textSecondary, fontSize = 12.5.sp)
+                        if (ev != null && !hasWebhookForEvent(bot.id, ev, triggers)) {
+                            Text("Needs a ${if (ev.startsWith("pull_request")) "GitHub " else ""}webhook · Set up", color = c.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { setupFor = ev }.testTag("botRoutineSetup${r.id}").padding(top = 4.dp))
+                        }
                     }
                     if (i < others.lastIndex) Hairline()
                 }
             }
         }
     }
+    setupFor?.let { ev -> EventWebhookSetupSheet(bot, ev, onDismiss = { setupFor = null; scope.launch { load() } }) }
     editing?.let { r ->
         RoutineScheduleEditor(
             title = title(r.name),

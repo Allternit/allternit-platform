@@ -207,7 +207,7 @@ internal fun TeamTemplateSheet(team: TeamTemplate, catalog: BundledTemplates.Cat
             }
             if (team.routines.isNotEmpty()) {
                 Text("Routines", color = c.textTertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-                team.routines.forEach { Text(it.label, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 2.dp)) }
+                team.routines.forEach { Text(it.event?.let(::eventRoutineLabel) ?: it.label, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 2.dp)) }
             }
             team.budgetUsd?.let {
                 Text("Budget", color = c.textTertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
