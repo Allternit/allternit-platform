@@ -7,7 +7,7 @@ This page covers the phone finish. It applies to the iPhone app, the Android app
 
 ## Views with a docking title
 
-Every titled view opens with its name in the A:// block type and docks it into the top bar as you scroll. One shared header does this on each surface, so a view does not need its own code.
+Every titled view opens with its name in the A:// block type and docks it into the top bar as you scroll. The letters hop into the bar one by one, then land at the leading (left) edge of the bar. They land after the back button or menu when there is one, and 16 px from the edge when there is none. One shared header does this on each surface, so a view does not need its own code.
 
 - **Tabs:** Projects, Artifacts, Automation Tasks, Customize and Freeweights. The Projects wordmark comes back when you scroll up.
 - **Mode titles:** Home, Bots, ACI and Code. See below.
@@ -16,7 +16,7 @@ Every titled view opens with its name in the A:// block type and docks it into t
 | Surface | Where the title docks |
 | --- | --- |
 | Phone layout and PWA | The top bar (PhoneHeader). |
-| Desktop | A slim 44 px bar at the top of the view's own pane, centred. All views that use the shared ViewHeader get it. |
+| Desktop | A slim 44 px bar at the top of the view's own pane. The title lands 32 px from the pane's left edge, above the place where the big title rests. All views that use the shared ViewHeader get it. |
 | iPhone app | The navigation bar (Settings and its pages, the tabs, Teach), ACIViewHeader and the Artifacts header. Lists stay lists. When a Teach skill is open, the Teach header shows the title already docked. |
 | Android app | LibraryHeader, SPage, the ACI headers and the Code bar. |
 | Gizzi Code | The title is drawn in half-block type at the top of the view. It does not dock, because a terminal redraws whole rows. |
@@ -34,7 +34,7 @@ The four modes use these titles:
 
 The A:// mark appears only on Home. The mark's centre stays coral.
 
-On the iPhone and Android apps, the Home, Bots, ACI and Code landings show their wordmark centred in the top bar from the start, as the drawer does. These landings rarely scroll, so a big title there would never reach the bar. Their content starts right under the bar.
+On the iPhone and Android apps, the Home, Bots, ACI and Code landings show their wordmark in the top bar from the start, at the leading edge after the menu button. The drawer does the same. These landings rarely scroll, so a big title there would never reach the bar. Their content starts right under the bar.
 
 ### Code computer name
 
@@ -46,6 +46,34 @@ On the iPhone and Android apps, the connected computer's name sits next to the c
 - **Chat logs never dock.** The Home thread and the group chat room keep their current headers. The dock goes on the group list instead.
 - **Sheets dock into their own header.** The Create bot sheet docks its title into the sheet's own top bar, next to Cancel and Save.
 - **No wrapping.** A title that is too wide for the screen shrinks to fit. It never wraps onto two lines.
+
+## Bar subtitle
+
+A page can add a short second line under the docked title. It is optional and it is called `barSubtitle`.
+
+- It is one line, at most 24 characters. Examples: "4 waiting", "12 projects".
+- It comes only from data the page already loads. A long description is not shortened into it. The description stays in the page and fades out as before.
+- A count of zero, or a count the page does not know, gives no subtitle. You never see "0 waiting".
+- It fades in during the last part of the dock, and the title moves up 7 px to make room for it. With reduced motion, the title and subtitle fade in together at the leading position.
+- If the page has no description, the same text is the grey line under the big title.
+- Screen readers hear the title and the subtitle as one label, for example "Needs you, 4 waiting". They do not read the subtitle twice.
+
+For developers: the numbers are in Amendment A1 of the mobile refresh contract (`handoffs/mobile-refresh-2026-11-23/CONTRACT.md`). Web, Swift and Kotlin must give the same values.
+
+| Token | Value |
+| --- | --- |
+| `DOCK_LEAD_ROOT` | 16 |
+| `DOCK_LEAD_GAP` | 12 |
+| `DOCK_LEAD_PANE` | 32 |
+| `DOCK_SUB_RAISE` | 7 |
+| `DOCK_SUB_TOP` | 3 |
+| `DOCK_SUB_SIZE` | 10.5 |
+| `DOCK_SUB_START` | 0.82 |
+| `DOCK_SUB_BLUR` | 3 |
+| `DOCK_SUB_RISE` | 4 |
+| `DOCK_SUB_MAX_CHARS` | 24 |
+
+The docked origin is `dockX = max(base, leadEnd + DOCK_LEAD_GAP)`. `leadEnd` is the trailing edge of the bar's leading control, or 0 when there is none. `base` is `DOCK_LEAD_ROOT` on a phone and `DOCK_LEAD_PANE` in a Desktop pane. In left-to-right layouts the letters start at `dockX`. In right-to-left layouts the anchor mirrors to `viewWidth - dockX`, and the glyph order stays the same. The subtitle ends at that edge.
 
 ## Tab titles
 
