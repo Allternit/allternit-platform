@@ -576,8 +576,12 @@ fn not_yet(call: &str, step: u8) -> AuthorityError {
 /// The crate's trait. The approval calls are real; the rest fail closed (`kernel_unavailable`,
 /// which every caller treats as DENY) until their plan steps land.
 impl Authority for SqlAuthority {
+    /// The wire-level `check` (a raw `PolicyCheckV1`) has no caller in allternit-api yet: the tool
+    /// paths call [`super::check::check`] directly (step 9). Fail closed until a transport needs it.
     fn check(&mut self, _: &Caller, _: PolicyCheck) -> Result<PolicyDecision, AuthorityError> {
-        Err(not_yet("check", 9))
+        Err(AuthorityError::kernel_unavailable(
+            "the wire-level check has no transport in allternit-api yet; tool paths use authority::check (fail closed)",
+        ))
     }
     fn lease(&mut self, _: &Caller, _: LeaseRequest) -> Result<LeaseResponse, AuthorityError> {
         Err(not_yet("lease", 12))
