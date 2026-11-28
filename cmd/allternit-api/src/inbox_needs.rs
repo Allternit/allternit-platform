@@ -1357,6 +1357,7 @@ mod tests {
         // The direct list agrees with the feed.
         let list = crate::authority::approvals::pending_requests(&c, "user-a", Utc::now()).unwrap();
         assert_eq!(list.len(), 1);
+    }
 
     // ---- plan step 11a: cowork_approvals through the authority kernel
 
