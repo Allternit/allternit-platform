@@ -120,6 +120,7 @@ internal fun BotPageView(bot: BotRecord, store: BotModeStore, nav: BotNavigator,
                 }
             }
         }
+        BotReportCardSection(bot)
         RowGroup {
             NavRow("Model", DesignR.drawable.ph_cpu, summary?.model?.split("/")?.lastOrNull()?.takeIf { it.isNotBlank() } ?: bot.modelShort, "botPageModel", last = false) { nav.open(BotRoute.Settings(bot.id)) }
             NavRow("Threads", com.allternit.core.design.R.drawable.ph_chat_circle, "${store.openThreadCount(bot.id)} open", "botPageThreads", last = false) { onOpenThreads?.invoke() ?: nav.open(BotRoute.BotHome(bot.id, BotHomeTab.Threads)) }

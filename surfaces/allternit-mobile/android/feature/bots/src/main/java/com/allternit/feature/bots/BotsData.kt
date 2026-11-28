@@ -421,6 +421,10 @@ object BotsApi {
 
     suspend fun fetch(path: String, doing: String): BotsResult<JsonElement> = get(path, doing) { it }
 
+    /** GET bots/:id/report-card. A 404 comes back as Failed(status = 404): the route is not deployed, hide the card. */
+    suspend fun reportCard(botId: String, days: Int = 30): BotsResult<ReportCardData> =
+        get("bots/${esc(botId)}/report-card?days=$days", "load the report card") { ReportCardData.parse(it) }
+
     // Memory and channels
     suspend fun listMemories(botId: String): BotsResult<List<BotMemoryItem>> = get("cowork/memory?bot=${esc(botId)}&limit=200", "load memory") { j ->
         j.listUnder("memories").mapNotNull { o -> BotMemoryItem(o.str("id") ?: return@mapNotNull null, o.str("content").orEmpty(), o.str("type") ?: "fact", o.str("source"), o.str("created_at").orEmpty()) }
