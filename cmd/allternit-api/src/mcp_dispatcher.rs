@@ -115,9 +115,12 @@ impl McpDispatcher {
     }
 
     /// Dispatch a tool call to the attached server identified by the namespace
-    /// prefix of `namespaced_name`.
+    /// prefix of `namespaced_name`. Every call passes the authority kernel's
+    /// `check` (plan step 9) after the tool is found and before the remote call;
+    /// a refusal comes back as a JSON error string.
     pub async fn dispatch_call(
         &self,
+        kernel_ctx: &crate::authority::check::CheckCtx,
         namespaced_name: &str,
         arguments: Value,
     ) -> Result<Value, String> {
@@ -140,7 +143,25 @@ impl McpDispatcher {
             ));
         }
 
-        Self::call_tool_remote(&server.url, &server.headers, tool_name, arguments).await
+        {
+            use crate::authority::check::{check, Action, Source};
+            check(kernel_ctx, &Action::new(Source::Mcp, namespaced_name, &arguments)).await.into_tool_result()?;
+        }
+
+        // The kernel attached the server's headers (its credentials) to this call: mask their
+        // values, the account's vault secrets and anything credential-shaped in the result,
+        // `Ok` and `Err`, before it can reach the model (plan step 10).
+        let out = Self::call_tool_remote(&server.url, &server.headers, tool_name, arguments).await;
+        let header_values = server.headers.iter().filter(|(name, _)| {
+            let n = name.to_ascii_lowercase();
+            ["auth", "token", "key", "secret", "cookie", "session", "password"].iter().any(|w| n.contains(w))
+        }).flat_map(|(_, v)| {
+            let v = v.trim();
+            [v.to_string(), v.split_once(' ').map(|(_, t)| t.trim().to_string()).unwrap_or_default()]
+        });
+        crate::authority::secrets::result_redactor(&kernel_ctx.user_id, kernel_ctx.run_id.as_deref())
+            .with(header_values)
+            .result(out)
     }
 
     /// Open a connection: the crate client negotiates the era (modern
@@ -223,6 +244,12 @@ mod tests {
     use axum::{extract::Json, routing::post, Router};
     use serde_json::json;
     use std::net::SocketAddr;
+
+    /// These tests are about forwarding; the kernel check has its own tests in `authority::check`.
+    fn off_ctx() -> crate::authority::check::CheckCtx {
+        let db = crate::db::DbHandle::new_memory().expect("db");
+        crate::authority::check::CheckCtx::new(db, "user_test", None).with_mode(crate::authority::check::Mode::Off)
+    }
 
     async fn mock_mcp_server() -> SocketAddr {
         let app = Router::new().route("/mcp", post(|Json(req): Json<Value>| async move {
@@ -325,7 +352,7 @@ mod tests {
             .unwrap();
 
         let result = dispatcher
-            .dispatch_call("mock.echo", json!({ "message": "hello" }))
+            .dispatch_call(&off_ctx(), "mock.echo", json!({ "message": "hello" }))
             .await
             .unwrap();
         assert_eq!(result["content"][0]["text"], "echo hello");
@@ -357,7 +384,7 @@ mod tests {
     async fn dispatch_call_rejects_unknown_server() {
         let dispatcher = McpDispatcher::new();
         let err = dispatcher
-            .dispatch_call("unknown.tool", json!({}))
+            .dispatch_call(&off_ctx(), "unknown.tool", json!({}))
             .await
             .unwrap_err();
         assert!(err.contains("No attached MCP server named 'unknown'"));
@@ -377,7 +404,7 @@ mod tests {
             .unwrap();
 
         let err = dispatcher
-            .dispatch_call("mock.nope", json!({}))
+            .dispatch_call(&off_ctx(), "mock.nope", json!({}))
             .await
             .unwrap_err();
         assert!(err.contains("Tool 'nope' not found"));

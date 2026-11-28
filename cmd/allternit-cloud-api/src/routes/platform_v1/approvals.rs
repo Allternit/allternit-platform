@@ -32,6 +32,14 @@
 //!   past `expires_at` and emits `approval.expired`; reads report such a row as
 //!   `expired` even before the sweep reaches it.
 //!
+//! * **Kernel rows** (`source = 'kernel'`, migration 171): cloud-api's authority kernel files
+//!   its approval requests for chats with no computer in this table
+//!   ([`crate::kernel_approvals`]). They are listed read-only only by `GET /v1/approvals?source=kernel` (with a `kernel` object; never fetched, never decided; no scope maps to
+//!   them), the sweep expires them without a webhook, and `POST /v1/approvals/{id}` refuses
+//!   them with a `resolve_refused` receipt: an API key never approves a kernel request. The
+//!   owner approves from their phone (`/api/v1/kernel/relay/approvals/cloud/{id}/resolve`,
+//!   Clerk session only).
+//!
 //! A Platform agent turn whose twin `call` needs an approval fails that tool
 //! call ("try again once they approve") and ends; the row links to that turn's
 //! response, and while it is pending `GET /v1/responses/{id}` reads
@@ -110,6 +118,9 @@ pub struct Approval {
     pub created_at: DateTime<Utc>,
     pub resolved_at: Option<DateTime<Utc>>,
     pub resolved_by: Option<String>,
+    /// Unified kernel fields; present only on `source = "kernel"` rows (listed read-only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<Value>,
 }
 
 impl ApprovalRow {
@@ -129,6 +140,7 @@ impl ApprovalRow {
             created_at: self.created_at,
             resolved_at: self.resolved_at,
             resolved_by: self.resolved_by.clone(),
+            kernel: None,
         }
     }
 }
@@ -429,6 +441,10 @@ pub async fn expire_due(db: &PgPool) -> Result<usize, sqlx::Error> {
     .fetch_all(db)
     .await?;
     for row in &rows {
+        // Kernel requests are the owner's, not the developer's: no project webhook.
+        if row.source == crate::kernel_approvals::SOURCE {
+            continue;
+        }
         if let Err(e) = super::events::emit_event(db, &row.project_id, row.account_id.as_deref(), "approval.expired", event_payload(row)).await {
             tracing::warn!(approval = %row.id, "approval.expired not emitted: {e}");
         }
@@ -488,6 +504,10 @@ pub async fn resolve(
             let computer = row.proposed_action.get("computer_id").and_then(Value::as_str).ok_or_else(not_found)?;
             super::computers::decide_on_computer(state, hosts.computer, caller, computer, &row.source_ref, decision).await?
         }
+        "kernel" => {
+            crate::kernel_approvals::refuse_receipt(&state.db, &row.id, "api_key").await;
+            return Err(kernel_refused());
+        }
         _ => return Err(not_found()),
     };
     let moved = mark_resolved(&state.db, &row.id, decision.status(), &caller.key_id).await?;
@@ -505,6 +525,12 @@ pub async fn resolve(
         }
     };
     Ok((row, source_answer))
+}
+
+/// A kernel approval request reached through an API key: only the owner's signed-in session
+/// approves those (CONTRACT.md 4.3).
+fn kernel_refused() -> PlatformError {
+    PlatformError::permission("forbidden_caller", "Only the owner's signed-in session can approve this, in the Allternit app. API keys never can.")
 }
 
 fn not_found() -> PlatformError {
@@ -528,6 +554,10 @@ async fn list(
     ApiQuery(q): ApiQuery<ListQuery>,
 ) -> Result<Json<Page<Approval>>, PlatformError> {
     let mut sources = allowed_sources(&caller)?;
+    // Kernel rows are listed only when asked for by name, read-only (decide refuses them).
+    if q.source.as_deref() == Some(crate::kernel_approvals::SOURCE) {
+        return list_kernel(&state, &caller, &q).await;
+    }
     if let Some(s) = q.source.as_deref().filter(|s| !s.is_empty()) {
         if !SOURCES.contains(&s) {
             return Err(PlatformError::invalid_request("invalid_source", "source is twin or computer.").with_param("source"));
@@ -573,6 +603,101 @@ async fn list(
     Ok(Json(build_page(objects, limit, |a| (a.created_at, a.id.clone()))))
 }
 
+#[derive(Debug, FromRow)]
+struct KernelListRow {
+    id: String,
+    source_ref: String,
+    kind: String,
+    proposed_action: Value,
+    status: String,
+    expires_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    resolved_at: Option<DateTime<Utc>>,
+    resolved_by: Option<String>,
+    action_hash: Option<String>,
+    action_class: Option<String>,
+    kernel_principal: Option<String>,
+    kernel_run_id: Option<String>,
+    kernel_check_receipt_id: Option<String>,
+    kernel_redemption_receipt_id: Option<String>,
+}
+
+impl KernelListRow {
+    fn object(self, now: DateTime<Utc>) -> Approval {
+        let kernel = json!({
+            "action_class": self.action_class,
+            "action_summary": self.proposed_action["summary"].as_str().unwrap_or(&self.kind),
+            "action_hash": self.action_hash,
+            "deadline": self.expires_at,
+            "human_only": self.proposed_action["human_only"].as_bool().unwrap_or(true),
+            "run_id": self.kernel_run_id,
+            "principal": self.kernel_principal,
+            "decided_by": self.resolved_by,
+            "check_receipt_id": self.kernel_check_receipt_id,
+            "redemption_receipt_id": self.kernel_redemption_receipt_id,
+        });
+        // The proposed action is not echoed in full: its args may carry content the console does not need.
+        let proposed = json!({ "summary": self.proposed_action["summary"], "tool": self.proposed_action["tool"] });
+        Approval {
+            id: self.id,
+            object: "approval",
+            source: crate::kernel_approvals::SOURCE.to_string(),
+            source_ref: self.source_ref,
+            account_id: None,
+            conversation_id: None,
+            response_id: None,
+            kind: self.kind,
+            proposed_action: proposed,
+            status: effective_status(&self.status, self.expires_at, now).to_string(),
+            expires_at: self.expires_at,
+            created_at: self.created_at,
+            resolved_at: self.resolved_at,
+            resolved_by: self.resolved_by,
+            kernel: Some(kernel),
+        }
+    }
+}
+
+/// `GET /v1/approvals?source=kernel`: this project's kernel requests, read-only. Shadow rows
+/// (dry records) never list. A key bound to one account sees none (kernel rows carry no account).
+async fn list_kernel(state: &Arc<ApiState>, caller: &PlatformCaller, q: &ListQuery) -> Result<Json<Page<Approval>>, PlatformError> {
+    let status = q.status.as_deref().filter(|s| !s.is_empty());
+    if let Some(s) = status {
+        if !STATUSES.contains(&s) {
+            return Err(PlatformError::invalid_request("invalid_status", format!("status is one of {}.", STATUSES.join(", "))).with_param("status"));
+        }
+    }
+    let limit = q.page.limit()?;
+    if caller.account_id.is_some() {
+        return Ok(Json(build_page(Vec::<Approval>::new(), limit, |a| (a.created_at, a.id.clone()))));
+    }
+    let (after_at, after_id) = match q.page.cursor()? {
+        Some((at, id)) => (Some(at), Some(id)),
+        None => (None, None),
+    };
+    let rows: Vec<KernelListRow> = sqlx::query_as(
+        "SELECT id, source_ref, kind, proposed_action, status, expires_at, created_at, resolved_at, resolved_by, \
+                action_hash, action_class, kernel_principal, kernel_run_id, kernel_check_receipt_id, kernel_redemption_receipt_id \
+           FROM platform_approvals WHERE project_id = $1 AND source = 'kernel' AND status <> 'shadow' \
+           AND ($2::text IS NULL \
+                OR ($2 = 'pending' AND status = 'pending' AND (expires_at IS NULL OR expires_at > NOW())) \
+                OR ($2 = 'expired' AND (status = 'expired' OR (status = 'pending' AND expires_at <= NOW()))) \
+                OR ($2 NOT IN ('pending', 'expired') AND status = $2)) \
+           AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4)) \
+         ORDER BY created_at DESC, id DESC LIMIT $5",
+    )
+    .bind(&caller.project_id)
+    .bind(status)
+    .bind(after_at)
+    .bind(after_id)
+    .bind(limit + 1)
+    .fetch_all(&state.db)
+    .await?;
+    let now = Utc::now();
+    let objects: Vec<Approval> = rows.into_iter().map(|r| r.object(now)).collect();
+    Ok(Json(build_page(objects, limit, |a| (a.created_at, a.id.clone()))))
+}
+
 /// The row if the caller may see it: its source is in the key's scopes and,
 /// for a key bound to an account, it belongs to that account. 404 otherwise.
 async fn visible(db: &PgPool, caller: &PlatformCaller, id: &str) -> Result<ApprovalRow, PlatformError> {
@@ -614,6 +739,15 @@ async fn decide(
 ) -> Result<Json<Approval>, PlatformError> {
     if body.reason.as_deref().is_some_and(|r| r.chars().count() > MAX_REASON) {
         return Err(PlatformError::invalid_request("invalid_reason", format!("reason is at most {MAX_REASON} characters.")).with_param("reason"));
+    }
+    // A kernel request in this project: refused with a receipt before anything else.
+    if id.starts_with("apr_") && id.len() <= 64 {
+        if let Some(r) = by_id(&state.db, &caller.project_id, &id).await? {
+            if r.source == crate::kernel_approvals::SOURCE {
+                crate::kernel_approvals::refuse_receipt(&state.db, &r.id, "api_key").await;
+                return Err(kernel_refused());
+            }
+        }
     }
     let row = visible(&state.db, &caller, &id).await?;
     let (row, _) = resolve(&state, Hosts { agent, computer }, &caller, row, body.decision, body.reason.as_deref())

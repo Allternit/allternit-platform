@@ -1,0 +1,36 @@
+---
+title: 'shell'
+description: 'The built-in tool an agent uses to open and arrange views, start and stop runs, and install apps on your screen'
+---
+
+## Overview
+
+`shell` lets an agent drive the screen you see. It sends one command to your app, the app runs it, and the agent gets the result. The agent never edits the page itself.
+
+Not built, not live: this ships with AllternitOS Stage 1. If no app showing the session answers within 30 seconds, the tool returns `no_app`.
+
+## Actions
+
+| Action | What it does | Asks you |
+|---|---|---|
+| `open`, `close`, `focus`, `arrange` | Show, hide or arrange views. On a phone, `arrange` opens and focuses one view. | No |
+| `start_run`, `stop_run` | Start a run from a prompt and profile, or stop one. | No |
+| `install_app`, `fork_app` | Install an app, or make your own copy of one. `fork_app` returns the new app id. | Every time |
+| `get_state` | Read the views, focus, runs and installed apps on screen. | No |
+
+## What the agent cannot do
+
+- Approve anything. Approvals are yours, in the inbox.
+- Open or close approval, login, evidence or emergency-stop screens. The system raises those.
+- Install or copy an app without your answer. Every `install_app` and `fork_app` asks, at every autonomy level.
+
+Pass `expected_state_version` from `get_state` so a command built on an out-of-date screen is refused with `conflict`.
+
+## How a command reaches your app
+
+1. The tool publishes `shell.command.requested` on the runtime bus.
+2. The agent-sessions sync stream delivers it to the app as `shell_command_requested`, with `request_id`, `session_id`, `kind` (`command` or `get_state`), `command` and `time`.
+3. The app runs it and answers `POST /api/v1/shell/:requestID/reply` with the result. allternit-api passes the reply to the runtime's `/v1/shell/:requestID/reply`; on Allternit Cloud, cloud-api relays it to your computer first.
+4. The first reply wins. The runtime publishes `shell.command.replied`, the stream delivers it as `shell_command_replied` (`request_id`, `session_id`, `ok`), and any other open window or device stops running that command. A later reply for the same request is ignored.
+
+When you approve an `install_app` or `fork_app`, the command carries `check_id`, the id of the approval you gave. The app refuses either action with `approval_required` when `check_id` is missing.

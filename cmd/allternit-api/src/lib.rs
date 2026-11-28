@@ -103,6 +103,8 @@ pub mod aai_facade;
 pub mod a2a_routes;
 pub mod agency_api;
 pub mod kernel_ui;
+// AllternitOS authority kernel: approval request/resolve/redeem (Stage 1, step 7).
+pub mod authority;
 pub mod teams_auth;
 pub mod discord_gateway;
 pub mod channel_discord_app;
@@ -661,6 +663,7 @@ pub mod test_helpers {
         let fabric_price_cache = crate::fabric::PriceCache::new(db.clone());
         let fabric_scheduler = crate::fabric::Scheduler::new(crate::fabric::CostEngine::default_engine())
             .with_price_cache(fabric_price_cache.clone());
+        let approval_store = Arc::new(permission_policy::ApprovalStore::linked(db.clone()));
         Arc::new(AppState {
             config,
             db,
@@ -688,7 +691,7 @@ pub mod test_helpers {
             design_skill_cache: DesignSkillCache::new(),
             terminal_sessions: TerminalSessionStore::new(),
             mcp_dispatcher: crate::mcp_dispatcher::McpDispatcher::new(),
-            approval_store: Arc::new(permission_policy::ApprovalStore::new()),
+            approval_store,
             passkey_state: None,
             resource_class_catalog,
             fabric_node_provider,

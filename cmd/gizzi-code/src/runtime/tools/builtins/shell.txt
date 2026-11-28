@@ -1,0 +1,12 @@
+Drive the screen the user sees: views, runs and apps.
+
+Actions:
+- open: view_id (optional params).
+- close, focus: instance_id from get_state.
+- arrange: arrangement {layout: single|split|grid|free, slots: [{instance_id, region}]}. Phones show one view, so arrange is open plus focus.
+- start_run: task, {prompt, profile_id} or a full task. stop_run: run_id.
+- install_app: app_source {app_id, source: catalog|url, ref, digest}. Always asks the user.
+- fork_app: fork_of {app_id, app_version}. Always asks the user; returns new_app_id.
+- get_state: read the screen (views, focus, runs, apps). Read first, pass its state_version as expected_state_version so a changed screen is refused with `conflict`.
+
+You cannot open or close approval, login, evidence or emergency-stop screens, and cannot approve anything. If no app answers, the user has no app open for this session.

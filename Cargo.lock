@@ -210,6 +210,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "allternit-apple-vf-driver",
+ "allternit-authority",
  "allternit-computer-cloud",
  "allternit-cowork-runtime",
  "allternit-cowork-scheduler",
@@ -455,6 +456,7 @@ dependencies = [
 name = "allternit-cloud-api"
 version = "0.1.0"
 dependencies = [
+ "allternit-authority",
  "allternit-cloud-core",
  "allternit-cloud-hetzner",
  "allternit-cloud-ssh",
