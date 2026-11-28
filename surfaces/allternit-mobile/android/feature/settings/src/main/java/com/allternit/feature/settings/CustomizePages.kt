@@ -71,6 +71,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import androidx.compose.runtime.CompositionLocalProvider
+import com.allternit.core.design.DockLeadState
+import com.allternit.core.design.LocalDockLeadState
+import com.allternit.core.design.dockLeadAnchor
 
 /*
  * The Catalog (iOS twin), Skills and Plugins (CapabilitiesSettingsView) and Connectors (ConnectorsListView).
@@ -460,10 +464,13 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                 }
             }
         }
-        DockingBlockTitle("Catalog", dockOffset, barCenter = 26.dp, modifier = Modifier.fillMaxSize(), top = 56.dp)
-        Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-            GlassCircleButton(onClick = onBack, contentDescription = "Back", modifier = Modifier.testTag("settingsBack")) {
-                Icon(painterResource(DesignR.drawable.ph_caret_left), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+        // A1: Catalog docks 12 dp after the round back button, which reports its edge with dockLeadAnchor.
+        CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {
+            DockingBlockTitle("Catalog", dockOffset, barCenter = 26.dp, modifier = Modifier.fillMaxSize(), top = 56.dp)
+            Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+                GlassCircleButton(onClick = onBack, contentDescription = "Back", modifier = Modifier.dockLeadAnchor().testTag("settingsBack")) {
+                    Icon(painterResource(DesignR.drawable.ph_caret_left), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+                }
             }
         }
         if (host.account != null) CustomizeIntroHost()

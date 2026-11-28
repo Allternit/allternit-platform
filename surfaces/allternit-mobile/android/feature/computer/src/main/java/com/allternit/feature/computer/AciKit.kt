@@ -70,6 +70,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import androidx.compose.runtime.compositionLocalOf
+import com.allternit.core.design.dockLeadAnchor
+import com.allternit.core.design.dockX
 
 /** One line of text for a failed runtime call (iOS FriendlyErrorMessage); null when the call worked. */
 internal fun RuntimeCall.failureText(): String? = when (this) {
@@ -120,9 +123,22 @@ internal object AciRelay {
 }
 
 /**
+ * The ACI menu row's leading control (the shell ☰), as its trailing edge in dp from the screen's leading edge
+ * (mirrored under RTL), measured by [AciScreen]; null while the row is not on screen. The overlay is pinned to the
+ * screen origin, so this is already in its coordinates. CONTRACT A1: the docked title starts 12 dp after it.
+ */
+internal val LocalAciMenuEnd = compositionLocalOf<Float?> { null }
+
+/** A1 `dockX` for a title that docks into the ACI menu row: 12 dp after the ☰, or null (16 dp) with no row. */
+@Composable
+internal fun aciMenuDockStart(): Dp? = LocalAciMenuEnd.current?.let { dockX(it).dp }
+
+/**
  * Draws [title] as the docking block title from inside a header: a screen-sized, touch-free overlay that is
  * pinned to the screen origin whatever the header's own position or the page scroll ([counterScroll] for a header
  * that scrolls with the page). [titleTop] and [barCenter] get the header's root y (at scroll 0) in dp.
+ * [dockStart] is where the docked title starts (CONTRACT A1); null uses the [dockLeadAnchor] in scope, else 16 dp.
+ * [barSubtitle] is the explicit one-line subtitle under the docked title.
  */
 @Composable
 internal fun AciDockOverlay(
@@ -131,6 +147,8 @@ internal fun AciDockOverlay(
     counterScroll: Boolean,
     titleTop: (anchorY: Float) -> Dp,
     barCenter: (anchorY: Float) -> Dp,
+    dockStart: Dp? = null,
+    barSubtitle: String? = null,
 ) {
     val d = LocalDensity.current.density
     val conf = LocalConfiguration.current
@@ -149,11 +167,15 @@ internal fun AciDockOverlay(
         DockingBlockTitle(
             text = title, scrollOffset = offset, barCenter = barCenter(oy / d), top = titleTop(oy / d),
             modifier = Modifier.requiredSize(conf.screenWidthDp.dp, conf.screenHeightDp.dp),
+            dockStart = dockStart, barSubtitle = barSubtitle,
         )
     }
 }
 
-/** A full-width top bar: Back chevron text, centred title (iOS inline navigation title). */
+/**
+ * A full-width top bar: Back chevron text and a title (iOS inline navigation title). With a dock scroll the title
+ * is the block title and lands at the leading edge, 12 dp after the "‹ Back" text (its dockLeadAnchor).
+ */
 @Composable
 internal fun AciTopBar(title: String, backTitle: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
     val c = AllternitTheme.colors
@@ -162,8 +184,8 @@ internal fun AciTopBar(title: String, backTitle: String, onBack: () -> Unit, tra
         Row(
             Modifier.heightIn(min = 52.dp).clickable(onClickLabel = "Back to $backTitle") { onBack() }.padding(horizontal = 14.dp).testTag("aciBack"),
             verticalAlignment = Alignment.CenterVertically,
-        ) { Text("‹ $backTitle", color = c.textPrimary, fontSize = 15.sp) }
-        // With a dock scroll the title is the block title: big in the page, spelled into this bar's centre.
+        ) { Text("‹ $backTitle", color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.dockLeadAnchor()) }
+        // With a dock scroll the title is the block title: big in the page, spelled into this bar after the back text.
         Text(title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             modifier = Modifier.align(Alignment.Center).padding(horizontal = 96.dp)
                 .then(if (dock != null) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier))

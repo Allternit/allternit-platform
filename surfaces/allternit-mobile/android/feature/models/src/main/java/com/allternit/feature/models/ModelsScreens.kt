@@ -84,6 +84,9 @@ import kotlinx.coroutines.launch
 import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.InlineEmpty
+import androidx.compose.runtime.CompositionLocalProvider
+import com.allternit.core.design.DockLeadState
+import com.allternit.core.design.LocalDockLeadState
 
 /** What the shell gives Models: the menu button, sign-in, the chat backend (Benchmark) and "use in chat". */
 class ModelsHost(
@@ -223,11 +226,15 @@ fun ModelsRoot(host: ModelsHost) {
                 }
             }
         }
-        if (segment == Segment.Catalog) DockingBlockTitle("Freeweights", dockOffset, barCenter = 30.dp, modifier = Modifier.fillMaxSize(), top = 64.dp)
-        LibraryHeader(title = if (segment == Segment.Device) "Models" else "", onBack = null, leading = host.menuButton, glass = true, trailing = {
-            LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Providers and default model", "modelsProviders") { providers = true }
-            LibraryIconButton(DesignR.drawable.ph_arrows_down_up, "Refresh models", "modelsRefresh", enabled = !loading) { attempt++ }
-        })
+        // A1: Freeweights docks 12 dp after the glass menu (LibraryHeader's dockLeadAnchor). Lead state only: with a
+        // LocalDockOffset the Device segment's "Models" header title would start docking too.
+        CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {
+            if (segment == Segment.Catalog) DockingBlockTitle("Freeweights", dockOffset, barCenter = 30.dp, modifier = Modifier.fillMaxSize(), top = 64.dp)
+            LibraryHeader(title = if (segment == Segment.Device) "Models" else "", onBack = null, leading = host.menuButton, glass = true, trailing = {
+                LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Providers and default model", "modelsProviders") { providers = true }
+                LibraryIconButton(DesignR.drawable.ph_arrows_down_up, "Refresh models", "modelsRefresh", enabled = !loading) { attempt++ }
+            })
+        }
         FreeweightsIntroHost(host.signedIn)
     }
     selected?.let { m -> ModelDetailSheet(m, host, onDismiss = { selected = null }) }

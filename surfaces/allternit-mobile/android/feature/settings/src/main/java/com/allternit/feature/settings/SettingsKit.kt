@@ -81,6 +81,7 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.LocalDockOffset
 import com.allternit.core.design.ProvideDockScroll
+import com.allternit.core.design.dockLeadAnchor
 import com.allternit.feature.artifacts.DockTitleLayer
 import androidx.compose.ui.zIndex
 import com.allternit.feature.artifacts.LibraryNet
@@ -172,7 +173,10 @@ internal fun StateBox(title: String, message: String, actionTitle: String?, onAc
 /** The icon of the page being shown, for the back crumb tile (set by SettingsRoot per pushed page). */
 internal val LocalCrumbIcon = compositionLocalOf<Int?> { null }
 
-/** A pushed Settings page: a round ‹ (or [leading]), a centred title, and a scrolling column. */
+/**
+ * A pushed Settings page: a round ‹ (or [leading]), a title that docks at the bar's leading edge (after the back and
+ * crumb tile), and a scrolling column. [barSubtitle] (CONTRACT A1, D1) is the optional one-line bar subtitle.
+ */
 @Composable
 internal fun SPage(
     title: String,
@@ -181,6 +185,7 @@ internal fun SPage(
     leading: (@Composable () -> Unit)? = null,
     trailing: @Composable () -> Unit = {},
     animateIn: Boolean = true,
+    barSubtitle: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = AllternitTheme.colors
@@ -190,13 +195,16 @@ internal fun SPage(
     // Contents fade in and rise 6dp as the page finishes sliding in.
     val intro = remember { Animatable(if (reduced || !animateIn) 1f else 0f) }
     LaunchedEffect(Unit) { if (intro.value < 1f) intro.animateTo(1f, tween(220, delayMillis = 100, easing = LinearOutSlowInEasing)) }
-    // Every settings page docks its title: the big title sits under the bar and spells into the bar's centre.
+    // Every settings page docks its title: the big title sits under the bar and spells into the bar at its leading
+    // edge, 12 dp after the leading box (back 52 dp, back + crumb 88 dp), which reports it with dockLeadAnchor.
     ProvideDockScroll(scroll) {
         val offset = LocalDockOffset.current
         Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().navigationBarsPadding().testTag(tag)) {
             Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp).zIndex(1f)) {
-                if (offset != null && title.isNotBlank()) DockTitleLayer(title, offset)
-                Box(Modifier.align(Alignment.CenterStart)) {
+                if (offset != null && title.isNotBlank()) DockTitleLayer(title, offset, barSubtitle = barSubtitle)
+                // Anchor only a box that holds a control: an empty one would push the title to x = 24.
+                val hasLead = leading != null || onBack != null
+                Box(Modifier.align(Alignment.CenterStart).then(if (hasLead) Modifier.dockLeadAnchor() else Modifier)) {
                     when {
                         leading != null -> leading()
                         onBack != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
