@@ -83,6 +83,9 @@ import com.allternit.core.design.FriendlyErrorMessage
 import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.Haptics
+import com.allternit.core.design.rememberDockOffset
+import com.allternit.feature.artifacts.LibrarySheet
+import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RuntimeCall
@@ -422,6 +425,15 @@ internal fun InboxSheet(
     val held = if (knownIds == null) emptyList() else store.items.filter { it.id !in knownIds && !it.isCritical && it.id != focusedId }
     val shownItems = if (held.isEmpty()) store.items else store.items.filterNot { it in held }
     val focusedIsGone = focusedId != null && store.hasLoaded && store.error == null && store.items.none { it.id == focusedId }
+    // The title docks into the bar as the list scrolls (iOS DockingTitleList / DockingTitleScrollView). The list
+    // state lives here so the sheet can read it; the state pages (loading, no computer, error, caught up) never
+    // dock, so a list scrolled before it emptied does not leave the title docked over them.
+    val listState = rememberLazyListState()
+    val listShown = store.hasLoaded && store.isAvailable && !(store.error != null && store.items.isEmpty()) && store.items.isNotEmpty()
+    val listDock = rememberDockOffset(listState)
+    val dockScroll: () -> Float = remember(listShown, listDock) { if (listShown) listDock else ({ 0f }) }
+    // "N waiting" under the docked title (CONTRACT A1); none while loading, unavailable, errored or empty (iOS barSubtitle).
+    val barSubtitle = if (store.hasLoaded && store.isAvailable && store.error == null && store.items.isNotEmpty()) "${store.items.size} waiting" else null
 
     fun open(item: InboxItem) {
         onDismiss()
@@ -437,11 +449,13 @@ internal fun InboxSheet(
         }
     }
 
-    ShellSheet(
+    LibrarySheet(
         title = "Needs you",
-        onDismiss = onDismiss,
         testTag = "inboxSheet",
-        trailing = SheetAction("Done", onDismiss, bold = true, testTag = "inboxDone"),
+        onDismiss = onDismiss,
+        trailing = LibrarySheetAction("Done", bold = true, testTag = "inboxDone", onClick = onDismiss),
+        dockScroll = dockScroll,
+        barSubtitle = barSubtitle,
     ) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
             when {
@@ -468,6 +482,7 @@ internal fun InboxSheet(
                     // Team approvals live on the runtime's team store, not in the inbox list,
                     // so they still show when the inbox itself is empty.
                     androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+                        Spacer(Modifier.height(INBOX_TITLE_ROOM))
                         if (teamMapOn) com.allternit.feature.bots.TeamAsksSection(reloadKey = refreshing)
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             FriendlyState(
@@ -491,12 +506,14 @@ internal fun InboxSheet(
                     },
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    val listState = rememberLazyListState()
                     LaunchedEffect(store.items.size) {
                         val i = store.items.indexOfFirst { it.id == focusedId }
-                        if (i >= 0) listState.scrollToItem(i)
+                        // + 1: the title-room item sits before the rows.
+                        if (i >= 0) listState.scrollToItem(i + 1)
                     }
                     LazyColumn(Modifier.fillMaxSize().testTag("inboxList"), state = listState) {
+                        // Room for the big title and its grey "N waiting" line; it flies into the bar as this scrolls.
+                        item(key = "titleRoom") { Spacer(Modifier.height(if (barSubtitle != null) INBOX_TITLE_ROOM_WITH_LINE else INBOX_TITLE_ROOM)) }
                         if (focusedIsGone) item(key = "handled") {
                             Text(
                                 "Already handled",
@@ -541,6 +558,11 @@ internal fun InboxSheet(
     }
     if (teamMapOpen) com.allternit.feature.bots.TeamMapSheet(onDismiss = { teamMapOpen = false })
 }
+
+// LibrarySheet's docking bar is 78 dp; the big title starts at 88 dp and is one 30 dp line, its resting grey line
+// sits at 124 dp. The body starts under the bar, so it leaves this much room before the first row.
+private val INBOX_TITLE_ROOM = 52.dp
+private val INBOX_TITLE_ROOM_WITH_LINE = 76.dp
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
