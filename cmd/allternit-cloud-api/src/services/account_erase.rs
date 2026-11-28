@@ -292,6 +292,8 @@ pub const ERASE: &[(&str, &str)] = &[
     ("vendor_apps", OWNER_USER),
     // mcp_tasks.owner_id is `user|client|target` (mcp_edge_tasks::owner_key).
     ("mcp_tasks", "split_part(owner_id, '|', 1) = $1"),
+    // Kernel approval copies relayed to the owner's phones (migration 171): the owner's own requests.
+    ("kernel_approval_relay", OWNER_USER),
 ];
 
 /// Clears the user from rows that stay: kept records, and work that belongs to
@@ -316,6 +318,7 @@ const SCRUB: &[&str] = &[
     "UPDATE approval_requests SET requested_by = NULL WHERE requested_by = $1",
     "UPDATE approval_requests SET responded_by = NULL WHERE responded_by = $1",
     "UPDATE task_assignments SET assigned_by = NULL WHERE assigned_by = $1",
+    "UPDATE kernel_approval_relay SET resolved_by = NULL WHERE resolved_by = $1",
     "UPDATE audit_log SET user_email = NULL, ip_address = NULL, user_agent = NULL WHERE user_id = $1",
     "UPDATE audit_logs SET ip_address = NULL WHERE user_id = $1",
     "UPDATE oauth_audit_log SET actor = 'deleted', ip = NULL, ua = NULL WHERE actor = $1",

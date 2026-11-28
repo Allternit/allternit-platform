@@ -575,6 +575,8 @@ async fn main() {
     let dp_jwks = allternit_api::auth_dp_jwt::DataPlaneJwks::from_env();
 
     // Create application state
+    // Plan step 11a: every ApprovalStore record writes through the authority kernel.
+    let approval_store = Arc::new(ApprovalStore::linked(db.clone()));
     let state = Arc::new(AppState {
         config: app_config.clone(),
         db,
@@ -602,7 +604,7 @@ async fn main() {
         design_skill_cache,
         terminal_sessions: TerminalSessionStore::new(),
         mcp_dispatcher: allternit_api::mcp_dispatcher::McpDispatcher::new(),
-        approval_store: Arc::new(ApprovalStore::new()),
+        approval_store,
         passkey_state,
         resource_class_catalog,
         fabric_node_provider,
@@ -1303,6 +1305,8 @@ async fn main() {
         // Kernel UI backend: agent rules, routing policy, decision types, templates, activity.
         .merge(allternit_api::kernel_ui::router())
         .merge(allternit_api::kernel_ui::api_router())
+        // AllternitOS authority kernel: /api/v1/kernel/approvals/{request,resolve,redeem}.
+        .merge(allternit_api::authority::routes::router())
         // Computers console node routes (`/v1/host/*`, host-probe). Relayed
         // calls also need the cloud's relay signature (host_routes docs).
         .merge(allternit_api::host_routes::router())
