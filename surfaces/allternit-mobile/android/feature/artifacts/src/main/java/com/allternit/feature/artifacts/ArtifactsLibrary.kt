@@ -91,6 +91,9 @@ import com.allternit.core.design.R as DesignR
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.CompositionLocalProvider
+import com.allternit.core.design.DockLeadState
+import com.allternit.core.design.LocalDockLeadState
 
 // MARK: - Layout (iOS OverviewLayout: List, Grid, Deck), shared with Projects
 
@@ -573,6 +576,9 @@ fun ArtifactsLibraryScreen(
             }
         }
     }
+    // A1: the title docks 12 dp after the glass menu, which LibraryHeader marks with dockLeadAnchor in this scope.
+    // Lead state only (no LocalDockOffset): the header's blank title must not dock a second time.
+    CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {
     DockingBlockTitle("Artifacts", dockOffset, barCenter = 26.dp, modifier = Modifier.fillMaxSize(), top = 56.dp)
     LibraryHeader(
         title = "",
@@ -584,6 +590,7 @@ fun ArtifactsLibraryScreen(
             LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Filter and layout", "artifactsFilter") { filterOpen = true }
         },
     )
+    }
     }
     }
 
