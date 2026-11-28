@@ -84,6 +84,7 @@
 		10371EBF4B0467A84C3C7B74 /* PersonModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44C2762D2A4F27D744EF8EC8 /* PersonModels.swift */; };
 		103D3D6F32DD9CD700F2C18D /* SkillChecklistCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D2AC711D977F2A12E40907C /* SkillChecklistCard.swift */; };
 		1056DB78CDA57163A92292C6 /* SignInStageScenes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62550D4C0982A7AFB282DE9D /* SignInStageScenes.swift */; };
+		7E1A0C5D4B2F46A89C3D1E71 /* TeamTemplateDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A0C5D4B2F46A89C3D1E70 /* TeamTemplateDetailView.swift */; };
 		10AB4C9EBC28E64DF00809FE /* BotFormSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA92C0E7B1EBF19705E0BD37 /* BotFormSheet.swift */; };
 		10CCA605ED9789BACC10BB1A /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8FBB7B660CA1DE1AA71B93A /* KeychainHelper.swift */; };
 		10E1005C77AD3A55B98ED231 /* MemoryScheduleIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 496F7255316E63C24986718B /* MemoryScheduleIntents.swift */; };
@@ -1824,6 +1825,7 @@
 		A8FD1CB110D3F95E09D3D165 /* BotProjectPanes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotProjectPanes.swift; sourceTree = "<group>"; };
 		A910FCAFD8A6276B70E9FAD2 /* AccountProjectViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountProjectViews.swift; sourceTree = "<group>"; };
 		A98F851131ECA9416D8AA39B /* DoSnippetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoSnippetView.swift; sourceTree = "<group>"; };
+		7E1A0C5D4B2F46A89C3D1E70 /* TeamTemplateDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamTemplateDetailView.swift; sourceTree = "<group>"; };
 		AA92C0E7B1EBF19705E0BD37 /* BotFormSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotFormSheet.swift; sourceTree = "<group>"; };
 		AB32679EDE01EA7A9CE2BACA /* DevServerPortsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevServerPortsView.swift; sourceTree = "<group>"; };
 		AB52C38B7A20C6BD98BCDCC7 /* ToolPermissionsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolPermissionsSheet.swift; sourceTree = "<group>"; };
@@ -3713,6 +3715,7 @@
 				FD0874392F600D5C0B9BEA87 /* BotFormData.swift */,
 				04121F7ECE6C6C2E89B41C14 /* BotFormModel.swift */,
 				AA92C0E7B1EBF19705E0BD37 /* BotFormSheet.swift */,
+				7E1A0C5D4B2F46A89C3D1E70 /* TeamTemplateDetailView.swift */,
 				17C9903B793A7B2B004B70D4 /* BotLookEditor.swift */,
 			);
 			path = CreateBot;
@@ -5025,6 +5028,7 @@
 				633DAE02E478A6136AB18044 /* BotFormData.swift in Sources */,
 				CF133711F3DABE67BF22605F /* BotFormModel.swift in Sources */,
 				10AB4C9EBC28E64DF00809FE /* BotFormSheet.swift in Sources */,
+				7E1A0C5D4B2F46A89C3D1E71 /* TeamTemplateDetailView.swift in Sources */,
 				860A8E013E82F6ECA2BAE87C /* BotHermesViews.swift in Sources */,
 				D9794CED8248EA9A17185B68 /* BotHomeTabsView.swift in Sources */,
 				0FD3C1D2F8B1E026C5E7A287 /* BotHomeView.swift in Sources */,
