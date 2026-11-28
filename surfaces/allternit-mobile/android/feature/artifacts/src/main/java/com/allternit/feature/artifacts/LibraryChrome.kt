@@ -29,6 +29,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,10 @@ import androidx.compose.ui.zIndex
 import com.allternit.core.design.DockingBlockTitle
 import com.allternit.core.design.dockDescription
 import com.allternit.core.design.LocalDockOffset
+import com.allternit.core.design.DockLeadState
+import com.allternit.core.design.LocalDockLeadState
+import com.allternit.core.design.barSubtitleAllowed
+import com.allternit.core.design.dockLeadAnchor
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,14 +76,16 @@ import com.allternit.core.design.R as DesignR
 
 /*
  * The library chrome both wave D modules share (iOS LibrarySectionChrome / ProjectsChrome and the
- * PhoneHeader the shell uses): a 52dp header with a leading back, a centered title and trailing
- * 44dp buttons; an inline-bar sheet; a pill segment row; a search field; a spinner.
+ * PhoneHeader the shell uses): a 52dp header with a leading back, a title (docked at the leading edge when the page
+ * scrolls, CONTRACT A1) and trailing 44dp buttons; an inline-bar sheet; a pill segment row; a search field; a spinner.
  */
 
 /**
  * A docking block title for a header: a zero-size layer (put it first in a TopStart Box) that draws the page-sized
  * [DockingBlockTitle] overlay in window coordinates, so the big title sits in the page under the bar and spells into
- * the bar's centre as [scrollOffset] grows. It never takes touches.
+ * the bar at its leading edge (after the control marked with [dockLeadAnchor], else 16 dp) as [scrollOffset] grows.
+ * It never takes touches. [barSubtitle] (CONTRACT A1, D1) is the explicit one-line bar subtitle; it is never taken
+ * from [description]. With no [description] it is also the resting grey line under the big title.
  */
 @Composable
 fun DockTitleLayer(
@@ -90,6 +97,8 @@ fun DockTitleLayer(
     label: String? = null,
     /** The grey line under the big title; fades and drifts with the scroll but is visible at rest. */
     description: String? = null,
+    /** One line, at most 24 characters, under the docked title (e.g. "4 waiting"). Longer text is not shown. */
+    barSubtitle: String? = null,
 ) {
     var originX by remember { mutableIntStateOf(0) }
     var originY by remember { mutableIntStateOf(0) }
@@ -108,12 +117,15 @@ fun DockTitleLayer(
                 layout(0, 0) { placeable.place(IntOffset(-originX, -originY)) }
             },
     ) {
-        DockingBlockTitle(title, scrollOffset, barCenter, Modifier, top, markLabel = label)
-        if (!description.isNullOrEmpty()) {
+        DockingBlockTitle(title, scrollOffset, barCenter, Modifier, top, markLabel = label, barSubtitle = barSubtitle)
+        // D1: the page's description, else the bar subtitle as the resting grey line (hidden from a11y: the
+        // title's label already carries it).
+        val restLine = description?.takeIf { it.isNotEmpty() } ?: barSubtitle?.takeIf { barSubtitleAllowed(it) }
+        if (restLine != null) {
             val ds = com.allternit.core.design.DockSpec
             val lines = com.allternit.core.design.wrapLines(title).size.coerceAtLeast(1)
             Text(
-                description, color = AllternitTheme.colors.textSecondary, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                restLine, color = AllternitTheme.colors.textSecondary, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .padding(start = ds.LEFT.dp, end = ds.LEFT.dp, top = (top.value + lines * ds.LG + 6f).dp)
                     .dockDescription(scrollOffset)
@@ -135,6 +147,8 @@ fun LibraryHeader(
     glass: Boolean = false,
     /** A mode's landing: its pixel wordmark sits centred in the bar instead of [title] (iOS PhoneHeader wordmark). */
     titleContent: (@Composable () -> Unit)? = null,
+    /** The docked bar subtitle (CONTRACT A1, D1): explicit only, never [subtitle]. One line, at most 24 characters. */
+    barSubtitle: String? = null,
     trailing: @Composable () -> Unit = {},
 ) {
     // Docks only when a screen gave a scroll (ProvideDockScroll); with no provider this is the plain bar.
@@ -143,7 +157,10 @@ fun LibraryHeader(
         LibraryHeaderRow(title, null, onBack, backTag, leading, glass, trailing, titleContent = titleContent)
     } else if (offset != null && title.isNotBlank()) {
         Box(Modifier.fillMaxWidth().zIndex(1f)) {
-            DockTitleLayer(title, offset, label = if (subtitle.isNullOrEmpty()) null else "$title, $subtitle", description = subtitle)
+            DockTitleLayer(
+                title, offset, label = if (subtitle.isNullOrEmpty()) null else "$title, $subtitle",
+                description = subtitle, barSubtitle = barSubtitle,
+            )
             LibraryHeaderRow(title, null, onBack, backTag, leading, glass, trailing, showTitle = false)
         }
     } else {
@@ -151,7 +168,10 @@ fun LibraryHeader(
     }
 }
 
-/** The 52dp bar. With [showTitle] false (a docked title) the centre stays empty: the overlay draws the title. */
+/**
+ * The 52dp bar. With [showTitle] false (a docked title) the title slot stays empty: the overlay draws the title at the
+ * leading edge, 12 dp after the leading control, which reports its edge with [dockLeadAnchor].
+ */
 @Composable
 private fun LibraryHeaderRow(
     title: String,
@@ -167,10 +187,13 @@ private fun LibraryHeaderRow(
     val c = AllternitTheme.colors
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(96.dp), contentAlignment = Alignment.CenterStart) {
+            // The anchor sits on the control itself (not this 96 dp box) so the docked title starts after it.
             when {
-                leading != null && glass -> Box(Modifier.glassSurface(CircleShape), contentAlignment = Alignment.Center) { leading() }
-                leading != null -> leading()
-                onBack != null -> LibraryIconButton(DesignR.drawable.ph_caret_left, "Back", backTag, onClick = onBack)
+                leading != null && glass -> Box(Modifier.dockLeadAnchor().glassSurface(CircleShape), contentAlignment = Alignment.Center) { leading() }
+                leading != null -> Box(Modifier.dockLeadAnchor()) { leading() }
+                onBack != null -> Box(Modifier.dockLeadAnchor()) {
+                    LibraryIconButton(DesignR.drawable.ph_caret_left, "Back", backTag, onClick = onBack)
+                }
             }
         }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -248,7 +271,8 @@ data class LibrarySheetAction(val title: String, val enabled: Boolean = true, va
  * [dockScroll] (T9): pass the sheet content's scroll offset in dp (`rememberDockOffset(state)`) and the title docks
  * into this header bar as the content scrolls; the scrolling content starts under the bar and leaves room for the big
  * title itself. It is deliberately not read from LocalDockOffset, which a screen behind the sheet may have provided.
- * Null (the default) is the plain static title.
+ * Null (the default) is the plain static title. The docked title lands at the bar's leading edge, after the [leading]
+ * action; [barSubtitle] (CONTRACT A1, D1) is its optional one-line subtitle.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -259,6 +283,7 @@ fun LibrarySheet(
     leading: LibrarySheetAction? = null,
     trailing: LibrarySheetAction? = null,
     dockScroll: (() -> Float)? = null,
+    barSubtitle: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = AllternitTheme.colors
@@ -272,18 +297,26 @@ fun LibrarySheet(
     ) {
         if (dockScroll != null && title.isNotBlank()) {
             // Bar centre = the action row centre (8 grabber pad + 5 + 4 + 22); the bar is twice that tall.
-            Box(Modifier.fillMaxWidth().navigationBarsPadding().testTag(testTag)) {
-                Column(Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.height(SHEET_DOCK_BAR_CENTER.dp * 2))
-                    content()
-                }
-                DockTitleLayer(title, dockScroll, barCenter = SHEET_DOCK_BAR_CENTER.dp, top = (SHEET_DOCK_BAR_CENTER * 2 + 10).dp)
-                Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.width(36.dp).height(5.dp).clip(CircleShape).background(c.borderStrong))
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        leading?.let { SheetText(it) }
-                        Spacer(Modifier.weight(1f))
-                        trailing?.let { SheetText(it) }
+            // The sheet gets its own lead state: a screen behind it may have provided one (LocalDockLeadState),
+            // and the sheet's Cancel must not move that screen's docked title.
+            val sheetLead = remember { DockLeadState() }
+            CompositionLocalProvider(LocalDockLeadState provides sheetLead) {
+                Box(Modifier.fillMaxWidth().navigationBarsPadding().testTag(testTag)) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.height(SHEET_DOCK_BAR_CENTER.dp * 2))
+                        content()
+                    }
+                    DockTitleLayer(
+                        title, dockScroll, barCenter = SHEET_DOCK_BAR_CENTER.dp, top = (SHEET_DOCK_BAR_CENTER * 2 + 10).dp,
+                        barSubtitle = barSubtitle,
+                    )
+                    Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.width(36.dp).height(5.dp).clip(CircleShape).background(c.borderStrong))
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            leading?.let { SheetText(it, Modifier.dockLeadAnchor()) }
+                            Spacer(Modifier.weight(1f))
+                            trailing?.let { SheetText(it) }
+                        }
                     }
                 }
             }
@@ -307,10 +340,10 @@ fun LibrarySheet(
 private const val SHEET_DOCK_BAR_CENTER = 39
 
 @Composable
-private fun SheetText(a: LibrarySheetAction) {
+private fun SheetText(a: LibrarySheetAction, modifier: Modifier = Modifier) {
     val c = AllternitTheme.colors
     Box(
-        Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+        modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
             .then(if (a.testTag != null) Modifier.testTag(a.testTag) else Modifier)
             .clickable(enabled = a.enabled, role = Role.Button, onClick = a.onClick)
             .padding(horizontal = 12.dp),
