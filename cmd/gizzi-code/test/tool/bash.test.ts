@@ -484,7 +484,8 @@ describe("tool.bash environment", () => {
               },
             },
           )
-          expect(result.output).not.toContain("ANTHROPIC_API_KEY")
+          // The opt-in list itself (GIZZI_BASH_ENV_PASSTHROUGH=ANTHROPIC_API_KEY) may show; the variable may not.
+          expect(result.output).not.toMatch(/^ANTHROPIC_API_KEY=/m)
           expect(result.output).not.toContain("sk-ant-test-secret")
         },
       })

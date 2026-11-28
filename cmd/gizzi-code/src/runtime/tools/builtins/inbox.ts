@@ -39,7 +39,7 @@ function summary(items: InboxItem[]): string {
     .join("\n")
 }
 
-export const InboxTool = Tool.define("inbox", {
+export const InboxTool = Tool.define<typeof Params, Record<string, any>>("inbox", {
   description: DESCRIPTION,
   parameters: Params,
   async execute(params: Input) {

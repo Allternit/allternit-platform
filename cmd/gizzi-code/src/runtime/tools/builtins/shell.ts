@@ -105,6 +105,11 @@ export const ShellResult = z.union([
   z.object({ schema_id: z.literal("allternit.os.ShellStateV1") }).passthrough(),
 ])
 export type ShellResult = z.infer<typeof ShellResult>
+type ShellOk = Extract<ShellResult, { ok: true }>
+type ShellErr = Extract<ShellResult, { ok: false }>
+// The ShellStateV1 branch is passthrough, so `"ok" in result` does not narrow: read `ok` itself.
+const isOk = (r: ShellResult): r is ShellOk => (r as { ok?: unknown }).ok === true
+const isErr = (r: ShellResult): r is ShellErr => (r as { ok?: unknown }).ok === false
 
 /** Event bridge: same request/reply shape as PaneBrowser, on the existing runtime bus. */
 export namespace ShellBridge {
@@ -176,7 +181,7 @@ export namespace ShellBridge {
     Bus.publish(Event.Replied, {
       sessionID: entry.info.sessionID,
       requestID: input.requestID,
-      ok: !("ok" in result) || result.ok,
+      ok: !isErr(result),
     })
     entry.resolve(result)
     return true
@@ -220,13 +225,13 @@ function fail(error: string, message: string, metadata: Record<string, unknown> 
   }
 }
 
-export const ShellTool = Tool.define("shell", {
+export const ShellTool = Tool.define<typeof Params, Record<string, any>>("shell", {
   description: DESCRIPTION,
   parameters: Params,
   async execute(params: Input, ctx) {
     if (params.action === "get_state") {
       const result = await ShellBridge.request({ sessionID: ctx.sessionID, kind: "get_state" }, { abort: ctx.abort })
-      if ("ok" in result && !result.ok) return fail(result.error, "The screen state could not be read.")
+      if (isErr(result)) return fail(result.error, "The screen state could not be read.")
       return { title: "Shell: state", output: JSON.stringify(result), metadata: { ok: true, action: "get_state" } }
     }
 
@@ -295,14 +300,14 @@ export const ShellTool = Tool.define("shell", {
       ...(checkID ? { check_id: checkID } : {}),
     }
     const result = await ShellBridge.request({ sessionID: ctx.sessionID, kind: "command", command }, { abort: ctx.abort })
-    if ("ok" in result && result.ok) {
+    if (isOk(result)) {
       return {
         title: `Shell: ${params.action}`,
         output: JSON.stringify(result),
         metadata: { ok: true, action: params.action, command_id: result.command_id },
       }
     }
-    const error = "ok" in result ? result.error : "bad_request"
+    const error = isErr(result) ? result.error : "bad_request"
     return fail(error, error === "no_app" ? "No app answered; the user has no app open for this session." : `The shell refused: ${error}.`, {
       action: params.action,
       command_id: command.command_id,
