@@ -168,7 +168,7 @@ impl SqlAuthority {
             let rows = st
                 .query_map(params![owner], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .map_err(db_err)?
-                .collect::<Result<Vec<_>, _>>()
+                .collect::<Result<Vec<(String, String, String)>, _>>()
                 .map_err(db_err)?;
             rows.into_iter().filter(|(_, _, d)| tokens::parse_ts(d).map_or(true, |d| now > d)).collect()
         };
