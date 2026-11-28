@@ -450,6 +450,8 @@ struct PhoneSettingsPage<Content: View>: View {
     let title: String
     /// Optional second line under the title in the nav bar once it docks (nil = none).
     var barSubtitle: String? = nil
+    /// `.navigationBar` by default; a page under its own custom header passes `.overlay(barCenter:leading:)`.
+    var chrome: DockChrome = .navigationBar
     @ViewBuilder let content: Content
 
     @Environment(\.settingsPageSymbol) private var pageSymbol
@@ -459,7 +461,7 @@ struct PhoneSettingsPage<Content: View>: View {
     var body: some View {
         // The title is a block title that docks into the nav bar's leading edge,
         // after the back button, as the page scrolls (DockingTitleScrollView, chrome .navigationBar).
-        DockingTitleScrollView(title: title, barSubtitle: barSubtitle, chrome: .navigationBar) {
+        DockingTitleScrollView(title: title, barSubtitle: barSubtitle, chrome: chrome) {
             VStack(alignment: .leading, spacing: 0) {
                 content
             }

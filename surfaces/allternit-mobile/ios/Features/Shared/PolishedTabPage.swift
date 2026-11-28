@@ -142,8 +142,8 @@ struct PolishedTabPage<Content: View, Hero: View>: View {
     /// Optional second line under the title in the bar once it docks (nil = none).
     var barSubtitle: String? = nil
     var taller = false
-    /// `.navigationBar` inside a NavigationStack; a page under its own header
-    /// (Artifacts' LibrarySectionHeader) passes `.overlay(barCenter:)`.
+    /// `.navigationBar` inside a NavigationStack (Artifacts uses it too); a page
+    /// under its own custom header passes `.overlay(barCenter:leading:)`.
     var chrome: DockChrome = .navigationBar
     var introKey: IntroKey?
     @ViewBuilder var hero: () -> Hero
