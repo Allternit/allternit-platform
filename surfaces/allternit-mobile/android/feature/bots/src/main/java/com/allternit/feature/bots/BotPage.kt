@@ -120,6 +120,7 @@ internal fun BotPageView(bot: BotRecord, store: BotModeStore, nav: BotNavigator,
                 }
             }
         }
+        BotReportCardSection(bot)
         RowGroup {
             NavRow("Model", DesignR.drawable.ph_cpu, summary?.model?.split("/")?.lastOrNull()?.takeIf { it.isNotBlank() } ?: bot.modelShort, "botPageModel", last = false) { nav.open(BotRoute.Settings(bot.id)) }
             NavRow("Threads", com.allternit.core.design.R.drawable.ph_chat_circle, "${store.openThreadCount(bot.id)} open", "botPageThreads", last = false) { onOpenThreads?.invoke() ?: nav.open(BotRoute.BotHome(bot.id, BotHomeTab.Threads)) }
@@ -238,6 +239,9 @@ internal fun BotRoutinesView(bot: BotRecord) {
     var scheduled by remember { mutableStateOf<List<AutomationRoutine>>(emptyList()) }
     var others by remember { mutableStateOf<List<AutomationRoutine>>(emptyList()) }
     var editing by remember { mutableStateOf<AutomationRoutine?>(null) }
+    // null = the trigger list didn't load: no "Needs a webhook" line (Set up could duplicate an existing trigger).
+    var triggers by remember { mutableStateOf<List<WebhookTriggerRow>?>(null) }
+    var setupFor by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     fun title(name: String): String = if (name.startsWith("[bot:")) name.substringAfter("]").trim() else name
@@ -252,6 +256,8 @@ internal fun BotRoutinesView(bot: BotRecord) {
             }
             is BotsResult.Failed -> error = r.message
         }
+        // Once per screen load; a failed load leaves null, which hides the "Set up" line.
+        triggers = BotsApi.listWebhookTriggers().orNull()
         loading = false
     }
     LaunchedEffect(bot.id) { load() }
@@ -275,13 +281,19 @@ internal fun BotRoutinesView(bot: BotRecord) {
                 others.forEachIndexed { i, r ->
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Text(title(r.name), color = c.textPrimary, fontSize = 15.sp, maxLines = 1)
-                        Text(listOfNotNull(r.scheduleType, if (r.isEnabled) null else "Paused").joinToString(" · "), color = c.textSecondary, fontSize = 12.5.sp)
+                        val ev = r.eventTrigger
+                        Text(listOfNotNull(if (ev != null) eventRoutineLabel(ev) else r.scheduleType, if (r.isEnabled) null else "Paused").joinToString(" · "), color = c.textSecondary, fontSize = 12.5.sp)
+                        if (ev != null && triggers != null && !hasWebhookForEvent(bot.id, ev, triggers.orEmpty())) {
+                            Text("Needs a ${if (ev.startsWith("pull_request")) "GitHub " else ""}webhook · Set up", color = c.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { setupFor = ev }.testTag("botRoutineSetup${r.id}").padding(top = 4.dp))
+                        }
                     }
                     if (i < others.lastIndex) Hairline()
                 }
             }
         }
     }
+    setupFor?.let { ev -> EventWebhookSetupSheet(bot, ev, onDismiss = { setupFor = null; scope.launch { load() } }) }
     editing?.let { r ->
         RoutineScheduleEditor(
             title = title(r.name),
