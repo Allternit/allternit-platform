@@ -258,7 +258,9 @@ struct CodeModeView: View {
                 PhoneMenuButton(tint: ink, glyphSize: 19, onOpen: openDrawer)
             }
 
-            Spacer(minLength: 4)
+            // G1: the wordmark / session title sits left, after the menu.
+            headerTitle(ink: ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             // Panes belong to a session: only once the thread has one.
             if inThread && activeSessionId != nil && !shellOpen {
@@ -269,14 +271,12 @@ struct CodeModeView: View {
             if !shellOpen {
                 CodeSessionsButton(tint: ink) { openSessionsView() }
                     .modifier(CodeSessionsZoomSource(namespace: sessionsZoom))
+                // Code <-> Terminal, always visible (it left the composer).
+                CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)
             }
         }
         .padding(.horizontal, 6)
-        .frame(height: 52)
-        .overlay {
-            headerTitle(ink: ink)
-                .padding(.horizontal, inThread && activeSessionId != nil && !shellOpen ? 100 : 56)
-        }
+        .frame(height: PhoneHeaderMetrics.barHeight)
         .background(darkChrome ? TerminalPalette.background : Color("BgPrimary"))
     }
 
@@ -328,9 +328,9 @@ struct CodeModeView: View {
             .disabled(activeSessionId == nil)
             .accessibilityLabel("Session: \(threadTitle)")
         } else {
-            // Launchpad: the GIZZI CODE wordmark. The computer's name sits by
-            // the computer icon in the composer's deck row.
-            ShellWordmark(mode: .code)
+            // Launchpad: the GIZZI CODE wordmark; tap opens Code's pages
+            // (Projects, Artifacts, Automation Tasks), like Home.
+            PhoneWordmarkPages(mode: .code)
                 .accessibilityAddTraits(.isHeader)
         }
     }

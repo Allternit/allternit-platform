@@ -5,10 +5,11 @@ import UIKit
 
 /// The Code prompt on the phone (ChatComposer's Code terminal line): one line
 /// between two dashed rules, open at the ends — `+`, the coral `❯` on the
-/// text's first line, voice and the coral run key — with the cache state and
-/// the model on the top rule. Under it, one icon row (folder · branch · worktree · permission mode,
-/// then the context meter and the Chat/Terminal switch) and the last run's
-/// usage. The context bar sits in the icon row or above the frame
+/// text's first line, voice and the coral run key. At rest that is all: the
+/// top rule carries the context meter (left) and this computer + the model
+/// (right). Folder · branch · worktree and the last run's usage show under the
+/// prompt only while it has focus. Permission mode lives in the + sheet and the
+/// Code/Terminal switch in the header. The context bar can sit above the frame
 /// (`CodeContextBarPosition`). Sending starts a code thread.
 struct CodeLaunchComposer: View {
     @Binding var text: String
@@ -49,13 +50,12 @@ struct CodeLaunchComposer: View {
         VStack(spacing: 0) {
             ComposerOrbRow(hasActiveSession: sessionId != nil)
                 .padding(.bottom, 6)
-            // The computer chip (C4), above the prompt; ✕ folds it into the
-            // dot on `+`. Without `+` it stays up (nowhere to fold into).
-            ComputerChipSlot(dismissible: onAttach != nil)
             if contextBarRaw == CodeContextBarPosition.above.rawValue {
                 CodeContextBar(state: contextState, terminal: terminal)
             }
             CodePromptEdge(strong: isFocused, terminal: terminal, isRunning: isRunning, usage: lastRunUsage,
+                           context: contextState,
+                           showsMeter: contextBarRaw != CodeContextBarPosition.above.rawValue,
                            onPair: { showsPairing = true })
                 .zIndex(1)
             HStack(alignment: .bottom, spacing: 4) {
@@ -66,8 +66,6 @@ struct CodeLaunchComposer: View {
                             .foregroundColor(ink.secondary)
                             .frame(width: 40, height: 40)
                             .contentShape(Rectangle())
-                            // The folded computer chip.
-                            .overlay(alignment: .topTrailing) { ComputerChipDot().offset(x: -4, y: 4) }
                     }
                     .buttonStyle(.plain)
                     .padding(.vertical, 6)
@@ -142,17 +140,18 @@ struct CodeLaunchComposer: View {
             .overlay(alignment: .bottom) {
                 DashedHairline(strong: isFocused, terminal: terminal)
             }
-            CodeDeckRow(folder: folder, terminal: terminal, context: contextState,
-                        showsMeter: contextBarRaw != CodeContextBarPosition.above.rawValue, onOpenTerminal: onOpenTerminal)
-            if let line = lastRunUsage?.line(narrow: sizeClass != .regular) {
-                Text(line)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(ink.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 10)
+            if isFocused {
+                CodeDeckRow(folder: folder, terminal: terminal)
+                if let line = lastRunUsage?.line(narrow: sizeClass != .regular) {
+                    Text(line)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(ink.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 10)
+                }
             }
         }
         // The same gutter as the status row under the rules.
@@ -234,12 +233,45 @@ private struct CodePromptEdge: View {
     var terminal: Bool
     var isRunning: Bool
     var usage: CodeRunUsage?
+    @ObservedObject var context: CodeContextState
+    /// False while the context bar sits above the prompt.
+    var showsMeter: Bool = true
     var onPair: () -> Void = {}
 
     @StateObject private var modelStore = ModelStore.shared
     @StateObject private var environmentStore = EnvironmentStore.shared
     @ObservedObject private var relay = RuntimeRelayStore.shared
     @State private var showsRuntimeBrain = false
+
+    /// Cloud shows the runtime it runs on; local is "This computer".
+    private var computerName: String {
+        if environmentStore.environment == .cloud {
+            guard let device = relay.activeDevice else { return "Cloud" }
+            return device.name.isEmpty ? "Allternit runtime" : device.name
+        }
+        return "This computer"
+    }
+
+    /// This computer, on the top rule's right beside the model; opens the
+    /// environment sheet.
+    private var computerButton: some View {
+        Button { showsRuntimeBrain = true } label: {
+            HStack(spacing: 3) {
+                Image(systemName: environmentStore.environment == .cloud ? "cloud" : "desktopcomputer")
+                    .font(.system(size: 12))
+                Text(computerName)
+                    .font(.system(size: 11, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 84, alignment: .leading)
+            }
+            .foregroundColor(ink.secondary)
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Computer: \(computerName)")
+    }
 
     /// Amber when Code is set to a cloud computer that is not paired.
     private var chipState: RuntimeBrainChipState {
@@ -261,6 +293,9 @@ private struct CodePromptEdge: View {
     var body: some View {
         HStack(spacing: 6) {
             DashedHairline(strong: strong, terminal: terminal).frame(width: 10)
+            if showsMeter {
+                CodeContextMeter(context: context, terminal: terminal)
+            }
             if usage?.hasCacheEstimate == true {
                 TimelineView(.periodic(from: .now, by: 30)) { timeline in
                     if let state = usage?.cacheState(now: timeline.date) {
@@ -272,6 +307,7 @@ private struct CodePromptEdge: View {
                 }
             }
             DashedHairline(strong: strong, terminal: terminal).frame(minWidth: 8)
+            computerButton
             RuntimeBrainChip(
                 runtimeId: "gizzi",
                 runtimeName: "gizzi",
@@ -438,55 +474,19 @@ struct CodeInk {
 
 // MARK: - Deck row
 
-/// The Code prompt's controls (CodeBottomStatusBar with CodeWorkspaceBar
-/// leading), icons only so all eight fit one row under the prompt; each
-/// keeps its words as its accessibility label. The computer also shows its
-/// name (it left the top bar, Eoj 2026-11-24). Computer · working folder ·
-/// branch · worktree · permission mode on the left; the context meter and the
-/// Chat/Terminal toggle on the right.
+/// The Code prompt's details, under the prompt only while it has focus:
+/// working folder, branch, worktree isolation. Icons only; each keeps its
+/// words as its accessibility label. The computer and the context meter sit
+/// on the top rule, the permission mode in the + sheet, the Code/Terminal
+/// switch in the header.
 struct CodeDeckRow: View {
     let folder: CodeFolderInfo?
-    /// On the terminal surface the toggle flips back to the chat view.
     var terminal: Bool = false
-    @ObservedObject var context: CodeContextState
-    /// False while the context bar sits above the prompt.
-    var showsMeter: Bool = true
-    let onOpenTerminal: () -> Void
 
-    @StateObject private var environmentStore = EnvironmentStore.shared
-    @ObservedObject private var relay = RuntimeRelayStore.shared
-    @ObservedObject private var usage = UsageStore.shared
-    @AppStorage(CodePermissionMode.storageKey) private var permissionRaw = CodePermissionMode.manual.rawValue
     @AppStorage(CodeWorktree.storageKey) private var worktree = false
-
-    @State private var sheet: Sheet? = nil
-
-    enum Sheet: String, Identifiable {
-        case environment, folder, permission, pairing
-        var id: String { rawValue }
-    }
+    @State private var showsFolder = false
 
     private var ink: CodeInk { CodeInk(terminal: terminal) }
-
-    private var permission: CodePermissionMode { CodePermissionMode(rawValue: permissionRaw) ?? .manual }
-
-    /// Cloud shows the runtime it runs on and "Connecting" until it answers;
-    /// local is "This computer".
-    private var environmentLabel: String {
-        environmentStore.environment == .cloud ? (relay.activeDevice?.name ?? "Cloud") : "This computer"
-    }
-
-    /// The connected computer's name, shown by its icon; with none paired,
-    /// where the thread runs.
-    private var computerName: String {
-        guard let device = relay.activeDevice else { return environmentLabel }
-        return device.name.isEmpty ? "Allternit runtime" : device.name
-    }
-
-    private var cloudStatus: String? {
-        guard environmentStore.environment == .cloud else { return nil }
-        return relay.activeDevice?.isOnline == true ? nil : "Connecting"
-    }
 
     /// The worktree pill only shows on the default branch (isDefaultCodeBranch).
     private var worktreeVisible: Bool {
@@ -496,8 +496,7 @@ struct CodeDeckRow: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            environmentButton
-            icon("folder", label: "Working folder: \(folder?.name ?? "Select folder")") { sheet = .folder }
+            icon("folder", label: "Working folder: \(folder?.name ?? "Select folder")") { showsFolder = true }
             if let branch = folder?.branch, !branch.isEmpty {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 15))
@@ -511,111 +510,17 @@ struct CodeDeckRow: View {
                      label: "Worktree isolation", tint: worktree ? ink.accent : ink.primary) { worktree.toggle() }
                     .accessibilityValue(worktree ? "On" : "Off")
             }
-            icon(permission.icon, label: "Code permission mode: \(permission.label)", tint: ink.accent) { sheet = .permission }
             Spacer(minLength: 4)
-            if showsMeter { contextMeter }
-            modeToggle
         }
         .padding(.top, 4)
-        .padding(.bottom, 12)
+        .padding(.bottom, 4)
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity)
-        .task {
-            usage.fetchUsageIfNeeded()
-            await relay.refresh()
+        .sheet(isPresented: $showsFolder) {
+            CodeFolderSheet(folder: folder)
+                .presentationDetents([.height(220), .medium])
+                .presentationDragIndicator(.visible)
         }
-        .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case .environment:
-                CodeEnvironmentSheet(onPair: { self.sheet = .pairing })
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            case .folder:
-                CodeFolderSheet(folder: folder)
-                    .presentationDetents([.height(220), .medium])
-                    .presentationDragIndicator(.visible)
-            case .permission:
-                CodePermissionSheet(selection: $permissionRaw)
-                    .presentationDetents([.medium])
-                    .presentationDragIndicator(.visible)
-            case .pairing:
-                RuntimePairingView()
-            }
-        }
-    }
-
-    // MARK: Items
-
-    /// The computer the thread runs on, its icon and name; a dot while a
-    /// cloud runtime wakes.
-    private var environmentButton: some View {
-        Button { sheet = .environment } label: {
-            HStack(spacing: 2) {
-                Image(systemName: environmentStore.environment == .cloud ? "cloud" : "desktopcomputer")
-                    .font(.system(size: 15))
-                    .frame(width: 30, height: 40)
-                    .overlay(alignment: .topTrailing) {
-                        if cloudStatus != nil {
-                            Circle().fill(Theme.statusWarning).frame(width: 6, height: 6).offset(x: -5, y: 10)
-                        }
-                    }
-                Text(computerName)
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 96, alignment: .leading)
-            }
-            .foregroundColor(ink.primary)
-            .padding(.trailing, 4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Environment: \(computerName)\(cloudStatus.map { ", \($0)" } ?? "")")
-    }
-
-    /// ComposerUsageMeter: the session's context fill as HUD blocks and a
-    /// percent; with no session yet, the plan window's blocks; before either
-    /// has a figure, empty blocks (a tap still opens the usage sheet).
-    @ViewBuilder
-    private var contextMeter: some View {
-        if let context = context.breakdown {
-            Button(action: { self.context.showsUsage = true }) {
-                HStack(spacing: 4) {
-                    CodeUsageBlocks(fraction: context.utilization, tone: tone(context.level), terminal: terminal)
-                    Text("\(context.basis == "estimated" ? "~" : "")\(Int((context.utilization * 100).rounded()))%")
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundColor(context.level == .ok ? ink.secondary : tone(context.level))
-                }
-                .padding(.horizontal, 4)
-                .frame(height: 40)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Context: \(Int((context.utilization * 100).rounded()))% used (\(SessionContextBreakdown.format(context.usedTokens)) of \(SessionContextBreakdown.format(context.contextWindow))). Open details.")
-        } else {
-            Button(action: { self.context.showsUsage = true }) {
-                CodeUsageBlocks(fraction: (usage.percentUsed ?? 0) / 100, terminal: terminal)
-                    .padding(.horizontal, 6)
-                    .frame(height: 40)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(usage.percentText.map { "Usage: \($0) used. Open details." } ?? "Usage. Open details.")
-        }
-    }
-
-    private func tone(_ level: SessionContextBreakdown.Level) -> Color {
-        switch level {
-        case .ok: return ink.secondary
-        case .approaching: return Theme.statusWarning
-        case .reached: return Theme.statusError
-        }
-    }
-
-    /// The view switch: Code · Terminal. Its icon is the current
-    /// view; the pick goes to Code mode (`.codePickView`).
-    private var modeToggle: some View {
-        CodeViewMenu(current: terminal ? .terminal : .code, tint: ink.primary)
     }
 
     private func icon(_ systemName: String, label: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
@@ -628,6 +533,54 @@ struct CodeDeckRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+}
+
+/// ComposerUsageMeter: the session's context fill as HUD blocks and a
+/// percent; with no session yet, the plan window's blocks; before either
+/// has a figure, empty blocks (a tap still opens the usage sheet). Sits on
+/// the prompt's top rule, left.
+struct CodeContextMeter: View {
+    @ObservedObject var context: CodeContextState
+    var terminal: Bool = false
+    @ObservedObject private var usage = UsageStore.shared
+
+    private var ink: CodeInk { CodeInk(terminal: terminal) }
+
+    var body: some View {
+        Group {
+            if let breakdown = context.breakdown {
+                Button(action: { context.showsUsage = true }) {
+                    HStack(spacing: 4) {
+                        CodeUsageBlocks(fraction: breakdown.utilization, tone: tone(breakdown.level), terminal: terminal)
+                        Text("\(breakdown.basis == "estimated" ? "~" : "")\(Int((breakdown.utilization * 100).rounded()))%")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundColor(breakdown.level == .ok ? ink.secondary : tone(breakdown.level))
+                    }
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Context: \(Int((breakdown.utilization * 100).rounded()))% used (\(SessionContextBreakdown.format(breakdown.usedTokens)) of \(SessionContextBreakdown.format(breakdown.contextWindow))). Open details.")
+            } else {
+                Button(action: { context.showsUsage = true }) {
+                    CodeUsageBlocks(fraction: (usage.percentUsed ?? 0) / 100, terminal: terminal)
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(usage.percentText.map { "Usage: \($0) used. Open details." } ?? "Usage. Open details.")
+            }
+        }
+        .task { usage.fetchUsageIfNeeded() }
+    }
+
+    private func tone(_ level: SessionContextBreakdown.Level) -> Color {
+        switch level {
+        case .ok: return ink.secondary
+        case .approaching: return Theme.statusWarning
+        case .reached: return Theme.statusError
+        }
     }
 }
 
