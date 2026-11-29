@@ -343,7 +343,7 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
                 }
                 if (external.isNotEmpty()) {
                     item(key = "computer-label") { SectionLabel("On your computer") }
-                    overviewCells(layout, external, { "live-${it.sessionId}" }) { s, _ -> OnYourComputerRow(s, live, openTerminal) }
+                    overviewCells(layout, external, { "live-${it.sessionId}" }) { s, cell -> OnYourComputerRow(s, live, openTerminal, layout = com.allternit.core.design.SessionCardLayout.valueOf(cell.name)) }
                 }
                 if (computerSections) item(key = "threads-label") { SectionLabel("Threads") }
                 if (shown.isEmpty()) {
