@@ -27,7 +27,6 @@ struct BotsDrawerRail: View {
     @State private var isTemplatesPresented = false
     @State private var isMainSetupPresented = false
     @State private var isNewProjectPresented = false
-    @State private var newProjectName = ""
     @State private var railError: String?
     @State private var shareTarget: BotHoldShare? = nil
     /// Index in `promoted` under the finger while scrubbing the promoted row (nil = not scrubbing).
@@ -132,12 +131,15 @@ struct BotsDrawerRail: View {
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
         }
-        .alert("New project", isPresented: $isNewProjectPresented) {
-            TextField("Name", text: $newProjectName)
-            Button("Cancel", role: .cancel) { newProjectName = "" }
-            Button("Create") { createProject() }
-        } message: {
-            Text("Name it and tell the bots what it's for in its chat.")
+        .sheet(isPresented: $isNewProjectPresented) {
+            NewProjectSheet(createKind: .bot, onCreate: { title, _ in
+                // The sheet already ran the shared create call; refresh and open it.
+                Task {
+                    await store.refreshProjects()
+                    if let project = store.projects.last(where: { $0.title == title }) { onOpen(.project(project)) }
+                }
+            })
+            .presentationDetents([.medium, .large])
         }
         .alert("Something went wrong", isPresented: Binding(
             get: { railError != nil }, set: { if !$0 { railError = nil } }
@@ -613,21 +615,6 @@ struct BotsDrawerRail: View {
 
     private func latestThread(_ botId: String) -> BotThread? {
         store.threads(for: botId).max { $0.lastActivityAt < $1.lastActivityAt }
-    }
-
-    private func createProject() {
-        let title = newProjectName.trimmingCharacters(in: .whitespacesAndNewlines)
-        newProjectName = ""
-        guard !title.isEmpty else { return }
-        Task {
-            do {
-                let id = try await BotModeClient.shared.createBotProject(title: title)
-                await store.refreshProjects()
-                if let project = store.projects.first(where: { $0.id == id }) { onOpen(.project(project)) }
-            } catch {
-                railError = "Couldn't create the project: \(FriendlyErrorMessage.from(error.localizedDescription))"
-            }
-        }
     }
 }
 
