@@ -22,9 +22,8 @@ enum RecentsDateFilter: String, CaseIterable {
 /// The phone drawer (allternit-ai src/fabric-session/phone/PhoneDrawer.tsx):
 /// the active mode's rail, laid out like Claude iOS. Top line: the mode orb
 /// (tap opens the four-mode pill over the line; Shelves is the composer
-/// orb's hold only), the mode's wordmark, Inbox and a round search button. Then the mode's rail
-/// rows (Projects, Artifacts, Automation Tasks, Customize, More), Teammates,
-/// Pinned, and Recents with See all + a filter — swipe a recent left to
+/// orb's hold only), the mode's wordmark, Inbox and a round search button. Then
+/// sessions only (page rows live in the mode wordmark's pages menu), Pinned, and Recents with See all + a filter — swipe a recent left to
 /// delete it, long-press to drag it into your own order. The list fades
 /// under a floating footer: the account avatar in its usage ring (opens
 /// Settings), Phones, and the New pill (tap for the mode's new item, press
@@ -79,7 +78,6 @@ struct HistorySidebarView: View {
     @State private var isConnectorsPresented = false
     /// "Continue CLI session": the surface the picked-up session opens in.
     @State private var cliPickerSurface: CLIPickerSurface? = nil
-    @ObservedObject private var railTabs = RailTabsStore.shared
     @ObservedObject private var phones = BotPhonesStore.shared
 
     struct CLIPickerSurface: Identifiable {
@@ -296,158 +294,11 @@ struct HistorySidebarView: View {
             .accessibilityIdentifier(id)
     }
 
-    // MARK: - Rail rows
-
-    private struct RailRow: Identifiable {
-        let id: String
-        let label: String
-        let icon: String
-        /// The active row's filled glyph (Phosphor weight="fill").
-        var activeIcon: String? = nil
-        let isActive: Bool
-        /// A count beside the label (Bots: threads waiting on you).
-        var badge: Int = 0
-        let action: () -> Void
-    }
-
-    /// The rail-tabs mode for "Show in rail" (Bots uses Home's, as on the web).
-    private var railTabMode: RailTabsStore.TabMode {
-        switch modeStore.shellMode {
-        case .code: return .code
-        case .aci: return .browser
-        case .home, .bots: return .home
-        }
-    }
-
-    /// The mode's rows the user chose to show (PhoneDrawer railRows).
-    private var visibleRailRows: [RailRow] {
-        let mode = railTabMode
-        return railRows.filter { railTabs.isVisible($0.id, in: mode) }
-    }
-
-    /// The mode's rail; ids are the web's rail-tab ids. Shared sections keep the mode.
-    private var railRows: [RailRow] {
-        let tab = modeStore.activeTab
-        let projects = RailRow(id: "projects", label: "Projects", icon: "folder", activeIcon: "folder.fill",
-                               isActive: tab == .projects) { go(.projects) }
-        let artifacts = RailRow(id: "artifacts-library", label: "Artifacts", icon: "doc.text", activeIcon: "doc.text.fill",
-                                isActive: tab == .artifacts) { go(.artifacts) }
-        switch modeStore.shellMode {
-        case .home:
-            return [
-                projects, artifacts,
-                RailRow(id: "automation-tasks", label: "Automation Tasks", icon: "clock", activeIcon: "clock.fill",
-                        isActive: tab == .automation) { go(.automation) },
-                RailRow(id: "customize", label: "Catalog", icon: "slider.horizontal.3",
-                        isActive: tab == .customize) { go(.customize) },
-            ]
-        case .code:
-            return [
-                projects, artifacts,
-                RailRow(id: "code-automations", label: "Automation Tasks", icon: "clock", activeIcon: "clock.fill",
-                        isActive: tab == .automation) { go(.automation) },
-            ]
-        case .aci:
-            // PhoneDrawer's ACI rail: each row opens that ACI view; Teach opens over Agent.
-            let aci = ACINavStore.shared
-            let onAci = tab == .aci
-            func openAci(_ aciTab: ACITab) {
-                aci.open(aciTab)
-                go(.aci)
-            }
-            return [
-                RailRow(id: "mcp-apps", label: "MCP Apps", icon: "macwindow", isActive: onAci && aci.tab == .apps) { openAci(.apps) },
-                RailRow(id: "browser-extensions", label: "ACI Extensions", icon: "puzzlepiece.extension", isActive: onAci && aci.tab == .extensions) { openAci(.extensions) },
-                RailRow(id: "computers", label: "Computers", icon: "desktopcomputer", isActive: onAci && aci.tab == .computers) { openAci(.computers) },
-                RailRow(id: "site-apis", label: "Teach", icon: "record.circle", isActive: false) {
-                    aci.openTeach()
-                    go(.aci)
-                },
-            ]
-        case .bots:
-            return []
-        }
-    }
-
-    /// `phone-nav-row` in the drawer: 46pt, 22pt glyph, 17pt label, 12pt
-    /// rounded fill when it's the open section.
-    private func navRowLabel(_ row: RailRow, trailingDot: Bool = false) -> some View {
-        QuietSessionRow(
-            title: row.label,
-            glyph: row.isActive ? (row.activeIcon ?? row.icon) : row.icon,
-            isSelected: row.isActive,
-            metrics: .nav
-        ) {
-            if row.badge > 0 {
-                Text(row.badge > 99 ? "99+" : "\(row.badge)")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 6)
-                    .frame(minHeight: 18)
-                    .background(Capsule().fill(Theme.statusError))
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            if trailingDot { PhoneRoundDot().offset(x: 32, y: 14) }
-        }
-    }
-
-    private func railRowView(_ row: RailRow) -> some View {
-        Button {
-            Haptics.light()
-            row.action()
-        } label: {
-            navRowLabel(row)
-        }
-        .buttonStyle(DrawerRowPressStyle())
-        .drawerRow()
-        .accessibilityLabel(row.badge > 0 ? "\(row.label), \(row.badge) waiting" : row.label)
-        .accessibilityAddTraits(row.isActive ? [.isSelected] : [])
-        .accessibilityIdentifier("drawerRow\(row.id)")
-    }
-
-    /// More: choose which tabs show (shared with desktop), Apps & Extensions.
-    private var moreRow: some View {
-        let mode = railTabMode
-        return Menu {
-            Section("Show in rail") {
-                ForEach(RailTabsStore.tabs(for: mode)) { tab in
-                    Button {
-                        railTabs.toggle(tab.id, in: mode)
-                    } label: {
-                        Label(railTabs.isVisible(tab.id, in: mode) ? tab.label : "\(tab.label) · Hidden", systemImage: tab.icon)
-                    }
-                    .accessibilityIdentifier("railTab\(tab.id)")
-                }
-            }
-            Button {
-                isConnectorsPresented = true
-            } label: {
-                Label("Apps & Extensions", systemImage: "arrow.down.circle")
-            }
-        } label: {
-            navRowLabel(
-                RailRow(id: "more", label: "More", icon: "ellipsis", isActive: false) {},
-                trailingDot: railTabs.anyHidden(in: mode)
-            )
-        }
-        .buttonStyle(.plain)
-        .drawerRow()
-        .accessibilityLabel(railTabs.anyHidden(in: mode) ? "More, some tabs hidden" : "More")
-        .accessibilityIdentifier("drawerRowmore")
-    }
 
     // MARK: - Home / Code / ACI list
 
     private var railList: some View {
         List {
-            ForEach(visibleRailRows) { railRowView($0) }
-            moreRow
-
-            if modeStore.shellMode == .home {
-                teammatesSection
-            }
-
             if !pinnedSessions.isEmpty {
                 sectionLabel("Pinned")
                 ForEach(pinnedSessions) { session in
@@ -726,8 +577,6 @@ struct HistorySidebarView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             accountAvatar
-            PhonesDrawerButton { isPhonesPresented = true }
-            MeetingsDrawerButton { isMeetingsPresented = true }
             Spacer(minLength: 0)
             newPill
         }
@@ -839,10 +688,10 @@ struct HistorySidebarView: View {
                 Text(newLabel)
                     .font(.system(size: 16, weight: .medium))
             }
-            .foregroundColor(Color("TextPrimary"))
+            .foregroundColor(Color("BgPrimary"))
             .padding(.horizontal, 18)
             .frame(height: 44)
-            .polishGlass(cornerRadius: 22)
+            .background(Capsule().fill(Color("TextPrimary")))
             .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
         } primaryAction: {
             Haptics.light()
@@ -879,57 +728,6 @@ struct HistorySidebarView: View {
         Task { await store.load() }
     }
 
-    // MARK: - Teammates
-
-    /// Bots waiting on you, working, or active in the last 15 minutes, in
-    /// that order (the PWA drawer's TeammatesStrip).
-    private var teammates: [(bot: AgentRecord, needsYou: Bool, working: Bool)] {
-        let recent = ISO8601DateFormatter()
-        recent.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let cutoff = Date().addingTimeInterval(-15 * 60)
-        let entries = botStore.bots.compactMap { bot -> (bot: AgentRecord, needsYou: Bool, working: Bool, rank: Int)? in
-            let needsYou = botStore.waitingCount(for: bot.id) > 0 || botStatus.needsAttention(for: bot.id)
-            let working = botStore.workingCount(for: bot.id) > 0 || botStatus.isWorking(for: bot.id)
-            let active = botStore.threads(for: bot.id).contains {
-                (recent.date(from: $0.lastActivityAt) ?? ISO8601DateFormatter().date(from: $0.lastActivityAt) ?? .distantPast) > cutoff
-            }
-            guard needsYou || working || active else { return nil }
-            return (bot, needsYou, working, needsYou ? 0 : working ? 1 : 2)
-        }
-        return entries.sorted { $0.rank < $1.rank }.prefix(8).map { ($0.bot, $0.needsYou, $0.working) }
-    }
-
-    @ViewBuilder
-    private var teammatesSection: some View {
-        let list = teammates
-        if !list.isEmpty {
-            let needsYou = list.filter(\.needsYou).count
-            sectionLabel("Teammates", alert: needsYou > 0 ? "\(needsYou) need\(needsYou == 1 ? "s" : "") you" : nil)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(list, id: \.bot.id) { entry in
-                        Button {
-                            Haptics.light()
-                            openBotChat(entry.bot.id)
-                        } label: {
-                            BotStatusAvatar(bot: entry.bot, size: 36, working: entry.working && !entry.needsYou, waiting: entry.needsYou)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(entry.bot.botDisplayName
-                            + (entry.needsYou ? ", needs you" : entry.working ? ", working" : ""))
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 4)
-                .padding(.bottom, 2)
-            }
-            .drawerRow(inset: false)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Teammates")
-        }
-    }
 
     private func go(_ tab: ModeBarItem) {
         modeStore.selectBarItem(tab)
