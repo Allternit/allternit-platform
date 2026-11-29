@@ -18,7 +18,9 @@ Each mode shows its own sessions:
 | **Group chats** | Your group chats, on the **Group chats** page in Bot Mode | One group. Each card shows the room's members and its latest messages with who said them |
 | **Projects** | Your projects, on the **Projects** page (and Bot Mode's **Projects**) | Kind (Chat, Code, Design, Bot). Each card shows the project's icon, its counts and its newest conversation |
 
-The Code overview shows one kind at a time: **Code sessions** or **Terminal sessions** (Factory Terminal bots). Each kind has List, Grid and Deck. On Desktop the switch sits beside **List · Grid · Deck**. On phones it is under **Sessions** in the layout menu. Terminal sessions are dark terminal cards in Grid and Deck. Open one to see it as the session in Code's [Terminal mode](/code/terminal-and-prompt#terminal-mode). Other bot sessions stay out of the Home and Code overviews. Each bot's threads have their own overview inside the bot.
+The Code overview shows one kind at a time: **Code sessions** or **Terminal sessions** (Factory Terminal bots). Each kind has List, Grid and Deck. On Desktop the Code overview is the **Sessions** page: a header with tabs **All**, **Code**, **Terminal** and **On this Mac**, and the standard toolbar (see [The standard view header](/guides/sidebar-navigation#the-standard-view-header)). On phones it is under **Sessions** in the layout menu.
+
+**One session card.** Code threads, terminal sessions and the sessions under **On this Mac** all use the same card in List, Grid and Deck, with the same menu. A card shows chips for the session's model, effort and permission mode, and a count when more flags are set. Terminal sessions are dark terminal cards in Grid and Deck. Open one to see it as the session in Code's [Terminal mode](/code/terminal-and-prompt#terminal-mode). Other bot sessions stay out of the Home and Code overviews. Each bot's threads have their own overview inside the bot.
 
 **Group chat cards.** A room shows **Needs you** (amber) when its last message is a bot's question, and **N new** when it has unread messages. Rename a room from the card's menu. Rooms have no **×**, because a room is deleted from inside it, not archived. **List** on the Group chats page shows the room rows with their avatars.
 
@@ -28,7 +30,7 @@ Working sessions come first, then the most recent. A working card has a coral ou
 
 ## List, grid or deck
 
-Every overview has the same switch at the top right: **List · Grid · Deck**. On phones (Projects, Artifacts and the chats, code threads and agent runs overview) the round button at the top right shows the current layout's icon: list, grid or deck. Tap it to pick **List**, **Grid** or **Deck**; the same menu holds the filters, and a dot on the button means a filter is on. A bot's **Threads** tab shows the full switch. **Artifacts** uses the same switch, with its own preview cards.
+On Desktop, every overview has one **Layout** button in the header toolbar. Each press moves to the next layout: List, Grid, Deck. On other surfaces the switch is at the top right: **List · Grid · Deck**. On phones (Projects, Artifacts and the chats, code threads and agent runs overview) the round button at the top right shows the current layout's icon: list, grid or deck. Tap it to pick **List**, **Grid** or **Deck**; the same menu holds the filters, and a dot on the button means a filter is on. A bot's **Threads** tab shows the full switch. **Artifacts** uses the same switch, with its own preview cards.
 
 - **List:** one row per session: the name, its project, the latest reply on one line, and its state and time on the right. Rows sit under their project's name. Group chats show their room rows, and Desktop's **Open all recents** shows the full Recents list with its search, filters and select.
 - **Grid:** two columns on phones and as many as fit on Desktop. Cards sit under their project's name.
@@ -44,7 +46,10 @@ Each overview remembers the layout you last used. On Desktop the cards are large
 
 - **Open:** click or tap a card. With the keyboard, focus a card and press Enter.
 - **Rename:** the **⋯** on a card has **Rename**, then type the new name and press Enter (Escape cancels). With the keyboard, focus a card and press F2. Agent runs and a bot's Main chat have no Rename.
-- **⋯ menu:** **Open**, **Rename** and **Archive** (**Mark done** for a bot's threads).
+- **⋯ menu:** **Open**, **Rename** and **Archive** (**Mark done** for a bot's threads). On Desktop, Code sessions also have **Pin**, **Fork** and **Delete**.
+- **Rename on Desktop:** double-click the name on a card or row.
+- **Hover preview:** on Desktop, point at a session row or card for about 0.4 seconds and a small card shows its last messages. It does not appear on touch screens.
+- **Delete on Desktop:** **Delete** asks **Delete &lt;name&gt;?** first. A session that is still running says **End and delete**.
 - **Close:** the **×** on a card archives the session. On phones you can also swipe a card up. Archived sessions are kept: they leave Recents and the overview, and show under the **Archived** filter in the Recents filters on Desktop. Agent runs can't be closed from here.
 - **Start:** **New chat** (or **New thread** in Code) at the bottom starts one.
 
@@ -60,6 +65,7 @@ Each overview remembers the layout you last used. On Desktop the cards are large
 
 ## For developers
 
+- Desktop Code sessions: `SessionCard` (list, grid, deck) in `src/components/session-overview/SessionCard.tsx` serves Code threads, terminal sessions and **On this Mac** rows. `session-flags.ts` turns a session's flags into the model, effort and permission chips. `useSessionPreview(sessionId)` returns `{ lines, loading, error }` for the hover preview, and `SessionHoverPreview` draws it. `DeleteSessionDialog` is the confirm. Pin is a local per-viewer store (`session-pins.ts`). Fork calls `POST /conversations/{id}/fork` with a local fallback.
 - Component: `src/components/session-overview/SessionOverview.tsx` (`OverviewLayout` = `"list" | "grid" | "deck"`; `OverviewLayoutSwitch` is the shared List · Grid · Deck switch and `OVERVIEW_LAYOUT_OPTIONS` feeds phone menus; `list` replaces the built-in rows with a caller's own list; `hideGroupFilter` hides the project dropdown; `OverviewItem.icon`, `menuItems` and `muted` serve project cards; project dropdown via `QuietMenu`, swipe-up close on phones, layout kept per `layoutScope` in localStorage `allternit.session-overview.layout.<scope>`). Styles in `session-overview.css`: `so-seam` hides scrollbars, `so-fade-x` / `so-fade-y` fade the edges.
 - Code kind: `useCodeOverviewKind` and `CodeOverviewKindSwitch` in `code-overview-kind.tsx` (persisted as `allternit.session-overview.code-kind`), used by `DesktopSessionOverview`, `ThreadsView` (List) and `PhoneOverviewOverlay`.
 - Data: `useModeOverview(mode, { terminals })` in `useModeOverview.ts` builds the cards from the chat and code session stores (`streamingBySession`, `unreadCounts`, last messages) and the browser agent's runs. `archiveOverviewItem` sets `metadata.archived` (code threads use `setCodeSessionArchived`).

@@ -3,7 +3,7 @@ title: Sidebar navigation
 description: Find recent work and adjust the familiar Allternit sidebar on desktop and phone.
 ---
 
-The sidebar keeps New, Projects, Artifacts, Automation Tasks, Customize, Teammates and Recents in their existing sections.
+The sidebar keeps New, Projects, Artifacts, Automation Tasks, Customize and Recents in their existing sections. Teammates is no longer a rail section; find your bots from the Bots mode.
 
 ## Recent conversations
 
@@ -13,7 +13,47 @@ The top of the rail has one round mode button. It opens the same mode wheel as t
 
 Use **+** beside Recents to start a session. Open **Recents actions** (the three-dot button) for **Open all recents**, **Filters**, or **Continue CLI session**. Select the Recents heading to collapse or expand the list. The same section controls apply in Code and Browser modes, with their existing mode-specific actions.
 
-When the longer Recents list is open, **Search recents** narrows it by conversation title. Escape clears the search and returns to the shorter list.
+## The mode wheel and its glyphs
+
+Each mode has its own small animated glyph: a house for Home, a block bot for Bots, a prompt for Code and a globe for ACI. The glyph plays once when you pick the mode, then holds still. With reduced motion turned on, it never moves. Press and hold the round mode button and drag to magnify the modes under your pointer; the magnifier is clear glass with no blur, so the text behind it stays sharp.
+
+## Search at the top of the rail
+
+On Desktop, the Home rail has one search field at the top. It replaces both the old **Search** row and the **Search recents** box in the Recents list, so there is one place to search. Type to narrow the Recents list by title. Press Enter to open the full **Search** page with what you typed. Press ⌘K to jump to the field. It is never focused on its own when the app opens.
+
+## One highlight
+
+Exactly one row in the rail is lit at a time. If you open Artifacts and then Search, only Search is lit. This holds in the Home, Code and Browser rails.
+
+## Hover preview
+
+Point at a session row for about 0.4 seconds and a small card shows its last few messages. Click still opens the session. The preview needs a mouse, so it does not appear on touch screens.
+
+## Catalog and More
+
+**Catalog** uses a storefront icon. The **More** row (three dots) holds the rail rows you have put away.
+
+## Edit sidebar
+
+Open **More**, then **Edit sidebar**. The editor opens in the rail:
+
+- Drag a row, or use its up and down buttons, to reorder. With the keyboard, press **Alt+↑** or **Alt+↓**.
+- Untick a row to move it into **More**. Tick it to bring it back.
+- Select **Done** to close the editor.
+
+The order and the hidden rows are remembered on this device. The phone drawer reads the same hidden set.
+
+## Wordmark
+
+The wordmark at the top of the rail spells in letter by letter when you switch mode, and each mode shows its own wordmark. With reduced motion turned on, it appears at once.
+
+## Collapsed rail
+
+When the rail is collapsed, your bots show as a small stack: your main bot, the next bot, and a **+N** count for the rest. The stack opens only when you click it, not when you point at it.
+
+## Code rail
+
+The Code rail has no List, Grid or Deck switch of its own. **All sessions** opens the Code sessions overview, where the layout button lives (see [All chats at a glance](/guides/session-overview)). The sessions below it are a plain list.
 
 **Open all recents** (and **Open all code recents** in Code mode) opens every session as live cards in a grid or a deck. See [All chats at a glance](/guides/session-overview).
 
@@ -30,3 +70,14 @@ For implementation details, see [Sidebar layout](/architecture/sidebar-layout).
 ## Rail and tabs
 
 When you pick another row in the rail, the highlight slides to it instead of jumping. Two rails on screen never share one highlight. With reduced motion it moves at once.
+
+## The standard view header
+
+Pages that list things share one header on Desktop: a block title, optional tabs under it (for example **All**, **Connectors** and **Skills** in Catalog), and a toolbar capsule on the right with the same four controls in the same order:
+
+1. **Search** is a button that widens into a field when you click it. It is never focused on its own.
+2. **Filter** opens a menu of checkmark groups (such as Who and Type). It grows out of the button and shrinks back. A coral icon on the button shows a picked type, and a dot shows another filter is on. With nothing matching, the page says **No matching ...** and **Try a different filter**.
+3. **Layout** is one button. Each press moves to the next layout: List, Grid, Deck. The page remembers its layout. See [One view button](/architecture/view-switch).
+4. **New** starts a new item, where the page has one (for example **New project** or **New task**). A page with no filter or layout leaves that button out.
+
+Recents, Artifacts, Projects, Automation Tasks, Meetings, Catalog, Files, MCP Apps, Extensions, Connectors and Plugins use it. Computers and Teach have the header with Search and New only. Phones keep their own headers.

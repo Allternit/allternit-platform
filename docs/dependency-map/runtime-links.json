@@ -2199,6 +2199,24 @@
         "allternit/surfaces/docs/guides/live-sessions.mdx",
         "allternit/surfaces/docs/cli/continue-anywhere.mdx"
       ]
+    },
+    {
+      "source": "allternit-ai/src/lib/models",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/runtimes_*",
+      "kind": "public GET /api/v1/models/thinking (ETag, cached 1 hour): per-model thinking levels for the runtime and brain selector; used when the local gateway has none (routes/model_thinking.rs, in the train-ready platform PR, not on main yet)",
+      "evidence": [
+        "allternit-ai/src/lib/models/model-thinking.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/lib/runtimes",
+      "target": "allternit/cmd/gizzi-code/src/runtime/providers/discovery/cli-catalog.json",
+      "kind": "reads choices[] from GET /api/v1/runtimes (cloud-api and allternit-api serve it unchanged); falls back to deriving from runtimes[] on older servers",
+      "evidence": [
+        "allternit-ai/src/lib/runtimes/registry.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs"
+      ]
     }
   ]
 }
