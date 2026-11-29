@@ -321,7 +321,10 @@ private fun ModeButton(mode: ShellMode, on: Boolean, badge: Int, reduced: Boolea
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(painterResource(mode.icon), null, tint = if (on) mode.accent else c.textSecondary, modifier = Modifier.size(15.dp))
+            com.allternit.core.design.ModeGlyph(
+                mode.glyph, tint = if (on) mode.accent else c.textSecondary, size = 15.dp, bold = on,
+                playKey = com.allternit.core.design.rememberPlayOnChange(on).let { if (on) it else 0 },
+            )
             Text(mode.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
             if (badge > 0) ModeDialBadge(badge)
         }

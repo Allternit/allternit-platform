@@ -411,7 +411,7 @@ private fun ModeArrives(mode: ShellMode) {
                 .background(mode.accent.copy(alpha = ModeAccents.SOFT_ALPHA)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(painter = painterResource(mode.icon), contentDescription = null, tint = mode.accent, modifier = Modifier.size(28.dp))
+            com.allternit.core.design.ModeGlyph(mode.glyph, tint = mode.accent, size = 28.dp, bold = true)
         }
         Text(
             text = "${mode.label} arrives in the next update",
