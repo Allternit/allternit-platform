@@ -40,6 +40,29 @@ struct ChatDeckMode: Identifiable, Equatable {
         return nil
     }
 
+    /// The deck's one-line detail and the tag for the artifact the mode makes.
+    var deckLine: (detail: String, tag: String) {
+        switch entry.id {
+        case "agent": return ("picks the format", "Any")
+        case "swarms": return ("many agents, one job", "Report")
+        case "docs": return ("a written document", "Doc")
+        case "sheets": return ("a spreadsheet", "Sheet")
+        case "slides": return ("a slide deck", "Slides")
+        case "pdf": return ("edit, fill in and sign", "PDF")
+        case "page": return ("a single web page", "Page")
+        case "dashboard": return ("numbers you watch", "Dashboard")
+        case "ops": return ("watch a deploy or server", "Ops")
+        case "design": return ("a visual design", "Design")
+        case "image": return ("an image", "Image")
+        case "video": return ("a short clip", "Video")
+        case "motion": return ("an animated explainer", "Motion")
+        case "app": return ("an app", "App")
+        case "build": return ("a website or app", "Site")
+        case "research": return ("a cited report", "Report")
+        default: return (entry.label, entry.artifact ? "Artifact" : "Any")
+        }
+    }
+
     static func == (a: ChatDeckMode, b: ChatDeckMode) -> Bool { a.id == b.id }
 
     private static func modes(_ surface: String) -> [ChatDeckMode] {
@@ -79,28 +102,6 @@ struct ChatDeckMode: Identifiable, Equatable {
     }
 }
 
-/// Plugins the deck lists (web deckPlugins.ts), each with its OfficeAppLogo
-/// tile. Picking one puts it in the message as an @-mention.
-private struct DeckPlugin: Identifiable {
-    let id: String
-    let name: String
-    let icon: String
-
-    static let suite: [DeckPlugin] = [
-        DeckPlugin(id: "allternit-docs", name: "Allternit Docs", icon: "deck-docs"),
-        DeckPlugin(id: "allternit-sheets", name: "Allternit Sheets", icon: "deck-sheets"),
-        DeckPlugin(id: "allternit-slides", name: "Allternit Slides", icon: "deck-slides"),
-        DeckPlugin(id: "allternit-pdf", name: "Allternit PDF", icon: "deck-pdf"),
-        DeckPlugin(id: "allternit-sign", name: "Allternit Sign", icon: "deck-sign"),
-    ]
-
-    static let extensions: [DeckPlugin] = [
-        DeckPlugin(id: "office-word", name: "Allternit for Word", icon: "deck-word"),
-        DeckPlugin(id: "office-excel", name: "Allternit for Excel", icon: "deck-excel"),
-        DeckPlugin(id: "office-powerpoint", name: "Allternit for PowerPoint", icon: "deck-powerpoint"),
-    ]
-}
-
 // MARK: - Deck band
 
 /// The composer's bottom deck (web ComposerDeck + DeckSelectors): a tray
@@ -124,8 +125,6 @@ struct ComposerDeckBand: View {
     @EnvironmentObject private var modeStore: AppModeStore
     @EnvironmentObject private var agentModeStore: AgentModeStore
     @Environment(\.chatBot) private var chatBot
-    @State private var isManagePluginsPresented = false
-    @State private var isArtifactsPresented = false
 
     private var surface: AppMode { modeStore.mode }
     /// The chat's deck shows what a send will use: a mode only once agent
@@ -137,83 +136,32 @@ struct ComposerDeckBand: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                if let sessionKind {
-                    sessionKindLabel(sessionKind)
-                } else {
-                    modeMenu
-                }
-                separator
-                pluginsMenu
-                separator
-                Button(action: { isArtifactsPresented = true }) {
-                    trigger(icon: "square.stack.3d.up", label: "Artifacts")
-                }
-                .buttonStyle(.plain)
+        // Just the row: the current mode, its one-line detail and the tag for
+        // what it makes. Plugins and Artifacts live in + and @.
+        HStack(spacing: 8) {
+            if let sessionKind {
+                sessionKindLabel(sessionKind)
+            } else {
+                modeMenu
             }
-            .padding(.horizontal, variant == .full ? 16 : 12)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, variant == .full ? 16 : 12)
         // Full width and tucked under the card past its round bottom
         // corners, so the tray fills them and its side walls run on from the
-        // card's sides. Only the part below the card shows: 14 (12) above
-        // the row, 52 (40) tall at least, the deck's size before the tray.
-        .padding(.top, (variant == .full ? 14 : 12) + DeckTuck.underCard)
-        .padding(.bottom, variant == .full ? 8 : 6)
-        .frame(minHeight: (variant == .full ? 52 : 40) + DeckTuck.underCard)
+        // card's sides. Only the part below the card shows.
+        .padding(.top, (variant == .full ? 8 : 6) + DeckTuck.underCard)
+        .padding(.bottom, variant == .full ? 6 : 4)
+        .frame(minHeight: (variant == .full ? 40 : 34) + DeckTuck.underCard)
         .background(
             UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
-                .fill(Color("FillNeutral"))
+                .fill(Color("BgPanel"))
         )
         .overlay(
             DeckOutline(radius: radius)
                 .stroke(Color("BorderSubtle"), lineWidth: 1)
         )
         .padding(.top, -DeckTuck.underCard)
-        .onChange(of: isManagePluginsPresented || isArtifactsPresented) { _, active in
-            onSheetActive?(active)
-        }
-        .sheet(isPresented: $isManagePluginsPresented) {
-            NavigationStack {
-                CapabilitiesSettingsView(kind: .plugin)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Done") { isManagePluginsPresented = false }
-                        }
-                    }
-            }
-            .environmentObject(AuthManager.shared)
-        }
-        .sheet(isPresented: $isArtifactsPresented) {
-            DeckArtifactsSheet(onAllArtifacts: onAllArtifacts, onAttach: attach)
-                .environmentObject(modeStore)
-        }
-    }
-
-    private var separator: some View {
-        Text("|")
-            .font(.system(size: 11))
-            .foregroundColor(Color("TextSecondary"))
-            .opacity(0.4)
-            .accessibilityHidden(true)
-    }
-
-    private func trigger(icon: String?, label: String, iconSize: CGFloat = 13) -> some View {
-        HStack(spacing: 6) {
-            if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: iconSize, weight: .bold))
-            }
-            Text(label)
-                .font(.system(size: 12, weight: .bold))
-            Image(systemName: "chevron.up")
-                .font(.system(size: 8, weight: .bold))
-                .opacity(0.6)
-        }
-        .foregroundColor(Color("TextSecondary"))
-        .padding(.horizontal, 4)
-        .frame(minHeight: 28)
-        .contentShape(Rectangle())
     }
 
     private func sessionKindLabel(_ kind: ArtifactStudioKind) -> some View {
@@ -233,18 +181,17 @@ struct ComposerDeckBand: View {
     // MARK: Agent mode ▾
 
     private var modeMenu: some View {
-        Menu {
-            Section("Agent mode") {
-                ForEach(chatBot == nil ? ChatDeckMode.chat : ChatDeckMode.bot) { mode in
-                    Button(action: { select(mode) }) {
-                        if current == mode {
-                            Label(mode.label, systemImage: "checkmark")
-                        } else {
-                            Label {
-                                Text(mode.label)
-                                if let detail = mode.detail { Text(detail) }
-                            } icon: { Image(mode.icon) }
-                        }
+        let list = chatBot == nil ? ChatDeckMode.chat : ChatDeckMode.bot
+        // With no mode picked the deck shows Agent (auto), what a send uses.
+        let shown = current ?? list.first { $0.id == "agent" } ?? list.first
+        return Menu {
+            ForEach(list) { mode in
+                Button(action: { select(mode) }) {
+                    Label {
+                        Text(mode.label)
+                        Text("\(mode.deckLine.detail) · \(mode.deckLine.tag)")
+                    } icon: {
+                        if current == mode { Image(systemName: "checkmark") } else { Image(mode.icon) }
                     }
                 }
             }
@@ -255,25 +202,39 @@ struct ComposerDeckBand: View {
                 }
             }
         } label: {
-            if let current {
-                // Picking a mode turns the trigger into that mode's chip.
+            if let shown {
+                let line = shown.deckLine
                 HStack(spacing: 6) {
-                    Image(current.icon)
+                    Image(shown.icon)
                         .resizable()
                         .frame(width: 14, height: 14)
-                    Text(current.label)
+                    Text(shown.id == "agent" ? "Agent mode" : shown.label)
                         .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(current == nil ? Color("TextSecondary") : shown.color)
+                        .lineLimit(1)
                     Image(systemName: "chevron.up")
                         .font(.system(size: 8, weight: .bold))
                         .opacity(0.6)
+                        .foregroundColor(Color("TextSecondary"))
+                    Text("· \(line.detail)")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("TextSecondary"))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(line.tag)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color("TextSecondary"))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().strokeBorder(Color("BorderSubtle"), lineWidth: 1))
+                        .lineLimit(1)
+                        .fixedSize()
                 }
-                .foregroundColor(current.color)
                 .padding(.horizontal, 6)
                 .frame(minHeight: 28)
                 .contentShape(Rectangle())
-                .accessibilityLabel("Agent mode: \(current.label). Change mode")
-            } else {
-                trigger(icon: "diamond.fill", label: "Agent mode", iconSize: 10)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Agent mode: \(shown.label), \(line.detail), makes \(line.tag). Change mode")
             }
         }
         .buttonStyle(.plain)
@@ -299,48 +260,6 @@ struct ComposerDeckBand: View {
     private func clearMode() {
         DeckModePick.set(nil, for: surface)
         agentModeStore.setAgentEnabled(false, for: surface)
-    }
-
-    // MARK: Plugins ▾
-
-    private var pluginsMenu: some View {
-        Menu {
-            Section("Allternit Office") {
-                ForEach(DeckPlugin.suite) { plugin in
-                    Button(action: { mention(plugin) }) {
-                        Label { Text(plugin.name) } icon: { Image(plugin.icon) }
-                    }
-                }
-            }
-            Section("Extensions") {
-                ForEach(DeckPlugin.extensions) { plugin in
-                    Button(action: { mention(plugin) }) {
-                        Label { Text(plugin.name) } icon: { Image(plugin.icon) }
-                    }
-                }
-            }
-            Divider()
-            Button("More plugins…") {
-                // The web opens its @ picker; here the @ starts the mention.
-                inputText += inputText.isEmpty || inputText.hasSuffix(" ") ? "@" : " @"
-            }
-            Button("Manage plugins…") { isManagePluginsPresented = true }
-        } label: {
-            trigger(icon: nil, label: "Plugins")
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// Attach on a Recent artifact: a removable chip in the composer, and on
-    /// Send one `[Attached artifact: ...]` line (the web deck's Attach).
-    private func attach(_ artifact: ArtifactV2Summary) {
-        AttachedArtifactStore.shared.attach(AttachedArtifact(summary: artifact))
-    }
-
-    private func mention(_ plugin: DeckPlugin) {
-        let tag = "@\(plugin.name) "
-        guard !inputText.contains(tag) else { return }
-        inputText = tag + inputText
     }
 }
 

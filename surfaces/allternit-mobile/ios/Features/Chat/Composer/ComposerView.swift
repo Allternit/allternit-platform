@@ -463,8 +463,9 @@ struct ComposerView: View {
                         style: StrokeStyle(lineWidth: keyboardFocused ? 2 : 1, dash: isTerminal ? [4, 4] : []))
                 .mask { borderGapMask }
         )
-        .shadow(color: .black.opacity(trayOpen ? 0.10 : 0.04), radius: trayOpen ? 10 : 1, y: trayOpen ? 3 : 1)
-        .shadow(color: .black.opacity(0.03), radius: 4, y: 2)
+        // No shadow while the deck tray is open: it would fall across the join.
+        .shadow(color: .black.opacity(trayOpen ? 0 : 0.04), radius: trayOpen ? 0 : 1, y: trayOpen ? 0 : 1)
+        .shadow(color: .black.opacity(trayOpen ? 0 : 0.03), radius: trayOpen ? 0 : 4, y: trayOpen ? 0 : 2)
         // The chip sits on the top border, centred on the line, drawn after
         // the clip so it is not cut. No box behind it: the border leaves a gap
         // the chip's width (borderGapMask), like a fieldset legend and like
