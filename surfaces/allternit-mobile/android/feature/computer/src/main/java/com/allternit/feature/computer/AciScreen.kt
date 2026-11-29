@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -141,11 +142,13 @@ fun AciRoot(host: AciHost) {
     val density = LocalDensity.current.density
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val screenWpx = LocalConfiguration.current.screenWidthDp * density
-    CompositionLocalProvider(LocalAciMenuEnd provides menuEnd) {
+    val bar = remember { AciBar() }
+    CompositionLocalProvider(LocalAciMenuEnd provides menuEnd, LocalAciBar provides bar) {
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("aciScreen")) {
         // The browser and a run bring their own top bar.
-        if (tab != AciTab.Agent || landing) {
+        if (tab != AciTab.Agent || landing) AciBarRow(bar) { pageTrailing ->
             // G1: the menu, then the ACI wordmark (the word alone) left-aligned with the pages menu, like Home, Bots and Code.
+            // The open page (Computers, MCP Apps, Extensions) adds its plain Search / Filter icons on the right.
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // A1: report the ☰'s trailing edge so AciDockPage titles dock 12 dp after it.
                 Box(Modifier.onGloballyPositioned { lc ->
@@ -159,6 +162,10 @@ fun AciRoot(host: AciHost) {
                     Box(Modifier.padding(start = 4.dp).semantics(mergeDescendants = true) { heading() }) {
                         com.allternit.feature.artifacts.ModeWordmarkMenu { PixelWordmark(height = 16.dp, suffix = "ACI", wordOnly = true) }
                     }
+                }
+                if (pageTrailing != null) {
+                    Spacer(Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) { pageTrailing() }
                 }
             }
         }
@@ -475,6 +482,73 @@ internal fun AciDockPage(title: String, scroll: ScrollState, modifier: Modifier 
             title, offset, counterScroll = false, titleTop = { y -> (y + DockSpec.TOP).dp }, barCenter = { DockSpec.BAR_CENTER.dp },
             dockStart = aciMenuDockStart(),
         )
+    }
+}
+
+/**
+ * The ACI bar's page slot (items 8, 9, 19): the open page puts its plain Search / Filter icons on the right of the ☰ row
+ * and, while searching, the top search field in place of the row ([AciBarActions]). Null when the page adds nothing.
+ */
+internal class AciBar {
+    var slot by mutableStateOf<AciBarSlot?>(null)
+}
+
+internal class AciBarSlot(
+    val searching: androidx.compose.runtime.State<Boolean>,
+    val search: androidx.compose.runtime.State<@Composable () -> Unit>,
+    val trailing: androidx.compose.runtime.State<@Composable () -> Unit>,
+)
+
+internal val LocalAciBar = androidx.compose.runtime.staticCompositionLocalOf<AciBar?> { null }
+
+/**
+ * The row or, while the page searches, its top search. Its own restart scope: a page recomposing updates the slot's
+ * states, which recomposes only this, never the page again.
+ */
+@Composable
+private fun AciBarRow(bar: AciBar, row: @Composable (pageTrailing: (@Composable () -> Unit)?) -> Unit) {
+    val slot = bar.slot
+    if (slot != null && slot.searching.value) { slot.search.value(); return }
+    val pageTrailing: (@Composable () -> Unit)? = if (slot == null) null else ({ slot.trailing.value() })
+    row(pageTrailing)
+}
+
+/** Called by an ACI page: [trailing] goes on the right of the ACI bar, [search] replaces the bar while [searching]. */
+@Composable
+internal fun AciBarActions(searching: Boolean, search: @Composable () -> Unit, trailing: @Composable () -> Unit) {
+    val bar = LocalAciBar.current ?: return
+    val on = androidx.compose.runtime.rememberUpdatedState(searching)
+    val s = androidx.compose.runtime.rememberUpdatedState(search)
+    val t = androidx.compose.runtime.rememberUpdatedState(trailing)
+    DisposableEffect(bar) {
+        val slot = AciBarSlot(on, s, t)
+        bar.slot = slot
+        onDispose { if (bar.slot === slot) bar.slot = null }
+    }
+}
+
+/** True while [scroll] moves down, false on scroll up (drives an ACI page's New pill). */
+@Composable
+internal fun rememberAciScrollHidden(scroll: ScrollState): Boolean {
+    var hidden by remember { mutableStateOf(false) }
+    LaunchedEffect(scroll) {
+        var last = 0
+        androidx.compose.runtime.snapshotFlow { scroll.value }.collect { p ->
+            if (p > last + 8) hidden = true else if (p < last - 8) hidden = false
+            last = p
+        }
+    }
+    return hidden
+}
+
+/**
+ * The dark "+ New ..." pill bottom-right of an ACI page (item 8). The ACI orb row under the page already clears the
+ * navigation bar, so the pill does not pad for it again.
+ */
+@Composable
+internal fun AciNewPill(label: String, testTag: String, hidden: Boolean, onClick: () -> Unit) {
+    Box(Modifier.fillMaxSize().consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars)) {
+        com.allternit.feature.artifacts.LibraryNewPill(label, testTag, hidden = hidden, onClick = onClick)
     }
 }
 
