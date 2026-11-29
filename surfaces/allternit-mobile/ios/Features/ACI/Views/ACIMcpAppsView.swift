@@ -2,8 +2,10 @@ import SwiftUI
 import UIKit
 
 /// ACI › MCP Apps, the web's `McpAppsView compact` (views/mini-apps/
-/// McpAppsView.tsx): "MCP Apps" header, one compact bar (Installed ·
-/// Discover · Build, search, Add by URL), and the tab's body.
+/// McpAppsView.tsx): "MCP Apps" header with plain search and (on Discover)
+/// Filter icons (G1: the shared top search field and `PhoneFilterMenu` with
+/// Source and Category), one compact bar (Installed · Discover · Build), the
+/// tab's body, and the dark "+ Add by URL" pill.
 ///
 /// Discover is the directory Desktop shows (`McpAppsDirectory`): the connector
 /// catalog plus vendor-published official servers, with their real logos.
@@ -58,6 +60,9 @@ struct ACIMcpAppsView: View {
     @Environment(\.openURL) private var openURL
     @State private var tab: Tab = .installed
     @State private var query = ""
+    @State private var searching = false
+    @State private var filterOpen = false
+    @State private var barHidden = false
     @State private var isAddOpen = false
     @State private var selected: ACIMcpAppsModel.InstalledApp? = nil
     @State private var route: Route = .landing
@@ -78,6 +83,9 @@ struct ACIMcpAppsView: View {
                     bar
                     noticeRow
                     AppsShelfView()
+                }
+                .overlay(alignment: .bottom) {
+                    PhoneNewPill(title: "Add by URL") { isAddOpen = true }
                 }
             } else {
                 NavigationStack {
@@ -101,11 +109,42 @@ struct ACIMcpAppsView: View {
                         }
                     }
                     .refreshable { await model.refresh() }
+                    .tracksScrollForHide($barHidden)
+                    .phoneTopSearch(active: $searching, query: $query, placeholder: "Search apps")
                     .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    PhoneMenuButton(round: true, onOpen: onMenu)
+                        ToolbarItem(placement: .topBarLeading) {
+                            PhoneMenuButton(round: true, onOpen: onMenu)
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            // Search, then (Discover) an empty 44 pt slot for the Filter overlay.
+                            HStack(spacing: 8) {
+                                Button {
+                                    Haptics.light()
+                                    filterOpen = false
+                                    searching = true
+                                } label: {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 17))
+                                        .foregroundColor(Color("TextPrimary"))
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Search MCP Apps")
+                                if tab == .discover { Color.clear.frame(width: 44, height: 44) }
+                            }
+                        }
+                    }
                 }
-            }
+                .overlay(alignment: .bottom) {
+                    PhoneNewPill(title: "Add by URL", hidden: barHidden) { isAddOpen = true }
+                }
+                .overlay {
+                    if tab == .discover && !(searching || !query.isEmpty) {
+                        PhoneFilterMenu(open: $filterOpen, activeIcon: category == nil ? nil : "tag",
+                                        dot: filter != .all,
+                                        accessibilityLabelText: "Filter apps") { filterMenuRows }
+                    }
                 }
             }
         }
@@ -151,12 +190,12 @@ struct ACIMcpAppsView: View {
     private static let subtitle = "Connect apps and services the agent can use."
 
     private var bar: some View {
-        ACICompactBar(query: $query, searchLabel: "Search MCP Apps", placeholder: "Search apps") {
+        ACICompactBar {
             ForEach(Tab.allCases.filter { $0 != .shelf || AppsShelfFlag.isOn }, id: \.self) { item in
                 ACIBarChip(title: item.label, isOn: tab == item) { go(item) }
             }
         } actions: {
-            ACIBarIcon(systemName: "plus", label: "Add by URL") { isAddOpen = true }
+            EmptyView()
         }
         .onChange(of: query) { _, next in
             limit = Self.pageSize
@@ -187,7 +226,36 @@ struct ACIMcpAppsView: View {
         }
     }
 
+    /// The Filter menu's rows on Discover: Source and Category (the old
+    /// category pills and source menu, so nothing is lost).
+    @ViewBuilder
+    private var filterMenuRows: some View {
+        PhoneFilterGroupTitle(title: "Source")
+        ForEach(SourceFilter.allCases, id: \.self) { option in
+            PhoneFilterRow(title: option.label, icon: option == .official ? "checkmark.seal" : option == .styled ? "paintbrush" : "tray.full",
+                           selected: filter == option) {
+                filter = option
+                route = .landing
+                limit = Self.pageSize
+            }
+        }
+        PhoneFilterGroupTitle(title: "Category")
+        PhoneFilterRow(title: "All categories", icon: "square.grid.2x2", selected: category == nil) { pickCategory(nil) }
+        ForEach(AppDirectory.categoryCounts(directory), id: \.name) { item in
+            PhoneFilterRow(title: "\(item.name) · \(item.count)", icon: "tag", selected: category == item.name) {
+                pickCategory(item.name)
+            }
+        }
+    }
+
+    private func pickCategory(_ name: String?) {
+        category = name
+        route = .landing
+        limit = Self.pageSize
+    }
+
     private func go(_ next: Tab) {
+        if next != .discover { filterOpen = false }
         tab = next
         model.notice = nil
         connect.note = nil
@@ -303,10 +371,6 @@ struct ACIMcpAppsView: View {
     private var discover: some View {
         let all = directory
         VStack(spacing: 0) {
-            if case .landing = route {
-                categoryRow(all)
-                    .padding(.horizontal, -14)
-            }
             VStack(alignment: .leading, spacing: 16) {
                 if model.catalogState == .failed {
                     HStack(spacing: 8) {
@@ -417,75 +481,6 @@ struct ACIMcpAppsView: View {
         } else {
             detail = entry
         }
-    }
-
-    /// The pills: All, the top categories, More, then the source filter.
-    private func categoryRow(_ all: [DirectoryEntry]) -> some View {
-        let categories = AppDirectory.categoryCounts(all)
-        let top = categories.prefix(5)
-        let rest = categories.dropFirst(5)
-        let restActive = rest.contains { $0.name == category }
-        let picks = Binding<String>(
-            get: { category ?? "" },
-            set: { category = $0.isEmpty ? nil : $0; limit = Self.pageSize }
-        )
-        return HStack(spacing: 8) {
-            FilterPills<String>(
-                items: [FilterPills<String>.Item(id: "", title: "All")]
-                    + top.map { FilterPills<String>.Item(id: $0.name, title: $0.name) },
-                selection: picks
-            )
-            // Edge fade: a chip running off the right edge fades, so a cut word reads as "scrolls".
-            .mask(HStack(spacing: 0) {
-                Rectangle().fill(Color.black)
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: 22)
-            })
-            if !rest.isEmpty {
-                Menu {
-                    ForEach(rest, id: \.name) { item in
-                        Button("\(item.name)  \(item.count)") { category = item.name }
-                    }
-                } label: {
-                    pillLabel(restActive ? (category ?? "More") : "More", isOn: restActive, caret: true)
-                }
-                .accessibilityLabel("More categories")
-            }
-            Menu {
-                ForEach(SourceFilter.allCases, id: \.self) { option in
-                    Button { filter = option } label: {
-                        if filter == option { Label(option.label, systemImage: "checkmark") } else { Text(option.label) }
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(filter.label)
-                    PhIcon("caret-down", size: 12)
-                }
-                .font(.system(size: 13))
-                .foregroundColor(Color("TextPrimary"))
-                .padding(.horizontal, 12)
-                .frame(height: 32)
-                .background(Capsule().fill(PolishTokens.neutralFill))
-            }
-            .accessibilityLabel("Filter by source")
-            .fixedSize()
-            .padding(.trailing, 14)
-        }
-        .padding(.vertical, 10)
-    }
-
-    private func pillLabel(_ title: String, isOn: Bool, caret: Bool) -> some View {
-        HStack(spacing: 4) {
-            Text(title).lineLimit(1)
-            if caret { PhIcon("caret-down", size: 12) }
-        }
-        .font(.system(size: 13, weight: .medium))
-        .foregroundColor(isOn ? Color("BgPrimary") : Color("TextSecondary"))
-        .padding(.horizontal, 14)
-        .frame(height: 32)
-        .background(Capsule().fill(isOn ? Color("TextPrimary") : Color("FillNeutral")))
-        .fixedSize()
     }
 }
 

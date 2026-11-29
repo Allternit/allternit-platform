@@ -2,7 +2,9 @@ import SwiftUI
 import UIKit
 
 /// ACI › Computers, as the web phone draws it (AciScreen.tsx `ComputersPane`):
-/// "Computers" header, Add a computer (pairing steps sheet), View a
+/// "Computers" header with plain search and Filter icons (G1: the shared top
+/// search field and `PhoneFilterMenu` with Status), the dark "+ Add computer"
+/// pill (pairing steps sheet), View a
 /// computer's screen, the paired computers (MachinesPanel `list`), linked
 /// phones, cloud computer backups, workflows and operator keys.
 struct ACIComputersPane: View {
@@ -20,8 +22,51 @@ struct ACIComputersPane: View {
     @State private var consoleOn = false
     @State private var isBrowserComputerOpen = false
     @ObservedObject private var auth = AuthManager.shared
+    @State private var query = ""
+    @State private var searching = false
+    @State private var filterOpen = false
+    @State private var barHidden = false
+    @State private var statusFilter: StatusFilter = .all
+
+    /// The Filter menu's Status group (the row's own online rule).
+    private enum StatusFilter: CaseIterable {
+        case all, online, offline
+
+        var label: String {
+            switch self {
+            case .all: return "All"
+            case .online: return "Online"
+            case .offline: return "Offline"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .all: return "desktopcomputer"
+            case .online: return "wifi"
+            case .offline: return "wifi.slash"
+            }
+        }
+    }
 
     private var loading: Bool { relay.availability == .unknown }
+
+    private static func isOnline(_ device: RelayRuntimeDevice) -> Bool { device.status != "offline" }
+
+    /// The paired computers after search and the Status filter.
+    private var shownDevices: [RelayRuntimeDevice] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return relay.devices.filter { device in
+            switch statusFilter {
+            case .all: break
+            case .online: if !Self.isOnline(device) { return false }
+            case .offline: if Self.isOnline(device) { return false }
+            }
+            guard !q.isEmpty else { return true }
+            return [device.displayName, device.hostname ?? "", device.platform ?? ""]
+                .contains { $0.lowercased().contains(q) }
+        }
+    }
 
     /// Workflows run on the first online computer, else the first one.
     private var workflowRuntime: RelayRuntimeDevice? {
@@ -32,11 +77,6 @@ struct ACIComputersPane: View {
         NavigationStack {
             DockingTitleScrollView(title: "Computers") {
                 VStack(alignment: .leading, spacing: 0) {
-                    GlassPill(title: "Add a computer", systemImage: "plus") {
-                        withAnimation(PolishTokens.sheet) { isPairOpen = true }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 12)
                     ACIWideButton(systemName: "display", title: "View a computer's screen") { isScreenPickerOpen = true }
                     if consoleOn { ACIConsoleSection() }
                     if auth.isSignedIn && BrowserComputerModel.isLive { browserComputerRow }
@@ -52,9 +92,48 @@ struct ACIComputersPane: View {
                 .padding(.bottom, 32)
             }
             .refreshable { await relay.refresh() }
+            .tracksScrollForHide($barHidden)
+            .phoneTopSearch(active: $searching, query: $query, placeholder: "Search computers")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(round: true, onOpen: onMenu)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    // Search, then an empty 44 pt slot for the Filter overlay.
+                    HStack(spacing: 8) {
+                        Button {
+                            Haptics.light()
+                            filterOpen = false
+                            searching = true
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 17))
+                                .foregroundColor(Color("TextPrimary"))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Search computers")
+                        Color.clear.frame(width: 44, height: 44)
+                    }
+                }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            PhoneNewPill(title: "Add computer", hidden: barHidden) {
+                withAnimation(PolishTokens.sheet) { isPairOpen = true }
+            }
+        }
+        .overlay {
+            if !(searching || !query.isEmpty) {
+                PhoneFilterMenu(open: $filterOpen, activeIcon: statusFilter == .all ? nil : statusFilter.icon,
+                                accessibilityLabelText: "Filter computers") {
+                    PhoneFilterGroupTitle(title: "Status")
+                    ForEach(StatusFilter.allCases, id: \.self) { option in
+                        PhoneFilterRow(title: option.label, icon: option.icon, selected: statusFilter == option) {
+                            statusFilter = option
+                        }
+                    }
                 }
             }
         }
@@ -111,9 +190,21 @@ struct ACIComputersPane: View {
             EmptyBox(icon: "desktopcomputer", title: "No computers paired",
                      line: "Open Allternit Desktop on a computer signed in to this account, and it shows up here.",
                      art: .sheets, scene: .asleep)
+        } else if shownDevices.isEmpty {
+            VStack(spacing: 6) {
+                Text("No matching computers")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                Text("Try a different filter or search")
+                    .font(.system(size: 14))
+                    .foregroundColor(Color("TextSecondary"))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
+            .accessibilityElement(children: .combine)
         } else {
             VStack(spacing: 10) {
-                ForEach(relay.devices) { device in
+                ForEach(shownDevices) { device in
                     computerRow(device)
                 }
             }
@@ -122,7 +213,7 @@ struct ACIComputersPane: View {
     }
 
     private func computerRow(_ device: RelayRuntimeDevice) -> some View {
-        let online = device.status != "offline"
+        let online = Self.isOnline(device)
         return Button {
             Haptics.light()
             if files.hasFiles(device.id) {

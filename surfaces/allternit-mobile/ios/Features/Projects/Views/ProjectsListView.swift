@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// The Projects section as on m.allternit.com (allternit-ai ProjectView with
-/// `phoneChrome`): ☰ · "Projects" · filter menu (Show, Sort by, Show archived),
-/// "N open · N needs you" beside the List · Grid · Deck switch, the project
-/// cards, and the floating search and "New project". Each card's ⋯ menu has
+/// `phoneChrome`): ☰ · "Projects" · plain search and Filter icons (G1). Search
+/// is the shared top field; Filter is the shared `PhoneFilterMenu` (Who,
+/// Kind, Sort, View, Show archived); "+ New project" is the dark pill. Each card's ⋯ menu has
 /// Open, Pin, Edit details, Archive and Delete.
 ///
 /// Data: chat projects from `ProjectStore` (`/api/v1/cowork/projects`), bot
@@ -39,6 +39,11 @@ struct ProjectsListView: View {
     @State private var newMode: LibraryProject.Mode = .chat
     @State private var isCreateSheetPresented = false
     @State private var isSearching = false
+    @State private var filterOpen = false
+    /// A first-visit intro is up: the floating pill and Filter step aside.
+    @State private var introShowing = false
+    /// Who: Pinned shows only pinned (favourite) projects.
+    @State private var pinnedOnly = false
     @State private var showExplainer = false
     /// "Cover and pad": the detail opens with its cover and pad editor.
     @State private var openLookProjectId: String? = nil
@@ -101,6 +106,7 @@ struct ProjectsListView: View {
         return allProjects
             .filter { project in
                 if !showArchived && project.isArchived { return false }
+                if pinnedOnly && !project.isFavorite { return false }
                 if category != .all && project.mode.rawValue != category.rawValue { return false }
                 if !query.isEmpty && !project.title.lowercased().contains(query) { return false }
                 return true
@@ -146,6 +152,8 @@ struct ProjectsListView: View {
                 .tracksScrollForHide($barHidden)
                 .phoneTopSearch(active: $isSearching, query: $searchText, placeholder: "Search projects")
                 PhoneNewPill(title: "New project", hidden: barHidden) { newProjectTapped() }
+                    .opacity(introShowing ? 0 : 1)
+                    .allowsHitTesting(!introShowing)
                 if showExplainer {
                     ProjectsExplainerCard(
                         onOK: {
@@ -167,7 +175,26 @@ struct ProjectsListView: View {
                     PhoneMenuButton(round: true, onOpen: openMenu)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    ProjectsPill(searching: $isSearching, filtersActive: filtersOn) { filterPopover }
+                    // Search, then an empty 44 pt slot: the Filter button is the
+                    // overlay on the stack so its menu can grow out of it.
+                    HStack(spacing: 8) {
+                        Button {
+                            Haptics.light()
+                            filterOpen = false
+                            isSearching = true
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 17))
+                                .foregroundColor(Color("TextPrimary"))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Search projects")
+                        Color.clear.frame(width: 44, height: 44)
+                    }
+                    .blur(radius: introShowing ? PolishTokens.introScrimBlur : 0)
+                    .allowsHitTesting(!introShowing)
                 }
             }
             .navigationDestination(item: $detailProject) { project in
@@ -183,6 +210,15 @@ struct ProjectsListView: View {
             }
             .navigationDestination(for: BotRoute.self) { route in
                 BotRouteDestination(route: route)
+            }
+        }
+        .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
+        .overlay {
+            // Only on the list itself: hidden on a pushed page and while searching.
+            if onRoot && !introShowing && !(isSearching || !searchText.isEmpty) {
+                PhoneFilterMenu(open: $filterOpen, activeIcon: category == .all ? nil : category.icon,
+                                dot: pinnedOnly || sortBy != .recent || showArchived,
+                                accessibilityLabelText: "Filter projects") { filterMenuRows }
             }
         }
         .environmentObject(navigator)
@@ -250,43 +286,34 @@ struct ProjectsListView: View {
         }
     }
 
-    // MARK: - Filter menu (Show · Sort by · Show archived)
+    // MARK: - Filter menu (Who · Kind · Sort · View · Show archived)
 
-    private var filtersOn: Bool { category != .all || sortBy != .recent || showArchived }
+    /// The list is the stack's root (no project page pushed).
+    private var onRoot: Bool { navigator.path.isEmpty && detailProject == nil && codeDetail == nil }
 
-    /// Popover behind the pill's filter button: List · Grid · Deck (the shared
-    /// OverviewLayoutSwitch) plus the existing Show · Sort by · Archived filters.
-    private var filterPopover: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-                .padding(.bottom, 6)
-            Text("Show").font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary"))
-            ForEach(Category.allCases, id: \.self) { option in
-                checked("\(option.label)  \(count(option))", on: category == option) { category = option }
+    /// The Filter menu's rows (single-select groups with checkmarks). List ·
+    /// Grid · Deck and Show archived sit under View, so nothing is lost.
+    @ViewBuilder
+    private var filterMenuRows: some View {
+        PhoneFilterGroupTitle(title: "Who")
+        PhoneFilterRow(title: "All", icon: "tray.full", selected: !pinnedOnly) { pinnedOnly = false }
+        PhoneFilterRow(title: "Pinned", icon: "pin", selected: pinnedOnly) { pinnedOnly = true }
+        PhoneFilterGroupTitle(title: "Kind")
+        ForEach(Category.allCases, id: \.self) { option in
+            PhoneFilterRow(title: "\(option.label) · \(count(option))", icon: option.icon, selected: category == option) {
+                category = option
             }
-            Text("Sort by").font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary")).padding(.top, 6)
-            ForEach(Sort.allCases, id: \.self) { option in
-                checked(option.label, on: sortBy == option) { sortBy = option }
-            }
-            checked("Show archived  \(allProjects.filter(\.isArchived).count)", on: showArchived) { showArchived.toggle() }
-                .padding(.top, 6)
         }
-        .padding(16)
-        .frame(minWidth: 260)
-    }
-
-    private func checked(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title).font(.system(size: 15))
-                Spacer(minLength: 12)
-                if on { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)) }
-            }
-            .foregroundColor(Color("TextPrimary"))
-            .frame(minHeight: 40)
-            .contentShape(Rectangle())
+        PhoneFilterGroupTitle(title: "Sort")
+        ForEach(Sort.allCases, id: \.self) { option in
+            PhoneFilterRow(title: option.label, selected: sortBy == option) { sortBy = option }
         }
-        .buttonStyle(.plain)
+        PhoneFilterGroupTitle(title: "View")
+        OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 4)
+        PhoneFilterRow(title: "Show archived · \(allProjects.filter(\.isArchived).count)", icon: "archivebox",
+                       selected: showArchived) { showArchived.toggle() }
     }
 
     // MARK: - Content
@@ -362,12 +389,12 @@ struct ProjectsListView: View {
                 }
             }
             if projects.isEmpty {
-                if searchText.isEmpty {
+                if searchText.isEmpty && !pinnedOnly && category == .all {
                     EmptyBox(title: "No projects yet",
                              line: "Tap New project to start one. Its chats, tasks and files stay together.",
                              art: .sheets)
                 } else {
-                    Text("No projects match your search.")
+                    Text(searchText.isEmpty ? "No matching projects. Try a different filter." : "No projects match your search.")
                         .font(.system(size: 13))
                         .foregroundColor(Color("TextTertiary"))
                         .frame(maxWidth: .infinity)
