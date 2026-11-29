@@ -132,11 +132,11 @@ struct BotsDrawerRail: View {
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
         }
         .sheet(isPresented: $isNewProjectPresented) {
-            NewProjectSheet(createKind: .bot, onCreate: { title, _ in
-                // The sheet already ran the shared create call; refresh and open it.
+            NewProjectSheet(createKind: .bot, onCreate: { _, _ in }, onBotProjectCreated: { id in
+                // The sheet already ran the shared create call; refresh and open that exact project.
                 Task {
                     await store.refreshProjects()
-                    if let project = store.projects.last(where: { $0.title == title }) { onOpen(.project(project)) }
+                    if let project = store.projects.first(where: { $0.id == id }) { onOpen(.project(project)) }
                 }
             })
             .presentationDetents([.medium, .large])
