@@ -44,10 +44,6 @@ struct HistorySidebarView: View {
     @ObservedObject private var usage = UsageStore.shared
 
     @State private var actionError: String? = nil
-    /// The header orb's four-mode pill is open over the top line.
-    @State private var drawerModesOpen = false
-    @ReducedMotion private var drawerModesReduced
-
     @State private var statusFilter: RecentsStatusFilter = .all
     @State private var dateFilter: RecentsDateFilter = .all
     /// Home's type filter (PhoneDrawer TYPE_OPTIONS; tasks aren't recents here).
@@ -252,16 +248,11 @@ struct HistorySidebarView: View {
 
     // MARK: - Header
 
-    /// `phone-drawer-top-modes`: mode orb · wordmark · Inbox · search. The orb
-    /// is the regular switcher: tap opens the four-mode pill over the line
-    /// (the rest of the line fades under it); a pick swaps the rail in place.
+    /// Wordmark · Inbox · search. The mode orb lives on every view's orb line.
     private var header: some View {
         ZStack(alignment: .leading) {
             HStack(spacing: 8) {
-                // The orb's slot; the orb floats above so its pill can cover the line.
-                Color.clear.frame(width: 40, height: 44)
                 ShellWordmark(mode: modeStore.shellMode)
-                    .padding(.leading, 6)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .clipped()
                 roundButton(
@@ -276,27 +267,8 @@ struct HistorySidebarView: View {
                     isSearchPresented = true
                 }
             }
-            .opacity(drawerModesOpen ? 0 : 1)
-            .allowsHitTesting(!drawerModesOpen)
-            .accessibilityHidden(drawerModesOpen)
-            ShellModeOrb(size: 40, opensShelves: false, onOpenChange: { drawerModesOpen = $0 })
-                .overlay(alignment: .topTrailing) {
-                    if !drawerModesOpen && botStore.waitingCount > 0 {
-                        Text(botStore.waitingCount > 9 ? "9+" : "\(botStore.waitingCount)")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 4)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .background(Capsule().fill(Theme.statusError))
-                            .offset(x: 4, y: -4)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityIdentifier("drawerModeOrb")
         }
         .frame(minHeight: 44)
-        .animation(drawerModesReduced ? nil : PolishTokens.base, value: drawerModesOpen)
         .padding(.leading, 12)
         .padding(.trailing, 14)
         .padding(.top, 6)

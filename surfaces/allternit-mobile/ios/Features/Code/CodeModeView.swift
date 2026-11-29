@@ -156,6 +156,7 @@ struct CodeModeView: View {
                 (darkChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea()
             }
         }
+        .preference(key: TerminalChromeKey.self, value: darkChrome)
         .overlay {
             if let opening = sessionsView, !zoomsFromIcon {
                 sessionsViewContent(opening)
