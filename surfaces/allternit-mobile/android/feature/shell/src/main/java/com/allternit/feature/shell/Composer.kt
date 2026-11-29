@@ -68,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
@@ -610,14 +611,17 @@ internal fun Composer(
         )
 
         // Rest is one line. Focus or a draft opens the field without a pointer-focus ring.
-        val cardShape = RoundedCornerShape(if (rest) 28.dp else 18.dp)
+        val cardCorner = composerCardCornerDp(rest)
+        val cardBorderColor = if (focused && inputMode.inputMode == InputMode.Keyboard) c.borderStrong else c.borderSubtle
+        // With the deck showing, the card's bottom edge is square and has no border line, so the band joins it seamlessly.
+        val cardShape = if (deckOpen) RoundedCornerShape(topStart = cardCorner.dp, topEnd = cardCorner.dp) else RoundedCornerShape(cardCorner.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(if (deckOpen) 0.dp else 2.dp, cardShape, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
                 .clip(cardShape)
                 .background(c.bgPanel)
-                .border(BorderStroke(1.dp, if (focused && inputMode.inputMode == InputMode.Keyboard) c.borderStrong else c.borderSubtle), cardShape)
+                .then(if (deckOpen) Modifier.drawBehindTopOutline(cardBorderColor, cardCorner.dp) else Modifier.border(BorderStroke(1.dp, cardBorderColor), cardShape))
                 .zIndex(1f)
                 .testTag("composerCard"),
         ) {
@@ -794,6 +798,7 @@ internal fun Composer(
             DeckBand(
                 onHide = { setDeckFolded(true) },
                 compact = deck == ComposerDeck.Compact,
+                cardCorner = cardCorner,
                 armed = armedMode,
                 showPdf = onPickPdf != null,
                 onPickMode = { m ->
@@ -978,6 +983,8 @@ private fun DeckBand(
     /** With no tab while open, TalkBack folds the band from here (iOS accessibilityAction "Hide tools"). */
     onHide: () -> Unit,
     compact: Boolean,
+    /** The live card corner in dp; the band's tuck derives from it. */
+    cardCorner: Int,
     armed: DeckMode?,
     onPickMode: (DeckMode?) -> Unit,
     /** PDF opens a file picker; hidden when the host cannot provide one. */
@@ -987,18 +994,24 @@ private fun DeckBand(
     var menu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
     val border = c.borderSubtle
+    val tuck = deckTuckDp(cardCorner)
     // With no mode armed the deck shows Agent (auto), what a send uses.
     val shown = armed ?: DeckModes.firstOrNull { it.id == "agent" } ?: DeckModes.firstOrNull()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .offset(y = (-8).dp)
+            .padding(horizontal = deckBandHorizontalInsetDp.dp)
+            .layout { m, cs ->
+                val t = tuck.dp.roundToPx()
+                val p = m.measure(cs)
+                layout(p.width, (p.height - t).coerceAtLeast(0)) { p.place(0, -t) }
+            }
             .zIndex(0f)
             .clip(shape)
             .background(c.bgPanel)
             .drawBehindOutline(border)
-            .heightIn(min = if (compact) 42.dp else 48.dp)
-            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 12.dp else 16.dp, top = if (compact) 14.dp else 16.dp, bottom = if (compact) 4.dp else 6.dp)
+            .heightIn(min = tuck.dp + (if (compact) 42.dp else 48.dp))
+            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 12.dp else 16.dp, top = tuck.dp + (if (compact) 6.dp else 8.dp), bottom = if (compact) 4.dp else 6.dp)
             .semantics { customActions = listOf(CustomAccessibilityAction("Hide tools") { onHide(); true }) }
             .testTag("composerDeck"),
         verticalAlignment = Alignment.CenterVertically,
@@ -1061,7 +1074,7 @@ private fun DeckModeMenu(armed: DeckMode?, showPdf: Boolean, onDismiss: () -> Un
             Modifier
                 .padding(bottom = 6.dp)
                 .width(300.dp)
-                .heightIn(max = 420.dp)
+                .heightIn(max = 320.dp)
                 .shadow(8.dp, menuShape)
                 .clip(menuShape)
                 .background(c.bgPrimary)
@@ -1086,7 +1099,7 @@ private fun DeckModeMenu(armed: DeckMode?, showPdf: Boolean, onDismiss: () -> Un
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(painterResource(m.icon), contentDescription = null, tint = m.color ?: c.textPrimary, modifier = Modifier.size(18.dp))
+                    androidx.compose.foundation.Image(painterResource(m.icon), contentDescription = null, modifier = Modifier.size(24.dp))
                     Column(Modifier.weight(1f)) {
                         Text(m.label, color = c.textPrimary, fontSize = 15.sp, maxLines = 1)
                         Text("$detail \u00B7 $tag", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1097,6 +1110,32 @@ private fun DeckModeMenu(armed: DeckMode?, showPdf: Boolean, onDismiss: () -> Un
         }
     }
 }
+
+/** The composer card's corner radius in dp: pill-like at rest, 18 once expanded. The one source for the card and the deck tuck. */
+internal fun composerCardCornerDp(rest: Boolean): Int = if (rest) 28 else 18
+
+/** How far the deck band tucks under the card: 1.5 card radii, rounded up, so no corner notch shows. */
+internal fun deckTuckDp(cardCorner: Int): Int = kotlin.math.ceil(cardCorner * 1.5).toInt()
+
+/** The band is as wide as the card: no side inset (the old mockup's 6dp inset was the gap). */
+internal const val deckBandHorizontalInsetDp: Int = 0
+
+/** The card outline with no bottom edge (the deck band continues it): sides and rounded top. */
+private fun Modifier.drawBehindTopOutline(color: Color, corner: androidx.compose.ui.unit.Dp): Modifier = this.then(
+    Modifier.drawBehind {
+        val r = corner.toPx()
+        val w = 1.dp.toPx()
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w / 2, size.height)
+            lineTo(w / 2, r)
+            arcTo(androidx.compose.ui.geometry.Rect(w / 2, w / 2, 2 * r, 2 * r), 180f, 90f, false)
+            lineTo(size.width - r, w / 2)
+            arcTo(androidx.compose.ui.geometry.Rect(size.width - 2 * r, w / 2, size.width - w / 2, 2 * r), 270f, 90f, false)
+            lineTo(size.width - w / 2, size.height)
+        }
+        drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width = w))
+    },
+)
 
 /** The band's outline: both sides and the rounded bottom, no top edge (iOS DeckOutline). */
 private fun Modifier.drawBehindOutline(color: Color): Modifier = this.then(
