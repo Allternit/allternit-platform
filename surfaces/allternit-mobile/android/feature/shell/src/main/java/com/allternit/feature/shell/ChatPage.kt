@@ -79,6 +79,8 @@ internal fun ChatPage(
     onStartArtifact: ((DeckMode, ComposerDraft, Map<String, Boolean>) -> Unit)? = null,
     onPickPdf: (() -> Unit)? = null,
     onOpenArtifactId: ((String) -> Unit)? = null,
+    /** A20: a Code thread replaces the chat header with the Code session bar (back, jump list, ⋯). */
+    codeSessionBar: (@Composable (title: String) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -128,7 +130,7 @@ internal fun ChatPage(
     val endVoice: (Int) -> Unit = { seconds -> chat.appendVoiceSummary(seconds) }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding().testTag("chatScreen")) {
-        PhoneHeader(
+        if (codeSessionBar != null) codeSessionBar(title) else PhoneHeader(
             title = title,
             wideSides = true,
             leading = menuButton,
