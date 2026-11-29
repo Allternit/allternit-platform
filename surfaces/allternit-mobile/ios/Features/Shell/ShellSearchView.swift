@@ -60,19 +60,31 @@ struct ShellSearchView: View {
         .frame(height: 40)
         .background(Capsule().fill(Color("BgPanel")))
         .overlay(Capsule().stroke(Color("BorderSubtle"), lineWidth: 1))
-        .padding(.horizontal, 16)
+        .padding(.leading, 16)
         .padding(.vertical, 8)
-        .background(Color("BgPrimary"))
     }
 
+    /// The rail's search at full width: the field at the very top, focused with
+    /// the keyboard up, X closes. Results below.
     var body: some View {
-        NavigationStack {
-            // Dot title that docks into the bar on scroll (UI feedback I11).
-            DockingTitleList(title: "Search") {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
                 searchField
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                Button { Haptics.light(); dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Color("TextPrimary"))
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(Color("BgPanel")))
+                        .overlay(Circle().stroke(Color("BorderSubtle"), lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 16)
+                .accessibilityLabel("Close search")
+                .accessibilityIdentifier("shellSearchClose")
+            }
+            List {
                 if needle.isEmpty {
                     FriendlyStateView(
                         style: .empty,
@@ -126,19 +138,15 @@ struct ShellSearchView: View {
                     }
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Search")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Close") { dismiss() }
-                }
-            }
-            .onAppear {
-                focused = true
-                projectStore.fetchProjectsIfNeeded()
-                agentModeStore.fetchAgentsIfNeeded()
-            }
+        }
+        .background(Color("BgPrimary").ignoresSafeArea())
+        .onAppear {
+            focused = true
+            projectStore.fetchProjectsIfNeeded()
+            agentModeStore.fetchAgentsIfNeeded()
         }
     }
 
