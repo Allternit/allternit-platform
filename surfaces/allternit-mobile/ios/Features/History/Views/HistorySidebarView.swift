@@ -48,6 +48,9 @@ struct HistorySidebarView: View {
     @ObservedObject private var usage = UsageStore.shared
 
     @State private var actionError: String? = nil
+    @State private var renameTarget: AgentSession? = nil
+    @State private var renameDraft = ""
+    @State private var shareTarget: HoldShare? = nil
     @State private var statusFilter: RecentsStatusFilter = .all
     @State private var dateFilter: RecentsDateFilter = .all
     /// Home's type filter (PhoneDrawer TYPE_OPTIONS; tasks aren't recents here).
@@ -193,6 +196,17 @@ struct HistorySidebarView: View {
                 },
                 onOpenBot: { bot in openBotChat(bot.id) }
             )
+        }
+        .alert("Rename", isPresented: Binding(
+            get: { renameTarget != nil },
+            set: { if !$0 { renameTarget = nil } }
+        )) {
+            TextField("Name", text: $renameDraft)
+            Button("Cancel", role: .cancel) { renameTarget = nil }
+            Button("Save") { commitHoldRename() }
+        }
+        .sheet(item: $shareTarget) { target in
+            ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
         }
         .alert("Something went wrong", isPresented: Binding(
             get: { actionError != nil },
@@ -619,8 +633,68 @@ struct HistorySidebarView: View {
                 Label("Delete chat", systemImage: "trash")
             }
         }
+        .sessionHold(id: session.id, title: session.displayTitle, actions: holdActions(session))
         .accessibilityIdentifier("recentRow\(session.id)")
-        .accessibilityHint("Swipe left to delete")
+        .accessibilityHint("Swipe left to delete. Hold for Pin, Rename, Share and Archive")
+    }
+
+    // MARK: - Hold menu (lifted preview)
+
+    private struct HoldShare: Identifiable {
+        let id: String
+        let title: String
+        let messages: [MessageRecord]
+    }
+
+    /// Only what exists for this session: agent runs (ACI) cannot be renamed
+    /// or archived here, and no phone handler moves a session to a project yet.
+    private func holdActions(_ session: AgentSession) -> SessionHoldActions {
+        let editable = !ShellSessionsStore.belongs(session, to: .aci)
+        let kind = ShellSessionsStore.belongs(session, to: .code) ? "code" : "chat"
+        return SessionHoldActions(
+            isPinned: pinsStore.isPinned(session.id),
+            onPin: {
+                Haptics.selection()
+                pinsStore.toggle(id: session.id, kind: kind, mode: kind)
+            },
+            onRename: editable ? {
+                renameDraft = session.name ?? ""
+                renameTarget = session
+            } : nil,
+            onShare: { shareHold(session) },
+            onMoveToProject: nil,
+            onArchive: editable ? {
+                Haptics.light()
+                Task {
+                    do { try await store.archive(id: session.id) }
+                    catch { actionError = FriendlyErrorMessage.from(error.localizedDescription) }
+                }
+            } : nil
+        )
+    }
+
+    private func commitHoldRename() {
+        guard let session = renameTarget else { return }
+        renameTarget = nil
+        let next = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !next.isEmpty, next != (session.name ?? "") else { return }
+        Task {
+            do { try await store.rename(id: session.id, to: next) }
+            catch { actionError = FriendlyErrorMessage.from(error.localizedDescription) }
+        }
+    }
+
+    private func shareHold(_ session: AgentSession) {
+        Haptics.light()
+        Task {
+            do {
+                let all = try await AgentChatClient().listMessages(sessionId: session.id)
+                let records = all.map { MessageRecord(id: $0.id, role: $0.role, content: $0.content) }
+                shareTarget = HoldShare(id: session.id, title: session.displayTitle, messages: records)
+            } catch {
+                actionError = "Couldn't load “\(session.displayTitle)” to share: \(FriendlyErrorMessage.from(error.localizedDescription))"
+            }
+        }
     }
 
     // MARK: - Bots rail
