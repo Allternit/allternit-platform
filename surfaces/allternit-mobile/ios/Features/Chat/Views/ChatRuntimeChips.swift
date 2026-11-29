@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 // Harness & Bots 2.0 in every chat (not only bot chats): the composer shows
-// one Runtime·Brain chip in place of the model pill, and it opens the layered
-// picker ("Runtime and brain", `BotBrainPickerSheet` chat target). Allternit
+// one Runtime·Brain chip in place of the model pill, and it opens
+// `RuntimeSheetView` as a bottom sheet (I24). Allternit
 // is the default runtime. Picking another runtime starts a chat on it when a
 // paired computer that has the runtime is online; otherwise the choice stays
 // visible with what's missing ("runs on a computer" / "isn't installed on …").
@@ -113,8 +113,8 @@ final class ChatRuntimeStore: ObservableObject {
 }
 
 /// The plain chat's one Runtime·Brain chip (a bot chat has
-/// `ComposerAgentChips`). It opens the layered picker on its chat target
-/// ("Runtime and brain": Runtime and Brain, no Bot layer).
+/// `ComposerAgentChips`). It opens `RuntimeSheetView` (Runtime and Brain, no
+/// Bot row) as a medium/large bottom sheet.
 struct ComposerChatChips: View {
     /// Rest state: the brain name is shortened. The chip stays one chip.
     var iconOnly = false
@@ -129,6 +129,12 @@ struct ComposerChatChips: View {
     @ObservedObject private var modelStore = ModelStore.shared
     @ObservedObject private var startStore = SessionStartStore.shared
     @State private var isPickerPresented = false
+    @State private var isSetUpChoiceShown = false
+    @State private var isPairingPresented = false
+    @State private var isConnectionsPresented = false
+    /// The runtime when the sheet opened, so a pick in a chat under way
+    /// opens a fresh chat on the new runtime when it closes.
+    @State private var runtimeAtOpen = "allternit"
 
     /// Start anywhere: the computer this chat runs on (the pick for a new
     /// chat, the binding for one under way); nil = no segment.
@@ -172,13 +178,32 @@ struct ComposerChatChips: View {
                          state: state, warning: misfit,
                          computerName: computer?.name, computerIcon: computer?.icon ?? "desktopcomputer") {
             Haptics.selection()
+            runtimeAtOpen = store.runtimeId
             isPickerPresented = true
         }
         // With a computer segment the chip takes the line's width, so it can
         // drop the brain text instead of overflowing.
         .fixedSize(horizontal: computer == nil, vertical: true)
-        .sheet(isPresented: $isPickerPresented) {
-            BotBrainPickerSheet(chat: hasActiveSession)
+        .sheet(isPresented: $isPickerPresented, onDismiss: {
+            if hasActiveSession, store.runtimeId != runtimeAtOpen {
+                NotificationCenter.default.post(name: .shellNewChat, object: nil)
+            }
+        }) {
+            RuntimeSheetView(botName: nil, onSetUp: { isSetUpChoiceShown = true })
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(Color("BgPrimary"))
+                .confirmationDialog("Set up a runtime", isPresented: $isSetUpChoiceShown, titleVisibility: .visible) {
+                    Button("Connect an account") { isConnectionsPresented = true }
+                    Button("Pair a computer") { isPairingPresented = true }
+                    Button("Cancel", role: .cancel) {}
+                }
+                .sheet(isPresented: $isPairingPresented, onDismiss: { store.refreshIfNeeded(force: true) }) {
+                    RuntimePairingView()
+                }
+                .sheet(isPresented: $isConnectionsPresented) {
+                    NavigationStack { ConnectionsSettingsView() }
+                }
         }
         .task {
             registry.refreshIfNeeded()
