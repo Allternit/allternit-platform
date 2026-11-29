@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -72,6 +73,8 @@ import com.allternit.feature.artifacts.LibrarySearchField
 import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.artifacts.PillRow
+import com.allternit.feature.artifacts.child
+import com.allternit.feature.artifacts.str
 import com.allternit.feature.artifacts.glassSurface
 import com.allternit.feature.chat.ArtifactRecord
 import com.allternit.feature.chat.ChatBackend
@@ -423,19 +426,13 @@ private fun PausedBanner() {
     )
 }
 
-/** iOS BotsOptionsPopover as a sheet (no menus): layout, Threads, Agent hub, Decisions, Activity, Pause, Connections. */
+/** iOS BotsOptionsPopover as a sheet (no menus): Threads, Agent hub, Decisions, Activity, Pause, Connections. */
 @Composable
 private fun BotsOptionsSheet(
     waiting: Int, paused: Boolean, onDismiss: () -> Unit, onThreads: () -> Unit, onOffice: (() -> Unit)?, onHub: () -> Unit, onDecisions: () -> Unit,
     onActivity: () -> Unit, onTeamReplay: () -> Unit, onGroups: () -> Unit, onTogglePause: () -> Unit, onConnections: () -> Unit,
 ) {
-    val context = LocalContext.current
-    var layout by remember { mutableStateOf(rosterLayout(context)) }
     LibrarySheet(title = "Bots options", testTag = "botsOptionsSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
-        com.allternit.feature.artifacts.LayoutCycleButton(RosterLayout.entries, layout, { it.label }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tag = "botsLayoutCycle", onPick = {
-            layout = it
-            saveRosterLayout(context, it)
-        })
         RowGroup(Modifier.padding(vertical = 8.dp)) {
             NavRow("Threads", com.allternit.core.design.R.drawable.ph_list, if (waiting > 0) "$waiting waiting" else null, "botsOptionsThreads", last = false, onClick = onThreads)
             if (onOffice != null) NavRow("Office", com.allternit.core.design.R.drawable.ph_house, null, "botsOptionsOffice", last = false, onClick = onOffice)
@@ -451,40 +448,15 @@ private fun BotsOptionsSheet(
     }
 }
 
-internal fun rosterLayout(context: android.content.Context): RosterLayout {
-    val raw = context.getSharedPreferences("allternit_bots", android.content.Context.MODE_PRIVATE).getString("bots-home-roster", "list")
-    return RosterLayout.entries.firstOrNull { it.raw == raw } ?: RosterLayout.List
-}
-
-internal fun saveRosterLayout(context: android.content.Context, l: RosterLayout) =
-    context.getSharedPreferences("allternit_bots", android.content.Context.MODE_PRIVATE).edit().putString("bots-home-roster", l.raw).apply()
-
-/** A roster entry (iOS RosterEntry): a bot or a group chat. */
-private sealed interface RosterEntry {
-    val key: String
-    val name: String
-    val status: RosterStatus
-
-    data class Bot(val bot: BotRecord, val main: Boolean, val pinned: Boolean, override val status: RosterStatus) : RosterEntry {
-        override val key get() = "bot:${bot.id}"
-        override val name get() = bot.displayName
-    }
-
-    data class Group(val group: BotGroupChat, override val status: RosterStatus) : RosterEntry {
-        override val key get() = "group:${group.id}"
-        override val name get() = group.name
-    }
-}
-
 /**
- * The bots launchpad (iOS BotLaunchpadView): YOUR TEAM (list, grid or deck), the "What should
- * the team work on?" header, and the launch composer with its To: line. A send to one bot starts a
- * thread for it; a send to the team starts a bot project the main bot coordinates.
+ * The Bots home (iOS BotLaunchpadView, I25 option E): a session overview with the main bot big on top, the bots
+ * grouped (group chats, else projects, then Unassigned), one row per bot, one New bot row, and the launch composer
+ * with its To: line. A send to one bot starts a thread for it; a send to the team starts a bot project the main bot
+ * coordinates.
  */
 @Composable
 private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator, query: String, modifier: Modifier) {
     val c = AllternitTheme.colors
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedBotId by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -496,7 +468,8 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     var toPickerOpen by remember { mutableStateOf(false) }
     var templateError by remember { mutableStateOf<String?>(null) }
     var prefill by remember { mutableStateOf<String?>(null) }
-    val layout = rosterLayout(context)
+    var collapsed by remember { mutableStateOf(setOf<String>()) }
+    var templates by remember { mutableStateOf<List<AgentTemplate>>(emptyList()) }
 
     val bots = store.bots
     val mainBot = bots.firstOrNull { it.isMainBot }
@@ -519,23 +492,42 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         }
     }
 
-    val entries = buildList<RosterEntry> {
-        bots.sortedByDescending { it.isMainBot }.forEach { add(RosterEntry.Bot(it, it.isMainBot, store.isPinned(it.id), statusOf(it))) }
-        store.groups.forEach { g ->
-            val members = g.memberIds.mapNotNull(store::bot).map(::statusOf)
-            add(RosterEntry.Group(g, when {
-                RosterStatus.Waiting in members -> RosterStatus.Waiting
-                members.any { it == RosterStatus.Working || it == RosterStatus.Talking } -> RosterStatus.Working
-                else -> RosterStatus.Idle
-            }))
+    val needle = query.trim().lowercase()
+    fun matches(b: BotRecord) = needle.isEmpty() || b.displayName.lowercase().contains(needle)
+    fun latestThread(b: BotRecord) = store.threads(b.id).maxByOrNull { it.lastActivityAt }
+    fun createFromTemplate(t: AgentTemplate) {
+        scope.launch {
+            when (val r = BotsApi.createFromTemplate(t.id)) {
+                is BotsResult.Ok -> store.refreshAgents()
+                is BotsResult.Failed -> templateError = r.message
+            }
         }
-    }.filter { query.isBlank() || it.name.lowercase().contains(query.trim().lowercase()) }
-
-    fun open(e: RosterEntry) = when (e) {
-        is RosterEntry.Bot -> nav.open(BotRoute.Chat(e.bot.id, null))
-        is RosterEntry.Group -> nav.open(BotRoute.Group(e.group.id))
     }
-    fun toggleTo(b: BotRecord) { hint = null; selectedBotId = if (selectedBotId == b.id || b.isMainBot) null else b.id }
+    val showsEmpty = bots.isEmpty() && !store.agentsLoading && needle.isEmpty()
+    LaunchedEffect(showsEmpty) {
+        if (showsEmpty && templates.isEmpty()) (BotsApi.listTemplates() as? BotsResult.Ok)?.let { templates = it.value }
+    }
+    // Group chats, else projects, then Unassigned; a bot sits in the first group that has it.
+    val others = bots.filter { !it.isMainBot && matches(it) }
+    fun recent(l: List<BotRecord>) = l.sortedByDescending { b -> latestThread(b)?.lastActivityAt.orEmpty() }
+    val sections = buildList<Pair<Pair<String, String>, List<BotRecord>>> {
+        val placed = mutableSetOf<String>()
+        if (store.groups.isNotEmpty()) {
+            store.groups.sortedBy { it.name.lowercase() }.forEach { g ->
+                val members = others.filter { it.id in g.memberIds && it.id !in placed }
+                placed += members.map { it.id }
+                if (members.isNotEmpty()) add(("group-${g.id}" to g.name) to recent(members))
+            }
+        } else {
+            store.projects.forEach { p ->
+                val members = others.filter { it.id in p.botIds && it.id !in placed }
+                placed += members.map { it.id }
+                if (members.isNotEmpty()) add(("project-${p.id}" to p.title) to recent(members))
+            }
+        }
+        val rest = others.filter { it.id !in placed }
+        if (rest.isNotEmpty()) add(("unassigned" to "Unassigned") to recent(rest))
+    }
 
     fun send(req: ChatSendRequest) {
         val text = req.text.trim()
@@ -570,64 +562,33 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     }
 
     Column(modifier.fillMaxWidth()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("YOUR TEAM", color = c.textTertiary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, modifier = Modifier.padding(horizontal = 20.dp))
-                when (layout) {
-                    RosterLayout.List -> Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        entries.forEach { e -> RosterTile(e, task = (e as? RosterEntry.Bot)?.let { b -> store.threads(b.bot.id).filter { it.group == "working" || it.group == "waiting" }.maxByOrNull { it.lastActivityAt }?.let { it.statusLine?.takeIf { l -> l.isNotEmpty() } ?: it.displayTitle } }, selected = (e as? RosterEntry.Bot)?.bot?.id == selectedBotId, onOpen = { open(e) }, onAt = { (e as? RosterEntry.Bot)?.let { toggleTo(it.bot) } }) }
-                        NewBotTile { newBotOpen = true }
-                    }
-                    RosterLayout.Grid -> Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        (entries.map<RosterEntry, RosterEntry?> { it } + null).chunked(2).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                row.forEach { e ->
-                                    Box(Modifier.weight(1f)) {
-                                        if (e == null) NewBotCard { newBotOpen = true }
-                                        else RosterCard(e, store, deck = false, selected = (e as? RosterEntry.Bot)?.bot?.id == selectedBotId, onOpen = { open(e) }, onAt = { (e as? RosterEntry.Bot)?.let { toggleTo(it.bot) } })
-                                    }
-                                }
-                                if (row.size == 1) Spacer(Modifier.weight(1f))
-                            }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp).testTag("botsOverview"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (showsEmpty) EmptyTeam(templates.take(3), onTemplate = ::createFromTemplate) { newBotPicker = true; newBotOpen = true }
+            else {
+                mainBot?.takeIf { matches(it) }?.let { MainBotHeader(it, statusOf(it), latestThread(it)?.let { t -> t.statusLine?.takeIf { l -> l.isNotEmpty() } ?: t.displayTitle } ?: it.tagline) { nav.open(BotRoute.Chat(it.id, null)) } }
+                sections.forEach { (head, list) ->
+                    val (key, title) = head
+                    val folded = key in collapsed
+                    Column {
+                        val view = LocalView.current
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 36.dp).testTag("botsGroup$key")
+                                .clickable(role = Role.Button, onClickLabel = if (folded) "Expand $title" else "Collapse $title") { Haptics.perform(view, Haptics.Kind.Tap); collapsed = if (folded) collapsed - key else collapsed + key }
+                                .padding(horizontal = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(title, color = c.textTertiary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_down), null, tint = c.textTertiary, modifier = Modifier.size(11.dp).rotate(if (folded) -90f else 0f))
+                        }
+                        if (!folded) list.forEach { b ->
+                            SessionRow(b, runtimeTag(b), latestThread(b), statusOf(b)) { nav.open(BotRoute.Chat(b.id, null)) }
                         }
                     }
-                    RosterLayout.Deck -> Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        entries.forEach { e -> Box(Modifier.width(240.dp)) { RosterCard(e, store, deck = true, selected = (e as? RosterEntry.Bot)?.bot?.id == selectedBotId, onOpen = { open(e) }, onAt = { (e as? RosterEntry.Bot)?.let { toggleTo(it.bot) } }) } }
-                        Box(Modifier.width(160.dp)) { NewBotCard { newBotOpen = true } }
-                    }
                 }
-                // iOS AccountBotsStrip: the hub error or the no-bots prompt.
-                when {
-                    store.agentsError != null && bots.isEmpty() -> ErrorLine(store.agentsError ?: "")
-                    bots.isEmpty() && !store.agentsLoading -> Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        com.allternit.core.design.GizziWalk(Modifier.align(Alignment.CenterHorizontally))
-                        Text("No bots yet.", color = c.textSecondary, fontSize = 13.sp)
-                        val view = androidx.compose.ui.platform.LocalView.current
-                        Row(
-                            Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.fillNeutral)
-                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                                    com.allternit.core.design.Haptics.perform(view, com.allternit.core.design.Haptics.Kind.Tap)
-                                    newBotPicker = true
-                                    newBotOpen = true
-                                }
-                                .testTag("botsEmptyPickHow").padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) { Text("Pick how your bot works", color = c.textPrimary, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
-                    }
-                }
-            }
-            Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    selected?.let { "What should ${it.displayName} work on?" } ?: "What should the team work on?",
-                    color = c.textPrimary, fontSize = 30.sp, fontFamily = AllternitSerif, lineHeight = 34.sp, modifier = Modifier.testTag("botsLaunchHeadline"),
-                )
-                Text(
-                    selected?.let { "${it.displayName} starts a thread for it and keeps going when you close the app." }
-                        ?: "Describe it once. $mainName splits it into threads, picks the bots, and keeps going when you close the app.",
-                    color = c.textSecondary, fontSize = 16.sp,
-                )
+                NewBotRow { newBotOpen = true }
             }
         }
+        store.agentsError?.takeIf { it.isNotBlank() }?.let { ComputerChip(it) }
         // The launch composer (iOS BotLaunchComposer): the To: line, the card, the hint.
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -684,15 +645,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         openPicker = newBotPicker,
         onCreated = { ids -> newBotOpen = false; newBotPicker = false; scope.launch { store.refreshAll(); ids.firstOrNull()?.let { nav.open(BotRoute.Chat(it, null)) } } },
     )
-    if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }) { t ->
-        templatesOpen = false
-        scope.launch {
-            when (val r = BotsApi.createFromTemplate(t.id)) {
-                is BotsResult.Ok -> store.refreshAgents()
-                is BotsResult.Failed -> templateError = r.message
-            }
-        }
-    }
+    if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }) { t -> templatesOpen = false; createFromTemplate(t) }
     templateError?.let { msg ->
         LibrarySheet(title = "Couldn't create the bot", testTag = "botsTemplateError", onDismiss = { templateError = null }, trailing = LibrarySheetAction("OK", bold = true) { templateError = null }) {
             Text(msg, color = c.textSecondary, fontSize = 15.sp, modifier = Modifier.padding(20.dp))
@@ -700,129 +653,120 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     }
 }
 
-/** iOS RosterFace: the face in a soft circle, a ring while working, a dot when it needs you, a star when pinned. */
-@Composable
-private fun RosterFace(e: RosterEntry, size: androidx.compose.ui.unit.Dp) {
-    val c = AllternitTheme.colors
-    val botId = (e as? RosterEntry.Bot)?.bot?.id
-    if (botId != null) DisposableEffect(botId) { onDispose { BotRosterPositions.faces.remove(botId) } }
-    Box(Modifier.size(size).then(if (botId != null) Modifier.onGloballyPositioned { BotRosterPositions.faces[botId] = it.boundsInRoot() } else Modifier)) {
-        Box(Modifier.size(size).clip(CircleShape).background(c.bgSecondary), contentAlignment = Alignment.Center) {
-            when (e) {
-                is RosterEntry.Bot -> BotAvatar(e.bot, size * 0.84f)
-                is RosterEntry.Group -> Text(e.group.name.take(1).uppercase(), color = c.textPrimary, fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-        if (e.status == RosterStatus.Working) Box(Modifier.size(size).border(2.dp, c.textPrimary.copy(alpha = 0.75f), CircleShape))
-        if (e.status == RosterStatus.Waiting) Box(Modifier.align(Alignment.TopEnd)) { Dot(AllternitStatic.StatusWarning, size * 0.22f) }
-        if ((e as? RosterEntry.Bot)?.pinned == true) Icon(painterResource(com.allternit.core.design.R.drawable.ph_star_fill), "Pinned", tint = AllternitStatic.StatusWarning, modifier = Modifier.align(Alignment.BottomStart).size(size * 0.24f))
-    }
+
+/** Small badge text naming how the bot runs (its harness mode), else Allternit (iOS runtimeTag). */
+private fun runtimeTag(b: BotRecord): String {
+    val mode = b.raw.child("harness_config").str("mode").orEmpty()
+    return if (mode.isEmpty()) "Allternit" else mode.replaceFirstChar { it.uppercase() }
 }
 
+/** The main bot, big at the top: 64 dp avatar, status dot, caption (iOS mainBotHeader). */
 @Composable
-private fun RosterTile(e: RosterEntry, task: String?, selected: Boolean, onOpen: () -> Unit, onAt: () -> Unit) {
+private fun MainBotHeader(bot: BotRecord, status: RosterStatus, line: String, onOpen: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
-    Column(Modifier.width(if (task.isNullOrEmpty()) 76.dp else 92.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Box(Modifier.clip(CircleShape).testTag("botsRoster${e.key}").clickable(role = Role.Button, onClickLabel = "Open ${e.name}, ${e.status.word}") { Haptics.perform(view, Haptics.Kind.Tap); onOpen() }.padding(4.dp)) {
-            RosterFace(e, 52.dp)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                e.name, color = if ((e as? RosterEntry.Bot)?.main == true) c.textPrimary else c.textSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                textDecoration = if (selected) TextDecoration.Underline else null, modifier = Modifier.weight(1f, fill = false),
-            )
-            if (e is RosterEntry.Bot) AtButton(selected, e.name, onAt)
-        }
-        Text(e.status.word, color = e.status.tone(), fontSize = 11.sp)
-        if (!task.isNullOrEmpty()) Text(task, color = c.textTertiary, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.testTag("botsRosterTask${e.key}"))
-    }
-}
-
-/** iOS AtButton: send the next message to this bot. */
-@Composable
-private fun AtButton(selected: Boolean, name: String, onClick: () -> Unit) {
-    val c = AllternitTheme.colors
-    Box(
-        Modifier.size(22.dp).clip(CircleShape).background(if (selected) c.textPrimary else Color.Transparent)
-            .clickable(role = Role.Button, onClickLabel = if (selected) "Stop sending to $name" else "Send to $name") { onClick() }
-            .semantics { contentDescription = if (selected) "Sending to $name" else "Send to $name" },
-        contentAlignment = Alignment.Center,
-    ) { Text("@", color = if (selected) c.bgPrimary else c.textTertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-}
-
-@Composable
-private fun NewBotTile(onClick: () -> Unit) {
-    val c = AllternitTheme.colors
-    Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(
-            Modifier.padding(4.dp).size(52.dp).clip(CircleShape).border(BorderStroke(1.dp, c.borderStrong), CircleShape).testTag("botsNewBot")
-                .clickable(role = Role.Button, onClickLabel = "New bot", onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(DesignR.drawable.ph_plus), "New bot", tint = c.textSecondary, modifier = Modifier.size(20.dp)) }
-        Text("New bot", color = c.textSecondary, fontSize = 12.5.sp)
-    }
-}
-
-@Composable
-private fun NewBotCard(onClick: () -> Unit) {
-    val c = AllternitTheme.colors
     Column(
-        Modifier.fillMaxWidth().heightIn(min = 120.dp).clip(RoundedCornerShape(16.dp)).border(BorderStroke(1.dp, c.borderStrong), RoundedCornerShape(16.dp))
-            .testTag("botsNewBotCard").clickable(role = Role.Button, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        Modifier.fillMaxWidth().testTag("botsMainHeader")
+            .clickable(role = Role.Button, onClickLabel = "Open ${bot.displayName}, ${status.word}") { Haptics.perform(view, Haptics.Kind.Tap); onOpen() }
+            .padding(top = 4.dp, bottom = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(painterResource(DesignR.drawable.ph_plus), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
-        Text("New bot", color = c.textSecondary, fontSize = 12.5.sp)
+        val botId = bot.id
+        DisposableEffect(botId) { onDispose { BotRosterPositions.faces.remove(botId) } }
+        Box(Modifier.size(64.dp).onGloballyPositioned { BotRosterPositions.faces[botId] = it.boundsInRoot() }) {
+            BotAvatar(bot, 64.dp)
+            Box(Modifier.align(Alignment.BottomEnd).size(16.dp).clip(CircleShape).background(c.bgPrimary).padding(2.dp)) {
+                Dot(if (status == RosterStatus.Idle) c.textTertiary else status.tone(), 12.dp)
+            }
+        }
+        com.allternit.core.design.BotNameText(bot.displayName, color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(line, color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp))
     }
 }
 
-/** iOS rosterCard: the grid and deck card with the latest line, the time and (deck) "Now: …". */
+/** One row per bot: avatar, name, runtime badge, time, last line and the blue needs-you dot (iOS sessionRow). */
 @Composable
-private fun RosterCard(e: RosterEntry, store: BotModeStore, deck: Boolean, selected: Boolean, onOpen: () -> Unit, onAt: () -> Unit) {
+private fun SessionRow(bot: BotRecord, runtime: String, latest: BotThread?, status: RosterStatus, onOpen: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
-    val (line, whenText, task) = when (e) {
-        is RosterEntry.Bot -> {
-            val threads = store.threads(e.bot.id)
-            val latest = threads.maxByOrNull { it.lastActivityAt }
-            val live = threads.filter { it.group == "working" || it.group == "waiting" }.maxByOrNull { it.lastActivityAt }
-            Triple(latest?.let { it.statusLine ?: it.displayTitle } ?: e.bot.tagline, latest?.let { botTimeShort(it.lastActivityAt) }.orEmpty(), live?.let { it.displayTitle.ifEmpty { it.statusLine.orEmpty() } })
-        }
-        is RosterEntry.Group -> Triple(e.group.lastLine ?: "${e.group.memberIds.size} bots", botTimeShort(e.group.updatedAt), "${e.group.memberIds.size} bots · ${e.group.memberNames.take(3).joinToString(", ")}")
-    }
-    val tint = if (deck) (e as? RosterEntry.Bot)?.bot?.accentHex?.let { hexColor(it) } else null
-    Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(Brush.verticalGradient(listOf((tint ?: Color.Transparent).copy(alpha = 0.12f), Color.Transparent)))
-            .background(c.bgPanel.copy(alpha = 0.6f))
-            .border(BorderStroke(if (selected) 2.dp else 1.dp, if (selected) c.textPrimary else c.borderSubtle), RoundedCornerShape(16.dp))
-            .testTag("botsCard${e.key}")
-            .clickable(role = Role.Button, onClickLabel = "Open ${e.name}, ${e.status.word}") { Haptics.perform(view, Haptics.Kind.Tap); onOpen() }
-            .padding(12.dp),
+    val line = latest?.let { it.statusLine?.takeIf { l -> l.isNotEmpty() } ?: it.displayTitle } ?: bot.tagline
+    val botId = bot.id
+    DisposableEffect(botId) { onDispose { BotRosterPositions.faces.remove(botId) } }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("botsRow$botId")
+            .clickable(role = Role.Button, onClickLabel = "Open ${bot.displayName}, $runtime, ${status.word}") { Haptics.perform(view, Haptics.Kind.Tap); onOpen() }
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.fillMaxWidth().heightIn(min = if (deck) 220.dp else 110.dp), horizontalAlignment = if (deck) Alignment.CenterHorizontally else Alignment.Start) {
-            if (deck) {
-                RosterFace(e, if (e is RosterEntry.Group) 64.dp else 72.dp)
-                Gap(8.dp)
-                Text(e.name, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(e.status.word, color = e.status.tone(), fontSize = 12.sp)
-                if (task != null) Text("Now: $task", color = c.textPrimary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-            } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                RosterFace(e, 40.dp)
-                Column(Modifier.weight(1f)) {
-                    Text(e.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(e.status.word, color = e.status.tone(), fontSize = 11.sp)
-                }
-                Spacer(Modifier.width(22.dp))
+        Box(Modifier.size(44.dp).onGloballyPositioned { BotRosterPositions.faces[botId] = it.boundsInRoot() }) { BotAvatar(bot, 44.dp) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                com.allternit.core.design.BotNameText(bot.displayName, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                Text(runtime, color = c.textTertiary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.clip(CircleShape).background(c.fillNeutral).padding(horizontal = 6.dp, vertical = 1.dp))
             }
-            Text(line, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-            Spacer(Modifier.weight(1f, fill = false).height(6.dp))
-            Text(whenText, color = c.textTertiary, fontSize = 11.sp)
+            Text(line, color = c.textSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (e is RosterEntry.Bot) Box(Modifier.align(Alignment.TopEnd)) { AtButton(selected, e.name, onAt) }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(botTimeShort(latest?.lastActivityAt), color = c.textTertiary, fontSize = 12.sp)
+            Box(Modifier.size(8.dp).clip(CircleShape).background(if (status == RosterStatus.Waiting) c.accentPrimary else Color.Transparent).semantics { if (status == RosterStatus.Waiting) contentDescription = "Needs you" })
+        }
     }
 }
+
+/** The one New bot entry, the last row (iOS newBotRow). */
+@Composable
+private fun NewBotRow(onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("botsNewBot").clickable(role = Role.Button, onClickLabel = "New bot", onClick = onClick).padding(horizontal = 20.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(44.dp).border(BorderStroke(1.dp, c.borderStrong), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(painterResource(DesignR.drawable.ph_plus), null, tint = c.textTertiary, modifier = Modifier.size(16.dp))
+        }
+        Text("New bot", color = c.textSecondary, fontSize = 16.sp)
+    }
+}
+
+/** No bots yet: "Build your team" with up to three templates and New bot (iOS emptyTeam). */
+@Composable
+private fun EmptyTeam(templates: List<AgentTemplate>, onTemplate: (AgentTemplate) -> Unit, onNewBot: () -> Unit) {
+    val c = AllternitTheme.colors
+    Column(Modifier.fillMaxWidth().padding(top = 24.dp).testTag("botsEmptyTeam"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 0.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Build your team", color = c.textPrimary, fontSize = 24.sp, fontFamily = AllternitSerif)
+            Text("Start from a template, or make your own bot.", color = c.textSecondary, fontSize = 15.sp)
+        }
+        templates.forEach { t ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("botsTemplate${t.id}").clickable(role = Role.Button) { onTemplate(t) }.padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+                    Icon(painterResource(DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(t.name, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (t.description.isNotEmpty()) Text(t.description, color = c.textSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        NewBotRow(onNewBot)
+    }
+}
+
+/** "Can't reach your computer" as a small chip above the composer (iOS ComputerChipSlot). */
+@Composable
+private fun ComputerChip(message: String) {
+    val c = AllternitTheme.colors
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+        Text(
+            message, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clip(CircleShape).background(c.fillNeutral).padding(horizontal = 12.dp, vertical = 6.dp).testTag("botsComputerChip"),
+        )
+    }
+}
+
 
 /** A pushed screen's frame: a back header, then the content (iOS navigation bar on pushed screens). */
 @Composable
