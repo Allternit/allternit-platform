@@ -1,6 +1,38 @@
 import { RuntimeService } from '../../../runtime/runtime-service';
+import { connectedPlansOf, currentChoices, buildChoiceRows, detectCliStates, detectCloudSignedIn, KIND_TAG } from '../../ui/ink-app/components/runtime-rows';
 
-export async function runtimeListCommand(): Promise<void> {
+/**
+ * Ready choices (Cloud, connected plans, signed-in CLIs) by default; `--all`
+ * adds "Set up more" with the action for each, then the registered runtimes.
+ */
+async function printChoices(all: boolean): Promise<void> {
+  const choices = currentChoices();
+  let sections: Parameters<typeof connectedPlansOf>[0] = [];
+  try {
+    const { refreshModelListSections } = await import('../../ui/ink-app/utils/model/modelOptions');
+    sections = await refreshModelListSections();
+  } catch {
+    // No model list: plans read as not connected.
+  }
+  const state = { cloudSignedIn: await detectCloudSignedIn(), connectedPlans: connectedPlansOf(sections), cli: await detectCliStates(choices) };
+  const rows = buildChoiceRows(choices, state, { showMore: all });
+  const bold = '\x1b[1m';
+  const dim = '\x1b[90m';
+  const reset = '\x1b[0m';
+  process.stdout.write('\n');
+  for (const row of rows) {
+    if (row.kind === 'header') process.stdout.write(`${bold}${row.title}${reset}\n`);
+    else if (row.kind === 'choice') {
+      const action = row.status.ready ? '' : `  ${dim}${row.status.action === 'Check' ? "Can't check" : row.status.action}${reset}`;
+      process.stdout.write(`  ${row.choice.name.padEnd(20)} [${KIND_TAG[row.choice.kind]}]${action}\n`);
+    } else process.stdout.write(`${dim}${row.count} more to set up. Show them with --all.${reset}\n`);
+  }
+  process.stdout.write('\n');
+}
+
+export async function runtimeListCommand(opts: { all?: boolean } = {}): Promise<void> {
+  await printChoices(opts.all === true);
+  if (!opts.all) return;
   const runtimes = await RuntimeService.list();
 
   if (runtimes.length === 0) {

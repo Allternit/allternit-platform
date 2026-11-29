@@ -22,13 +22,23 @@ import { getModelListSections, refreshModelListSections, type ModelListSection }
 import { visibleWindow } from '../utils/model/modelPickerModel';
 import { Pane } from './design-system/Pane';
 import {
-  allowed,
   getRuntime,
-  listRuntimes,
   type AccessKind,
+  type RuntimeChoice,
   type RuntimeEntry,
 } from '@/runtime/providers/discovery/runtime-registry';
-import { CATEGORY_LABEL, CATEGORY_ORDER, runtimeInstalled } from '@/cli/commands/runtime/catalog';
+import {
+  buildChoiceRows,
+  choiceForRuntime,
+  choiceStatus,
+  connectedPlansOf,
+  currentChoices,
+  detectCliStates,
+  detectCloudSignedIn,
+  sectionsForChoice,
+  type ChoiceRow,
+  type CliState,
+} from './runtime-rows';
 
 export type RuntimePick = {
   runtime: RuntimeEntry;
@@ -73,10 +83,7 @@ const ACCESS_VIA: Record<AccessKind, string> = {
   credits: 'on Allternit credits',
 };
 
-type RuntimeRow =
-  | { kind: 'header'; key: string; title: string }
-  | { kind: 'runtime'; key: string; r: RuntimeEntry }
-  | { kind: 'more'; key: string; count: number };
+type RuntimeRow = ChoiceRow;
 
 type BrainRow =
   | { kind: 'header'; key: string; title: string }
@@ -103,30 +110,31 @@ function matches(query: string, hay: Array<string | undefined>): boolean {
 export function RuntimePicker({ initialRuntime, focusRuntime, initialBrain, subject, planRuntime, onSelect, onCancel }: Props) {
   const [layer, setLayer] = useState<'runtime' | 'brain'>('runtime');
   const [filter, setFilter] = useState('');
-  const [showMore, setShowMore] = useState(() => Boolean(getRuntime(focusRuntime ?? initialRuntime)?.more));
-  const [runtimeFocus, setRuntimeFocus] = useState<string>(getRuntime(focusRuntime ?? initialRuntime)?.id ?? 'allternit');
+  const choices = useMemo(() => currentChoices(), []);
+  const startChoice = choiceForRuntime(focusRuntime ?? initialRuntime, choices) ?? choices[0];
+  const [showMore, setShowMore] = useState(false);
+  const [runtimeFocus, setRuntimeFocus] = useState<string>(startChoice?.id ?? 'cloud');
+  const [choice, setChoice] = useState<RuntimeChoice | undefined>(() => choiceForRuntime(initialRuntime, choices));
   const [runtime, setRuntime] = useState<RuntimeEntry | undefined>(getRuntime(initialRuntime));
   const [brainFocus, setBrainFocus] = useState<string | null>(initialBrain);
   // The brain the runtime pick settled on (current, or auto-switched).
   const [plannedBrain, setPlannedBrain] = useState<string | null>(initialBrain);
   const [note, setNote] = useState<string>();
   const [error, setError] = useState<string>();
-  const [installed, setInstalled] = useState<Record<string, boolean | null>>({});
+  const [cliStates, setCliStates] = useState<Record<string, CliState>>({});
+  const [cloudSignedIn, setCloudSignedIn] = useState(false);
   const [sections, setSections] = useState<ModelListSection[]>(() => getModelListSections());
   const [loading, setLoading] = useState(true);
 
-  // Same CLI lookup `gizzi runtime catalog` uses; never blocks rendering.
+  // This computer's CLI install + sign-in state and Cloud sign-in; never blocks rendering.
   useEffect(() => {
     let cancelled = false;
-    const every = listRuntimes({ includeMore: true });
-    void Promise.all(every.map(runtimeInstalled)).then((res) => {
-      if (cancelled) return;
-      setInstalled(Object.fromEntries(every.map((r, i) => [r.id, res[i] ?? null])));
-    }).catch(() => {});
+    void detectCliStates(choices).then((res) => { if (!cancelled) setCliStates(res); }).catch(() => {});
+    void detectCloudSignedIn().then((ok) => { if (!cancelled) setCloudSignedIn(ok); });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [choices]);
   // The shared model list (the rows `gizzi models` and /model show).
   useEffect(() => {
     let cancelled = false;
@@ -140,38 +148,24 @@ export function RuntimePicker({ initialRuntime, focusRuntime, initialBrain, subj
     };
   }, []);
 
-  const runtimeRows = useMemo<RuntimeRow[]>(() => {
-    const rows: RuntimeRow[] = [];
-    const every = listRuntimes({ includeMore: true }).filter((r) => matches(filter, [r.id, r.name, r.vendor, ...(r.aliases ?? [])]));
-    for (const cat of CATEGORY_ORDER) {
-      const inCat = every.filter((r) => r.category === cat && !r.more);
-      if (inCat.length === 0) continue;
-      rows.push({ kind: 'header', key: `h:${cat}`, title: CATEGORY_LABEL[cat] });
-      for (const r of inCat) rows.push({ kind: 'runtime', key: r.id, r });
-    }
-    const more = every.filter((r) => r.more);
-    if (more.length > 0) {
-      // Typing a filter opens "More" so a match is never hidden behind it.
-      if (showMore || filter) {
-        rows.push({ kind: 'header', key: 'h:more', title: 'More' });
-        for (const r of more) rows.push({ kind: 'runtime', key: r.id, r });
-      } else {
-        rows.push({ kind: 'more', key: 'more', count: more.length });
-      }
-    }
-    return rows;
-  }, [filter, showMore]);
+  const choiceState = useMemo(
+    () => ({ cloudSignedIn, connectedPlans: connectedPlansOf(sections), cli: cliStates }),
+    [cloudSignedIn, sections, cliStates],
+  );
+  // "Ready" first; the rest sits under "Set up more" with its action. Typing a filter opens it.
+  const runtimeRows = useMemo<RuntimeRow[]>(
+    () => buildChoiceRows(choices, choiceState, { filter, showMore }),
+    [choices, choiceState, filter, showMore],
+  );
 
   const brainRows = useMemo<BrainRow[]>(() => {
-    if (!runtime) return [];
+    if (!runtime || !choice) return [];
     const rows: BrainRow[] = [];
-    for (const section of sections) {
+    // Only this choice's brains: Cloud models, that plan's models, or that CLI's models.
+    for (const section of sectionsForChoice(choice, sections)) {
       const access = ACCESS_OF_KIND[section.kind];
       const inSection: BrainRow[] = [];
       for (const provider of section.providers) {
-        // Only brains the runtime may run: fits, and a plan only where the
-        // runtime's `plans` allow it (registry `allowed`).
-        if (!allowed(runtime, provider.id)) continue;
         for (const m of provider.models) {
           if (m.hidden) continue;
           if (!matches(filter, [m.ref, m.name, provider.name])) continue;
@@ -196,7 +190,7 @@ export function RuntimePicker({ initialRuntime, focusRuntime, initialBrain, subj
       rows.push({ kind: 'brain', key: plannedBrain, ref: plannedBrain, name: plannedBrain, providerName: plannedBrain.split('/')[0] ?? '' });
     }
     return rows;
-  }, [runtime, sections, filter, plannedBrain]);
+  }, [runtime, choice, sections, filter, plannedBrain]);
 
   const rows: Array<RuntimeRow | BrainRow> = layer === 'runtime' ? runtimeRows : brainRows;
   const selectable = rows.filter((r) => r.kind !== 'header');
@@ -215,10 +209,23 @@ export function RuntimePicker({ initialRuntime, focusRuntime, initialBrain, subj
     setFocus(selectable[(idx + direction + selectable.length) % selectable.length]!.key);
   };
 
-  const pickRuntime = (r: RuntimeEntry) => {
+  const pickChoice = (c: RuntimeChoice) => {
+    const status = choiceStatus(c, choiceState);
+    if (!status.ready) {
+      setError(
+        status.action === 'Install' ? `${c.name} is not installed on this computer. Install it, then pick it again.`
+        : status.action === 'Sign in' ? `${c.name} is not signed in. Sign in (gizzi login, or the CLI's own sign-in), then pick it again.`
+        : status.action === 'Connect' ? `${c.name} is not connected. Run gizzi connect to add the plan.`
+        : `Can't check ${c.name} on this computer. Try again.`,
+      );
+      return;
+    }
+    const r = getRuntime(c.runtime);
+    if (!r) return setError(`Unknown runtime '${c.runtime}'.`);
     try {
       const plan = planRuntime(r);
       setRuntime(r);
+      setChoice(c);
       setBrainFocus(plan.brain);
       setPlannedBrain(plan.brain);
       setNote(plan.note);
@@ -236,8 +243,8 @@ export function RuntimePicker({ initialRuntime, focusRuntime, initialBrain, subj
       setShowMore(true);
       return;
     }
-    if (focused.kind === 'runtime') {
-      pickRuntime(focused.r);
+    if (focused.kind === 'choice') {
+      pickChoice(focused.choice);
       return;
     }
     if (focused.kind === 'brain' && runtime) {
@@ -269,7 +276,7 @@ export function RuntimePicker({ initialRuntime, focusRuntime, initialBrain, subj
   });
 
   // Closed layers show as one line (the chip); the open layer shows its choices.
-  const runtimeName = runtime?.name ?? getRuntime(runtimeFocus)?.name ?? runtimeFocus;
+  const runtimeName = choice?.name ?? runtime?.name ?? choices.find((c) => c.id === runtimeFocus)?.name ?? runtimeFocus;
   const focusedBrain = focused && focused.kind === 'brain' ? focused : undefined;
   const chip = (label: string, value: string, hint: string, open: boolean) => (
     <Box>
@@ -291,18 +298,15 @@ export function RuntimePicker({ initialRuntime, focusRuntime, initialBrain, subj
         const isFocused = row === focused;
         const pointer = isFocused ? figures.pointer : ' ';
         if (row.kind === 'more') {
-          return <Text key={row.key} color={isFocused ? 'suggestion' : undefined}>{pointer} More ({row.count}) <Text dimColor={true}>· Enter to show</Text></Text>;
+          return <Text key={row.key} color={isFocused ? 'suggestion' : undefined}>{pointer} Set up more ({row.count}) <Text dimColor={true}>· Enter to show</Text></Text>;
         }
-        if (row.kind === 'runtime') {
-          const r = row.r;
-          const inst = installed[r.id];
-          const local = inst === true ? (r.adapter.kind === 'native' ? 'built in' : 'installed') : inst === false ? 'not installed' : '';
-          const current = r.id === runtime?.id;
+        if (row.kind === 'choice') {
+          const c = row.choice;
+          const current = c.id === choice?.id;
           return (
             <Box key={row.key}>
-              <Text color={isFocused ? 'suggestion' : undefined} dimColor={inst === false && !isFocused}>{pointer} {r.name}</Text>
-              <Text dimColor={true}> · {r.vendor} · {brainsShort(r)}{local ? ` · ${local}` : ''}{current ? ' · current' : ''}</Text>
-              {r.status && <Text color={r.status.tone === 'warn' ? 'warning' : undefined} dimColor={r.status.tone !== 'warn'}> · {r.status.label}</Text>}
+              <Text color={isFocused ? 'suggestion' : undefined} dimColor={!row.status.ready && !isFocused}>{pointer} {c.name}</Text>
+              <Text dimColor={true}> [{row.tag}]{current ? ' · current' : ''}{row.status.ready ? '' : ` · ${row.status.action === 'Check' ? "Can't check" : row.status.action}`}</Text>
             </Box>
           );
         }

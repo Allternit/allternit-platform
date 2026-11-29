@@ -26,7 +26,8 @@ import { cloudCreditsDisclosure, type CloudCreditsCode } from '@/shared/util/pro
 import { cloudEntitlement } from '../services/allternitAccount';
 import { CLOUD_BILLING_URL } from '@/shared/util/provider-error';
 import { getActiveBotChat } from '../bootstrap/state';
-import { listRuntimes } from '@/runtime/providers/discovery/runtime-registry';
+import { listRuntimes, type RuntimeChoice } from '@/runtime/providers/discovery/runtime-registry';
+import { sectionsForChoice } from './runtime-rows';
 export type Props = {
   initial: string | null;
   sessionModel?: ModelSetting;
@@ -43,6 +44,12 @@ export type Props = {
    * install.ts) and should not leak to the user's global ~/.claude/settings.
    */
   skipSettingsWrite?: boolean;
+  /**
+   * After a runtime pick: list only that choice's models (cli = that tool's
+   * models, plan = that plan's, cloud = Cloud models the account can use).
+   * Unset = the whole shared list, as /model shows it.
+   */
+  choice?: RuntimeChoice;
 };
 const NO_PREFERENCE = '__NO_PREFERENCE__';
 type OptionRow = Extract<ModelPickerRow, {
@@ -81,7 +88,8 @@ export function ModelPicker({
     isStandaloneCommand,
     showFastModeNotice,
     headerText,
-    skipSettingsWrite
+    skipSettingsWrite,
+    choice
 }: Props) {
   const setAppState = useSetAppState();
   const exitState = useExitOnCtrlCDWithKeybindings();
@@ -98,7 +106,8 @@ export function ModelPicker({
   const [effort, setEffort] = useState<string | undefined>(effortValue === undefined ? undefined : typeof effortValue === 'string' ? effortValue : convertEffortValueToLevel(effortValue));
   // The shared model list (the rows `gizzi models` prints). Shown from the
   // last build at once, then rebuilt on open so new sign-ins and models show.
-  const [sections, setSections] = useState<ModelListSection[]>(() => getModelListSections());
+  const [allSections, setSections] = useState<ModelListSection[]>(() => getModelListSections());
+  const sections = useMemo(() => choice ? sectionsForChoice(choice, allSections) : allSections, [choice, allSections]);
   const [loading, setLoading] = useState(true);
   // Cloud rows the account can't run yet (no Cloud credits): listed with
   // "needs credits"; choosing one prints the disclosure and keeps the old model.

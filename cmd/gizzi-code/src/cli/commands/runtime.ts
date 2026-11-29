@@ -16,8 +16,9 @@ import { createProfileStore } from '../../runtime/selfhost/profiles';
 export const RuntimeLocalCommands: CommandModule[] = [
   {
     command: 'runtimes',
-    describe: "List the runtimes registered in Gizzi's local registry",
-    handler: async () => { await runtimeListCommand(); },
+    describe: "List the runtimes that are ready to use; --all adds the ones to set up and the runtimes registered in Gizzi's local registry",
+    builder: (y) => y.option('all', { type: 'boolean', default: false, describe: 'also show runtimes to set up (Install, Sign in, Connect) and registered runtimes' }),
+    handler: async (argv) => { await runtimeListCommand({ all: argv.all === true }); },
   },
   {
     command: 'register [name] [host]',
