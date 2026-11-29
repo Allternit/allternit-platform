@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The Bots home on a phone (allternit-ai src/views/bots/BotLaunchpadView.tsx
 /// as the phone shell lays it out), kept calm on purpose (Eoj, 2026-10-29):
-/// "Your team" live roster (List · Grid · Deck), "What should the team work
-/// on?", and the launch composer resting at the bottom ("To: A:// · new
+/// a session overview (the main bot big on top, bots grouped, one row each;
+/// I25 option E) and the launch composer resting at the bottom ("To: A:// · new
 /// project", or one bot picked with its @). Threads open from the header;
 /// projects and group chats live in the Bots rail; team templates are in
 /// the New bot sheet and the rail's ⋯ → Marketplace.
@@ -12,30 +12,26 @@ struct BotLaunchpadView: View {
     @ObservedObject private var hub = AgentHubStore.shared
     @ObservedObject private var status = BotStatusStore.shared
     @ObservedObject private var colors = BotColorStore.shared
+    @ObservedObject private var library = ProjectsLibraryStore.shared
     @EnvironmentObject private var navigator: BotNavigator
     /// Filters the roster; set by the Bots header's search pill.
     var searchQuery: String = ""
 
-    /// The roster layout, kept per scope like the web's useOverviewLayout
-    /// (`allternit.session-overview.layout.bots-home-roster`).
-    @AppStorage("allternit.session-overview.layout.bots-home-roster") private var layoutRaw = RosterLayout.list.rawValue
+    /// Which group headers are folded.
+    @State private var collapsedGroups: Set<String> = []
     /// The bot in To: (nil = the main bot plans it as a new project).
     @State private var selectedBotId: String?
     @State private var draft = ""
     @State private var busy = false
     @State private var hint: String?
     @State private var isNewBotPresented = false
-    @State private var isPickHowPresented = false
     @State private var isTemplatesPresented = false
     @State private var templateError: String?
-    // Arrivals (I13): the team flies in on entering Bots, a picked bot rises into place.
-    @StateObject private var team = TeamArrivalState()
-    @ObservedObject private var arrivals = ModeArrivalCenter.shared
+    // Arrivals (I13): a picked bot rises into place.
     @Namespace private var arrivalSpace
     @State private var arrivingBotId: String?
     @State private var arrivalToken = UUID()
 
-    private var layout: RosterLayout { RosterLayout(rawValue: layoutRaw) ?? .list }
     private var bots: [AgentRecord] { store.bots }
     private var mainBot: AgentRecord? { bots.first(where: \.isMainBot) }
     private var mainBotName: String { mainBot?.botDisplayName ?? "A://" }
@@ -43,11 +39,7 @@ struct BotLaunchpadView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                if showsPickHow { pickHowCard }
-                roster
-                header
-            }
+            overview
             .padding(.horizontal, 14)
             .padding(.top, 8)
             .padding(.bottom, 24)
@@ -63,10 +55,11 @@ struct BotLaunchpadView: View {
                     .id(arrivalToken)
             }
         }
-        .onAppear { playTeamIfPending() }
-        .onChange(of: arrivals.teamPending) { _, _ in playTeamIfPending() }
         .onChange(of: selectedBotId) { _, id in startBotArrival(id) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+            // "Can't reach your computer" is a small chip above the composer.
+            ComputerChipSlot(dismissible: false).padding(.horizontal, 14)
             BotLaunchComposer(
                 draft: $draft,
                 selectedBot: selectedBot,
@@ -80,6 +73,7 @@ struct BotLaunchpadView: View {
                 onAddBot: { isNewBotPresented = true },
                 onSend: send
             )
+            }
         }
         .refreshable { await refresh() }
         .task {
@@ -100,15 +94,6 @@ struct BotLaunchpadView: View {
                 }
             }
         }
-        .sheet(isPresented: $isPickHowPresented) {
-            // Harness & Bots 2.0: no bots yet → Create bot opens on the Runtime · Brain picker.
-            NewBotSheet(onBrowseTemplates: { isTemplatesPresented = true }, opensRuntimePicker: true) { outcome in
-                Task {
-                    await refresh()
-                    if let botId = outcome.botIds.first { store.pendingOpenBotId = botId }
-                }
-            }
-        }
         .sheet(isPresented: $isTemplatesPresented) {
             AgentTemplateSheet(onConfirm: createFromTemplate)
         }
@@ -119,338 +104,254 @@ struct BotLaunchpadView: View {
         } message: { Text(templateError ?? "") }
     }
 
-    // MARK: - Empty state
+    // MARK: - Session overview (I25, option E)
 
-    /// No bots yet (and not still loading, not searching).
-    private var showsPickHow: Bool {
-        bots.isEmpty && !hub.isLoading && searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
+    private struct SessionGroup: Identifiable {
+        let id: String
+        let title: String
+        let bots: [AgentRecord]
     }
 
-    /// "Pick how your bot works": the first step of Create bot, the runtime
-    /// (Allternit, Claude Code, Codex, …) and the brain it thinks with.
-    private var pickHowCard: some View {
-        Button {
-            Haptics.selection()
-            isPickHowPresented = true
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "square.stack.3d.up")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundColor(Color("TextPrimary"))
-                    .frame(width: 40, height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color("FillNeutral")))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Pick how your bot works")
-                        .font(.headline)
-                        .foregroundColor(Color("TextPrimary"))
-                    Text("Choose its runtime (Allternit, Claude Code, Codex and more) and the brain it thinks with.")
-                        .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundColor(Color("TextTertiary"))
-                    .accessibilityHidden(true)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderSubtle")))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens Create bot on the runtime choices")
-        .accessibilityIdentifier("bots-pick-how")
+    /// Latest thread of a bot (what its row's last line comes from).
+    private func latestThread(_ bot: AgentRecord) -> BotThread? {
+        store.threads(for: bot.id).max { $0.lastActivityAt < $1.lastActivityAt }
     }
 
-    // MARK: - Roster
-
-    private var roster: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("YOUR TEAM")
-                .font(.system(size: 12, weight: .semibold))
-                .tracking(0.72)
-                .foregroundColor(Color("TextTertiary"))
-            Group {
-                switch layout {
-                case .list: rosterList
-                case .grid: rosterGrid
-                case .deck: rosterDeck
-                }
-            }
-            .transition(.opacity)
-            .background(alignment: .top) {
-                TeamArrivalWash(hexes: bots.compactMap { colors.hex(for: $0) }, on: team.washOn)
-                    .frame(height: 140)
-                    .padding(.horizontal, -14)
-            }
-            // Account bots + the no-computer line (no error when there is no computer).
-            AccountBotsStrip(hubError: hub.loadError, hasBots: !bots.isEmpty)
-        }
-    }
-
-    private var entries: [RosterEntry] {
-        // Main bot first, then pinned, then the rest (FactoryTeamStrip stripOrder).
-        let ordered = bots.sorted { a, b in
-            if a.isMainBot != b.isMainBot { return a.isMainBot }
-            return false
-        }
-        var out = ordered.map { bot in
-            RosterEntry.bot(bot, rank: bot.isMainBot ? .main : store.isPinned(bot.id) ? .pinned : .rest, status: statusOf(bot))
-        }
-        out += store.groups.map { group in
-            let members = group.members.compactMap { store.bot($0.botId) }.map(statusOf)
-            let status: RosterStatus = members.contains(.waiting) ? .waiting
-                : members.contains(where: { $0 == .working || $0 == .talking }) ? .working : .idle
-            return RosterEntry.group(group, status: status)
-        }
+    private func matches(_ bot: AgentRecord) -> Bool {
         let needle = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !needle.isEmpty { out = out.filter { $0.name.lowercased().contains(needle) } }
+        return needle.isEmpty || bot.botDisplayName.lowercased().contains(needle)
+    }
+
+    /// The user's groups, else projects, then Unassigned. A bot sits in the first group that has it.
+    private var sessionGroups: [SessionGroup] {
+        let others = bots.filter { !$0.isMainBot && matches($0) }
+        func recent(_ list: [AgentRecord]) -> [AgentRecord] {
+            list.sorted { (latestThread($0)?.lastActivityAt ?? "") > (latestThread($1)?.lastActivityAt ?? "") }
+        }
+        var placed = Set<String>()
+        var out: [SessionGroup] = []
+        if !store.groups.isEmpty {
+            for group in store.groups.sorted(by: { $0.name.lowercased() < $1.name.lowercased() }) {
+                let ids = Set(group.members.map(\.botId))
+                let members = others.filter { ids.contains($0.id) && !placed.contains($0.id) }
+                placed.formUnion(members.map(\.id))
+                if !members.isEmpty { out.append(SessionGroup(id: "group-\(group.id)", title: group.name, bots: recent(members))) }
+            }
+        } else {
+            for project in store.projects {
+                let ids = Set(store.threads.filter { $0.projectId == project.id }.map(\.botId))
+                let members = others.filter { ids.contains($0.id) && !placed.contains($0.id) }
+                placed.formUnion(members.map(\.id))
+                if !members.isEmpty { out.append(SessionGroup(id: "project-\(project.id)", title: project.title, bots: recent(members))) }
+            }
+        }
+        out.append(SessionGroup(id: "unassigned", title: "Unassigned", bots: recent(others.filter { !placed.contains($0.id) })))
         return out
     }
 
-    private var rosterList: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 6) {
-                ForEach(entries) { entry in rosterTile(entry) }
-                VStack(spacing: 4) {
-                    Button { isNewBotPresented = true } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16))
-                            .foregroundColor(Color("TextTertiary"))
-                            .frame(width: 52, height: 52)
-                            .overlay(Circle().stroke(Color("BorderStrong"), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                            .padding(4)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("New bot")
-                    Text("New bot")
-                        .font(.system(size: 12.5))
-                        .foregroundColor(Color("TextTertiary"))
-                        .accessibilityHidden(true)
-                }
-                .frame(width: 76)
+    @ViewBuilder
+    private var overview: some View {
+        if bots.isEmpty && !hub.isLoading && searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+            emptyTeam
+        } else {
+            VStack(alignment: .leading, spacing: 18) {
+                if let main = mainBot, matches(main) { mainBotHeader(main) }
+                ForEach(sessionGroups) { group in groupSection(group) }
+                accountRows
+                newBotRow
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
         }
-        .padding(.horizontal, -14)
     }
 
-    private func rosterTile(_ entry: RosterEntry) -> some View {
-        let main = entry.rank == .main
-        let size: CGFloat = 52
-        let selected = entry.botId != nil && entry.botId == selectedBotId
-        return VStack(spacing: 2) {
-            Button { open(entry) } label: {
-                RosterFace(entry: entry, size: size).padding(4)
-                    .matchedGeometryEffect(id: entry.botId ?? entry.id, in: arrivalSpace,
-                                           isSource: true)
-                    .teamFlight(index: entryIndex(entry), state: team)
+    private func mainBotHeader(_ bot: AgentRecord) -> some View {
+        let st = statusOf(bot)
+        let line = latestThread(bot).map { $0.statusLine ?? $0.displayTitle } ?? bot.botTagline
+        return Button { navigator.open(.chat(botId: bot.id, sessionId: nil)) } label: {
+            VStack(spacing: 6) {
+                BotAvatarView(bot: bot, size: 64)
+                    .overlay(alignment: .bottomTrailing) {
+                        Circle().fill(st == .idle ? Color("TextTertiary") : st.tone)
+                            .frame(width: 14, height: 14)
+                            .overlay(Circle().stroke(Color("BgPrimary"), lineWidth: 2))
+                    }
+                BotNameText(bot.botDisplayName, size: 17)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                Text(line)
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextSecondary"))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open \(bot.botDisplayName), \(st.word)")
+    }
+
+    private func groupSection(_ group: SessionGroup) -> some View {
+        let collapsed = collapsedGroups.contains(group.id)
+        return VStack(alignment: .leading, spacing: 2) {
+            Button {
+                Haptics.selection()
+                withAnimation(.easeOut(duration: 0.2)) {
+                    if collapsed { collapsedGroups.remove(group.id) } else { collapsedGroups.insert(group.id) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(group.title)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(collapsed ? -90 : 0))
+                    Spacer()
+                }
+                .font(.system(size: 13))
+                .foregroundColor(Color("TextTertiary"))
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Open \(entry.name), \(entry.status.word)")
-            HStack(spacing: 2) {
-                BotNameText(entry.name, size: 12.5, ink: main ? "TextPrimary" : "TextSecondary")
-                    .font(.system(size: 12.5, weight: main ? .semibold : .regular))
-                    .foregroundColor(main ? Color("TextPrimary") : Color("TextSecondary"))
-                    .underline(selected)
-                    .lineLimit(1)
-                if case .bot(let bot, _, _) = entry {
-                    AtButton(selected: selected, name: entry.name) { toggleTo(bot) }
-                }
-            }
-            RosterStatusWord(status: entry.status, size: 11)
-            // What it is on right now (the thread it is working or waiting in).
-            if entry.botId != nil, entry.status != .idle, let task = cardFacts(entry).task, !task.isEmpty {
-                Text(task)
-                    .font(.system(size: 10.5))
-                    .foregroundColor(Color("TextTertiary"))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .accessibilityLabel("Current task: \(task)")
-            }
+            .accessibilityLabel("\(group.title), \(collapsed ? "collapsed" : "expanded")")
+            if !collapsed { ForEach(group.bots) { sessionRow($0) } }
         }
-        .frame(width: 76)
     }
 
-    private var rosterGrid: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(entries) { entry in rosterCard(entry, deck: false) }
-                Button { isNewBotPresented = true } label: {
-                    VStack(spacing: 6) {
-                        Image(systemName: "plus").font(.system(size: 16))
-                        Text("New bot").font(.system(size: 12.5))
+    /// Small badge naming how the bot runs (its harness), else Allternit.
+    private func runtimeTag(_ bot: AgentRecord) -> String {
+        let mode = bot.harness?.mode ?? ""
+        return mode.isEmpty ? "Allternit" : mode.prefix(1).uppercased() + String(mode.dropFirst())
+    }
+
+    private func sessionRow(_ bot: AgentRecord) -> some View {
+        let latest = latestThread(bot)
+        let st = statusOf(bot)
+        let line = latest.map { $0.statusLine ?? $0.displayTitle } ?? bot.botTagline
+        return Button { navigator.open(.chat(botId: bot.id, sessionId: nil)) } label: {
+            HStack(spacing: 12) {
+                BotAvatarView(bot: bot, size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        BotNameText(bot.botDisplayName, size: 16)
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundColor(Color("TextPrimary"))
+                            .lineLimit(1)
+                        Text(runtimeTag(bot))
+                            .font(.system(size: 11))
+                            .foregroundColor(Color("TextTertiary"))
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color("FillNeutral")))
                     }
+                    Text(line)
+                        .font(.system(size: 14))
+                        .foregroundColor(Color("TextSecondary"))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text(latest.map { BotTime.short($0.lastActivityAt) } ?? "")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("TextTertiary"))
+                    Circle().fill(Color("AccentPrimary"))
+                        .frame(width: 8, height: 8)
+                        .opacity(st == .waiting ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open \(bot.botDisplayName), \(runtimeTag(bot)), \(st.word)")
+        .accessibilityValue(st == .waiting ? "Unread" : "")
+    }
+
+    /// Bots saved to the account while no computer is connected.
+    private var accountRows: some View {
+        ForEach(library.accountBots) { bot in
+            Button {
+                Haptics.light()
+                ComputeStatusStore.shared.noteComputeRequired()
+            } label: {
+                HStack(spacing: 12) {
+                    Text(String(bot.title.prefix(1)).uppercased())
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Color("FillNeutral")))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(bot.title).font(.system(size: 16, weight: .medium))
+                            .foregroundColor(Color("TextPrimary")).lineLimit(1)
+                        Text(ProjectsLibraryStore.accountCountLine(bot)).font(.system(size: 14))
+                            .foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .frame(minHeight: 60)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// The one New bot entry: the last row of the list.
+    private var newBotRow: some View {
+        Button { isNewBotPresented = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "plus")
+                    .font(.system(size: 16))
                     .foregroundColor(Color("TextTertiary"))
-                    .frame(maxWidth: .infinity, minHeight: 124)
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(Color("BorderStrong"), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                    .frame(width: 44, height: 44)
+                    .overlay(Circle().stroke(Color("BorderStrong"), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                Text("New bot")
+                    .font(.system(size: 16))
+                    .foregroundColor(Color("TextSecondary"))
+                Spacer()
+            }
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("New bot")
+    }
+
+    /// No bots yet: a calm "Build your team" with a few templates and New bot.
+    private var emptyTeam: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Build your team")
+                .font(.system(size: 24, weight: .regular, design: .serif))
+                .foregroundColor(Color("TextPrimary"))
+            Text("Start from a template, or make your own bot.")
+                .font(.system(size: 15))
+                .foregroundColor(Color("TextSecondary"))
+                .padding(.bottom, 6)
+            ForEach(hub.templates.prefix(3)) { template in
+                Button { createFromTemplate(template) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "square.stack.3d.up")
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(Color("FillNeutral")))
+                            .foregroundColor(Color("TextSecondary"))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(template.name).font(.system(size: 16, weight: .medium))
+                                .foregroundColor(Color("TextPrimary")).lineLimit(1)
+                            if let d = template.description, !d.isEmpty {
+                                Text(d).font(.system(size: 14)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .frame(minHeight: 60)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.bottom, 4)
+            newBotRow
         }
-        .frame(maxHeight: 360)
-        .fixedSize(horizontal: false, vertical: entries.count < 4)
-    }
-
-    private var rosterDeck: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 12) {
-                ForEach(entries) { entry in
-                    rosterCard(entry, deck: true)
-                        .frame(width: OverviewDeck.width, height: OverviewDeck.height - 110)
-                }
-            }
-            .scrollTargetLayout()
-            .padding(.horizontal, 14)
-            .padding(.top, 4)
-            .padding(.bottom, 8)
-        }
-        .scrollTargetBehavior(.viewAligned)
-        .padding(.horizontal, -14)
-        .frame(height: OverviewDeck.height - 90)
-    }
-
-    private func rosterCard(_ entry: RosterEntry, deck: Bool) -> some View {
-        let facts = cardFacts(entry)
-        let selected = entry.botId != nil && entry.botId == selectedBotId
-        let tint: Color? = deck ? entry.bot?.botAccentColor.map { Color(hex: $0) } : nil
-        return Button { open(entry) } label: {
-            VStack(alignment: deck ? .center : .leading, spacing: 0) {
-                if deck {
-                    VStack(spacing: 8) {
-                        RosterFace(entry: entry, size: entry.botId == nil ? 64 : 72)
-                        BotNameText(entry.name, size: 15)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(Color("TextPrimary"))
-                            .lineLimit(1)
-                        RosterStatusWord(status: entry.status, size: 12)
-                    }
-                    .padding(.top, 4)
-                    .frame(maxWidth: .infinity)
-                    if let task = facts.task {
-                        (Text("Now: ").foregroundColor(Color("TextTertiary")) + Text(task).foregroundColor(Color("TextPrimary")))
-                            .font(.system(size: 12))
-                            .lineLimit(2)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Color("FillNeutral")))
-                            .padding(.top, 12)
-                    }
-                    Text(facts.line)
-                        .font(.system(size: 12.5))
-                        .foregroundColor(Color("TextSecondary"))
-                        .lineLimit(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 8)
-                    Spacer(minLength: 8)
-                    Text(facts.when)
-                        .font(.system(size: 11))
-                        .foregroundColor(Color("TextTertiary"))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                } else {
-                    HStack(spacing: 10) {
-                        RosterFace(entry: entry, size: 40)
-                        VStack(alignment: .leading, spacing: 1) {
-                            BotNameText(entry.name, size: 14)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundColor(Color("TextPrimary"))
-                                .lineLimit(1)
-                            RosterStatusWord(status: entry.status, size: 11)
-                        }
-                        Spacer(minLength: 22)
-                    }
-                    Text(facts.line)
-                        .font(.system(size: 12.5))
-                        .foregroundColor(Color("TextSecondary"))
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 8)
-                    Spacer(minLength: 6)
-                    Text(facts.when)
-                        .font(.system(size: 11))
-                        .foregroundColor(Color("TextTertiary"))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            }
-            .padding(deck ? 16 : 12)
-            .frame(maxWidth: .infinity, minHeight: deck ? nil : 124, maxHeight: deck ? .infinity : nil, alignment: .top)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color("BgPanel"))
-                    .overlay(
-                        LinearGradient(colors: [(tint ?? .clear).opacity(0.12), .clear], startPoint: .top, endPoint: .center)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    )
-            )
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(selected ? Color("AccentPrimary") : Color("BorderSubtle")))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open \(entry.name), \(entry.status.word)")
-        .overlay(alignment: .topTrailing) {
-            if case .bot(let bot, _, _) = entry {
-                AtButton(selected: selected, name: entry.name) { toggleTo(bot) }
-                    .padding(10)
-            }
-        }
-    }
-
-    private struct CardFacts { let line: String; let when: String; let task: String? }
-
-    /// The card's last line and time (the rail row's line, else the tagline),
-    /// and on a deck card the bot's current task (roster-status botCurrentTask).
-    private func cardFacts(_ entry: RosterEntry) -> CardFacts {
-        switch entry {
-        case .bot(let bot, _, _):
-            let threads = store.threads(for: bot.id)
-            let latest = threads.max { $0.lastActivityAt < $1.lastActivityAt }
-            let live = threads
-                .filter { $0.group == "working" || $0.group == "waiting" }
-                .max { $0.lastActivityAt < $1.lastActivityAt }
-            return CardFacts(
-                line: latest.map { $0.statusLine ?? $0.displayTitle } ?? bot.botTagline,
-                when: latest.map { BotTime.short($0.lastActivityAt) } ?? "",
-                task: live.map { $0.displayTitle.isEmpty ? ($0.statusLine ?? "") : $0.displayTitle }
-            )
-        case .group(let group, _):
-            let last = group.log.last
-            let who = last.map { $0.from == "user" ? "You" : ($0.displayName ?? "Bot") }
-            return CardFacts(
-                line: last.map { "\(who ?? ""): \($0.text)" } ?? "\(group.members.count) bots",
-                when: BotTime.short(last?.timestamp ?? group.updatedAt),
-                task: "\(group.members.count) bots · \(group.members.prefix(3).map(\.displayName).joined(separator: ", "))"
-            )
-        }
-    }
-
-    // MARK: - Title
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(selectedBot.map { "What should \($0.botDisplayName) work on?" } ?? "What should the team work on?")
-                .font(.system(size: 34, weight: .regular, design: .serif))
-                .lineSpacing(2)
-                .foregroundColor(Color("TextPrimary"))
-                .fixedSize(horizontal: false, vertical: true)
-            BotNameText(selectedBot.map { "\($0.botDisplayName) starts a thread for it and keeps going when you close the app." }
-                 ?? "Describe it once. \(mainBotName) splits it into threads, picks the bots, and keeps going when you close the app.",
-                 size: 16, ink: "TextSecondary")
-                .font(.system(size: 16))
-                .foregroundColor(Color("TextSecondary"))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.top, 8)
+        .padding(.top, 24)
+        .task { hub.fetchTemplatesIfNeeded() }
     }
 
     // MARK: - Actions
@@ -463,18 +364,6 @@ struct BotLaunchpadView: View {
         if store.waitingCount(for: bot.id) > 0 || status.needsAttention(for: bot.id) { return .waiting }
         if store.workingCount(for: bot.id) > 0 || status.isWorking(for: bot.id) { return .working }
         return .idle
-    }
-
-    /// The @: put the bot in To:, or take it out. The main bot is the
-    /// new-project route, so @ on it goes back to "· new project".
-    private func entryIndex(_ entry: RosterEntry) -> Int {
-        entries.firstIndex(where: { $0.id == entry.id }) ?? 0
-    }
-
-    /// Entering Bots with no bot open: fly the team in (after any intro).
-    private func playTeamIfPending() {
-        guard navigator.path.isEmpty, arrivals.consumeTeam() else { return }
-        team.play()
     }
 
     /// A bot was picked: wash in its colour, rise it out of a blur, settle it.
@@ -493,13 +382,6 @@ struct BotLaunchpadView: View {
     private func toggleTo(_ bot: AgentRecord) {
         hint = nil
         selectedBotId = (selectedBotId == bot.id || bot.isMainBot) ? nil : bot.id
-    }
-
-    private func open(_ entry: RosterEntry) {
-        switch entry {
-        case .bot(let bot, _, _): navigator.open(.chat(botId: bot.id, sessionId: nil))
-        case .group(let group, _): navigator.open(.group(group.id))
-        }
     }
 
     private func refresh() async {

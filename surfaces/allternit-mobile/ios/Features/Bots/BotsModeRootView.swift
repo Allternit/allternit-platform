@@ -398,7 +398,7 @@ struct PausedBanner: View {
     }
 }
 
-/// The Bots home's sliders popover: List · Grid · Deck, then the actions that
+/// The Bots home's sliders popover: the actions that
 /// used to be four header icons (Threads, Office, Pause, Connections).
 struct BotsOptionsPopover: View {
     let waiting: Int
@@ -409,13 +409,8 @@ struct BotsOptionsPopover: View {
     let onConnections: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("allternit.session-overview.layout.bots-home-roster") private var layoutRaw = OverviewLayout.list.rawValue
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            OverviewLayoutSwitch(raw: $layoutRaw, fallback: .list)
-                .padding(.bottom, 6)
-            Divider().padding(.vertical, 2)
             row("Threads", icon: "checklist", badge: waiting,
                 label: waiting > 0 ? "Threads, \(waiting) waiting on you" : "Threads",
                 id: "botsOptionsThreads", action: onThreads)
