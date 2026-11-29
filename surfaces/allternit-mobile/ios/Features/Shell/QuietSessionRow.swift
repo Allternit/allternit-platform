@@ -365,6 +365,8 @@ struct SessionHoldActions {
     var onShare: (() -> Void)? = nil
     var onMoveToProject: (() -> Void)? = nil
     var onArchive: (() -> Void)? = nil
+    /// Destructive; the host asks for confirmation before deleting.
+    var onDelete: (() -> Void)? = nil
 }
 
 extension View {
@@ -389,6 +391,9 @@ extension View {
             }
             if let onArchive = actions.onArchive {
                 Button { onArchive() } label: { Label("Archive", systemImage: "archivebox") }
+            }
+            if let onDelete = actions.onDelete {
+                Button(role: .destructive) { onDelete() } label: { Label("Delete", systemImage: "trash") }
             }
         } preview: {
             SessionHoldPreview(sessionId: id, title: title)

@@ -41,6 +41,7 @@ struct SessionOverviewView: View {
     @State private var actionError: String? = nil
     /// Hold → Share: the session whose messages are loaded into the share sheet.
     @State private var shareTarget: HoldShare? = nil
+    @State private var deleteTarget: AgentSession? = nil
     /// Deck card being swiped up to close.
     @State private var swipeId: String? = nil
     @State private var swipeOffset: CGFloat = 0
@@ -186,6 +187,16 @@ struct SessionOverviewView: View {
         }
         .background(Color("BgPrimary").ignoresSafeArea())
         .accessibilityIdentifier("phoneOverview")
+        .confirmationDialog(
+            "Delete “\(deleteTarget?.displayTitle ?? "this chat")”?",
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) { if let s = deleteTarget { deleteTarget = nil; deleteHold(s) } }
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
+        } message: {
+            Text("This can't be undone.")
+        }
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
         }
@@ -648,8 +659,17 @@ struct SessionOverviewView: View {
             onRename: editable ? { startRename(session) } : nil,
             onShare: { shareHold(session) },
             onMoveToProject: nil,
-            onArchive: editable ? { close(session) } : nil
+            onArchive: editable ? { close(session) } : nil,
+            onDelete: editable ? { deleteTarget = session } : nil
         )
+    }
+
+    private func deleteHold(_ session: AgentSession) {
+        Haptics.medium()
+        Task {
+            do { try await store.delete(id: session.id) }
+            catch { actionError = FriendlyErrorMessage.from(error.localizedDescription) }
+        }
     }
 
     private func shareHold(_ session: AgentSession) {
