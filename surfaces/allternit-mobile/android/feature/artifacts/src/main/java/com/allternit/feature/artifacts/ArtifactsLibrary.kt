@@ -52,8 +52,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -204,12 +202,14 @@ class ArtifactLibraryStore {
     var show by mutableStateOf(Show.Saved)
     var owner by mutableStateOf(Owner.All)
     var kind by mutableStateOf<String?>(null)
+    /** Who = Pinned: the artifacts pinned to the deck (a device-side filter, no reload). */
+    var pinnedOnly by mutableStateOf(false)
     var query by mutableStateOf("")
     var counts by mutableStateOf<ArtifactCounts?>(null); private set
     var allows by mutableStateOf<(String) -> Boolean>({ true }); private set
     private var cursor: String? = null
 
-    val filtered: Boolean get() = kind != null || owner != Owner.All || show != Show.Saved || query.isNotBlank()
+    val filtered: Boolean get() = kind != null || pinnedOnly || owner != Owner.All || show != Show.Saved || query.isNotBlank()
 
     suspend fun load() {
         loading = true
@@ -256,7 +256,7 @@ class ArtifactLibraryStore {
         return false
     }
 
-    fun clearFilters() { kind = null; owner = Owner.All; show = Show.Saved; query = "" }
+    fun clearFilters() { kind = null; pinnedOnly = false; owner = Owner.All; show = Show.Saved; query = "" }
 }
 
 // MARK: - Library screen
@@ -393,7 +393,8 @@ fun ArtifactsLibraryScreen(
             }
         }
         val modes = newArtifactModes(store.allows)
-        val shown = if (chip == ShowChip.Apps) store.items.filter { it.id in appIds } else store.items
+        val base = if (chip == ShowChip.Apps) store.items.filter { it.id in appIds } else store.items
+        val shown = if (store.pinnedOnly) base.filter { DeckPins.isPinned(it.id) } else base
         val columns = if (layout == LibraryLayout.Grid) 2 else 1
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
@@ -411,35 +412,6 @@ fun ArtifactsLibraryScreen(
                         modifier = Modifier.bleed(14.dp),
                         title = { Box(Modifier.padding(top = 4.dp).height(DockSpec.BH.dp).semantics { heading(); contentDescription = "Artifacts" }) },
                     ) {}
-                }
-            }
-            item(key = "kindMenu", span = full) {
-                var open by remember { mutableStateOf(false) }
-                Box {
-                    Row(
-                        Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { open = true }.testTag("artifactsKindMenu")
-                            .semantics { contentDescription = "Filter artifacts by kind" },
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(store.kind?.let(ArtifactKinds::label) ?: "All kinds", color = c.textSecondary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Icon(painterResource(DesignR.drawable.ph_caret_down), null, tint = c.textSecondary, modifier = Modifier.size(12.dp))
-                    }
-                    DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = c.bgPrimary) {
-                        fun pick(k: String?) { open = false; if (store.kind != k) { store.kind = k; reload() } }
-                        fun label(t: String, n: Int?) = n?.let { "$t · $it" } ?: t
-                        DropdownMenuItem(
-                            text = { Text(label("All kinds", store.counts?.total)) },
-                            leadingIcon = { Icon(painterResource(if (store.kind == null) DesignR.drawable.ph_check else DesignR.drawable.ph_squares_four), null, modifier = Modifier.size(18.dp)) },
-                            onClick = { pick(null) },
-                        )
-                        ArtifactKinds.filterKinds.forEach { k ->
-                            DropdownMenuItem(
-                                text = { Text(label(ArtifactKinds.label(k), store.counts?.byKind?.get(k))) },
-                                leadingIcon = { Icon(painterResource(if (store.kind == k) DesignR.drawable.ph_check else ArtifactKinds.icon(k)), null, modifier = Modifier.size(18.dp)) },
-                                onClick = { pick(k) },
-                            )
-                        }
-                    }
                 }
             }
             if (ArtifactOfficeHooks.documents != null) item(key = "office", span = full) {
@@ -516,20 +488,15 @@ fun ArtifactsLibraryScreen(
                         Icon(painterResource(DesignR.drawable.deck_page), null, tint = c.textSecondary)
                     }
                 }
-                store.loaded && store.items.isEmpty() -> item(key = "empty", span = full) {
-                    val k = store.kind
+                store.loaded && shown.isEmpty() -> item(key = "empty", span = full) {
                     when {
-                        k != null && store.query.isBlank() && store.owner == ArtifactLibraryStore.Owner.All && store.show == ArtifactLibraryStore.Show.Saved ->
-                            FriendlyState(FriendlyStyle.Empty, "No ${ArtifactKinds.label(k).lowercase()} yet", "Tap + New to make one.", actionTitle = "Clear filters", onAction = { clearAll() }) {
-                                Icon(painterResource(ArtifactKinds.icon(k)), null, tint = c.textSecondary)
-                            }
                         store.show == ArtifactLibraryStore.Show.Archive && !store.filteredBeyondArchive() ->
                             FriendlyState(FriendlyStyle.Empty, "No archived artifacts", "Archived work stays available here. Restore an artifact to return it to Saved work.", art = com.allternit.core.design.EmptyArtKind.Sheets) {
                                 Icon(painterResource(DesignR.drawable.deck_artifact), null, tint = c.textSecondary)
                             }
                         store.filtered ->
-                            FriendlyState(FriendlyStyle.Empty, "Nothing matches", "Try another filter or search.", actionTitle = "Clear filters", onAction = { clearAll() }) {
-                                Icon(painterResource(DesignR.drawable.ph_magnifying_glass), null, tint = c.textSecondary)
+                            FriendlyState(FriendlyStyle.Empty, "No matching artifacts", "Try a different filter", actionTitle = "Clear filters", onAction = { clearAll() }) {
+                                Icon(painterResource(DesignR.drawable.deck_artifact), null, tint = c.textSecondary)
                             }
                         else -> Column(Modifier.testTag("artifactsEmpty"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Text("Nothing here yet", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -589,7 +556,38 @@ fun ArtifactsLibraryScreen(
         glass = true,
         trailing = {
             LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search artifacts", "artifactsSearch") { searching = true }
-            LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Filter and layout", "artifactsFilter") { filterOpen = true }
+            LibraryFilterMenu(
+                open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter artifacts", testTag = "artifactsFilter",
+                activeIcon = store.kind?.let(ArtifactKinds::icon),
+                dot = store.owner != ArtifactLibraryStore.Owner.All || store.pinnedOnly || store.show == ArtifactLibraryStore.Show.Archive,
+            ) {
+                val who = if (store.pinnedOnly) "pinned" else when (store.owner) { ArtifactLibraryStore.Owner.All -> "all"; ArtifactLibraryStore.Owner.Mine -> "yours"; else -> "shared" }
+                fun setWho(pinned: Boolean, o: ArtifactLibraryStore.Owner) {
+                    val changed = store.owner != o
+                    store.pinnedOnly = pinned; store.owner = o
+                    if (changed) reload()
+                }
+                fun pickKind(k: String?) { if (store.kind != k) { store.kind = k; reload() } }
+                fun count(t: String, n: Int?) = n?.let { "$t · $it" } ?: t
+                LibraryFilterTitle("Who")
+                LibraryFilterRow("All", DesignR.drawable.ph_tray, who == "all", "artifactsWhoAll") { setWho(false, ArtifactLibraryStore.Owner.All) }
+                LibraryFilterRow("Pinned", DesignR.drawable.ph_push_pin, who == "pinned", "artifactsWhoPinned") { setWho(true, ArtifactLibraryStore.Owner.All) }
+                LibraryFilterRow("Yours", DesignR.drawable.ph_user, who == "yours", "artifactsWhoYours") { setWho(false, ArtifactLibraryStore.Owner.Mine) }
+                LibraryFilterRow("Shared with you", DesignR.drawable.ph_users_three, who == "shared", "artifactsWhoShared") { setWho(false, ArtifactLibraryStore.Owner.Shared) }
+                LibraryFilterTitle("Type")
+                LibraryFilterRow(count("All types", store.counts?.total), DesignR.drawable.ph_squares_four, store.kind == null, "artifactsTypeAll") { pickKind(null) }
+                ArtifactKinds.filterKinds.forEach { k ->
+                    LibraryFilterRow(count(ArtifactKinds.label(k), store.counts?.byKind?.get(k)), ArtifactKinds.icon(k), store.kind == k, "artifactsType_$k") { pickKind(k) }
+                }
+                LibraryFilterTitle("View")
+                Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
+                    LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
+                }
+                val archived = store.show == ArtifactLibraryStore.Show.Archive
+                LibraryFilterRow("Archive", DesignR.drawable.ph_archive, archived, "artifactsShowArchive") {
+                    store.show = if (archived) ArtifactLibraryStore.Show.Saved else ArtifactLibraryStore.Show.Archive; reload()
+                }
+            }
         },
     )
     }
@@ -610,17 +608,6 @@ fun ArtifactsLibraryScreen(
             onDismiss = { newOpen = false },
             scope = scope,
         )
-    }
-
-    if (filterOpen) {
-        LibrarySheet("Filter", "artifactsFilterSheet", onDismiss = { filterOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { filterOpen = false; reload() }) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
-                FilterLabel("Layout")
-                LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
-                FilterLabel("Show")
-                PillRow(ArtifactLibraryStore.Show.entries, store.show, { if (it == ArtifactLibraryStore.Show.Saved) "Saved work" else "Archive" }, { "artifactsShow${it.name}" }) { store.show = it }
-            }
-        }
     }
 
     actionsFor?.let { a ->
@@ -721,11 +708,12 @@ fun ArtifactsLibraryScreen(
 
 private const val LAYOUT_KEY = "allternit-overview-layout:phone:artifacts"
 
-private fun ArtifactLibraryStore.filteredBeyondArchive() = kind != null || owner != ArtifactLibraryStore.Owner.All || query.isNotBlank()
+private fun ArtifactLibraryStore.filteredBeyondArchive() = kind != null || pinnedOnly || owner != ArtifactLibraryStore.Owner.All || query.isNotBlank()
 
 private fun filterSummary(s: ArtifactLibraryStore): String = listOfNotNull(
     if (s.show == ArtifactLibraryStore.Show.Archive) "Archive" else null,
     s.kind?.let(ArtifactKinds::label),
+    if (s.pinnedOnly) "Pinned" else null,
     if (s.owner != ArtifactLibraryStore.Owner.All) s.owner.label else null,
     s.query.takeIf { it.isNotBlank() }?.let { "“$it”" },
 ).joinToString(" · ")
