@@ -76,7 +76,7 @@ struct ModeOrbView: View {
     /// The Bots slot: the bot's round face while one is open, else the plain icon.
     /// Swaps with a crossfade and scale on the polish spring; instantly under Reduce Motion.
     @ViewBuilder
-    private func slotGlyph(_ m: ShellMode, size: CGFloat, weight: Font.Weight) -> some View {
+    private func slotGlyph(_ m: ShellMode, size: CGFloat, weight: Font.Weight, playGlyph: Bool) -> some View {
         ZStack {
             if m == .bots, let bot = focusedBot {
                 BotAvatarView(bot: bot, size: size + 6)
@@ -87,8 +87,7 @@ struct ModeOrbView: View {
                     .transition(reduced ? .identity : .scale(scale: 0.6).combined(with: .opacity))
                     .accessibilityHidden(true)
             } else {
-                Image(systemName: m.icon)
-                    .font(.system(size: size, weight: weight))
+                PlayOnAppearGlyph(kind: m.glyph, size: size * 1.25, weight: weight, play: playGlyph)
                     .id("icon-\(m.rawValue)")
                     .transition(reduced ? .identity : .scale(scale: 0.6).combined(with: .opacity))
             }
@@ -138,7 +137,7 @@ struct ModeOrbView: View {
 
     private var orb: some View {
         holdable(
-            slotGlyph(mode, size: 16, weight: .semibold)
+            slotGlyph(mode, size: 16, weight: .semibold, playGlyph: true)
                 .foregroundStyle(mode.accent)
                 .frame(width: size, height: size)
                 .contentShape(Circle())
@@ -170,7 +169,7 @@ struct ModeOrbView: View {
         let current = m == mode
         let magnified = slid && !reduced && hover == m
         return HStack(spacing: 6) {
-            slotGlyph(m, size: 14, weight: current ? .bold : .regular)
+            slotGlyph(m, size: 14, weight: current ? .bold : .regular, playGlyph: false)
             Text(m.hubLabel)
                 .font(.system(size: 12.5, weight: current ? .semibold : .medium))
                 .lineLimit(1)
@@ -524,5 +523,21 @@ struct ShellModeOrb: View {
         }
         NotificationCenter.default.post(name: ModeHubSpec.modeArrive, object: nil,
                                         userInfo: ["from": from.hubId, "to": mode.hubId])
+    }
+}
+
+
+/// A mode glyph that plays its motion once when it appears (the orb view is
+/// re-created on each mode pick); still under Reduce Motion (ModeGlyphView).
+private struct PlayOnAppearGlyph: View {
+    let kind: ModeGlyphKind
+    let size: CGFloat
+    let weight: Font.Weight
+    let play: Bool
+    @State private var tick = 0
+
+    var body: some View {
+        ModeGlyphView(kind: kind, size: size, weight: weight, play: tick)
+            .onAppear { if play { tick = 1 } }
     }
 }
