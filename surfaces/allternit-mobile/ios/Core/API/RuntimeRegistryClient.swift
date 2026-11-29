@@ -168,13 +168,79 @@ struct RuntimeEntry: Decodable, Identifiable, Equatable, Sendable {
     var categoryLabel: String { RuntimeRegistry.categoryLabel(category) }
 }
 
+/// One `choices[]` entry (contract: `cloud` | `plan:<vendor>` | `cli:<runtime>`).
+/// Lenient like `RuntimeEntry`: only `id` is required.
+struct RuntimeChoice: Decodable, Identifiable, Equatable, Sendable {
+    enum Kind: String, Sendable { case cloud, plan, cli }
+
+    var id: String
+    var kind: Kind
+    var name: String
+    var runtime: String?
+    /// Plan id (`claude`, `chatgpt`, ...) on a `plan` choice.
+    var plan: String?
+    var provider: String?
+    var tool: String?
+    var logo: String?
+    var brains: RuntimeBrains
+
+    private enum CodingKeys: String, CodingKey { case id, kind, name, runtime, plan, provider, tool, logo, brains }
+
+    init(id: String, kind: Kind, name: String, runtime: String? = nil, plan: String? = nil, provider: String? = nil,
+         tool: String? = nil, logo: String? = nil, brains: RuntimeBrains = .any) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.runtime = runtime
+        self.plan = plan
+        self.provider = provider
+        self.tool = tool
+        self.logo = logo
+        self.brains = brains
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        let rawKind = ((try? c.decodeIfPresent(String.self, forKey: .kind)) ?? nil) ?? ""
+        if let k = Kind(rawValue: rawKind) {
+            kind = k
+        } else if id == "cloud" {
+            kind = .cloud
+        } else if id.hasPrefix("plan:") {
+            kind = .plan
+        } else {
+            kind = .cli
+        }
+        name = ((try? c.decodeIfPresent(String.self, forKey: .name)) ?? nil) ?? id
+        runtime = try? c.decodeIfPresent(String.self, forKey: .runtime)
+        plan = (try? c.decodeIfPresent(String.self, forKey: .plan)) ?? (id.hasPrefix("plan:") ? String(id.dropFirst(5)) : nil)
+        provider = try? c.decodeIfPresent(String.self, forKey: .provider)
+        tool = try? c.decodeIfPresent(String.self, forKey: .tool)
+        logo = try? c.decodeIfPresent(String.self, forKey: .logo)
+        brains = ((try? c.decodeIfPresent(RuntimeBrains.self, forKey: .brains)) ?? nil) ?? .any
+    }
+}
+
+/// Why a choice is not ready on the phone, and the one action that fixes it.
+enum RuntimeChoiceReadiness: Equatable, Sendable {
+    case ready
+    /// Shown under "Set up more" with this single action label.
+    case needs(action: String)
+
+    var isReady: Bool { self == .ready }
+}
+
 struct RuntimesBody: Decodable, Sendable {
     var version: Int
     var runtimes: [RuntimeEntry]
+    /// `choices[]` (contract section 3). nil on an older server: read it
+    /// through `RuntimeRegistry.choices(in:)`, which has the fallback.
+    var choices: [RuntimeChoice]?
     /// Local gateway with owner auth only; cloud-api never sends it.
     var installed: [String: RuntimeInstallState]?
 
-    private enum CodingKeys: String, CodingKey { case version, runtimes, installed }
+    private enum CodingKeys: String, CodingKey { case version, runtimes, installed, choices }
 
     init(version: Int, runtimes: [RuntimeEntry]) {
         self.version = version
@@ -186,6 +252,83 @@ struct RuntimesBody: Decodable, Sendable {
         version = try c.decode(Int.self, forKey: .version)
         runtimes = try c.decode([RuntimeEntry].self, forKey: .runtimes)
         installed = try? c.decodeIfPresent([String: RuntimeInstallState].self, forKey: .installed)
+        choices = try? c.decodeIfPresent([RuntimeChoice].self, forKey: .choices)
+    }
+}
+
+// MARK: - Thinking table (GET /api/v1/models/thinking, model-thinking.json)
+
+/// The shared per-model thinking table. Match rule (same as gizzi and web):
+/// model ids compare lowercased with "." read as "-", after any "provider/"
+/// prefix; a trailing "*" matches a prefix; the first matching entry wins.
+struct ModelThinkingTable: Decodable, Equatable, Sendable {
+    struct Vendor: Decodable, Equatable, Sendable {
+        var name: String?
+        var term: String?
+        var note: String?
+        var toggle: Bool?
+        var labels: [String: String]?
+    }
+    struct Entry: Decodable, Equatable, Sendable {
+        var match: [String]
+        var vendor: String?
+        var levels: [String]
+        var `default`: String?
+    }
+    /// What the picker needs for one model.
+    struct Levels: Equatable, Sendable {
+        var vendor: String?
+        /// "Effort", "Reasoning", "Deep thinking": the vendor's own word.
+        var term: String?
+        var levels: [String]
+        var defaultLevel: String?
+        var toggle: Bool
+        /// Display labels by level id (vendor labels; falls back to the id).
+        var labels: [String: String]
+
+        func label(_ level: String) -> String { labels[level] ?? level.capitalized }
+    }
+
+    var version: Int?
+    var vendors: [String: Vendor]
+    var models: [Entry]
+
+    private enum CodingKeys: String, CodingKey { case version, vendors, models }
+
+    init(version: Int? = nil, vendors: [String: Vendor] = [:], models: [Entry] = []) {
+        self.version = version
+        self.vendors = vendors
+        self.models = models
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try? c.decodeIfPresent(Int.self, forKey: .version)
+        vendors = ((try? c.decodeIfPresent([String: Vendor].self, forKey: .vendors)) ?? nil) ?? [:]
+        models = ((try? c.decodeIfPresent([Entry].self, forKey: .models)) ?? nil) ?? []
+    }
+
+    static func normalize(_ modelId: String) -> String {
+        var id = modelId.lowercased()
+        if let slash = id.firstIndex(of: "/") { id = String(id[id.index(after: slash)...]) }
+        return id.replacingOccurrences(of: ".", with: "-")
+    }
+
+    /// The thinking levels of a model, or nil when the model has none.
+    func thinking(for modelId: String) -> Levels? {
+        let id = Self.normalize(modelId)
+        for entry in models {
+            let hit = entry.match.contains { pattern in
+                let p = Self.normalize(pattern)
+                return p.hasSuffix("*") ? id.hasPrefix(String(p.dropLast())) : id == p
+            }
+            guard hit else { continue }
+            guard !entry.levels.isEmpty else { return nil }
+            let vendor = entry.vendor.flatMap { vendors[$0] }
+            return Levels(vendor: entry.vendor, term: vendor?.term, levels: entry.levels,
+                          defaultLevel: entry.default, toggle: vendor?.toggle ?? false, labels: vendor?.labels ?? [:])
+        }
+        return nil
     }
 }
 
@@ -232,6 +375,44 @@ enum RuntimeRegistry {
         }
         return out
     }()
+
+    /// The choices to show: the server's `choices[]`, else today's list made
+    /// from `runtimes[]` (one `cloud`, one `cli:<id>` per runtime with a tool).
+    static func choices(in body: RuntimesBody?) -> [RuntimeChoice] {
+        if let list = body?.choices, !list.isEmpty { return list }
+        return fallbackChoices(from: body?.runtimes ?? fallback)
+    }
+
+    static func fallbackChoices(from runtimes: [RuntimeEntry]) -> [RuntimeChoice] {
+        var out = [RuntimeChoice(id: "cloud", kind: .cloud, name: "Allternit Cloud", runtime: "allternit", logo: "allternit")]
+        for r in runtimes where r.tool != nil {
+            out.append(RuntimeChoice(id: "cli:\(r.id)", kind: .cli, name: r.name, runtime: r.id, tool: r.tool, logo: r.id, brains: r.brains))
+        }
+        return out
+    }
+
+    /// Ready rule on the phone (contract section 3, "Web, phone, PWA, iOS,
+    /// Android" column). The phone has no local install, so a `cli` choice is
+    /// never ready here: it shows "Needs a computer".
+    /// - cloud: ready when signed in.
+    /// - plan: ready when that plan's connection row is on with at least 1 model.
+    static func readiness(of choice: RuntimeChoice, signedIn: Bool, planConnected: (String) -> Bool) -> RuntimeChoiceReadiness {
+        switch choice.kind {
+        case .cloud:
+            return signedIn ? .ready : .needs(action: "Sign in")
+        case .plan:
+            let plan = choice.plan ?? choice.id.replacingOccurrences(of: "plan:", with: "")
+            return planConnected(plan) ? .ready : .needs(action: "Connect")
+        case .cli:
+            return .needs(action: "Needs a computer")
+        }
+    }
+
+    /// A plan counts as connected when its row is on with at least 1 model.
+    static func isPlanConnected(_ plan: String, rows: [String: ConnectionWire]) -> Bool {
+        guard let row = rows[plan] else { return false }
+        return row.state == .on && !row.models.isEmpty
+    }
 
     /// A runtime by id or alias (case-insensitive).
     static func get(_ idOrAlias: String?, in runtimes: [RuntimeEntry]) -> RuntimeEntry? {
@@ -388,6 +569,54 @@ final class RuntimeRegistryStore: ObservableObject {
     var installed: [String: RuntimeInstallState]? { body?.installed }
     var isLoaded: Bool { body != nil }
 
+    /// `choices[]` from the server, else today's runtime list.
+    var choices: [RuntimeChoice] { RuntimeRegistry.choices(in: body) }
+
+    /// Ready rule for one choice from the live account and connection state.
+    func readiness(of choice: RuntimeChoice) -> RuntimeChoiceReadiness {
+        let rows = ConnectionsStore.shared.rows
+        let chatgptOnPhone = !ChatGPTDeviceStore.shared.models.isEmpty
+        return RuntimeRegistry.readiness(of: choice, signedIn: AuthManager.shared.isSignedIn) { plan in
+            RuntimeRegistry.isPlanConnected(plan, rows: rows) || (plan == "chatgpt" && chatgptOnPhone)
+        }
+    }
+
+    /// The shared thinking table (nil until the first fetch lands).
+    @Published private(set) var thinkingTable: ModelThinkingTable?
+    private var thinkingEtag: String?
+    private var thinkingTask: Task<Void, Never>?
+
+    /// Thinking levels for a model id, or nil when it has none or the table is not loaded.
+    func thinking(for modelId: String) -> ModelThinkingTable.Levels? { thinkingTable?.thinking(for: modelId) }
+
+    /// Loads `/api/v1/models/thinking` (public, ETag): a 304 keeps the copy.
+    func refreshThinking() {
+        if thinkingTask != nil { return }
+        thinkingTask = Task { [weak self] in
+            await self?.fetchThinking()
+            self?.thinkingTask = nil
+        }
+    }
+
+    private func fetchThinking() async {
+        let url = AppConfig.cloudAPIBaseURL.appendingPathComponent("api/v1/models/thinking")
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if thinkingTable != nil, let thinkingEtag { request.setValue(thinkingEtag, forHTTPHeaderField: "If-None-Match") }
+        do {
+            let (data, response) = try await APIClient.shared.session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return }
+            if http.statusCode == 304 { return }
+            guard (200...299).contains(http.statusCode) else { return }
+            thinkingTable = try JSONDecoder().decode(ModelThinkingTable.self, from: data)
+            thinkingEtag = http.value(forHTTPHeaderField: "ETag")
+        } catch {
+            // Keep the last copy; the picker simply shows no thinking row.
+        }
+    }
+
     /// True when the list shown is not the latest (built-in or offline copy).
     var hasIssue: Bool {
         switch status {
@@ -418,6 +647,7 @@ final class RuntimeRegistryStore: ObservableObject {
     }
 
     private func fetch() async {
+        refreshThinking()
         let url = AppConfig.cloudAPIBaseURL.appendingPathComponent("api/v1/runtimes")
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
