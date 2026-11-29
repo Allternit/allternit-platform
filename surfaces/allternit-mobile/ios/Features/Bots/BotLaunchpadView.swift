@@ -34,7 +34,7 @@ struct BotLaunchpadView: View {
 
     private var bots: [AgentRecord] { store.bots }
     private var mainBot: AgentRecord? { bots.first(where: \.isMainBot) }
-    private var mainBotName: String { mainBot?.botDisplayName ?? "A://" }
+    private var mainBotName: String { mainBot?.botDisplayName ?? "Gizzi" }
     private var selectedBot: AgentRecord? { selectedBotId.flatMap { id in bots.first { $0.id == id } } }
 
     var body: some View {
@@ -149,18 +149,84 @@ struct BotLaunchpadView: View {
         return out
     }
 
+    private var searching: Bool { !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Option E always renders: the main bot big on top, then the grouped
+    /// session rows. No sessions: one calm row and the templates as a section.
     @ViewBuilder
     private var overview: some View {
-        if bots.isEmpty && !hub.isLoading && searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
-            emptyTeam
-        } else {
-            VStack(alignment: .leading, spacing: 18) {
-                if let main = mainBot, matches(main) { mainBotHeader(main) }
-                ForEach(sessionGroups) { group in groupSection(group) }
-                accountRows
-                newBotRow
+        let groups = sessionGroups.filter { !$0.bots.isEmpty }
+        let hasSessions = !groups.isEmpty || !library.accountBots.isEmpty
+        VStack(alignment: .leading, spacing: 18) {
+            if let main = mainBot {
+                if matches(main) { mainBotHeader(main) }
+            } else if !searching || "gizzi".contains(searchQuery.trimmingCharacters(in: .whitespaces).lowercased()) {
+                defaultMainBotHeader
+            }
+            ForEach(groups) { group in groupSection(group) }
+            accountRows
+            if !hasSessions {
+                if searching {
+                    emptyRow("No bots match \u{201C}\(searchQuery.trimmingCharacters(in: .whitespaces))\u{201D}")
+                } else {
+                    emptyRow(hub.isLoading ? "Loading your bots\u{2026}" : "No bot sessions yet")
+                    if !hub.isLoading { templatesSection }
+                }
+            }
+            newBotRow
+        }
+    }
+
+    private func emptyRow(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 15))
+            .foregroundColor(Color("TextTertiary"))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: 52, alignment: .leading)
+            .padding(.horizontal, 2)
+    }
+
+    /// No main bot record yet (no computer, or no bots): the default Gizzi identity.
+    private var defaultMainBotHeader: some View {
+        VStack(spacing: 6) {
+            Image("GizziMascot")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 64, height: 64)
+                .accessibilityHidden(true)
+            Text("Gizzi")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+            Text("Your main bot")
+                .font(.system(size: 13))
+                .foregroundColor(Color("TextSecondary"))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Gizzi, your main bot")
+    }
+
+    /// "Start from a template": a section under the rows, not the whole page.
+    private var templatesSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Start from a template")
+                .font(.system(size: 13))
+                .foregroundColor(Color("TextTertiary"))
+                .frame(minHeight: 36, alignment: .leading)
+            if hub.templates.isEmpty {
+                // Offline or still loading: the templates the app ships.
+                ForEach(MeetBotCatalog.shared.templates.prefix(3)) { template in
+                    templateRow(name: template.name, detail: template.tagline) { createFromBundled(template) }
+                }
+            } else {
+                ForEach(hub.templates.prefix(3)) { template in
+                    templateRow(name: template.name, detail: template.description) { createFromTemplate(template) }
+                }
             }
         }
+        .task { hub.fetchTemplatesIfNeeded() }
     }
 
     private func mainBotHeader(_ bot: AgentRecord) -> some View {
@@ -317,32 +383,6 @@ struct BotLaunchpadView: View {
         .accessibilityLabel("New bot")
     }
 
-    /// No bots yet: a calm "Build your team" with a few templates and New bot.
-    private var emptyTeam: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Build your team")
-                .font(.system(size: 24, weight: .regular, design: .serif))
-                .foregroundColor(Color("TextPrimary"))
-            Text("Start from a template, or make your own bot.")
-                .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
-                .padding(.bottom, 6)
-            if hub.templates.isEmpty {
-                // Offline or still loading: the templates the app ships.
-                ForEach(MeetBotCatalog.shared.templates.prefix(3)) { template in
-                    templateRow(name: template.name, detail: template.tagline) { createFromBundled(template) }
-                }
-            } else {
-                ForEach(hub.templates.prefix(3)) { template in
-                    templateRow(name: template.name, detail: template.description) { createFromTemplate(template) }
-                }
-            }
-            newBotRow
-        }
-        .padding(.top, 24)
-        .task { hub.fetchTemplatesIfNeeded() }
-    }
-
     private func templateRow(name: String, detail: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
@@ -449,7 +489,9 @@ struct BotLaunchpadView: View {
                 return
             }
             do {
-                let projectId = try await BotModeClient.shared.createBotProject(title: Self.projectTitle(from: text))
+                guard case .botProject(let projectId) = try await library.createProject(
+                    kind: .bot, title: Self.projectTitle(from: text), description: nil
+                ) else { throw URLError(.cannotParseResponse) }
                 try await BotModeClient.shared.sendToCoordinator(projectId: projectId, text: text)
                 draft = ""
                 await store.refreshProjects()
