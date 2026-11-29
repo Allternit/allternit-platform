@@ -219,6 +219,10 @@ internal fun ShellHome(
                         )
                     }
                 }
+                if (mode == ShellMode.Code && codeActions != null) {
+                    // B1: the Code <-> Terminal switch sits in the header icons, always visible.
+                    com.allternit.feature.code.CodeTerminalSwitch(codeActions.onTerminal)
+                }
                 if (mode == ShellMode.Code && onCodeSessions != null) {
                     // iOS CodeModeView header: the Code sessions view (CodeSessionsButton), no new-chat pencil.
                     com.allternit.core.design.GlassPill(

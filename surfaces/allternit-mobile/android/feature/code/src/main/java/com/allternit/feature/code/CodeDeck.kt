@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,9 +53,9 @@ import com.allternit.feature.chat.RelayDevice
 import com.allternit.core.design.R as DesignR
 
 /**
- * The Code launch screen's deck row (iOS CodeDeckRow), left to right: environment, folder, branch
- * glyph (only with a branch), worktree toggle (only on main/master), permission mode in the accent
- * colour, a spacer, the five-block usage meter and the Code / Terminal view menu.
+ * The Code launch composer's deck pieces (B1): the usage meter and "This computer" on the top rule,
+ * the permission mode inside the + sheet, folder · branch · worktree under the composer while typing,
+ * and the Code / Terminal switch in the screen header.
  */
 
 /** iOS `CodePermissionMode.storageKey` and `CodeWorktree.storageKey`, kept in the shell's prefs file. */
@@ -110,113 +111,136 @@ private fun isDefaultBranch(branch: String?): Boolean = branch?.lowercase().let 
 
 private fun RelayDevice.isCloud(): Boolean = runtimeType.lowercase().let { it == "vps" || it == "hosted" }
 
-private enum class DeckSheet { Environment, Folder, Permission }
+internal enum class DeckSheet { Environment, Folder, Permission, Plus }
 
 /**
- * The deck row under the Code prompt. [planFraction] is the plan window used (0..1, from
- * `GET /api/v1/me/usage`; null until it loads). A tap on the meter opens [onOpenUsage]; the view
- * menu's Terminal opens [onOpenTerminal]; Pair or configure runtime opens [onConnect].
+ * The state behind the Code composer's deck pieces (B1): the computer, folder, permission mode and
+ * worktree pick. One holder is shared by the top-rule chip, the + sheet and the line under the composer.
+ */
+@Stable
+class CodeDeckState internal constructor(val host: CodeHost, private val context: Context) {
+    internal var sheet by mutableStateOf<DeckSheet?>(null)
+    internal var folder by mutableStateOf<CodeFolder?>(null)
+    internal var devices by mutableStateOf<List<RelayDevice>?>(null)
+    internal var permission by mutableStateOf(CodeDeckPrefs.permission(context))
+    internal var worktree by mutableStateOf(CodeDeckPrefs.worktree(context))
+    internal var tick by mutableStateOf(0)
+
+    internal val active: RelayDevice? get() = devices?.firstOrNull { it.id == host.backend.relay.activeRuntimeId }
+    internal val cloud: Boolean get() = active?.isCloud() == true
+    // iOS cloudStatus: "Connecting" until the cloud runtime answers.
+    internal val connecting: Boolean get() = cloud && active?.isOnline != true
+    internal val envLabel: String get() = if (cloud) (active?.name?.ifEmpty { null } ?: "Cloud") else "This computer"
+    internal val computerName: String get() = active?.let { it.name.ifEmpty { "Allternit runtime" } } ?: envLabel
+    internal val branch: String? get() = folder?.branch?.takeIf { it.isNotEmpty() }
+
+    fun openPlus() { sheet = DeckSheet.Plus }
+}
+
+@Composable
+fun rememberCodeDeck(host: CodeHost): CodeDeckState {
+    val context = LocalContext.current
+    val deck = remember(host) { CodeDeckState(host, context) }
+    LaunchedEffect(deck.tick) {
+        deck.folder = (CodeApi.folder(host.backend) as? CodeResult.Ok)?.value
+        deck.devices = host.backend.relay.listDevices()
+    }
+    return deck
+}
+
+/** The five-block usage meter, left on the Code composer's top rule. */
+@Composable
+fun CodeUsageMeter(planFraction: Double?, onOpenUsage: () -> Unit) = UsageMeter(planFraction, onOpenUsage)
+
+/** "This computer" (or the cloud computer's name) on the top rule, right of the model; opens the environment sheet. */
+@Composable
+fun CodeComputerChip(deck: CodeDeckState) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.heightIn(min = 36.dp).testTag("codeEnvironment")
+            .clickable(role = Role.Button, onClickLabel = "Environment") { deck.sheet = DeckSheet.Environment }
+            .semantics { contentDescription = "Environment: ${deck.computerName}${if (deck.connecting) ", Connecting" else ""}" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(painterResource(if (deck.cloud) DesignR.drawable.ph_cloud else DesignR.drawable.ph_desktop), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(12.dp))
+        Text(
+            deck.computerName, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 110.dp).testTag("codeComputerName"),
+        )
+        if (deck.connecting) Box(Modifier.size(6.dp).clip(CircleShape).background(AllternitStatic.StatusWarning).testTag("codeEnvironmentDot"))
+    }
+}
+
+/**
+ * Folder · branch · worktree and the plan usage, under the composer only while typing or focused
+ * (the caller passes [visible]). Folder opens the folder sheet; the worktree toggle shows only on main/master.
  */
 @Composable
-fun CodeDeckRow(
-    host: CodeHost,
-    planFraction: Double?,
-    onOpenTerminal: () -> Unit,
-    onOpenUsage: () -> Unit,
-    onConnect: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun CodeContextLine(deck: CodeDeckState, planFraction: Double?, visible: Boolean) {
+    if (!visible) return
     val c = AllternitTheme.colors
     val context = LocalContext.current
-    var sheet by remember { mutableStateOf<DeckSheet?>(null) }
-    var folder by remember { mutableStateOf<CodeFolder?>(null) }
-    var devices by remember { mutableStateOf<List<RelayDevice>?>(null) }
-    var permission by remember { mutableStateOf(CodePermissionMode.Manual) }
-    var worktree by remember { mutableStateOf(false) }
-    var tick by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        permission = CodeDeckPrefs.permission(context)
-        worktree = CodeDeckPrefs.worktree(context)
-    }
-    LaunchedEffect(tick) {
-        folder = (CodeApi.folder(host.backend) as? CodeResult.Ok)?.value
-        devices = host.backend.relay.listDevices()
-    }
-    val active = devices?.firstOrNull { it.id == host.backend.relay.activeRuntimeId }
-    val cloud = active?.isCloud() == true
-    // iOS cloudStatus: "Connecting" until the cloud runtime answers.
-    val connecting = cloud && active?.isOnline != true
-    val envLabel = if (cloud) (active?.name?.ifEmpty { null } ?: "Cloud") else "This computer"
-    // The connected computer's name sits by its icon (it left the top bar, Eoj 2026-11-24).
-    val computerName = active?.let { it.name.ifEmpty { "Allternit runtime" } } ?: envLabel
-    val branch = folder?.branch?.takeIf { it.isNotEmpty() }
-
     Row(
-        modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 12.dp).testTag("codeDeckRow"),
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp).testTag("codeContextLine"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Box {
-            DeckIcon(
-                if (cloud) DesignR.drawable.ph_cloud else DesignR.drawable.ph_desktop,
-                "Environment: $computerName${if (connecting) ", Connecting" else ""}",
-                "codeEnvironment",
-            ) { sheet = DeckSheet.Environment }
-            if (connecting) {
-                Box(Modifier.align(Alignment.TopEnd).offset(x = (-8).dp, y = 10.dp).size(6.dp).clip(CircleShape).background(AllternitStatic.StatusWarning).testTag("codeEnvironmentDot"))
-            }
-        }
+        DeckIcon(DesignR.drawable.ph_folder, "Working folder: ${deck.folder?.name ?: "Select folder"}", "codeFolder") { deck.sheet = DeckSheet.Folder }
         Text(
-            computerName,
-            color = c.textPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 96.dp).testTag("codeComputerName")
-                .clickable(role = Role.Button, onClickLabel = "Environment") { sheet = DeckSheet.Environment }
-                .semantics { contentDescription = "Environment: $computerName" },
+            listOfNotNull(deck.folder?.name, deck.branch).joinToString(" · ").ifEmpty { "Select folder" },
+            color = c.textSecondary, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("codeBranch"),
         )
-        DeckIcon(DesignR.drawable.ph_folder, "Working folder: ${folder?.name ?: "Select folder"}", "codeFolder") { sheet = DeckSheet.Folder }
-        if (branch != null) {
-            Box(
-                Modifier.width(36.dp).height(40.dp).testTag("codeBranch").semantics { contentDescription = "Branch $branch" },
-                contentAlignment = Alignment.Center,
-            ) { Icon(painterResource(DesignR.drawable.ph_git_branch), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(16.dp)) }
-        }
-        if (isDefaultBranch(branch)) {
+        if (isDefaultBranch(deck.branch)) {
             DeckIcon(
-                DesignR.drawable.ph_squares_four,
-                "Worktree isolation, ${if (worktree) "on" else "off"}",
-                "codeWorktree",
-                tint = if (worktree) c.accentPrimary else c.textPrimary,
+                DesignR.drawable.ph_squares_four, "Worktree isolation, ${if (deck.worktree) "on" else "off"}", "codeWorktree",
+                tint = if (deck.worktree) c.accentPrimary else c.textPrimary,
             ) {
-                worktree = !worktree
-                CodeDeckPrefs.setWorktree(context, worktree)
+                deck.worktree = !deck.worktree
+                CodeDeckPrefs.setWorktree(context, deck.worktree)
             }
         }
-        DeckIcon(permission.icon, "Code permission mode: ${permission.label}", "codePermission", tint = c.accentPrimary) { sheet = DeckSheet.Permission }
         Spacer(Modifier.weight(1f))
-        UsageMeter(planFraction, onOpenUsage)
-        ViewMenu(onOpenTerminal)
+        if (planFraction != null) {
+            Text("Usage ${(planFraction.coerceIn(0.0, 1.0) * 100).toInt()}%", color = c.textTertiary, fontSize = 11.sp, modifier = Modifier.padding(end = 8.dp).testTag("codeContextUsage"))
+        }
     }
+}
 
-    when (sheet) {
+/** The Code view switch for the Code screen's top-right header icons, always visible. */
+@Composable
+fun CodeTerminalSwitch(onOpenTerminal: () -> Unit) = ViewMenu(onOpenTerminal)
+
+/** The sheets the deck pieces open: environment, folder, permission mode, and the Code + sheet. */
+@Composable
+fun CodeDeckSheets(deck: CodeDeckState, onOpenTerminal: () -> Unit, onConnect: () -> Unit, onFiles: () -> Unit) {
+    val context = LocalContext.current
+    when (deck.sheet) {
         DeckSheet.Environment -> EnvironmentSheet(
-            devices = devices,
-            activeId = active?.id,
-            onPick = { d -> host.backend.relay.selectedRuntimeId = d.id; sheet = null; tick++ },
-            onShell = { d -> host.backend.relay.selectedRuntimeId = d.id; sheet = null; onOpenTerminal() },
-            onPair = { sheet = null; onConnect() },
-            onDismiss = { sheet = null },
+            devices = deck.devices,
+            activeId = deck.active?.id,
+            onPick = { d -> deck.host.backend.relay.selectedRuntimeId = d.id; deck.sheet = null; deck.tick++ },
+            onShell = { d -> deck.host.backend.relay.selectedRuntimeId = d.id; deck.sheet = null; onOpenTerminal() },
+            onPair = { deck.sheet = null; onConnect() },
+            onDismiss = { deck.sheet = null },
         )
-        DeckSheet.Folder -> FolderSheet(folder, onDismiss = { sheet = null })
+        DeckSheet.Folder -> FolderSheet(deck.folder, onDismiss = { deck.sheet = null })
         DeckSheet.Permission -> PermissionSheet(
-            selection = permission,
-            onPick = { permission = it; CodeDeckPrefs.setPermission(context, it); sheet = null },
-            onDismiss = { sheet = null },
+            selection = deck.permission,
+            onPick = { deck.permission = it; CodeDeckPrefs.setPermission(context, it); deck.sheet = null },
+            onDismiss = { deck.sheet = null },
         )
+        DeckSheet.Plus -> LibrarySheet(title = "Add to chat", testTag = "codePlusSheet", onDismiss = { deck.sheet = null }, leading = LibrarySheetAction("Close", onClick = { deck.sheet = null })) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SheetSection("Add")
+                SheetRow(DesignR.drawable.ph_file_plus, "Add files", null, false, "codePlusFiles") { deck.sheet = null; onFiles() }
+                SheetSection("This chat")
+                SheetRow(deck.permission.icon, "Permission mode", deck.permission.label, false, "codePermission") { deck.sheet = DeckSheet.Permission }
+                Box(Modifier.padding(bottom = 16.dp))
+            }
+        }
         null -> Unit
     }
 }

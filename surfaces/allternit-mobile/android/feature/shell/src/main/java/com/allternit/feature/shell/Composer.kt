@@ -1010,7 +1010,6 @@ internal class CodeComposerActions(
 )
 
 private val CodeCoral = Color(0xFFD97757)
-private val CodeIdle = Color(0xFF8EAB84)
 
 /**
  * The Code launch composer (iOS CodeLaunchComposer): the computer chip, the prompt edge (dashed
@@ -1034,6 +1033,7 @@ internal fun CodeLaunchComposer(
     var pickerOpen by remember { mutableStateOf(false) }
     var chipDismissed by rememberSaveable { mutableStateOf(false) }
     val trimmed = text.trim()
+    val deck = com.allternit.feature.code.rememberCodeDeck(actions.host)
     LaunchedEffect(Unit) { models.load() }
     // The plan window the deck's usage meter fills from (iOS UsageStore, `GET /api/v1/me/usage`).
     var planFraction by remember { mutableStateOf<Double?>(null) }
@@ -1094,7 +1094,8 @@ internal fun CodeLaunchComposer(
         LocalComposerOrbs.current(false, false, null)
         // The prompt edge: rules, the model ▾, the status dot.
         Row(Modifier.fillMaxWidth().height(36.dp).zIndex(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DashedRule(border, Modifier.width(10.dp))
+            // B1: the context meter on the rule, left; the model and This computer on the right.
+            com.allternit.feature.code.CodeUsageMeter(planFraction, actions.onUsage)
             DashedRule(border, Modifier.weight(1f))
             Row(
                 Modifier
@@ -1108,7 +1109,7 @@ internal fun CodeLaunchComposer(
                 Text(models.chipLabel, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
                 Icon(painterResource(DesignR.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(9.dp))
             }
-            Box(Modifier.size(6.dp).clip(CircleShape).background(CodeIdle))
+            com.allternit.feature.code.CodeComputerChip(deck)
             DashedRule(border, Modifier.width(10.dp))
         }
         Row(
@@ -1118,9 +1119,9 @@ internal fun CodeLaunchComposer(
         ) {
             Box(
                 Modifier.padding(vertical = 6.dp).size(44.dp).clip(CircleShape).background(c.textPrimary).testTag("codeAttach")
-                    .clickable(role = Role.Button, onClickLabel = "Attach") { actions.onFiles() },
+                    .clickable(role = Role.Button, onClickLabel = "Add to chat") { deck.openPlus() },
                 contentAlignment = Alignment.Center,
-            ) { Icon(painterResource(DesignR.drawable.ph_plus), contentDescription = "Attach", tint = c.bgPrimary, modifier = Modifier.size(18.dp)) }
+            ) { Icon(painterResource(DesignR.drawable.ph_plus), contentDescription = "Add to chat", tint = c.bgPrimary, modifier = Modifier.size(18.dp)) }
             Row(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("❯", color = CodeCoral, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, lineHeight = 22.sp)
                 Box(Modifier.weight(1f)) {
@@ -1152,16 +1153,10 @@ internal fun CodeLaunchComposer(
                 }
             }
         }
-        DashedRule(border, Modifier.fillMaxWidth())
-        // The deck row (iOS CodeDeckRow): environment · folder · branch · worktree · permission · (spacer) · usage · view menu.
-        com.allternit.feature.code.CodeDeckRow(
-            host = actions.host,
-            planFraction = planFraction,
-            onOpenTerminal = actions.onTerminal,
-            onOpenUsage = actions.onUsage,
-            onConnect = actions.onComputer,
-        )
+        // B1: folder · branch · worktree and usage show under the composer only while typing or focused.
+        com.allternit.feature.code.CodeContextLine(deck, planFraction, visible = focused || trimmed.isNotEmpty())
     }
+    com.allternit.feature.code.CodeDeckSheets(deck, onOpenTerminal = actions.onTerminal, onConnect = actions.onComputer, onFiles = actions.onFiles)
     if (pickerOpen) {
         ModelPickerSheet(models = models, onOpenSection = { row -> pickerOpen = false; onOpenSection(row) }, onDismiss = { pickerOpen = false })
     }
