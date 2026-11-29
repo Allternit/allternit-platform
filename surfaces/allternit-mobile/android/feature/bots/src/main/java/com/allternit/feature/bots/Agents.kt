@@ -143,7 +143,7 @@ internal fun AgentHubScreen(host: BotsHost, store: BotModeStore, nav: BotNavigat
             }
         }
     }
-    if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }) { t ->
+    if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }) { t ->
         templatesOpen = false
         scope.launch {
             when (val r = BotsApi.createFromTemplate(t.id)) {
