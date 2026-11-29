@@ -934,6 +934,16 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
         }
     }
     let signature_valid = check == SigCheck::Ok;
+    // A signed GitHub PR or review delivery moves PRs the bot ledger already
+    // holds (never opens one: only a receipt line attributes a PR to a bot).
+    if signature_valid && trigger.verify == "github" && arrival != Arrival::Test {
+        if let Some(gh_event) = header(headers, "x-github-event") {
+            if gh_event == "pull_request" || gh_event == "pull_request_review" {
+                let (db, owner, gh_event, payload) = (state.db.clone(), trigger.user_id.clone(), gh_event.to_string(), payload.clone());
+                let _ = tokio::task::spawn_blocking(move || crate::pr_ledger::record_pr_webhook(&db, &owner, &gh_event, &payload)).await;
+            }
+        }
+    }
 
     let (status, reason): (&str, Option<String>) = if !trigger.active {
         ("rejected", Some("Skipped: the trigger is off.".into()))
@@ -1121,7 +1131,8 @@ async fn run_trigger_bot(state: &Arc<AppState>, trigger: &WebhookTrigger, delive
     set_thread_status(state, &thread.id, "working").await;
     match crate::agent_session_routes::send_bot_turn(&state.db, &session, &trigger.target_agent_id, &text).await {
         // The turn has finished: the owner's to look at, not still "working".
-        Ok(_) => {
+        Ok(reply) => {
+            crate::pr_ledger::record_receipts(&state.db, &trigger.user_id, &trigger.target_agent_id, &reply);
             set_thread_status(state, &thread.id, "review").await;
             Ok(())
         }
