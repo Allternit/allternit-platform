@@ -630,6 +630,22 @@ fun TerminalScreen(store: CodeTerminalStore, backend: ChatBackend, onBack: () ->
         }
     }
     val bg = TerminalColors.background
+    // Edge to edge: the terminal colour fills behind the status and navigation bars (no white strips);
+    // the insets are padding inside the dark surface, and the bar icons turn light while it is open.
+    val hostView = LocalView.current
+    DisposableEffect(hostView) {
+        val window = (hostView.context as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, hostView) }
+        val prevStatus = controller?.isAppearanceLightStatusBars
+        val prevNav = controller?.isAppearanceLightNavigationBars
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
+        onDispose {
+            if (prevStatus != null) controller.isAppearanceLightStatusBars = prevStatus
+            if (prevNav != null) controller.isAppearanceLightNavigationBars = prevNav
+        }
+    }
+    Box(Modifier.fillMaxSize().background(bg)) {
     Column(Modifier.fillMaxSize().background(bg).statusBarsPadding().navigationBarsPadding().imePadding().testTag("codeTerminal")) {
         Row(Modifier.fillMaxWidth().background(TerminalColors.strip).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             StripButton(DesignR.drawable.ph_caret_left, "Back", "codeTerminalBack", onBack)
@@ -674,6 +690,7 @@ fun TerminalScreen(store: CodeTerminalStore, backend: ChatBackend, onBack: () ->
             is TermTarget.Bot -> BotPane(store, t.bot, Modifier.weight(1f))
         }
     }
+    }
 }
 
 @Composable
@@ -681,7 +698,7 @@ private fun StripButton(icon: Int, label: String, tag: String, onClick: () -> Un
     Box(
         Modifier.size(44.dp).testTag(tag).clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(icon), label, tint = TerminalColors.foreground, modifier = Modifier.size(20.dp)) }
+    ) { Icon(painterResource(icon), label, tint = Color.White, modifier = Modifier.size(20.dp)) }
 }
 
 /** A strip icon that acts only after a 0.8 s hold; a ring fills while held. Screen readers get a plain activate. */
@@ -707,7 +724,7 @@ private fun HoldStripButton(icon: Int, label: String, tag: String, onHeld: () ->
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(36.dp).background(com.allternit.core.design.AllternitStatic.StatusError.copy(alpha = 0.5f * progress.value), androidx.compose.foundation.shape.CircleShape))
-        Icon(painterResource(icon), label, tint = TerminalColors.foreground, modifier = Modifier.size(20.dp))
+        Icon(painterResource(icon), label, tint = Color.White, modifier = Modifier.size(20.dp))
     }
 }
 
