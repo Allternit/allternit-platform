@@ -19,8 +19,6 @@ struct ChatView: View {
     @State private var isShareLinkPresented = false
     /// The chat ⋯ menu (phone calm pass step 22; web PhoneChatMenu).
     @State private var isChatMenuOpen = false
-    /// A ⋯ row that opens a sheet waits for the menu to close first.
-    @State private var pendingMenuItem: ChatMenuItem?
     @State private var isBrainCapturePresented = false
     @State private var isSaveTestCasePresented = false
     @State private var menuError: String?
@@ -46,23 +44,20 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // G1: no ⋯ and no New here. The open chat's title opens its own
+            // menu (Share link, Pin, Save as test case, Archive).
             PhoneHeader(
                 title: title,
-                wideSides: true,
-                // Home's launch: the A://TERNIT pixel wordmark, centred in the bar.
+                // Home's launch: the A://TERNIT pixel wordmark, left, with the pages menu.
                 wordmark: viewModel.messages.isEmpty ? .home : nil,
+                onTitleTap: viewModel.currentSessionId != nil ? { isChatMenuOpen = true } : nil,
                 onMenu: { isSidebarOpen = true }
             ) {
-                HStack(spacing: 0) {
-                    // Share link moved into ⋯ (New is the New orb above the composer).
-                    PhoneIconButton(systemName: "ellipsis", label: "Chat options") {
-                        isChatMenuOpen = true
-                    }
-                    .popover(isPresented: $isChatMenuOpen, arrowEdge: .top) {
-                        ChatMenuPopover(items: menuItems, onSelect: selectMenuItem, onClose: { isChatMenuOpen = false })
-                            .presentationCompactAdaptation(.popover)
-                    }
-                }
+                EmptyView()
+            }
+            .popover(isPresented: $isChatMenuOpen, attachmentAnchor: .point(.leading), arrowEdge: .top) {
+                ChatMenuPopover(items: menuItems, onSelect: selectMenuItem, onClose: { isChatMenuOpen = false })
+                    .presentationCompactAdaptation(.popover)
             }
 
             ChatContentView(
@@ -85,20 +80,6 @@ struct ChatView: View {
         }
         .sheet(isPresented: $isBrainCapturePresented) {
             BrainCaptureSheet()
-        }
-        .onChange(of: isChatMenuOpen) { _, open in
-            guard !open, let item = pendingMenuItem else { return }
-            pendingMenuItem = nil
-            Task { @MainActor in
-                // Let the popover finish closing before a sheet comes up.
-                try? await Task.sleep(for: .milliseconds(300))
-                switch item {
-                case .shareLink: isShareLinkPresented = true
-                case .captureToBrain: isBrainCapturePresented = true
-                case .saveTestCase: isSaveTestCasePresented = true
-                default: break
-                }
-            }
         }
         .alert("Couldn't archive this chat", isPresented: Binding(
             get: { menuError != nil },
@@ -153,8 +134,16 @@ struct ChatView: View {
             // RunOnPhoneRow draws and runs itself inside the menu.
             break
         case .captureToBrain, .shareLink, .saveTestCase:
-            pendingMenuItem = item
             isChatMenuOpen = false
+            Task { @MainActor in
+                // Let the popover finish closing before a sheet comes up.
+                try? await Task.sleep(for: .milliseconds(300))
+                switch item {
+                case .shareLink: isShareLinkPresented = true
+                case .captureToBrain: isBrainCapturePresented = true
+                default: isSaveTestCasePresented = true
+                }
+            }
         case .pin, .unpin:
             guard let id = viewModel.currentSessionId else { return }
             Haptics.selection()
@@ -593,7 +582,6 @@ struct ChatContentView: View {
             .background {
                 ZStack {
                     BotWashedBackground()
-                    LaunchNeutralWash()
                 }
                 .ignoresSafeArea()
             }
@@ -1251,33 +1239,6 @@ struct ChatLaunchGreeting: View {
                     handoffMark = false
                 }
             }
-        }
-    }
-}
-
-/// A neutral wash that rises from the top of the launch screen and settles:
-/// white + the neutral fill, graphite in dark, never tan. Plain chats only;
-/// a bot's own tint wash stays as it is.
-private struct LaunchNeutralWash: View {
-    @Environment(\.chatBot) private var bot
-    @State private var risen = false
-    @ReducedMotion private var reduceMotion
-
-    var body: some View {
-        if bot == nil {
-            LinearGradient(colors: [Color("FillNeutral"), Color("FillNeutral").opacity(0)],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: 360)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .opacity(risen ? 0.7 : 0)
-                .offset(y: risen ? 0 : -40)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .onAppear {
-                    if reduceMotion { risen = true } else {
-                        withAnimation(.easeOut(duration: 0.9)) { risen = true }
-                    }
-                }
         }
     }
 }

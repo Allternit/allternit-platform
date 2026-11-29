@@ -15,28 +15,49 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
     /// A mode's landing: the mode's pixel wordmark (A://TERNIT, BOTS) sits
     /// centred in the bar in place of the text title.
     var wordmark: ShellMode? = nil
+    /// An open chat: the title opens that chat's own menu (Share link, Pin, ...).
+    var onTitleTap: (() -> Void)? = nil
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var trailing: () -> Trailing
     /// A bot's colour on the Bots home: the bar shows its slice of the wash.
     @Environment(\.botTint) private var botTint
 
     var body: some View {
-        let side: CGFloat = wideSides ? 96 : (sectionStyle ? 44 : 52)
+        // G1: one row. Menu left, wordmark/title left-aligned, the view's own
+        // plain icons right in the text colour. No pill or glass behind them.
         HStack(spacing: 0) {
             HStack(spacing: 0) { leading() }
-                .frame(width: side, alignment: .leading)
-            VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 if let wordmark {
-                    ShellWordmark(mode: wordmark)
+                    PhoneWordmarkPages(mode: wordmark)
                         .accessibilityAddTraits(.isHeader)
                 } else if let title, !title.isEmpty {
-                    Text(title)
+                    let text = Text(title)
                         .font(.system(size: sectionStyle ? 17 : 16, weight: .semibold))
                         .tracking(-0.2)
                         .foregroundColor(Color("TextPrimary"))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .accessibilityAddTraits(.isHeader)
+                    if let onTitleTap {
+                        Button {
+                            Haptics.light()
+                            onTitleTap()
+                        } label: {
+                            HStack(spacing: 5) {
+                                text
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(Color("TextSecondary"))
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(title), chat options")
+                        .accessibilityIdentifier("phoneChatTitleMenu")
+                    } else {
+                        text.accessibilityAddTraits(.isHeader)
+                    }
                 }
                 if let subtitle, !subtitle.isEmpty, wordmark == nil {
                     Text(subtitle)
@@ -45,18 +66,8 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
                         .lineLimit(1)
                 }
             }
-            .frame(maxWidth: .infinity)
-            HStack(spacing: 0) {
-                if Trailing.self == EmptyView.self {
-                    trailing()
-                } else {
-                    // The right-hand actions share one glass pill (D12).
-                    HStack(spacing: 2) { trailing() }
-                        .padding(.horizontal, 2)
-                        .polishGlass(cornerRadius: 22)
-                }
-            }
-            .frame(width: side, alignment: .trailing)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 0) { trailing() }
         }
         .frame(height: PhoneHeaderMetrics.barHeight)
         .padding(.horizontal, sectionStyle ? 12 : 6)
@@ -64,7 +75,110 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
             if botTint != nil {
                 BotWashedBackground().ignoresSafeArea(edges: .top)
             } else {
-                Color("BgPrimary")
+                Color("BgPrimary").ignoresSafeArea(edges: .top)
+            }
+        }
+    }
+}
+
+/// The mode wordmark with a small chevron. In Home, Code and ACI, tapping it
+/// opens that mode's pages (the same destinations as the drawer's rail rows).
+/// Bots has no pages, so it stays a plain wordmark.
+struct PhoneWordmarkPages: View {
+    let mode: ShellMode
+    @EnvironmentObject private var modeStore: AppModeStore
+
+    var body: some View {
+        if pages.isEmpty {
+            ShellWordmark(mode: mode)
+        } else {
+            Menu {
+                ForEach(pages, id: \.label) { page in
+                    Button {
+                        Haptics.selection()
+                        page.open()
+                    } label: {
+                        Label(page.label, systemImage: page.icon)
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    ShellWordmark(mode: mode)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(Color("TextSecondary"))
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(mode.label) pages")
+            .accessibilityIdentifier("phoneWordmarkPages")
+        }
+    }
+
+    private struct Page {
+        let label: String
+        let icon: String
+        let open: () -> Void
+    }
+
+    private var pages: [Page] {
+        func bar(_ label: String, _ icon: String, _ item: ModeBarItem) -> Page {
+            Page(label: label, icon: icon) { modeStore.selectBarItem(item) }
+        }
+        func aci(_ label: String, _ icon: String, _ tab: ACITab) -> Page {
+            Page(label: label, icon: icon) {
+                ACINavStore.shared.open(tab)
+                modeStore.selectBarItem(.aci)
+            }
+        }
+        switch mode {
+        case .home:
+            return [bar("Projects", "folder", .projects), bar("Artifacts", "doc.text", .artifacts),
+                    bar("Automation Tasks", "clock", .automation), bar("Catalog", "slider.horizontal.3", .customize)]
+        case .code:
+            return [bar("Projects", "folder", .projects), bar("Artifacts", "doc.text", .artifacts),
+                    bar("Automation Tasks", "clock", .automation)]
+        case .aci:
+            return [aci("MCP Apps", "macwindow", .apps), aci("ACI Extensions", "puzzlepiece.extension", .extensions),
+                    aci("Computers", "desktopcomputer", .computers),
+                    Page(label: "Teach", icon: "record.circle") {
+                        ACINavStore.shared.openTeach()
+                        modeStore.selectBarItem(.aci)
+                    }]
+        case .bots:
+            return [bar("Projects", "folder", .projects), bar("Artifacts", "doc.text", .artifacts)]
+        }
+    }
+}
+
+/// Plain header icons for screens that keep their own search and options
+/// (the Bots home): a search button and a sliders button with a popover,
+/// in the text colour, no glass behind them.
+struct PhonePlainSearchOptions<Options: View>: View {
+    @Binding var searching: Bool
+    var optionsActive: Bool
+    var searchLabel: String
+    var dotColor: Color? = nil
+    var optionsLabel: String
+    @ViewBuilder var options: () -> Options
+    @State private var optionsOpen = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            PhoneIconButton(systemName: "magnifyingglass", label: searchLabel) {
+                searching.toggle()
+            }
+            PhoneIconButton(systemName: "slider.horizontal.3", label: optionsLabel) {
+                optionsOpen = true
+            }
+            .overlay(alignment: .topTrailing) {
+                if optionsActive {
+                    Circle().fill(dotColor ?? Color("AccentPrimary")).frame(width: 7, height: 7).offset(x: -9, y: 9)
+                }
+            }
+            .popover(isPresented: $optionsOpen, arrowEdge: .top) {
+                options().presentationCompactAdaptation(.popover)
             }
         }
     }
@@ -78,6 +192,7 @@ extension PhoneHeader where Leading == PhoneMenuButton {
         wideSides: Bool = false,
         sectionStyle: Bool = false,
         wordmark: ShellMode? = nil,
+        onTitleTap: (() -> Void)? = nil,
         onMenu: @escaping () -> Void,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
@@ -86,7 +201,8 @@ extension PhoneHeader where Leading == PhoneMenuButton {
         self.wideSides = wideSides
         self.sectionStyle = sectionStyle
         self.wordmark = wordmark
-        self.leading = { PhoneMenuButton(round: sectionStyle, onOpen: onMenu) }
+        self.onTitleTap = onTitleTap
+        self.leading = { PhoneMenuButton(onOpen: onMenu) }
         self.trailing = trailing
     }
 }
@@ -249,5 +365,5 @@ struct PhoneOverviewButton: View {
 /// PhoneHeader's bar height without its generic parameters, for callers
 /// that need to size around it.
 enum PhoneHeaderMetrics {
-    static let barHeight: CGFloat = 52
+    static let barHeight: CGFloat = 44
 }

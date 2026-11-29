@@ -114,15 +114,15 @@ struct BotsModeRootView: View {
                 // screens keep their own navigation bars.
                 .toolbar(.hidden, for: .navigationBar)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    PhoneHeader(title: "Bots", wideSides: true, wordmark: .bots, onMenu: { onOpenSidebar?() }) {
+                    PhoneHeader(title: "Bots", wordmark: .bots, onMenu: { onOpenSidebar?() }) {
                         // One glass pill (the Projects and Artifacts pill): search
                         // the team + a sliders popover with layout and the actions.
-                        ProjectsPill(
+                        PhonePlainSearchOptions(
                             searching: $isSearching,
-                            filtersActive: store.waitingCount > 0,
+                            optionsActive: store.waitingCount > 0,
                             searchLabel: "Search bots",
                             dotColor: Theme.statusWarning,
-                            filterLabel: store.waitingCount > 0
+                            optionsLabel: store.waitingCount > 0
                                 ? "Bots options · \(store.waitingCount) waiting on you" : "Bots options"
                         ) {
                             BotsOptionsPopover(
