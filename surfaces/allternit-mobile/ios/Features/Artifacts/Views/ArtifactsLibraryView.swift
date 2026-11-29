@@ -41,6 +41,8 @@ struct ArtifactsLibraryView: View {
     @State private var introShowing = false
     @AppStorage("artifacts.recentSearches") private var recentSearchesRaw = ""
     @State private var searching = false
+    @State private var filterOpen = false
+    @State private var pinnedOnly = false
     @State private var importingPDF = false
     @State private var photoItem: PhotosPickerItem?
     @State private var choosingPhoto = false
@@ -56,17 +58,14 @@ struct ArtifactsLibraryView: View {
         ZStack(alignment: .bottom) {
             NavigationStack {
                 PolishedTabPage(title: "Artifacts", introKey: .artifacts, hero: { ArtifactsIntroHero() }) {
-                    if searching || !searchDraft.isEmpty {
-                        ProjectsSearchField(query: $searchDraft, placeholder: "Search artifacts")
-                    }
                     if searching, searchDraft.isEmpty, !recentSearches.isEmpty { recentSearchesList }
-                    kindTitleMenu
                     if let notice { noticeBar(notice) }
                     yourArtifacts
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable { await store.reload() }
                 .background(Color("BgPrimary").ignoresSafeArea())
+                .phoneTopSearch(active: $searching, query: $searchDraft, placeholder: "Search artifacts")
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         PhoneMenuButton(round: true, onOpen: { openLibraryDrawer($isSidebarOpen) })
@@ -74,22 +73,38 @@ struct ArtifactsLibraryView: View {
                             .allowsHitTesting(!introShowing)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        ProjectsPill(searching: $searching, filtersActive: filtersOn, searchLabel: "Search artifacts") { filterPopover }
-                            .blur(radius: introShowing ? PolishTokens.introScrimBlur : 0)
-                            .allowsHitTesting(!introShowing)
+                        // Search, then an empty 44 pt slot: the Filter button is
+                        // the overlay below so its menu can grow out of it.
+                        HStack(spacing: 8) {
+                            Button {
+                                Haptics.light()
+                                filterOpen = false
+                                searching = true
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 17))
+                                    .foregroundColor(Color("TextPrimary"))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Search artifacts")
+                            Color.clear.frame(width: 44, height: 44)
+                        }
+                        .blur(radius: introShowing ? PolishTokens.introScrimBlur : 0)
+                        .allowsHitTesting(!introShowing)
                     }
                 }
             }
-            // Floating "New artifact": keeps every item the old bar's menu had.
-            Button { Haptics.light(); choosingNew = true } label: {
-                NewArtifactPill()
+            PhoneNewPill(title: "New artifact", hidden: barHidden) { choosingNew = true }
+                .opacity(introShowing ? 0 : 1)
+                .allowsHitTesting(!introShowing)
+            if !(searching || !searchDraft.isEmpty) {
+                PhoneFilterMenu(open: $filterOpen, activeIcon: store.kind?.systemImage, dot: store.scope != .all || pinnedOnly || store.archived,
+                                accessibilityLabelText: "Filter artifacts") { filterMenuRows }
+                    .opacity(introShowing ? 0 : 1)
+                    .allowsHitTesting(!introShowing)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("New artifact")
-            .padding(.bottom, 14)
-            .hidesOnScroll(barHidden)
-            .opacity(introShowing ? 0 : 1)
-            .allowsHitTesting(!introShowing)
         }
         .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .background(Color("BgPrimary").ignoresSafeArea())
@@ -197,118 +212,46 @@ struct ArtifactsLibraryView: View {
 
     // MARK: - Chrome
 
-    private var filtersOn: Bool { store.scope != .all || store.kind != nil }
+    private enum Who { case all, pinned, yours, shared }
 
-    private var filterPopover: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-                    .padding(.bottom, 6)
-                popoverLabel("Show")
-                popoverCheck("Saved work", on: !store.archived) { setArchived(false) }
-                popoverCheck("Archive", on: store.archived) { setArchived(true) }
-                popoverLabel("Owner")
-                ForEach(ArtifactLibraryStore.Scope.allCases) { scope in
-                    popoverCheck(scope.label, on: store.scope == scope) {
-                        store.scope = scope
-                        Task { await store.reload() }
-                    }
-                }
-                popoverLabel("Kind")
-                popoverCheck(countLabel("All kinds", store.counts?.total), on: store.kind == nil) { setKind(nil) }
-                ForEach(ArtifactV2Kind.filterKinds) { kind in
-                    popoverCheck(countLabel(kind.label, store.counts?.byKind[kind.rawValue]), on: store.kind == kind) { setKind(kind) }
-                }
-            }
-            .padding(16)
+    private var who: Who {
+        if pinnedOnly { return .pinned }
+        switch store.scope { case .all: return .all; case .mine: return .yours; case .shared: return .shared }
+    }
+
+    private func setWho(_ value: Who) {
+        pinnedOnly = value == .pinned
+        let scope: ArtifactLibraryStore.Scope = value == .yours ? .mine : value == .shared ? .shared : .all
+        if store.scope != scope {
+            store.scope = scope
+            Task { await store.reload() }
         }
-        .frame(minWidth: 260, maxHeight: 460)
+    }
+
+    /// The Filter menu's rows: Who and Type (single-select, checkmarks). The
+    /// layout switch and the Archive toggle that lived in the old popover sit
+    /// at the bottom so nothing is lost.
+    @ViewBuilder
+    private var filterMenuRows: some View {
+        PhoneFilterGroupTitle(title: "Who")
+        PhoneFilterRow(title: "All", icon: "tray.full", selected: who == .all) { setWho(.all) }
+        PhoneFilterRow(title: "Pinned", icon: "pin", selected: who == .pinned) { setWho(.pinned) }
+        PhoneFilterRow(title: "Yours", icon: "person", selected: who == .yours) { setWho(.yours) }
+        PhoneFilterRow(title: "Shared with you", icon: "person.2", selected: who == .shared) { setWho(.shared) }
+        PhoneFilterGroupTitle(title: "Type")
+        PhoneFilterRow(title: countLabel("All types", store.counts?.total), icon: "square.grid.2x2", selected: store.kind == nil) { setKind(nil) }
+        ForEach(ArtifactV2Kind.filterKinds) { kind in
+            PhoneFilterRow(title: countLabel(kind.label, store.counts?.byKind[kind.rawValue]), icon: kind.systemImage, selected: store.kind == kind) { setKind(kind) }
+        }
+        PhoneFilterGroupTitle(title: "View")
+        OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 4)
+        PhoneFilterRow(title: "Archive", icon: "archivebox", selected: store.archived) { setArchived(!store.archived) }
     }
 
     private func countLabel(_ title: String, _ count: Int?) -> String {
         count.map { "\(title) · \($0)" } ?? title
-    }
-
-    /// "Artifacts ⌄": the same kind filter as the pill, from the page title
-    /// (PolishedTabPage takes a plain title string, so it sits just under it).
-    private var kindTitleMenu: some View {
-        Menu {
-            Button { setKind(nil) } label: {
-                Label(countLabel("All kinds", store.counts?.total), systemImage: store.kind == nil ? "checkmark" : "square.grid.2x2")
-            }
-            ForEach(ArtifactV2Kind.filterKinds) { kind in
-                Button { setKind(kind) } label: {
-                    Label(countLabel(kind.label, store.counts?.byKind[kind.rawValue]),
-                          systemImage: store.kind == kind ? "checkmark" : kind.systemImage)
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(store.kind?.label ?? "All kinds").font(.system(size: 15, weight: .semibold))
-                Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
-            }
-            .foregroundColor(Color("TextSecondary"))
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel("Filter artifacts by kind")
-    }
-
-    // MARK: Recent searches
-
-    private var recentSearches: [String] {
-        recentSearchesRaw.split(separator: "\n").map(String.init)
-    }
-
-    private func rememberSearch(_ text: String) {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        var list = recentSearches.filter { $0.caseInsensitiveCompare(t) != .orderedSame }
-        list.insert(t, at: 0)
-        recentSearchesRaw = list.prefix(8).joined(separator: "\n")
-    }
-
-    private var recentSearchesList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Recent").font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary"))
-                Spacer()
-                Button("Clear") { recentSearchesRaw = "" }.font(.caption.weight(.semibold))
-            }
-            .padding(.horizontal, 16).padding(.vertical, 6)
-            ForEach(recentSearches, id: \.self) { term in
-                Button { searchDraft = term } label: {
-                    HStack {
-                        Image(systemName: "clock.arrow.circlepath").foregroundColor(Color("TextTertiary"))
-                        Text(term).foregroundColor(Color("TextPrimary"))
-                        Spacer()
-                    }
-                    .font(.system(size: 15))
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    private func popoverLabel(_ text: String) -> some View {
-        Text(text).font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary")).padding(.top, 6)
-    }
-
-    private func popoverCheck(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title).font(.system(size: 15))
-                Spacer(minLength: 12)
-                if on { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)) }
-            }
-            .foregroundColor(Color("TextPrimary"))
-            .frame(minHeight: 40)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private func setKind(_ kind: ArtifactV2Kind?) {
@@ -549,12 +492,12 @@ struct ArtifactsLibraryView: View {
     // MARK: - Your artifacts
 
     private var filterLabel: String? {
-        let parts = [store.kind?.label,
+        let parts = [store.kind?.label, pinnedOnly ? "Pinned" : nil,
                      store.scope == .mine ? "Mine" : store.scope == .shared ? "Shared with me" : nil].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private var filtered: Bool { store.kind != nil || !store.searchText.isEmpty || store.scope != .all }
+    private var filtered: Bool { store.kind != nil || pinnedOnly || !store.searchText.isEmpty || store.scope != .all }
 
     private var allItems: [ArtifactV2Summary] { store.artifacts.compactMap(\.summary) }
 
@@ -565,7 +508,8 @@ struct ArtifactsLibraryView: View {
 
     /// The Apps chip lists only apps.
     private var items: [ArtifactV2Summary] {
-        show == .apps ? allItems.filter { appIds.contains($0.id) } : allItems
+        let base = show == .apps ? allItems.filter { appIds.contains($0.id) } : allItems
+        return pinnedOnly ? base.filter { pinsStore.isPinned($0.id) } : base
     }
 
     private var appMeta: [String: (updated: Date?, visibility: String)] {
@@ -613,7 +557,7 @@ struct ArtifactsLibraryView: View {
                     Button("Clear") {
                         store.archived = false
                         store.scope = .all
-                        store.kind = nil
+                        store.kind = nil; pinnedOnly = false
                         Task { await store.reload() }
                     }
                     .font(.system(size: 12.5, weight: .medium))
@@ -725,21 +669,14 @@ struct ArtifactsLibraryView: View {
                 action: ("Try again", retry)
             )
         case .loaded:
-            if items.isEmpty, let kind = store.kind, !store.archived, store.searchText.isEmpty, store.scope == .all {
-                Text(ArtifactTileFilter.emptyText(kind: kind, tile: selectedTile))
-                    .font(.system(size: 15))
-                    .foregroundColor(Color("TextSecondary"))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-                    .accessibilityAddTraits(.updatesFrequently)
-            } else if items.isEmpty, !filtered, !store.archived {
+            if items.isEmpty, !filtered, !store.archived {
                 ArtifactEmptyKinds(modes: newModes, busy: launcher.launching != nil, onPick: pick)
             } else if items.isEmpty {
                 stateMessage(
-                    icon: nil,
-                    title: filtered ? "Nothing matches" : store.archived ? "No archived artifacts" : "No artifacts yet",
+                    icon: filtered ? "square.stack.3d.up" : nil,
+                    title: filtered ? "No matching artifacts" : store.archived ? "No archived artifacts" : "No artifacts yet",
                     body: filtered
-                        ? "Try another filter or search."
+                        ? "Try a different filter"
                         : store.archived
                             ? "Archived work stays available here. Restore an artifact to return it to Saved work."
                             : "Ask for a doc, deck, sheet or page in any chat, pick an Output in the message box, or tap New artifact.",
@@ -767,6 +704,7 @@ struct ArtifactsLibraryView: View {
     }
 
     private func clearFilters() {
+        pinnedOnly = false
         store.scope = .all
         store.kind = nil
         searchDraft = ""
@@ -1201,21 +1139,6 @@ private struct ArtifactTilePressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? PolishTokens.pressPill : 1)
             .animation(reduceMotion ? nil : PolishTokens.press, value: configuration.isPressed)
-    }
-}
-
-/// The floating "New artifact" label: a glass pill (the Menu keeps every item).
-private struct NewArtifactPill: View {
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
-            Text("New artifact").font(.system(size: 16, weight: .semibold))
-        }
-        .foregroundStyle(PolishTokens.ink)
-        .padding(.horizontal, 22)
-        .frame(height: 48)
-        .polishGlass(cornerRadius: 24)
-        .contentShape(Capsule())
     }
 }
 
