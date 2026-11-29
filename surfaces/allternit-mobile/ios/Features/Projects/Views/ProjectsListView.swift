@@ -151,6 +151,8 @@ struct ProjectsListView: View {
                 .refreshable { await reload() }
                 .tracksScrollForHide($barHidden)
                 .phoneTopSearch(active: $isSearching, query: $searchText, placeholder: "Search projects")
+                // The docked title stops left of the three-icon capsule.
+                .dockTrailingReserve(16 + 3 * 44 + 2 * 8 + 12)
                 PhoneNewPill(title: "New project", hidden: barHidden) { newProjectTapped() }
                     .opacity(introShowing ? 0 : 1)
                     .allowsHitTesting(!introShowing)
@@ -175,8 +177,9 @@ struct ProjectsListView: View {
                     PhoneMenuButton(round: true, onOpen: openMenu)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Search, then an empty 44 pt slot: the Filter button is the
-                    // overlay on the stack so its menu can grow out of it.
+                    // The capsule: Search, an empty 44 pt slot (the Filter
+                    // button is the overlay on the stack so its menu can grow
+                    // out of it), then View (List → Grid → Deck).
                     HStack(spacing: 8) {
                         Button {
                             Haptics.light()
@@ -192,6 +195,8 @@ struct ProjectsListView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Search projects")
                         Color.clear.frame(width: 44, height: 44)
+                        PhoneViewButton(raw: $layoutRaw, fallback: .grid)
+                            .frame(width: 44, height: 44)
                     }
                     .blur(radius: introShowing ? PolishTokens.introScrimBlur : 0)
                     .allowsHitTesting(!introShowing)
@@ -218,7 +223,7 @@ struct ProjectsListView: View {
             if onRoot && !introShowing && !(isSearching || !searchText.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: category == .all ? nil : category.icon,
                                 dot: pinnedOnly || sortBy != .recent || showArchived,
-                                accessibilityLabelText: "Filter projects") { filterMenuRows }
+                                accessibilityLabelText: "Filter projects", trailingOffset: 52) { filterMenuRows }
             }
         }
         .environmentObject(navigator)
@@ -291,8 +296,8 @@ struct ProjectsListView: View {
     /// The list is the stack's root (no project page pushed).
     private var onRoot: Bool { navigator.path.isEmpty && detailProject == nil && codeDetail == nil }
 
-    /// The Filter menu's rows (single-select groups with checkmarks). List ·
-    /// Grid · Deck and Show archived sit under View, so nothing is lost.
+    /// The Filter menu's rows (single-select groups with checkmarks) and Show
+    /// archived. List · Grid · Deck is the capsule's View button.
     @ViewBuilder
     private var filterMenuRows: some View {
         PhoneFilterGroupTitle(title: "Who")
@@ -308,10 +313,7 @@ struct ProjectsListView: View {
         ForEach(Sort.allCases, id: \.self) { option in
             PhoneFilterRow(title: option.label, selected: sortBy == option) { sortBy = option }
         }
-        PhoneFilterGroupTitle(title: "View")
-        OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 4)
+        PhoneFilterGroupTitle(title: "Show")
         PhoneFilterRow(title: "Show archived · \(allProjects.filter(\.isArchived).count)", icon: "archivebox",
                        selected: showArchived) { showArchived.toggle() }
     }

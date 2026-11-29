@@ -21,6 +21,7 @@ struct ChatView: View {
     @State private var isChatMenuOpen = false
     @State private var isBrainCapturePresented = false
     @State private var isSaveTestCasePresented = false
+    @State private var isRunOnPhonePresented = false
     @State private var menuError: String?
 
     private var menuItems: [ChatMenuItem] {
@@ -44,16 +45,24 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // G1: no ⋯ and no New here. The open chat's title opens its own
-            // menu (Share link, Pin, Save as test case, Archive).
+            // Batch 2 standard header: ☰ left, the capsule right with
+            // Sessions · Pages. No Search or Filter on a mode home. The open
+            // chat's title opens its own menu (Share link, Pin, Save as test
+            // case, Archive), so chat actions stay one tap away.
             PhoneHeader(
                 title: title,
-                // Home's launch: the A://TERNIT pixel wordmark, left, with the pages menu.
-                wordmark: viewModel.messages.isEmpty ? .home : nil,
                 onTitleTap: viewModel.currentSessionId != nil ? { isChatMenuOpen = true } : nil,
                 onMenu: { isSidebarOpen = true }
             ) {
-                EmptyView()
+                PhoneHeaderCapsule {
+                    // Home's Sessions view: every session, the same screen
+                    // the rail's Recents › View all opens (.shellOpenOverview).
+                    CodeSessionsButton(label: "Sessions") {
+                        NotificationCenter.default.post(name: .shellOpenOverview, object: nil)
+                    }
+                    PhonePagesButton(mode: .home)
+                }
+                .padding(.trailing, 10)
             }
             .popover(isPresented: $isChatMenuOpen, attachmentAnchor: .point(.leading), arrowEdge: .top) {
                 ChatMenuPopover(items: menuItems, onSelect: selectMenuItem, onClose: { isChatMenuOpen = false })
@@ -80,6 +89,21 @@ struct ChatView: View {
         }
         .sheet(isPresented: $isBrainCapturePresented) {
             BrainCaptureSheet()
+        }
+        // "Run on my phone" from the chat menu: the menu closes, then the
+        // row's states (no phone, offline, pick a phone) show here and the
+        // sheet closes once a phone is armed.
+        .sheet(isPresented: $isRunOnPhonePresented) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Run on my phone")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                RunOnPhoneRow(onArmed: { isRunOnPhonePresented = false })
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
         }
         .alert("Couldn't archive this chat", isPresented: Binding(
             get: { menuError != nil },
@@ -130,10 +154,7 @@ struct ChatView: View {
 
     private func selectMenuItem(_ item: ChatMenuItem) {
         switch item {
-        case .runOnPhone:
-            // RunOnPhoneRow draws and runs itself inside the menu.
-            break
-        case .captureToBrain, .shareLink, .saveTestCase:
+        case .runOnPhone, .captureToBrain, .shareLink, .saveTestCase:
             isChatMenuOpen = false
             Task { @MainActor in
                 // Let the popover finish closing before a sheet comes up.
@@ -141,6 +162,7 @@ struct ChatView: View {
                 switch item {
                 case .shareLink: isShareLinkPresented = true
                 case .captureToBrain: isBrainCapturePresented = true
+                case .runOnPhone: isRunOnPhonePresented = true
                 default: isSaveTestCasePresented = true
                 }
             }
@@ -176,10 +198,10 @@ private struct ChatMenuPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            // Every row closes the menu (selectMenuItem); Run on my phone
+            // opens its own sheet after the menu is gone.
             ForEach(items, id: \.self) { item in
-                if item == .runOnPhone {
-                    RunOnPhoneRow(onArmed: onClose)
-                } else {
+                Group {
                     Button(action: { onSelect(item) }) {
                         HStack(spacing: 12) {
                             Image(systemName: icon(item))

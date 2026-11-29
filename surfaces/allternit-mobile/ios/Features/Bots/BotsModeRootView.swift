@@ -94,10 +94,6 @@ struct BotsModeRootView: View {
     @StateObject private var navigator = BotNavigator()
     @ObservedObject private var colors = BotColorStore.shared
     @State private var isConnectionsPresented = false
-    @State private var isThreadsPresented = false
-    @State private var isSearching = false
-    @State private var searchQuery = ""
-    @State private var threadToOpen: BotThread?
     @StateObject private var pause = BotPauseModel()
 
     /// Opens the shell drawer (the edge swipe also works).
@@ -114,36 +110,38 @@ struct BotsModeRootView: View {
                 // screens keep their own navigation bars.
                 .toolbar(.hidden, for: .navigationBar)
                 .safeAreaInset(edge: .top, spacing: 0) {
+                    // Batch 2 standard header: ☰, the BOTS wordmark, and the
+                    // capsule with Sessions · Pages. No Search or Filter on a
+                    // mode home: search lives in the Bot sessions view. Office,
+                    // Pause all and Connections (the old sliders popover) are
+                    // rows under the pages.
                     PhoneHeader(title: "Bots", wordmark: .bots, onMenu: { onOpenSidebar?() }) {
-                        // One glass pill (the Projects and Artifacts pill): search
-                        // the team + a sliders popover with layout and the actions.
-                        PhonePlainSearchOptions(
-                            searching: $isSearching,
-                            optionsActive: store.waitingCount > 0,
-                            searchLabel: "Search bots",
-                            dotColor: Theme.statusWarning,
-                            optionsLabel: store.waitingCount > 0
-                                ? "Bots options · \(store.waitingCount) waiting on you" : "Bots options"
-                        ) {
-                            BotsOptionsPopover(
-                                waiting: store.waitingCount,
-                                paused: pause.paused,
-                                onThreads: { isThreadsPresented = true },
-                                onOffice: { navigator.open(.office) },
-                                onTogglePause: { Task { await pause.toggle() } },
-                                onConnections: { isConnectionsPresented = true }
-                            )
+                        PhoneHeaderCapsule {
+                            CodeSessionsButton(label: store.waitingCount > 0
+                                               ? "Bot sessions, \(store.waitingCount) waiting on you" : "Bot sessions") {
+                                navigator.open(.threads(botId: nil))
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                if store.waitingCount > 0 {
+                                    Circle().fill(Theme.statusWarning).frame(width: 7, height: 7)
+                                        .offset(x: -8, y: 9).accessibilityHidden(true)
+                                }
+                            }
+                            PhonePagesButton(mode: .bots, actionsTitle: "BOTS", actions: [
+                                PhonePageAction("Office", icon: "building.2") { navigator.open(.office) },
+                                PhonePageAction(pause.paused ? "Resume all bots" : "Pause all bots",
+                                                icon: pause.paused ? "play.circle.fill" : "pause.circle") {
+                                    Task { await pause.toggle() }
+                                },
+                                PhonePageAction("Connections", icon: "square.grid.2x2") { isConnectionsPresented = true },
+                            ])
                         }
+                        .padding(.trailing, 10)
                     }
                     .environment(\.botTint, colors.activeHex)
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    VStack(spacing: 0) {
-                        if pause.paused { PausedBanner() }
-                        if isSearching || !searchQuery.isEmpty {
-                            ProjectsSearchField(query: $searchQuery, placeholder: "Search bots")
-                        }
-                    }
+                    if pause.paused { PausedBanner() }
                 }
                 .task { await pause.refresh() }
                 .navigationDestination(for: BotRoute.self) { route in
@@ -154,26 +152,6 @@ struct BotsModeRootView: View {
         .tint(Color("AccentPrimary"))
         .sheet(isPresented: $isConnectionsPresented) {
             ConnectorsListView()
-        }
-        // The thread opens once the sheet is gone: pushing while it closes
-        // is dropped on a device.
-        .sheet(isPresented: $isThreadsPresented, onDismiss: {
-            if let thread = threadToOpen {
-                threadToOpen = nil
-                navigator.openThread(thread)
-            }
-        }) {
-            NavigationStack {
-                BotThreadsOverview(botId: nil, title: "Welcome back.") { thread in
-                    threadToOpen = thread
-                    isThreadsPresented = false
-                }
-                .background(Color("BgPanel"))
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { isThreadsPresented = false } }
-                }
-            }
-            .presentationDetents([.medium, .large])
         }
         .onAppear(perform: openPendingBot)
         .onChange(of: navigator.path) { _, path in store.focusedBotId = path.last?.focusedBotId }
@@ -253,7 +231,7 @@ struct BotsModeRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color("BgPrimary"))
         } else {
-            BotLaunchpadView(searchQuery: searchQuery)
+            BotLaunchpadView(searchQuery: "")
         }
     }
 }
@@ -395,66 +373,5 @@ struct PausedBanner: View {
             .padding(.vertical, 10)
             .background(Theme.statusWarning.opacity(0.18))
             .accessibilityAddTraits(.isStaticText)
-    }
-}
-
-/// The Bots home's sliders popover: the actions that
-/// used to be four header icons (Threads, Office, Pause, Connections).
-struct BotsOptionsPopover: View {
-    let waiting: Int
-    let paused: Bool
-    let onThreads: () -> Void
-    let onOffice: () -> Void
-    let onTogglePause: () -> Void
-    let onConnections: () -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            row("Threads", icon: "checklist", badge: waiting,
-                label: waiting > 0 ? "Threads, \(waiting) waiting on you" : "Threads",
-                id: "botsOptionsThreads", action: onThreads)
-            row("Office", icon: "building.2", label: "Office", id: "botsOptionsOffice", action: onOffice)
-            row(paused ? "Resume all bots" : "Pause all bots",
-                icon: paused ? "play.circle.fill" : "pause.circle",
-                label: paused ? "Resume all bots" : "Pause all bots",
-                id: "botsOptionsPause", action: onTogglePause)
-            row("Connections", icon: "square.grid.2x2", label: "Connections, the apps your bots can use",
-                id: "botsOptionsConnections", action: onConnections)
-        }
-        .padding(12)
-        .frame(minWidth: 260)
-    }
-
-    private func row(_ title: String, icon: String, badge: Int = 0, label: String, id: String,
-                     action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.selection()
-            dismiss()
-            // A sheet or push started while the popover closes is dropped.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: action)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon).frame(width: 22)
-                Text(title)
-                Spacer(minLength: 8)
-                if badge > 0 {
-                    Text("\(badge)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: 18, minHeight: 18)
-                        .background(Capsule().fill(Theme.statusWarning))
-                        .accessibilityHidden(true)
-                }
-            }
-            .font(.system(size: 16))
-            .foregroundColor(Color("TextPrimary"))
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(id)
     }
 }

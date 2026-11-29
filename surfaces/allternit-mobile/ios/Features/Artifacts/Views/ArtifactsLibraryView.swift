@@ -105,6 +105,8 @@ struct ArtifactsLibraryView: View {
                 .refreshable { await store.reload() }
                 .background(Color("BgPrimary").ignoresSafeArea())
                 .phoneTopSearch(active: $searching, query: $searchDraft, placeholder: "Search artifacts")
+                // The docked title stops left of the three-icon capsule.
+                .dockTrailingReserve(16 + 3 * 44 + 2 * 8 + 12)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         PhoneMenuButton(round: true, onOpen: { openLibraryDrawer($isSidebarOpen) })
@@ -112,8 +114,9 @@ struct ArtifactsLibraryView: View {
                             .allowsHitTesting(!introShowing)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        // Search, then an empty 44 pt slot: the Filter button is
-                        // the overlay below so its menu can grow out of it.
+                        // The capsule: Search, an empty 44 pt slot (the Filter
+                        // button is the overlay below so its menu can grow out
+                        // of it), then View (Grid → List → Deck).
                         HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
@@ -129,6 +132,8 @@ struct ArtifactsLibraryView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Search artifacts")
                             Color.clear.frame(width: 44, height: 44)
+                            PhoneViewButton(raw: $layoutRaw, fallback: .grid, options: [.grid, .list, .deck])
+                                .frame(width: 44, height: 44)
                         }
                         .blur(radius: introShowing ? PolishTokens.introScrimBlur : 0)
                         .allowsHitTesting(!introShowing)
@@ -140,7 +145,7 @@ struct ArtifactsLibraryView: View {
                 .allowsHitTesting(!introShowing)
             if !(searching || !searchDraft.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: store.kind?.systemImage, dot: store.scope != .all || pinnedOnly || store.archived,
-                                accessibilityLabelText: "Filter artifacts") { filterMenuRows }
+                                accessibilityLabelText: "Filter artifacts", trailingOffset: 52) { filterMenuRows }
                     .opacity(introShowing ? 0 : 1)
                     .allowsHitTesting(!introShowing)
             }
@@ -267,9 +272,8 @@ struct ArtifactsLibraryView: View {
         }
     }
 
-    /// The Filter menu's rows: Who and Type (single-select, checkmarks). The
-    /// layout switch and the Archive toggle that lived in the old popover sit
-    /// at the bottom so nothing is lost.
+    /// The Filter menu's rows: Who and Type (single-select, checkmarks), and
+    /// the Archive toggle. Grid · List · Deck is the capsule's View button.
     @ViewBuilder
     private var filterMenuRows: some View {
         PhoneFilterGroupTitle(title: "Who")
@@ -282,10 +286,7 @@ struct ArtifactsLibraryView: View {
         ForEach(ArtifactV2Kind.filterKinds) { kind in
             PhoneFilterRow(title: countLabel(kind.label, store.counts?.byKind[kind.rawValue]), icon: kind.systemImage, selected: store.kind == kind) { setKind(kind) }
         }
-        PhoneFilterGroupTitle(title: "View")
-        OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 4)
+        PhoneFilterGroupTitle(title: "Show")
         PhoneFilterRow(title: "Archive", icon: "archivebox", selected: store.archived) { setArchived(!store.archived) }
     }
 

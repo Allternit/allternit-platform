@@ -277,21 +277,27 @@ struct CodeModeView: View {
             headerTitle(ink: ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Panes belong to a session: only once the thread has one.
-            if inThread && activeSessionId != nil && !shellOpen {
-                panesMenu(ink: ink)
-            }
-            // Code home and threads: the Code sessions view, grown out of
-            // this icon. The shell has none (Back instead).
+            // Batch 2: the view's icons sit in ONE capsule on the right.
+            // Code home: Sessions · Code⇄Terminal · Pages. A thread: Panes ·
+            // session ⋯ · Code⇄Terminal. The shell has none (Back instead).
             if !shellOpen {
-                if inThread {
-                    sessionActionsMenu(ink: ink)
-                } else {
-                    CodeSessionsButton(tint: darkChrome ? .white : ink) { openSessionsView() }
-                        .modifier(CodeSessionsZoomSource(namespace: sessionsZoom))
+                PhoneHeaderCapsule(dark: darkChrome) {
+                    if inThread {
+                        // Panes belong to a session: only once the thread has one.
+                        if activeSessionId != nil { panesMenu(ink: ink) }
+                        sessionActionsMenu(ink: ink)
+                    } else {
+                        // The Code sessions view, grown out of this icon.
+                        CodeSessionsButton(tint: darkChrome ? .white : ink) { openSessionsView() }
+                            .modifier(CodeSessionsZoomSource(namespace: sessionsZoom))
+                    }
+                    // Code <-> Terminal, always visible (it left the composer).
+                    CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)
+                    if !inThread {
+                        PhonePagesButton(mode: .code, tint: ink)
+                    }
                 }
-                // Code <-> Terminal, always visible (it left the composer).
-                CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)
+                .padding(.trailing, 10)
             }
         }
         .padding(.horizontal, 6)
@@ -358,9 +364,9 @@ struct CodeModeView: View {
             .disabled(activeSessionId == nil)
             .accessibilityLabel("Session: \(threadTitle)")
         } else {
-            // Launchpad: the GIZZI CODE wordmark; tap opens Code's pages
-            // (Projects, Artifacts, Automation Tasks), like Home.
-            PhoneWordmarkPages(mode: .code)
+            // Launchpad: the GIZZI CODE wordmark, plain (no ⌄). Code's pages
+            // are the capsule's Pages icon.
+            ShellWordmark(mode: .code)
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -389,7 +395,7 @@ struct CodeModeView: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17))
                 .foregroundColor(ink)
-                .frame(width: 44, height: 44)
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
         }
         .disabled(activeSessionId == nil)
         .accessibilityLabel("Session actions")
@@ -464,7 +470,7 @@ struct CodeModeView: View {
             Image(systemName: "rectangle.split.3x1")
                 .font(.system(size: 17))
                 .foregroundColor(ink)
-                .frame(width: 44, height: 44)
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
         }
         .accessibilityLabel("Panes")
     }
@@ -963,7 +969,7 @@ struct CodeViewMenu: View {
             Image(systemName: current.icon)
                 .font(.system(size: 15))
                 .foregroundColor(tint)
-                .frame(width: 40, height: 40)
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("View: \(current.label)")
