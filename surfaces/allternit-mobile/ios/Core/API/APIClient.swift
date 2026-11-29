@@ -416,6 +416,22 @@ final class APIClient: @unchecked Sendable {
     /// the proxy envelope, exactly like the web interceptor (which builds
     /// same-origin `/api/*` URLs and forwards `runtimePath(url)`).
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let result = try await sendOnce(request)
+        // 401 with a Bearer: one silent token refresh and one retry. If the
+        // refresh fails the sign-in sheet opens (AuthManager); the 401 below
+        // is then returned as is.
+        guard let http = result.1 as? HTTPURLResponse, http.statusCode == 401,
+              !SampleURLProtocol.handles(request.url),
+              let header = request.value(forHTTPHeaderField: "Authorization"),
+              header.hasPrefix("Bearer ") else { return result }
+        let rejected = String(header.dropFirst("Bearer ".count))
+        guard let fresh = await AuthManager.shared.recoverFromUnauthorized(rejectedToken: rejected) else { return result }
+        var retry = request
+        retry.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
+        return try await sendOnce(retry)
+    }
+
+    private func sendOnce(_ request: URLRequest) async throws -> (Data, URLResponse) {
         // `-sample-workspace` (DEBUG): SampleURLProtocol answers every call,
         // whatever the route or computer.
         if SampleURLProtocol.handles(request.url) {
