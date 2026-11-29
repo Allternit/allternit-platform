@@ -137,39 +137,34 @@ struct OnYourComputerRow: View {
         let job = store.adoptJobs[session.sessionId]
         let progress = job.flatMap { $0.finished ? nil : OnYourComputer.jobStateText($0.state) }
         let failure = job.flatMap { $0.state == "failed" ? OnYourComputer.moveErrorText(code: $0.code, message: $0.error) : nil }
-        let flags = OnYourComputer.flagChips(session.carriedFlags)
         let detail = [OnYourComputer.basename(session.cwd), OnYourComputer.appLine(session),
                       OnYourComputer.statusWord(session.status)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                Text(OnYourComputer.harnessName(session.harness))
-                    .font(.system(size: 10, weight: .semibold))
+        let model = SessionCardModel(
+            runtime: session.harness.lowercased(),
+            title: name,
+            subtitle: "\(OnYourComputer.harnessName(session.harness)) · \(session.machineName.isEmpty ? "Your computer" : session.machineName)",
+            status: OnYourComputer.statusWord(session.status),
+            tone: session.status == "busy" ? .working : (session.status == "blocked" ? .waiting : .idle),
+            preview: nil,
+            chips: SessionCardChips.from(flags: session.carriedFlags)
+        )
+        SessionCardView(
+            model: model,
+            layout: layout,
+            working: session.status == "busy",
+            accent: GizziCodeWordmark.coral,
+            title: {
+                Text(name).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(2)
+            },
+            menu: { moreMenu(set.actions) },
+            footer: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(detail)
+                    .font(.system(size: 12))
                     .foregroundColor(Color("TextSecondary"))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color("BgTertiary"))
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    .padding(.top, 2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
-                        .font(.system(size: 15))
-                        .foregroundColor(Color("TextPrimary"))
-                        .lineLimit(1)
-                    Text(detail)
-                        .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 8, height: 8)
-                    .padding(.top, 6)
-                    .accessibilityHidden(true)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(OnYourComputer.harnessName(session.harness)), \(name), \(detail)")
+                    .lineLimit(1)
+                    .accessibilityLabel("\(OnYourComputer.harnessName(session.harness)), \(name), \(detail)")
 
             if OnYourComputer.isBlocked(session) {
                 Text("Needs you · \(OnYourComputer.blockedLabel(since: session.blockedSince))")
@@ -180,9 +175,6 @@ struct OnYourComputerRow: View {
                     .background(Theme.statusWarning.opacity(0.14))
                     .clipShape(Capsule())
                     .accessibilityIdentifier("onYourComputer-blocked-\(session.sessionId)")
-            }
-            if !flags.isEmpty {
-                FlowChips(label: "Keeps:", chips: flags)
             }
             if set.openElsewhere {
                 Text(OnYourComputer.openElsewhereText(session.holders))
@@ -207,12 +199,8 @@ struct OnYourComputerRow: View {
                 paneButtons
             }
         }
-        .padding(.vertical, layout == .list ? 10 : 0)
-        .padding(layout == .list ? 0 : 10)
-        .frame(maxWidth: .infinity, maxHeight: layout == .deck ? .infinity : nil, alignment: .topLeading)
-        .background(layout == .list ? Color.clear : Color("BgPanel"))
-        .clipShape(RoundedRectangle(cornerRadius: layout == .list ? 0 : 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color("BorderSubtle"), lineWidth: layout == .list ? 0 : 1))
+            }
+        )
         .animation(reduced ? nil : .easeOut(duration: 0.2), value: job)
         .sheet(isPresented: $steering) {
             SteerSheet(session: session, name: name, store: store, onDone: { steering = false })
@@ -302,6 +290,25 @@ struct OnYourComputerRow: View {
                 }
             }
         }
+    }
+
+    /// The visible ⋯ on the card: the same actions as the buttons below.
+    private func moreMenu(_ actions: [OnYourComputer.RowAction]) -> some View {
+        Menu {
+            ForEach(actions, id: \.self) { action in
+                Button(action.label) { run(action) }
+            }
+            if let id = session.terminalId, !id.isEmpty {
+                Button("Open") { Haptics.light(); onOpenTerminal(id, name) }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(Color("TextTertiary"))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("More for \(name)")
     }
 
     private func run(_ action: OnYourComputer.RowAction) {
