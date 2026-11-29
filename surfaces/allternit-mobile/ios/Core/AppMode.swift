@@ -48,15 +48,20 @@ enum ShellMode: String, CaseIterable, Sendable {
         }
     }
 
-    /// SF Symbols for the web's Phosphor House / Robot / TerminalWindow / Globe.
-    var icon: String {
+    /// The custom glyph this mode draws (ModeGlyphView in AnimatedGlyph.swift,
+    /// from glyphs-mode.json). No SF Symbol: Home, Bots, Code and ACI are
+    /// Allternit's own marks, same as web ModeGlyph.tsx.
+    var glyph: ModeGlyphKind {
         switch self {
-        case .home: return "house.fill"
-        case .bots: return "cpu.fill"
-        case .code: return "terminal.fill"
-        case .aci: return "globe"
+        case .home: return .home
+        case .bots: return .bots
+        case .code: return .code
+        case .aci: return .aci
         }
     }
+
+    /// Glyph id ("glyph.home"), not an SF Symbol name. Draw with `ModeGlyphView(kind: glyph)`.
+    var icon: String { "glyph.\(rawValue)" }
 
     /// The root section a mode opens on (phone-nav.ts MODE_SECTION).
     var rootTab: ModeBarItem {
