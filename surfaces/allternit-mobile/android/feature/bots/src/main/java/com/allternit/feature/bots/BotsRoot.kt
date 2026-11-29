@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -338,6 +339,7 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     var query by remember { mutableStateOf("") }
     var optionsOpen by remember { mutableStateOf(false) }
     var threadsOpen by remember { mutableStateOf(false) }
+    var newProjectOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(launch) {
         if (launch.resetRoot) nav.reset()
@@ -410,6 +412,7 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
         waiting = store.waitingCount, paused = pause.paused,
         onDismiss = { optionsOpen = false },
         onThreads = { optionsOpen = false; threadsOpen = true },
+        onNewProject = { optionsOpen = false; newProjectOpen = true },
         onOffice = if (host.officeFloor != null) ({ optionsOpen = false; nav.open(BotRoute.Office) }) else null,
         onHub = { optionsOpen = false; nav.open(BotRoute.Hub) },
         onDecisions = { optionsOpen = false; nav.open(BotRoute.Decisions) },
@@ -419,6 +422,18 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
         onTogglePause = { scope.launch { pause.toggle() } },
         onConnections = { optionsOpen = false; host.openConnections() },
     )
+    // SPEC batch 2 section 6: Bots New project is the regular New project sheet; the create call is BotsApi.createProject
+    // (kind bot), and the project opens by its id.
+    if (newProjectOpen) com.allternit.feature.projects.NewProjectSheet(onDismiss = { newProjectOpen = false }, modes = listOf(com.allternit.feature.projects.ProjectMode.Bot)) { _, title, description ->
+        when (val r = BotsApi.createProject(BotsApi.NewProjectKind.Bot, title, description)) {
+            is BotsResult.Ok -> {
+                store.refreshProjects()
+                store.projects.firstOrNull { it.id == r.value }?.let { nav.open(BotRoute.Project(it)) }
+                Result.success(Unit)
+            }
+            is BotsResult.Failed -> Result.failure(IllegalStateException(r.message))
+        }
+    }
     if (threadsOpen) LibrarySheet(title = "Threads", testTag = "botsThreadsSheet", onDismiss = { threadsOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { threadsOpen = false }) {
         BotThreadsOverview(store, botId = null, title = "Welcome back.", modifier = Modifier.heightIn(max = 620.dp)) { t -> threadsOpen = false; nav.openThread(t) }
     }
@@ -437,11 +452,12 @@ private fun PausedBanner() {
 /** iOS BotsOptionsPopover as a sheet (no menus): Threads, Agent hub, Decisions, Activity, Pause, Connections. */
 @Composable
 private fun BotsOptionsSheet(
-    waiting: Int, paused: Boolean, onDismiss: () -> Unit, onThreads: () -> Unit, onOffice: (() -> Unit)?, onHub: () -> Unit, onDecisions: () -> Unit,
+    waiting: Int, paused: Boolean, onDismiss: () -> Unit, onThreads: () -> Unit, onNewProject: () -> Unit, onOffice: (() -> Unit)?, onHub: () -> Unit, onDecisions: () -> Unit,
     onActivity: () -> Unit, onTeamReplay: () -> Unit, onGroups: () -> Unit, onTogglePause: () -> Unit, onConnections: () -> Unit,
 ) {
     LibrarySheet(title = "Bots options", testTag = "botsOptionsSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
         RowGroup(Modifier.padding(vertical = 8.dp)) {
+            NavRow("New project", DesignR.drawable.ph_plus, null, "botsOptionsNewProject", last = false, onClick = onNewProject)
             NavRow("Threads", com.allternit.core.design.R.drawable.ph_list, if (waiting > 0) "$waiting waiting" else null, "botsOptionsThreads", last = false, onClick = onThreads)
             if (onOffice != null) NavRow("Office", com.allternit.core.design.R.drawable.ph_house, null, "botsOptionsOffice", last = false, onClick = onOffice)
             NavRow("Agent hub", com.allternit.core.design.R.drawable.ph_squares_four, null, "botsOptionsHub", last = false, onClick = onHub)
@@ -482,7 +498,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
 
     val bots = store.bots
     val mainBot = bots.firstOrNull { it.isMainBot }
-    val mainName = mainBot?.displayName ?: "A://"
+    val mainName = mainBot?.displayName ?: "Gizzi"
     val selected = selectedBotId?.let { id -> bots.firstOrNull { it.id == id } }
 
     fun statusOf(b: BotRecord): RosterStatus = when {
@@ -512,7 +528,8 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
             }
         }
     }
-    val showsEmpty = bots.isEmpty() && !store.agentsLoading && needle.isEmpty()
+    // Bots home E always: with no session rows the page shows one calm row and the templates, never a whole-page empty state.
+    val showsEmpty = bots.none { !it.isMainBot } && !store.agentsLoading && needle.isEmpty()
     LaunchedEffect(showsEmpty) {
         if (showsEmpty && templates.isEmpty()) {
             // Offline or an empty answer: the bundled template catalog, so "Build your team" never shows no rows.
@@ -576,30 +593,33 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
 
     Column(modifier.fillMaxWidth()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp).testTag("botsOverview"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (showsEmpty) EmptyTeam(templates.take(3), onTemplate = ::createFromTemplate) { newBotPicker = true; newBotOpen = true }
-            else {
-                mainBot?.takeIf { matches(it) }?.let { MainBotHeader(it, statusOf(it), latestThread(it)?.let { t -> t.statusLine?.takeIf { l -> l.isNotEmpty() } ?: t.displayTitle } ?: it.tagline) { nav.open(BotRoute.Chat(it.id, null)) } }
-                sections.forEach { (head, list) ->
-                    val (key, title) = head
-                    val folded = key in collapsed
-                    Column {
-                        val view = LocalView.current
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 36.dp).testTag("botsGroup$key")
-                                .clickable(role = Role.Button, onClickLabel = if (folded) "Expand $title" else "Collapse $title") { Haptics.perform(view, Haptics.Kind.Tap); collapsed = if (folded) collapsed - key else collapsed + key }
-                                .padding(horizontal = 20.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(title, color = c.textTertiary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_down), null, tint = c.textTertiary, modifier = Modifier.size(11.dp).rotate(if (folded) -90f else 0f))
-                        }
-                        if (!folded) list.forEach { b ->
-                            SessionRow(b, runtimeTag(b), latestThread(b), statusOf(b)) { nav.open(BotRoute.Chat(b.id, null)) }
-                        }
+            val gizzi = "gizzi".contains(needle)
+            if (mainBot != null) { if (matches(mainBot)) MainBotHeader(mainBot, statusOf(mainBot), latestThread(mainBot)?.let { t -> t.statusLine?.takeIf { l -> l.isNotEmpty() } ?: t.displayTitle } ?: mainBot.tagline) { nav.open(BotRoute.Chat(mainBot.id, null)) } }
+            else if (needle.isEmpty() || gizzi) DefaultMainBotHeader()
+            sections.forEach { (head, list) ->
+                val (key, title) = head
+                val folded = key in collapsed
+                Column {
+                    val view = LocalView.current
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 36.dp).testTag("botsGroup$key")
+                            .clickable(role = Role.Button, onClickLabel = if (folded) "Expand $title" else "Collapse $title") { Haptics.perform(view, Haptics.Kind.Tap); collapsed = if (folded) collapsed - key else collapsed + key }
+                            .padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(title, color = c.textTertiary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_down), null, tint = c.textTertiary, modifier = Modifier.size(11.dp).rotate(if (folded) -90f else 0f))
+                    }
+                    if (!folded) list.forEach { b ->
+                        SessionRow(b, runtimeTag(b), latestThread(b), statusOf(b)) { nav.open(BotRoute.Chat(b.id, null)) }
                     }
                 }
-                NewBotRow { newBotOpen = true }
             }
+            if (sections.isEmpty() && needle.isEmpty()) {
+                EmptyRow(if (store.agentsLoading) "Loading your bots\u2026" else "No bot sessions yet")
+                if (showsEmpty) TemplatesSection(templates.take(3), onTemplate = ::createFromTemplate)
+            }
+            NewBotRow { newBotPicker = bots.isEmpty(); newBotOpen = true }
         }
         // One small chip above the composer, never a second full-width banner (the composer's own no-computer card is off on this page).
         if (store.agentsError?.isNotBlank() == true || host.noComputer()) ComputerChip("Can't reach your computer")
@@ -742,15 +762,21 @@ private fun NewBotRow(onClick: () -> Unit) {
     }
 }
 
-/** No bots yet: "Build your team" with up to three templates and New bot (iOS emptyTeam). */
+/** One calm row when there are no sessions (iOS emptyRow). */
 @Composable
-private fun EmptyTeam(templates: List<AgentTemplate>, onTemplate: (AgentTemplate) -> Unit, onNewBot: () -> Unit) {
+private fun EmptyRow(text: String) {
+    Text(
+        text, color = AllternitTheme.colors.textSecondary, fontSize = 15.sp,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 20.dp, vertical = 14.dp).testTag("botsNoSessions"),
+    )
+}
+
+/** "Start from a template": a section under the rows, not the whole page (iOS templatesSection). */
+@Composable
+private fun TemplatesSection(templates: List<AgentTemplate>, onTemplate: (AgentTemplate) -> Unit) {
     val c = AllternitTheme.colors
-    Column(Modifier.fillMaxWidth().padding(top = 24.dp).testTag("botsEmptyTeam"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 0.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Build your team", color = c.textPrimary, fontSize = 24.sp, fontFamily = AllternitSerif)
-            Text("Start from a template, or make your own bot.", color = c.textSecondary, fontSize = 15.sp)
-        }
+    Column(Modifier.fillMaxWidth().testTag("botsTemplates")) {
+        Text("Start from a template", color = c.textTertiary, fontSize = 13.sp, modifier = Modifier.heightIn(min = 36.dp).padding(horizontal = 20.dp).wrapContentHeight(Alignment.CenterVertically))
         templates.forEach { t ->
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("botsTemplate${t.id}").clickable(role = Role.Button) { onTemplate(t) }.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -765,7 +791,20 @@ private fun EmptyTeam(templates: List<AgentTemplate>, onTemplate: (AgentTemplate
                 }
             }
         }
-        NewBotRow(onNewBot)
+    }
+}
+
+/** No main bot record yet (no computer, or no bots): the default Gizzi identity and mascot, never "A://". */
+@Composable
+private fun DefaultMainBotHeader() {
+    val c = AllternitTheme.colors
+    Column(
+        Modifier.fillMaxWidth().testTag("botsMainHeader").padding(top = 4.dp, bottom = 2.dp).semantics(mergeDescendants = true) { contentDescription = "Gizzi, your main bot" },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        androidx.compose.foundation.Image(painterResource(DesignR.drawable.gizzi_mascot), null, modifier = Modifier.size(64.dp))
+        Text("Gizzi", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text("Your main bot", color = c.textSecondary, fontSize = 13.sp)
     }
 }
 
@@ -846,9 +885,11 @@ private fun BotRouteDestination(route: BotRoute, host: BotsHost, store: BotModeS
     when (route) {
         is BotRoute.Chat -> withBot(route.botId) { BotChatSessionScreen(it, route.sessionId, host, store, nav, newThread = route.newThread) }
         is BotRoute.Page -> withBot(route.botId) { b -> BotScreen(b.displayName, nav, testTag = "botPageScreen", dock = true) { BotPageView(b, store, nav, backend = host.backend) } }
-        is BotRoute.Threads -> BotScreen("Threads", nav, subtitle = route.botId?.let { store.bot(it)?.displayName }, testTag = "botThreadsScreen", dock = true) {
-            BotThreadsOverview(store, route.botId, showTitle = false) { nav.openThread(it) }
-        }
+        is BotRoute.Threads ->
+            if (route.botId == null) BotSessionsView(store, nav)
+            else BotScreen("Threads", nav, subtitle = store.bot(route.botId)?.displayName, testTag = "botThreadsScreen", dock = true) {
+                BotThreadsOverview(store, route.botId, showTitle = false) { nav.openThread(it) }
+            }
         is BotRoute.Project -> BotProjectPage(route.project, host, store, nav)
         is BotRoute.ProjectThread -> BotProjectThreadPage(route.thread, store, nav)
         is BotRoute.Tasks -> withBot(route.botId) { b -> BotScreen("Tasks", nav, subtitle = b.displayName, testTag = "botTasksScreen", dock = true) { BotThreadTasks(store, b, null, showTitle = false) { nav.openThread(it) } } }
