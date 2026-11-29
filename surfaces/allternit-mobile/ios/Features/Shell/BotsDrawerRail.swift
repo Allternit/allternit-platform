@@ -12,6 +12,9 @@ struct BotsDrawerRail: View {
     let onOpenBot: (String) -> Void
     /// The Projects heading: the Projects list.
     let onOpenProjects: () -> Void
+    /// Pull-to-search: the drawer's model (its search button grows into the
+    /// blue Search pill and a release opens search). Not observed here.
+    var pull: RailPullModel? = nil
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
@@ -77,7 +80,9 @@ struct BotsDrawerRail: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.bottom, 12)
+                .railPullToSearch(pull)
             }
+            .scrollBounceBehavior(.always)
             groupsSection
                 // Clears the floating footer (avatar, Phones, New thread).
                 .padding(.bottom, 84)
