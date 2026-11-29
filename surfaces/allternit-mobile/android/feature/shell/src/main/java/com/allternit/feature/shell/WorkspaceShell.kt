@@ -709,6 +709,41 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onOpenArtifact = { a ->
                                 page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = current)
                             },
+                            codeSessionBar = if (mode == ShellMode.Code) ({ barTitle: String ->
+                                val sid = chat.currentSessionId
+                                var pins by remember(sid) { mutableStateOf(RailPinPrefs.pinned(context)) }
+                                val barScope = androidx.compose.runtime.rememberCoroutineScope()
+                                com.allternit.feature.code.CodeSessionBar(
+                                    title = barTitle,
+                                    sessionId = sid,
+                                    sessions = codeHost.sessions(),
+                                    onTerminal = { codeRoute = com.allternit.feature.code.CodeRoute.Terminal },
+                                    actions = com.allternit.feature.code.CodeSessionBarActions(
+                                        pinned = sid != null && sid in pins,
+                                        onTogglePin = {
+                                            if (sid != null) {
+                                                pins = if (sid in pins) pins - sid else pins + sid
+                                                RailPinPrefs.set(context, pins)
+                                            }
+                                        },
+                                        onRename = { name -> sid?.let { store.rename(it, name) } },
+                                        onFork = {
+                                            val src = sid?.let { id -> store.sessions.firstOrNull { it.id == id } }
+                                            if (src == null) null else when (val r = chatBackend.createSession(
+                                                name = "${src.title} (fork)", originSurface = "code", agentId = null, agentName = null,
+                                                agentModeId = null, permissionMode = null, sessionMode = chat.sessionContext.sessionMode,
+                                                extraMetadata = kotlinx.serialization.json.buildJsonObject { put("forkedFrom", kotlinx.serialization.json.JsonPrimitive(src.id)) },
+                                            )) {
+                                                is com.allternit.core.api.ApiResult.Ok -> { store.load(); codeHost.openSession(r.value.id); null }
+                                                else -> "Could not fork this session. Try again."
+                                            }
+                                        },
+                                        onDelete = { chat.deleteCurrentSession { page = ShellPage.Home } },
+                                        onBack = { chat.startNewSession(); page = ShellPage.Home; codeRoute = com.allternit.feature.code.CodeRoute.Overview },
+                                        onJump = { codeHost.openSession(it) },
+                                    ),
+                                )
+                            }) else null,
                         )
                         is ShellPage.Section -> when (current.row.id) {
                             // Wave D: the Projects and Artifacts sections (iOS WorkspaceShell .projects / .artifacts).

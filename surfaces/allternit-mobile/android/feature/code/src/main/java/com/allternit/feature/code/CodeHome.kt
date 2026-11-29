@@ -590,3 +590,123 @@ fun CodeThreadTools(host: CodeHost, sessionId: String?, onRoute: (CodeRoute) -> 
         }
     }
 }
+
+/** What the Code session page's top bar acts on (A20; iOS CodeModeView sessionActionsMenu). */
+class CodeSessionBarActions(
+    val pinned: Boolean,
+    val onTogglePin: () -> Unit,
+    /** Returns an error sentence, or null when renamed. */
+    val onRename: suspend (String) -> String?,
+    /** Forks the thread as "<name> (fork)" and opens it; returns an error sentence, or null. */
+    val onFork: suspend () -> String?,
+    val onDelete: () -> Unit,
+    /** "‹ Sessions": leave the thread for the sessions overview. */
+    val onBack: () -> Unit,
+    val onJump: (String) -> Unit,
+)
+
+/**
+ * The Code session page's 52 dp top bar (A20, iOS I21): "‹ Sessions" back in one tap, the session name with its status
+ * opening a jump list to any session, and ⋯ = Rename, Pin, Fork, Delete. Top right holds only the Terminal switch
+ * (G1) and ⋯.
+ */
+@Composable
+fun CodeSessionBar(
+    title: String,
+    sessionId: String?,
+    sessions: List<CodeSessionRow>,
+    actions: CodeSessionBarActions,
+    onTerminal: () -> Unit,
+) {
+    val c = AllternitTheme.colors
+    val view = androidx.compose.ui.platform.LocalView.current
+    val scope = rememberCoroutineScope()
+    var jumpOpen by remember { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val status = sessions.firstOrNull { it.id == sessionId }?.status?.label.orEmpty().ifEmpty { "Active" }
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.height(44.dp).clip(RoundedCornerShape(22.dp))
+                .testTag("codeSessionBack")
+                .clickable(role = Role.Button, onClickLabel = "Back to Sessions") { Haptics.perform(view, Haptics.Kind.Tap); actions.onBack() }
+                .padding(horizontal = 8.dp)
+                .semantics { contentDescription = "Back to Sessions" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("‹", color = c.textPrimary, fontSize = 26.sp, modifier = Modifier.padding(end = 4.dp))
+            Text("Sessions", color = c.textPrimary, fontSize = 16.sp, maxLines = 1)
+        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.clip(RoundedCornerShape(12.dp)).testTag("codeSessionJump")
+                    .clickable(role = Role.Button, onClickLabel = "Jump to a session") { jumpOpen = true }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    title.ifBlank { "Session" } + " ▾", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(status, color = c.textSecondary, fontSize = 11.sp, maxLines = 1)
+            }
+            androidx.compose.material3.DropdownMenu(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }, containerColor = c.bgPrimary) {
+                sessions.filter { it.status != CodeSessionStatus.Archived }.take(15).forEach { s ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text((if (s.id == sessionId) "✓ " else "") + s.title.ifBlank { "Session" } + s.status.label.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                        onClick = { jumpOpen = false; if (s.id != sessionId) actions.onJump(s.id) },
+                        modifier = Modifier.testTag("codeSessionJump-${s.id}"),
+                    )
+                }
+                androidx.compose.material3.DropdownMenuItem(text = { Text("All sessions") }, onClick = { jumpOpen = false; actions.onBack() }, modifier = Modifier.testTag("codeSessionJumpAll"))
+            }
+        }
+        Row(Modifier, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            CodeTerminalSwitch(onTerminal)
+            Box {
+                Box(
+                    Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).testTag("codeSessionMore")
+                        .clickable(enabled = sessionId != null, role = Role.Button, onClickLabel = "Session actions") { moreOpen = true }
+                        .semantics { contentDescription = "Session actions" },
+                    contentAlignment = Alignment.Center,
+                ) { Text("⋯", color = c.textPrimary, fontSize = 22.sp) }
+                androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }, containerColor = c.bgPrimary) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Rename") }, onClick = { moreOpen = false; renaming = true }, modifier = Modifier.testTag("codeSessionRename"))
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(if (actions.pinned) "Unpin" else "Pin") }, onClick = { moreOpen = false; actions.onTogglePin() }, modifier = Modifier.testTag("codeSessionPin"))
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Fork") }, onClick = { moreOpen = false; scope.launch { error = actions.onFork() } }, modifier = Modifier.testTag("codeSessionFork"))
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Delete", color = AllternitStatic.StatusError) }, onClick = { moreOpen = false; actions.onDelete() }, modifier = Modifier.testTag("codeSessionDelete"))
+                }
+            }
+        }
+    }
+    if (renaming) {
+        var name by remember { mutableStateOf(title) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text("Rename session") },
+            text = {
+                BasicTextField(
+                    value = name, onValueChange = { name = it }, singleLine = true,
+                    textStyle = TextStyle(color = c.textPrimary, fontSize = 16.sp), cursorBrush = SolidColor(c.textPrimary),
+                    modifier = Modifier.fillMaxWidth().testTag("codeSessionRenameField"),
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = name.isNotBlank() && name.trim() != title,
+                    onClick = { renaming = false; scope.launch { error = actions.onRename(name.trim()) } },
+                    modifier = Modifier.testTag("codeSessionRenameSave"),
+                ) { Text("Rename") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { renaming = false }) { Text("Cancel") } },
+        )
+    }
+    error?.let {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { error = null }, title = { Text("Couldn't finish") }, text = { Text(it) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { error = null }) { Text("OK") } },
+        )
+    }
+}
