@@ -164,14 +164,15 @@ describe("message_agent delivery (fire-and-forget)", () => {
 
   test("sender must be a bot's own chat — fail closed otherwise", async () => {
     await seedPair()
-    // Not a gizzi canonical chat and not an app bot chat (the API isn't
-    // reachable with credentials here): refused, nothing delivered.
+    // Not a gizzi canonical chat and not an app bot chat. Since D9 a normal
+    // session falls through to live-session messaging, which needs the engine;
+    // the engine isn't reachable here, so it is refused and nothing is delivered.
     const realFetch = globalThis.fetch
     globalThis.fetch = (async () => new Response(JSON.stringify({ error: "nope" }), { status: 404 })) as typeof fetch
     try {
       await expect(
         executeMessageAgent({ target: "bob", message: "hi" }, "ses_not_a_bot"),
-      ).rejects.toThrow(/isn't one of your bots' chats/)
+      ).rejects.toThrow(/couldn't read live sessions/)
     } finally {
       globalThis.fetch = realFetch
     }
