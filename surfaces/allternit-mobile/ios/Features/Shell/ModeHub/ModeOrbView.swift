@@ -9,8 +9,9 @@ private struct ModeItemFrames: PreferenceKey {
 }
 
 /// Mode orb (contract "Mode orb" + "Timings and motion").
-/// Rest: a 36 pt interactive glass orb with the current mode's icon. Tap: it
-/// opens into a glass pill of the four modes (light haptic). Hold 450 ms
+/// Rest: a 41 pt SOLID orb (BgPrimary, 1 pt BorderSubtle, soft shadow) with the current
+/// mode's icon. Nothing blurs behind it or the open pill. Tap: it
+/// opens into a solid 46 pt pill of the four modes (icon + label) (light haptic). Hold 450 ms
 /// (medium haptic): opens the hub sheet via `onHold`; with no `onHold` the orb
 /// is tap-only (the drawer's switcher).
 /// Liquid lens (2026-11-26, Eoj OK, Option B): press the orb and slide, and the
@@ -22,8 +23,8 @@ private struct ModeItemFrames: PreferenceKey {
 /// Reduce Motion: states change at once, no springs, no swell, stretch or magnify.
 struct ModeOrbView: View {
     let mode: ShellMode
-    /// Orb diameter (the drawer matches its 40 pt glass buttons).
-    var size: CGFloat = 36
+    /// Orb diameter.
+    var size: CGFloat = ModeHubSpec.orbSize
     /// A mode was picked in the pill.
     var onSelect: (ShellMode) -> Void
     /// The hold completed: open the hub sheet. nil = no hold (tap-only orb).
@@ -105,7 +106,8 @@ struct ModeOrbView: View {
                 }
             }
             .padding(open ? 4 : 0)
-            .frame(minWidth: size, minHeight: size)
+            .frame(minWidth: size, minHeight: open ? ModeHubSpec.pillHeight : size)
+            .background(solidBody)
             .overlay(alignment: .topLeading) { lensOverlay }
             .coordinateSpace(name: Self.space)
             .onPreferenceChange(ModeItemFrames.self) { frames in
@@ -114,7 +116,6 @@ struct ModeOrbView: View {
             }
             .contentShape(Capsule())
             .gesture(drag)
-            .polishGlass(cornerRadius: 999, interactive: true)
             .scaleEffect(pressing && !open && !reduced ? ModeHubSpec.holdPressScale : 1)
             .animation(reduced ? nil : ModeHubSpec.pillSpring, value: open)
             .animation(reduced ? nil : ModeHubSpec.swellSpring, value: pressing)
@@ -131,6 +132,14 @@ struct ModeOrbView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { collapse() }
+    }
+
+    /// Solid body for the orb and the open pill: no material, nothing behind shows through.
+    private var solidBody: some View {
+        Capsule()
+            .fill(Color("BgPrimary"))
+            .overlay(Capsule().strokeBorder(Color("BorderSubtle"), lineWidth: 1))
+            .shadow(color: Color.black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 8, x: 0, y: 3)
     }
 
     // MARK: Rest orb
@@ -169,16 +178,16 @@ struct ModeOrbView: View {
         let current = m == mode
         let magnified = slid && !reduced && hover == m
         return HStack(spacing: 6) {
-            slotGlyph(m, size: 14, weight: current ? .bold : .regular, playGlyph: false)
+            slotGlyph(m, size: 14, weight: current || magnified ? .bold : .regular, playGlyph: false)
             Text(m.hubLabel)
-                .font(.system(size: 12.5, weight: current ? .semibold : .medium))
+                .font(.system(size: 12.5, weight: current || magnified ? .bold : .medium))
                 .lineLimit(1)
                 // The drawer header is narrower than the composer row.
                 .minimumScaleFactor(0.8)
         }
         .foregroundStyle(current || m == hover ? Color.primary : Color.secondary)
         .padding(.horizontal, 10)
-        .frame(height: 30)
+        .frame(height: ModeHubSpec.pillHeight - 8)
         .background(
             GeometryReader { g in
                 Color.clear.preference(key: ModeItemFrames.self, value: [m: g.frame(in: .named(Self.space))])
@@ -198,37 +207,28 @@ struct ModeOrbView: View {
 
     private var framesReady: Bool { itemFrames.count == ShellMode.allCases.count }
 
-    private var nativeLens: Bool {
-        ModeHubSpec.lensUsesNativeGlass && !reduceTransparency && NativeGlass.available
-    }
-
     @ViewBuilder
     private var lensOverlay: some View {
         if open, lensReady, framesReady, let top = itemFrames.values.map(\.minY).min(), let h = itemFrames.values.first?.height {
             let stretch = reduced ? 1 : lensStretch
             let swell = reduced ? 1 : lensSwell
+            let lensH = h + ModeHubSpec.lensExtraHeight
             lensBody
-                .frame(width: lensW, height: h)
+                .frame(width: lensW, height: lensH)
                 .scaleEffect(x: swell * stretch,
                              y: swell * (1 - (stretch - 1) * ModeHubSpec.lensStretchSquash))
-                .offset(x: lensLeft, y: top)
+                .offset(x: lensLeft, y: top - ModeHubSpec.lensExtraHeight / 2)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
     }
 
-    /// Clear glass: native `Glass.clear` on iOS 26 (behind `lensUsesNativeGlass`), else a
-    /// material lens. Both carry the white rim and the specular highlight.
+    /// Clear lens: no material or blur. Thin bright rim and a top highlight only.
     private var lensBody: some View {
         let dark = scheme == .dark
         return ZStack {
-            if nativeLens {
-                Color.clear.clearGlassLens(in: Capsule(), id: "lens", namespace: ns)
-            } else {
-                Capsule().fill(.ultraThinMaterial)
-                Capsule().fill(Color("FillNeutral"))
-                Capsule().fill(Color.white.opacity(dark ? 0.10 : 0.22))
-            }
+            // Clear: a whisper of tint only, so the label under the lens stays sharp.
+            Capsule().fill(Color.white.opacity(dark ? 0.06 : 0.10))
             Capsule().fill(
                 RadialGradient(colors: [Color.white.opacity(0.55), .clear],
                                center: UnitPoint(x: 0.28, y: 0.12), startRadius: 0, endRadius: 22)
@@ -501,7 +501,7 @@ struct ModeOrbView: View {
 /// `opensShelves`: the hold opens the hub sheet (the composer orb and ACI's
 /// floating orb); the drawer's switcher is tap-only.
 struct ShellModeOrb: View {
-    var size: CGFloat = 36
+    var size: CGFloat = ModeHubSpec.orbSize
     var opensShelves = true
     var onOpenChange: ((Bool) -> Void)? = nil
 

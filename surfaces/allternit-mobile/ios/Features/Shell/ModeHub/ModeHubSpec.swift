@@ -178,9 +178,13 @@ enum ModeHubSpec {
     static let swellSpring = Animation.interpolatingSpring(mass: 1, stiffness: 620, damping: 24)
     static let jellySpring = Animation.interpolatingSpring(mass: 0.8, stiffness: 430, damping: 13)
     static let stretchSpring = Animation.interpolatingSpring(mass: 1, stiffness: 700, damping: 32)
-    /// iOS 26: the lens is native clear Liquid Glass (`Glass.clear`). Glass-on-glass could not be
-    /// checked without a build, so this is one switch: false = the material lens on every iOS.
-    static let lensUsesNativeGlass = true
+    /// Native Glass blurs what is behind it, so the lens is drawn clear by hand (2026-11-29).
+    static let lensUsesNativeGlass = false
+    /// Rest orb diameter (was 36) and open pill height.
+    static let orbSize: CGFloat = 41
+    static let pillHeight: CGFloat = 46
+    /// The lens is a little taller than the items so it overhangs the pill slightly.
+    static let lensExtraHeight: CGFloat = 8
 
     // MARK: Haptics (contract "Haptics")
 
