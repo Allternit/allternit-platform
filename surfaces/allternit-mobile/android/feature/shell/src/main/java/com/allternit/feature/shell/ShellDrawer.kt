@@ -67,6 +67,14 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedScroll
+import androidx.compose.ui.input.nestedScroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedScroll.NestedScrollSource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
@@ -114,10 +122,47 @@ internal fun ShellDrawer(
             }
         }
         .filter { s -> date.days?.let { d -> now - s.timestampMillis <= d * 86_400_000L } ?: true }
+    // Pull-to-search: pulling the list down past the top grows the search button; past
+    // PullSearchThreshold it is the blue Search pill (one haptic); release there opens search,
+    // an earlier release does nothing (iOS #3377).
+    val view = LocalView.current
+    val thresholdPx = with(LocalDensity.current) { PullSearchThreshold.toPx() }
+    var pull by remember { mutableFloatStateOf(0f) }
+    var armed by remember { mutableStateOf(false) }
+    val openSearch by androidx.compose.runtime.rememberUpdatedState(onSearch)
+    val pullConnection = remember(thresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // Scrolling back up while pulled shrinks the pull first.
+                if (pull > 0f && available.y < 0f) {
+                    val used = maxOf(available.y, -pull)
+                    pull += used
+                    armed = pull >= thresholdPx
+                    return Offset(0f, used)
+                }
+                return Offset.Zero
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+                pull += available.y * 0.6f
+                val now = pull >= thresholdPx
+                if (now && !armed) PolishHaptic.perform(view, PolishHaptic.Kind.Light)
+                armed = now
+                return Offset(0f, available.y)
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val open = armed
+                pull = 0f
+                armed = false
+                if (open) openSearch()
+                return Velocity.Zero
+            }
+        }
+    }
     Box(modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
-            DrawerHeader(mode = mode, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch)
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            DrawerHeader(mode = mode, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullProgress = (pull / thresholdPx).coerceIn(0f, 1f), pullArmed = armed)
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(pullConnection)) {
                 item(key = "recents-label") {
                     RecentsLabel(
                         filtered = filtered,
@@ -189,7 +234,7 @@ internal fun ShellDrawer(
 
 /** `phone-drawer-top-modes`: the mode dial, the wordmark, Inbox and Search (iOS header). */
 @Composable
-private fun DrawerHeader(mode: ShellMode, onInbox: () -> Unit, inboxCount: Int, onSearch: () -> Unit) {
+private fun DrawerHeader(mode: ShellMode, onInbox: () -> Unit, inboxCount: Int, onSearch: () -> Unit, pullProgress: Float = 0f, pullArmed: Boolean = false) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     Row(
@@ -226,9 +271,32 @@ private fun DrawerHeader(mode: ShellMode, onInbox: () -> Unit, inboxCount: Int, 
                 )
             }
         }
-        RoundButton(DesignR.drawable.ph_magnifying_glass, "Search chats, projects and bots", "drawerSearch", onSearch)
+        if (pullArmed) {
+            // Past the threshold: the blue Search pill; releasing the pull opens search, a tap does too.
+            Row(
+                modifier = Modifier
+                    .height(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF2563EB))
+                    .testTag("drawerSearch")
+                    .clickable(role = Role.Button, onClickLabel = "Search chats, projects and bots", onClick = onSearch)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(painterResource(DesignR.drawable.ph_magnifying_glass), contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Text("Search", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+        } else {
+            Box(Modifier.graphicsLayer { scaleX = 1f + 0.25f * pullProgress; scaleY = 1f + 0.25f * pullProgress }) {
+                RoundButton(DesignR.drawable.ph_magnifying_glass, "Search chats, projects and bots", "drawerSearch", onSearch)
+            }
+        }
     }
 }
+
+/** How far the rail list is pulled down before the search button becomes the Search pill (iOS pullThreshold 60). */
+private val PullSearchThreshold = 60.dp
 
 /** 40dp glass circle (`phone-round-btn`): Inbox and Search. */
 @Composable
