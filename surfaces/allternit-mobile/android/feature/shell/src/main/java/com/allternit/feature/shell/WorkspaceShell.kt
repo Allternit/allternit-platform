@@ -393,7 +393,13 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             runCatching { botsStore.refreshAll() }
         }
     }
+    // Views that draw a composer host the orb in its row; every other view gets the shell's orb on the same line.
+    var composerOrbHosts by remember { mutableIntStateOf(0) }
     val composerChrome: @Composable (Boolean, Boolean, (() -> Unit)?) -> Unit = { toolsOpen, sessionOpen, newAction ->
+        DisposableEffect(Unit) {
+            composerOrbHosts++
+            onDispose { composerOrbHosts-- }
+        }
         if (!hubOpen) {
             ComposerOrbs(mode, sessionOpen && !toolsOpen, botsStore.waitingCount,
                 onPickMode = ::pickMode,
@@ -933,6 +939,22 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     codeRoute?.let { r ->
                         Box(Modifier.fillMaxSize().testTag("codeRoute")) {
                             com.allternit.feature.code.CodeRouteScreen(codeHost, codeStore, r, onRoute = { codeRoute = it }, onClose = { codeRoute = null })
+                        }
+                    }
+                    // Views without a composer (Projects, Artifacts, Settings, drill-downs): the orb on the composer line.
+                    if (composerOrbHosts == 0 && !hubOpen && !drawerOpen) {
+                        Box(
+                            Modifier.align(androidx.compose.ui.Alignment.BottomStart)
+                                .navigationBarsPadding()
+                                .padding(start = 16.dp, bottom = ComposerOrbLineBottom)
+                                .testTag("shellModeOrbLine"),
+                        ) {
+                            ComposerOrbs(mode, sessionOpen = false, botsWaiting = botsStore.waitingCount,
+                                onPickMode = ::pickMode,
+                                onOpenHub = { focusManager.clearFocus(); hubOpen = true },
+                                onNew = ::newItem,
+                                onQuickTask = { focusManager.clearFocus(); quickTaskOpen = true },
+                                focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null)
                         }
                     }
                 }
