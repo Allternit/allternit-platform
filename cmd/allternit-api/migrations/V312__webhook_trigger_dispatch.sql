@@ -1,0 +1,14 @@
+-- Webhook trigger dispatch mode (engineering bot templates, 2026-11-28).
+--
+-- dispatch: 'task'    a delivery starts the bot on a new task thread
+--                     (run_trigger_bot; every tool asks first). The default,
+--                     so every existing trigger keeps working unchanged.
+--           'routine' a delivery starts no thread: it runs the bot's own local
+--                     routines whose config.trigger names the event, with a
+--                     validated event summary (never the payload).
+--
+-- The API shows dispatch = 'routine' as execution_mode "ROUTINE". The
+-- execution_mode CHECK (V87) is left alone (no table rebuild): a routine
+-- trigger stores 'REQUIRE_APPROVAL' there. ADD COLUMN only, so older code
+-- keeps running on this schema.
+ALTER TABLE webhook_triggers ADD COLUMN dispatch TEXT NOT NULL DEFAULT 'task';
