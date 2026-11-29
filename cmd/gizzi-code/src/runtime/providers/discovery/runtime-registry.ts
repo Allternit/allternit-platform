@@ -70,6 +70,25 @@ export interface RuntimeEntry {
   docs?: string
 }
 
+/**
+ * One thing a person can pick to run on (cli-catalog.json `choices[]`):
+ * `cloud`, `plan:<provider>` or `cli:<runtime>`. Clients apply the ready rule.
+ */
+export interface RuntimeChoice {
+  id: string
+  kind: "cloud" | "plan" | "cli"
+  name: string
+  runtime: string
+  logo: string
+  /** cloud only: "any". */
+  brains?: "any"
+  /** plan only: the subscription provider and the brain provider id of its connection row. */
+  plan?: string
+  provider?: string
+  /** cli only: the catalog tool id. */
+  tool?: string
+}
+
 /** The slice of a bot's botBrain this module reads and writes. */
 export interface BotBrainLike {
   mode?: "allternit_cloud" | "native_harness" | "uhp_harness" | string
@@ -91,6 +110,7 @@ export interface RuntimeSnapshot {
   generatedAt: string
   source: { path: string; sha256: string; catalogVersion: number }
   runtimes: RuntimeEntry[]
+  choices?: RuntimeChoice[]
   tools: SnapshotTool[]
 }
 
@@ -130,6 +150,11 @@ const RUNTIMES: RuntimeEntry[] = DATA.runtimes ?? []
 export function listRuntimes(opts: { includeMore?: boolean } = {}): RuntimeEntry[] {
   const includeMore = opts.includeMore ?? true
   return RUNTIMES.filter((r) => includeMore || !r.more)
+}
+
+/** Every choice (cloud, plans, CLIs), in catalog order. Empty when the snapshot predates `choices`. */
+export function listChoices(): RuntimeChoice[] {
+  return DATA.choices ?? []
 }
 
 /** A runtime by id or alias (case-insensitive), else undefined. */

@@ -5,7 +5,7 @@ description: "GET /api/v1/runtimes on cloud-api and on a computer's runtime: the
 
 A runtime is the program a bot runs in: Allternit itself, or a coding CLI such as Claude Code, Codex, Kimi or Antigravity. The brain is the model that runtime uses. Every picker (Desktop, ai.allternit.com, the phone apps and Gizzi Code) reads the same list of runtimes from this endpoint, so they always offer the same choices.
 
-The list is the `runtimes` array of `cmd/gizzi-code/src/runtime/providers/discovery/cli-catalog.json` (version 3). Both servers build it into their binary, so a new runtime arrives with a new release, not at run time.
+The list is the `runtimes` array of `cmd/gizzi-code/src/runtime/providers/discovery/cli-catalog.json` (version 3, with `choices`). Both servers build it into their binary, so a new runtime arrives with a new release, not at run time.
 
 ## GET /api/v1/runtimes
 
@@ -38,7 +38,8 @@ curl https://<cloud-api>/api/v1/runtimes
       "look": { "default": "terminal", "terminal": { "kind": "tui", "bg": "#1a1918" } },
       "docs": "https://code.claude.com/docs"
     }
-  ]
+  ],
+  "choices": []
 }
 ```
 
@@ -89,6 +90,39 @@ When the caller owns the computer, allternit-api adds one more key. Ownership me
 - `version` is `null` for now: that check does not read the CLI's version yet.
 - This response is per computer and per person, so it is sent with `Cache-Control: private, no-cache` and no ETag.
 - cloud-api never sends `installed`. Only your computer knows what is installed on it.
+
+## Choices
+
+The response also carries `choices`: the things a person picks to run on. Every picker draws its list from it, so a new runtime shows up without a client change. It sits next to `runtimes` and is passed through from the same catalog file, unchanged on both servers.
+
+```json
+{
+  "choices": [
+    { "id": "cloud", "kind": "cloud", "name": "Allternit Cloud", "runtime": "allternit", "logo": "allternit", "brains": "any" },
+    { "id": "plan:claude", "kind": "plan", "name": "Claude", "runtime": "allternit", "plan": "claude", "provider": "plan-claude", "logo": "claude" },
+    { "id": "cli:claude", "kind": "cli", "name": "Claude Code", "runtime": "claude", "tool": "claude-cli", "logo": "claude" }
+  ]
+}
+```
+
+- There is one `cloud` choice, one `plan` choice per subscription provider in the runtimes' `plans`, and one `cli` choice for every runtime whose `tool` is not null.
+- `id` is `cloud`, `plan:<provider>` or `cli:<runtime>`. A `plan` choice runs on the `allternit` runtime with the brain provider `plan-<provider>`. A `cli` choice names its runtime and its catalog `tool`.
+- `logo` is an id the web and native logo maps already know.
+- The brains shown for a picked choice: `cloud` shows the models the account can use, with plan providers left out. `plan` shows the models of that plan's connection row. `cli` shows the tool's models that fit the runtime.
+
+### Ready rule
+
+A choice is ready when a person can start it now. Everything else goes under "Set up more" with one action.
+
+| Kind | Ready when | Not ready action |
+|---|---|---|
+| `cloud` | Signed in to Allternit. | Sign in |
+| `plan` | The connection row for the plan is on and has at least one model (`GET /api/v1/connections`). | Connect |
+| `cli` | `installed[runtime].installed` and `signedIn` are both true, from a computer's `installed` map. With no computer or no map, it is not ready. | Install, Sign in, or Needs a computer |
+
+cloud-api never sends `installed`, so web, the phone layout, the PWA, iOS and Android can mark a `cli` choice ready only when they hold the map from the selected computer's runtime. When `installed` cannot be read, show that the computer cannot be checked and offer a retry. Do not guess.
+
+A client that gets a response with no `choices` (an older server) builds the same list from `runtimes` and `plans` with the same rule.
 
 ## Which brains a runtime may use
 

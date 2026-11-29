@@ -86,6 +86,25 @@ for (const r of runtimes) {
   if (r.look?.[r.look.default] == null && r.id !== "allternit") errors.push(`runtime "${r.id}": look.default has no tokens`)
 }
 
+// choices[]: one cloud, one plan per provider in runtimes[].plans, one cli per runtime with a tool.
+const choices: any[] = catalog.choices ?? []
+if (!choices.length) errors.push("catalog has no choices[]")
+const choiceIds = new Set<string>()
+for (const c of choices) {
+  if (choiceIds.has(c.id)) errors.push(`choice "${c.id}" repeats`)
+  choiceIds.add(c.id)
+  if (!["cloud", "plan", "cli"].includes(c.kind)) errors.push(`choice "${c.id}": kind "${c.kind}" is not cloud, plan or cli`)
+  for (const f of ["name", "runtime", "logo"]) if (typeof c[f] !== "string" || !c[f]) errors.push(`choice "${c.id}": ${f} is missing`)
+  if (c.kind === "cloud" && c.id !== "cloud") errors.push(`choice "${c.id}": a cloud choice has id "cloud"`)
+  if (c.kind === "plan" && (c.id !== `plan:${c.plan}` || c.provider !== `plan-${c.plan}` || !PLAN_PROVIDERS.has(c.plan))) errors.push(`choice "${c.id}": plan fields do not match (plan:<p>, provider plan-<p>)`)
+  if (c.kind === "cli" && (c.id !== `cli:${c.runtime}` || !runtimes.some((r) => r.id === c.runtime && r.tool === c.tool))) errors.push(`choice "${c.id}": no runtime "${c.runtime}" with tool "${c.tool}"`)
+}
+if (choices.filter((c) => c.kind === "cloud").length !== 1) errors.push("choices must hold exactly one cloud choice")
+for (const p of new Set(runtimes.flatMap((r) => r.plans ?? []))) if (!choiceIds.has(`plan:${p}`)) errors.push(`no plan choice for "${p}"`)
+for (const r of runtimes) if (r.tool && !choiceIds.has(`cli:${r.id}`)) errors.push(`runtime "${r.id}" has a tool but no cli choice`)
+const cliCount = choices.filter((c) => c.kind === "cli").length
+if (cliCount !== runtimes.filter((r) => r.tool).length) errors.push(`cli choices (${cliCount}) != runtimes with a tool`)
+
 // Gizzi reads the generated snapshot, not cli-catalog.json: it must match the source.
 const snapCheck = Bun.spawnSync({ cmd: [process.execPath, path.join(here, "gen-picker-snapshot.ts"), "--check"], stderr: "pipe" })
 if (snapCheck.exitCode !== 0) errors.push(`catalog.snapshot.gen.json is stale: run bun script/gen-picker-snapshot.ts`)
