@@ -115,6 +115,7 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Something staged on the composer (+ sheet: camera, photos, files, GitHub link). Photos and
@@ -432,12 +433,49 @@ internal fun Composer(
     }
 
     /** Puts a mention pill at the caret, replacing [replace] (a typed "@query") when given. */
-    @Suppress("unused")
     fun insertMention(mention: ComposerMention, replace: TextRange? = null) {
         if (mention !in mentions) mentions += mention
         val marker = ComposerTokenText.marker(ComposerToken.Mention(mention), attachments, mentions) ?: return
         onEditorChange(ComposerTokenText.insert(fieldValue, marker, replace))
         runCatching { inputFocus.requestFocus() }
+    }
+
+    // The @ picker (A17): opens on a typed "@query", or from the + sheet's Use rows on one tab.
+    val atSources = remember { AtSources() }
+    var atTab by remember { mutableStateOf(AtTab.All) }
+    var atForced by remember { mutableStateOf<AtTab?>(null) }
+    var atDismissedAt by remember { mutableStateOf<Int?>(null) }
+    val atQuery = if (!rest) mentionQuery(fieldValue) else null
+    val atOpen = atForced != null || (atQuery != null && atQuery.second.start != atDismissedAt)
+    LaunchedEffect(atQuery == null) { if (atQuery == null) atDismissedAt = null }
+    LaunchedEffect(atOpen) {
+        if (!atOpen) return@LaunchedEffect
+        if (atForced == null) atTab = AtTab.All
+        atSources.load(skillsOn)
+    }
+    fun openAt(tab: AtTab) {
+        atTab = tab
+        atForced = tab
+        runCatching { inputFocus.requestFocus() }
+    }
+    fun pickAt(item: AtItem) {
+        Haptics.perform(view, Haptics.Kind.Tap)
+        val range = atQuery?.second
+        val mention = item.mention()
+        if (mention != null) {
+            insertMention(mention, range)
+        } else if (item.tab == AtTab.Artifacts) {
+            // An artifact attaches (one text line on send, web attachedArtifactLine) and shows as a pinned pill.
+            if (range != null) {
+                val t = fieldValue.text
+                onEditorChange(TextFieldValue(t.removeRange(range.start, range.end.coerceAtMost(t.length)), TextRange(range.start)))
+            }
+            if (attachments.none { it.kind == "artifact" && it.artifactId == item.id }) {
+                attachments += ComposerAttachment(item.name, null, "artifact", artifactId = item.id, artifactKind = item.artifactKind)
+            }
+            runCatching { inputFocus.requestFocus() }
+        }
+        atForced = null
     }
 
     var dictationBase by remember { mutableStateOf("") }
@@ -562,6 +600,14 @@ internal fun Composer(
         LocalComposerOrbs.current(deckOpen, sessionOpen, onNewItem)
 
         if (skillsOn) SkillSlashList(skills, text) { s -> text = "/${s.id} " }
+        if (atOpen) AtPicker(
+            sources = atSources,
+            query = atQuery?.first.orEmpty(),
+            tab = atTab,
+            onTab = { atTab = it },
+            onPick = ::pickAt,
+            onClose = { atForced = null; atDismissedAt = atQuery?.second?.start },
+        )
 
         // Rest is one line. Focus or a draft opens the field without a pointer-focus ring.
         val cardShape = RoundedCornerShape(if (rest) 28.dp else 18.dp)
@@ -787,14 +833,19 @@ internal fun Composer(
                 prefs.edit().putBoolean("composer-research", it).apply()
             },
             onAttach = { attachments += it },
+            // + > Use rows go into the message as @ (A17): Skills, Connectors and Artifacts open the @ picker on
+            // that tab. Plugins still opens its page (no plugin source for the picker yet).
             onServerSkills = if (skillsOn && skills.isNotEmpty()) ({
                 plusOpen = false
-                text = "/"
-                runCatching { inputFocus.requestFocus() }
+                openAt(AtTab.Skills)
             }) else null,
             onOpenSection = { row ->
                 plusOpen = false
-                onOpenSection(row)
+                when (row.id) {
+                    "connectors" -> openAt(AtTab.Connectors)
+                    "artifacts-library" -> openAt(AtTab.Artifacts)
+                    else -> onOpenSection(row)
+                }
             },
             onDismiss = { plusOpen = false },
         )
@@ -1548,6 +1599,195 @@ internal fun Modifier.drawPills(
         val box = l.getBoundingBox(run.closeAt)
         translate(box.center.x - close / 2, cy - close / 2) {
             with(closePainter) { draw(androidx.compose.ui.geometry.Size(close, close), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(secondary)) }
+        }
+    }
+}
+
+// MARK: - @ picker (A17, mirrors iOS I18)
+
+/**
+ * The @ picker's tabs. Plugins is left out on purpose: Android has no plugin list it can read quickly (the
+ * Settings Plugins page scans the computer's plugin folders through the files API, one call per folder), so a
+ * Plugins tab would always be empty. Add it here when a plugin source exists.
+ */
+internal enum class AtTab(val label: String) { All("All"), Connectors("Connectors"), Skills("Skills"), Artifacts("Artifacts"), Bots("Bots") }
+
+/** One row in the @ picker. An artifact row attaches the artifact; every other row inserts an @ mention. */
+internal data class AtItem(val tab: AtTab, val id: String, val name: String, val detail: String?, val icon: Int, val artifactKind: String? = null) {
+    fun mention(): ComposerMention? = when (tab) {
+        AtTab.Connectors -> ComposerMention(ComposerMention.Kind.Connector, id, name)
+        AtTab.Skills -> ComposerMention(ComposerMention.Kind.Skill, id, name)
+        AtTab.Bots -> ComposerMention(ComposerMention.Kind.Bot, id, name)
+        AtTab.Artifacts, AtTab.All -> null
+    }
+}
+
+/** The "@query" typed right before the caret (an @ at the start, or after a space or a pill, then no spaces), and its range. */
+internal fun mentionQuery(value: TextFieldValue): Pair<String, TextRange>? {
+    val sel = value.selection
+    if (!sel.collapsed) return null
+    val text = value.text
+    val caret = sel.start.coerceIn(0, text.length)
+    var i = caret
+    while (i > 0 && caret - i <= 40) {
+        val ch = text[i - 1]
+        if (ch == '@') {
+            val before = if (i >= 2) text[i - 2] else null
+            if (before != null && !before.isWhitespace() && !ComposerTokenText.isMarker(before)) return null
+            return text.substring(i, caret) to TextRange(i - 1, caret)
+        }
+        if (ch.isWhitespace() || ComposerTokenText.isMarker(ch)) return null
+        i--
+    }
+    return null
+}
+
+/**
+ * What the @ picker lists, loaded when it opens and kept for a minute. Each source fails soft: a failure or no
+ * computer reads as an empty list with a note, never an error dialog.
+ * - Connectors: `GET /api/v1/connectors` (the endpoint the web app and Settings > Connectors use), connected rows first.
+ * - Skills: the enabled server skills (`GET /api/v1/mcp/skills`, cached by [com.allternit.feature.chat.ServerSkillsRepository]).
+ * - Artifacts: the library's first page (`ArtifactsV2Client.list`).
+ * - Bots: the account's agents (`BotsApi.listAgents`).
+ */
+internal class AtSources {
+    var connectors by mutableStateOf<List<AtItem>?>(null); private set
+    var skills by mutableStateOf<List<AtItem>?>(null); private set
+    var artifacts by mutableStateOf<List<AtItem>?>(null); private set
+    var bots by mutableStateOf<List<AtItem>?>(null); private set
+    var notes by mutableStateOf<Map<AtTab, String>>(emptyMap()); private set
+    private var loadedAt = 0L
+
+    private fun note(tab: AtTab, text: String) { notes = notes + (tab to text) }
+
+    suspend fun load(skillsOn: Boolean): Unit = kotlinx.coroutines.coroutineScope {
+        if (connectors != null && System.currentTimeMillis() - loadedAt < 60_000) return@coroutineScope
+        loadedAt = System.currentTimeMillis()
+        notes = emptyMap()
+        launch {
+            connectors = when (val r = com.allternit.feature.artifacts.LibraryNet.get("connectors")) {
+                is com.allternit.core.api.ApiResult.Ok -> {
+                    val rows = ((r.value as? kotlinx.serialization.json.JsonObject)?.get("connectors") as? kotlinx.serialization.json.JsonArray).orEmpty()
+                    rows.mapNotNull { e ->
+                        val o = e as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                        fun s(o: kotlinx.serialization.json.JsonObject?, k: String) = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+                        val id = s(o, "id") ?: return@mapNotNull null
+                        val connected = s(o["connection"] as? kotlinx.serialization.json.JsonObject, "status") == "connected"
+                        connected to AtItem(AtTab.Connectors, id, s(o, "name") ?: id, if (connected) "Connected" else s(o, "category"), DesignR.drawable.ph_plugs_connected)
+                    }.sortedByDescending { it.first }.map { it.second }  // connected first, like iOS
+                        .also { if (it.isEmpty()) note(AtTab.Connectors, "No connectors.") }
+                }
+                else -> emptyList<AtItem>().also { note(AtTab.Connectors, "Couldn't load connectors.") }
+            }
+        }
+        launch {
+            skills = if (!skillsOn) emptyList<AtItem>().also { note(AtTab.Skills, "Skills are off.") }
+            else com.allternit.feature.chat.ServerSkillsRepository.enabled()
+                .map { AtItem(AtTab.Skills, it.id, it.name.ifBlank { it.id }, it.description.ifBlank { null }, DesignR.drawable.ph_graduation_cap) }
+                .also { if (it.isEmpty()) note(AtTab.Skills, "No skills on. Turn some on in Settings > Skills.") }
+        }
+        launch {
+            artifacts = when (val r = com.allternit.feature.artifacts.ArtifactsV2Client.list("all", null, null, null, false)) {
+                is com.allternit.core.api.ApiResult.Ok -> r.value.items.map { a ->
+                    AtItem(AtTab.Artifacts, a.id, a.title, com.allternit.feature.artifacts.ArtifactKinds.label(a.kind),
+                        com.allternit.feature.artifacts.ArtifactKinds.icon(a.kind), artifactKind = a.kind)
+                }.also { if (it.isEmpty()) note(AtTab.Artifacts, "No artifacts yet.") }
+                else -> emptyList<AtItem>().also { note(AtTab.Artifacts, "Couldn't load artifacts.") }
+            }
+        }
+        launch {
+            bots = when (val r = com.allternit.feature.bots.BotsApi.listAgents()) {
+                is com.allternit.feature.bots.BotsResult.Ok -> r.value.filter { it.id.isNotBlank() }
+                    .map { AtItem(AtTab.Bots, it.id, it.name, it.description, DesignR.drawable.ph_user_circle) }
+                    .also { if (it.isEmpty()) note(AtTab.Bots, "No bots yet.") }
+                is com.allternit.feature.bots.BotsResult.Failed -> emptyList<AtItem>().also { note(AtTab.Bots, "Couldn't load bots.") }
+            }
+        }
+    }
+
+    fun items(tab: AtTab): List<AtItem>? = when (tab) {
+        AtTab.Connectors -> connectors
+        AtTab.Skills -> skills
+        AtTab.Artifacts -> artifacts
+        AtTab.Bots -> bots
+        AtTab.All -> listOf(connectors, skills, artifacts, bots).let { all -> if (all.all { it == null }) null else all.flatMap { it.orEmpty() } }
+    }
+
+    /** All at rest shows the first three of each kind (iOS I18); a query searches every row. */
+    fun shown(tab: AtTab, query: String): List<AtItem>? {
+        if (tab == AtTab.All && query.isBlank()) {
+            val all = listOf(connectors, skills, artifacts, bots)
+            return if (all.all { it == null }) null else all.flatMap { it.orEmpty().take(3) }
+        }
+        return items(tab)?.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }?.take(60)
+    }
+}
+
+/**
+ * The @ picker card above the composer (iOS I18): tabs, then rows filtered by what is typed after the @. It sits in
+ * the composer column above the card, so it grows up and never covers the field.
+ */
+@Composable
+private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTab) -> Unit, onPick: (AtItem) -> Unit, onClose: () -> Unit) {
+    val c = AllternitTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    val all = sources.items(tab)
+    val rows = sources.shown(tab, query)
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(shape).background(c.bgPanel)
+            .border(BorderStroke(1.dp, c.borderSubtle), shape).testTag("atPicker"),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                AtTab.entries.forEach { t ->
+                    val on = t == tab
+                    Text(
+                        t.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(CircleShape)
+                            .background(if (on) c.fillNeutral else Color.Transparent)
+                            .testTag("atTab${t.name}")
+                            .clickable(role = Role.Tab, onClickLabel = t.label) { onTab(t) }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                }
+            }
+            Box(
+                Modifier.size(40.dp).clickable(role = Role.Button, onClickLabel = "Close", onClick = onClose).semantics { contentDescription = "Close" },
+                contentAlignment = Alignment.Center,
+            ) { Icon(painterResource(DesignR.drawable.ph_x), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(12.dp)) }
+        }
+        Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
+            when {
+                rows == null -> Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
+                    Text("Loading…", color = c.textSecondary, fontSize = 13.sp)
+                }
+                rows.isEmpty() -> Text(
+                    if (query.isNotBlank() && !all.isNullOrEmpty()) "Nothing matches “$query”." else sources.notes[tab] ?: "Nothing here yet.",
+                    color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+                else -> rows.forEach { item ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .clickable(role = Role.Button, onClickLabel = if (item.tab == AtTab.Artifacts) "Attach ${item.name}" else "Mention ${item.name}") { onPick(item) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp).testTag("atRow_${item.tab.name}_${item.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+                            Icon(painterResource(item.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!item.detail.isNullOrBlank()) Text(item.detail, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (tab == AtTab.All) Text(item.tab.label, color = c.textTertiary, fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+            }
         }
     }
 }
