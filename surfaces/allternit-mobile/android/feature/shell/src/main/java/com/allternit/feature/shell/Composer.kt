@@ -93,6 +93,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.withStyle
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
@@ -316,6 +334,15 @@ internal fun Composer(
     var placeholderIndex by remember { mutableIntStateOf(0) }
     var webSearch by remember { mutableStateOf(prefs.getBoolean("composer-web-search", false)) }
     var research by remember { mutableStateOf(prefs.getBoolean("composer-research", false)) }
+    // The Memory toggle (Settings > Memory and the + sheet's Turn on group share this flag); re-read when the sheet closes.
+    var memory by remember { mutableStateOf(com.allternit.feature.settings.SettingsPrefs.flag(context, "generateMemory", true)) }
+    LaunchedEffect(plusOpen) {
+        if (!plusOpen) memory = com.allternit.feature.settings.SettingsPrefs.flag(context, "generateMemory", true)
+    }
+    // Inline tokens (A16): mentions picked in this composer, and the editor value that holds every pill as one character.
+    val mentions = remember { mutableStateListOf<ComposerMention>() }
+    var editor by remember { mutableStateOf(TextFieldValue("")) }
+    val pills = remember { PillLayout() }
 
     val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
     val armedMode = DeckModes.firstOrNull { it.id == agentMode }
@@ -363,6 +390,56 @@ internal fun Composer(
     val dictation = remember { com.allternit.feature.chat.voice.Dictation(context) }
     val inputMode = LocalInputModeManager.current
     val rest = !focused && !hasDraft && !isStreaming && !dictation.isRecording && !deckOpen
+
+    // Pills kept at the start of the text (iOS pinnedTokens): the Turn on toggles that are on (open card only, so
+    // the rest pill keeps its look), then the staged attachments. They send as before: toggles as the draft's
+    // flags, an artifact as its text line, files as uploads.
+    val pinnedTokens = buildList<ComposerToken> {
+        if (!rest) {
+            if (webSearch) add(ComposerToken.Toggle(ComposerToggle.WebSearch))
+            if (research) add(ComposerToken.Toggle(ComposerToggle.Research))
+            if (memory) add(ComposerToken.Toggle(ComposerToggle.Memory))
+        }
+        attachments.forEach { add(ComposerToken.Attached(it)) }
+    }
+    // `text` stays the plain string the composer always sent; the editor value is rebuilt from it after an outside
+    // fill (prefill, dictation, the / list, a send) and carries the pills otherwise.
+    val shownEditor = if (ComposerTokenText.wire(editor.text, mentions) == text) editor else ComposerTokenText.fromWire(text, mentions)
+    val fieldValue = ComposerTokenText.reconcile(
+        shownEditor,
+        pinnedTokens.mapNotNull { ComposerTokenText.marker(it, attachments, mentions) }.joinToString(""),
+    )
+
+    /** A pill's ✕ or a backspace into it: a toggle turns off, an attachment is unstaged. A mention is only text. */
+    fun removeToken(token: ComposerToken) {
+        Haptics.perform(view, Haptics.Kind.Tap)
+        when (token) {
+            is ComposerToken.Toggle -> when (token.toggle) {
+                ComposerToggle.WebSearch -> { webSearch = false; prefs.edit().putBoolean("composer-web-search", false).apply() }
+                ComposerToggle.Research -> { research = false; prefs.edit().putBoolean("composer-research", false).apply() }
+                ComposerToggle.Memory -> { memory = false; com.allternit.feature.settings.SettingsPrefs.setFlag(context, "generateMemory", false) }
+            }
+            is ComposerToken.Attached -> attachments.indexOfFirst { it === token.attachment }.takeIf { it >= 0 }?.let { attachments.removeAt(it) }
+            is ComposerToken.Mention -> Unit
+        }
+    }
+
+    fun onEditorChange(value: TextFieldValue) {
+        val removed = pinnedTokens.filter { t -> ComposerTokenText.marker(t, attachments, mentions)?.let { it !in value.text } == true }
+        editor = value
+        text = ComposerTokenText.wire(value.text, mentions)
+        removed.forEach(::removeToken)
+    }
+
+    /** Puts a mention pill at the caret, replacing [replace] (a typed "@query") when given. */
+    @Suppress("unused")
+    fun insertMention(mention: ComposerMention, replace: TextRange? = null) {
+        if (mention !in mentions) mentions += mention
+        val marker = ComposerTokenText.marker(ComposerToken.Mention(mention), attachments, mentions) ?: return
+        onEditorChange(ComposerTokenText.insert(fieldValue, marker, replace))
+        runCatching { inputFocus.requestFocus() }
+    }
+
     var dictationBase by remember { mutableStateOf("") }
     var dictationOnboarding by remember { mutableStateOf(false) }
     var dictationDiscarded by remember { mutableStateOf(false) }
@@ -510,35 +587,81 @@ internal fun Composer(
                     ModelChip(models = models, open = pickerOpen, iconOnly = false) { pickerOpen = true }
                 }
             }
-            if (attachments.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    attachments.forEach { a -> AttachmentChip(a) { attachments.remove(a) } }
-                }
-            }
+            // No chip row: toggles, attachments and mentions are pills inside the text (A16).
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (rest) ComposerPlusButton(open = plusOpen) { plusOpen = true }
                 Box(Modifier.weight(1f).padding(start = if (rest) 0.dp else 16.dp, end = 16.dp, top = if (rest) 12.dp else 14.dp, bottom = if (rest) 12.dp else 4.dp)) {
+                    val pillStyle = SpanStyle(color = c.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    val visual = remember(fieldValue.text, pillStyle, attachments.toList(), mentions.toList()) {
+                        pillTransform(fieldValue.text, { ch -> ComposerTokenText.token(ch, attachments, mentions) }, pillStyle, pills)
+                    }
                     if (text.isEmpty()) {
-                        Crossfade(targetState = placeholders[placeholderIndex % placeholders.size], animationSpec = tween(250), label = "placeholder") { p ->
-                            Text(p, color = c.textTertiary, fontSize = 16.sp, lineHeight = 24.sp, maxLines = if (rest) 1 else 3, overflow = TextOverflow.Ellipsis)
+                        // Shown while the text holds only pinned pills, starting after them (hidden if they wrap).
+                        val layout = pills.current()
+                        val after = if (visual.text.isEmpty() || layout == null) 0f
+                            else if (layout.getLineForOffset(visual.text.length - 1) == 0) layout.getBoundingBox(visual.text.length - 1).right else -1f
+                        if (after >= 0f) Crossfade(targetState = placeholders[placeholderIndex % placeholders.size], animationSpec = tween(250), label = "placeholder") { p ->
+                            Text(
+                                p, color = c.textTertiary, fontSize = 16.sp, lineHeight = 24.sp,
+                                maxLines = if (rest || after > 0f) 1 else 3, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = with(androidx.compose.ui.platform.LocalDensity.current) { after.toDp() }),
+                            )
                         }
                     }
-                    BasicTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        textStyle = TextStyle(color = c.textPrimary, fontSize = 16.sp, lineHeight = 24.sp, fontFamily = ShellSans),
-                        cursorBrush = SolidColor(c.textPrimary),
-                        maxLines = if (rest) 1 else 6,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(inputFocus)
-                            .onFocusChanged { focused = it.isFocused; if (!it.isFocused) planNote = null }
-                            .testTag("composerInput")
-                            .semantics { contentDescription = "Message" },
-                    )
+                    // Grows to six lines, then scrolls. The scroll sits outside the field so the pills drawn from its
+                    // layout stay on their text.
+                    val fieldScroll = rememberScrollState()
+                    var viewport by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(fieldValue.selection, pills.layout, viewport) {
+                        val l = pills.current() ?: return@LaunchedEffect
+                        if (viewport <= 0) return@LaunchedEffect
+                        val caret = l.getCursorRect(visual.offsetMapping.originalToTransformed(fieldValue.selection.end).coerceIn(0, l.layoutInput.text.length))
+                        when {
+                            caret.bottom > fieldScroll.value + viewport -> fieldScroll.scrollTo((caret.bottom - viewport).toInt())
+                            caret.top < fieldScroll.value -> fieldScroll.scrollTo(caret.top.toInt())
+                        }
+                    }
+                    val iconPainters = pills.runs.map { it.token.icon }.distinct().associateWith { id -> key(id) { painterResource(id) } }
+                    val closePainter = painterResource(DesignR.drawable.ph_x)
+                    // The tap handler outlives a composition: it reads the latest value through this.
+                    val removePillAt = rememberUpdatedState<(Int) -> Unit> { i -> onEditorChange(ComposerTokenText.remove(fieldValue, i)) }
+                    Box(Modifier.heightIn(max = 144.dp).onSizeChanged { viewport = it.height }.verticalScroll(fieldScroll)) {
+                        BasicTextField(
+                            value = fieldValue,
+                            onValueChange = ::onEditorChange,
+                            textStyle = TextStyle(color = c.textPrimary, fontSize = 16.sp, lineHeight = 24.sp, fontFamily = ShellSans),
+                            cursorBrush = SolidColor(c.textPrimary),
+                            maxLines = if (rest) 1 else Int.MAX_VALUE,
+                            visualTransformation = VisualTransformation { visual },
+                            onTextLayout = { pills.layout = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                // A tap on a pill's ✕ removes it before the field sees the tap.
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        val hit = pills.closeHit(down.position, 8.dp.toPx(), 15.dp.toPx()) ?: return@awaitEachGesture
+                                        down.consume()
+                                        val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
+                                        up.consume()
+                                        removePillAt.value(hit.index)
+                                    }
+                                }
+                                .drawPills(pills, iconPainters, closePainter, c.fillNeutral, c.borderSubtle, c.textPrimary, c.textSecondary)
+                                .focusRequester(inputFocus)
+                                .onFocusChanged { focused = it.isFocused; if (!it.isFocused) planNote = null }
+                                .testTag("composerInput")
+                                .semantics {
+                                    contentDescription = "Message"
+                                    // TalkBack: one "Remove <pill>" action per pill.
+                                    customActions = pills.runs.map { run ->
+                                        CustomAccessibilityAction("Remove ${run.token.label}") {
+                                            onEditorChange(ComposerTokenText.remove(fieldValue, run.index)); true
+                                        }
+                                    }
+                                },
+                        )
+                    }
                 }
                 // Rest has no hanging controls: icon chips and Tools share the input line.
                 if (rest) {
@@ -790,36 +913,6 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
         Text("On this phone", color = c.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Don't run on this phone", onClick = onClear), contentAlignment = Alignment.Center) {
             Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), contentDescription = "Don't run on this phone", tint = c.textPrimary, modifier = Modifier.size(10.dp))
-        }
-    }
-}
-
-/** A staged attachment: name with ✕ (iOS attachmentThumb, as a chip). */
-@Composable
-internal fun AttachmentChip(a: ComposerAttachment, onRemove: (() -> Unit)?) {
-    val c = AllternitTheme.colors
-    Row(
-        modifier = Modifier
-            .padding(top = 4.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(c.fillNeutral)
-            .border(1.dp, c.borderSubtle, RoundedCornerShape(10.dp))
-            .padding(start = 10.dp, end = if (onRemove == null) 10.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        val icon = when (a.kind) {
-            "photo", "camera" -> com.allternit.core.design.R.drawable.ph_image
-            "github" -> com.allternit.core.design.R.drawable.ph_link
-            "artifact" -> com.allternit.feature.artifacts.ArtifactKinds.icon(a.artifactKind.orEmpty())
-            else -> com.allternit.core.design.R.drawable.ph_file_text
-        }
-        Icon(painterResource(icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
-        Text(a.name, color = c.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp).padding(vertical = 8.dp))
-        if (onRemove != null) {
-            Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Remove ${a.name}", onClick = onRemove), contentAlignment = Alignment.Center) {
-                Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), contentDescription = "Remove ${a.name}", tint = c.textSecondary, modifier = Modifier.size(10.dp))
-            }
         }
     }
 }
@@ -1178,4 +1271,283 @@ internal fun displayName(context: Context, uri: Uri): String {
         }
     }
     return uri.lastPathSegment ?: "File"
+}
+
+// MARK: - Inline tokens (A16, mirrors iOS #3365)
+
+/** A + sheet Turn on toggle, shown as a pill at the start of the text while it is on. */
+internal enum class ComposerToggle(val label: String, val icon: Int) {
+    WebSearch("Web search", DesignR.drawable.ph_globe),
+    Research("Research", DesignR.drawable.ph_magnifying_glass),
+    Memory("Memory", DesignR.drawable.ph_brain),
+}
+
+/** An @ mention picked from the @ picker or + Use. On send it is the same "@Name" text the backend already reads. */
+internal data class ComposerMention(val kind: Kind, val id: String, val name: String) {
+    enum class Kind { Connector, Skill, Plugin, Artifact, Bot }
+
+    val icon: Int
+        get() = when (kind) {
+            Kind.Connector -> DesignR.drawable.ph_plugs_connected
+            Kind.Skill -> DesignR.drawable.ph_graduation_cap
+            Kind.Plugin -> DesignR.drawable.ph_puzzle_piece
+            Kind.Artifact -> DesignR.drawable.ph_file_text
+            Kind.Bot -> DesignR.drawable.ph_user_circle
+        }
+
+    val wireText: String get() = "@$name"
+}
+
+/** One pill inside the composer text. */
+internal sealed interface ComposerToken {
+    val label: String
+    val icon: Int
+
+    data class Toggle(val toggle: ComposerToggle) : ComposerToken {
+        override val label get() = toggle.label
+        override val icon get() = toggle.icon
+    }
+
+    data class Mention(val mention: ComposerMention) : ComposerToken {
+        override val label get() = mention.name
+        override val icon get() = mention.icon
+    }
+
+    /** A staged attachment: an attached artifact (sent as its text line) or a photo, file or GitHub link (uploaded). */
+    data class Attached(val attachment: ComposerAttachment) : ComposerToken {
+        override val label get() = attachment.name
+        override val icon: Int
+            get() = when (attachment.kind) {
+                "photo", "camera" -> DesignR.drawable.ph_image
+                "github" -> DesignR.drawable.ph_link
+                "artifact" -> com.allternit.feature.artifacts.ArtifactKinds.icon(attachment.artifactKind.orEmpty())
+                else -> DesignR.drawable.ph_file_text
+            }
+    }
+}
+
+/**
+ * The editor's text model. Each pill is one private-use character in the field's [TextFieldValue], so a single
+ * backspace removes the whole pill and the keyboard never edits inside one. Toggles and attachments are kept at the
+ * start of the text ("pinned"); mentions sit where they were picked. [wire] gives the plain text the composer has
+ * always sent: pinned pills dropped (they travel as flags and the artifact line), each mention as "@Name".
+ */
+internal object ComposerTokenText {
+    private const val TOGGLE = ''
+    private const val ATTACHED = ''
+    private const val MENTION = ''
+    private const val END = ''
+
+    fun isMarker(c: Char) = c in TOGGLE until END
+    private fun isPinned(c: Char) = c in TOGGLE until MENTION
+
+    fun marker(token: ComposerToken, attachments: List<ComposerAttachment>, mentions: List<ComposerMention>): Char? = when (token) {
+        is ComposerToken.Toggle -> TOGGLE + token.toggle.ordinal
+        is ComposerToken.Attached -> attachments.indexOfFirst { it === token.attachment }.takeIf { it in 0 until 0x300 }?.let { ATTACHED + it }
+        is ComposerToken.Mention -> mentions.indexOf(token.mention).takeIf { it in 0 until 0x400 }?.let { MENTION + it }
+    }
+
+    fun token(c: Char, attachments: List<ComposerAttachment>, mentions: List<ComposerMention>): ComposerToken? = when (c) {
+        in TOGGLE until ATTACHED -> ComposerToggle.entries.getOrNull(c - TOGGLE)?.let { ComposerToken.Toggle(it) }
+        in ATTACHED until MENTION -> attachments.getOrNull(c - ATTACHED)?.let { ComposerToken.Attached(it) }
+        in MENTION until END -> mentions.getOrNull(c - MENTION)?.let { ComposerToken.Mention(it) }
+        else -> null
+    }
+
+    /** The text a send carries. */
+    fun wire(text: String, mentions: List<ComposerMention>): String {
+        if (text.none(::isMarker)) return text
+        val out = StringBuilder()
+        for (c in text) when {
+            !isMarker(c) -> out.append(c)
+            c >= MENTION -> mentions.getOrNull(c - MENTION)?.let { out.append(it.wireText) }
+        }
+        return out.toString()
+    }
+
+    /** Plain text (a prefill, dictation, a failed send) as editor text: each "@Name" of a known mention becomes its pill; caret at the end. */
+    fun fromWire(text: String, mentions: List<ComposerMention>): TextFieldValue {
+        var out = text.filterNot(::isMarker)
+        mentions.withIndex().sortedByDescending { it.value.name.length }.forEach { (i, m) ->
+            val needle = m.wireText
+            var from = 0
+            while (true) {
+                val at = out.indexOf(needle, from)
+                if (at < 0) break
+                val end = at + needle.length
+                if (end >= out.length || !out[end].isLetterOrDigit()) {
+                    out = out.substring(0, at) + (MENTION + i) + out.substring(end)
+                    from = at + 1
+                } else {
+                    from = end
+                }
+            }
+        }
+        return TextFieldValue(out, TextRange(out.length))
+    }
+
+    /** Makes the pinned pills at the start of [value] match [pinned] (in order), keeping the caret where it was. */
+    fun reconcile(value: TextFieldValue, pinned: String): TextFieldValue {
+        val text = value.text
+        val current = text.filter(::isPinned)
+        if (current == pinned && text.startsWith(pinned)) return value
+        fun shift(offset: Int): Int = pinned.length + offset - text.take(offset).count(::isPinned)
+        val body = text.filterNot(::isPinned)
+        return TextFieldValue(
+            pinned + body,
+            TextRange(shift(value.selection.start), shift(value.selection.end)),
+            value.composition?.let { TextRange(shift(it.start), shift(it.end)) },
+        )
+    }
+
+    /** Removes the pill at [index] (a mention takes its trailing space too). */
+    fun remove(value: TextFieldValue, index: Int): TextFieldValue {
+        val text = value.text
+        if (index !in text.indices || !isMarker(text[index])) return value
+        val end = if (text[index] >= MENTION && index + 1 < text.length && text[index + 1] == ' ') index + 2 else index + 1
+        val gone = end - index
+        fun shift(o: Int) = if (o <= index) o else if (o >= end) o - gone else index
+        return TextFieldValue(text.removeRange(index, end), TextRange(shift(value.selection.start), shift(value.selection.end)))
+    }
+
+    /** A mention pill at the caret (replacing [replace], e.g. a typed "@query"), then a space so typing goes on. */
+    fun insert(value: TextFieldValue, marker: Char, replace: TextRange? = null): TextFieldValue {
+        val text = value.text
+        val range = replace ?: TextRange(value.selection.min, value.selection.max)
+        val start = range.start.coerceIn(0, text.length)
+        val end = range.end.coerceIn(start, text.length)
+        val lead = if (start > 0 && !text[start - 1].isWhitespace() && !isMarker(text[start - 1])) " " else ""
+        val piece = "$lead$marker "
+        return TextFieldValue(text.substring(0, start) + piece + text.substring(end), TextRange(start + piece.length))
+    }
+}
+
+/** One pill in the visual text: where it starts, its icon and ✕ slots, and where its outline ends. */
+internal class PillRun(val index: Int, val start: Int, val iconAt: Int, val closeAt: Int, val end: Int, val token: ComposerToken)
+
+/** The latest visual text and its pills, plus the field's layout, for drawing the pills and hit-testing ✕. */
+internal class PillLayout {
+    var runs: List<PillRun> = emptyList()
+    var visual: TransformedText = TransformedText(AnnotatedString(""), OffsetMapping.Identity)
+    var layout by mutableStateOf<TextLayoutResult?>(null)
+
+    /** The layout, if it is of the current visual text. */
+    fun current(): TextLayoutResult? = layout?.takeIf { it.layoutInput.text.text == visual.text.text }
+
+    /** Vertical centre of the line that holds [offset]. */
+    fun centerY(l: TextLayoutResult, offset: Int): Float {
+        val line = l.getLineForOffset(offset)
+        return (l.getLineTop(line) + l.getLineBottom(line)) / 2f
+    }
+
+    /** The pill whose ✕ is under [p] (field coordinates), with some slop for a thumb. */
+    fun closeHit(p: androidx.compose.ui.geometry.Offset, slopX: Float, halfHeight: Float): PillRun? {
+        val l = current() ?: return null
+        return runs.firstOrNull { run ->
+            if (run.end - 1 >= l.layoutInput.text.length) return@firstOrNull false
+            val close = l.getBoundingBox(run.closeAt)
+            val right = l.getBoundingBox(run.end - 1).right
+            val cy = centerY(l, run.closeAt)
+            p.x >= close.left - slopX && p.x <= right + slopX / 2 && p.y >= cy - halfHeight && p.y <= cy + halfHeight
+        }
+    }
+}
+
+private const val NBSP = ' '
+private const val NNBSP = ' '
+
+/**
+ * Builds the visual text: every pill character becomes a run of no-break characters (pad, icon slot, label, ✕
+ * slot, pad, then a thin gap after the outline), so it never wraps mid-pill. The outline and icons are drawn
+ * behind the text from [PillLayout]; the slots are blank space sized for them.
+ */
+internal fun pillTransform(
+    text: String,
+    tokenFor: (Char) -> ComposerToken?,
+    pillStyle: SpanStyle,
+    into: PillLayout,
+): TransformedText {
+    val out = AnnotatedString.Builder()
+    val o2t = IntArray(text.length + 1)
+    val t2o = ArrayList<Int>(text.length + 16)
+    val runs = ArrayList<PillRun>()
+    val slot = SpanStyle(letterSpacing = 11.sp)
+    text.forEachIndexed { i, c ->
+        o2t[i] = out.length
+        val token = if (ComposerTokenText.isMarker(c)) tokenFor(c) else null
+        if (token == null) {
+            // A marker with no token (a stale paste) shows as nothing.
+            if (!ComposerTokenText.isMarker(c)) { out.append(c); t2o += i }
+            return@forEachIndexed
+        }
+        val start = out.length
+        out.pushStyle(pillStyle)
+        out.append(NBSP)
+        if (token is ComposerToken.Mention) out.append("@$NNBSP")
+        val iconAt = out.length
+        out.withStyle(slot) { append(NBSP) }
+        out.append(NNBSP)
+        val label = token.label.let { if (it.length > 24) it.take(23) + "…" else it }.replace(' ', NBSP)
+        out.append(label)
+        out.append(NNBSP)
+        val closeAt = out.length
+        out.withStyle(slot) { append(NBSP) }
+        out.append(NBSP)
+        val end = out.length
+        out.append(NNBSP) // clear space after the outline, before the next pill or the text
+        out.pop()
+        val mid = start + (out.length - start) / 2
+        for (t in start until out.length) t2o += if (t < mid) i else i + 1
+        runs += PillRun(i, start, iconAt, closeAt, end, token)
+    }
+    o2t[text.length] = out.length
+    t2o += text.length
+    val visual = out.toAnnotatedString()
+    val total = visual.length
+    val mapping = object : OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int = o2t[offset.coerceIn(0, text.length)].coerceIn(0, total)
+        override fun transformedToOriginal(offset: Int): Int = t2o[offset.coerceIn(0, t2o.size - 1)].coerceIn(0, text.length)
+    }
+    into.runs = runs
+    into.visual = TransformedText(visual, mapping)
+    return into.visual
+}
+
+/** Draws each pill: neutral fill, hairline border, icon, ✕ (iOS ComposerTokenAttachment). */
+internal fun Modifier.drawPills(
+    pills: PillLayout,
+    painters: Map<Int, androidx.compose.ui.graphics.painter.Painter>,
+    closePainter: androidx.compose.ui.graphics.painter.Painter,
+    fill: Color,
+    border: Color,
+    tint: Color,
+    secondary: Color,
+): Modifier = drawBehind {
+    val l = pills.current() ?: return@drawBehind
+    val length = l.layoutInput.text.length
+    val h = 22.dp.toPx()
+    val icon = 13.dp.toPx()
+    val close = 9.dp.toPx()
+    pills.runs.forEach { run ->
+        if (run.end - 1 >= length) return@forEach
+        if (l.getLineForOffset(run.start) != l.getLineForOffset(run.end - 1)) return@forEach
+        val left = l.getBoundingBox(run.start).left
+        val right = l.getBoundingBox(run.end - 1).right
+        val cy = pills.centerY(l, run.start)
+        val topLeft = androidx.compose.ui.geometry.Offset(left + 0.5f, cy - h / 2 + 0.5f)
+        val size = androidx.compose.ui.geometry.Size(right - left - 1f, h - 1f)
+        val radius = androidx.compose.ui.geometry.CornerRadius(h / 2, h / 2)
+        drawRoundRect(fill, topLeft, size, radius)
+        drawRoundRect(border, topLeft, size, radius, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        painters[run.token.icon]?.let { p ->
+            val box = l.getBoundingBox(run.iconAt)
+            translate(box.center.x - icon / 2, cy - icon / 2) {
+                with(p) { draw(androidx.compose.ui.geometry.Size(icon, icon), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint)) }
+            }
+        }
+        val box = l.getBoundingBox(run.closeAt)
+        translate(box.center.x - close / 2, cy - close / 2) {
+            with(closePainter) { draw(androidx.compose.ui.geometry.Size(close, close), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(secondary)) }
+        }
+    }
 }
