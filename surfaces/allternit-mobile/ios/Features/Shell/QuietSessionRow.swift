@@ -275,3 +275,123 @@ extension SessionCardView where Footer == EmptyView {
                   title: title, menu: menu, footer: { EmptyView() })
     }
 }
+
+// MARK: - Hold preview (long-press a session: lifted preview + menu)
+
+/// The last few message lines of a session, loaded once for the hold preview
+/// (`GET agent-sessions/:id/messages`) and kept for the app's run.
+@MainActor
+final class SessionHoldPreviewStore: ObservableObject {
+    static let shared = SessionHoldPreviewStore()
+
+    struct Line: Identifiable, Equatable {
+        let id: String
+        let isUser: Bool
+        let text: String
+    }
+
+    enum Phase: Equatable { case loading, ready([Line]), empty }
+
+    @Published private(set) var phases: [String: Phase] = [:]
+    private let client = AgentChatClient()
+
+    func phase(_ id: String) -> Phase { phases[id] ?? .loading }
+
+    /// Loads once per session; a failed load shows the empty note, not a spinner.
+    func load(_ id: String) async {
+        if case .ready = phase(id) { return }
+        do {
+            let all = try await client.listMessages(sessionId: id)
+            let lines = all.suffix(8).compactMap { m -> Line? in
+                let text = m.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? nil : Line(id: m.id, isUser: m.role == "user", text: text)
+            }.suffix(3)
+            phases[id] = lines.isEmpty ? .empty : .ready(Array(lines))
+        } catch {
+            phases[id] = .empty
+        }
+    }
+}
+
+/// The card the row lifts into: the title and the latest messages.
+struct SessionHoldPreview: View {
+    let sessionId: String
+    let title: String
+    @ObservedObject private var store = SessionHoldPreviewStore.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .lineLimit(2)
+            switch store.phase(sessionId) {
+            case .loading:
+                ForEach(0..<3, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color("BgTertiary"))
+                        .frame(height: 12)
+                        .frame(maxWidth: i == 2 ? 140 : .infinity)
+                }
+                .accessibilityLabel("Loading messages")
+            case .empty:
+                Text("No messages yet.")
+                    .font(.system(size: 14))
+                    .foregroundColor(Color("TextTertiary"))
+            case .ready(let lines):
+                ForEach(lines) { line in
+                    Text(line.text)
+                        .font(.system(size: 14))
+                        .foregroundColor(Color(line.isUser ? "TextSecondary" : "TextPrimary"))
+                        .lineLimit(line.isUser ? 1 : 3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 300, alignment: .topLeading)
+        .background(Color("BgPanel"))
+        .onAppear { Haptics.light() }
+        .task { await store.load(sessionId) }
+    }
+}
+
+/// What the hold menu can do for one session. A nil handler hides its item,
+/// so a session type that cannot Rename or Archive never shows them.
+struct SessionHoldActions {
+    var isPinned: Bool = false
+    var onPin: (() -> Void)? = nil
+    var onRename: (() -> Void)? = nil
+    var onShare: (() -> Void)? = nil
+    var onMoveToProject: (() -> Void)? = nil
+    var onArchive: (() -> Void)? = nil
+}
+
+extension View {
+    /// Hold (the system long-press; light haptic as the card lifts) shows the
+    /// session's preview card with Pin, Rename, Share, Move to project and
+    /// Archive under it; the background blurs. A tap still runs the row's own action.
+    func sessionHold(id: String, title: String, actions: SessionHoldActions) -> some View {
+        contextMenu {
+            if let onPin = actions.onPin {
+                Button { onPin() } label: {
+                    Label(actions.isPinned ? "Unpin" : "Pin", systemImage: actions.isPinned ? "pin.slash" : "pin")
+                }
+            }
+            if let onRename = actions.onRename {
+                Button { onRename() } label: { Label("Rename", systemImage: "pencil") }
+            }
+            if let onShare = actions.onShare {
+                Button { onShare() } label: { Label("Share", systemImage: "square.and.arrow.up") }
+            }
+            if let onMove = actions.onMoveToProject {
+                Button { onMove() } label: { Label("Move to project", systemImage: "folder") }
+            }
+            if let onArchive = actions.onArchive {
+                Button { onArchive() } label: { Label("Archive", systemImage: "archivebox") }
+            }
+        } preview: {
+            SessionHoldPreview(sessionId: id, title: title)
+        }
+    }
+}
