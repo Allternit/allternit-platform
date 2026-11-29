@@ -64,6 +64,8 @@ struct ComposerPlusSheet: View {
     @State private var isBrainCapturePresented = false
     @State private var isNewProjectPresented = false
     @State private var capabilitiesKind: CapabilitiesClient.Kind? = nil
+    /// A Use row's list: picking an item puts its token in the composer text.
+    @State private var usePickTab: MentionPickerTab? = nil
     @State private var isPermissionSettingsPresented = false
     @State private var isConnectComputerPresented = false
     @State private var isComputeGatePresented = false
@@ -157,6 +159,27 @@ struct ComposerPlusSheet: View {
                     }
                 }
             }
+        }
+        .sheet(item: $usePickTab) { tab in
+            PlusUsePickerSheet(
+                tab: tab,
+                onPick: { item in
+                    ComposerTokens.pick(item)
+                    usePickTab = nil
+                    dismiss()
+                },
+                onManage: {
+                    usePickTab = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        switch tab {
+                        case .connectors: isConnectorsPresented = true
+                        case .skills: capabilitiesKind = .skill
+                        case .plugins: capabilitiesKind = .plugin
+                        default: break
+                        }
+                    }
+                }
+            )
         }
         .sheet(item: $capabilitiesKind) { kind in
             NavigationStack {
@@ -359,13 +382,11 @@ struct ComposerPlusSheet: View {
 
             PlusGroupHeader(title: "USE", note: "goes into your message as @")
             PlusGroup {
-                PlusRow(icon: "bolt", title: "Connectors", chevron: true, testId: "plusSheetConnectors") { isConnectorsPresented = true }
-                PlusDivider()
-                PlusRow(icon: "square.stack.3d.up", title: "Artifacts", chevron: true, testId: "plusSheetArtifacts") { isArtifactsPresented = true }
+                PlusRow(icon: "bolt", title: "Connectors", chevron: true, testId: "plusSheetConnectors") { usePickTab = .connectors }
                 PlusDivider()
                 PlusRow(icon: "dot.radiowaves.left.and.right", title: "Watch an app event", chevron: true) { isWatchEventPresented = true }
                 PlusDivider()
-                PlusRow(icon: "graduationcap", title: "Skills", chevron: true) { capabilitiesKind = .skill }
+                PlusRow(icon: "graduationcap", title: "Skills", chevron: true) { usePickTab = .skills }
                 if serverSkills.hasSkills {
                     PlusDivider()
                     PlusRow(icon: "sparkles", title: "Server skills", testId: "plusSheetServerSkills") {
@@ -377,7 +398,9 @@ struct ComposerPlusSheet: View {
                     }
                 }
                 PlusDivider()
-                PlusRow(icon: "puzzlepiece", title: "Plugins", chevron: true) { capabilitiesKind = .plugin }
+                PlusRow(icon: "puzzlepiece", title: "Plugins", chevron: true) { usePickTab = .plugins }
+                PlusDivider()
+                PlusRow(icon: "square.stack.3d.up", title: "Artifacts", chevron: true, testId: "plusSheetArtifacts") { usePickTab = .artifacts }
             }
 
             PlusGroupHeader(title: "THIS CHAT")
@@ -1397,3 +1420,47 @@ struct DocumentPicker: UIViewControllerRepresentable {
     }
 }
 
+
+
+/// A + Use page: the items of one kind with a search field. Picking one puts
+/// its token in the composer text (same API as the @ picker).
+private struct PlusUsePickerSheet: View {
+    let tab: MentionPickerTab
+    let onPick: (MentionPickerItem) -> Void
+    let onManage: () -> Void
+
+    @ObservedObject private var source = MentionPickerSource.shared
+    @ObservedObject private var skills = ServerSkillsStore.shared
+    @ObservedObject private var artifacts = ArtifactLibraryStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        NavigationStack {
+            let rows = source.filtered(tab, query: search)
+            List {
+                if rows.isEmpty {
+                    Text(search.isEmpty ? "Nothing here yet" : "No match for “\(search)”")
+                        .foregroundColor(Color("TextSecondary"))
+                }
+                ForEach(rows) { item in
+                    Button { onPick(item) } label: { MentionPickerRow(item: item) }
+                        .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets())
+                }
+            }
+            .listStyle(.plain)
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))
+            .navigationTitle(tab.rawValue)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } }
+                if tab != .artifacts {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Manage", action: onManage) }
+                }
+            }
+            .onAppear { source.load() }
+        }
+        .presentationDetents([.large])
+    }
+}
