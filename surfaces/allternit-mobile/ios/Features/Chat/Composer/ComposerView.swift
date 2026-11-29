@@ -24,6 +24,10 @@ enum ComposerDeckVariant: Equatable {
 /// band tucked behind its bottom edge.
 struct ComposerView: View {
     @Binding var inputText: String
+    /// The text after a typed "@" (nil = no @ at the caret): drives the @ picker.
+    @State private var mentionQuery: String? = nil
+    /// Escape closed the picker for this "@".
+    @State private var mentionDismissed = false
     /// Staged attachments from the "+" sheet — rendered as the preview strip
     /// above the text, uploaded on send. Owned by ChatContentView (next to the
     /// view model that uploads them).
@@ -87,6 +91,9 @@ struct ComposerView: View {
     var chatMenuHoldsExtras: Bool = false
     var armedPhoneName: String? = nil
     @ObservedObject private var attachedStore = AttachedArtifactStore.shared
+    /// The + sheet's Turn on toggles, shown as tokens at the start of the text.
+    @ObservedObject private var toolOptions = ToolOptionsStore.shared
+    @ObservedObject private var settings = SettingsStore.shared
     var onClearPhone: (() -> Void)? = nil
     /// The computer chip above the card (contract C4). On in every chat,
     /// Bots and bot thread composer.
@@ -189,6 +196,17 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Typing `@` opens the picker above the card (I18).
+            if let mentionQuery, !mentionDismissed, !isTerminal {
+                AtMentionPicker(query: mentionQuery) { item in
+                    Haptics.light()
+                    ComposerTokens.pick(item)
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 6)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+
             // Typing `/` lists the enabled server skills; tap fills `/<id> `.
             SkillSlashList(text: inputText, skills: serverSkills.skills) { skill in
                 inputText = "/\(skill.id) "
@@ -202,15 +220,6 @@ struct ComposerView: View {
                 // The "It can" row: only the toggles this kind can honour.
                 ComposerTopDeckTray { ItCanRow(entry: launchMode.entry) }
                     .zIndex(0)
-            }
-
-            if let attachedArtifact = attachedStore.attached {
-                HStack {
-                    AttachedArtifactChip(artifact: attachedArtifact) { attachedStore.detach() }
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
             }
 
             // Watching rows (live / webhook / poll) for this chat, when it has any.
@@ -300,6 +309,10 @@ struct ComposerView: View {
             }
         }
         .background(ComposerFrameReporter())
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: mentionQuery != nil && !mentionDismissed)
+        .onReceive(NotificationCenter.default.publisher(for: .composerMentionEscape)) { _ in
+            if mentionQuery != nil { mentionDismissed = true }
+        }
         .onChange(of: dictation.transcript) { _, transcript in
             guard dictation.isRecording || !transcript.isEmpty else { return }
             inputText = dictationBase + transcript
@@ -311,7 +324,8 @@ struct ComposerView: View {
                 allowsPhoneRun: allowsPhoneRun,
                 showsPermission: plusShowsPermission,
                 chatMenuHoldsExtras: chatMenuHoldsExtras,
-                fadesIn: reduceMotion
+                fadesIn: reduceMotion,
+                onAllArtifacts: onAllArtifacts
             )
             .composerPlusZoomDestination(plusZoom, enabled: !reduceMotion)
         }
@@ -377,7 +391,35 @@ struct ComposerView: View {
     /// Rest = one pill; focused, drafting, attached or recording = the open
     /// card (chips line, text, then the controls row).
     private var isExpanded: Bool {
-        isFocused || hasDraft || dictation.isRecording || isStreaming || dictation.errorMessage != nil || ((deckBandOpen || forcedDeckOpen) && deck != .none && !isTerminal)
+        isFocused || hasDraft || attachedStore.attached != nil || dictation.isRecording || isStreaming || dictation.errorMessage != nil || ((deckBandOpen || forcedDeckOpen) && deck != .none && !isTerminal)
+    }
+
+    /// Tokens that sit at the start of the text (I17): the Turn on toggles
+    /// that are on (open card only, so the rest pill keeps its look) and the
+    /// attached artifact. They send as before: the toggles as ToolOptionsStore
+    /// flags, the artifact as AttachedArtifactStore's line.
+    private var pinnedTokens: [ComposerToken] {
+        var tokens: [ComposerToken] = []
+        if showsAttach, !isTerminal, isExpanded {
+            if toolOptions.webSearch { tokens.append(.toggle(.webSearch)) }
+            if toolOptions.research { tokens.append(.toggle(.research)) }
+            if settings.generateMemoryFromHistory { tokens.append(.toggle(.memory)) }
+        }
+        if let attached = attachedStore.attached { tokens.append(.artifact(attached)) }
+        return tokens
+    }
+
+    /// A token's ✕ or a backspace into it: a toggle turns off, the artifact
+    /// detaches. A mention is only text, so the editor already dropped it.
+    private func removeToken(_ token: ComposerToken) {
+        Haptics.light()
+        switch token {
+        case .toggle(.webSearch): toolOptions.webSearch = false
+        case .toggle(.research): toolOptions.research = false
+        case .toggle(.memory): settings.generateMemoryFromHistory = false
+        case .artifact: attachedStore.detach()
+        case .mention: break
+        }
     }
 
     private var chipsGroup: some View {
@@ -431,7 +473,14 @@ struct ComposerView: View {
                     terminal: isTerminal,
                     onFocusChange: { isFocused = $0; if !$0 { keyboardFocused = false; planNotePlaceholder = nil } },
                     onKeyboardFocusChange: { keyboardFocused = $0 },
-                    singleLineRest: !isExpanded
+                    singleLineRest: !isExpanded,
+                    pinnedTokens: pinnedTokens,
+                    onRemoveToken: removeToken,
+                    onMentionQuery: { query in
+                        // Backspacing past the @ (query nil) closes it and re-arms it.
+                        if query == nil { mentionDismissed = false }
+                        mentionQuery = query
+                    }
                 )
                 .accessibilityIdentifier("composerInput")
                 if !isExpanded {
@@ -462,8 +511,9 @@ struct ComposerView: View {
                         style: StrokeStyle(lineWidth: keyboardFocused ? 2 : 1, dash: isTerminal ? [4, 4] : []))
                 .mask { borderGapMask }
         )
-        .shadow(color: .black.opacity(trayOpen ? 0.10 : 0.04), radius: trayOpen ? 10 : 1, y: trayOpen ? 3 : 1)
-        .shadow(color: .black.opacity(0.03), radius: 4, y: 2)
+        // No shadow while the deck tray is open: it would fall across the join.
+        .shadow(color: .black.opacity(trayOpen ? 0 : 0.04), radius: trayOpen ? 0 : 1, y: trayOpen ? 0 : 1)
+        .shadow(color: .black.opacity(trayOpen ? 0 : 0.03), radius: trayOpen ? 0 : 4, y: trayOpen ? 0 : 2)
         // The chip sits on the top border, centred on the line, drawn after
         // the clip so it is not cut. No box behind it: the border leaves a gap
         // the chip's width (borderGapMask), like a fieldset legend and like
@@ -918,7 +968,9 @@ private struct StreamingBars: View {
 
 /// UITextView-backed composer editor: grows to six lines, then scrolls; the
 /// placeholder is a label laid over the text and wraps like the web's
-/// textarea placeholder.
+/// textarea placeholder. Tokens (toggles, @ mentions, the attached artifact)
+/// sit inside the text as pills (I17); the `text` binding stays the plain
+/// string the composer always sent, with each mention as "@Name".
 struct ComposerTextView: UIViewRepresentable {
     @Binding var text: String
     var placeholder: String
@@ -928,10 +980,18 @@ struct ComposerTextView: UIViewRepresentable {
     var onFocusChange: ((Bool) -> Void)? = nil
     var onKeyboardFocusChange: ((Bool) -> Void)? = nil
     var singleLineRest = false
+    /// Tokens kept at the start of the text, in this order (toggles that are
+    /// on, the attached artifact). The editor adds and drops pills to match.
+    var pinnedTokens: [ComposerToken] = []
+    /// A pinned token left the text (its ✕, a backspace, a cut).
+    var onRemoveToken: ((ComposerToken) -> Void)? = nil
+    /// The "@query" typed just before the caret, without the @ (nil when
+    /// there is none). For the @ picker (I18).
+    var onMentionQuery: ((String?) -> Void)? = nil
 
     /// 16pt: iOS zooms fields under 16px, so the phone keeps every field there
     /// (phone.css), with the web's 24pt line.
-    private var uiFont: UIFont {
+    fileprivate var uiFont: UIFont {
         terminal
             ? UIFont.monospacedSystemFont(ofSize: 15, weight: .regular)
             : UIFont.systemFont(ofSize: 16)
@@ -948,14 +1008,27 @@ struct ComposerTextView: UIViewRepresentable {
         return style
     }
 
+    fileprivate var baseAttributes: [NSAttributedString.Key: Any] {
+        [.font: uiFont, .foregroundColor: uiTextColor, .paragraphStyle: paragraph]
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UITextView {
-        let textView = ComposerEditorView()
+        // TextKit 1: token hit tests read the layout manager's glyph rects.
+        let textView = ComposerEditorView(usingTextLayoutManager: false)
         textView.onKeyboardFocusChange = { focused in
             context.coordinator.parent.onKeyboardFocusChange?(focused)
         }
         textView.delegate = context.coordinator
+        let coordinator = context.coordinator
+        textView.setUpTokens(
+            onRemove: { [weak coordinator] editor, range in coordinator?.removeToken(at: range, in: editor) },
+            onInsertMention: { [weak coordinator] editor, mention in coordinator?.insertMention(mention, in: editor) },
+            onTraitsChange: { [weak coordinator] editor in coordinator?.rerenderTokens(in: editor) }
+        )
+        textView.onDropMentionQuery = { [weak coordinator] editor in coordinator?.dropMentionQuery(in: editor) }
+        ComposerEditorView.active = textView
         // Plan Revise / Ask a question (QuestionCardView) focus the composer.
         context.coordinator.focusObserver = NotificationCenter.default.addObserver(
             forName: .composerFocusRequest, object: nil, queue: .main
@@ -965,7 +1038,7 @@ struct ComposerTextView: UIViewRepresentable {
         }
         textView.font = uiFont
         textView.textColor = uiTextColor
-        textView.typingAttributes = [.font: uiFont, .foregroundColor: uiTextColor, .paragraphStyle: paragraph]
+        textView.typingAttributes = baseAttributes
         textView.backgroundColor = .clear
         textView.textContainerInset = .zero
         textView.textContainer.lineFragmentPadding = 0
@@ -979,13 +1052,14 @@ struct ComposerTextView: UIViewRepresentable {
         placeholderLabel.numberOfLines = 0
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         textView.addSubview(placeholderLabel)
-        NSLayoutConstraint.activate([
-            placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
-            placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor),
-            placeholderLabel.widthAnchor.constraint(equalTo: textView.frameLayoutGuide.widthAnchor),
-        ])
+        let leading = placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor)
+        let width = placeholderLabel.widthAnchor.constraint(equalTo: textView.frameLayoutGuide.widthAnchor)
+        context.coordinator.placeholderLeading = leading
+        context.coordinator.placeholderWidth = width
+        NSLayoutConstraint.activate([leading, placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor), width])
 
-        textView.attributedText = attributed(text)
+        textView.attributedText = context.coordinator.attributed(text, in: textView)
+        context.coordinator.reconcilePinned(pinnedTokens, in: textView)
         context.coordinator.updatePlaceholder(textView)
         return textView
     }
@@ -1000,11 +1074,14 @@ struct ComposerTextView: UIViewRepresentable {
             .paragraphStyle: paragraph,
         ])
         // Rebuild only for external fills (templates, edit-resend, voice) —
-        // never mid-keystroke, so the cursor stays put.
-        if textView.text != text {
-            textView.attributedText = attributed(text)
-            textView.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+        // never mid-keystroke, so the cursor stays put. Mentions the editor
+        // knows come back as pills.
+        if textView.attributedText.composerPlainText != text {
+            textView.attributedText = context.coordinator.attributed(text, in: textView)
+            textView.selectedRange = NSRange(location: textView.textStorage.length, length: 0)
+            textView.typingAttributes = baseAttributes
         }
+        context.coordinator.reconcilePinned(pinnedTokens, in: textView)
         context.coordinator.updatePlaceholder(textView)
         #if DEBUG
         // `-focus-composer` (DEBUG only): focus the editor on launch.
@@ -1017,10 +1094,11 @@ struct ComposerTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         let width = proposal.width ?? UIScreen.main.bounds.width
         var fit = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        if uiView.text.isEmpty {
+        let label = context.coordinator.placeholderLabel
+        if !label.isHidden {
             // An empty field is as tall as its wrapped placeholder.
-            let label = context.coordinator.placeholderLabel
-            fit.height = max(fit.height, label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+            let room = max(1, width - (context.coordinator.placeholderLeading?.constant ?? 0))
+            fit.height = max(fit.height, label.sizeThatFits(CGSize(width: room, height: .greatestFiniteMagnitude)).height)
         }
         if singleLineRest {
             uiView.isScrollEnabled = false
@@ -1031,18 +1109,19 @@ struct ComposerTextView: UIViewRepresentable {
         return CGSize(width: width, height: max(24, min(fit.height, maxHeight)))
     }
 
-    private func attributed(_ string: String) -> NSAttributedString {
-        NSAttributedString(string: string, attributes: [
-            .font: uiFont,
-            .foregroundColor: uiTextColor,
-            .paragraphStyle: paragraph,
-        ])
-    }
-
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: ComposerTextView
         let placeholderLabel = UILabel()
+        var placeholderLeading: NSLayoutConstraint?
+        var placeholderWidth: NSLayoutConstraint?
         nonisolated(unsafe) var focusObserver: NSObjectProtocol?
+        /// The pinned tokens in the text after the last change, to tell when
+        /// one was deleted.
+        private var pinnedInText: [ComposerToken] = []
+        /// Mentions picked in this editor, by name, so an external fill that
+        /// carries "@Name" (dictation, a failed send) shows the pill again.
+        private var knownMentions: [String: ComposerMention] = [:]
+        private var lastMentionQuery: String?
 
         init(_ parent: ComposerTextView) { self.parent = parent }
 
@@ -1051,13 +1130,220 @@ struct ComposerTextView: UIViewRepresentable {
             if let focusObserver { NotificationCenter.default.removeObserver(focusObserver) }
         }
 
-        func updatePlaceholder(_ textView: UITextView) {
-            placeholderLabel.isHidden = !textView.text.isEmpty
+        // MARK: Tokens
+
+        private func pill(_ token: ComposerToken, in textView: UITextView) -> NSAttributedString {
+            let attachment = ComposerTokenAttachment(token: token, font: parent.uiFont, traits: textView.traitCollection)
+            let piece = NSMutableAttributedString(attributedString: NSAttributedString(attachment: attachment))
+            piece.addAttributes(parent.baseAttributes, range: NSRange(location: 0, length: piece.length))
+            return piece
         }
 
+        /// Plain text as editor content: every "@Name" of a known mention
+        /// (followed by a non-name character) becomes its pill.
+        func attributed(_ string: String, in textView: UITextView) -> NSAttributedString {
+            let out = NSMutableAttributedString(string: string, attributes: parent.baseAttributes)
+            for mention in knownMentions.values.sorted(by: { $0.name.count > $1.name.count }) {
+                let needle = mention.wireText
+                var from = 0
+                while from < out.length {
+                    let haystack = out.string as NSString
+                    let found = haystack.range(of: needle, range: NSRange(location: from, length: out.length - from))
+                    guard found.location != NSNotFound else { break }
+                    let end = NSMaxRange(found)
+                    let endsName = end >= out.length
+                        || haystack.substring(with: NSRange(location: end, length: 1)).rangeOfCharacter(from: .alphanumerics) == nil
+                    if endsName {
+                        out.replaceCharacters(in: found, with: pill(.mention(mention), in: textView))
+                        from = found.location + 1
+                    } else {
+                        from = end
+                    }
+                }
+            }
+            return out
+        }
+
+        /// Makes the pinned pills at the start of the text match `desired`.
+        func reconcilePinned(_ desired: [ComposerToken], in textView: UITextView) {
+            // Never while the keyboard is composing; the next update catches up.
+            guard textView.markedTextRange == nil else { return }
+            let current = textView.attributedText.composerTokens.filter { !$0.attachment.token.isMention }
+            guard current.map({ $0.attachment.token }) != desired else {
+                pinnedInText = desired
+                return
+            }
+            let storage = textView.textStorage
+            var selection = textView.selectedRange
+            storage.beginEditing()
+            for item in current.reversed() {
+                storage.replaceCharacters(in: item.range, with: "")
+                if item.range.location < selection.location {
+                    selection.location -= 1
+                } else if item.range.location < NSMaxRange(selection) {
+                    selection.length = max(0, selection.length - 1)
+                }
+            }
+            let prefix = NSMutableAttributedString()
+            for token in desired { prefix.append(pill(token, in: textView)) }
+            storage.insert(prefix, at: 0)
+            storage.endEditing()
+            selection.location = min(selection.location + prefix.length, storage.length)
+            selection.length = min(selection.length, storage.length - selection.location)
+            textView.selectedRange = selection
+            textView.typingAttributes = parent.baseAttributes
+            pinnedInText = desired
+            refreshAccessibilityActions(textView)
+        }
+
+        /// The range of an "@query" typed right before the caret: an @ at the
+        /// start, or after a space or a pill, then no spaces up to the caret.
+        private func mentionQueryRange(_ textView: UITextView) -> NSRange? {
+            let selection = textView.selectedRange
+            guard selection.length == 0, selection.location <= textView.textStorage.length else { return nil }
+            let string = textView.textStorage.string as NSString
+            var index = selection.location
+            while index > 0 {
+                let char = string.character(at: index - 1)
+                if char == 0x40 /* @ */ {
+                    let before: unichar? = index - 1 > 0 ? string.character(at: index - 2) : nil
+                    guard before.map(Self.isBreak) ?? true else { return nil }
+                    return NSRange(location: index - 1, length: selection.location - index + 1)
+                }
+                if Self.isBreak(char) { return nil }
+                index -= 1
+            }
+            return nil
+        }
+
+        private static func isBreak(_ char: unichar) -> Bool {
+            char == 0xFFFC || (UnicodeScalar(char).map { CharacterSet.whitespacesAndNewlines.contains($0) } ?? false)
+        }
+
+        /// A mention pill at the caret (replacing a typed "@query"), then a
+        /// space so typing goes on.
+        func insertMention(_ mention: ComposerMention, in textView: UITextView) {
+            knownMentions[mention.name] = mention
+            let storage = textView.textStorage
+            var range = textView.selectedRange
+            range.location = min(range.location, storage.length)
+            range.length = min(range.length, storage.length - range.location)
+            if let query = mentionQueryRange(textView) { range = query }
+            let piece = NSMutableAttributedString()
+            if range.location > 0, !Self.isBreak((storage.string as NSString).character(at: range.location - 1)) {
+                piece.append(NSAttributedString(string: " ", attributes: parent.baseAttributes))
+            }
+            piece.append(pill(.mention(mention), in: textView))
+            piece.append(NSAttributedString(string: " ", attributes: parent.baseAttributes))
+            storage.replaceCharacters(in: range, with: piece)
+            textView.selectedRange = NSRange(location: range.location + piece.length, length: 0)
+            textView.typingAttributes = parent.baseAttributes
+            textViewDidChange(textView)
+        }
+
+        /// Deletes the typed "@query" at the caret.
+        func dropMentionQuery(in textView: UITextView) {
+            guard let range = mentionQueryRange(textView) else { return }
+            textView.textStorage.replaceCharacters(in: range, with: "")
+            textView.selectedRange = NSRange(location: range.location, length: 0)
+            textView.typingAttributes = parent.baseAttributes
+            textViewDidChange(textView)
+        }
+
+        /// The ✕ on a pill: drop it (a mention takes its trailing space too).
+        func removeToken(at range: NSRange, in textView: UITextView) {
+            let storage = textView.textStorage
+            guard NSMaxRange(range) <= storage.length,
+                  let attachment = storage.attribute(.attachment, at: range.location, effectiveRange: nil) as? ComposerTokenAttachment
+            else { return }
+            var drop = range
+            if attachment.token.isMention, NSMaxRange(drop) < storage.length,
+               (storage.string as NSString).character(at: NSMaxRange(drop)) == 0x20 {
+                drop.length += 1
+            }
+            storage.replaceCharacters(in: drop, with: "")
+            textView.selectedRange = NSRange(location: drop.location, length: 0)
+            textView.typingAttributes = parent.baseAttributes
+            textViewDidChange(textView)
+        }
+
+        /// Light/dark changed: redraw every pill in the new colours.
+        func rerenderTokens(in textView: UITextView) {
+            let tokens = textView.attributedText.composerTokens
+            guard !tokens.isEmpty else { return }
+            for item in tokens { item.attachment.render(font: parent.uiFont, traits: textView.traitCollection) }
+            textView.layoutManager.invalidateDisplay(forCharacterRange: NSRange(location: 0, length: textView.textStorage.length))
+        }
+
+        /// VoiceOver: one "Remove <token>" action per pill.
+        private func refreshAccessibilityActions(_ textView: UITextView) {
+            textView.accessibilityCustomActions = textView.attributedText.composerTokens.map { item in
+                let attachment = item.attachment
+                return UIAccessibilityCustomAction(name: "Remove \(attachment.token.label)") { [weak self, weak textView, weak attachment] _ in
+                    guard let self, let textView, let attachment,
+                          let range = textView.attributedText.composerTokens.first(where: { $0.attachment === attachment })?.range
+                    else { return false }
+                    self.removeToken(at: range, in: textView)
+                    return true
+                }
+            }
+        }
+
+        private func reportMentionQuery(_ textView: UITextView) {
+            let query = mentionQueryRange(textView).map { range in
+                (textView.textStorage.string as NSString).substring(with: NSRange(location: range.location + 1, length: range.length - 1))
+            }
+            guard query != lastMentionQuery else { return }
+            lastMentionQuery = query
+            parent.onMentionQuery?(query)
+        }
+
+        // MARK: Placeholder
+
+        /// Shown while the text holds nothing but pinned pills, starting after
+        /// them; hidden if the pills wrap past the first line.
+        func updatePlaceholder(_ textView: UITextView) {
+            let content = textView.attributedText ?? NSAttributedString()
+            let tokens = content.composerTokens
+            guard content.composerPlainText.isEmpty, !tokens.contains(where: { $0.attachment.token.isMention }) else {
+                placeholderLabel.isHidden = true
+                return
+            }
+            var offset: CGFloat = 0
+            if let last = tokens.last {
+                let layout = textView.layoutManager
+                layout.ensureLayout(for: textView.textContainer)
+                let glyphs = layout.glyphRange(forCharacterRange: last.range, actualCharacterRange: nil)
+                let rect = layout.boundingRect(forGlyphRange: glyphs, in: textView.textContainer)
+                guard rect.minY < 12 else {
+                    placeholderLabel.isHidden = true
+                    return
+                }
+                offset = rect.maxX
+            }
+            placeholderLeading?.constant = offset
+            placeholderWidth?.constant = -offset
+            placeholderLabel.isHidden = false
+        }
+
+        // MARK: UITextViewDelegate
+
         func textViewDidChange(_ textView: UITextView) {
-            parent.text = textView.text
+            parent.text = textView.attributedText.composerPlainText
+            let pinnedNow = textView.attributedText.composerTokens.map { $0.attachment.token }.filter { !$0.isMention }
+            let removed = pinnedInText.filter { !pinnedNow.contains($0) }
+            pinnedInText = pinnedNow
+            for token in removed { parent.onRemoveToken?(token) }
             updatePlaceholder(textView)
+            refreshAccessibilityActions(textView)
+            reportMentionQuery(textView)
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            // Text typed next to a pill is plain text, never part of it.
+            // Left alone while the keyboard is composing (marked text).
+            if textView.markedTextRange == nil { textView.typingAttributes = parent.baseAttributes }
+            reportMentionQuery(textView)
         }
 
         // Tap outside the composer: resigns focus, so the keyboard goes away
@@ -1104,6 +1390,7 @@ struct ComposerTextView: UIViewRepresentable {
         ) -> Bool { true }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
+            if let editor = textView as? ComposerEditorView { ComposerEditorView.active = editor }
             parent.onFocusChange?(true)
             installOutsideTap(for: textView)
         }
@@ -1112,6 +1399,230 @@ struct ComposerTextView: UIViewRepresentable {
             parent.onFocusChange?(false)
             removeOutsideTap()
         }
+    }
+}
+
+// MARK: - Inline tokens (I17)
+
+/// A + sheet Turn on toggle, shown as a pill at the start of the text.
+enum ComposerToggle: String, CaseIterable, Sendable {
+    case webSearch, research, memory
+
+    var label: String {
+        switch self {
+        case .webSearch: return "Web search"
+        case .research: return "Research"
+        case .memory: return "Memory"
+        }
+    }
+
+    /// The + sheet row's icon.
+    var symbol: String {
+        switch self {
+        case .webSearch: return "globe"
+        case .research: return "magnifyingglass"
+        case .memory: return "brain"
+        }
+    }
+}
+
+/// An @ mention picked from + Use or the @ picker. On send it is the same
+/// "@Name" text the backend already reads.
+struct ComposerMention: Hashable, Sendable {
+    enum Kind: String, Sendable { case connector, skill, plugin, bot }
+    let kind: Kind
+    let id: String
+    let name: String
+    /// An asset-catalog mark (a connector logo); nil uses the kind's symbol.
+    var imageName: String? = nil
+
+    var symbol: String {
+        switch kind {
+        case .connector: return "bolt"
+        case .skill: return "graduationcap"
+        case .plugin: return "puzzlepiece"
+        case .bot: return "person.crop.circle"
+        }
+    }
+
+    var wireText: String { "@\(name)" }
+}
+
+/// One pill inside the composer text.
+enum ComposerToken: Equatable, Sendable {
+    case toggle(ComposerToggle)
+    case mention(ComposerMention)
+    case artifact(AttachedArtifact)
+
+    var label: String {
+        switch self {
+        case .toggle(let toggle): return toggle.label
+        case .mention(let mention): return mention.name
+        case .artifact(let artifact): return artifact.title
+        }
+    }
+
+    var isMention: Bool {
+        if case .mention = self { return true }
+        return false
+    }
+
+    /// What the pill adds to the sent text. Toggles and the artifact travel
+    /// as they always did (ToolOptionsStore flags, AttachedArtifactStore's
+    /// line), so they add nothing here.
+    var wireText: String {
+        if case .mention(let mention) = self { return mention.wireText }
+        return ""
+    }
+}
+
+/// Composer-facing entry points for pickers (I18's @ picker, + Use).
+@MainActor
+enum ComposerTokens {
+    /// Puts a mention pill at the caret of the composer focused last,
+    /// replacing an "@query" typed just before the caret.
+    static func insertMention(_ mention: ComposerMention) {
+        ComposerEditorView.active?.insertMention(mention)
+    }
+
+    /// An @ picker or + Use pick: a mention pill, or the artifact pill.
+    static func pick(_ item: MentionPickerItem) {
+        switch item.payload {
+        case .mention(let mention):
+            insertMention(mention)
+        case .artifact(let artifact):
+            ComposerEditorView.active?.dropMentionQuery()
+            AttachedArtifactStore.shared.attach(artifact)
+        }
+    }
+}
+
+/// A pill drawn as an image: neutral fill, hairline border, icon, 12.5pt
+/// semibold label and a ✕ (mentions lead with "@", 4pt before the mark).
+final class ComposerTokenAttachment: NSTextAttachment {
+    let token: ComposerToken
+    /// The ✕ end of the pill (plus the gap after it): taps here remove it.
+    static let removeHitWidth: CGFloat = 28
+
+    @MainActor
+    init(token: ComposerToken, font: UIFont, traits: UITraitCollection) {
+        self.token = token
+        super.init(data: nil, ofType: nil)
+        render(font: font, traits: traits)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    @MainActor
+    func render(font: UIFont, traits: UITraitCollection) {
+        let height: CGFloat = 22
+        let padLeading: CGFloat = 8
+        let gap: CGFloat = 4
+        let iconSide: CGFloat = 13
+        let closeBox: CGFloat = 16
+        let padTrailing: CGFloat = 4
+        let after: CGFloat = 4 // clear space after the pill, before the next one or the text
+
+        func color(_ name: String, _ fallback: UIColor) -> UIColor {
+            UIColor(named: name, in: nil, compatibleWith: traits) ?? fallback
+        }
+        let textColor = color("TextPrimary", .label)
+        let secondary = color("TextSecondary", .secondaryLabel)
+        let fill = color("FillNeutral", .secondarySystemFill)
+        let border = color("BorderSubtle", .separator)
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 12.5, weight: .semibold),
+            .foregroundColor: textColor,
+        ]
+        let label = token.label as NSString
+        let labelSize = label.size(withAttributes: attrs)
+        let labelWidth = min(ceil(labelSize.width), 160)
+        let at: NSString? = token.isMention ? "@" : nil
+        let atWidth = at.map { ceil($0.size(withAttributes: attrs).width) } ?? 0
+        let icon = iconImage(side: iconSide, tint: textColor, traits: traits)
+
+        var pillWidth = padLeading
+        if at != nil { pillWidth += atWidth + gap }
+        pillWidth += iconSide + gap + labelWidth + gap + closeBox + padTrailing
+        let size = CGSize(width: ceil(pillWidth + after), height: height)
+
+        let format = UIGraphicsImageRendererFormat(for: traits)
+        image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            let pillRect = CGRect(x: 0.5, y: 0.5, width: ceil(pillWidth) - 1, height: height - 1)
+            let path = UIBezierPath(roundedRect: pillRect, cornerRadius: pillRect.height / 2)
+            fill.setFill()
+            path.fill()
+            border.setStroke()
+            path.lineWidth = 1
+            path.stroke()
+
+            var x = padLeading
+            if let at {
+                at.draw(at: CGPoint(x: x, y: (height - labelSize.height) / 2), withAttributes: attrs)
+                x += atWidth + gap
+            }
+            if let icon {
+                let scale = min(iconSide / max(icon.size.width, 1), iconSide / max(icon.size.height, 1))
+                let drawn = CGSize(width: icon.size.width * scale, height: icon.size.height * scale)
+                icon.draw(in: CGRect(x: x + (iconSide - drawn.width) / 2, y: (height - drawn.height) / 2,
+                                     width: drawn.width, height: drawn.height))
+            }
+            x += iconSide + gap
+            label.draw(with: CGRect(x: x, y: (height - labelSize.height) / 2, width: labelWidth, height: labelSize.height),
+                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs, context: nil)
+            x += labelWidth + gap
+            if let close = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))?
+                .withTintColor(secondary, renderingMode: .alwaysOriginal) {
+                close.draw(at: CGPoint(x: x + (closeBox - close.size.width) / 2, y: (height - close.size.height) / 2))
+            }
+        }
+        // Centred on the text's cap height, inside the 24pt line.
+        bounds = CGRect(x: 0, y: (font.capHeight - height) / 2, width: size.width, height: height)
+    }
+
+    @MainActor
+    private func iconImage(side: CGFloat, tint: UIColor, traits: UITraitCollection) -> UIImage? {
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        switch token {
+        case .toggle(let toggle):
+            return UIImage(systemName: toggle.symbol, withConfiguration: symbolConfig)?.withTintColor(tint, renderingMode: .alwaysOriginal)
+        case .mention(let mention):
+            if let name = mention.imageName, let image = UIImage(named: name, in: nil, compatibleWith: traits) { return image }
+            return UIImage(systemName: mention.symbol, withConfiguration: symbolConfig)?.withTintColor(tint, renderingMode: .alwaysOriginal)
+        case .artifact(let artifact):
+            return UIImage(named: ArtifactV2Kind.iconAsset(for: artifact.kind ?? "doc"), in: nil, compatibleWith: traits)
+        }
+    }
+}
+
+extension NSAttributedString {
+    /// Every composer pill, in order, with its one-character range.
+    var composerTokens: [(range: NSRange, attachment: ComposerTokenAttachment)] {
+        var found: [(range: NSRange, attachment: ComposerTokenAttachment)] = []
+        enumerateAttribute(.attachment, in: NSRange(location: 0, length: length)) { value, range, _ in
+            guard let attachment = value as? ComposerTokenAttachment else { return }
+            // Neighbouring pills can share one attribute run; one per character.
+            for offset in 0..<range.length {
+                found.append((NSRange(location: range.location + offset, length: 1), attachment))
+            }
+        }
+        return found
+    }
+
+    /// The text the composer sends: mentions as "@Name", other pills dropped
+    /// (they travel as flags and the artifact line), no stray U+FFFC.
+    var composerPlainText: String {
+        var out = ""
+        let string = self.string as NSString
+        enumerateAttribute(.attachment, in: NSRange(location: 0, length: length)) { value, range, _ in
+            if let attachment = value as? ComposerTokenAttachment {
+                out += String(repeating: attachment.token.wireText, count: range.length)
+            } else {
+                out += string.substring(with: range).replacingOccurrences(of: "\u{FFFC}", with: "")
+            }
+        }
+        return out
     }
 }
 
@@ -1137,9 +1648,94 @@ private struct ComposerFrameReporter: View {
 }
 
 /// UIKit focus navigation and physical key presses identify keyboard input.
-/// Touch clears the cue before the editor becomes first responder.
+/// Touch clears the cue before the editor becomes first responder. It also
+/// hit-tests the pills: a tap on a pill's ✕ removes it.
 final class ComposerEditorView: UITextView {
     var onKeyboardFocusChange: ((Bool) -> Void)?
+    /// The composer focused (or made) last: where a picked mention goes.
+    static weak var active: ComposerEditorView?
+
+    private var onRemoveToken: ((ComposerEditorView, NSRange) -> Void)?
+    private var onInsertMention: ((ComposerEditorView, ComposerMention) -> Void)?
+    private var onTraitsChange: ((ComposerEditorView) -> Void)?
+    private var tokenTap: UITapGestureRecognizer?
+
+    func setUpTokens(
+        onRemove: @escaping (ComposerEditorView, NSRange) -> Void,
+        onInsertMention: @escaping (ComposerEditorView, ComposerMention) -> Void,
+        onTraitsChange: @escaping (ComposerEditorView) -> Void
+    ) {
+        onRemoveToken = onRemove
+        self.onInsertMention = onInsertMention
+        self.onTraitsChange = onTraitsChange
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTokenTap(_:)))
+        addGestureRecognizer(tap)
+        tokenTap = tap
+        _ = registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (editor: ComposerEditorView, _: UITraitCollection) in
+            editor.onTraitsChange?(editor)
+        }
+    }
+
+    func insertMention(_ mention: ComposerMention) {
+        onInsertMention?(self, mention)
+    }
+
+    var onDropMentionQuery: ((ComposerEditorView) -> Void)?
+
+    /// Removes a typed "@query" (an artifact pick has no mention pill).
+    func dropMentionQuery() {
+        onDropMentionQuery?(self)
+    }
+
+    /// The pill under `point` (view coordinates), and whether it is on the ✕.
+    private func tokenHit(at point: CGPoint) -> (range: NSRange, onRemove: Bool)? {
+        guard textStorage.length > 0 else { return nil }
+        let inContainer = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        let glyph = layoutManager.glyphIndex(for: inContainer, in: textContainer)
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        guard index < textStorage.length,
+              textStorage.attribute(.attachment, at: index, effectiveRange: nil) is ComposerTokenAttachment
+        else { return nil }
+        let rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+        guard rect.insetBy(dx: 0, dy: -6).contains(inContainer) else { return nil }
+        return (NSRange(location: index, length: 1), inContainer.x >= rect.maxX - ComposerTokenAttachment.removeHitWidth)
+    }
+
+    @objc private func handleTokenTap(_ gesture: UITapGestureRecognizer) {
+        guard let hit = tokenHit(at: gesture.location(in: self)), hit.onRemove else { return }
+        onRemoveToken?(self, hit.range)
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        let onRemove = tokenHit(at: gestureRecognizer.location(in: self))?.onRemove == true
+        if gestureRecognizer === tokenTap { return onRemove }
+        // The ✕ belongs to the pill: no caret move or selection under it.
+        if onRemove, gestureRecognizer is UITapGestureRecognizer || gestureRecognizer is UILongPressGestureRecognizer {
+            return false
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    /// A selection with pills copies as the text it sends ("@Name"), not
+    /// as attachment characters.
+    private var selectedComposerText: String? {
+        let range = selectedRange
+        guard range.length > 0, NSMaxRange(range) <= textStorage.length else { return nil }
+        let part = textStorage.attributedSubstring(from: range)
+        guard !part.composerTokens.isEmpty else { return nil }
+        return part.composerPlainText
+    }
+
+    override func copy(_ sender: Any?) {
+        guard let plain = selectedComposerText else { return super.copy(sender) }
+        UIPasteboard.general.string = plain
+    }
+
+    override func cut(_ sender: Any?) {
+        guard let plain = selectedComposerText, let range = selectedTextRange else { return super.cut(sender) }
+        UIPasteboard.general.string = plain
+        replace(range, withText: "")
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         onKeyboardFocusChange?(false)
@@ -1148,6 +1744,9 @@ final class ComposerEditorView: UITextView {
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if presses.contains(where: { $0.key != nil }) { onKeyboardFocusChange?(true) }
+        if presses.contains(where: { $0.key?.keyCode == .keyboardEscape }) {
+            NotificationCenter.default.post(name: .composerMentionEscape, object: nil)
+        }
         super.pressesBegan(presses, with: event)
     }
 
@@ -1165,4 +1764,214 @@ extension Notification.Name {
     /// Focus the chat composer. userInfo["placeholder"]: optional prompt to show
     /// while it is empty (plan Revise / Ask a question).
     static let composerFocusRequest = Notification.Name("com.allternit.composerFocusRequest")
+    /// Escape on a hardware keyboard: closes the @ picker.
+    static let composerMentionEscape = Notification.Name("com.allternit.composerMentionEscape")
+}
+
+
+// MARK: - @ picker (I18)
+
+enum MentionPickerTab: String, CaseIterable, Identifiable {
+    case all = "All", connectors = "Connectors", skills = "Skills", plugins = "Plugins", artifacts = "Artifacts", bots = "Bots"
+    var id: String { rawValue }
+}
+
+struct MentionPickerItem: Identifiable {
+    enum Payload { case mention(ComposerMention), artifact(AttachedArtifact) }
+    let tab: MentionPickerTab
+    let key: String
+    let title: String
+    let subtitle: String
+    let payload: Payload
+    /// Artifact kind (icon asset) when this is an artifact.
+    var artifactKind: String? = nil
+    var connectorURL: String? = nil
+    var id: String { "\(tab.rawValue)|\(key)" }
+
+    var symbol: String {
+        switch payload {
+        case .mention(let mention): return mention.symbol
+        case .artifact: return "doc"
+        }
+    }
+}
+
+/// The lists the @ picker and the + sheet's Use pages read. Loads on demand
+/// and keeps what it got (5 minutes), so the picker opens with rows.
+@MainActor
+final class MentionPickerSource: ObservableObject {
+    static let shared = MentionPickerSource()
+
+    @Published private(set) var connectors: [Connector] = []
+    @Published private(set) var plugins: [InstalledCapability] = []
+    @Published private(set) var installedSkills: [InstalledCapability] = []
+    private var fetchedAt: Date?
+    private var inflight = false
+
+    func load() {
+        ServerSkillsStore.shared.loadIfNeeded()
+        AgentHubStore.shared.fetchAgentsIfNeeded()
+        if ArtifactLibraryStore.shared.phase == .idle { Task { await ArtifactLibraryStore.shared.reload() } }
+        if let fetchedAt, Date().timeIntervalSince(fetchedAt) < 300 { return }
+        guard !inflight else { return }
+        inflight = true
+        Task {
+            async let connectorRows = try? ConnectorsClient().listConnectors()
+            async let skillRows = try? CapabilitiesClient.shared.scanSkills()
+            async let pluginRows = try? CapabilitiesClient.shared.scanPlugins()
+            let (c, s, p) = await (connectorRows, skillRows, pluginRows)
+            if let c { connectors = c.sorted { ($0.isConnected ? 0 : 1, $0.name) < ($1.isConnected ? 0 : 1, $1.name) } }
+            if let s { installedSkills = s.filter(\.enabled) }
+            if let p { plugins = p.filter(\.enabled) }
+            fetchedAt = Date()
+            inflight = false
+        }
+    }
+
+    func items(_ tab: MentionPickerTab) -> [MentionPickerItem] {
+        switch tab {
+        case .all: return []
+        case .connectors:
+            return connectors.map {
+                MentionPickerItem(
+                    tab: .connectors, key: $0.id, title: $0.name,
+                    subtitle: $0.isConnected ? "Connected" : ($0.description ?? ""),
+                    payload: .mention(ComposerMention(kind: .connector, id: $0.id, name: $0.name)),
+                    connectorURL: $0.baseURL)
+            }
+        case .skills:
+            var seen = Set<String>()
+            var rows: [MentionPickerItem] = []
+            let server = ServerSkillsStore.shared.enabledSkills.map { ($0.id, $0.name, $0.description) }
+            let local = installedSkills.map { ($0.dirPath, $0.name, $0.description) }
+            for (id, name, description) in server + local where seen.insert(name.lowercased()).inserted {
+                rows.append(MentionPickerItem(
+                    tab: .skills, key: id, title: name, subtitle: description,
+                    payload: .mention(ComposerMention(kind: .skill, id: id, name: name))))
+            }
+            return rows
+        case .plugins:
+            return plugins.map {
+                MentionPickerItem(
+                    tab: .plugins, key: $0.dirPath, title: $0.name, subtitle: $0.description,
+                    payload: .mention(ComposerMention(kind: .plugin, id: $0.dirPath, name: $0.name)))
+            }
+        case .artifacts:
+            return ArtifactLibraryStore.shared.artifacts.compactMap { saved in
+                guard let summary = saved.summary else { return nil }
+                return MentionPickerItem(
+                    tab: .artifacts, key: summary.id, title: summary.title, subtitle: summary.kind.capitalized,
+                    payload: .artifact(AttachedArtifact(summary: summary)), artifactKind: summary.kind)
+            }
+        case .bots:
+            return BotModeStore.shared.bots.map {
+                MentionPickerItem(
+                    tab: .bots, key: $0.id, title: $0.botDisplayName, subtitle: "Bot",
+                    payload: .mention(ComposerMention(kind: .bot, id: $0.id, name: $0.botDisplayName)))
+            }
+        }
+    }
+
+    /// Items for a tab filtered by `query`. All: a few of each kind at rest,
+    /// every match once something is typed.
+    func filtered(_ tab: MentionPickerTab, query: String) -> [MentionPickerItem] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        func match(_ items: [MentionPickerItem]) -> [MentionPickerItem] {
+            q.isEmpty ? items : items.filter { $0.title.lowercased().contains(q) }
+        }
+        if tab != .all { return match(items(tab)) }
+        let kinds = MentionPickerTab.allCases.filter { $0 != .all }
+        if q.isEmpty { return kinds.flatMap { Array(items($0).prefix(3)) } }
+        return kinds.flatMap { match(items($0)) }
+    }
+}
+
+/// One row: icon, title, one-line detail.
+struct MentionPickerRow: View {
+    let item: MentionPickerItem
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Group {
+                if item.tab == .connectors {
+                    AppLogoView(id: item.key, name: item.title, url: item.connectorURL, size: 28)
+                } else if let kind = item.artifactKind {
+                    Image(ArtifactV2Kind.iconAsset(for: kind)).resizable().scaledToFit().frame(width: 20, height: 20)
+                } else {
+                    Image(systemName: item.symbol).font(.system(size: 15))
+                        .foregroundColor(Color("TextSecondary"))
+                }
+            }
+            .frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
+                if !item.subtitle.isEmpty {
+                    Text(item.subtitle).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The card above the composer while an "@" is typed. It grows up from the
+/// composer and stops at 280pt (the list scrolls past that).
+struct AtMentionPicker: View {
+    let query: String
+    let onPick: (MentionPickerItem) -> Void
+
+    @ObservedObject private var source = MentionPickerSource.shared
+    @ObservedObject private var skills = ServerSkillsStore.shared
+    @ObservedObject private var artifacts = ArtifactLibraryStore.shared
+    @ObservedObject private var bots = BotModeStore.shared
+    @State private var tab: MentionPickerTab = .all
+
+    private var tabs: [MentionPickerTab] { MentionPickerTab.allCases }
+
+    var body: some View {
+        let rows = source.filtered(tab, query: query)
+        VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(tabs) { t in
+                        Button { tab = t } label: {
+                            Text(t.rawValue)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(Color("TextPrimary").opacity(tab == t ? 1 : 0.6))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(tab == t ? Color("FillNeutral") : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(tab == t ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 8)
+            }
+            Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
+            if rows.isEmpty {
+                Text(query.isEmpty ? "Nothing here yet" : "No match for “\(query)”")
+                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows) { item in
+                            Button { onPick(item) } label: { MentionPickerRow(item: item) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(item.title), \(item.tab.rawValue.dropLast())")
+                        }
+                    }
+                }
+                .frame(height: min(220, CGFloat(rows.count) * 46))
+            }
+        }
+        .background(Color("BgPanel"), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color("BorderSubtle")))
+        .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
+        .onAppear { source.load() }
+    }
 }

@@ -3,11 +3,20 @@ package com.allternit.core.design
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +42,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -45,6 +60,7 @@ import androidx.compose.ui.unit.sp
  * Remote-control state is not read by the Android client yet, so rows show their type glyph until it is.
  * Swipe and hold actions stay with the caller: pass them through [modifier] or wrap the row.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun QuietSessionRow(
     title: String,
@@ -52,6 +68,7 @@ fun QuietSessionRow(
     time: String = "",
     emphasized: Boolean = false,
     testTag: String? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
     leading: @Composable () -> Unit,
     status: @Composable RowScope.() -> Unit = {},
@@ -69,7 +86,13 @@ fun QuietSessionRow(
             .let { if (testTag != null) it.testTag(testTag) else it }
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .background(if (pressed) c.fillNeutral else Color.Transparent)
-            .clickable(interactionSource = source, indication = null, role = Role.Button) {
+            .combinedClickable(
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onLongClickLabel = if (onLongClick != null) "Preview and actions" else null,
+                onLongClick = onLongClick,
+            ) {
                 Haptics.perform(view, Haptics.Kind.Tap)
                 onClick()
             }
@@ -98,5 +121,250 @@ fun QuietSessionRow(
 fun QuietSessionGlyph(icon: Int) {
     Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
         Icon(painterResource(icon), contentDescription = null, tint = AllternitTheme.colors.textSecondary, modifier = Modifier.size(16.dp))
+    }
+}
+
+// MARK: - Session card (one card for List, Grid and Deck; iOS SessionCardView)
+
+/** List · Grid · Deck as the card sees it (the card only changes size, never content). */
+enum class SessionCardLayout { List, Grid, Deck }
+
+/** What a session card shows, whatever the session is (iOS SessionCardModel). */
+data class SessionCardModel(
+    /** Runtime key for the logo ("claude", "codex", "gizzi"...); null = a plain chat. */
+    val runtime: String? = null,
+    val title: String,
+    /** "Claude Code · This Mac". */
+    val subtitle: String,
+    val status: String? = null,
+    val tone: SessionCardTone = SessionCardTone.Idle,
+    /** Light output preview (last lines), never a black terminal tile. */
+    val preview: String? = null,
+    /** Model, effort, permission. */
+    val chips: List<String> = emptyList(),
+    /** "5m", "2h". */
+    val time: String? = null,
+)
+
+enum class SessionCardTone { Working, Waiting, Idle, Done }
+
+object SessionCardChips {
+    /** Model, effort and permission chips from carried CLI flags; any other flag becomes one "N flags" chip. */
+    fun from(flags: List<String>): List<String> {
+        var model: String? = null
+        var effort: String? = null
+        var permission: String? = null
+        var other = 0
+        var i = 0
+        while (i < flags.size) {
+            val value = flags.getOrNull(i + 1)?.takeIf { !it.startsWith("-") }
+            when (flags[i]) {
+                "--model", "-m" -> { model = value; if (value != null) i++ }
+                "--effort", "--reasoning-effort", "--thinking" -> { effort = value ?: "on"; if (value != null) i++ }
+                "--permission-mode" -> { permission = value; if (value != null) i++ }
+                "--dangerously-skip-permissions", "--yolo" -> permission = "bypass"
+                else -> { other++; if (value != null) i++ }
+            }
+            i++
+        }
+        val chips = listOfNotNull(model, effort?.let { "effort $it" }, permission?.let { "$it permissions" }).toMutableList()
+        if (other > 0) chips += "$other flag${if (other == 1) "" else "s"}"
+        return chips
+    }
+}
+
+/** The runtime's logo (Gizzi's mascot), or its initial on a soft tile. */
+@Composable
+fun SessionRuntimeMark(runtime: String?, size: androidx.compose.ui.unit.Dp = 24.dp) {
+    val c = AllternitTheme.colors
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(c.bgTertiary).clearAndSetSemantics { },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (runtime?.lowercase() == "gizzi") {
+            androidx.compose.foundation.Image(painterResource(R.drawable.gizzi_mascot), contentDescription = null, modifier = Modifier.size(size * 0.76f))
+        } else {
+            Text((runtime ?: "chat").take(1).uppercase(), color = c.textSecondary, fontSize = (size.value * 0.5f).sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/**
+ * THE session card: the same content in List, Grid and Deck; only the size adapts. The ⋯ ([menu]) is
+ * always visible; [footer] holds the card's actions (On your computer adds Move here / Open a copy).
+ * [chrome] false leaves the panel to the caller (Code's grid cells already draw one). Tap, hold and
+ * semantics go in [modifier].
+ */
+@Composable
+fun SessionCard(
+    model: SessionCardModel,
+    layout: SessionCardLayout,
+    modifier: Modifier = Modifier,
+    working: Boolean = false,
+    accent: Color = PixelCoral,
+    chrome: Boolean = true,
+    title: @Composable () -> Unit = {
+        Text(model.title, color = AllternitTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    },
+    menu: @Composable () -> Unit = {},
+    footer: @Composable ColumnScope.() -> Unit = {},
+) {
+    val c = AllternitTheme.colors
+    val deck = layout == SessionCardLayout.Deck
+    val list = layout == SessionCardLayout.List
+    val shape = RoundedCornerShape(16.dp)
+    val panel = chrome && !list
+    val statusColor = when (model.tone) {
+        SessionCardTone.Working -> accent
+        SessionCardTone.Waiting -> AllternitStatic.StatusWarning
+        SessionCardTone.Idle -> AllternitStatic.StatusSuccess
+        SessionCardTone.Done -> c.textTertiary
+    }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .then(if (deck) Modifier.fillMaxSize() else Modifier)
+            .then(if (panel) Modifier.clip(shape).background(c.bgPanel).border(1.dp, if (working) accent else c.borderSubtle, shape) else Modifier)
+            .padding(horizontal = if (panel) 12.dp else 0.dp, vertical = if (panel) 12.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SessionRuntimeMark(model.runtime, if (deck) 30.dp else 24.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                title()
+                Text(model.subtitle, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            model.time?.let { Text(it, color = c.textSecondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp)) }
+            menu()
+        }
+        model.status?.takeIf { it.isNotEmpty() }?.let {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(statusColor))
+                Text(it, color = if (working) accent else c.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        model.preview?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                it, color = c.textSecondary, fontSize = 13.sp, lineHeight = 17.sp,
+                maxLines = if (deck) 12 else if (list) 1 else 4, overflow = TextOverflow.Ellipsis,
+                modifier = if (list) Modifier else Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.fillNeutral).padding(8.dp),
+            )
+        }
+        if (model.chips.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                model.chips.forEach { chip ->
+                    Text(chip, color = c.textSecondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(c.bgTertiary).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+            }
+        }
+        footer()
+    }
+}
+
+// MARK: - Hold preview (long-press a session: lifted preview card + menu; iOS sessionHold)
+
+/** One of the last few messages shown in the hold preview. */
+data class SessionHoldLine(val user: Boolean, val text: String)
+
+/** One menu row under the preview. A session type that cannot do an action simply leaves it out of the list. */
+class SessionHoldAction(val label: String, val icon: Int, val destructive: Boolean = false, val onClick: () -> Unit)
+
+/** Open/closed state of one session's hold preview; [show] runs on long-press (light haptic). */
+class SessionHoldState internal constructor(internal val title: String, internal val actions: () -> List<SessionHoldAction>, internal val load: suspend () -> List<SessionHoldLine>?) {
+    var open by androidx.compose.runtime.mutableStateOf(false)
+        internal set
+    internal var view: android.view.View? = null
+
+    fun show() {
+        view?.let { PolishHaptic.perform(it, PolishHaptic.Kind.Light) }
+        open = true
+    }
+}
+
+/**
+ * Hold state for one row or card. [actions] is read each time the menu draws (so Pin/Unpin is fresh);
+ * [load] returns the last message lines (null or empty shows "No messages yet."). Wire [SessionHoldState.show]
+ * to the row's long-press and emit [SessionHoldOverlay] next to it; a tap still opens the row.
+ */
+@Composable
+fun rememberSessionHold(title: String, actions: () -> List<SessionHoldAction>, load: suspend () -> List<SessionHoldLine>?): SessionHoldState {
+    val view = LocalView.current
+    val latestActions = androidx.compose.runtime.rememberUpdatedState(actions)
+    val latestLoad = androidx.compose.runtime.rememberUpdatedState(load)
+    return remember(title) { SessionHoldState(title, { latestActions.value() }, { latestLoad.value() }) }.also { it.view = view }
+}
+
+/** The lifted card (title + last messages, skeleton while loading) and its menu over a blurred, dimmed backdrop. Tap outside closes it. */
+@Composable
+fun SessionHoldOverlay(state: SessionHoldState) {
+    if (!state.open) return
+    val c = AllternitTheme.colors
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { state.open = false },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val window = (LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        androidx.compose.runtime.SideEffect {
+            window?.let { w ->
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                w.setDimAmount(0.35f)
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    w.attributes = w.attributes.also { it.blurBehindRadius = 24 }
+                }
+            }
+        }
+        var lines by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<SessionHoldLine>>(emptyList()) }
+        var loaded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            lines = runCatching { state.load() }.getOrNull().orEmpty()
+            loaded = true
+        }
+        Box(
+            Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.open = false },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(Modifier.padding(horizontal = 24.dp).widthIn(max = 320.dp).testTag("sessionHold"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.bgPanel)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(state.title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    when {
+                        !loaded -> Column(Modifier.semantics { contentDescription = "Loading messages" }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            repeat(3) { i ->
+                                Box(Modifier.fillMaxWidth(if (i == 2) 0.45f else 1f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(c.bgTertiary))
+                            }
+                        }
+                        lines.isEmpty() -> Text("No messages yet.", color = c.textTertiary, fontSize = 14.sp)
+                        else -> lines.forEach { line ->
+                            Text(
+                                line.text,
+                                color = if (line.user) c.textSecondary else c.textPrimary,
+                                fontSize = 14.sp,
+                                maxLines = if (line.user) 1 else 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.bgPrimary)) {
+                    state.actions().forEach { a ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) { state.open = false; a.onClick() }
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(painterResource(a.icon), contentDescription = null, tint = if (a.destructive) AllternitStatic.StatusError else c.textPrimary, modifier = Modifier.size(18.dp))
+                            Text(a.label, color = if (a.destructive) AllternitStatic.StatusError else c.textPrimary, fontSize = 16.sp)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

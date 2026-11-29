@@ -64,6 +64,7 @@ describe("getBotRosterRows", () => {
         "hasCanonicalChat",
         "model",
         "name",
+        "platformId",
         "title",
         "unreadCount",
       ].sort(),

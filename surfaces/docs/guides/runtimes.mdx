@@ -20,7 +20,22 @@ You don't need a bot or a computer to see the runtimes:
 - **New chat on &lt;Runtime&gt;** starts a chat on that runtime, the same way as picking it from the composer's runtime chip. If you have no computer, the CLI isn't installed, or you are signed out, the chip's list opens with one line saying so (see [Agent card](/guides/agent-card#compact-chips-in-chat)).
 - **New bot on &lt;Runtime&gt;** opens Create bot with that runtime already picked in the [agent card](/guides/agent-card).
 - **Bots home**, before your first bot, shows **Pick how your bot works**: **Pick a runtime** opens Create bot with the card first, and **See every runtime** opens Settings › Connections › Runtimes.
-- **Every chat**, plain or Code, has one **Runtime · Brain** chip on the composer's top border. Tap it to open the **Runtime and brain** selector, where each runtime shows its logo. See [Composer](/guides/chat-composer#the-text-box).
+- **Every chat**, plain or Code, has one **Runtime · Brain** chip on the composer's top border. Tap it to open the **Runtime and brain** selector. See [Composer](/guides/chat-composer#the-text-box) and [The runtime and brain selector](#the-runtime-and-brain-selector) below.
+
+## The runtime and brain selector
+
+The selector lists only runtimes that are ready to use, so you never pick one that cannot start.
+
+- **Ready runtimes** show in a grid of tiles, each with a **Cloud**, **Plan** or **CLI** badge.
+- **Cloud**, a **plan** and a **CLI** are separate runtimes. Claude on your Claude plan and Claude Code the CLI are two tiles, not one tile with a switch. A CLI shows as ready only when it is installed and signed in.
+- **Set up more** (or **All runtimes**) opens the rest: **Ready on this Mac**, then the ones you can set up. Each has one action: **Install**, **Sign in** or **Connect**, or says **Needs a computer** when no computer is linked. On Desktop, if Allternit cannot check the computer, it says **Can't check this computer** and offers **Retry**.
+- **Brains** shows only the models of the runtime you picked. Other runtimes' models are not listed greyed out; they are not there.
+- **Thinking** levels sit inside the brain you picked, per model, because each model supports different levels.
+- Opening the selector hides the mode orb until you close it. On Desktop the sheet is about 400 px wide and stays inside the window. On a phone it is a bottom sheet.
+
+The agent card lists ready runtimes only. It has no **Not installed** badges, and shows a **Set up more runtimes** link instead.
+
+The list comes from the `choices` the server sends with the runtimes. An older server that has no `choices` falls back to a list derived from `runtimes`. See [Runtimes API](/api/runtimes).
 
 ## How the catalog is organised
 
@@ -149,7 +164,9 @@ gizzi runtime catalog --all    # also the ones under More
 gizzi runtime catalog --json   # every entry as JSON, with installed status where known
 ```
 
-See [gizzi runtime](/cli/runtime). In the Gizzi TUI, `/runtime` opens the same list as a picker.
+In the Gizzi TUI, `/runtime` opens with the ready choices first (Cloud when you are signed in, a plan when connected, a CLI when installed and signed in). **Set up more** is folded below them.
+
+See [gizzi runtime](/cli/runtime).
 
 ## From code
 

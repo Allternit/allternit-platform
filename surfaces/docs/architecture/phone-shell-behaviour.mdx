@@ -1,9 +1,9 @@
 ---
 title: 'Phone shell behaviour'
-description: 'The rules the phone layout and the iPhone app share: composer rest line and Tools, permission, mic, computer chip, calm errors, Code status signals, accounts and the Shelves hub.'
+description: 'The rules the phone layout, the iPhone app and the Android app share: mode orb, rail, headers, search, Artifacts filter, backgrounds, Code composer, composer rest line, permission, mic, computer chip, calm errors, Code status signals, accounts and the Shelves hub.'
 ---
 
-The phone layout (`allternit-ai`, `src/fabric-session/phone/`) and the iPhone app follow one contract. This page is for developers. For the user view, see [Composer](/guides/chat-composer#on-a-phone) and [Code session list](/guides/code-session-list).
+The phone layout (`allternit-ai`, `src/fabric-session/phone/`), the iPhone app and the native Android app follow one contract. Where they differ, the sections below say so. This page is for developers. For the user view, see [Composer](/guides/chat-composer#on-a-phone) and [Code session list](/guides/code-session-list).
 
 ## Contract
 
@@ -16,11 +16,78 @@ The phone layout (`allternit-ai`, `src/fabric-session/phone/`) and the iPhone ap
 | C5 | No status number or code in UI text. |
 | C6 | Code status order: Archived, Needs input, Working, Ready for review, Done. |
 | C7 | An account row is a person or one of their orgs. Tapping an org switches with Clerk `setActive`. Tapping a remembered person signs out and opens sign-in with that email filled in. |
-| C8 | **☰** only opens the drawer; it has no hold. Press the mode orb and slide to switch mode in one move; lift to pick. Hold still for 450 ms to open the Shelves hub, or tap the drawer's mode icon, which fires `allternit:open-mode-hub`. A tap opens the pill. A lens follows the finger (see Motion); with reduced motion it does not swell, stretch or magnify. The hub rises from the bottom edge. |
+| C8 | **☰** only opens the drawer; it has no hold. Press the mode orb and slide to switch mode in one move; lift to pick. Hold still for 450 ms to open the Shelves hub, which fires `allternit:open-mode-hub`. The drawer no longer has a mode icon; the orb is on every view (C9). A tap opens the pill. A lens follows the finger (see Motion); with reduced motion it does not swell, stretch or magnify. The hub rises from the bottom edge. |
+| C9 | One mode orb sits on the bottom line of every view, in every mode (see Mode orb). |
+| C10 | The rail lists sessions only. Page rows moved to the mode's pages menu (see Rail and Headers). |
+| C11 | Headers are one row: the mode wordmark at the left, the view's plain icons at the right. There is no New or + in a header. |
+| C12 | Search is a field at the very top of the page, on every view that has search. |
+| C13 | One background fills the screen edge to edge on every view. The terminal is black edge to edge. |
+| C14 | The Code composer is one prompt row at rest, with its details on the top rule (see Code composer). |
+
+## Mode orb
+
+The mode orb is the one control for switching mode. It sits on the bottom line of every view: Home, Bots, Code and ACI, and also Projects, Artifacts, Settings and drill-down screens. On a view with a composer it is the composer's orb line. On a view without one it is a docked orb. No view locks you into a mode.
+
+- **Size.** The orb is 41 points (41 dp on Android) and solid at rest. The open pill is 46 points, with labels.
+- **Hold and slide.** Press the orb and slide to switch mode in one move; lift to pick. A clear glass lens follows your finger, magnifies the item under it and stretches with speed. It overshoots a little and settles, gives one haptic per mode, and selects on release. There is no blur anywhere: the text behind the pill and the lens stays sharp.
+- **Glyphs.** Each mode has its own animated glyph, from one shared spec (`glyphs-mode.json`). The web phone uses `ModeGlyph`, iOS uses `ModeGlyphView`, and Android draws it on a Canvas in `AnimatedGlyph.kt`.
+- **Wordmark spell-in.** On a mode switch the header wordmark (A://TERNIT, A://BOTS, GIZZI CODE, A://ACI) spells in one letter at a time, about 35 ms per letter. With reduced motion it appears at once.
+- **Reduced motion.** The lens does not swell, stretch or magnify, and the glyphs hold still.
+
+On the web phone and PWA, views with no composer get the orb from `PhoneOrbDock`, which opens the hub through the `allternit:open-mode-hub` event. It hides while the composer's own orb row is on screen.
+
+## Rail
+
+The rail is the drawer, and it lists sessions only.
+
+- **Slide.** The page slides right to about 80% of the width at full size, with no scale. It keeps the phone's corner radius and a thin edge, and a light dim covers it. The slide follows your finger and snaps on release by velocity. Tap the strip of page to close. With reduced motion the rail fades in.
+- **Contents.** The wordmark, **Needs you**, search, **Recents** with **View all**, then one row per session (the mode icon and an unread dot). Your account is at the bottom left and the **New chat** pill at the bottom right. There is no mode switcher in the rail.
+- **Pages.** Projects, Artifacts, Automation Tasks and Catalog (and, in ACI, MCP Apps, Extensions, Computers and Teach) are in the mode's pages menu (see Headers). The Home pages menu also holds **Meetings** and **Phones**. The Desktop rail keeps its page rows.
+- **Pull to search.** Pull the session list down. The search button grows into a blue **Search** pill, with one haptic at the threshold. Release to open search at the top of the screen with the rail at full width and the keyboard up. On iOS, search opens as a full-screen cover and pull-to-refresh is gone.
+- **Hold to preview.** Hold a session row. The row lifts with a preview of its last messages, the background blurs, and a menu opens under it: **Pin**, **Rename**, **Share**, **Move to project**, **Archive** and, at the bottom in red, **Delete**. Delete always asks you to confirm first (iOS shows a dialog; the web phone uses hold-to-confirm). It works on the rail rows and on session overview cards. **Move to project** is hidden until it has a handler. On Android, Delete stays in the card's **⋯** menu (hold-to-delete strip), and Bots rail rows have no Delete because a bot is not a session.
+
+## Headers
+
+Every phone header is one row, with no capsule behind it.
+
+- **Wordmark.** The mode wordmark sits at the left, with a small **⌄** in the four main modes. Tap it for the mode's **pages menu**: Projects, Artifacts, Automation Tasks and Catalog in Home, plus **Meetings** and **Phones**; the matching pages in Bots; and MCP Apps, Extensions, Computers and Teach in ACI.
+- **Icons.** The view's plain icons sit at the right, dark. Code has the thread overview and the Terminal switch.
+- **No New in headers.** On views without a composer (Projects, Artifacts, Automation Tasks), New is a dark pill at the bottom right: **+ New project**, **+ New artifact**, **+ New session**. It hides while you scroll down and returns when you scroll up. Home, Bots and Code have no pill, because the composer starts the work.
+- **Chat actions.** Share, Pin and Archive moved from the old ⋯ to the chat's own menu, on the title.
+
+## Search
+
+Search uses one placement everywhere: the field drops in at the very top under the status bar, the page slides down one row, the keyboard comes up, and **Cancel** closes it. It covers Bots, Projects, Artifacts, Code sessions, Settings, Catalog, Computers, MCP Apps and ACI Extensions. The rail uses the same field inside the rail. On the web phone, the search button in a section's floating bar (Automation Tasks, Overview) opens the same top field. On Android every screen in this list uses the top field.
+
+## Artifacts filter
+
+The Filter icon in the Artifacts header opens one menu that grows out of the button like a drop and shrinks back on close. It is clear glass, with no blur behind it.
+
+- **Who:** All, Pinned, Yours, Shared with you.
+- **Type:** All types, then Docs, Sheets, Slides, Sites, Design, Images, Data, Whiteboard and Other. The kind tabs row is gone; this group holds the same kinds. The list scrolls when it is long.
+- **State.** The checked rows have a checkmark. A picked type puts its icon on the accent fill in the Filter button. A Who choice other than All adds a small accent dot.
+- **Nothing matches.** The view shows "No matching artifacts" and "Try a different filter".
+- **Build.** iOS (`PhoneFilterMenu`, with a View group for layout and archive) and Android (`LibraryFilterMenu`, a popup) build it natively. The web phone reuses the shared `FilterMenu` from `ui/polish`.
+
+## One background and the terminal
+
+Every view draws one background edge to edge. The white header band and the grey wash behind it are gone. The terminal view is black edge to edge, including the status bar and home indicator strips, with light bar icons. On iOS the terminal strips come from `TerminalChromeKey`; on the web phone the rule is CSS only.
+
+## Code composer
+
+At rest the Code composer is a top rule and one prompt row.
+
+- **Top rule, left:** the context meter.
+- **Top rule, right:** the computer chip, beside the model.
+- **Header:** the Code and Terminal switch is in the Code header, always visible, beside the thread overview.
+- **+ sheet:** the permission mode.
+- **While typing:** the folder, branch and worktree, and the last run's usage, show under the composer.
+
+New session starts on its own screen: the back button has its own row and does not overlap the GIZZI CODE wordmark, and it uses this composer. On Android there is no separate New session screen, so that part does not apply. For users, see [Code on a phone](/code/on-a-phone).
 
 ## Composer rest and Tools
 
-The composer is one line at rest and opens on focus. The focus ring draws only for keyboard focus (`src/lib/input-modality.ts` sets `data-modality` on the html element). The mode orb and the New orb sit at the composer's top corners. The New orb shows only when a session is open, and logic for the new item lives in `src/shell/new-item.ts`. Hosts with no composer, such as Settings, open the hub through the `allternit:open-mode-hub` event.
+The composer is one line at rest and opens on focus. The focus ring draws only for keyboard focus (`src/lib/input-modality.ts` sets `data-modality` on the html element). The mode orb sits on the bottom line (see Mode orb). The New orb sits at the composer's top corner. The New orb shows only when a session is open, and logic for the new item lives in `src/shell/new-item.ts`. Hosts with no composer, such as Settings, open the hub through the `allternit:open-mode-hub` event.
 
 ## Code status signals (C6)
 

@@ -303,7 +303,7 @@ private fun Modifier.orbKeys(onHold: (() -> Unit)?, onTap: () -> Unit): Modifier
 }
 
 /**
- * The mode orb (CONTRACT.md "New orb" sibling; mock `Combo`, phone variant): a 36dp glass circle showing the
+ * The mode orb (CONTRACT.md "New orb" sibling; mock `Combo`, phone variant): a 41dp solid circle showing the
  * current mode's icon. Tap opens a pill of the 4 modes ([expanded]); tapping a mode picks it ([onPick]) and
  * the host collapses the pill. Hold 450 ms on the orb or the open pill opens the hub sheet ([onOpenHub]);
  * a null [onOpenHub] is tap-only (the drawer's switcher: Shelves opens only from the composer or ACI orb).
@@ -347,7 +347,7 @@ internal fun ModeOrb(
     val glass = Modifier
         .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
         .clip(shape)
-        .background(c.bgPrimary.copy(alpha = 0.94f))
+        .background(c.bgPrimary) // solid: nothing behind shows through, no blur (A4)
         .border(BorderStroke(1.dp, c.borderSubtle), shape)
 
     val expandedNow = rememberUpdatedState(expanded)
@@ -365,7 +365,7 @@ internal fun ModeOrb(
                 val slop = ModeHubSpec.SLIDE_START_DP.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    // The 44dp placeholder stays under the Popup while open: ignore presses there.
+                    // The 41dp placeholder stays under the Popup while open: ignore presses there.
                     if (expandedNow.value) return@awaitEachGesture
                     scrubGesture(
                         down = down, fromOrb = true, scrub = scrub, scope = scope, view = view, slopPx = slop,
@@ -383,7 +383,7 @@ internal fun ModeOrb(
         if (!expanded) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(ModeHubSpec.ORB_DP.dp)
                     .then(glass)
                     .testTag("modeOrb")
                     .orbKeys(openHub) { HubHaptic.Light.play(view); onExpandedChange(true) }
@@ -398,14 +398,14 @@ internal fun ModeOrb(
                 if (focusedBot != null) {
                     com.allternit.feature.bots.BotAvatar(focusedBot, size = 30.dp)
                 } else {
-                    Icon(painterResource(mode.icon), contentDescription = null, tint = mode.accent, modifier = Modifier.size(16.dp))
+                    com.allternit.core.design.ModeGlyph(mode.glyph, tint = mode.accent, size = 16.dp, bold = true, playKey = com.allternit.core.design.rememberPlayOnChange(mode))
                 }
             }
             if (mode != ShellMode.Bots && botsWaiting > 0) {
                 ModeDialBadge(botsWaiting, Modifier.align(Alignment.TopEnd).padding(end = 0.dp))
             }
         } else {
-            Box(Modifier.size(44.dp))
+            Box(Modifier.size(ModeHubSpec.ORB_DP.dp))
             Popup(alignment = Alignment.TopStart, onDismissRequest = { onExpandedChange(false) }, properties = PopupProperties(focusable = true)) {
                 OrbPill(
                     mode = mode,
@@ -515,7 +515,7 @@ private fun OrbPill(
                 .align(Alignment.TopStart)
                 .layout { measurable, _ ->
                     val w = scrub.lensW.value.roundToInt().coerceAtLeast(0)
-                    val h = 44.dp.roundToPx()
+                    val h = ModeHubSpec.PILL_ITEM_DP.dp.roundToPx()
                     val p = measurable.measure(Constraints.fixed(w, h))
                     layout(0, 0) { p.place(0, 0) }
                 }
@@ -533,7 +533,7 @@ private fun OrbPill(
                     spotColor = Color.Black.copy(alpha = if (dark) 0.35f else 0.16f),
                 )
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = if (dark) 0.10f else 0.22f))
+                // Clear lens: no frosted fill and no blur. Only a top highlight and a rim.
                 .drawBehind {
                     drawRect(
                         Brush.radialGradient(
@@ -569,8 +569,8 @@ private fun PillMode(
     )
     Box(
         modifier = Modifier
-            .height(44.dp)
-            .defaultMinSize(minWidth = 44.dp)
+            .height(ModeHubSpec.PILL_ITEM_DP.dp)
+            .defaultMinSize(minWidth = ModeHubSpec.PILL_ITEM_DP.dp)
             .testTag("modeOrbPill${mode.name}")
             .onGloballyPositioned { onBounds(it.positionOnScreen().x, it.positionOnScreen().x + it.size.width) }
             .orbKeys(onHold, onTap)
@@ -585,12 +585,15 @@ private fun PillMode(
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-            Icon(painterResource(mode.icon), null, tint = if (active) mode.accent else c.textSecondary, modifier = Modifier.size(15.dp))
+            com.allternit.core.design.ModeGlyph(
+                mode.glyph, tint = if (active) mode.accent else c.textSecondary, size = 15.dp, bold = current,
+                playKey = com.allternit.core.design.rememberPlayOnChange(current).let { if (current) it else 0 }, reduced = reduced,
+            )
             Text(
                 mode.label,
                 color = if (active) c.textPrimary else c.textSecondary,
                 fontSize = 12.5.sp,
-                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (magnify) FontWeight.Bold else if (current) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
             )
         }

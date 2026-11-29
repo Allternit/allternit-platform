@@ -19,12 +19,16 @@ enum RecentsDateFilter: String, CaseIterable {
     case month = "Last 30 days"
 }
 
+private struct RailPullKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 /// The phone drawer (allternit-ai src/fabric-session/phone/PhoneDrawer.tsx):
 /// the active mode's rail, laid out like Claude iOS. Top line: the mode orb
 /// (tap opens the four-mode pill over the line; Shelves is the composer
-/// orb's hold only), the mode's wordmark, Inbox and a round search button. Then the mode's rail
-/// rows (Projects, Artifacts, Automation Tasks, Customize, More), Teammates,
-/// Pinned, and Recents with See all + a filter — swipe a recent left to
+/// orb's hold only), the mode's wordmark, Inbox and a round search button. Then
+/// sessions only (page rows live in the mode wordmark's pages menu), Pinned, and Recents with See all + a filter — swipe a recent left to
 /// delete it, long-press to drag it into your own order. The list fades
 /// under a floating footer: the account avatar in its usage ring (opens
 /// Settings), Phones, and the New pill (tap for the mode's new item, press
@@ -44,10 +48,10 @@ struct HistorySidebarView: View {
     @ObservedObject private var usage = UsageStore.shared
 
     @State private var actionError: String? = nil
-    /// The header orb's four-mode pill is open over the top line.
-    @State private var drawerModesOpen = false
-    @ReducedMotion private var drawerModesReduced
-
+    @State private var renameTarget: AgentSession? = nil
+    @State private var renameDraft = ""
+    @State private var shareTarget: HoldShare? = nil
+    @State private var deleteTarget: AgentSession? = nil
     @State private var statusFilter: RecentsStatusFilter = .all
     @State private var dateFilter: RecentsDateFilter = .all
     /// Home's type filter (PhoneDrawer TYPE_OPTIONS; tasks aren't recents here).
@@ -72,6 +76,12 @@ struct HistorySidebarView: View {
 
     @State private var isSettingsPresented = false
     @State private var isSearchPresented = false
+    /// Pull-to-search: how far the rail list is pulled past its top, the rest
+    /// position of the top marker, and whether the threshold has been crossed.
+    @State private var pullDistance: CGFloat = 0
+    @State private var pullRest: CGFloat? = nil
+    @State private var pullArmed = false
+    private static let pullThreshold: CGFloat = 60
     @State private var isQuickTaskPresented = false
     @State private var isScheduledTaskPresented = false
     @State private var isMiniAppsPresented = false
@@ -83,7 +93,6 @@ struct HistorySidebarView: View {
     @State private var isConnectorsPresented = false
     /// "Continue CLI session": the surface the picked-up session opens in.
     @State private var cliPickerSurface: CLIPickerSurface? = nil
-    @ObservedObject private var railTabs = RailTabsStore.shared
     @ObservedObject private var phones = BotPhonesStore.shared
 
     struct CLIPickerSurface: Identifiable {
@@ -189,6 +198,27 @@ struct HistorySidebarView: View {
                 onOpenBot: { bot in openBotChat(bot.id) }
             )
         }
+        .alert("Rename", isPresented: Binding(
+            get: { renameTarget != nil },
+            set: { if !$0 { renameTarget = nil } }
+        )) {
+            TextField("Name", text: $renameDraft)
+            Button("Cancel", role: .cancel) { renameTarget = nil }
+            Button("Save") { commitHoldRename() }
+        }
+        .confirmationDialog(
+            "Delete “\(deleteTarget?.displayTitle ?? "this chat")”?",
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) { if let s = deleteTarget { deleteTarget = nil; delete(s) } }
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
+        } message: {
+            Text("This can't be undone.")
+        }
+        .sheet(item: $shareTarget) { target in
+            ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
+        }
         .alert("Something went wrong", isPresented: Binding(
             get: { actionError != nil },
             set: { if !$0 { actionError = nil } }
@@ -252,16 +282,11 @@ struct HistorySidebarView: View {
 
     // MARK: - Header
 
-    /// `phone-drawer-top-modes`: mode orb · wordmark · Inbox · search. The orb
-    /// is the regular switcher: tap opens the four-mode pill over the line
-    /// (the rest of the line fades under it); a pick swaps the rail in place.
+    /// Wordmark · Inbox · search. The mode orb lives on every view's orb line.
     private var header: some View {
         ZStack(alignment: .leading) {
             HStack(spacing: 8) {
-                // The orb's slot; the orb floats above so its pill can cover the line.
-                Color.clear.frame(width: 40, height: 44)
                 ShellWordmark(mode: modeStore.shellMode)
-                    .padding(.leading, 6)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .clipped()
                 roundButton(
@@ -272,31 +297,10 @@ struct HistorySidebarView: View {
                 ) {
                     isInboxPresented = true
                 }
-                roundButton(systemName: "magnifyingglass", label: "Search chats, projects and bots", id: "drawerSearch") {
-                    isSearchPresented = true
-                }
+                pullSearchButton
             }
-            .opacity(drawerModesOpen ? 0 : 1)
-            .allowsHitTesting(!drawerModesOpen)
-            .accessibilityHidden(drawerModesOpen)
-            ShellModeOrb(size: 40, opensShelves: false, onOpenChange: { drawerModesOpen = $0 })
-                .overlay(alignment: .topTrailing) {
-                    if !drawerModesOpen && botStore.waitingCount > 0 {
-                        Text(botStore.waitingCount > 9 ? "9+" : "\(botStore.waitingCount)")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 4)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .background(Capsule().fill(Theme.statusError))
-                            .offset(x: 4, y: -4)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityIdentifier("drawerModeOrb")
         }
         .frame(minHeight: 44)
-        .animation(drawerModesReduced ? nil : PolishTokens.base, value: drawerModesOpen)
         .padding(.leading, 12)
         .padding(.trailing, 14)
         .padding(.top, 6)
@@ -304,6 +308,56 @@ struct HistorySidebarView: View {
     }
 
     private var inboxCount: Int { inbox.items.count }
+
+    /// The search button. While the list is pulled down it grows; past the
+    /// threshold it is the blue "Search" pill, and releasing opens search.
+    private var pullSearchButton: some View {
+        let progress = min(1, pullDistance / Self.pullThreshold)
+        return Group {
+            if pullArmed {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .semibold))
+                    Text("Search").font(.system(size: 15, weight: .medium))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(Capsule().fill(Color.blue))
+                .transition(.scale(scale: 0.9).combined(with: .opacity))
+                .onTapGesture { isSearchPresented = true }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Search chats, projects and bots")
+                .accessibilityIdentifier("drawerSearch")
+            } else {
+                roundButton(systemName: "magnifyingglass", label: "Search chats, projects and bots", id: "drawerSearch") {
+                    isSearchPresented = true
+                }
+                .scaleEffect(1 + 0.25 * progress)
+            }
+        }
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: pullArmed)
+    }
+
+    /// Reports how far the list is pulled below its resting top.
+    private func updatePull(_ minY: CGFloat) {
+        guard let rest = pullRest else { pullRest = minY; return }
+        let pull = max(0, minY - rest)
+        pullDistance = pull
+        if pull >= Self.pullThreshold, !pullArmed {
+            pullArmed = true
+            Haptics.light()
+        } else if pull < Self.pullThreshold, pullArmed {
+            pullArmed = false
+        }
+    }
+
+    /// Releasing past the threshold opens search; releasing earlier does nothing.
+    private func endPull() {
+        let open = pullArmed
+        pullArmed = false
+        pullDistance = 0
+        if open { isSearchPresented = true }
+    }
 
     /// 40pt glass circle (GlassCircleButton), red count top-right.
     private func roundButton(systemName: String, label: String, id: String, badge: Int = 0, action: @escaping () -> Void) -> some View {
@@ -324,157 +378,20 @@ struct HistorySidebarView: View {
             .accessibilityIdentifier(id)
     }
 
-    // MARK: - Rail rows
-
-    private struct RailRow: Identifiable {
-        let id: String
-        let label: String
-        let icon: String
-        /// The active row's filled glyph (Phosphor weight="fill").
-        var activeIcon: String? = nil
-        let isActive: Bool
-        /// A count beside the label (Bots: threads waiting on you).
-        var badge: Int = 0
-        let action: () -> Void
-    }
-
-    /// The rail-tabs mode for "Show in rail" (Bots uses Home's, as on the web).
-    private var railTabMode: RailTabsStore.TabMode {
-        switch modeStore.shellMode {
-        case .code: return .code
-        case .aci: return .browser
-        case .home, .bots: return .home
-        }
-    }
-
-    /// The mode's rows the user chose to show (PhoneDrawer railRows).
-    private var visibleRailRows: [RailRow] {
-        let mode = railTabMode
-        return railRows.filter { railTabs.isVisible($0.id, in: mode) }
-    }
-
-    /// The mode's rail; ids are the web's rail-tab ids. Shared sections keep the mode.
-    private var railRows: [RailRow] {
-        let tab = modeStore.activeTab
-        let projects = RailRow(id: "projects", label: "Projects", icon: "folder", activeIcon: "folder.fill",
-                               isActive: tab == .projects) { go(.projects) }
-        let artifacts = RailRow(id: "artifacts-library", label: "Artifacts", icon: "doc.text", activeIcon: "doc.text.fill",
-                                isActive: tab == .artifacts) { go(.artifacts) }
-        switch modeStore.shellMode {
-        case .home:
-            return [
-                projects, artifacts,
-                RailRow(id: "automation-tasks", label: "Automation Tasks", icon: "clock", activeIcon: "clock.fill",
-                        isActive: tab == .automation) { go(.automation) },
-                RailRow(id: "customize", label: "Catalog", icon: "slider.horizontal.3",
-                        isActive: tab == .customize) { go(.customize) },
-            ]
-        case .code:
-            return [
-                projects, artifacts,
-                RailRow(id: "code-automations", label: "Automation Tasks", icon: "clock", activeIcon: "clock.fill",
-                        isActive: tab == .automation) { go(.automation) },
-            ]
-        case .aci:
-            // PhoneDrawer's ACI rail: each row opens that ACI view; Teach opens over Agent.
-            let aci = ACINavStore.shared
-            let onAci = tab == .aci
-            func openAci(_ aciTab: ACITab) {
-                aci.open(aciTab)
-                go(.aci)
-            }
-            return [
-                RailRow(id: "mcp-apps", label: "MCP Apps", icon: "macwindow", isActive: onAci && aci.tab == .apps) { openAci(.apps) },
-                RailRow(id: "browser-extensions", label: "ACI Extensions", icon: "puzzlepiece.extension", isActive: onAci && aci.tab == .extensions) { openAci(.extensions) },
-                RailRow(id: "computers", label: "Computers", icon: "desktopcomputer", isActive: onAci && aci.tab == .computers) { openAci(.computers) },
-                RailRow(id: "site-apis", label: "Teach", icon: "record.circle", isActive: false) {
-                    aci.openTeach()
-                    go(.aci)
-                },
-            ]
-        case .bots:
-            return []
-        }
-    }
-
-    /// `phone-nav-row` in the drawer: 46pt, 22pt glyph, 17pt label, 12pt
-    /// rounded fill when it's the open section.
-    private func navRowLabel(_ row: RailRow, trailingDot: Bool = false) -> some View {
-        QuietSessionRow(
-            title: row.label,
-            glyph: row.isActive ? (row.activeIcon ?? row.icon) : row.icon,
-            isSelected: row.isActive,
-            metrics: .nav
-        ) {
-            if row.badge > 0 {
-                Text(row.badge > 99 ? "99+" : "\(row.badge)")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 6)
-                    .frame(minHeight: 18)
-                    .background(Capsule().fill(Theme.statusError))
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            if trailingDot { PhoneRoundDot().offset(x: 32, y: 14) }
-        }
-    }
-
-    private func railRowView(_ row: RailRow) -> some View {
-        Button {
-            Haptics.light()
-            row.action()
-        } label: {
-            navRowLabel(row)
-        }
-        .buttonStyle(DrawerRowPressStyle())
-        .drawerRow()
-        .accessibilityLabel(row.badge > 0 ? "\(row.label), \(row.badge) waiting" : row.label)
-        .accessibilityAddTraits(row.isActive ? [.isSelected] : [])
-        .accessibilityIdentifier("drawerRow\(row.id)")
-    }
-
-    /// More: choose which tabs show (shared with desktop), Apps & Extensions.
-    private var moreRow: some View {
-        let mode = railTabMode
-        return Menu {
-            Section("Show in rail") {
-                ForEach(RailTabsStore.tabs(for: mode)) { tab in
-                    Button {
-                        railTabs.toggle(tab.id, in: mode)
-                    } label: {
-                        Label(railTabs.isVisible(tab.id, in: mode) ? tab.label : "\(tab.label) · Hidden", systemImage: tab.icon)
-                    }
-                    .accessibilityIdentifier("railTab\(tab.id)")
-                }
-            }
-            Button {
-                isConnectorsPresented = true
-            } label: {
-                Label("Apps & Extensions", systemImage: "arrow.down.circle")
-            }
-        } label: {
-            navRowLabel(
-                RailRow(id: "more", label: "More", icon: "ellipsis", isActive: false) {},
-                trailingDot: railTabs.anyHidden(in: mode)
-            )
-        }
-        .buttonStyle(.plain)
-        .drawerRow()
-        .accessibilityLabel(railTabs.anyHidden(in: mode) ? "More, some tabs hidden" : "More")
-        .accessibilityIdentifier("drawerRowmore")
-    }
 
     // MARK: - Home / Code / ACI list
 
     private var railList: some View {
         List {
-            ForEach(visibleRailRows) { railRowView($0) }
-            moreRow
-
-            if modeStore.shellMode == .home {
-                teammatesSection
+            // Top marker: its position tells how far the list is pulled down.
+            GeometryReader { proxy in
+                Color.clear.preference(key: RailPullKey.self, value: proxy.frame(in: .named("railList")).minY)
             }
+            .frame(height: 0)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .accessibilityHidden(true)
 
             if !pinnedSessions.isEmpty {
                 sectionLabel("Pinned")
@@ -501,7 +418,9 @@ struct HistorySidebarView: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await store.load() }
+        .coordinateSpace(name: "railList")
+        .onPreferenceChange(RailPullKey.self) { updatePull($0) }
+        .simultaneousGesture(DragGesture(minimumDistance: 8).onEnded { _ in endPull() })
     }
 
     /// Recents (a tap opens every Home session as List · Grid · Deck) · filter.
@@ -725,8 +644,69 @@ struct HistorySidebarView: View {
                 Label("Delete chat", systemImage: "trash")
             }
         }
+        .sessionHold(id: session.id, title: session.displayTitle, actions: holdActions(session))
         .accessibilityIdentifier("recentRow\(session.id)")
-        .accessibilityHint("Swipe left to delete")
+        .accessibilityHint("Swipe left to delete. Hold for Pin, Rename, Share and Archive")
+    }
+
+    // MARK: - Hold menu (lifted preview)
+
+    private struct HoldShare: Identifiable {
+        let id: String
+        let title: String
+        let messages: [MessageRecord]
+    }
+
+    /// Only what exists for this session: agent runs (ACI) cannot be renamed
+    /// or archived here, and no phone handler moves a session to a project yet.
+    private func holdActions(_ session: AgentSession) -> SessionHoldActions {
+        let editable = !ShellSessionsStore.belongs(session, to: .aci)
+        let kind = ShellSessionsStore.belongs(session, to: .code) ? "code" : "chat"
+        return SessionHoldActions(
+            isPinned: pinsStore.isPinned(session.id),
+            onPin: {
+                Haptics.selection()
+                pinsStore.toggle(id: session.id, kind: kind, mode: kind)
+            },
+            onRename: editable ? {
+                renameDraft = session.name ?? ""
+                renameTarget = session
+            } : nil,
+            onShare: { shareHold(session) },
+            onMoveToProject: nil,
+            onArchive: editable ? {
+                Haptics.light()
+                Task {
+                    do { try await store.archive(id: session.id) }
+                    catch { actionError = FriendlyErrorMessage.from(error.localizedDescription) }
+                }
+            } : nil,
+            onDelete: { deleteTarget = session }
+        )
+    }
+
+    private func commitHoldRename() {
+        guard let session = renameTarget else { return }
+        renameTarget = nil
+        let next = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !next.isEmpty, next != (session.name ?? "") else { return }
+        Task {
+            do { try await store.rename(id: session.id, to: next) }
+            catch { actionError = FriendlyErrorMessage.from(error.localizedDescription) }
+        }
+    }
+
+    private func shareHold(_ session: AgentSession) {
+        Haptics.light()
+        Task {
+            do {
+                let all = try await AgentChatClient().listMessages(sessionId: session.id)
+                let records = all.map { MessageRecord(id: $0.id, role: $0.role, content: $0.content) }
+                shareTarget = HoldShare(id: session.id, title: session.displayTitle, messages: records)
+            } catch {
+                actionError = "Couldn't load “\(session.displayTitle)” to share: \(FriendlyErrorMessage.from(error.localizedDescription))"
+            }
+        }
     }
 
     // MARK: - Bots rail
@@ -754,8 +734,6 @@ struct HistorySidebarView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             accountAvatar
-            PhonesDrawerButton { isPhonesPresented = true }
-            MeetingsDrawerButton { isMeetingsPresented = true }
             Spacer(minLength: 0)
             newPill
         }
@@ -867,10 +845,10 @@ struct HistorySidebarView: View {
                 Text(newLabel)
                     .font(.system(size: 16, weight: .medium))
             }
-            .foregroundColor(Color("TextPrimary"))
+            .foregroundColor(Color("BgPrimary"))
             .padding(.horizontal, 18)
             .frame(height: 44)
-            .polishGlass(cornerRadius: 22)
+            .background(Capsule().fill(Color("TextPrimary")))
             .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
         } primaryAction: {
             Haptics.light()
@@ -907,57 +885,6 @@ struct HistorySidebarView: View {
         Task { await store.load() }
     }
 
-    // MARK: - Teammates
-
-    /// Bots waiting on you, working, or active in the last 15 minutes, in
-    /// that order (the PWA drawer's TeammatesStrip).
-    private var teammates: [(bot: AgentRecord, needsYou: Bool, working: Bool)] {
-        let recent = ISO8601DateFormatter()
-        recent.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let cutoff = Date().addingTimeInterval(-15 * 60)
-        let entries = botStore.bots.compactMap { bot -> (bot: AgentRecord, needsYou: Bool, working: Bool, rank: Int)? in
-            let needsYou = botStore.waitingCount(for: bot.id) > 0 || botStatus.needsAttention(for: bot.id)
-            let working = botStore.workingCount(for: bot.id) > 0 || botStatus.isWorking(for: bot.id)
-            let active = botStore.threads(for: bot.id).contains {
-                (recent.date(from: $0.lastActivityAt) ?? ISO8601DateFormatter().date(from: $0.lastActivityAt) ?? .distantPast) > cutoff
-            }
-            guard needsYou || working || active else { return nil }
-            return (bot, needsYou, working, needsYou ? 0 : working ? 1 : 2)
-        }
-        return entries.sorted { $0.rank < $1.rank }.prefix(8).map { ($0.bot, $0.needsYou, $0.working) }
-    }
-
-    @ViewBuilder
-    private var teammatesSection: some View {
-        let list = teammates
-        if !list.isEmpty {
-            let needsYou = list.filter(\.needsYou).count
-            sectionLabel("Teammates", alert: needsYou > 0 ? "\(needsYou) need\(needsYou == 1 ? "s" : "") you" : nil)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(list, id: \.bot.id) { entry in
-                        Button {
-                            Haptics.light()
-                            openBotChat(entry.bot.id)
-                        } label: {
-                            BotStatusAvatar(bot: entry.bot, size: 36, working: entry.working && !entry.needsYou, waiting: entry.needsYou)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(entry.bot.botDisplayName
-                            + (entry.needsYou ? ", needs you" : entry.working ? ", working" : ""))
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 4)
-                .padding(.bottom, 2)
-            }
-            .drawerRow(inset: false)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Teammates")
-        }
-    }
 
     private func go(_ tab: ModeBarItem) {
         modeStore.selectBarItem(tab)

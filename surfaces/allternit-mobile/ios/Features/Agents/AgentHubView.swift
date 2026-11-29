@@ -21,6 +21,8 @@ struct AgentHubView: View {
     /// on the new agent's detail without tap injection.
     @State private var detailAgent: AgentRecord? = nil
     @State private var isTemplateSheetPresented = false
+    @State private var startedTeamTitle: String? = nil
+    @State private var startedTeamNotes: [String] = []
     @State private var isBotSelectionPresented = false
     @State private var agentPendingDeletion: AgentRecord? = nil
     @State private var isDeleteConfirmPresented = false
@@ -104,7 +106,19 @@ struct AgentHubView: View {
             }
         }
         .sheet(isPresented: $isTemplateSheetPresented) {
-            AgentTemplateSheet(onConfirm: createFromTemplate)
+            AgentTemplateSheet(
+                onConfirm: createFromTemplate,
+                teamStarter: TeamTemplateStarterImpl(onStarted: { _, title, notes in
+                    isTemplateSheetPresented = false
+                    startedTeamNotes = notes
+                    startedTeamTitle = title
+                })
+            )
+        }
+        .alert("Team started", isPresented: Binding(get: { startedTeamTitle != nil }, set: { if !$0 { startedTeamTitle = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text((["\(startedTeamTitle ?? "") is in your Projects. Its routines are paused until you turn them on."] + startedTeamNotes).joined(separator: "\n\n"))
         }
         .sheet(isPresented: $isBotSelectionPresented) {
             BotSelectionSheet()
@@ -1436,6 +1450,8 @@ struct AgentTemplateSheet: View {
     /// Runs after the user confirms a template; the hub instantiates and
     /// navigates. The sheet dismisses itself first.
     let onConfirm: (AgentTemplate) -> Void
+    /// Starts a team template. Nil until the start step lands; the detail view hides its button then.
+    var teamStarter: TeamTemplateStarter? = nil
 
     @StateObject private var hubStore = AgentHubStore.shared
     @Environment(\.dismiss) private var dismiss
@@ -1478,8 +1494,47 @@ struct AgentTemplateSheet: View {
 
     @ViewBuilder
     private var content: some View {
+        List {
+            if !MeetBotCatalogData.teams.isEmpty {
+                Section {
+                    ForEach(MeetBotCatalogData.teams) { team in
+                        NavigationLink {
+                            TeamTemplateDetailView(template: team, starter: teamStarter)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(team.title)
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                    .foregroundColor(Color("TextPrimary"))
+                                Text(team.tagline)
+                                    .font(.caption)
+                                    .foregroundColor(Color("TextSecondary"))
+                                    .lineLimit(2)
+                                Text(team.bots.count == 1 ? "1 bot" : "\(team.bots.count) bots")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(Color("TextTertiary"))
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .listRowBackground(Color("BgPanel"))
+                    }
+                } header: {
+                    Text("Team templates")
+                }
+            }
+            Section {
+                patternRows
+            } header: {
+                Text("Patterns")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    @ViewBuilder
+    private var patternRows: some View {
         if hubStore.isLoadingTemplates && hubStore.templates.isEmpty {
-            ProgressView()
+            ProgressView().frame(maxWidth: .infinity)
         } else if let templatesError = hubStore.templatesError, hubStore.templates.isEmpty {
             FriendlyStateView(
                 style: .offline,
@@ -1490,7 +1545,7 @@ struct AgentTemplateSheet: View {
                 action: { hubStore.fetchTemplatesIfNeeded(force: true) }
             )
         } else {
-            List(hubStore.templates) { template in
+            ForEach(hubStore.templates) { template in
                 Button(action: {
                     Haptics.light()
                     pendingTemplate = template
@@ -1539,8 +1594,6 @@ struct AgentTemplateSheet: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 20))
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
         }
     }
 }

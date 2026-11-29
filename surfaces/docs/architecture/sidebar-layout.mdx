@@ -12,8 +12,21 @@ All paths below are relative to the allternit-ai repository.
 - `src/shell/ShellFrame.tsx` uses the same fallback width and bounds its legacy phone drawer to 320 pixels or 86vw.
 - `src/shell/RecentsPanel.tsx` owns the named expand button, visible New action and secondary-actions popover. Home, Browser, Code and pinned sections share it.
 - `src/shell/ShellRail.tsx` shows one mode orb (`rail-mode-orb`) for the mode wheel. It is the same control as the home button above the composer; the old row of mode buttons at the top of the rail is gone. Terminal and Code sessions list in Recents in every mode. Overlays opened from the rail (account menu, Terminals popover, + New menu) are white with neutral fills, not tan. The account menu lists saved accounts first; on Desktop they come from a local list of id, name, email and avatar, never a token.
+- `src/shell/rail/RailWordmark.tsx` picks the wordmark for the current mode.
+- `src/shell/rail/active-tab.ts` (`activeRailTab()`) decides which one rail row is lit. Rows are rendered through one ordered map (`renderOrderedRailTabs`), so no two rows are lit at once.
+- `src/shell/rail/rail-tabs.ts` keeps the per-device tab order and hidden set (the phone drawer reads the same visibility storage). `rail-tabs.test.ts` covers the reorder and hide round trip. The **Edit sidebar** editor lives in the rail and uses it.
+- `src/shell/rail/RailSearch.tsx` is the one search field at the top of the Home rail. Typing filters Recents, Enter opens Search, ⌘K focuses it, and it never autofocuses. The Teammates section and the recents search box are removed.
+- `src/shell/rail/SessionHoverPreview.tsx` shows a last-messages card after about 400 ms of mouse hover on a session row. Mouse only.
+- `AProtocolWordmark` and `GizziCodeWordmark` take an optional `spellKey` prop: when it changes, the wordmark spells in letter by letter. Static under reduced motion.
+- The collapsed rail's bot strip (`FloatingWidgets`, `QuickBotStrip`) is a click-only stack: main bot, next bot, **+N**.
+- In Code mode the rail shows **All sessions** (view type `code-threads`, lit through `activeRailTab`) and a plain list; the List, Grid and Deck switch moved to the overview.
+- Catalog uses the Phosphor `Storefront` icon and More uses `DotsThree`.
 - `src/shell/ShellRail.tsx` keeps existing navigation and session actions, renders two-line conversation titles, and separates account name from plan.
 - `src/fabric-session/phone/phone.css` defines the two-line `phone-recent-title` class used by `PhoneDrawer.tsx` and `src/shell/rail/CodeSessionPhoneList.tsx`.
+
+## The standard view header
+
+Standard views share `ViewHeader` with the `ViewToolbar` capsule, in allternit-ai under `src/components/ui/polish/`. `ViewToolbar` draws Search, Filter, Layout and New in that order; the layout props are optional, so a view with no layouts leaves the Layout button out. `view-layout.ts` cycles List, Grid, Deck and remembers the choice per view id. `ViewItem` draws one item as a list row, grid card or deck card, with Rename, Pin, Delete and More, and an optional `trailing` slot. `FilterMenu` is the one shared filter menu. A view can pass `renderNew` to draw New itself (the phone layout does). The mode orb and hub glyphs are in `src/shell/mode-hub/` (`ModeOrb.tsx`, `ModeGlyph.tsx`).
 
 ## The quiet row
 

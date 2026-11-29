@@ -131,6 +131,18 @@ object RuntimeRegistry {
 
     val runtimes: List<RuntimeEntry> get() = _state.value.runtimes
 
+    private val _choices = MutableStateFlow<List<RuntimeChoice>?>(null)
+    /** `choices[]` from the last good body, null on an older server; read through [choicesOf]. */
+    val choices: StateFlow<List<RuntimeChoice>?> = _choices.asStateFlow()
+
+    private val _thinking = MutableStateFlow<ModelThinkingTable?>(null)
+    /** The shared thinking table (null until the first fetch lands). */
+    val thinking: StateFlow<ModelThinkingTable?> = _thinking.asStateFlow()
+    private var thinkingEtag: String? = null
+
+    /** Thinking levels for a model id, or null when it has none or the table is not loaded. */
+    fun thinkingFor(modelId: String): ThinkingLevels? = _thinking.value?.thinking(modelId)
+
     private fun cacheFile(context: Context) = File(context.filesDir, "runtimes/registry.json")
 
     /**
@@ -150,6 +162,7 @@ object RuntimeRegistry {
                             etag = o.s("etag")
                             fetchedAt = (o["fetchedAt"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
                             _state.value = RegistryState.Ready(parseRuntimes(body), body.i("version") ?: 0)
+                            _choices.value = parseChoices(body)
                         }
                     }
                 }
@@ -172,6 +185,7 @@ object RuntimeRegistry {
                             etag = resp.header("ETag")
                             fetchedAt = now
                             _state.value = RegistryState.Ready(list, body.i("version") ?: 0)
+                            _choices.value = parseChoices(body)
                             save(context, body)
                             null
                         }
@@ -181,6 +195,7 @@ object RuntimeRegistry {
             } catch (e: Exception) {
                 "Couldn't reach Allternit. Check your connection."
             }
+            fetchThinking()
             if (failure != null) {
                 val cur = _state.value
                 _state.value = when (cur) {
@@ -189,6 +204,23 @@ object RuntimeRegistry {
                     else -> RegistryState.Error(failure)
                 }
             }
+        }
+    }
+
+    /** Loads `/api/v1/models/thinking` (public, ETag): a 304 or any failure keeps the last copy. */
+    private fun fetchThinking() {
+        try {
+            val url = LibraryNet.config.cloudBaseUrl.newBuilder().addPathSegments("api/v1/models/thinking").build()
+            val req = Request.Builder().url(url).get().header("Accept", "application/json")
+                .apply { thinkingEtag?.takeIf { _thinking.value != null }?.let { header("If-None-Match", it) } }.build()
+            LibraryNet.okHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return
+                val o = json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonObject ?: return
+                _thinking.value = ModelThinkingTable.parse(o)
+                thinkingEtag = resp.header("ETag")
+            }
+        } catch (_: Exception) {
+            // The picker simply shows no thinking row.
         }
     }
 
@@ -214,6 +246,33 @@ object RuntimeRegistry {
 
     fun parseRuntimes(body: JsonObject): List<RuntimeEntry> =
         (body["runtimes"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::parseEntry) }
+
+    /** `choices[]` of a body, or null when the body has none (older server). */
+    fun parseChoices(body: JsonObject): List<RuntimeChoice>? =
+        (body["choices"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(::parseChoice) }
+
+    private fun parseChoice(o: JsonObject): RuntimeChoice? {
+        val id = o.s("id") ?: return null
+        val kind = when (o.s("kind")) {
+            "cloud" -> ChoiceKind.Cloud
+            "plan" -> ChoiceKind.Plan
+            "cli" -> ChoiceKind.Cli
+            else -> when {
+                id == "cloud" -> ChoiceKind.Cloud
+                id.startsWith("plan:") -> ChoiceKind.Plan
+                else -> ChoiceKind.Cli
+            }
+        }
+        val brains = when (val b = o["brains"]) {
+            is JsonArray -> b.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            else -> null
+        }
+        return RuntimeChoice(
+            id = id, kind = kind, name = o.s("name") ?: id, runtime = o.s("runtime"),
+            plan = o.s("plan") ?: id.takeIf { it.startsWith("plan:") }?.removePrefix("plan:"),
+            provider = o.s("provider"), tool = o.s("tool"), logo = o.s("logo"), brains = brains,
+        )
+    }
 
     private fun parseEntry(o: JsonObject): RuntimeEntry? {
         val id = o.s("id") ?: return null
@@ -368,3 +427,112 @@ private val FALLBACK_PLANS = mapOf(
 
 /** The plans a runtime allows: the registry's list, else the built-in table, else none. */
 fun plansOf(r: RuntimeEntry): List<String> = r.plans ?: FALLBACK_PLANS[r.id] ?: FALLBACK_PLANS[r.tool?.removeSuffix("-cli")].orEmpty()
+
+// ─── Runtime choices (contract: `cloud` | `plan:<vendor>` | `cli:<runtime>`; mirrors iOS #3361) ───
+
+enum class ChoiceKind { Cloud, Plan, Cli }
+
+/** One `choices[]` entry. Lenient: only `id` is required. [brains] null = "any". */
+data class RuntimeChoice(
+    val id: String,
+    val kind: ChoiceKind,
+    val name: String,
+    val runtime: String? = null,
+    /** Plan id (`claude`, `chatgpt`, ...) on a `plan` choice. */
+    val plan: String? = null,
+    val provider: String? = null,
+    val tool: String? = null,
+    val logo: String? = null,
+    val brains: List<String>? = null,
+)
+
+/** Why a choice is not ready on the phone: [action] is the one label that fixes it. */
+sealed interface ChoiceReadiness {
+    data object Ready : ChoiceReadiness
+    data class Needs(val action: String) : ChoiceReadiness
+    val isReady: Boolean get() = this is Ready
+}
+
+/** The choices to show: the server's `choices[]`, else today's list made from [runtimes]. */
+fun choicesOf(serverChoices: List<RuntimeChoice>?, runtimes: List<RuntimeEntry>): List<RuntimeChoice> {
+    if (!serverChoices.isNullOrEmpty()) return serverChoices
+    return fallbackChoices(runtimes)
+}
+
+/** One `cloud`, then one `cli:<id>` per runtime that has a tool. */
+fun fallbackChoices(runtimes: List<RuntimeEntry>): List<RuntimeChoice> =
+    listOf(RuntimeChoice(id = "cloud", kind = ChoiceKind.Cloud, name = "Allternit Cloud", runtime = "allternit", logo = "allternit")) +
+        runtimes.filter { it.tool != null }.map {
+            RuntimeChoice(id = "cli:${it.id}", kind = ChoiceKind.Cli, name = it.name, runtime = it.id, tool = it.tool, logo = it.id, brains = it.brains)
+        }
+
+/**
+ * Ready rule on the phone (contract section 3). The phone has no local install, so a `cli` choice is
+ * never ready: it shows "Needs a computer". cloud is ready when signed in; plan when that plan is connected.
+ */
+fun readinessOf(choice: RuntimeChoice, signedIn: Boolean, planConnected: (String) -> Boolean): ChoiceReadiness = when (choice.kind) {
+    ChoiceKind.Cloud -> if (signedIn) ChoiceReadiness.Ready else ChoiceReadiness.Needs("Sign in")
+    ChoiceKind.Plan -> {
+        val plan = choice.plan ?: choice.id.removePrefix("plan:")
+        if (planConnected(plan)) ChoiceReadiness.Ready else ChoiceReadiness.Needs("Connect")
+    }
+    ChoiceKind.Cli -> ChoiceReadiness.Needs("Needs a computer")
+}
+
+// ─── Thinking table (GET /api/v1/models/thinking, model-thinking.json) ─────────────────────────────
+
+/** What the picker needs for one model. */
+data class ThinkingLevels(
+    val vendor: String?,
+    /** "Effort", "Reasoning", "Deep thinking": the vendor's own word. */
+    val term: String?,
+    val levels: List<String>,
+    val defaultLevel: String?,
+    val toggle: Boolean,
+    val labels: Map<String, String>,
+) {
+    fun label(level: String): String = labels[level] ?: level.replaceFirstChar { it.uppercase() }
+}
+
+/**
+ * Match rule (same as gizzi, web and iOS): model ids compare lowercased with "." read as "-", after any
+ * "provider/" prefix; a trailing "*" matches a prefix; the first matching entry wins.
+ */
+class ModelThinkingTable(private val vendors: Map<String, VendorInfo>, private val models: List<Entry>) {
+    data class VendorInfo(val term: String?, val toggle: Boolean, val labels: Map<String, String>)
+    data class Entry(val match: List<String>, val vendor: String?, val levels: List<String>, val defaultLevel: String?)
+
+    /** The thinking levels of a model, or null when the model has none. */
+    fun thinking(modelId: String): ThinkingLevels? {
+        val id = normalize(modelId)
+        for (e in models) {
+            val hit = e.match.any { pattern ->
+                val p = normalize(pattern)
+                if (p.endsWith("*")) id.startsWith(p.dropLast(1)) else id == p
+            }
+            if (!hit) continue
+            if (e.levels.isEmpty()) return null
+            val v = e.vendor?.let { vendors[it] }
+            return ThinkingLevels(e.vendor, v?.term, e.levels, e.defaultLevel, v?.toggle ?: false, v?.labels.orEmpty())
+        }
+        return null
+    }
+
+    companion object {
+        fun normalize(modelId: String): String = modelId.lowercase().substringAfter('/').replace('.', '-')
+
+        fun parse(o: JsonObject): ModelThinkingTable {
+            val vendors = (o["vendors"] as? JsonObject).orEmpty().mapNotNull { (k, v) ->
+                val vo = v as? JsonObject ?: return@mapNotNull null
+                k to VendorInfo(vo.s("term"), vo.b("toggle") == true, (vo["labels"] as? JsonObject).orEmpty().mapNotNull { (lk, lv) ->
+                    (lv as? JsonPrimitive)?.contentOrNull?.let { lk to it }
+                }.toMap())
+            }.toMap()
+            val models = (o["models"] as? JsonArray).orEmpty().mapNotNull { m ->
+                val mo = m as? JsonObject ?: return@mapNotNull null
+                Entry(mo.strs("match"), mo.s("vendor"), mo.strs("levels"), mo.s("default"))
+            }
+            return ModelThinkingTable(vendors, models)
+        }
+    }
+}

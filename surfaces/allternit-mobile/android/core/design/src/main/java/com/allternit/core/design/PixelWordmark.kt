@@ -3,7 +3,13 @@ package com.allternit.core.design
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -14,6 +20,40 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/** Spell-in pace: about 35 ms per letter, ease-out (iOS ShellWordmark, #3345). */
+private const val LETTER_MS = 35
+private val SpellEase = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+
+/** False when the system has animations off (Settings > Remove animations), so the mark stays static. */
+@Composable
+private fun animationsOn(): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    return remember {
+        try {
+            android.provider.Settings.Global.getFloat(resolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        } catch (_: Exception) {
+            true
+        }
+    }
+}
+
+/**
+ * 0 -> 1 across [letters] letters, restarted whenever [key] changes (a mode switch), so call sites
+ * need no change. Starts at 1 and stays there when animations are off.
+ */
+@Composable
+private fun spellProgress(key: Any, letters: Int): Float {
+    val on = animationsOn()
+    val progress = remember(key) { Animatable(if (on) 0f else 1f) }
+    LaunchedEffect(key) {
+        if (on) {
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(durationMillis = LETTER_MS * letters.coerceAtLeast(1), easing = SpellEase))
+        }
+    }
+    return progress.value
+}
 
 /** The A core block's coral (#D97757), the same on every mark. */
 val PixelCoral = Color(0xFFD97757)
@@ -39,13 +79,16 @@ fun PixelWordmark(
     val (letters, cols) = if (bare) PixelGlyphs.layout(suffix, start = 0) else PixelGlyphs.layout("TERNIT $suffix".trim())
     val width = height * (cols.toFloat() / PixelGlyphs.ROWS)
     val label = if (bare) suffix else "Allternit $suffix".trim()
+    // Letters in the spelled word: "A://TERNIT" is 10, a bare suffix is its own length.
+    val spell = spellProgress(label, if (bare) suffix.length else 10 + suffix.length)
+    val reveal = spell * cols
     Canvas(modifier.size(width, height).semantics { contentDescription = label }) {
         // Fit both ways: when the row is narrower than the wordmark (drawer header with two
         // buttons), scale down instead of drawing past the box into the buttons (Moto/emulator run).
         val scale = minOf(size.height / (PixelGlyphs.ROWS * PixelGlyphs.CELL), size.width / (cols * PixelGlyphs.CELL))
-        if (!bare) PixelGlyphs.markCells.forEach { pixel(it, scale, ink) }
-        letters.forEach { pixel(it, scale, ink) }
-        if (!bare) pixel(PixelGlyphs.coreCell, scale, PixelCoral)
+        if (!bare) PixelGlyphs.markCells.filter { it.first < reveal }.forEach { pixel(it, scale, ink) }
+        letters.filter { it.first < reveal }.forEach { pixel(it, scale, ink) }
+        if (!bare && PixelGlyphs.coreCell.first < reveal) pixel(PixelGlyphs.coreCell, scale, PixelCoral)
     }
 }
 
@@ -84,11 +127,12 @@ fun MatrixLogo(size: Dp, ink: Color = MatrixSand, modifier: Modifier = Modifier)
 @Composable
 fun GizziCodeWordmark(height: Dp = 15.dp, ink: Color = AllternitTheme.colors.textPrimary) {
     val rows = PixelGlyphs.gizziCodeRows
+    val reveal = spellProgress("gizzi code", 10) * rows[0].length
     val width = height * (rows[0].length / 5f)
     Canvas(Modifier.size(width, height).semantics { contentDescription = "gizzi code" }) {
         val scale = size.height / 50f
         rows.forEachIndexed { y, row ->
-            row.forEachIndexed { x, cell -> if (cell == '#') pixel(x to y, scale, ink) }
+            row.forEachIndexed { x, cell -> if (cell == '#' && x < reveal) pixel(x to y, scale, ink) }
         }
     }
 }

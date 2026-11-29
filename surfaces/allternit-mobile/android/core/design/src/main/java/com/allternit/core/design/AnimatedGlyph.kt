@@ -9,19 +9,34 @@ import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -181,3 +196,121 @@ fun AnimatedGlyph(
         )
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// The four mode glyphs (Home, Bots, Code, ACI). Geometry and motion come from the shared spec
+// handoffs/desktop-ui-feedback-2026-11-29/glyphs-mode.json (web: ai ModeGlyph.tsx, iOS: I2).
+// Drawn with Canvas paths. Line glyphs take the ink [tint]; the one accent is coral. Each plays
+// its motion once when [playKey] changes, and stays still when [reduced] or system animations are off.
+// BlockGlyphs.kt is generated from the brand master, so the bot cells live here, not there.
+// ---------------------------------------------------------------------------------------------
+
+/** The four mode glyphs and the length of the longest motion that plays when one is picked. */
+enum class ModeGlyphKind(val durationMs: Int) { Home(420), Bots(520), Code(900), Aci(600) }
+
+/** The accent shared by all four glyphs. */
+val ModeGlyphCoral = Color(0xFFD97757)
+
+/** Block bot cells (column, row) on the 5-wide A:// grid. Matches BOT_CELLS in ai ModeGlyph.tsx. */
+val BotGlyphCells: List<Pair<Int, Int>> = listOf(
+    1 to 0, 2 to 0, 3 to 0, 0 to 1, 4 to 1, 0 to 2, 4 to 2, 0 to 3, 1 to 3, 2 to 3, 3 to 3, 4 to 3,
+)
+
+private val RoofEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val EaseOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+private val EaseInOut = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+private const val HomeRoofPath = "M3.5 11 12 4l8.5 7"
+private const val HomeBodyPath = "M5.5 9.8V20h13V9.8"
+private const val CodePromptPath = "m7 10 3 2.5L7 15"
+
+private val homeRoof by lazy { PathParser().parsePathString(HomeRoofPath).toPath() }
+private val homeBody by lazy { PathParser().parsePathString(HomeBodyPath).toPath() }
+private val codePrompt by lazy { PathParser().parsePathString(CodePromptPath).toPath() }
+
+/** Raises each time [value] changes after the first composition: feed it to [ModeGlyph]'s `playKey`. */
+@Composable
+fun rememberPlayOnChange(value: Any?): Int {
+    var n by remember { mutableIntStateOf(0) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(value) { if (first) first = false else n++ }
+    return n
+}
+
+/**
+ * A mode glyph. [bold] draws the selected weight (2.4 stroke vs 1.8). One-shot motion plays when
+ * [playKey] changes to a non-zero value; [reduced] or system animations off keeps it still.
+ */
+@Composable
+fun ModeGlyph(
+    kind: ModeGlyphKind,
+    tint: Color,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    bold: Boolean = false,
+    playKey: Int = 0,
+    reduced: Boolean = false,
+) {
+    val context = LocalContext.current
+    val still = reduced || remember { systemAnimationsOff(context) }
+    val end = kind.durationMs.toFloat()
+    val clock = remember(kind) { Animatable(end) }
+    LaunchedEffect(playKey, still, kind) {
+        if (still || playKey == 0) { clock.snapTo(end); return@LaunchedEffect }
+        clock.snapTo(0f)
+        clock.animateTo(end, tween(kind.durationMs, easing = LinearEasing))
+    }
+    Canvas(modifier.size(size)) {
+        val ms = if (still) end else clock.value
+        val done = ms >= end
+        val sw = if (bold) 2.4f else 1.8f
+        when (kind) {
+            ModeGlyphKind.Home -> scale(this.size.width / 24f, pivot = Offset.Zero) {
+                val roofP = if (done) 1f else seg(ms, 380f, RoofEasing)
+                val dy = if (done) 0f else kf(roofP, fa(0f, .6f, 1f), fa(-3f, 1f, 0f))
+                val line = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                translate(0f, dy) { drawPath(homeRoof, tint, style = line) }
+                drawPath(homeBody, tint, style = line)
+                val door = if (done) 1f else kf(seg(ms, 420f, EaseOut), fa(0f, .4f, 1f), fa(0f, 0f, 1f))
+                drawRoundRect(ModeGlyphCoral, Offset(10f, 14f), Size(4f, 6f), CornerRadius(1f), alpha = door)
+            }
+            ModeGlyphKind.Bots -> scale(this.size.width / 50f, pivot = Offset.Zero) {
+                translate(0f, 6f) {
+                    for ((x, y) in BotGlyphCells) cell(x, y, tint)
+                    val bp = if (done) 1f else seg(ms, 360f, EaseInOut)
+                    val sy = kf(bp, fa(0f, .45f, .55f, 1f), fa(1f, .1f, .1f, 1f))
+                    scale(1f, sy, pivot = Offset(25f, 21f)) {
+                        cell(1, 1, ModeGlyphCoral)
+                        cell(3, 1, tint)
+                    }
+                }
+                val ap = if (done) 1f else seg(ms, 520f, EaseOut)
+                val deg = kf(ap, fa(0f, .3f, .65f, 1f), fa(0f, -14f, 10f, 0f))
+                rotate(deg, pivot = Offset(25f, 7f)) {
+                    drawRoundRect(tint, Offset(20.75f, -0.25f), Size(8.5f, 6f), CornerRadius(1.5f))
+                }
+            }
+            ModeGlyphKind.Code -> scale(this.size.width / 24f, pivot = Offset.Zero) {
+                val line = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                drawRoundRect(tint, Offset(3f, 4.5f), Size(18f, 15f), CornerRadius(3f), style = line)
+                val off = if (done) 0f else 8f * (1f - seg(ms, 300f, EaseOut))
+                val dash = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), off))
+                drawPath(codePrompt, tint, style = if (done) line else dash)
+                val on = done || (ms % 300f) < 150f
+                if (on) drawRoundRect(ModeGlyphCoral, Offset(12f, 14f), Size(5f, 1.8f), CornerRadius(0.9f))
+            }
+            ModeGlyphKind.Aci -> scale(this.size.width / 24f, pivot = Offset.Zero) {
+                val line = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                drawCircle(tint, 8.5f, Offset(12f, 12f), style = line)
+                drawLine(tint, Offset(3.5f, 12f), Offset(20.5f, 12f), strokeWidth = sw, cap = StrokeCap.Round)
+                val sx = if (done) 1f else kf(seg(ms, 600f, EaseInOut), fa(0f, .5f, 1f), fa(1f, -1f, 1f))
+                scale(sx, 1f, pivot = Offset(12f, 12f)) {
+                    drawOval(tint, Offset(12f - 3.6f, 12f - 8.5f), Size(7.2f, 17f), style = line)
+                }
+                drawCircle(ModeGlyphCoral, 1.3f, Offset(17.5f, 7f))
+            }
+        }
+    }
+}
+
+private fun DrawScope.cell(x: Int, y: Int, color: Color) =
+    drawRoundRect(color, Offset(x * 10f + 0.75f, y * 10f + 0.75f), Size(8.5f, 8.5f), CornerRadius(1.5f))

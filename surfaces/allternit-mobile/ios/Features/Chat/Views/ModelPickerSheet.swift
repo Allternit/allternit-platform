@@ -765,9 +765,9 @@ extension EnvironmentValues {
 
 /// The bot chat's one Runtime·Brain chip (Harness & Bots 2.0; web
 /// ComposerAgentChips): runtime mark + name | brain, with the state dot and a
-/// warning when the brain can't run in the runtime. It opens the layered
-/// picker (`BotBrainPickerSheet`) with its Bot layer. A Connected bot shows
-/// locked "Run by <Vendor>" and opens on the Bot layer.
+/// warning when the brain can't run in the runtime. It opens `RuntimeSheetView`
+/// on the bot (bot row, runtime, brain). A Connected bot shows locked
+/// "Run by <Vendor>".
 struct ComposerAgentChips: View {
     let bot: AgentRecord
     /// Rest state: the brain name is shortened. The chip stays one chip.
@@ -778,7 +778,8 @@ struct ComposerAgentChips: View {
     @ObservedObject private var hubStore = AgentHubStore.shared
     @ObservedObject private var chatRuntime = ChatRuntimeStore.shared
     @Environment(\.chatBotOpen) private var openBot
-    @State private var openLayer: BotBrainPickerSheet.Layer?
+    @State private var isSheetPresented = false
+    @State private var isSetUpPresented = false
 
     /// The freshest copy of the bot (a picker save refreshes the hub row).
     private var current: AgentRecord { hubStore.agents.first { $0.id == bot.id } ?? bot }
@@ -824,11 +825,18 @@ struct ComposerAgentChips: View {
                          brainName: brainName,
                          state: state, warning: misfit, lockedVendor: vendor) {
             Haptics.selection()
-            openLayer = vendor == nil ? .runtime : .bot
+            isSheetPresented = true
         }
         .fixedSize()
-        .sheet(item: $openLayer) { layer in
-            BotBrainPickerSheet(agent: current, open: layer, onPickBot: openBot)
+        .sheet(isPresented: $isSheetPresented) {
+            RuntimeSheetView(target: .agent(current), botName: current.botDisplayName, onPickBot: openBot,
+                             lockedVendor: vendor, onSetUp: { isSetUpPresented = true })
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(Color("BgPrimary"))
+        }
+        .sheet(isPresented: $isSetUpPresented) {
+            NavigationStack { ConnectionsSettingsView() }
         }
         .task {
             registry.refreshIfNeeded()

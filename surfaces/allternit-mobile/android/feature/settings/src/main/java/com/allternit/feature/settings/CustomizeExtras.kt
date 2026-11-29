@@ -167,27 +167,6 @@ internal fun CCard(modifier: Modifier = Modifier, radius: Dp = 20.dp, content: @
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(radius)).background(PolishGlass.track()), content = content)
 }
 
-/** Search on the neutral fill, no border. */
-@Composable
-internal fun CustomizeSearch(value: String, placeholder: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    val c = AllternitTheme.colors
-    Row(
-        modifier.height(40.dp).clip(RoundedCornerShape(14.dp)).background(PolishGlass.track()).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(painterResource(DesignR.drawable.ph_magnifying_glass), contentDescription = null, tint = c.textTertiary, modifier = Modifier.size(16.dp))
-        Box(Modifier.weight(1f).padding(start = 7.dp), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text(placeholder, color = c.textTertiary, fontSize = 13.sp, maxLines = 1)
-            BasicTextField(
-                value = value, onValueChange = onChange, singleLine = true,
-                textStyle = TextStyle(color = c.textPrimary, fontSize = 13.sp),
-                cursorBrush = SolidColor(c.textPrimary),
-                modifier = Modifier.fillMaxWidth().testTag("customize_search").semantics { contentDescription = placeholder },
-            )
-        }
-    }
-}
-
 /**
  * Tabs with an underline that slides between them (its offset and width are animated), with a selection
  * haptic on a pick. [onSelect] null makes the row a picture (the intro hero). [carets] marks tabs with a ⌄.

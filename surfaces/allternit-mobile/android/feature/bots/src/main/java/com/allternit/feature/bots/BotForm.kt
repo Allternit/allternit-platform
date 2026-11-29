@@ -633,8 +633,10 @@ fun BotBrainPickerSheet(bot: BotRecord, host: BotsHost?, onDismiss: () -> Unit, 
 
 /** New from Template (iOS AgentTemplateSheet): pick one, confirm, create with the default model. */
 @Composable
-fun AgentTemplateSheet(onDismiss: () -> Unit, onConfirm: (AgentTemplate) -> Unit) {
+fun AgentTemplateSheet(onDismiss: () -> Unit, teamStarter: TeamTemplateStarter? = null, onConfirm: (AgentTemplate) -> Unit) {
     val c = AllternitTheme.colors
+    val catalog = BundledTemplates.get(LocalContext.current)
+    var openTeam by remember { mutableStateOf<TeamTemplate?>(null) }
     val scope = rememberCoroutineScope()
     var templates by remember { mutableStateOf<List<AgentTemplate>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -651,6 +653,7 @@ fun AgentTemplateSheet(onDismiss: () -> Unit, onConfirm: (AgentTemplate) -> Unit
     LaunchedEffect(Unit) { load() }
     LibrarySheet(title = "New from Template", testTag = "agentTemplateSheet", onDismiss = onDismiss, leading = LibrarySheetAction("Close", onClick = onDismiss)) {
         Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+            BundledTemplatesSection(catalog, onPickBot = { b -> pending = AgentTemplate(BundledTemplates.ID_PREFIX + b.id, b.name, b.tagline, b.category) }, onPickTeam = { openTeam = it })
             if (!ListState(loading, error, templates.isEmpty(), "Couldn't load templates", "No templates yet.", com.allternit.core.design.EmptyArtKind.Sheets) { scope.launch { load() } }) {
                 RowGroup {
                     templates.forEachIndexed { i, t ->
@@ -664,6 +667,7 @@ fun AgentTemplateSheet(onDismiss: () -> Unit, onConfirm: (AgentTemplate) -> Unit
             }
         }
     }
+    openTeam?.let { t -> TeamTemplateSheet(t, catalog, teamStarter, onDismiss = { openTeam = null }) }
     pending?.let { t ->
         LibrarySheet(title = "Create ${t.name}?", testTag = "agentTemplateConfirm", onDismiss = { pending = null }, leading = LibrarySheetAction("Cancel") { pending = null }, trailing = LibrarySheetAction("Create", bold = true, testTag = "agentTemplateCreate") { pending = null; onConfirm(t) }) {
             Text("This creates a new agent from the template with your default model.", color = c.textSecondary, fontSize = 15.sp, modifier = Modifier.padding(20.dp))

@@ -30,11 +30,11 @@ import java.time.OffsetDateTime
  * The four phone modes (iOS `ShellMode`, Core/AppMode.swift). [raw] is the wire/test id:
  * the persisted mode value. Cowork is not a mode (a composer toggle in Home).
  */
-internal enum class ShellMode(val raw: String, val label: String, @DrawableRes val icon: Int, val accent: Color) {
-    Home("home", "Home", com.allternit.core.design.R.drawable.ph_house, ModeAccents.Chat.accent),
-    Bots("bots", "Bots", DesignR.drawable.ph_cpu, ModeAccents.Cowork.accent),
-    Code("code", "Code", DesignR.drawable.ph_terminal, ModeAccents.Code.accent),
-    Aci("aci", "ACI", DesignR.drawable.ph_globe, ModeAccents.Browser.accent);
+internal enum class ShellMode(val raw: String, val label: String, val glyph: com.allternit.core.design.ModeGlyphKind, val accent: Color) {
+    Home("home", "Home", com.allternit.core.design.ModeGlyphKind.Home, ModeAccents.Chat.accent),
+    Bots("bots", "Bots", com.allternit.core.design.ModeGlyphKind.Bots, ModeAccents.Cowork.accent),
+    Code("code", "Code", com.allternit.core.design.ModeGlyphKind.Code, ModeAccents.Code.accent),
+    Aci("aci", "ACI", com.allternit.core.design.ModeGlyphKind.Aci, ModeAccents.Browser.accent);
 
     /** PhoneDrawer WORDMARK_SUFFIX beside the pixel A://TERNIT (iOS ShellWordmark); Code draws GIZZI CODE. */
     val wordmarkSuffix: String

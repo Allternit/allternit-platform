@@ -147,11 +147,12 @@ fun AgentChipsRow(
         modifier = modifier.testTag("composerAgentChips"), warning = model.misfit && !model.locked, lockedVendor = if (model.locked) model.vendor else null, iconOnly = iconOnly,
     ) { open = AgentLayer.Runtime }
     if (open != null) {
-        RuntimeBrainSheet(
-            model, plainChat = false, note = agent.note, onDismiss = { open = null },
-            // An auto-switch keeps the sheet open so its note is read; any other pick closes it.
-            onChange = { ch -> agent.apply(ch); if (ch.note == null) open = null },
-            registryNotice = notice, brainsLoading = brainsLoading, onOpenConnections = onOpenConnections,
+        RuntimeSheet(
+            model, onDismiss = { open = null },
+            // The sheet stays open on a pick so the thinking levels can be set; Done closes it.
+            onChange = { ch -> agent.apply(ch) },
+            note = agent.note, registryNotice = notice, brainsLoading = brainsLoading, onOpenConnections = onOpenConnections,
+            onPickBot = { open = null; agent.onOpenBot(agent.bot.id) },
         )
     }
 }

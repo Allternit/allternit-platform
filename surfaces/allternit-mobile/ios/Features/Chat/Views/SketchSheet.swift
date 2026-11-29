@@ -49,9 +49,15 @@ struct SketchSheet: View {
 
 private struct SketchCanvas: UIViewRepresentable {
     let canvas: PKCanvasView
-    private let picker = PKToolPicker()
+
+    final class Coordinator {
+        let picker = PKToolPicker()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> PKCanvasView {
+        let picker = context.coordinator.picker
         canvas.drawingPolicy = .anyInput
         canvas.backgroundColor = .white
         canvas.isOpaque = true
@@ -63,4 +69,11 @@ private struct SketchCanvas: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PKCanvasView, context: Context) {}
+
+    /// Sheet closed (Cancel, Add or swipe-down): hide the tool picker, give up focus, drop the observer.
+    static func dismantleUIView(_ uiView: PKCanvasView, coordinator: Coordinator) {
+        coordinator.picker.setVisible(false, forFirstResponder: uiView)
+        coordinator.picker.removeObserver(uiView)
+        uiView.resignFirstResponder()
+    }
 }

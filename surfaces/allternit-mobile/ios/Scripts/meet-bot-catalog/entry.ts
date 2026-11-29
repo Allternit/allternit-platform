@@ -8,3 +8,4 @@ export { ruleFromCron, ruleLabel } from "@/components/bots/schedule/routine-rule
 export { ALLTERNIT_LOOKS as LOOKS, lookAvatarConfig } from "@/components/bots/look/bot-looks";
 export { routineTitle } from "@/components/bots/meet/team-slots";
 export { templateWelcome, templateSuggestions } from '@/lib/bots/bot-greeting';
+export { BUILTIN_TEAM_TEMPLATES } from '@/lib/bots/templates/teams';

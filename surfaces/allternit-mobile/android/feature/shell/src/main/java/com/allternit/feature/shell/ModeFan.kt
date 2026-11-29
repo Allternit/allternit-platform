@@ -22,22 +22,11 @@ import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitStatic
 
 /**
- * The drawer's mode switcher (iOS HistorySidebarView header orb): the tap-only mode orb, whose pill of the
- * four modes opens over the drawer's top line; a pick switches mode and the rail swaps in place. Shelves
- * opens only from a hold on the composer (or ACI) orb. Keeps the Bots unread badge.
+ * The mode orb left the drawer (it is on every view, on the composer line). Kept as a no-op so ShellDrawer's
+ * header compiles until A8 makes the drawer sessions-only.
  */
 @Composable
-internal fun DrawerModeOrb(mode: ShellMode, botsWaiting: Int, onPickMode: (ShellMode) -> Unit) {
-    var expanded by remember(mode) { mutableStateOf(false) }
-    ModeOrb(
-        mode = mode,
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        onPick = { expanded = false; onPickMode(it) },
-        onOpenHub = null,
-        botsWaiting = botsWaiting,
-    )
-}
+internal fun DrawerModeOrb(mode: ShellMode, botsWaiting: Int, onPickMode: (ShellMode) -> Unit) = Unit
 
 /** The red unread count on the dial, the Bots card and the shelf (`phone-mode-badge`): 16dp, "9+" past nine. */
 @Composable

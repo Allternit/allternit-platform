@@ -51,7 +51,9 @@ Most runtimes run any brain. A few run only their own vendor's models:
 
 The rule every surface uses is the same: **a brain fits a runtime when the runtime runs any brain, or when the brain's provider is in the runtime's list.** A runtime always runs its own CLI's models, so a Kimi Code brain always fits Kimi Code.
 
-The brain list only shows brains that fit the runtime you picked.
+The brain list only shows brains that fit the runtime you picked. In the [runtime and brain selector](/guides/runtimes#the-runtime-and-brain-selector) a brain that does not fit is left out, not shown disabled. Picking a brain in that selector applies the runtime and brain together.
+
+**Thinking** is chosen per model. Each model lists the levels it supports (for example effort levels), and the level sits inside the brain you picked. The table comes from `GET /api/v1/models/thinking` on Allternit Cloud, with a built-in fallback when it cannot be reached.
 
 ## When you switch runtime
 

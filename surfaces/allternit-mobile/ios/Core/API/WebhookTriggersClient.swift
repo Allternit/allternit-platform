@@ -34,6 +34,16 @@ final class WebhookTriggersClient: @unchecked Sendable {
         return response.trigger
     }
 
+    /// Create with source, events and mode; the answer carries the secret once.
+    func createTrigger(_ body: CreateWebhookTriggerBody) async throws -> WebhookTriggerCreated {
+        try await client.post(path: "webhook-triggers", body: body)
+    }
+
+    /// `POST /api/v1/webhook-triggers/:id/test`: a sample event through the trigger.
+    func testTrigger(id: String) async throws -> WebhookTriggerTestResult {
+        try await client.post(path: "webhook-triggers/\(Self.escape(id))/test", body: [String: String]())
+    }
+
     /// `GET /api/v1/webhook-triggers/:id` → `{ trigger }`.
     func getTrigger(id: String) async throws -> WebhookTrigger {
         let response: WebhookTriggerResponse = try await client.get(

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -109,7 +109,7 @@ private sealed interface ShellPage {
 /**
  * The signed-in shell (iOS MainWorkspaceView, PWA PhoneShell): one page fills the screen, no
  * bottom bar. The drawer is min(80%, 360dp) wide (iOS sidebarWidth), springs in from the left (☰ tap or a pan from
- * the left edge), and the page pushes right with it, scaled to 0.94 with rounded corners.
+ * the left edge), and the page pushes right with it at full size (no scale), keeping the phone corner radius, a thin edge and a light dim.
  * ☰ opens only the drawer; its mode orb opens the four-mode pill. Only a hold on the composer (or
  * ACI) mode orb opens the Shelves hub.
  *
@@ -393,7 +393,13 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             runCatching { botsStore.refreshAll() }
         }
     }
+    // Views that draw a composer host the orb in its row; every other view gets the shell's orb on the same line.
+    var composerOrbHosts by remember { mutableIntStateOf(0) }
     val composerChrome: @Composable (Boolean, Boolean, (() -> Unit)?) -> Unit = { toolsOpen, sessionOpen, newAction ->
+        DisposableEffect(Unit) {
+            composerOrbHosts++
+            onDispose { composerOrbHosts-- }
+        }
         if (!hubOpen) {
             ComposerOrbs(mode, sessionOpen && !toolsOpen, botsStore.waitingCount,
                 onPickMode = ::pickMode,
@@ -613,21 +619,37 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     flingBehavior = fling,
                 ),
         ) {
-            // The page: pushed right, scaled from its left edge, corners rounding as it moves.
+            // The page: pushed right by the drawer width at full size (Claude recording), corners rounding as it moves.
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = p * 300.dp.toPx()
-                        val s = 1f - 0.08f * p
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = TransformOrigin(0f, 0.5f)
+                        translationX = offset
                         shape = if (p > 0f) RoundedCornerShape((38 * p).dp) else RectangleShape
                         clip = p > 0f
                     }
-                    .background(c.bgPrimary),
+                    .background(c.bgPrimary)
+                    .drawWithContent {
+                        drawContent()
+                        if (p > 0f) {
+                            drawRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.07f * p))
+                            // Thin edge on top of the content, following the rounded corners.
+                            val r = (38 * p).dp.toPx()
+                            val w = 1.dp.toPx()
+                            drawRoundRect(
+                                color = c.borderSubtle,
+                                topLeft = androidx.compose.ui.geometry.Offset(w / 2, w / 2),
+                                size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(w),
+                            )
+                        }
+                    },
             ) {
+                // G1: the wordmark's pages menu in the 4 main modes uses the drawer rows' destinations.
+                val meetingsOn = com.allternit.feature.meetings.MeetingsStore.isEnabled
+                val pagesOfMode = remember(mode, meetingsOn) { modePages(mode, meetingsOn) { row -> page = ShellPage.Section(row) } }
+                CompositionLocalProvider(com.allternit.feature.artifacts.LocalModePages provides pagesOfMode) {
                 Box(Modifier.fillMaxSize().then(if (drawerOpen || hubOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
                     when (val current = page) {
                         ShellPage.Home -> if (mode == ShellMode.Bots) {
@@ -709,6 +731,41 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onOpenArtifact = { a ->
                                 page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = current)
                             },
+                            codeSessionBar = if (mode == ShellMode.Code) ({ barTitle: String ->
+                                val sid = chat.currentSessionId
+                                var pins by remember(sid) { mutableStateOf(RailPinPrefs.pinned(context)) }
+                                val barScope = androidx.compose.runtime.rememberCoroutineScope()
+                                com.allternit.feature.code.CodeSessionBar(
+                                    title = barTitle,
+                                    sessionId = sid,
+                                    sessions = codeHost.sessions(),
+                                    onTerminal = { codeRoute = com.allternit.feature.code.CodeRoute.Terminal },
+                                    actions = com.allternit.feature.code.CodeSessionBarActions(
+                                        pinned = sid != null && sid in pins,
+                                        onTogglePin = {
+                                            if (sid != null) {
+                                                pins = if (sid in pins) pins - sid else pins + sid
+                                                RailPinPrefs.set(context, pins)
+                                            }
+                                        },
+                                        onRename = { name -> sid?.let { store.rename(it, name) } },
+                                        onFork = {
+                                            val src = sid?.let { id -> store.sessions.firstOrNull { it.id == id } }
+                                            if (src == null) null else when (val r = chatBackend.createSession(
+                                                name = "${src.title} (fork)", originSurface = "code", agentId = null, agentName = null,
+                                                agentModeId = null, permissionMode = null, sessionMode = chat.sessionContext.sessionMode,
+                                                extraMetadata = kotlinx.serialization.json.buildJsonObject { put("forkedFrom", kotlinx.serialization.json.JsonPrimitive(src.id)) },
+                                            )) {
+                                                is com.allternit.core.api.ApiResult.Ok -> { store.load(); codeHost.openSession(r.value.id); null }
+                                                else -> "Could not fork this session. Try again."
+                                            }
+                                        },
+                                        onDelete = { chat.deleteCurrentSession { page = ShellPage.Home } },
+                                        onBack = { chat.startNewSession(); page = ShellPage.Home; codeRoute = com.allternit.feature.code.CodeRoute.Overview },
+                                        onJump = { codeHost.openSession(it) },
+                                    ),
+                                )
+                            }) else null,
                         )
                         is ShellPage.Section -> when (current.row.id) {
                             // Wave D: the Projects and Artifacts sections (iOS WorkspaceShell .projects / .artifacts).
@@ -920,9 +977,30 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     }
                     codeRoute?.let { r ->
                         Box(Modifier.fillMaxSize().testTag("codeRoute")) {
-                            com.allternit.feature.code.CodeRouteScreen(codeHost, codeStore, r, onRoute = { codeRoute = it }, onClose = { codeRoute = null })
+                            com.allternit.feature.code.CodeRouteScreen(
+                                codeHost, codeStore, r, onRoute = { codeRoute = it }, onClose = { codeRoute = null },
+                                // Code sessions' "+ New session" pill: a fresh thread on the Code composer (as CodeHome's New session).
+                                onNewSession = { chat.startNewSession(); codeRoute = null },
+                            )
                         }
                     }
+                    // Views without a composer (Projects, Artifacts, Settings, drill-downs): the orb on the composer line.
+                    if (composerOrbHosts == 0 && !hubOpen && !drawerOpen) {
+                        Box(
+                            Modifier.align(androidx.compose.ui.Alignment.BottomStart)
+                                .navigationBarsPadding()
+                                .padding(start = 16.dp, bottom = ComposerOrbLineBottom)
+                                .testTag("shellModeOrbLine"),
+                        ) {
+                            ComposerOrbs(mode, sessionOpen = false, botsWaiting = botsStore.waitingCount,
+                                onPickMode = ::pickMode,
+                                onOpenHub = { focusManager.clearFocus(); hubOpen = true },
+                                onNew = ::newItem,
+                                onQuickTask = { focusManager.clearFocus(); quickTaskOpen = true },
+                                focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null)
+                        }
+                    }
+                }
                 }
                 if (p > 0f) {
                     // The visible page strip: tap closes the drawer.

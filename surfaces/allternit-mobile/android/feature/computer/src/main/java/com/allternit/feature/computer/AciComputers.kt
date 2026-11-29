@@ -54,7 +54,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.EmptyBox
-import com.allternit.core.design.GlassPill
 import com.allternit.core.design.ProvideDockScroll
 import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
@@ -97,7 +96,35 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         if (match != null) openComputer = match else pickerOpen = true
     }
 
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
+    // Status filter: null = All, true = Online, false = Offline.
+    var onlineOnly by remember { mutableStateOf<Boolean?>(null) }
+    val shown = devices?.filter { d ->
+        (onlineOnly == null || (d.status != "offline") == onlineOnly) &&
+            (query.isBlank() || d.displayName.contains(query.trim(), ignoreCase = true) || (d.hostname?.contains(query.trim(), ignoreCase = true) == true))
+    }
+
     val scroll = rememberScrollState()
+    // G1 + item 9 + item 19: plain Search and Filter icons in the ACI bar; Search drops the field in at the top, Filter
+    // holds Status (All, Online, Offline). A picked status sets the dot.
+    AciBarActions(
+        searching = searching,
+        search = { com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search computers", "aciComputersSearch", onCancel = { query = ""; searching = false }) { query = it } },
+    ) {
+        com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search computers", "aciComputersSearchButton") { searching = true }
+        com.allternit.feature.artifacts.LibraryFilterMenu(
+            open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter computers", testTag = "aciComputersFilter",
+            dot = onlineOnly != null,
+        ) {
+            com.allternit.feature.artifacts.LibraryFilterTitle("Status")
+            com.allternit.feature.artifacts.LibraryFilterRow("All", DesignR.drawable.ph_squares_four, onlineOnly == null, "aciComputersStatusAll") { onlineOnly = null }
+            com.allternit.feature.artifacts.LibraryFilterRow("Online", DesignR.drawable.ph_circle_fill, onlineOnly == true, "aciComputersStatusOnline") { onlineOnly = true }
+            com.allternit.feature.artifacts.LibraryFilterRow("Offline", DesignR.drawable.ph_circle, onlineOnly == false, "aciComputersStatusOffline") { onlineOnly = false }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
         scope.launch {
             refreshing = true
@@ -109,16 +136,6 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp).testTag("aciComputers")) {
             // Only the header gets the dock scroll: the console sheets and dialogs below must not dock their own bars.
             ProvideDockScroll(scroll) { AciViewHeader("Computers") }
-            GlassPill(
-                onClick = { pairOpen = true },
-                modifier = Modifier.padding(bottom = 12.dp).fillMaxWidth().testTag("aciAddComputer").semantics(mergeDescendants = true) { contentDescription = "Add a computer" },
-                height = 48.dp,
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(DesignR.drawable.ph_plus), null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
-                    Text("Add a computer", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
             AciWideButton(DesignR.drawable.ph_desktop, "View a computer's screen", "aciViewScreen") { pickerOpen = true }
             if (consoleOn) AciConsoleSection(host.restorePoints)
             // A Linux computer that runs in this phone's WebView (CONTRACT section 5.1 label). Signed-in users only.
@@ -141,8 +158,12 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                     "No computers paired", "Open Allternit Desktop on a computer signed in to this account, and it shows up here.",
                     art = EmptyArtKind.ConnectScene,
                 )
+                shown.isNullOrEmpty() -> EmptyBox(
+                    "No matching computers", "Try a different search or filter.",
+                    Modifier.testTag("aciComputersNoMatch"), art = EmptyArtKind.Search,
+                )
                 else -> AciRoundedCard {
-                    devices.forEach { d ->
+                    shown.forEach { d ->
                         val online = d.status != "offline"
                         Column(
                             Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClickLabel = "Open ${d.displayName}") { detail = d }
@@ -165,8 +186,12 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
             AciCloudBackupsSection(host.signedIn)
             Spacer(Modifier.height(24.dp))
             AciWorkflowsSection(host, workflowRuntime)
+            Spacer(Modifier.height(72.dp))
         }
         }
+    }
+    // Item 8: no composer in ACI, so Add a computer is the dark New pill bottom-right; it hides while the page scrolls down.
+    AciNewPill("Add a computer", "aciAddComputer", hidden = rememberAciScrollHidden(scroll)) { pairOpen = true }
     }
     if (pairOpen) AciPairComputerSheet { pairOpen = false }
     if (browserComputerOpen) AciBrowserComputerDetail { browserComputerOpen = false }

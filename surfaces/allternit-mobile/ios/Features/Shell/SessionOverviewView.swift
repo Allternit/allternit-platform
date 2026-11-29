@@ -39,6 +39,9 @@ struct SessionOverviewView: View {
     @State private var draft = ""
     @FocusState private var renameFocused: Bool
     @State private var actionError: String? = nil
+    /// Hold → Share: the session whose messages are loaded into the share sheet.
+    @State private var shareTarget: HoldShare? = nil
+    @State private var deleteTarget: AgentSession? = nil
     /// Deck card being swiped up to close.
     @State private var swipeId: String? = nil
     @State private var swipeOffset: CGFloat = 0
@@ -184,6 +187,19 @@ struct SessionOverviewView: View {
         }
         .background(Color("BgPrimary").ignoresSafeArea())
         .accessibilityIdentifier("phoneOverview")
+        .confirmationDialog(
+            "Delete “\(deleteTarget?.displayTitle ?? "this chat")”?",
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) { if let s = deleteTarget { deleteTarget = nil; deleteHold(s) } }
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
+        } message: {
+            Text("This can't be undone.")
+        }
+        .sheet(item: $shareTarget) { target in
+            ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
+        }
         .alert("Couldn't update the chat", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -239,9 +255,9 @@ struct SessionOverviewView: View {
             switch layout {
             case .list:
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    LazyVStack(spacing: 10) {
                         ForEach(shown) { session in
-                            listRow(session)
+                            sessionCard(session, layout: .list)
                                 .onTapGesture { if editingId != session.id { tap(session) } }
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         }
@@ -254,7 +270,7 @@ struct SessionOverviewView: View {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                         ForEach(shown) { session in
-                            card(session, tall: false)
+                            sessionCard(session, layout: .grid)
                                 .onTapGesture { if editingId != session.id { tap(session) } }
                                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         }
@@ -268,7 +284,7 @@ struct SessionOverviewView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
                         ForEach(shown) { session in
-                            card(session, tall: true)
+                            sessionCard(session, layout: .deck)
                                 .frame(width: OverviewDeck.width, height: OverviewDeck.height)
                                 .onTapGesture { if editingId != session.id { tap(session) } }
                                 .offset(y: swipeId == session.id ? swipeOffset : 0)
@@ -286,109 +302,45 @@ struct SessionOverviewView: View {
         }
     }
 
-    private func listRow(_ session: AgentSession) -> some View {
-        HStack(spacing: 14) {
-            if select.selecting { checkbox(session) }
-            Image(systemName: ShellSearchView.icon(for: session))
-                .font(.system(size: 17))
-                .foregroundColor(Color("TextSecondary"))
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(session.displayTitle)
-                        .font(.system(size: 16.5))
-                        .foregroundColor(Color("TextPrimary"))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Text(ShellSessionsStore.relativeTime(ShellSessionsStore.timestamp(of: session)))
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .foregroundColor(Color("TextSecondary"))
-                }
-                if let preview = session.description, !preview.isEmpty {
-                    Text(preview)
-                        .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
-                        .lineLimit(1)
-                }
-                statusPill(session)
-                placeBadge(session)
-            }
-            if editable {
-                // List rows scroll up and down, so they close by the X.
-                HStack(spacing: 0) {
-                    moreMenu(session, deck: false)
-                    closeButton(session, deck: false)
-                }
-                .padding(.trailing, -4)
-            }
-        }
-        .padding(.horizontal, 20)
-        .frame(minHeight: 60)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .contain)
-        .opacity(select.selecting && !selectable(session) ? 0.45 : 1)
-        .accessibilityLabel(accessibilityTitle(session))
-        .accessibilityValue(select.selecting && selectable(session) ? (select.selected.contains(session.id) ? "Selected" : "Not selected") : "")
-        .accessibilityAddTraits(.isButton)
+    /// The one card model every layout shows.
+    private func cardModel(_ session: AgentSession) -> SessionCardModel {
+        let cloud = store.cloudPlaces[session.id]
+        let place = cloud == nil ? "This Mac" : "Cloud"
+        let runtime = session.agentName ?? (session.isTerminal ? "Gizzi" : (session.agentId != nil ? "Bot" : "Chat"))
+        let working = store.isStreaming(session.id)
+        return SessionCardModel(
+            runtime: session.isTerminal ? "gizzi" : nil,
+            title: session.displayTitle,
+            subtitle: "\(runtime) · \(place) · \(groupLabel(session))",
+            status: working ? "Working" : (store.isUnread(session) ? "New reply" : nil),
+            tone: working ? .working : .idle,
+            preview: session.description,
+            chips: session.tags.filter { !$0.isEmpty }.prefix(3).map { $0 },
+            time: ShellSessionsStore.relativeTime(ShellSessionsStore.timestamp(of: session))
+        )
     }
 
-    private func card(_ session: AgentSession, tall: Bool) -> some View {
-        let working = store.isStreaming(session.id)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: ShellSearchView.icon(for: session))
-                    .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
-                Text(groupLabel(session))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Text(ShellSessionsStore.relativeTime(ShellSessionsStore.timestamp(of: session)))
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundColor(Color("TextSecondary"))
-            }
-            // The name stays at the top, with ⋯ and the X beside it.
-            HStack(alignment: .top, spacing: 4) {
-                titleView(session, size: tall ? 15.5 : 15, weight: .semibold, lines: 2)
-                if editable {
-                    moreMenu(session, deck: tall)
-                    closeButton(session, deck: tall)
+    /// One card view for List, Grid and Deck (the same content; the size adapts).
+    private func sessionCard(_ session: AgentSession, layout: Layout) -> some View {
+        HStack(spacing: 10) {
+            if select.selecting { checkbox(session) }
+            SessionCardView(
+                model: cardModel(session),
+                layout: layout,
+                working: store.isStreaming(session.id),
+                accent: Self.coral,
+                title: { titleView(session, size: layout == .deck ? 15.5 : 15, weight: .semibold, lines: 2) },
+                menu: {
+                    if editable { moreMenu(session, deck: layout == .deck) }
                 }
-            }
-            statusPill(session)
-            placeBadge(session)
-            if let preview = session.description, !preview.isEmpty {
-                Text(preview)
-                    .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
-                    .lineLimit(tall ? 12 : 4)
-                    .multilineTextAlignment(.leading)
-            }
-            Spacer(minLength: 0)
-            Text("\(session.messageCount) message\(session.messageCount == 1 ? "" : "s")")
-                .font(.system(size: 11))
-                .foregroundColor(Color("TextTertiary"))
+            )
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: tall ? nil : 150, maxHeight: tall ? .infinity : nil, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(working ? Self.coral : Color("BorderSubtle"), lineWidth: 1)
-        )
-        // A working card gets a soft coral halo (3px at 14%).
-        .background(
-            RoundedRectangle(cornerRadius: 19, style: .continuous)
-                .stroke(Self.coral.opacity(working && !tall ? 0.14 : 0), lineWidth: 3)
-                .padding(-1.5)
-        )
-        .shadow(color: .black.opacity(tall ? 0.10 : 0), radius: 15, y: 10)
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .sessionHold(id: session.id, title: session.displayTitle, actions: holdActions(session))
+        .padding(.horizontal, layout == .list ? 16 : 0)
+        .opacity(select.selecting && !selectable(session) ? 0.45 : 1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityTitle(session))
+        .accessibilityValue(select.selecting && selectable(session) ? (select.selected.contains(session.id) ? "Selected" : "Not selected") : "")
         .accessibilityAddTraits(.isButton)
     }
 
@@ -626,28 +578,6 @@ struct SessionOverviewView: View {
     /// The web's working accent (CORAL #D97757).
     static let coral = Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255)
 
-    /// OverviewStatusPill: "Working" (coral, pulsing dot) or "New reply".
-    @ViewBuilder
-    private func statusPill(_ session: AgentSession) -> some View {
-        if store.isStreaming(session.id) {
-            HStack(spacing: 4) {
-                Circle().fill(Self.coral).frame(width: 6, height: 6)
-                    .phaseAnimator([1.0, 0.35]) { dot, phase in dot.opacity(phase) } animation: { _ in .easeInOut(duration: 0.9) }
-                Text("Working")
-            }
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundColor(Self.coral)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(Self.coral.opacity(0.13)))
-        } else if store.isUnread(session) {
-            Text("New reply")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundColor(Color("TextTertiary"))
-                .padding(.vertical, 2)
-        }
-    }
-
     private func accessibilityTitle(_ session: AgentSession) -> String {
         let name = session.displayTitle
         if store.isStreaming(session.id) { return "\(name), Working" }
@@ -706,6 +636,55 @@ struct SessionOverviewView: View {
         .accessibilityLabel("More for \(session.displayTitle)")
     }
 
+    // MARK: - Hold menu (lifted preview)
+
+    private struct HoldShare: Identifiable {
+        let id: String
+        let title: String
+        let messages: [MessageRecord]
+    }
+
+    /// Only what this list can do: no menu in select mode; Rename and Archive
+    /// where ⋯ has them (not Agent runs, not the Archived view); nothing moves
+    /// a session to a project from here.
+    private func holdActions(_ session: AgentSession) -> SessionHoldActions {
+        guard !select.selecting else { return SessionHoldActions() }
+        let kind = ShellSessionsStore.belongs(session, to: .code) ? "code" : "chat"
+        return SessionHoldActions(
+            isPinned: pins.isPinned(session.id),
+            onPin: mode == .aci ? nil : {
+                Haptics.selection()
+                pins.toggle(id: session.id, kind: kind, mode: kind)
+            },
+            onRename: editable ? { startRename(session) } : nil,
+            onShare: { shareHold(session) },
+            onMoveToProject: nil,
+            onArchive: editable ? { close(session) } : nil,
+            onDelete: editable ? { deleteTarget = session } : nil
+        )
+    }
+
+    private func deleteHold(_ session: AgentSession) {
+        Haptics.medium()
+        Task {
+            do { try await store.delete(id: session.id) }
+            catch { actionError = FriendlyErrorMessage.from(error.localizedDescription) }
+        }
+    }
+
+    private func shareHold(_ session: AgentSession) {
+        Haptics.light()
+        Task {
+            do {
+                let all = try await AgentChatClient().listMessages(sessionId: session.id)
+                let records = all.map { MessageRecord(id: $0.id, role: $0.role, content: $0.content) }
+                shareTarget = HoldShare(id: session.id, title: session.displayTitle, messages: records)
+            } catch {
+                actionError = "Couldn't load “\(session.displayTitle)” to share: \(FriendlyErrorMessage.from(error.localizedDescription))"
+            }
+        }
+    }
+
     /// Teleport from ⋯: the session keeps its conversation and resumes on the other computer.
     private func teleport(_ session: AgentSession, toCloud: Bool) {
         Haptics.light()
@@ -713,30 +692,6 @@ struct SessionOverviewView: View {
             do { try await store.teleport(id: session.id, toCloud: toCloud) }
             catch { actionError = FriendlyErrorMessage.from(error.localizedDescription) }
         }
-    }
-
-    /// Local / Cloud badge: where the session runs, same as the web session header.
-    private func placeBadge(_ session: AgentSession) -> some View {
-        let label = store.cloudPlaces[session.id]
-        return HStack(spacing: 4) {
-            Image(systemName: label == nil ? "laptopcomputer" : "cloud").font(.system(size: 10))
-            Text(label == nil ? "Local" : "Cloud").font(.system(size: 11, weight: .medium))
-        }
-        .foregroundColor(Color("TextSecondary"))
-        .accessibilityLabel(label.map { "Running on \($0)" } ?? "Running on this Mac")
-    }
-
-    /// The X: archives the session.
-    private func closeButton(_ session: AgentSession, deck: Bool) -> some View {
-        Button { close(session) } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: deck ? 13 : 11, weight: .medium))
-                .foregroundColor(Color("TextTertiary"))
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Archive \(session.displayTitle)")
     }
 
     /// Phones: swipe a deck card up to close it.

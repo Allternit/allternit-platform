@@ -48,6 +48,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -92,10 +93,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.withStyle
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Something staged on the composer (+ sheet: camera, photos, files, GitHub link). Photos and
@@ -178,6 +198,28 @@ internal data class DeckMode(
 
     /** PDF: picking it opens the file picker instead of arming a mode. */
     val picksFile: Boolean get() = entry.launchType == AgentModeLaunchType.PICK
+
+    /** The deck's one-line detail and the tag for the artifact the mode makes (iOS ChatDeckMode.deckLine). */
+    val deckLine: Pair<String, String>
+        get() = when (id) {
+            "agent" -> "picks the format" to "Any"
+            "swarms" -> "many agents, one job" to "Report"
+            "docs" -> "a written document" to "Doc"
+            "sheets" -> "a spreadsheet" to "Sheet"
+            "slides" -> "a slide deck" to "Slides"
+            "pdf" -> "edit, fill in and sign" to "PDF"
+            "page" -> "a single web page" to "Page"
+            "dashboard" -> "numbers you watch" to "Dashboard"
+            "ops" -> "watch a deploy or server" to "Ops"
+            "design" -> "a visual design" to "Design"
+            "image" -> "an image" to "Image"
+            "video" -> "a short clip" to "Video"
+            "motion" -> "an animated explainer" to "Motion"
+            "app" -> "an app" to "App"
+            "build" -> "a website or app" to "Site"
+            "research" -> "a cited report" to "Report"
+            else -> label to (if (entry.artifact) "Artifact" else "Any")
+        }
 }
 
 private fun deckIcon(id: String): Int = when (id) {
@@ -293,6 +335,15 @@ internal fun Composer(
     var placeholderIndex by remember { mutableIntStateOf(0) }
     var webSearch by remember { mutableStateOf(prefs.getBoolean("composer-web-search", false)) }
     var research by remember { mutableStateOf(prefs.getBoolean("composer-research", false)) }
+    // The Memory toggle (Settings > Memory and the + sheet's Turn on group share this flag); re-read when the sheet closes.
+    var memory by remember { mutableStateOf(com.allternit.feature.settings.SettingsPrefs.flag(context, "generateMemory", true)) }
+    LaunchedEffect(plusOpen) {
+        if (!plusOpen) memory = com.allternit.feature.settings.SettingsPrefs.flag(context, "generateMemory", true)
+    }
+    // Inline tokens (A16): mentions picked in this composer, and the editor value that holds every pill as one character.
+    val mentions = remember { mutableStateListOf<ComposerMention>() }
+    var editor by remember { mutableStateOf(TextFieldValue("")) }
+    val pills = remember { PillLayout() }
 
     val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
     val armedMode = DeckModes.firstOrNull { it.id == agentMode }
@@ -340,6 +391,93 @@ internal fun Composer(
     val dictation = remember { com.allternit.feature.chat.voice.Dictation(context) }
     val inputMode = LocalInputModeManager.current
     val rest = !focused && !hasDraft && !isStreaming && !dictation.isRecording && !deckOpen
+
+    // Pills kept at the start of the text (iOS pinnedTokens): the Turn on toggles that are on (open card only, so
+    // the rest pill keeps its look), then the staged attachments. They send as before: toggles as the draft's
+    // flags, an artifact as its text line, files as uploads.
+    val pinnedTokens = buildList<ComposerToken> {
+        if (!rest) {
+            if (webSearch) add(ComposerToken.Toggle(ComposerToggle.WebSearch))
+            if (research) add(ComposerToken.Toggle(ComposerToggle.Research))
+            if (memory) add(ComposerToken.Toggle(ComposerToggle.Memory))
+        }
+        attachments.forEach { add(ComposerToken.Attached(it)) }
+    }
+    // `text` stays the plain string the composer always sent; the editor value is rebuilt from it after an outside
+    // fill (prefill, dictation, the / list, a send) and carries the pills otherwise.
+    val shownEditor = if (ComposerTokenText.wire(editor.text, mentions) == text) editor else ComposerTokenText.fromWire(text, mentions)
+    val fieldValue = ComposerTokenText.reconcile(
+        shownEditor,
+        pinnedTokens.mapNotNull { ComposerTokenText.marker(it, attachments, mentions) }.joinToString(""),
+    )
+
+    /** A pill's ✕ or a backspace into it: a toggle turns off, an attachment is unstaged. A mention is only text. */
+    fun removeToken(token: ComposerToken) {
+        Haptics.perform(view, Haptics.Kind.Tap)
+        when (token) {
+            is ComposerToken.Toggle -> when (token.toggle) {
+                ComposerToggle.WebSearch -> { webSearch = false; prefs.edit().putBoolean("composer-web-search", false).apply() }
+                ComposerToggle.Research -> { research = false; prefs.edit().putBoolean("composer-research", false).apply() }
+                ComposerToggle.Memory -> { memory = false; com.allternit.feature.settings.SettingsPrefs.setFlag(context, "generateMemory", false) }
+            }
+            is ComposerToken.Attached -> attachments.indexOfFirst { it === token.attachment }.takeIf { it >= 0 }?.let { attachments.removeAt(it) }
+            is ComposerToken.Mention -> Unit
+        }
+    }
+
+    fun onEditorChange(value: TextFieldValue) {
+        val removed = pinnedTokens.filter { t -> ComposerTokenText.marker(t, attachments, mentions)?.let { it !in value.text } == true }
+        editor = value
+        text = ComposerTokenText.wire(value.text, mentions)
+        removed.forEach(::removeToken)
+    }
+
+    /** Puts a mention pill at the caret, replacing [replace] (a typed "@query") when given. */
+    fun insertMention(mention: ComposerMention, replace: TextRange? = null) {
+        if (mention !in mentions) mentions += mention
+        val marker = ComposerTokenText.marker(ComposerToken.Mention(mention), attachments, mentions) ?: return
+        onEditorChange(ComposerTokenText.insert(fieldValue, marker, replace))
+        runCatching { inputFocus.requestFocus() }
+    }
+
+    // The @ picker (A17): opens on a typed "@query", or from the + sheet's Use rows on one tab.
+    val atSources = remember { AtSources() }
+    var atTab by remember { mutableStateOf(AtTab.All) }
+    var atForced by remember { mutableStateOf<AtTab?>(null) }
+    var atDismissedAt by remember { mutableStateOf<Int?>(null) }
+    val atQuery = if (!rest) mentionQuery(fieldValue) else null
+    val atOpen = atForced != null || (atQuery != null && atQuery.second.start != atDismissedAt)
+    LaunchedEffect(atQuery == null) { if (atQuery == null) atDismissedAt = null }
+    LaunchedEffect(atOpen) {
+        if (!atOpen) return@LaunchedEffect
+        if (atForced == null) atTab = AtTab.All
+        atSources.load(skillsOn)
+    }
+    fun openAt(tab: AtTab) {
+        atTab = tab
+        atForced = tab
+        runCatching { inputFocus.requestFocus() }
+    }
+    fun pickAt(item: AtItem) {
+        Haptics.perform(view, Haptics.Kind.Tap)
+        val range = atQuery?.second
+        val mention = item.mention()
+        if (mention != null) {
+            insertMention(mention, range)
+        } else if (item.tab == AtTab.Artifacts) {
+            // An artifact attaches (one text line on send, web attachedArtifactLine) and shows as a pinned pill.
+            if (range != null) {
+                val t = fieldValue.text
+                onEditorChange(TextFieldValue(t.removeRange(range.start, range.end.coerceAtMost(t.length)), TextRange(range.start)))
+            }
+            if (attachments.none { it.kind == "artifact" && it.artifactId == item.id }) {
+                attachments += ComposerAttachment(item.name, null, "artifact", artifactId = item.id, artifactKind = item.artifactKind)
+            }
+            runCatching { inputFocus.requestFocus() }
+        }
+        atForced = null
+    }
+
     var dictationBase by remember { mutableStateOf("") }
     var dictationOnboarding by remember { mutableStateOf(false) }
     var dictationDiscarded by remember { mutableStateOf(false) }
@@ -462,13 +600,21 @@ internal fun Composer(
         LocalComposerOrbs.current(deckOpen, sessionOpen, onNewItem)
 
         if (skillsOn) SkillSlashList(skills, text) { s -> text = "/${s.id} " }
+        if (atOpen) AtPicker(
+            sources = atSources,
+            query = atQuery?.first.orEmpty(),
+            tab = atTab,
+            onTab = { atTab = it },
+            onPick = ::pickAt,
+            onClose = { atForced = null; atDismissedAt = atQuery?.second?.start },
+        )
 
         // Rest is one line. Focus or a draft opens the field without a pointer-focus ring.
         val cardShape = RoundedCornerShape(if (rest) 28.dp else 18.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(2.dp, cardShape, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
+                .shadow(if (deckOpen) 0.dp else 2.dp, cardShape, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
                 .clip(cardShape)
                 .background(c.bgPanel)
                 .border(BorderStroke(1.dp, if (focused && inputMode.inputMode == InputMode.Keyboard) c.borderStrong else c.borderSubtle), cardShape)
@@ -487,35 +633,81 @@ internal fun Composer(
                     ModelChip(models = models, open = pickerOpen, iconOnly = false) { pickerOpen = true }
                 }
             }
-            if (attachments.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    attachments.forEach { a -> AttachmentChip(a) { attachments.remove(a) } }
-                }
-            }
+            // No chip row: toggles, attachments and mentions are pills inside the text (A16).
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (rest) ComposerPlusButton(open = plusOpen) { plusOpen = true }
                 Box(Modifier.weight(1f).padding(start = if (rest) 0.dp else 16.dp, end = 16.dp, top = if (rest) 12.dp else 14.dp, bottom = if (rest) 12.dp else 4.dp)) {
+                    val pillStyle = SpanStyle(color = c.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    val visual = remember(fieldValue.text, pillStyle, attachments.toList(), mentions.toList()) {
+                        pillTransform(fieldValue.text, { ch -> ComposerTokenText.token(ch, attachments, mentions) }, pillStyle, pills)
+                    }
                     if (text.isEmpty()) {
-                        Crossfade(targetState = placeholders[placeholderIndex % placeholders.size], animationSpec = tween(250), label = "placeholder") { p ->
-                            Text(p, color = c.textTertiary, fontSize = 16.sp, lineHeight = 24.sp, maxLines = if (rest) 1 else 3, overflow = TextOverflow.Ellipsis)
+                        // Shown while the text holds only pinned pills, starting after them (hidden if they wrap).
+                        val layout = pills.current()
+                        val after = if (visual.text.isEmpty() || layout == null) 0f
+                            else if (layout.getLineForOffset(visual.text.length - 1) == 0) layout.getBoundingBox(visual.text.length - 1).right else -1f
+                        if (after >= 0f) Crossfade(targetState = placeholders[placeholderIndex % placeholders.size], animationSpec = tween(250), label = "placeholder") { p ->
+                            Text(
+                                p, color = c.textTertiary, fontSize = 16.sp, lineHeight = 24.sp,
+                                maxLines = if (rest || after > 0f) 1 else 3, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = with(androidx.compose.ui.platform.LocalDensity.current) { after.toDp() }),
+                            )
                         }
                     }
-                    BasicTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        textStyle = TextStyle(color = c.textPrimary, fontSize = 16.sp, lineHeight = 24.sp, fontFamily = ShellSans),
-                        cursorBrush = SolidColor(c.textPrimary),
-                        maxLines = if (rest) 1 else 6,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(inputFocus)
-                            .onFocusChanged { focused = it.isFocused; if (!it.isFocused) planNote = null }
-                            .testTag("composerInput")
-                            .semantics { contentDescription = "Message" },
-                    )
+                    // Grows to six lines, then scrolls. The scroll sits outside the field so the pills drawn from its
+                    // layout stay on their text.
+                    val fieldScroll = rememberScrollState()
+                    var viewport by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(fieldValue.selection, pills.layout, viewport) {
+                        val l = pills.current() ?: return@LaunchedEffect
+                        if (viewport <= 0) return@LaunchedEffect
+                        val caret = l.getCursorRect(visual.offsetMapping.originalToTransformed(fieldValue.selection.end).coerceIn(0, l.layoutInput.text.length))
+                        when {
+                            caret.bottom > fieldScroll.value + viewport -> fieldScroll.scrollTo((caret.bottom - viewport).toInt())
+                            caret.top < fieldScroll.value -> fieldScroll.scrollTo(caret.top.toInt())
+                        }
+                    }
+                    val iconPainters = pills.runs.map { it.token.icon }.distinct().associateWith { id -> key(id) { painterResource(id) } }
+                    val closePainter = painterResource(DesignR.drawable.ph_x)
+                    // The tap handler outlives a composition: it reads the latest value through this.
+                    val removePillAt = rememberUpdatedState<(Int) -> Unit> { i -> onEditorChange(ComposerTokenText.remove(fieldValue, i)) }
+                    Box(Modifier.heightIn(max = 144.dp).onSizeChanged { viewport = it.height }.verticalScroll(fieldScroll)) {
+                        BasicTextField(
+                            value = fieldValue,
+                            onValueChange = ::onEditorChange,
+                            textStyle = TextStyle(color = c.textPrimary, fontSize = 16.sp, lineHeight = 24.sp, fontFamily = ShellSans),
+                            cursorBrush = SolidColor(c.textPrimary),
+                            maxLines = if (rest) 1 else Int.MAX_VALUE,
+                            visualTransformation = VisualTransformation { visual },
+                            onTextLayout = { pills.layout = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                // A tap on a pill's ✕ removes it before the field sees the tap.
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        val hit = pills.closeHit(down.position, 8.dp.toPx(), 15.dp.toPx()) ?: return@awaitEachGesture
+                                        down.consume()
+                                        val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
+                                        up.consume()
+                                        removePillAt.value(hit.index)
+                                    }
+                                }
+                                .drawPills(pills, iconPainters, closePainter, c.fillNeutral, c.borderSubtle, c.textPrimary, c.textSecondary)
+                                .focusRequester(inputFocus)
+                                .onFocusChanged { focused = it.isFocused; if (!it.isFocused) planNote = null }
+                                .testTag("composerInput")
+                                .semantics {
+                                    contentDescription = "Message"
+                                    // TalkBack: one "Remove <pill>" action per pill.
+                                    customActions = pills.runs.map { run ->
+                                        CustomAccessibilityAction("Remove ${run.token.label}") {
+                                            onEditorChange(ComposerTokenText.remove(fieldValue, run.index)); true
+                                        }
+                                    }
+                                },
+                        )
+                    }
                 }
                 // Rest has no hanging controls: icon chips and Tools share the input line.
                 if (rest) {
@@ -602,8 +794,6 @@ internal fun Composer(
             DeckBand(
                 onHide = { setDeckFolded(true) },
                 compact = deck == ComposerDeck.Compact,
-                onMention = { tag -> if (!text.contains(tag)) text = tag + text },
-                onAt = { text += if (text.isEmpty() || text.endsWith(" ")) "@" else " @" },
                 armed = armedMode,
                 showPdf = onPickPdf != null,
                 onPickMode = { m ->
@@ -615,15 +805,6 @@ internal fun Composer(
                         itCan = if (m != null && m.startsSession) m.itCanDefaults() else emptyMap()
                     }
                 },
-                onPlugins = { onOpenSection(RailRow("plugins", "Plugins", DesignR.drawable.ph_puzzle_piece)) },
-                onArtifacts = { onOpenSection(RailRow("artifacts-library", "Artifacts", com.allternit.core.design.R.drawable.ph_file_text)) },
-                // Attach stages a removable chip; Send appends the "[Attached artifact: ...]" line (web artifact-launch.store).
-                onAttachArtifact = { id, title, kind ->
-                    if (attachments.none { it.kind == "artifact" && it.artifactId == id }) {
-                        attachments += ComposerAttachment(title, null, "artifact", artifactId = id, artifactKind = kind)
-                    }
-                },
-                onOpenArtifact = { id -> onOpenArtifactId?.invoke(id) ?: onOpenSection(RailRow("artifacts-library", "Artifacts", com.allternit.core.design.R.drawable.ph_file_text)) },
             )
         }
     }
@@ -652,14 +833,19 @@ internal fun Composer(
                 prefs.edit().putBoolean("composer-research", it).apply()
             },
             onAttach = { attachments += it },
+            // + > Use rows go into the message as @ (A17): Skills, Connectors and Artifacts open the @ picker on
+            // that tab. Plugins still opens its page (no plugin source for the picker yet).
             onServerSkills = if (skillsOn && skills.isNotEmpty()) ({
                 plusOpen = false
-                text = "/"
-                runCatching { inputFocus.requestFocus() }
+                openAt(AtTab.Skills)
             }) else null,
             onOpenSection = { row ->
                 plusOpen = false
-                onOpenSection(row)
+                when (row.id) {
+                    "connectors" -> openAt(AtTab.Connectors)
+                    "artifacts-library" -> openAt(AtTab.Artifacts)
+                    else -> onOpenSection(row)
+                }
             },
             onDismiss = { plusOpen = false },
         )
@@ -782,50 +968,10 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
     }
 }
 
-/** A staged attachment: name with ✕ (iOS attachmentThumb, as a chip). */
-@Composable
-internal fun AttachmentChip(a: ComposerAttachment, onRemove: (() -> Unit)?) {
-    val c = AllternitTheme.colors
-    Row(
-        modifier = Modifier
-            .padding(top = 4.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(c.fillNeutral)
-            .border(1.dp, c.borderSubtle, RoundedCornerShape(10.dp))
-            .padding(start = 10.dp, end = if (onRemove == null) 10.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        val icon = when (a.kind) {
-            "photo", "camera" -> com.allternit.core.design.R.drawable.ph_image
-            "github" -> com.allternit.core.design.R.drawable.ph_link
-            "artifact" -> com.allternit.feature.artifacts.ArtifactKinds.icon(a.artifactKind.orEmpty())
-            else -> com.allternit.core.design.R.drawable.ph_file_text
-        }
-        Icon(painterResource(icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
-        Text(a.name, color = c.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp).padding(vertical = 8.dp))
-        if (onRemove != null) {
-            Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Remove ${a.name}", onClick = onRemove), contentAlignment = Alignment.Center) {
-                Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), contentDescription = "Remove ${a.name}", tint = c.textSecondary, modifier = Modifier.size(10.dp))
-            }
-        }
-    }
-}
-
-/** The Allternit Office suite and the Office extensions in Plugins ▾ (iOS DeckPlugin). */
-private val DeckPluginSuite = listOf(
-    "Allternit Docs" to DesignR.drawable.deck_docs,
-    "Allternit Sheets" to DesignR.drawable.deck_sheets,
-    "Allternit Slides" to DesignR.drawable.deck_slides,
-    "Allternit PDF" to DesignR.drawable.deck_pdf,
-    "Allternit Sign" to DesignR.drawable.deck_sign,
-)
-private val DeckPluginExtensions = listOf("Allternit for Word", "Allternit for Excel", "Allternit for PowerPoint")
-
 /**
- * The deck band under the card (iOS ComposerDeckBand): Agent mode ▾ | Plugins ▾ | Artifacts,
- * tucked 8dp under the card (its top padding clears it), rounded bottom corners, outlined on
- * the sides and bottom. Full: 16 side padding, 52 high; Compact: 12, 40.
+ * The deck band under the card (iOS ComposerDeckBand): just the current mode, its one-line detail and the tag
+ * for the artifact it makes, tucked 8dp under the card (its top padding clears it). Same fill and border as the
+ * card, outlined on the sides and bottom. Plugins and Artifacts live in + and @. Full: 16 side padding; Compact: 12.
  */
 @Composable
 private fun DeckBand(
@@ -834,21 +980,15 @@ private fun DeckBand(
     compact: Boolean,
     armed: DeckMode?,
     onPickMode: (DeckMode?) -> Unit,
-    onMention: (String) -> Unit,
-    onAt: () -> Unit,
-    onPlugins: () -> Unit,
-    onArtifacts: () -> Unit,
-    onAttachArtifact: (id: String, title: String, kind: String) -> Unit,
-    onOpenArtifact: (id: String) -> Unit,
     /** PDF opens a file picker; hidden when the host cannot provide one. */
     showPdf: Boolean,
 ) {
     val c = AllternitTheme.colors
     var menu by remember { mutableStateOf(false) }
-    var plugins by remember { mutableStateOf(false) }
-    var artifactsMenu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
     val border = c.borderSubtle
+    // With no mode armed the deck shows Agent (auto), what a send uses.
+    val shown = armed ?: DeckModes.firstOrNull { it.id == "agent" } ?: DeckModes.firstOrNull()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -857,180 +997,103 @@ private fun DeckBand(
             .clip(shape)
             .background(c.bgPanel)
             .drawBehindOutline(border)
-            .horizontalScroll(rememberScrollState())
-            .heightIn(min = if (compact) 48.dp else 60.dp)
-            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 12.dp else 16.dp, top = if (compact) 20.dp else 22.dp, bottom = if (compact) 6.dp else 8.dp)
+            .heightIn(min = if (compact) 42.dp else 48.dp)
+            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 12.dp else 16.dp, top = if (compact) 14.dp else 16.dp, bottom = if (compact) 4.dp else 6.dp)
             .semantics { customActions = listOf(CustomAccessibilityAction("Hide tools") { onHide(); true }) }
             .testTag("composerDeck"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box {
-            if (armed != null) {
-                // Picking a mode turns the trigger into that mode's chip.
-                DeckTrigger(armed.icon, armed.label, "deckMode", iconSize = 14, ink = armed.color ?: c.textSecondary, tintIcon = false) { menu = true }
-            } else {
-                DeckTrigger(DesignR.drawable.ph_diamond_fill, "Agent mode", "deckMode", iconSize = 10) { menu = true }
+        if (shown != null) {
+            val (detail, tag) = shown.deckLine
+            Box(Modifier.weight(1f, fill = false)) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .testTag("deckMode")
+                        .clickable(role = Role.Button, onClickLabel = "Change mode") { menu = true }
+                        .semantics(mergeDescendants = true) { contentDescription = "Agent mode: ${shown.label}, $detail, makes $tag. Change mode" }
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    androidx.compose.foundation.Image(painterResource(shown.icon), contentDescription = null, modifier = Modifier.size(14.dp))
+                    Text(if (shown.id == "agent") "Agent mode" else shown.label, color = if (armed == null) c.textSecondary else (armed.color ?: c.textSecondary), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Icon(painterResource(DesignR.drawable.ph_caret_up), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.6f), modifier = Modifier.size(8.dp))
+                    Text("\u00B7 $detail", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    // The artifact tag sits right after the detail; the detail shrinks first so the tag is never clipped.
+                    Text(
+                        tag, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                        modifier = Modifier.border(1.dp, border, RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+                if (menu) DeckModeMenu(armed, showPdf, onDismiss = { menu = false }, onPickMode = onPickMode)
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-                Text("Agent mode", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                // One list, two columns, row by row (R2-deck-mode): the registry order reads left to right.
-                Column(Modifier.width(320.dp).padding(horizontal = 4.dp)) {
-                    DeckModes.filter { !it.picksFile || showPdf }.chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth()) {
-                            pair.forEach { m ->
-                                Box(Modifier.weight(1f)) {
-                                    DeckModeCell(m, checked = if (m.id == "agent") armed == null else armed?.id == m.id) {
-                                        menu = false
-                                        onPickMode(if (m.id == "agent") null else m)
-                                    }
-                                }
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-        DeckSeparator()
-        Box {
-            DeckTrigger(null, "Plugins", "deckPlugins") { plugins = true }
-            DropdownMenu(expanded = plugins, onDismissRequest = { plugins = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-                Text("Allternit Office", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                DeckPluginSuite.forEach { (name, icon) ->
-                    MenuRow(icon = icon, title = name, testTag = "deckPlugin$name") {
-                        plugins = false
-                        onMention("@$name ")
-                    }
-                }
-                Text("Extensions", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                DeckPluginExtensions.forEach { name ->
-                    MenuRow(icon = DesignR.drawable.ph_puzzle_piece, title = name, testTag = "deckPlugin$name") {
-                        plugins = false
-                        onMention("@$name ")
-                    }
-                }
-                MenuRow(icon = null, title = "More plugins…", testTag = "deckPluginsMore") {
-                    plugins = false
-                    onAt()
-                }
-                MenuRow(icon = null, title = "Manage plugins…", testTag = "deckPluginsManage") {
-                    plugins = false
-                    onPlugins()
-                }
-            }
-        }
-        DeckSeparator()
-        Box {
-            DeckTrigger(DesignR.drawable.ph_stack, "Artifacts", "deckArtifacts") { artifactsMenu = true }
-            DeckArtifactsMenu(artifactsMenu, { artifactsMenu = false }, onAttachArtifact, onOpenArtifact, onArtifacts)
         }
     }
 }
 
-private data class DeckRow(val id: String, val kind: String, val title: String)
-
-/**
- * The deck Artifacts menu (R2-deck-artifacts, R3-recent; iOS ComposerDeck): Pinned, then Recent (3), each row
- * with Attach and Open, footer "Open Artifacts". Nothing creates here, and plans never appear.
- */
-@Composable
-private fun DeckArtifactsMenu(
-    open: Boolean,
-    onDismiss: () -> Unit,
-    onAttach: (String, String, String) -> Unit,
-    onOpen: (String) -> Unit,
-    onOpenAll: () -> Unit,
-) {
-    val c = AllternitTheme.colors
-    val context = LocalContext.current
-    var items by remember { mutableStateOf<List<com.allternit.feature.artifacts.ArtifactSummary>?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(open) {
-        if (!open) return@LaunchedEffect
-        failed = false
-        when (val r = com.allternit.feature.artifacts.ArtifactsV2Client.list("mine", null, null, null, false)) {
-            is com.allternit.core.api.ApiResult.Ok -> items = r.value.items.filter { it.kind != "plan" }
-            else -> { failed = true; if (items == null) items = emptyList() }
-        }
-    }
-    // Pins live on the runtime (GET/PUT deck-pins), this phone's copy as the fallback; the card menu pins and unpins.
-    LaunchedEffect(open) { if (open) com.allternit.feature.artifacts.DeckPins.load(context) }
-    val pins = com.allternit.feature.artifacts.DeckPins.pins
-    val all = items.orEmpty()
-    val pinIds = pins.map { it.id }.toSet()
-    // Pinned rows keep pin order (newest first); a pin whose artifact is off the first page still shows from its own record.
-    val pinned = pins.map { p -> all.firstOrNull { it.id == p.id }?.let { DeckRow(it.id, it.kind, it.title) } ?: DeckRow(p.id, p.kind, p.title) }
-    val recent = all.filter { it.id !in pinIds }.sortedByDescending { it.updatedAt }.take(3).map { DeckRow(it.id, it.kind, it.title) }
-    DropdownMenu(expanded = open, onDismissRequest = onDismiss, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.width(300.dp).testTag("deckArtifactsMenu")) {
-            @Composable
-            fun Rows(title: String, rows: List<DeckRow>, tag: String) {
-                if (rows.isEmpty()) return
-                Text(title, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                rows.forEach { a ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(painterResource(com.allternit.feature.artifacts.ArtifactKinds.icon(a.kind)), contentDescription = null, modifier = Modifier.padding(start = 12.dp).size(20.dp), tint = androidx.compose.ui.graphics.Color.Unspecified)
-                        Text(a.title.ifBlank { "Untitled" }, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
-                        Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).testTag("${tag}Attach").clickable(role = Role.Button, onClickLabel = "Attach ${a.title}") { onDismiss(); onAttach(a.id, a.title.ifBlank { "Untitled" }, a.kind) }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                            Text("Attach", color = c.textPrimary, fontSize = 13.sp)
-                        }
-                        Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).testTag("${tag}Open").clickable(role = Role.Button, onClickLabel = "Open ${a.title}") { onDismiss(); onOpen(a.id) }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                            Text("Open", color = c.textSecondary, fontSize = 13.sp)
-                        }
-                    }
-                }
-            }
-            Rows("Pinned", pinned, "deckPinned")
-            Rows("Recent", recent, "deckRecent")
-            if (pinned.isEmpty() && recent.isEmpty()) {
-                Text(
-                    if (items == null) "Loading…" else if (failed) "Couldn't load your artifacts." else "Nothing here yet. Your artifacts show up here.",
-                    color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                )
-            }
-            MenuRow(icon = null, title = "Open Artifacts", testTag = "deckOpenArtifacts") { onDismiss(); onOpenAll() }
-        }
+/** Opens the popup above its anchor (the chip), kept inside the window. */
+private object DeckMenuUp : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: androidx.compose.ui.unit.IntRect,
+        windowSize: androidx.compose.ui.unit.IntSize,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        popupContentSize: androidx.compose.ui.unit.IntSize,
+    ): androidx.compose.ui.unit.IntOffset {
+        val x = anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        val y = (anchorBounds.top - popupContentSize.height).coerceAtLeast(0)
+        return androidx.compose.ui.unit.IntOffset(x, y)
     }
 }
 
-/** One cell of the Agent mode list: icon, label, Default / Beta / New badge, check when armed. */
+/** The Agent mode menu: opens UP from the chip; each row has the label, its detail and the artifact it makes. */
 @Composable
-private fun DeckModeCell(m: DeckMode, checked: Boolean, onClick: () -> Unit) {
+private fun DeckModeMenu(armed: DeckMode?, showPdf: Boolean, onDismiss: () -> Unit, onPickMode: (DeckMode?) -> Unit) {
     val c = AllternitTheme.colors
-    val badge = when {
-        m.id == "agent" -> "Default"
-        m.isNew -> "New"
-        m.beta -> "Beta"
-        else -> null
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .testTag("deckMode${m.id}")
-            .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 44.dp)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val menuShape = RoundedCornerShape(16.dp)
+    androidx.compose.ui.window.Popup(
+        popupPositionProvider = DeckMenuUp,
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true),
     ) {
-        Icon(painterResource(m.icon), contentDescription = null, tint = m.color ?: c.textPrimary, modifier = Modifier.size(18.dp))
-        Text(m.label, color = c.textPrimary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-        if (badge != null) {
-            val solid = badge == "New"
-            Text(
-                badge,
-                color = if (solid) c.bgPrimary else c.textSecondary,
-                fontSize = 10.sp,
-                maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (solid) c.textPrimary else c.bgPanel).padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
-        if (checked) {
-            Spacer(Modifier.weight(1f))
-            Icon(painterResource(DesignR.drawable.ph_check), contentDescription = "On", tint = c.textPrimary, modifier = Modifier.size(14.dp))
+        Column(
+            Modifier
+                .padding(bottom = 6.dp)
+                .width(300.dp)
+                .heightIn(max = 420.dp)
+                .shadow(8.dp, menuShape)
+                .clip(menuShape)
+                .background(c.bgPrimary)
+                .border(1.dp, c.borderSubtle, menuShape)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 6.dp)
+                .testTag("deckModeMenu"),
+        ) {
+            DeckModes.filter { !it.picksFile || showPdf }.forEach { m ->
+                val checked = if (m.id == "agent") armed == null else armed?.id == m.id
+                val (detail, tag) = m.deckLine
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("deckMode${m.id}")
+                        .clickable(role = Role.Button) {
+                            onDismiss()
+                            onPickMode(if (m.id == "agent") null else m)
+                        }
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(painterResource(m.icon), contentDescription = null, tint = m.color ?: c.textPrimary, modifier = Modifier.size(18.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(m.label, color = c.textPrimary, fontSize = 15.sp, maxLines = 1)
+                        Text("$detail \u00B7 $tag", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (checked) Icon(painterResource(DesignR.drawable.ph_check), contentDescription = "On", tint = c.textPrimary, modifier = Modifier.size(14.dp))
+                }
+            }
         }
     }
 }
@@ -1080,35 +1143,6 @@ private fun StreamingBars() {
     }
 }
 
-@Composable
-private fun DeckSeparator() {
-    Text("|", color = AllternitTheme.colors.textSecondary.copy(alpha = 0.4f), fontSize = 11.sp)
-}
-
-/** One deck trigger (iOS trigger): icon (bold), 12pt bold label, a small ▴ at 0.6. */
-@Composable
-private fun DeckTrigger(icon: Int?, label: String, testTag: String, iconSize: Int = 13, ink: Color? = null, tintIcon: Boolean = true, onClick: () -> Unit) {
-    val c = AllternitTheme.colors
-    val color = ink ?: c.textSecondary
-    Row(
-        modifier = Modifier
-            .heightIn(min = 28.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .testTag(testTag)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (icon != null) {
-            if (tintIcon) Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(iconSize.dp))
-            else androidx.compose.foundation.Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(iconSize.dp))
-        }
-        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Icon(painterResource(DesignR.drawable.ph_caret_up), contentDescription = null, tint = color.copy(alpha = 0.6f), modifier = Modifier.size(8.dp))
-    }
-}
-
 
 /** What the Code composer's deck row opens (iOS CodeDeckRow): the computer, the usage screen, the shell, the file attach. */
 internal class CodeComposerActions(
@@ -1120,7 +1154,6 @@ internal class CodeComposerActions(
 )
 
 private val CodeCoral = Color(0xFFD97757)
-private val CodeIdle = Color(0xFF8EAB84)
 
 /**
  * The Code launch composer (iOS CodeLaunchComposer): the computer chip, the prompt edge (dashed
@@ -1144,6 +1177,7 @@ internal fun CodeLaunchComposer(
     var pickerOpen by remember { mutableStateOf(false) }
     var chipDismissed by rememberSaveable { mutableStateOf(false) }
     val trimmed = text.trim()
+    val deck = com.allternit.feature.code.rememberCodeDeck(actions.host)
     LaunchedEffect(Unit) { models.load() }
     // The plan window the deck's usage meter fills from (iOS UsageStore, `GET /api/v1/me/usage`).
     var planFraction by remember { mutableStateOf<Double?>(null) }
@@ -1204,7 +1238,8 @@ internal fun CodeLaunchComposer(
         LocalComposerOrbs.current(false, false, null)
         // The prompt edge: rules, the model ▾, the status dot.
         Row(Modifier.fillMaxWidth().height(36.dp).zIndex(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DashedRule(border, Modifier.width(10.dp))
+            // B1: the context meter on the rule, left; the model and This computer on the right.
+            com.allternit.feature.code.CodeUsageMeter(planFraction, actions.onUsage)
             DashedRule(border, Modifier.weight(1f))
             Row(
                 Modifier
@@ -1218,7 +1253,7 @@ internal fun CodeLaunchComposer(
                 Text(models.chipLabel, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
                 Icon(painterResource(DesignR.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(9.dp))
             }
-            Box(Modifier.size(6.dp).clip(CircleShape).background(CodeIdle))
+            com.allternit.feature.code.CodeComputerChip(deck)
             DashedRule(border, Modifier.width(10.dp))
         }
         Row(
@@ -1228,9 +1263,9 @@ internal fun CodeLaunchComposer(
         ) {
             Box(
                 Modifier.padding(vertical = 6.dp).size(44.dp).clip(CircleShape).background(c.textPrimary).testTag("codeAttach")
-                    .clickable(role = Role.Button, onClickLabel = "Attach") { actions.onFiles() },
+                    .clickable(role = Role.Button, onClickLabel = "Add to chat") { deck.openPlus() },
                 contentAlignment = Alignment.Center,
-            ) { Icon(painterResource(DesignR.drawable.ph_plus), contentDescription = "Attach", tint = c.bgPrimary, modifier = Modifier.size(18.dp)) }
+            ) { Icon(painterResource(DesignR.drawable.ph_plus), contentDescription = "Add to chat", tint = c.bgPrimary, modifier = Modifier.size(18.dp)) }
             Row(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("❯", color = CodeCoral, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, lineHeight = 22.sp)
                 Box(Modifier.weight(1f)) {
@@ -1262,16 +1297,10 @@ internal fun CodeLaunchComposer(
                 }
             }
         }
-        DashedRule(border, Modifier.fillMaxWidth())
-        // The deck row (iOS CodeDeckRow): environment · folder · branch · worktree · permission · (spacer) · usage · view menu.
-        com.allternit.feature.code.CodeDeckRow(
-            host = actions.host,
-            planFraction = planFraction,
-            onOpenTerminal = actions.onTerminal,
-            onOpenUsage = actions.onUsage,
-            onConnect = actions.onComputer,
-        )
+        // B1: folder · branch · worktree and usage show under the composer only while typing or focused.
+        com.allternit.feature.code.CodeContextLine(deck, planFraction, visible = focused || trimmed.isNotEmpty())
     }
+    com.allternit.feature.code.CodeDeckSheets(deck, onOpenTerminal = actions.onTerminal, onConnect = actions.onComputer, onFiles = actions.onFiles)
     if (pickerOpen) {
         ModelPickerSheet(models = models, onOpenSection = { row -> pickerOpen = false; onOpenSection(row) }, onDismiss = { pickerOpen = false })
     }
@@ -1293,4 +1322,472 @@ internal fun displayName(context: Context, uri: Uri): String {
         }
     }
     return uri.lastPathSegment ?: "File"
+}
+
+// MARK: - Inline tokens (A16, mirrors iOS #3365)
+
+/** A + sheet Turn on toggle, shown as a pill at the start of the text while it is on. */
+internal enum class ComposerToggle(val label: String, val icon: Int) {
+    WebSearch("Web search", DesignR.drawable.ph_globe),
+    Research("Research", DesignR.drawable.ph_magnifying_glass),
+    Memory("Memory", DesignR.drawable.ph_brain),
+}
+
+/** An @ mention picked from the @ picker or + Use. On send it is the same "@Name" text the backend already reads. */
+internal data class ComposerMention(val kind: Kind, val id: String, val name: String) {
+    enum class Kind { Connector, Skill, Plugin, Artifact, Bot }
+
+    val icon: Int
+        get() = when (kind) {
+            Kind.Connector -> DesignR.drawable.ph_plugs_connected
+            Kind.Skill -> DesignR.drawable.ph_graduation_cap
+            Kind.Plugin -> DesignR.drawable.ph_puzzle_piece
+            Kind.Artifact -> DesignR.drawable.ph_file_text
+            Kind.Bot -> DesignR.drawable.ph_user_circle
+        }
+
+    val wireText: String get() = "@$name"
+}
+
+/** One pill inside the composer text. */
+internal sealed interface ComposerToken {
+    val label: String
+    val icon: Int
+
+    data class Toggle(val toggle: ComposerToggle) : ComposerToken {
+        override val label get() = toggle.label
+        override val icon get() = toggle.icon
+    }
+
+    data class Mention(val mention: ComposerMention) : ComposerToken {
+        override val label get() = mention.name
+        override val icon get() = mention.icon
+    }
+
+    /** A staged attachment: an attached artifact (sent as its text line) or a photo, file or GitHub link (uploaded). */
+    data class Attached(val attachment: ComposerAttachment) : ComposerToken {
+        override val label get() = attachment.name
+        override val icon: Int
+            get() = when (attachment.kind) {
+                "photo", "camera" -> DesignR.drawable.ph_image
+                "github" -> DesignR.drawable.ph_link
+                "artifact" -> com.allternit.feature.artifacts.ArtifactKinds.icon(attachment.artifactKind.orEmpty())
+                else -> DesignR.drawable.ph_file_text
+            }
+    }
+}
+
+/**
+ * The editor's text model. Each pill is one private-use character in the field's [TextFieldValue], so a single
+ * backspace removes the whole pill and the keyboard never edits inside one. Toggles and attachments are kept at the
+ * start of the text ("pinned"); mentions sit where they were picked. [wire] gives the plain text the composer has
+ * always sent: pinned pills dropped (they travel as flags and the artifact line), each mention as "@Name".
+ */
+internal object ComposerTokenText {
+    private const val TOGGLE = ''
+    private const val ATTACHED = ''
+    private const val MENTION = ''
+    private const val END = ''
+
+    fun isMarker(c: Char) = c in TOGGLE until END
+    private fun isPinned(c: Char) = c in TOGGLE until MENTION
+
+    fun marker(token: ComposerToken, attachments: List<ComposerAttachment>, mentions: List<ComposerMention>): Char? = when (token) {
+        is ComposerToken.Toggle -> TOGGLE + token.toggle.ordinal
+        is ComposerToken.Attached -> attachments.indexOfFirst { it === token.attachment }.takeIf { it in 0 until 0x300 }?.let { ATTACHED + it }
+        is ComposerToken.Mention -> mentions.indexOf(token.mention).takeIf { it in 0 until 0x400 }?.let { MENTION + it }
+    }
+
+    fun token(c: Char, attachments: List<ComposerAttachment>, mentions: List<ComposerMention>): ComposerToken? = when (c) {
+        in TOGGLE until ATTACHED -> ComposerToggle.entries.getOrNull(c - TOGGLE)?.let { ComposerToken.Toggle(it) }
+        in ATTACHED until MENTION -> attachments.getOrNull(c - ATTACHED)?.let { ComposerToken.Attached(it) }
+        in MENTION until END -> mentions.getOrNull(c - MENTION)?.let { ComposerToken.Mention(it) }
+        else -> null
+    }
+
+    /** The text a send carries. */
+    fun wire(text: String, mentions: List<ComposerMention>): String {
+        if (text.none(::isMarker)) return text
+        val out = StringBuilder()
+        for (c in text) when {
+            !isMarker(c) -> out.append(c)
+            c >= MENTION -> mentions.getOrNull(c - MENTION)?.let { out.append(it.wireText) }
+        }
+        return out.toString()
+    }
+
+    /** Plain text (a prefill, dictation, a failed send) as editor text: each "@Name" of a known mention becomes its pill; caret at the end. */
+    fun fromWire(text: String, mentions: List<ComposerMention>): TextFieldValue {
+        var out = text.filterNot(::isMarker)
+        mentions.withIndex().sortedByDescending { it.value.name.length }.forEach { (i, m) ->
+            val needle = m.wireText
+            var from = 0
+            while (true) {
+                val at = out.indexOf(needle, from)
+                if (at < 0) break
+                val end = at + needle.length
+                if (end >= out.length || !out[end].isLetterOrDigit()) {
+                    out = out.substring(0, at) + (MENTION + i) + out.substring(end)
+                    from = at + 1
+                } else {
+                    from = end
+                }
+            }
+        }
+        return TextFieldValue(out, TextRange(out.length))
+    }
+
+    /** Makes the pinned pills at the start of [value] match [pinned] (in order), keeping the caret where it was. */
+    fun reconcile(value: TextFieldValue, pinned: String): TextFieldValue {
+        val text = value.text
+        val current = text.filter(::isPinned)
+        if (current == pinned && text.startsWith(pinned)) return value
+        fun shift(offset: Int): Int = pinned.length + offset - text.take(offset).count(::isPinned)
+        val body = text.filterNot(::isPinned)
+        return TextFieldValue(
+            pinned + body,
+            TextRange(shift(value.selection.start), shift(value.selection.end)),
+            value.composition?.let { TextRange(shift(it.start), shift(it.end)) },
+        )
+    }
+
+    /** Removes the pill at [index] (a mention takes its trailing space too). */
+    fun remove(value: TextFieldValue, index: Int): TextFieldValue {
+        val text = value.text
+        if (index !in text.indices || !isMarker(text[index])) return value
+        val end = if (text[index] >= MENTION && index + 1 < text.length && text[index + 1] == ' ') index + 2 else index + 1
+        val gone = end - index
+        fun shift(o: Int) = if (o <= index) o else if (o >= end) o - gone else index
+        return TextFieldValue(text.removeRange(index, end), TextRange(shift(value.selection.start), shift(value.selection.end)))
+    }
+
+    /** A mention pill at the caret (replacing [replace], e.g. a typed "@query"), then a space so typing goes on. */
+    fun insert(value: TextFieldValue, marker: Char, replace: TextRange? = null): TextFieldValue {
+        val text = value.text
+        val range = replace ?: TextRange(value.selection.min, value.selection.max)
+        val start = range.start.coerceIn(0, text.length)
+        val end = range.end.coerceIn(start, text.length)
+        val lead = if (start > 0 && !text[start - 1].isWhitespace() && !isMarker(text[start - 1])) " " else ""
+        val piece = "$lead$marker "
+        return TextFieldValue(text.substring(0, start) + piece + text.substring(end), TextRange(start + piece.length))
+    }
+}
+
+/** One pill in the visual text: where it starts, its icon and ✕ slots, and where its outline ends. */
+internal class PillRun(val index: Int, val start: Int, val iconAt: Int, val closeAt: Int, val end: Int, val token: ComposerToken)
+
+/** The latest visual text and its pills, plus the field's layout, for drawing the pills and hit-testing ✕. */
+internal class PillLayout {
+    var runs: List<PillRun> = emptyList()
+    var visual: TransformedText = TransformedText(AnnotatedString(""), OffsetMapping.Identity)
+    var layout by mutableStateOf<TextLayoutResult?>(null)
+
+    /** The layout, if it is of the current visual text. */
+    fun current(): TextLayoutResult? = layout?.takeIf { it.layoutInput.text.text == visual.text.text }
+
+    /** Vertical centre of the line that holds [offset]. */
+    fun centerY(l: TextLayoutResult, offset: Int): Float {
+        val line = l.getLineForOffset(offset)
+        return (l.getLineTop(line) + l.getLineBottom(line)) / 2f
+    }
+
+    /** The pill whose ✕ is under [p] (field coordinates), with some slop for a thumb. */
+    fun closeHit(p: androidx.compose.ui.geometry.Offset, slopX: Float, halfHeight: Float): PillRun? {
+        val l = current() ?: return null
+        return runs.firstOrNull { run ->
+            if (run.end - 1 >= l.layoutInput.text.length) return@firstOrNull false
+            val close = l.getBoundingBox(run.closeAt)
+            val right = l.getBoundingBox(run.end - 1).right
+            val cy = centerY(l, run.closeAt)
+            p.x >= close.left - slopX && p.x <= right + slopX / 2 && p.y >= cy - halfHeight && p.y <= cy + halfHeight
+        }
+    }
+}
+
+private const val NBSP = ' '
+private const val NNBSP = ' '
+
+/**
+ * Builds the visual text: every pill character becomes a run of no-break characters (pad, icon slot, label, ✕
+ * slot, pad, then a thin gap after the outline), so it never wraps mid-pill. The outline and icons are drawn
+ * behind the text from [PillLayout]; the slots are blank space sized for them.
+ */
+internal fun pillTransform(
+    text: String,
+    tokenFor: (Char) -> ComposerToken?,
+    pillStyle: SpanStyle,
+    into: PillLayout,
+): TransformedText {
+    val out = AnnotatedString.Builder()
+    val o2t = IntArray(text.length + 1)
+    val t2o = ArrayList<Int>(text.length + 16)
+    val runs = ArrayList<PillRun>()
+    val slot = SpanStyle(letterSpacing = 11.sp)
+    text.forEachIndexed { i, c ->
+        o2t[i] = out.length
+        val token = if (ComposerTokenText.isMarker(c)) tokenFor(c) else null
+        if (token == null) {
+            // A marker with no token (a stale paste) shows as nothing.
+            if (!ComposerTokenText.isMarker(c)) { out.append(c); t2o += i }
+            return@forEachIndexed
+        }
+        val start = out.length
+        out.pushStyle(pillStyle)
+        out.append(NBSP)
+        if (token is ComposerToken.Mention) out.append("@$NNBSP")
+        val iconAt = out.length
+        out.withStyle(slot) { append(NBSP) }
+        out.append(NNBSP)
+        val label = token.label.let { if (it.length > 24) it.take(23) + "…" else it }.replace(' ', NBSP)
+        out.append(label)
+        out.append(NNBSP)
+        val closeAt = out.length
+        out.withStyle(slot) { append(NBSP) }
+        out.append(NBSP)
+        val end = out.length
+        out.append(NNBSP) // clear space after the outline, before the next pill or the text
+        out.pop()
+        val mid = start + (out.length - start) / 2
+        for (t in start until out.length) t2o += if (t < mid) i else i + 1
+        runs += PillRun(i, start, iconAt, closeAt, end, token)
+    }
+    o2t[text.length] = out.length
+    t2o += text.length
+    val visual = out.toAnnotatedString()
+    val total = visual.length
+    val mapping = object : OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int = o2t[offset.coerceIn(0, text.length)].coerceIn(0, total)
+        override fun transformedToOriginal(offset: Int): Int = t2o[offset.coerceIn(0, t2o.size - 1)].coerceIn(0, text.length)
+    }
+    into.runs = runs
+    into.visual = TransformedText(visual, mapping)
+    return into.visual
+}
+
+/** Draws each pill: neutral fill, hairline border, icon, ✕ (iOS ComposerTokenAttachment). */
+internal fun Modifier.drawPills(
+    pills: PillLayout,
+    painters: Map<Int, androidx.compose.ui.graphics.painter.Painter>,
+    closePainter: androidx.compose.ui.graphics.painter.Painter,
+    fill: Color,
+    border: Color,
+    tint: Color,
+    secondary: Color,
+): Modifier = drawBehind {
+    val l = pills.current() ?: return@drawBehind
+    val length = l.layoutInput.text.length
+    val h = 22.dp.toPx()
+    val icon = 13.dp.toPx()
+    val close = 9.dp.toPx()
+    pills.runs.forEach { run ->
+        if (run.end - 1 >= length) return@forEach
+        if (l.getLineForOffset(run.start) != l.getLineForOffset(run.end - 1)) return@forEach
+        val left = l.getBoundingBox(run.start).left
+        val right = l.getBoundingBox(run.end - 1).right
+        val cy = pills.centerY(l, run.start)
+        val topLeft = androidx.compose.ui.geometry.Offset(left + 0.5f, cy - h / 2 + 0.5f)
+        val size = androidx.compose.ui.geometry.Size(right - left - 1f, h - 1f)
+        val radius = androidx.compose.ui.geometry.CornerRadius(h / 2, h / 2)
+        drawRoundRect(fill, topLeft, size, radius)
+        drawRoundRect(border, topLeft, size, radius, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        painters[run.token.icon]?.let { p ->
+            val box = l.getBoundingBox(run.iconAt)
+            translate(box.center.x - icon / 2, cy - icon / 2) {
+                with(p) { draw(androidx.compose.ui.geometry.Size(icon, icon), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint)) }
+            }
+        }
+        val box = l.getBoundingBox(run.closeAt)
+        translate(box.center.x - close / 2, cy - close / 2) {
+            with(closePainter) { draw(androidx.compose.ui.geometry.Size(close, close), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(secondary)) }
+        }
+    }
+}
+
+// MARK: - @ picker (A17, mirrors iOS I18)
+
+/**
+ * The @ picker's tabs. Plugins is left out on purpose: Android has no plugin list it can read quickly (the
+ * Settings Plugins page scans the computer's plugin folders through the files API, one call per folder), so a
+ * Plugins tab would always be empty. Add it here when a plugin source exists.
+ */
+internal enum class AtTab(val label: String) { All("All"), Connectors("Connectors"), Skills("Skills"), Artifacts("Artifacts"), Bots("Bots") }
+
+/** One row in the @ picker. An artifact row attaches the artifact; every other row inserts an @ mention. */
+internal data class AtItem(val tab: AtTab, val id: String, val name: String, val detail: String?, val icon: Int, val artifactKind: String? = null) {
+    fun mention(): ComposerMention? = when (tab) {
+        AtTab.Connectors -> ComposerMention(ComposerMention.Kind.Connector, id, name)
+        AtTab.Skills -> ComposerMention(ComposerMention.Kind.Skill, id, name)
+        AtTab.Bots -> ComposerMention(ComposerMention.Kind.Bot, id, name)
+        AtTab.Artifacts, AtTab.All -> null
+    }
+}
+
+/** The "@query" typed right before the caret (an @ at the start, or after a space or a pill, then no spaces), and its range. */
+internal fun mentionQuery(value: TextFieldValue): Pair<String, TextRange>? {
+    val sel = value.selection
+    if (!sel.collapsed) return null
+    val text = value.text
+    val caret = sel.start.coerceIn(0, text.length)
+    var i = caret
+    while (i > 0 && caret - i <= 40) {
+        val ch = text[i - 1]
+        if (ch == '@') {
+            val before = if (i >= 2) text[i - 2] else null
+            if (before != null && !before.isWhitespace() && !ComposerTokenText.isMarker(before)) return null
+            return text.substring(i, caret) to TextRange(i - 1, caret)
+        }
+        if (ch.isWhitespace() || ComposerTokenText.isMarker(ch)) return null
+        i--
+    }
+    return null
+}
+
+/**
+ * What the @ picker lists, loaded when it opens and kept for a minute. Each source fails soft: a failure or no
+ * computer reads as an empty list with a note, never an error dialog.
+ * - Connectors: `GET /api/v1/connectors` (the endpoint the web app and Settings > Connectors use), connected rows first.
+ * - Skills: the enabled server skills (`GET /api/v1/mcp/skills`, cached by [com.allternit.feature.chat.ServerSkillsRepository]).
+ * - Artifacts: the library's first page (`ArtifactsV2Client.list`).
+ * - Bots: the account's agents (`BotsApi.listAgents`).
+ */
+internal class AtSources {
+    var connectors by mutableStateOf<List<AtItem>?>(null); private set
+    var skills by mutableStateOf<List<AtItem>?>(null); private set
+    var artifacts by mutableStateOf<List<AtItem>?>(null); private set
+    var bots by mutableStateOf<List<AtItem>?>(null); private set
+    var notes by mutableStateOf<Map<AtTab, String>>(emptyMap()); private set
+    private var loadedAt = 0L
+
+    private fun note(tab: AtTab, text: String) { notes = notes + (tab to text) }
+
+    suspend fun load(skillsOn: Boolean): Unit = kotlinx.coroutines.coroutineScope {
+        if (connectors != null && System.currentTimeMillis() - loadedAt < 60_000) return@coroutineScope
+        loadedAt = System.currentTimeMillis()
+        notes = emptyMap()
+        launch {
+            connectors = when (val r = com.allternit.feature.artifacts.LibraryNet.get("connectors")) {
+                is com.allternit.core.api.ApiResult.Ok -> {
+                    val rows = ((r.value as? kotlinx.serialization.json.JsonObject)?.get("connectors") as? kotlinx.serialization.json.JsonArray).orEmpty()
+                    rows.mapNotNull { e ->
+                        val o = e as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                        fun s(o: kotlinx.serialization.json.JsonObject?, k: String) = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+                        val id = s(o, "id") ?: return@mapNotNull null
+                        val connected = s(o["connection"] as? kotlinx.serialization.json.JsonObject, "status") == "connected"
+                        connected to AtItem(AtTab.Connectors, id, s(o, "name") ?: id, if (connected) "Connected" else s(o, "category"), DesignR.drawable.ph_plugs_connected)
+                    }.sortedByDescending { it.first }.map { it.second }  // connected first, like iOS
+                        .also { if (it.isEmpty()) note(AtTab.Connectors, "No connectors.") }
+                }
+                else -> emptyList<AtItem>().also { note(AtTab.Connectors, "Couldn't load connectors.") }
+            }
+        }
+        launch {
+            skills = if (!skillsOn) emptyList<AtItem>().also { note(AtTab.Skills, "Skills are off.") }
+            else com.allternit.feature.chat.ServerSkillsRepository.enabled()
+                .map { AtItem(AtTab.Skills, it.id, it.name.ifBlank { it.id }, it.description.ifBlank { null }, DesignR.drawable.ph_graduation_cap) }
+                .also { if (it.isEmpty()) note(AtTab.Skills, "No skills on. Turn some on in Settings > Skills.") }
+        }
+        launch {
+            artifacts = when (val r = com.allternit.feature.artifacts.ArtifactsV2Client.list("all", null, null, null, false)) {
+                is com.allternit.core.api.ApiResult.Ok -> r.value.items.map { a ->
+                    AtItem(AtTab.Artifacts, a.id, a.title, com.allternit.feature.artifacts.ArtifactKinds.label(a.kind),
+                        com.allternit.feature.artifacts.ArtifactKinds.icon(a.kind), artifactKind = a.kind)
+                }.also { if (it.isEmpty()) note(AtTab.Artifacts, "No artifacts yet.") }
+                else -> emptyList<AtItem>().also { note(AtTab.Artifacts, "Couldn't load artifacts.") }
+            }
+        }
+        launch {
+            bots = when (val r = com.allternit.feature.bots.BotsApi.listAgents()) {
+                is com.allternit.feature.bots.BotsResult.Ok -> r.value.filter { it.id.isNotBlank() }
+                    .map { AtItem(AtTab.Bots, it.id, it.name, it.description, DesignR.drawable.ph_user_circle) }
+                    .also { if (it.isEmpty()) note(AtTab.Bots, "No bots yet.") }
+                is com.allternit.feature.bots.BotsResult.Failed -> emptyList<AtItem>().also { note(AtTab.Bots, "Couldn't load bots.") }
+            }
+        }
+    }
+
+    fun items(tab: AtTab): List<AtItem>? = when (tab) {
+        AtTab.Connectors -> connectors
+        AtTab.Skills -> skills
+        AtTab.Artifacts -> artifacts
+        AtTab.Bots -> bots
+        AtTab.All -> listOf(connectors, skills, artifacts, bots).let { all -> if (all.all { it == null }) null else all.flatMap { it.orEmpty() } }
+    }
+
+    /** All at rest shows the first three of each kind (iOS I18); a query searches every row. */
+    fun shown(tab: AtTab, query: String): List<AtItem>? {
+        if (tab == AtTab.All && query.isBlank()) {
+            val all = listOf(connectors, skills, artifacts, bots)
+            return if (all.all { it == null }) null else all.flatMap { it.orEmpty().take(3) }
+        }
+        return items(tab)?.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }?.take(60)
+    }
+}
+
+/**
+ * The @ picker card above the composer (iOS I18): tabs, then rows filtered by what is typed after the @. It sits in
+ * the composer column above the card, so it grows up and never covers the field.
+ */
+@Composable
+private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTab) -> Unit, onPick: (AtItem) -> Unit, onClose: () -> Unit) {
+    val c = AllternitTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    val all = sources.items(tab)
+    val rows = sources.shown(tab, query)
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(shape).background(c.bgPanel)
+            .border(BorderStroke(1.dp, c.borderSubtle), shape).testTag("atPicker"),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                AtTab.entries.forEach { t ->
+                    val on = t == tab
+                    Text(
+                        t.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(CircleShape)
+                            .background(if (on) c.fillNeutral else Color.Transparent)
+                            .testTag("atTab${t.name}")
+                            .clickable(role = Role.Tab, onClickLabel = t.label) { onTab(t) }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                }
+            }
+            Box(
+                Modifier.size(40.dp).clickable(role = Role.Button, onClickLabel = "Close", onClick = onClose).semantics { contentDescription = "Close" },
+                contentAlignment = Alignment.Center,
+            ) { Icon(painterResource(DesignR.drawable.ph_x), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(12.dp)) }
+        }
+        Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
+            when {
+                rows == null -> Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
+                    Text("Loading…", color = c.textSecondary, fontSize = 13.sp)
+                }
+                rows.isEmpty() -> Text(
+                    if (query.isNotBlank() && !all.isNullOrEmpty()) "Nothing matches “$query”." else sources.notes[tab] ?: "Nothing here yet.",
+                    color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+                else -> rows.forEach { item ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .clickable(role = Role.Button, onClickLabel = if (item.tab == AtTab.Artifacts) "Attach ${item.name}" else "Mention ${item.name}") { onPick(item) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp).testTag("atRow_${item.tab.name}_${item.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+                            Icon(painterResource(item.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!item.detail.isNullOrBlank()) Text(item.detail, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (tab == AtTab.All) Text(item.tab.label, color = c.textTertiary, fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
 }

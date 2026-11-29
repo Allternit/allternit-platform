@@ -36,7 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.DockSpec
 import com.allternit.core.design.DockingBlockTitle
-import com.allternit.core.design.FilterPills
 import com.allternit.core.design.GlassCircleButton
 import com.allternit.core.design.PolishGlass
 import com.allternit.core.design.PolishHaptic
@@ -383,6 +382,9 @@ fun ConnectorsRoot(onBack: () -> Unit) {
 
 private val CATALOG_TABS = listOf("All", "Connectors", "Skills")
 
+/** The Filter menu's Type icons (index 1 Connectors, 2 Skills). */
+private fun catalogTabIcon(i: Int): Int = if (i == 1) DesignR.drawable.ph_plugs_connected else DesignR.drawable.ph_sparkle
+
 /**
  * The Catalog (iOS twin; settings section id stays `customize`): search, All / Connectors / Skills, an Interactive filter, and the sections
  * Your connections, Most used, Trending, New and Categories. A row opens [CatalogDetail]. Skills and plugins already on the computer, and the
@@ -399,6 +401,8 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
     var open by remember { mutableStateOf<CatEntry?>(null) }
     val scroll = rememberScrollState()
     var more by remember { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
     val (load, reload) = rememberLoad(Triple(query.trim(), category, interactive)) {
         if (query.isNotBlank()) kotlinx.coroutines.delay(250) // a pause in typing, not a request per key
         CatalogClient.list(query, category, interactive)
@@ -407,7 +411,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
     LaunchedEffect(load) {
         if (category == null && !interactive && query.isBlank()) (load as? Load.Ready)?.let { r -> cats = r.value.flatMap { it.categories }.distinct().sorted() }
     }
-    BackHandler { if (open != null) open = null else if (more != null) more = null else onBack() }
+    BackHandler { if (open != null) open = null else if (more != null) more = null else if (searching) { query = ""; searching = false } else onBack() }
     open?.let { CatalogDetail(host, it) { open = null }; return }
     when (more) {
         "mcp" -> { McpPage(host) { more = null }; return }
@@ -431,20 +435,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                 if (host.account == null) {
                     StateBox("Sign in to browse the Catalog", "Connectors and skills belong to your account.", "Sign in", host.onClose)
                 } else {
-                    CustomizeSearch(query, "Search the Catalog", { query = it }, Modifier.fillMaxWidth())
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SlidingTabRow(CATALOG_TABS, tab, { tab = it }, Modifier.weight(1f))
-                        Box(
-                            Modifier.heightIn(min = 44.dp).clickable(role = Role.Switch) { interactive = !interactive }.testTag("catalogInteractive")
-                                .semantics { contentDescription = "Interactive only" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(Modifier.clip(RoundedCornerShape(50)).background(if (interactive) c.textPrimary else c.fillNeutral).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                                androidx.compose.material3.Text("Interactive", color = if (interactive) c.bgPrimary else c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            }
-                        }
-                    }
-                    CatalogBody(load, reload, tab, query, category, interactive, cats, yours, { category = it }) { open = it }
+                    CatalogBody(load, reload, tab, query, category, interactive, yours) { open = it }
                     SLabel("On your computer")
                     CCard {
                         SRow("Skills", "catalog_more_skills", icon = DesignR.drawable.ph_plugs_connected_thin, onClick = { more = "skills" })
@@ -467,9 +458,35 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
         // A1: Catalog docks 12 dp after the round back button, which reports its edge with dockLeadAnchor.
         CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {
             DockingBlockTitle("Catalog", dockOffset, barCenter = 26.dp, modifier = Modifier.fillMaxSize(), top = 56.dp)
-            Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+            // Item 9: Search drops the field in at the very top in place of the bar; Cancel clears and closes it.
+            if (searching) com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search the Catalog", "catalogSearchField", onCancel = { query = ""; searching = false }) { query = it }
+            else Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
                 GlassCircleButton(onClick = onBack, contentDescription = "Back", modifier = Modifier.dockLeadAnchor().testTag("settingsBack")) {
                     Icon(painterResource(DesignR.drawable.ph_caret_left), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+                }
+                // G1 + item 19: plain Search and Filter icons. Filter holds Type (All, Connectors, Skills: the old tabs),
+                // Show (Interactive only) and Category. A picked type shows its icon on coral; Interactive or a category sets the dot.
+                if (host.account != null) Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search the Catalog", "catalogSearch") { searching = true }
+                    com.allternit.feature.artifacts.LibraryFilterMenu(
+                        open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter the Catalog", testTag = "catalogFilter",
+                        activeIcon = if (tab == 0) null else catalogTabIcon(tab),
+                        dot = interactive || category != null,
+                    ) {
+                        com.allternit.feature.artifacts.LibraryFilterTitle("Type")
+                        CATALOG_TABS.forEachIndexed { i, label ->
+                            com.allternit.feature.artifacts.LibraryFilterRow(label, if (i == 0) DesignR.drawable.ph_squares_four else catalogTabIcon(i), tab == i, "catalogTab_$i") { tab = i }
+                        }
+                        com.allternit.feature.artifacts.LibraryFilterTitle("Show")
+                        com.allternit.feature.artifacts.LibraryFilterRow("Interactive only", DesignR.drawable.ph_sparkle, interactive, "catalogInteractive") { interactive = !interactive }
+                        if (cats.isNotEmpty()) {
+                            com.allternit.feature.artifacts.LibraryFilterTitle("Category")
+                            com.allternit.feature.artifacts.LibraryFilterRow("All", DesignR.drawable.ph_squares_four, category == null, "catalogCategory_all") { category = null }
+                            cats.forEach { cat ->
+                                com.allternit.feature.artifacts.LibraryFilterRow(cat.replaceFirstChar { ch -> ch.uppercase() }, DesignR.drawable.ph_stack, category == cat, "catalogCategory_$cat") { category = cat }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -481,7 +498,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
 @Composable
 private fun CatalogBody(
     load: Load<List<CatEntry>>, retry: () -> Unit, tab: Int, query: String, category: String?, interactive: Boolean,
-    cats: List<String>, yours: Load<JsonElement>, onCategory: (String?) -> Unit, onOpen: (CatEntry) -> Unit,
+    yours: Load<JsonElement>, onOpen: (CatEntry) -> Unit,
 ) {
     LoadView(load, retry, "load the Catalog") { all ->
         val entries = all.filter { tab == 0 || (tab == 1 && !it.isSkill) || (tab == 2 && it.isSkill) }
@@ -504,13 +521,6 @@ private fun CatalogBody(
             CatalogSection("Trending", entries.filter { it.trending }.take(5), onOpen)
             CatalogSection("New", entries.filter { it.isNew }.take(5), onOpen)
         }
-        SLabel("Categories")
-        if (cats.isNotEmpty()) FilterPills(
-            options = listOf("All") + cats.map { it.replaceFirstChar { ch -> ch.uppercase() } },
-            selectedIndex = if (category == null) 0 else cats.indexOf(category) + 1,
-            onSelect = { onCategory(if (it == 0) null else cats[it - 1]) },
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
         if (filtered) {
             if (entries.isEmpty()) StateBox("Nothing matches", "Try another word or turn a filter off.", null, null, art = com.allternit.core.design.EmptyArtKind.Search)
             else CatalogSection(null, entries, onOpen)

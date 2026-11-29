@@ -153,21 +153,21 @@ fun ChatRuntimeChip(
             is RegistryState.Error -> RegistryNotice("Couldn't load the runtimes. ${s.message}") { scope.launch { RuntimeRegistry.load(context, force = true) } }
             else -> null
         }
-        RuntimeBrainSheet(
-            model, plainChat = true, note = null, onDismiss = { open = false },
-            onOpenModelPicker = onOpenModelPicker?.let { go -> { open = false; go() } },
+        RuntimeSheet(
+            model, showBot = false, onDismiss = { open = false },
+            onOpenConnections = ChatRuntime.onPair?.let { go -> { open = false; go() } },
             onChange = { ch ->
                 // A brain pick writes the shell's model selection; a runtime pick starts a chat on it.
+                if (ch.layer == null) return@RuntimeSheet // a thinking-level change: the chat's composer owns effort
                 if (ch.layer == AgentLayer.Brain) {
                     val ref = ch.botBrain["modelRef"] as? JsonObject
                     val key = "${ref.s("providerID")}/${ref.s("modelID")}"
                     brains.firstOrNull { it.key == key }?.let(onBrainSwitch)
-                    open = false
-                    return@RuntimeBrainSheet
+                    return@RuntimeSheet
                 }
-                val id = (ch.botBrain["runtime"] as? JsonPrimitive)?.content ?: return@RuntimeBrainSheet
-                val r = runtimes.runtime(id) ?: return@RuntimeBrainSheet
-                if (r.id == current.id) { open = false; return@RuntimeBrainSheet }
+                val id = (ch.botBrain["runtime"] as? JsonPrimitive)?.content ?: return@RuntimeSheet
+                val r = runtimes.runtime(id) ?: return@RuntimeSheet
+                if (r.id == current.id) { open = false; return@RuntimeSheet }
                 checking = r.id
                 blocked = null
                 scope.launch {
@@ -181,7 +181,7 @@ fun ChatRuntimeChip(
                     if (res == null) { switched?.let(onBrainSwitch); open = false } else blocked = r to res
                 }
             },
-            registryNotice = notice, brainsLoading = false,
+            note = null, registryNotice = notice, brainsLoading = false,
             top = if (com.allternit.feature.chat.PendingStart.backend == null) null else ({
                 com.allternit.feature.chat.PickGroup {
                     com.allternit.feature.chat.PickRow(

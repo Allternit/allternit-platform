@@ -10,6 +10,8 @@ export interface BotsPaneKeyHandlers {
   openSelected(): void
   /** n — prompt for name/title and create a bot. */
   createNew(): void
+  /** t — new bot from an Allternit template (or view a team). */
+  openTemplates?(): void
   /** d — delete the selected bot (inline y/n confirm). */
   deleteSelected(): void
   /** r — refresh roster rows. */
@@ -59,6 +61,10 @@ export function handleBotsPaneKey(
   switch (input) {
     case 'n':
       handlers.createNew()
+      return true
+    case 't':
+      if (!handlers.openTemplates) return false
+      handlers.openTemplates()
       return true
     case 'd':
       handlers.deleteSelected()

@@ -156,6 +156,7 @@ struct CodeModeView: View {
                 (darkChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea()
             }
         }
+        .preference(key: TerminalChromeKey.self, value: darkChrome)
         .overlay {
             if let opening = sessionsView, !zoomsFromIcon {
                 sessionsViewContent(opening)
@@ -253,12 +254,28 @@ struct CodeModeView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
+            } else if inThread {
+                // I21: "‹ Sessions" goes back to the sessions overview in one tap.
+                Button(action: backToSessions) {
+                    HStack(spacing: 2) {
+                        Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
+                        Text("Sessions").font(.system(size: 16))
+                    }
+                    .foregroundColor(ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back to Sessions")
             } else {
                 // Tap opens the drawer; hold fans the modes out (C8).
                 PhoneMenuButton(tint: ink, glyphSize: 19, onOpen: openDrawer)
             }
 
-            Spacer(minLength: 4)
+            // G1: the wordmark / session title sits left, after the menu.
+            headerTitle(ink: ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             // Panes belong to a session: only once the thread has one.
             if inThread && activeSessionId != nil && !shellOpen {
@@ -267,17 +284,19 @@ struct CodeModeView: View {
             // Code home and threads: the Code sessions view, grown out of
             // this icon. The shell has none (Back instead).
             if !shellOpen {
-                CodeSessionsButton(tint: ink) { openSessionsView() }
-                    .modifier(CodeSessionsZoomSource(namespace: sessionsZoom))
+                if inThread {
+                    sessionActionsMenu(ink: ink)
+                } else {
+                    CodeSessionsButton(tint: darkChrome ? .white : ink) { openSessionsView() }
+                        .modifier(CodeSessionsZoomSource(namespace: sessionsZoom))
+                }
+                // Code <-> Terminal, always visible (it left the composer).
+                CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)
             }
         }
         .padding(.horizontal, 6)
-        .frame(height: 52)
-        .overlay {
-            headerTitle(ink: ink)
-                .padding(.horizontal, inThread && activeSessionId != nil && !shellOpen ? 100 : 56)
-        }
-        .background(darkChrome ? TerminalPalette.background : Color("BgPrimary"))
+        .frame(height: PhoneHeaderMetrics.barHeight)
+        .background((darkChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea(edges: .top))
     }
 
     /// Between ☰ and the right icons: the gizzi code lockup on the launchpad,
@@ -289,22 +308,33 @@ struct CodeModeView: View {
             ShellHeaderTitle(ink: ink)
         } else if inThread {
             Menu {
-                Button(action: beginRename) { Label("Rename", systemImage: "pencil") }
-                if let activeSessionId {
-                    Button(action: { UIPasteboard.general.string = activeSessionId }) {
-                        Label("Copy session ID", systemImage: "doc.on.doc")
+                // I21: jump to any session.
+                ForEach(codeSessions.prefix(15)) { session in
+                    Button { open(sessionId: session.id) } label: {
+                        if session.id == activeSessionId {
+                            Label(session.displayTitle, systemImage: "checkmark")
+                        } else {
+                            Text(session.displayTitle)
+                        }
                     }
                 }
-                Button { isBackgroundPresented = true } label: { Label("Background", systemImage: "paintbrush") }
                 Divider()
-                Button(role: .destructive, action: archiveActive) { Label("Archive", systemImage: "archivebox") }
+                Button(action: backToSessions) { Label("All sessions", systemImage: "list.bullet") }
             } label: {
                 HStack(spacing: 5) {
-                    Text(threadTitle)
-                        .font(.system(size: 15, weight: .semibold, design: terminalLook ? .monospaced : .default))
-                        .foregroundColor(ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(threadTitle)
+                            .font(.system(size: 15, weight: .semibold, design: terminalLook ? .monospaced : .default))
+                            .foregroundColor(ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if let status = activeSessionStatus {
+                            Text(status)
+                                .font(.system(size: 11))
+                                .foregroundColor(ink.opacity(0.6))
+                                .lineLimit(1)
+                        }
+                    }
                     if let branch = activeWorktreeBranch {
                         HStack(spacing: 3) {
                             Image(systemName: "arrow.triangle.branch")
@@ -328,11 +358,80 @@ struct CodeModeView: View {
             .disabled(activeSessionId == nil)
             .accessibilityLabel("Session: \(threadTitle)")
         } else {
-            // Launchpad: the GIZZI CODE wordmark. The computer's name sits by
-            // the computer icon in the composer's deck row.
-            ShellWordmark(mode: .code)
+            // Launchpad: the GIZZI CODE wordmark; tap opens Code's pages
+            // (Projects, Artifacts, Automation Tasks), like Home.
+            PhoneWordmarkPages(mode: .code)
                 .accessibilityAddTraits(.isHeader)
         }
+    }
+
+    /// The session's status line under its name.
+    private var activeSessionStatus: String? {
+        guard let activeSessionId, let session = sessions.first(where: { $0.id == activeSessionId }) else { return nil }
+        if session.needsInput { return "Needs input" }
+        if session.readyForReview { return "Ready for review" }
+        return "Active"
+    }
+
+    /// ⋯ on the session page: Rename, Pin, Fork, Delete (nothing else).
+    private func sessionActionsMenu(ink: Color) -> some View {
+        Menu {
+            Button(action: beginRename) { Label("Rename", systemImage: "pencil") }
+            Button(action: togglePinActive) {
+                Label(activeIsPinned ? "Unpin" : "Pin", systemImage: activeIsPinned ? "pin.slash" : "pin")
+            }
+            Button(action: forkActive) { Label("Fork", systemImage: "arrow.triangle.branch") }
+            Divider()
+            Button(role: .destructive) { if let activeSessionId { deleteSession(activeSessionId) } } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 17))
+                .foregroundColor(ink)
+                .frame(width: 44, height: 44)
+        }
+        .disabled(activeSessionId == nil)
+        .accessibilityLabel("Session actions")
+    }
+
+    private var activeIsPinned: Bool {
+        guard let activeSessionId else { return false }
+        return RailPinsStore.shared.isPinned(activeSessionId)
+    }
+
+    private func togglePinActive() {
+        guard let activeSessionId else { return }
+        Haptics.light()
+        RailPinsStore.shared.toggle(id: activeSessionId, kind: "code", mode: "code")
+    }
+
+    /// Same as the web's fork: a new session named "<name> (fork)" that
+    /// records `forkedFrom`, then opens it.
+    private func forkActive() {
+        guard let activeSessionId,
+              let source = sessions.first(where: { $0.id == activeSessionId }) else { return }
+        Task {
+            do {
+                let forked = try await AgentChatClient().createSession(
+                    name: "\(source.displayTitle) (fork)",
+                    originSurface: AppMode.code.originSurface,
+                    sessionMode: agentModeStore.sessionMode(for: .code),
+                    projectId: source.projectId,
+                    extraMetadata: ["forkedFrom": source.id]
+                )
+                await loadSessions()
+                open(sessionId: forked.id)
+            } catch {
+                actionError = FriendlyErrorMessage.from(error.localizedDescription)
+            }
+        }
+    }
+
+    /// "‹ Sessions": leave the thread and show the sessions overview.
+    private func backToSessions() {
+        newThread()
+        openSessionsView()
     }
 
     /// The branch of the worktree this session runs in (`metadata.worktree`).

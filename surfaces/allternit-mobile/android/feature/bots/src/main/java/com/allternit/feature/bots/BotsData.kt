@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.allternit.core.api.ApiCall
+import com.allternit.core.api.ApiJson
 import com.allternit.core.api.ApiResult
 import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.bool
@@ -16,7 +18,9 @@ import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.parseTime
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ChatBackend
+import com.allternit.feature.chat.RelayPick
 import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.RuntimeRelay
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -211,7 +215,27 @@ data class MarketplaceListing(
 data class AgentTemplate(val id: String, val name: String, val description: String, val category: String?)
 
 /** iOS AutomationRoutine (the scheduled ones `automation/routines` returns). */
-data class AutomationRoutine(val id: String, val name: String, val agentId: String?, val scheduleType: String?, val scheduleExpression: String, val isEnabled: Boolean)
+data class AutomationRoutine(val id: String, val name: String, val agentId: String?, val scheduleType: String?, val scheduleExpression: String, val isEnabled: Boolean, val eventTrigger: String? = null)
+
+/** Plain label for an event routine's trigger (web eventRoutineLabel, bot-routine.service.ts:494). */
+fun eventRoutineLabel(event: String): String = when (event) {
+    "pull_request.merged" -> "When a pull request merges"
+    "pull_request.opened" -> "When a pull request opens"
+    "booking.created" -> "When a booking comes in"
+    else -> "When $event happens"
+}
+
+/** A webhook trigger on the runtime (web WebhookTrigger, webhook-api.ts:20), cut to what the routine check reads. */
+data class WebhookTriggerRow(val id: String, val botId: String?, val eventType: String, val executionMode: String, val active: Boolean)
+
+/** True when an active ROUTINE trigger targets this bot and covers the event; `pull_request` / `pull_request.closed` also cover merged (web hasWebhookForEvent, bot-routine.service.ts:503). */
+fun hasWebhookForEvent(botId: String, event: String, triggers: List<WebhookTriggerRow>): Boolean = triggers.any { t ->
+    t.executionMode == "ROUTINE" && t.active && t.botId == botId &&
+        (t.eventType == event || (event == "pull_request.merged" && (t.eventType == "pull_request" || t.eventType == "pull_request.closed")))
+}
+
+/** A freshly created trigger: the address (when the runtime has one) and the secret, shown once. */
+data class CreatedWebhook(val id: String, val address: String?, val secret: String?, val name: String = "", val targetAgentId: String? = null)
 
 /** iOS AgentSession (the rows `agent-sessions` returns), cut to what Bots mode reads. */
 data class BotSessionRow(val id: String, val name: String, val agentId: String?, val agentName: String?, val messageCount: Int, val updatedAt: String)
@@ -296,7 +320,9 @@ object BotsApi {
     }
 
     suspend fun createFromTemplate(templateId: String): BotsResult<String> =
-        when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot")) {
+        if (templateId.startsWith(BundledTemplates.ID_PREFIX)) {
+            BundledTemplates.createBody(templateId)?.let { createAgent(it) } ?: BotsResult.Failed("This template can't be created on this device.")
+        } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot")) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.child("agent")?.str("id") ?: r.value.obj?.str("agent_id") ?: r.value.obj?.str("id").orEmpty())
             is BotsResult.Failed -> r
         }
@@ -395,6 +421,10 @@ object BotsApi {
 
     suspend fun fetch(path: String, doing: String): BotsResult<JsonElement> = get(path, doing) { it }
 
+    /** GET bots/:id/report-card. A 404 comes back as Failed(status = 404): the route is not deployed, hide the card. */
+    suspend fun reportCard(botId: String, days: Int = 30): BotsResult<ReportCardData> =
+        get("bots/${esc(botId)}/report-card?days=$days", "load the report card") { ReportCardData.parse(it) }
+
     // Memory and channels
     suspend fun listMemories(botId: String): BotsResult<List<BotMemoryItem>> = get("cowork/memory?bot=${esc(botId)}&limit=200", "load memory") { j ->
         j.listUnder("memories").mapNotNull { o -> BotMemoryItem(o.str("id") ?: return@mapNotNull null, o.str("content").orEmpty(), o.str("type") ?: "fact", o.str("source"), o.str("created_at").orEmpty()) }
@@ -460,7 +490,59 @@ object BotsApi {
         j.listUnder("routines").mapNotNull { o ->
             AutomationRoutine(o.str("id") ?: return@mapNotNull null, o.str("name").orEmpty(), o.str("agentId") ?: o.str("agent_id"),
                 o.str("scheduleType") ?: o.str("schedule_type"), o.str("scheduleExpression") ?: o.str("schedule_expression").orEmpty(),
-                (o.bool("isEnabled") ?: o.bool("enabled")) != false)
+                (o.bool("isEnabled") ?: o.bool("enabled")) != false,
+                (o.child("config").str("trigger") ?: o.str("trigger"))?.takeIf { it.isNotEmpty() && it != "startup" })
+        }
+    }
+
+    suspend fun listWebhookTriggers(): BotsResult<List<WebhookTriggerRow>> = get("webhook-triggers", "load webhook triggers") { j ->
+        j.listUnder("triggers").mapNotNull { o ->
+            WebhookTriggerRow(o.str("id") ?: return@mapNotNull null, o.str("target_bot_id") ?: o.str("target_agent_id"),
+                o.str("event_type").orEmpty(), o.str("execution_mode").orEmpty(), o.bool("active") != false)
+        }
+    }
+
+    /** `POST webhook-triggers` with the web createWebhookTrigger body (webhook-api.ts:102, Webhooks.tsx:303): mode ROUTINE. */
+    suspend fun createRoutineWebhook(name: String, source: String, event: String, botId: String): BotsResult<CreatedWebhook> =
+        when (val r = send("POST", "webhook-triggers", buildJsonObject {
+            put("name", name); put("source", source); put("event_type", event); put("target_bot_id", botId)
+            put("prompt_template", JsonNull); put("execution_mode", "ROUTINE"); put("verify", if (source == "github") "github" else "allternit")
+        }, "set up the webhook")) {
+            is BotsResult.Ok -> {
+                val o = r.value.obj
+                val t = o.child("trigger")
+                BotsResult.Ok(CreatedWebhook(t.str("id").orEmpty(), t.str("public_url"), o.str("secret"), t.str("name") ?: name, t.str("target_agent_id")))
+            }
+            is BotsResult.Failed -> r
+        }
+
+    /**
+     * The public address step (web createWebhookAddress, webhook-api.ts:177): cloud-api `POST /api/v1/channel-inbound-routes`
+     * {runtimeId, provider:'webhook_trigger', label, botId} -> {id, url}, then `PATCH webhook-triggers/:id` {route_id, public_url}.
+     * Returns the public url. Safe to re-run: it is also the Retry.
+     */
+    suspend fun createWebhookAddress(relay: RuntimeRelay, hook: CreatedWebhook, botId: String): BotsResult<String> {
+        val runtimeId = when (val pick = relay.resolve()) {
+            is RelayPick.Computer -> pick.runtimeId
+            else -> return BotsResult.Failed("Connect a computer to get a public address.")
+        }
+        val url = LibraryNet.config.cloudBaseUrl.newBuilder().addPathSegments("api/v1/channel-inbound-routes").build()
+        val body = buildJsonObject {
+            put("runtimeId", runtimeId); put("provider", "webhook_trigger"); put("label", hook.name); put("botId", hook.targetAgentId ?: botId)
+        }.toString()
+        val route = when (val r = ApiCall.execute(LibraryNet.okHttp, ApiJson.default, ApiCall.request("POST", url, body), JsonElement.serializer())) {
+            is ApiResult.Ok -> r.value.obj
+            is ApiResult.HttpError -> return BotsResult.Failed(
+                if (r.status == 401 || r.status == 403) "Your Allternit sign-in has expired. Sign out and back in, then try again."
+                else "Couldn't make a public address (${r.status}).", r.status)
+            is ApiResult.Network -> return BotsResult.Failed("You're offline. Check your connection and try again.")
+            is ApiResult.Decode -> return BotsResult.Failed("Couldn't make a public address.")
+        }
+        val routeId = route.str("id"); val publicUrl = route.str("url")
+        if (routeId == null || publicUrl == null) return BotsResult.Failed("Couldn't make a public address.")
+        return when (val p = send("PATCH", "webhook-triggers/${esc(hook.id)}", buildJsonObject { put("route_id", routeId); put("public_url", publicUrl) }, "save the public address")) {
+            is BotsResult.Ok -> BotsResult.Ok(publicUrl)
+            is BotsResult.Failed -> p
         }
     }
 

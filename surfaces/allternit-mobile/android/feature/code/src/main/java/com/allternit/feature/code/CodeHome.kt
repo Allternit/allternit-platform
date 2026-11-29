@@ -69,6 +69,8 @@ import kotlinx.coroutines.launch
 import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.InlineEmpty
+import androidx.compose.ui.semantics.contentDescription
+import com.allternit.feature.artifacts.LibraryNewPill
 
 /*
  * Code mode (iOS CodeModeView, CodeOverviewSheet, PhoneCodeSessionsView, CodeRuntimePairingView).
@@ -225,13 +227,13 @@ private fun SessionRow(s: CodeSessionRow, onMore: (() -> Unit)? = null, onClick:
 
 /** Routes the Code tools to their screens, full screen over the shell. */
 @Composable
-fun CodeRouteScreen(host: CodeHost, store: CodeStore, route: CodeRoute, onRoute: (CodeRoute) -> Unit, onClose: () -> Unit) {
+fun CodeRouteScreen(host: CodeHost, store: CodeStore, route: CodeRoute, onRoute: (CodeRoute) -> Unit, onClose: () -> Unit, onNewSession: (() -> Unit)? = null) {
     when (route) {
         CodeRoute.Terminal -> TerminalScreen(store.terminal, host.backend, onBack = onClose, onOpenPorts = { onRoute(CodeRoute.Ports(it)) }, onConnect = { onRoute(CodeRoute.Computer) })
         CodeRoute.Files -> FileBrowserScreen(host.backend, null, onBack = onClose)
         is CodeRoute.Changes -> SessionDiffScreen(host.backend, route.sessionId, onBack = onClose)
         is CodeRoute.Ports -> DevServerPortsScreen(host.backend, route.ptyId, onBack = { onRoute(CodeRoute.Terminal) })
-        CodeRoute.Overview -> CodeOverviewScreen(host, store, onRoute = onRoute, onBack = onClose, onOpen = { host.openSession(it); onClose() })
+        CodeRoute.Overview -> CodeOverviewScreen(host, store, onRoute = onRoute, onBack = onClose, onOpen = { host.openSession(it); onClose() }, onNewSession = onNewSession)
         CodeRoute.Computer -> CodeComputerScreen(host, onBack = onClose)
         CodeRoute.Usage -> CodeUsageScreen(host, onBack = onClose)
         CodeRoute.Scheduled -> CodeScheduledScreen(host, onBack = onClose)
@@ -247,11 +249,13 @@ fun CodeRouteScreen(host: CodeHost, store: CodeStore, route: CodeRoute, onRoute:
  * without their routes, with no computer, or signed out.
  */
 @Composable
-internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (CodeRoute) -> Unit, onBack: () -> Unit, onOpen: (String) -> Unit) {
+internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (CodeRoute) -> Unit, onBack: () -> Unit, onOpen: (String) -> Unit, onNewSession: (() -> Unit)? = null) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var filter by remember { mutableStateOf<CodeSessionStatus?>(null) }
     var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
     var acting by remember { mutableStateOf<CodeSessionRow?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     // List · Grid · Deck (iOS OverviewLayoutSwitch), kept across launches; the computer sections follow it.
@@ -286,20 +290,36 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
         query.isEmpty() || OnYourComputer.displayName(it).contains(query, ignoreCase = true) || it.cwd.contains(query, ignoreCase = true)
     }
     val computerSections = terminals.isNotEmpty() || external.isNotEmpty()
+    val statuses = listOf(CodeSessionStatus.NeedsInput, CodeSessionStatus.Working, CodeSessionStatus.ReadyForReview, CodeSessionStatus.Done, CodeSessionStatus.Archived)
     CodeScaffold(title = "Code threads", subtitle = "${all.count { it.status != CodeSessionStatus.Archived }} threads", onBack = onBack, backTag = "codeOverviewBack",
-        trailing = { com.allternit.feature.artifacts.LayoutCycleButton(LibraryLayout.entries, layout, { it.label }, { layout = it; LibraryLayout.save(context, "code_overview", it) }, tag = "codeOverviewLayoutCycle") },
-        dockScroll = rememberDockOffset(listState)) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(12.dp)) {
-            if (query.isEmpty()) Text("Search threads", color = c.textTertiary, fontSize = 15.sp)
-            BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp), cursorBrush = SolidColor(c.accentCode), modifier = Modifier.fillMaxWidth().testTag("codeOverviewSearch"))
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CodePill("All", testTag = "codeFilter-all", filled = filter == null) { filter = null }
-            listOf(CodeSessionStatus.NeedsInput, CodeSessionStatus.Working, CodeSessionStatus.ReadyForReview, CodeSessionStatus.Done, CodeSessionStatus.Archived).forEach { st ->
-                val n = all.count { it.status == st }
-                CodePill("${st.label} $n", testTag = "codeFilter-${st.name}", filled = filter == st) { filter = st }
+        trailing = {
+            // G1: plain Search and Filter icons. Item 9: Search drops the field in at the top; item 19: one Filter menu
+            // (Status, then View with the one cycling layout button). A picked status shows its icon on coral.
+            com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search threads", "codeOverviewSearchButton") { searching = true }
+            com.allternit.feature.artifacts.LibraryFilterMenu(
+                open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter threads", testTag = "codeOverviewFilter",
+                activeIcon = filter?.let(::statusIcon),
+            ) {
+                com.allternit.feature.artifacts.LibraryFilterTitle("Status")
+                com.allternit.feature.artifacts.LibraryFilterRow("All", DesignR.drawable.ph_squares_four, filter == null, "codeFilter-all") { filter = null }
+                statuses.forEach { st ->
+                    val n = all.count { it.status == st }
+                    com.allternit.feature.artifacts.LibraryFilterRow("${st.label} \u00b7 $n", statusIcon(st), filter == st, "codeFilter-${st.name}") { filter = st }
+                }
+                com.allternit.feature.artifacts.LibraryFilterTitle("View")
+                Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
+                    com.allternit.feature.artifacts.LayoutCycleButton(LibraryLayout.entries, layout, { it.label }, { layout = it; LibraryLayout.save(context, "code_overview", it) }, tag = "codeOverviewLayoutCycle")
+                }
             }
-        }
+        },
+        topSearch = if (searching) ({
+            com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search threads", "codeOverviewSearch", onCancel = { query = ""; searching = false }) { query = it }
+        }) else null,
+        // G1: no New in the header; the dark "+ New session" pill bottom-right hides while the list scrolls down.
+        overlay = if (onNewSession != null) ({
+            LibraryNewPill("New session", "codeOverviewNewSession", hidden = rememberListScrollHidden(listState), onClick = onNewSession)
+        }) else null,
+        dockScroll = rememberDockOffset(listState)) {
         deleteError?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("codeOverviewDeleteError")) }
         live.notice?.let { Text(it, color = AllternitStatic.StatusWarning, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("codeOverviewNotice")) }
         if (shown.isEmpty() && !computerSections) {
@@ -325,7 +345,7 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
                 }
                 if (external.isNotEmpty()) {
                     item(key = "computer-label") { SectionLabel("On your computer") }
-                    overviewCells(layout, external, { "live-${it.sessionId}" }) { s, _ -> OnYourComputerRow(s, live, openTerminal) }
+                    overviewCells(layout, external, { "live-${it.sessionId}" }) { s, cell -> OnYourComputerRow(s, live, openTerminal, layout = com.allternit.core.design.SessionCardLayout.valueOf(cell.name)) }
                 }
                 if (computerSections) item(key = "threads-label") { SectionLabel("Threads") }
                 if (shown.isEmpty()) {
@@ -589,4 +609,148 @@ fun CodeThreadTools(host: CodeHost, sessionId: String?, onRoute: (CodeRoute) -> 
             }
         }
     }
+}
+
+/** What the Code session page's top bar acts on (A20; iOS CodeModeView sessionActionsMenu). */
+class CodeSessionBarActions(
+    val pinned: Boolean,
+    val onTogglePin: () -> Unit,
+    /** Returns an error sentence, or null when renamed. */
+    val onRename: suspend (String) -> String?,
+    /** Forks the thread as "<name> (fork)" and opens it; returns an error sentence, or null. */
+    val onFork: suspend () -> String?,
+    val onDelete: () -> Unit,
+    /** "‹ Sessions": leave the thread for the sessions overview. */
+    val onBack: () -> Unit,
+    val onJump: (String) -> Unit,
+)
+
+/**
+ * The Code session page's 52 dp top bar (A20, iOS I21): "‹ Sessions" back in one tap, the session name with its status
+ * opening a jump list to any session, and ⋯ = Rename, Pin, Fork, Delete. Top right holds only the Terminal switch
+ * (G1) and ⋯.
+ */
+@Composable
+fun CodeSessionBar(
+    title: String,
+    sessionId: String?,
+    sessions: List<CodeSessionRow>,
+    actions: CodeSessionBarActions,
+    onTerminal: () -> Unit,
+) {
+    val c = AllternitTheme.colors
+    val view = androidx.compose.ui.platform.LocalView.current
+    val scope = rememberCoroutineScope()
+    var jumpOpen by remember { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val status = sessions.firstOrNull { it.id == sessionId }?.status?.label.orEmpty().ifEmpty { "Active" }
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.height(44.dp).clip(RoundedCornerShape(22.dp))
+                .testTag("codeSessionBack")
+                .clickable(role = Role.Button, onClickLabel = "Back to Sessions") { Haptics.perform(view, Haptics.Kind.Tap); actions.onBack() }
+                .padding(horizontal = 8.dp)
+                .semantics { contentDescription = "Back to Sessions" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("‹", color = c.textPrimary, fontSize = 26.sp, modifier = Modifier.padding(end = 4.dp))
+            Text("Sessions", color = c.textPrimary, fontSize = 16.sp, maxLines = 1)
+        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.clip(RoundedCornerShape(12.dp)).testTag("codeSessionJump")
+                    .clickable(role = Role.Button, onClickLabel = "Jump to a session") { jumpOpen = true }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    title.ifBlank { "Session" } + " ▾", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(status, color = c.textSecondary, fontSize = 11.sp, maxLines = 1)
+            }
+            androidx.compose.material3.DropdownMenu(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }, containerColor = c.bgPrimary) {
+                sessions.filter { it.status != CodeSessionStatus.Archived }.take(15).forEach { s ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text((if (s.id == sessionId) "✓ " else "") + s.title.ifBlank { "Session" } + s.status.label.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                        onClick = { jumpOpen = false; if (s.id != sessionId) actions.onJump(s.id) },
+                        modifier = Modifier.testTag("codeSessionJump-${s.id}"),
+                    )
+                }
+                androidx.compose.material3.DropdownMenuItem(text = { Text("All sessions") }, onClick = { jumpOpen = false; actions.onBack() }, modifier = Modifier.testTag("codeSessionJumpAll"))
+            }
+        }
+        Row(Modifier, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            CodeTerminalSwitch(onTerminal)
+            Box {
+                Box(
+                    Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).testTag("codeSessionMore")
+                        .clickable(enabled = sessionId != null, role = Role.Button, onClickLabel = "Session actions") { moreOpen = true }
+                        .semantics { contentDescription = "Session actions" },
+                    contentAlignment = Alignment.Center,
+                ) { Text("⋯", color = c.textPrimary, fontSize = 22.sp) }
+                androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }, containerColor = c.bgPrimary) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Rename") }, onClick = { moreOpen = false; renaming = true }, modifier = Modifier.testTag("codeSessionRename"))
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(if (actions.pinned) "Unpin" else "Pin") }, onClick = { moreOpen = false; actions.onTogglePin() }, modifier = Modifier.testTag("codeSessionPin"))
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Fork") }, onClick = { moreOpen = false; scope.launch { error = actions.onFork() } }, modifier = Modifier.testTag("codeSessionFork"))
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Delete", color = AllternitStatic.StatusError) }, onClick = { moreOpen = false; actions.onDelete() }, modifier = Modifier.testTag("codeSessionDelete"))
+                }
+            }
+        }
+    }
+    if (renaming) {
+        var name by remember { mutableStateOf(title) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text("Rename session") },
+            text = {
+                BasicTextField(
+                    value = name, onValueChange = { name = it }, singleLine = true,
+                    textStyle = TextStyle(color = c.textPrimary, fontSize = 16.sp), cursorBrush = SolidColor(c.textPrimary),
+                    modifier = Modifier.fillMaxWidth().testTag("codeSessionRenameField"),
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = name.isNotBlank() && name.trim() != title,
+                    onClick = { renaming = false; scope.launch { error = actions.onRename(name.trim()) } },
+                    modifier = Modifier.testTag("codeSessionRenameSave"),
+                ) { Text("Rename") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { renaming = false }) { Text("Cancel") } },
+        )
+    }
+    error?.let {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { error = null }, title = { Text("Couldn't finish") }, text = { Text(it) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { error = null }) { Text("OK") } },
+        )
+    }
+}
+
+/** The Filter menu's status icons. */
+private fun statusIcon(st: CodeSessionStatus): Int = when (st) {
+    CodeSessionStatus.NeedsInput -> DesignR.drawable.ph_warning_circle
+    CodeSessionStatus.Working -> DesignR.drawable.ph_hourglass
+    CodeSessionStatus.ReadyForReview -> DesignR.drawable.ph_eye
+    CodeSessionStatus.Done -> DesignR.drawable.ph_check_circle
+    CodeSessionStatus.Archived -> DesignR.drawable.ph_archive
+    CodeSessionStatus.Idle -> DesignR.drawable.ph_circle
+}
+
+/** True while the list scrolls down, false on scroll up (drives the New session pill's hide). */
+@Composable
+private fun rememberListScrollHidden(state: androidx.compose.foundation.lazy.LazyListState): Boolean {
+    var hidden by remember { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        var last = 0
+        androidx.compose.runtime.snapshotFlow { state.firstVisibleItemIndex * 100000 + state.firstVisibleItemScrollOffset }.collect { p ->
+            if (p > last + 8) hidden = true else if (p < last - 8) hidden = false
+            last = p
+        }
+    }
+    return hidden
 }

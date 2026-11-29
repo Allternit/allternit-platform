@@ -67,16 +67,25 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
 
 /**
- * The drawer (iOS HistorySidebarView, phone Arc drawer). Top line: the mode orb, the pixel
- * wordmark, Inbox and Search. Then the mode's rail rows and More, Recents with "View all ›" and
- * the filter, and a floating footer: the account avatar (Settings), the Phones button and the
- * mode's New pill.
+ * The drawer (iOS HistorySidebarView, phone Arc drawer), sessions only. Top line: the pixel
+ * wordmark, Needs you and Search. Then Recents with "View all ›" and the filter, the session
+ * rows (mode glyph, title, unread dot), and a floating footer: the account avatar (Settings)
+ * bottom-left and the dark New pill bottom-right. Pages (Projects, Artifacts, Automation Tasks,
+ * Customize, ACI rows, Phones, Meetings) live in the wordmark pages menu, not here.
  */
 @Composable
 internal fun ShellDrawer(
@@ -100,8 +109,6 @@ internal fun ShellDrawer(
     modifier: Modifier = Modifier,
 ) {
     val c = AllternitTheme.colors
-    val context = LocalContext.current
-    var hidden by remember(mode) { mutableStateOf(RailTabPrefs.hidden(context, mode)) }
     var status by remember { mutableStateOf(RecentsStatusFilter.All) }
     var date by remember { mutableStateOf(RecentsDateFilter.All) }
     val filtered = status != RecentsStatusFilter.All || date != RecentsDateFilter.All
@@ -115,19 +122,47 @@ internal fun ShellDrawer(
             }
         }
         .filter { s -> date.days?.let { d -> now - s.timestampMillis <= d * 86_400_000L } ?: true }
-    val rows = railRows(mode)
+    // Pull-to-search: pulling the list down past the top grows the search button; past
+    // PullSearchThreshold it is the blue Search pill (one haptic); release there opens search,
+    // an earlier release does nothing (iOS #3377).
+    val view = LocalView.current
+    val thresholdPx = with(LocalDensity.current) { PullSearchThreshold.toPx() }
+    var pull by remember { mutableFloatStateOf(0f) }
+    var armed by remember { mutableStateOf(false) }
+    val openSearch by androidx.compose.runtime.rememberUpdatedState(onSearch)
+    val pullConnection = remember(thresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // Scrolling back up while pulled shrinks the pull first.
+                if (pull > 0f && available.y < 0f) {
+                    val used = maxOf(available.y, -pull)
+                    pull += used
+                    armed = pull >= thresholdPx
+                    return Offset(0f, used)
+                }
+                return Offset.Zero
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+                pull += available.y * 0.6f
+                val now = pull >= thresholdPx
+                if (now && !armed) PolishHaptic.perform(view, PolishHaptic.Kind.Light)
+                armed = now
+                return Offset(0f, available.y)
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val open = armed
+                pull = 0f
+                armed = false
+                if (open) openSearch()
+                return Velocity.Zero
+            }
+        }
+    }
     Box(modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
-            DrawerHeader(mode = mode, onPickMode = onPickMode, botsWaiting = botsWaiting, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch)
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                items(rows.filter { it.id !in hidden }, key = { "rail-${it.id}" }) { row -> DrawerNavRow(row.label, row.icon, "drawerRow${row.id}") { onRow(row) } }
-                item(key = "rail-more") {
-                    MoreRow(rows = rows, hidden = hidden, onToggle = { id -> hidden = RailTabPrefs.toggle(context, mode, id) }, onApps = {
-                        onRow(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected))
-                    }, onMiniApps = {
-                        onRow(RailRow("mini-apps", "Mini Apps", DesignR.drawable.ph_puzzle_piece))
-                    })
-                }
+            DrawerHeader(mode = mode, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullProgress = (pull / thresholdPx).coerceIn(0f, 1f), pullArmed = armed)
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(pullConnection)) {
                 item(key = "recents-label") {
                     RecentsLabel(
                         filtered = filtered,
@@ -179,7 +214,7 @@ internal fun ShellDrawer(
                         )
                     }
                     else -> items(recents, key = { "s-${it.id}" }) { session ->
-                        RecentRow(session) { onOpenSession(session) }
+                        RecentRow(session, store, unread = store.isUnread(session)) { onOpenSession(session) }
                     }
                 }
                 // Room for the floating footer.
@@ -190,8 +225,6 @@ internal fun ShellDrawer(
             mode = mode,
             account = account,
             onSettings = onSettings,
-            onPhones = { onRow(RailRow("phones", "Phones", com.allternit.core.design.R.drawable.ph_device_mobile)) },
-            onMeetings = { onRow(RailRow("meetings", "Meetings", com.allternit.core.design.R.drawable.ph_video_camera)) },
             onNew = onNew,
             newOptions = newOptions,
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -201,7 +234,7 @@ internal fun ShellDrawer(
 
 /** `phone-drawer-top-modes`: the mode dial, the wordmark, Inbox and Search (iOS header). */
 @Composable
-private fun DrawerHeader(mode: ShellMode, onPickMode: (ShellMode) -> Unit, botsWaiting: Int, onInbox: () -> Unit, inboxCount: Int, onSearch: () -> Unit) {
+private fun DrawerHeader(mode: ShellMode, onInbox: () -> Unit, inboxCount: Int, onSearch: () -> Unit, pullProgress: Float = 0f, pullArmed: Boolean = false) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     Row(
@@ -209,11 +242,9 @@ private fun DrawerHeader(mode: ShellMode, onPickMode: (ShellMode) -> Unit, botsW
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // The regular four-mode switcher; Shelves opens only from the composer (or ACI) orb's hold.
-        DrawerModeOrb(mode = mode, botsWaiting = botsWaiting, onPickMode = onPickMode)
         // ShellWordmark: A://TERNIT on Home; Bots and ACI show their word alone (Eoj 2026-11-24).
         Box(
-            modifier = Modifier.padding(start = 6.dp).weight(1f).heightIn(min = 44.dp).testTag("shellWordmark${mode.raw}"),
+            modifier = Modifier.padding(start = 8.dp).weight(1f).heightIn(min = 44.dp).testTag("shellWordmark${mode.raw}"),
             contentAlignment = Alignment.CenterStart,
         ) {
             when {
@@ -240,9 +271,32 @@ private fun DrawerHeader(mode: ShellMode, onPickMode: (ShellMode) -> Unit, botsW
                 )
             }
         }
-        RoundButton(DesignR.drawable.ph_magnifying_glass, "Search chats, projects and bots", "drawerSearch", onSearch)
+        if (pullArmed) {
+            // Past the threshold: the blue Search pill; releasing the pull opens search, a tap does too.
+            Row(
+                modifier = Modifier
+                    .height(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF2563EB))
+                    .testTag("drawerSearch")
+                    .clickable(role = Role.Button, onClickLabel = "Search chats, projects and bots", onClick = onSearch)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(painterResource(DesignR.drawable.ph_magnifying_glass), contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Text("Search", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+        } else {
+            Box(Modifier.graphicsLayer { scaleX = 1f + 0.25f * pullProgress; scaleY = 1f + 0.25f * pullProgress }) {
+                RoundButton(DesignR.drawable.ph_magnifying_glass, "Search chats, projects and bots", "drawerSearch", onSearch)
+            }
+        }
     }
 }
+
+/** How far the rail list is pulled down before the search button becomes the Search pill (iOS pullThreshold 60). */
+private val PullSearchThreshold = 60.dp
 
 /** 40dp glass circle (`phone-round-btn`): Inbox and Search. */
 @Composable
@@ -250,74 +304,6 @@ private fun RoundButton(icon: Int, label: String, testTag: String, onClick: () -
     val c = AllternitTheme.colors
     GlassCircleButton(onClick = onClick, contentDescription = label, modifier = Modifier.testTag(testTag)) {
         Icon(painterResource(icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
-    }
-}
-
-/** A row's press highlight: the neutral fill while a finger is down, with the .98 row press scale. */
-@Composable
-private fun Modifier.rowPress(source: MutableInteractionSource): Modifier {
-    val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.98f else 1f, spring(dampingRatio = 0.7f, stiffness = 600f), label = "rowPress")
-    val fill = AllternitTheme.colors.fillNeutral
-    return this.graphicsLayer { scaleX = scale; scaleY = scale }.background(if (pressed) fill else Color.Transparent)
-}
-
-/** `phone-nav-row`: 50dp, 24dp glyph column, 17sp label. */
-@Composable
-private fun DrawerNavRow(label: String, icon: Int, testTag: String, dot: Boolean = false, onClick: () -> Unit) {
-    val c = AllternitTheme.colors
-    val view = LocalView.current
-    val source = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(AllternitRadii.MD))
-            .testTag(testTag)
-            .rowPress(source)
-            .clickable(interactionSource = source, indication = null, role = Role.Button) {
-                Haptics.perform(view, Haptics.Kind.Tap)
-                onClick()
-            }
-            .height(50.dp)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            Icon(painter = painterResource(icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(22.dp))
-            if (dot) Box(Modifier.align(Alignment.TopEnd).size(6.dp).clip(CircleShape).background(c.textPrimary))
-        }
-        Text(label, color = c.textPrimary, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** More: choose which rows show (shared with desktop), and Apps & Extensions (iOS moreRow). */
-@Composable
-private fun MoreRow(rows: List<RailRow>, hidden: Set<String>, onToggle: (String) -> Unit, onApps: () -> Unit, onMiniApps: () -> Unit) {
-    val c = AllternitTheme.colors
-    var open by remember { mutableStateOf(false) }
-    Box {
-        DrawerNavRow("More", com.allternit.core.design.R.drawable.ph_dots_three, "drawerRowmore", dot = rows.any { it.id in hidden }) { open = true }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-            Text("Show in rail", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-            rows.forEach { row ->
-                MenuRow(
-                    icon = row.icon,
-                    title = if (row.id in hidden) "${row.label} · Hidden" else row.label,
-                    checked = row.id !in hidden,
-                    testTag = "railTab${row.id}",
-                ) { onToggle(row.id) }
-            }
-            MenuRow(icon = DesignR.drawable.ph_plugs_connected, title = "Apps & Extensions", testTag = "railAppsExtensions") {
-                open = false
-                onApps()
-            }
-            MenuRow(icon = DesignR.drawable.ph_puzzle_piece, title = "Mini Apps", testTag = "railMiniApps") {
-                open = false
-                onMiniApps()
-            }
-        }
     }
 }
 
@@ -439,15 +425,67 @@ private fun EmptyStateDrawer(title: String, message: String, newLabel: String, o
 }
 
 @Composable
-internal fun RecentRow(session: AgentSession, onClick: () -> Unit) {
+internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread: Boolean = false, onClick: () -> Unit) {
     val c = AllternitTheme.colors
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var renaming by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    // Terminal runs (ACI) keep their own name and are not archived from here.
+    val editable = !session.isTerminal
+    val hold = rememberHoldFor(
+        session,
+        editable = editable,
+        onRename = if (editable) ({ draft = session.name.orEmpty(); renaming = true }) else null,
+        onArchive = if (editable) ({ scope.launch { store.setArchived(session.id, true)?.let { failure = it } } }) else null,
+        onDelete = { confirmDelete = true },
+    )
+    com.allternit.core.design.SessionHoldOverlay(hold)
+    if (renaming) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { renaming = false },
+        title = { Text("Rename") },
+        text = { androidx.compose.material3.OutlinedTextField(value = draft, onValueChange = { draft = it }, singleLine = true) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                renaming = false
+                val next = draft.trim()
+                if (next.isNotEmpty() && next != session.name.orEmpty()) scope.launch { store.rename(session.id, next)?.let { failure = it } }
+            }) { Text("Save") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { renaming = false }) { Text("Cancel") } },
+    )
+    if (confirmDelete) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text(if (session.isTerminal) "End and delete?" else "Delete this chat?") },
+        text = { Text("“${session.title}” will be deleted for good.") },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                confirmDelete = false
+                scope.launch { store.delete(session.id)?.let { failure = it } }
+            }) { Text("Delete", color = AllternitStatic.StatusError) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+    )
+    failure?.let { message ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { failure = null },
+            title = { Text("Something went wrong") },
+            text = { Text(message) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { failure = null }) { Text("OK") } },
+        )
+    }
     com.allternit.core.design.QuietSessionRow(
         title = session.title,
+        onLongClick = hold::show,
         time = relativeTime(session.timestampMillis),
         testTag = "recentRow${session.id}",
         onClick = onClick,
-        leading = { com.allternit.core.design.QuietSessionGlyph(if (session.isTerminal || session.originSurface == "code") sessionIcon(session) else com.allternit.core.design.R.drawable.ph_chat_circle) },
+        leading = { com.allternit.core.design.QuietSessionGlyph(sessionIcon(session)) },
         status = {
+            if (unread) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(AllternitStatic.AccentChat).testTag("recentUnread${session.id}"))
+            }
             if (session.isTerminal) {
                 Text(
                     text = "TERMINAL",
@@ -465,8 +503,8 @@ internal fun RecentRow(session: AgentSession, onClick: () -> Unit) {
 }
 
 /**
- * `phone-rail-foot` (iOS footer): the account avatar in its ring (Settings), the Phones button
- * (the pixel A in ink, iOS PhonesDrawerButton) and the mode's floating New pill.
+ * `phone-rail-foot` (iOS footer): the account avatar in its ring (Settings) bottom-left and the
+ * mode's dark floating New pill bottom-right.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -474,9 +512,6 @@ private fun DrawerFooter(
     mode: ShellMode,
     account: Account?,
     onSettings: () -> Unit,
-    onPhones: () -> Unit,
-    /** Wave H2: iOS MeetingsDrawerButton, shown with the account's `meetings` flag. */
-    onMeetings: () -> Unit,
     onNew: () -> Unit,
     newOptions: List<NewOption>,
     modifier: Modifier = Modifier,
@@ -551,38 +586,6 @@ private fun DrawerFooter(
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(c.fillNeutral)
-                .testTag("drawerPhones")
-                .clickable(role = Role.Button, onClickLabel = "Phones") {
-                    Haptics.perform(view, Haptics.Kind.Tap)
-                    onPhones()
-                }
-                .semantics { contentDescription = if (com.allternit.feature.phones.PhonesUnread.total > 0) "Phones, ${com.allternit.feature.phones.PhonesUnread.total} unread" else "Phones" },
-            contentAlignment = Alignment.Center,
-        ) {
-            MatrixLogo(size = 22.dp, ink = c.textPrimary)
-            val unread = com.allternit.feature.phones.PhonesUnread.total
-            if (unread > 0) {
-                Text(
-                    if (unread > 99) "99+" else "$unread",
-                    color = androidx.compose.ui.graphics.Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 4.dp, y = (-4).dp)
-                        .clip(CircleShape)
-                        .background(com.allternit.core.design.AllternitStatic.StatusError)
-                        .padding(horizontal = 4.dp)
-                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                        .testTag("drawerPhonesBadge"),
-                )
-            }
-        }
         androidx.compose.runtime.LaunchedEffect(account) {
             if (account == null) { com.allternit.feature.phones.PhonesUnread.clear(); return@LaunchedEffect }
             while (true) { com.allternit.feature.phones.PhonesUnread.refresh(); kotlinx.coroutines.delay(60_000) }
@@ -591,25 +594,6 @@ private fun DrawerFooter(
         androidx.compose.runtime.LaunchedEffect(account) { com.allternit.feature.meetings.MeetingsStore.refreshFlag(meetingsContext, signedIn = account != null) }
         // iOS keeps the agenda watched app-wide: banners post with the Meetings screen closed.
         androidx.compose.runtime.LaunchedEffect(account) { com.allternit.feature.meetings.MeetingsStore.watch(meetingsContext, signedIn = account != null) }
-        if (com.allternit.feature.meetings.MeetingsStore.isEnabled) {
-            val inCall = com.allternit.feature.meetings.MeetingsStore.live.isNotEmpty()
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(c.fillNeutral)
-                    .testTag("drawerMeetings")
-                    .clickable(role = Role.Button, onClickLabel = "Meetings") {
-                        Haptics.perform(view, Haptics.Kind.Tap)
-                        onMeetings()
-                    }
-                    .semantics { contentDescription = if (inCall) "Meetings, Gizzi is in a call" else "Meetings" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(painterResource(com.allternit.core.design.R.drawable.ph_video_camera), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
-                if (inCall) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(8.dp).clip(CircleShape).background(Color(0xFF16A34A)))
-            }
-        }
         Spacer(Modifier.weight(1f))
         Box {
         Row(
@@ -617,8 +601,7 @@ private fun DrawerFooter(
                 .graphicsLayer { scaleX = pillScale; scaleY = pillScale }
                 .shadow(6.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.12f))
                 .clip(CircleShape)
-                .background(PolishGlass.fill())
-                .border(1.dp, PolishGlass.border(), CircleShape)
+                .background(c.textPrimary)
                 .testTag("drawerNewPill")
                 // Tap starts the mode's new item; press and hold opens more ways to start (iOS newPill Menu).
                 .combinedClickable(
@@ -640,8 +623,8 @@ private fun DrawerFooter(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(painterResource(com.allternit.core.design.R.drawable.ph_plus), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
-            Text(mode.newLabel, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Icon(painterResource(com.allternit.core.design.R.drawable.ph_plus), contentDescription = null, tint = c.bgPrimary, modifier = Modifier.size(18.dp))
+            Text(mode.newLabel, color = c.bgPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         }
         DropdownMenu(
             expanded = newMenu,
@@ -687,3 +670,76 @@ internal fun AccountAvatar(account: Account?, size: Int) {
 /** Width helper so the shell and the drawer agree: min(80% of the screen, 360dp), iOS WorkspaceShell `sidebarWidth`. */
 internal fun drawerWidth(screenWidth: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
     minOf(screenWidth * 0.80f, 360.dp)
+
+// MARK: - Hold preview wiring (shared by the drawer rows and the overview cards)
+
+/** Last message lines per session, loaded once per app run (`GET agent-sessions/:id/messages`). */
+private val holdLineCache = java.util.concurrent.ConcurrentHashMap<String, List<com.allternit.core.design.SessionHoldLine>>()
+
+private suspend fun loadHoldLines(id: String): List<com.allternit.core.design.SessionHoldLine>? {
+    holdLineCache[id]?.let { return it }
+    val r = ShellApi.api.listAgentSessionMessages(id) as? com.allternit.core.api.ApiResult.Ok ?: return null
+    val lines = r.value.takeLast(8).mapNotNull { m ->
+        val t = m.content.trim()
+        if (t.isEmpty()) null else com.allternit.core.design.SessionHoldLine(user = m.role == "user", text = t)
+    }.takeLast(3)
+    if (lines.isNotEmpty()) holdLineCache[id] = lines
+    return lines
+}
+
+/** Shares the session as plain text through the system sheet; returns an error sentence or null. */
+private suspend fun shareHeldSession(context: android.content.Context, s: AgentSession): String? {
+    val r = ShellApi.api.listAgentSessionMessages(s.id) as? com.allternit.core.api.ApiResult.Ok
+        ?: return "Couldn't load “${s.title}” to share. Check your connection and try again."
+    val text = buildString {
+        append(s.title).append("\n\n")
+        r.value.filter { it.content.isNotBlank() }.forEach { append(if (it.role == "user") "You: " else "Assistant: ").append(it.content.trim()).append("\n\n") }
+    }.trim()
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_SUBJECT, s.title)
+        putExtra(android.content.Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(android.content.Intent.createChooser(send, "Share chat").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    return null
+}
+
+/**
+ * The hold preview for one session: Pin/Unpin (local, as the rail pins), Rename, Share, Archive. Rename and
+ * Archive are left out when the handler is null (session types that cannot do them). There is no "Move to
+ * project" on Android yet, so the menu does not list it.
+ */
+@Composable
+internal fun rememberHoldFor(
+    s: AgentSession,
+    editable: Boolean,
+    onRename: (() -> Unit)?,
+    onArchive: (() -> Unit)?,
+    onDelete: (() -> Unit)? = null,
+    onPinChanged: () -> Unit = {},
+): com.allternit.core.design.SessionHoldState {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    return com.allternit.core.design.rememberSessionHold(
+        title = s.title,
+        actions = {
+            val pinned = s.id in RailPinPrefs.pinned(context)
+            buildList {
+                add(com.allternit.core.design.SessionHoldAction(if (pinned) "Unpin" else "Pin", if (pinned) DesignR.drawable.ph_push_pin_slash else DesignR.drawable.ph_push_pin) {
+                    val now = RailPinPrefs.pinned(context)
+                    RailPinPrefs.set(context, if (pinned) now - s.id else now + s.id)
+                    onPinChanged()
+                })
+                if (editable && onRename != null) add(com.allternit.core.design.SessionHoldAction("Rename", DesignR.drawable.ph_note_pencil) { onRename() })
+                add(com.allternit.core.design.SessionHoldAction("Share", DesignR.drawable.ph_export) {
+                    scope.launch {
+                        shareHeldSession(context, s)?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
+                    }
+                })
+                if (editable && onArchive != null) add(com.allternit.core.design.SessionHoldAction("Archive", DesignR.drawable.ph_tray) { onArchive() })
+                onDelete?.let { del -> add(com.allternit.core.design.SessionHoldAction("Delete", DesignR.drawable.ph_trash, destructive = true) { del() }) }
+            }
+        },
+        load = { loadHoldLines(s.id) },
+    )
+}

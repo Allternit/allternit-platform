@@ -3,10 +3,12 @@ import UIKit
 
 /// Customize as the phone opens it from the drawer (allternit-ai
 /// src/views/customize/CustomizeView.tsx, `initialSection="skills"`): a
-/// plain ☰ bar, the serif "Customize" title and its line, search · filter ·
-/// sort · "+ Add", the Skills · Connectors · Plugins · More tabs, Yours |
+/// plain ☰ bar with search and Filter icons (G1: the shared top search field
+/// and `PhoneFilterMenu` with Category and Sort), the serif title and its
+/// line, the Skills · Connectors · Plugins · More tabs, Yours |
 /// Discover, then either the installed rows (with switches) or the Discover
-/// landing (featured item, "For you", "More …").
+/// landing (featured item, "For you", "More …"). The section's add action
+/// is the dark "+ …" pill bottom-right.
 ///
 /// Data: skills and plugins on the user's computer (CapabilitiesClient),
 /// connectors from `/api/v1/connectors` (ConnectorsClient), drawn with the
@@ -19,6 +21,11 @@ struct CustomizeScreen: View {
     @State private var section: CustomizeSection = .skills
     @State private var scope: Scope? = nil
     @State private var query = ""
+    @State private var searching = false
+    @State private var filterOpen = false
+    /// A first-visit intro is up: the floating pill and Filter step aside.
+    @State private var introShowing = false
+    @State private var barHidden = false
     @State private var category: String? = nil
     @State private var sort: Sort = .recommended
     @State private var items: [CustomizeSection: [CustomizeItem]] = [:]
@@ -118,42 +125,74 @@ struct CustomizeScreen: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            PolishedTabPage(
-                title: "Catalog",
-                description: "Skills, connectors, and plugins that shape what the agent can do.",
-                introKey: .customize,
-                hero: { CustomizeIntroHero() }
-            ) {
-                if !auth.isSignedIn && !auth.isSkippingAuth {
-                    FriendlyStateView(style: .empty, icon: "person.crop.circle", title: "Sign in to customize",
-                                      message: "Skills, connectors and plugins belong to your account.",
-                                      actionTitle: "Sign in", action: { auth.isPresentingAuth = true })
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        header
-                        Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
-                        if let note = connect.note {
-                            HStack(spacing: 12) {
-                                Text(note)
-                                    .font(.system(size: 13))
-                                    .foregroundColor(Color("TextPrimary"))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Button("Dismiss") { connect.note = nil }
-                                    .font(.system(size: 13))
-                                    .foregroundColor(Color("TextSecondary"))
-                                    .underline()
+            ZStack(alignment: .bottom) {
+                PolishedTabPage(
+                    title: "Catalog",
+                    description: "Skills, connectors, and plugins that shape what the agent can do.",
+                    introKey: .customize,
+                    hero: { CustomizeIntroHero() }
+                ) {
+                    if !signedIn {
+                        FriendlyStateView(style: .empty, icon: "person.crop.circle", title: "Sign in to customize",
+                                          message: "Skills, connectors and plugins belong to your account.",
+                                          actionTitle: "Sign in", action: { auth.isPresentingAuth = true })
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            header
+                            Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
+                            if let note = connect.note {
+                                HStack(spacing: 12) {
+                                    Text(note)
+                                        .font(.system(size: 13))
+                                        .foregroundColor(Color("TextPrimary"))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Button("Dismiss") { connect.note = nil }
+                                        .font(.system(size: 13))
+                                        .foregroundColor(Color("TextSecondary"))
+                                        .underline()
+                                }
+                                .padding(.vertical, 8)
                             }
-                            .padding(.vertical, 8)
+                            landing.padding(.top, 20)
                         }
-                        landing.padding(.top, 20)
                     }
                 }
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await load(section, force: true) }
+                .tracksScrollForHide($barHidden)
+                .phoneTopSearch(active: $searching, query: $query, placeholder: "Search \(section.label.lowercased())")
+                if signedIn {
+                    PhoneNewPill(title: addTitle, hidden: barHidden) { addTapped() }
+                        .opacity(introShowing ? 0 : 1)
+                        .allowsHitTesting(!introShowing)
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { await load(section, force: true) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(onOpen: { openLibraryDrawer($isSidebarOpen) })
+                }
+                if signedIn {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        // Search, then an empty 44 pt slot for the Filter overlay.
+                        HStack(spacing: 8) {
+                            Button {
+                                Haptics.light()
+                                filterOpen = false
+                                searching = true
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 17))
+                                    .foregroundColor(Color("TextPrimary"))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Search \(section.label.lowercased())")
+                            Color.clear.frame(width: 44, height: 44)
+                        }
+                        .blur(radius: introShowing ? PolishTokens.introScrimBlur : 0)
+                        .allowsHitTesting(!introShowing)
+                    }
                 }
             }
             .background(Color("BgPrimary").ignoresSafeArea())
@@ -183,6 +222,15 @@ struct CustomizeScreen: View {
                 if let item = detail {
                     capabilityDetail(item)
                 }
+            }
+        }
+        .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
+        .overlay {
+            // Only on the Catalog itself: hidden on a pushed page and while searching.
+            if signedIn && !introShowing && path.isEmpty && detail == nil && !(searching || !query.isEmpty) {
+                PhoneFilterMenu(open: $filterOpen, activeIcon: category == nil ? nil : "tag",
+                                dot: sort != .recommended,
+                                accessibilityLabelText: "Filter \(section.label.lowercased())") { filterMenuRows }
             }
         }
         .sheet(isPresented: $isCreatingSkill) {
@@ -238,13 +286,6 @@ struct CustomizeScreen: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                searchField
-                filterSortPill
-                addButton
-            }
-            .padding(.top, 4)
-
             HStack(spacing: 4) {
                 ForEach(CustomizeSection.allCases, id: \.self) { tab in
                     tabButton(tab.label, active: tab == section) { select(tab) }
@@ -265,7 +306,7 @@ struct CustomizeScreen: View {
                     .padding(.bottom, 10)
                 }
             }
-            .padding(.top, 16)
+            .padding(.top, 4)
             .padding(.horizontal, -12)
 
             scopeToggle
@@ -274,82 +315,35 @@ struct CustomizeScreen: View {
         }
     }
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            PhIcon("magnifying-glass", size: 16)
-                .foregroundColor(Color("TextTertiary"))
-            TextField("Search \(section.label.lowercased())", text: $query)
-                .font(.system(size: 13))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+    private var signedIn: Bool { auth.isSignedIn || auth.isSkippingAuth }
+
+    /// The Filter menu's rows: Category (from the items on show) and Sort.
+    @ViewBuilder
+    private var filterMenuRows: some View {
+        PhoneFilterGroupTitle(title: "Category")
+        PhoneFilterRow(title: "All categories", icon: "square.grid.2x2", selected: category == nil) { category = nil }
+        ForEach(categories, id: \.self) { c in
+            PhoneFilterRow(title: c.capitalized, icon: "tag", selected: category == c) { category = c }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(PolishTokens.neutralFill))
+        PhoneFilterGroupTitle(title: "Sort")
+        PhoneFilterRow(title: "Recommended", selected: sort == .recommended) { sort = .recommended }
+        PhoneFilterRow(title: "Name", selected: sort == .name) { sort = .name }
     }
 
-    private func iconLabel(_ icon: String, active: Bool) -> some View {
-        PhIcon(icon, size: 16)
-            .foregroundColor(active ? Color("TextPrimary") : Color("TextSecondary"))
-            .frame(width: 36, height: 36)
-            .background(Circle().fill(active ? PolishTokens.neutralFill : Color.clear))
-            .contentShape(Circle())
-    }
-
-    /// Filter and sort share one glass pill.
-    private var filterSortPill: some View {
-        HStack(spacing: 0) {
-            filterButton
-            sortButton
+    /// ADD_ACTIONS, the ones iOS can do: one per section, on the New pill.
+    private var addTitle: String {
+        switch section {
+        case .skills: return "Create skill"
+        case .connectors: return "Browse connectors"
+        case .plugins: return "Add marketplace"
         }
-        .foregroundStyle(PolishTokens.ink)
-        .polishGlass(cornerRadius: 18)
     }
 
-    private var filterButton: some View {
-        Menu {
-            LibraryMenuCheck(title: "All categories", checked: category == nil) { category = nil }
-            ForEach(categories, id: \.self) { c in
-                LibraryMenuCheck(title: c.capitalized, checked: category == c) { category = c }
-            }
-        } label: {
-            iconLabel("sliders-horizontal", active: category != nil)
-        }
-        .accessibilityLabel("Filter by category")
-    }
-
-    private var sortButton: some View {
-        Menu {
-            LibraryMenuCheck(title: "Recommended", checked: sort == .recommended) { sort = .recommended }
-            LibraryMenuCheck(title: "Name", checked: sort == .name) { sort = .name }
-        } label: {
-            iconLabel("arrows-down-up", active: false)
-        }
-        .accessibilityLabel("Sort")
-    }
-
-    /// ADD_ACTIONS, the ones iOS can do.
-    private var addButton: some View {
-        Menu {
-            switch section {
-            case .skills:
-                Button { isCreatingSkill = true } label: { Label("Create skill", image: "ph-plus") }
-            case .connectors:
-                Button { isConnectorsPresented = true } label: { Label("Browse connectors", image: "ph-plus") }
-            case .plugins:
-                Button { isAddingSource = true } label: { Label("Add marketplace", image: "ph-plus") }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                PhIcon("plus-bold", size: 14)
-                Text("Add").font(.system(size: 13, weight: .medium))
-                PhIcon("caret-down", size: 11)
-            }
-            .foregroundColor(Color("BgPrimary"))
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(Capsule().fill(PolishTokens.ink))
-            .fixedSize()
+    private func addTapped() {
+        switch section {
+        case .skills: isCreatingSkill = true
+        case .connectors: isConnectorsPresented = true
+        case .plugins: isAddingSource = true
         }
     }
 

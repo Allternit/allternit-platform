@@ -124,6 +124,10 @@ internal object ModeHubSpec {
     const val PRESS_SCALE = 1.1f
     /** Liquid lens (Option B, 2026-11-26): slide starts the drag past this travel. */
     const val SLIDE_START_DP = 6f
+    /** Rest orb 41dp (was 44); open pill 46dp tall = items 38dp + 4dp padding each side. Solid fill. */
+    const val ORB_DP = 41
+    const val PILL_DP = 46
+    const val PILL_ITEM_DP = PILL_DP - 8
     const val LENS_PRESS_SCALE = 1.22f
     const val LENS_MAGNIFY_SCALE = 1.16f
     const val LENS_OVERSHOOT_DP = 8f

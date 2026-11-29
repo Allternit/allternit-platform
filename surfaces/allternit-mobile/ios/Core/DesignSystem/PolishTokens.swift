@@ -40,10 +40,8 @@ enum PolishTokens {
     static let introDisabledGrey = Color(hex: "#CFCFCF")
 
     // MARK: Layout
-    static let pushX: CGFloat = 300
-    static let pushScale: CGFloat = 0.92
     static let pushCornerRadius: CGFloat = 38
-    static let pushDim = Color(red: 31 / 255, green: 30 / 255, blue: 29 / 255).opacity(0.06)
+    static let pushDim = Color(red: 31 / 255, green: 30 / 255, blue: 29 / 255).opacity(0.07)
     static let sheetInset: CGFloat = 6
     static let sheetRadius: CGFloat = 36
     static let sheetEnterY: CGFloat = 620

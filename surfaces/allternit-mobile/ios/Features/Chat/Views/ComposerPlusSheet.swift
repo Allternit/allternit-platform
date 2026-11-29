@@ -29,6 +29,8 @@ struct ComposerPlusSheet: View {
     var chatMenuHoldsExtras: Bool = false
     /// Reduced motion: the host presents with no slide and the sheet fades in.
     var fadesIn: Bool = false
+    /// "Open Artifacts" in the artifacts sheet; nil falls back to the Artifacts bar item.
+    var onAllArtifacts: (() -> Void)? = nil
 
     @StateObject private var toolOptions = ToolOptionsStore.shared
     @StateObject private var projectStore = ProjectStore.shared
@@ -58,9 +60,12 @@ struct ComposerPlusSheet: View {
     @State private var isSketchPresented = false
     @State private var isConnectorsPresented = false
     @State private var isWatchEventPresented = false
+    @State private var isArtifactsPresented = false
     @State private var isBrainCapturePresented = false
     @State private var isNewProjectPresented = false
     @State private var capabilitiesKind: CapabilitiesClient.Kind? = nil
+    /// A Use row's list: picking an item puts its token in the composer text.
+    @State private var usePickTab: MentionPickerTab? = nil
     @State private var isPermissionSettingsPresented = false
     @State private var isConnectComputerPresented = false
     @State private var isComputeGatePresented = false
@@ -79,7 +84,8 @@ struct ComposerPlusSheet: View {
         allowsPhoneRun: Bool = false,
         showsPermission: Bool = true,
         chatMenuHoldsExtras: Bool = false,
-        fadesIn: Bool = false
+        fadesIn: Bool = false,
+        onAllArtifacts: (() -> Void)? = nil
     ) {
         self.attachmentStore = attachmentStore
         self.sessionId = sessionId
@@ -87,6 +93,7 @@ struct ComposerPlusSheet: View {
         self.showsPermission = showsPermission
         self.chatMenuHoldsExtras = chatMenuHoldsExtras
         self.fadesIn = fadesIn
+        self.onAllArtifacts = onAllArtifacts
         _page = State(initialValue: Self.initialPage(permissionAvailable: showsPermission))
     }
 
@@ -132,6 +139,12 @@ struct ComposerPlusSheet: View {
         .sheet(isPresented: $isConnectorsPresented) {
             ConnectorsListView()
         }
+        .sheet(isPresented: $isArtifactsPresented) {
+            DeckArtifactsSheet(
+                onAllArtifacts: onAllArtifacts,
+                onAttach: { AttachedArtifactStore.shared.attach(AttachedArtifact(summary: $0)) }
+            )
+        }
         .sheet(isPresented: $isWatchEventPresented) {
             McpWatchAppEventSheet(sessionId: sessionId)
         }
@@ -146,6 +159,27 @@ struct ComposerPlusSheet: View {
                     }
                 }
             }
+        }
+        .sheet(item: $usePickTab) { tab in
+            PlusUsePickerSheet(
+                tab: tab,
+                onPick: { item in
+                    ComposerTokens.pick(item)
+                    usePickTab = nil
+                    dismiss()
+                },
+                onManage: {
+                    usePickTab = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        switch tab {
+                        case .connectors: isConnectorsPresented = true
+                        case .skills: capabilitiesKind = .skill
+                        case .plugins: capabilitiesKind = .plugin
+                        default: break
+                        }
+                    }
+                }
+            )
         }
         .sheet(item: $capabilitiesKind) { kind in
             NavigationStack {
@@ -305,7 +339,7 @@ struct ComposerPlusSheet: View {
                 )
             }
 
-            // Group 1: add something.
+            PlusGroupHeader(title: "ADD")
             PlusGroup {
                 PlusRow(icon: "camera", title: "Camera", testId: "plusSheetCamera") { cameraTapped() }
                 PlusDivider()
@@ -329,21 +363,48 @@ struct ComposerPlusSheet: View {
                 }
             }
 
-            // Group 2: how and where this chat runs.
+            PlusGroupHeader(title: "TURN ON", note: "goes into your message")
             PlusGroup {
-                if showsPermission {
-                    PlusRow(
-                        icon: "checkmark.shield",
-                        title: "Permission",
-                        value: permissionRowValue,
-                        chevron: true
-                    ) { go(.permission) }
-                } else {
-                    PlusRow(icon: "checkmark.shield", title: "Permission settings", chevron: true) {
-                        isPermissionSettingsPresented = true
+                Group {
+                    PlusToggleRow(icon: "globe", title: "Web search",
+                                  hint: "Let the agent search the web for current information",
+                                  isOn: $toolOptions.webSearch)
+                    PlusDivider()
+                    PlusToggleRow(icon: "magnifyingglass", title: "Research",
+                                  hint: "Deeper, multi-source research before answering",
+                                  isOn: $toolOptions.research)
+                    PlusDivider()
+                    PlusToggleRow(icon: "brain", title: "Memory",
+                                  hint: "Let Allternit learn from your chats to personalize replies",
+                                  isOn: $settings.generateMemoryFromHistory)
+                }
+            }
+
+            PlusGroupHeader(title: "USE", note: "goes into your message as @")
+            PlusGroup {
+                PlusRow(icon: "bolt", title: "Connectors", chevron: true, testId: "plusSheetConnectors") { usePickTab = .connectors }
+                PlusDivider()
+                PlusRow(icon: "dot.radiowaves.left.and.right", title: "Watch an app event", chevron: true) { isWatchEventPresented = true }
+                PlusDivider()
+                PlusRow(icon: "graduationcap", title: "Skills", chevron: true) { usePickTab = .skills }
+                if serverSkills.hasSkills {
+                    PlusDivider()
+                    PlusRow(icon: "sparkles", title: "Server skills", testId: "plusSheetServerSkills") {
+                        dismiss()
+                        // The composer types `/` and its list opens.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            NotificationCenter.default.post(name: .composerOpenSkills, object: nil)
+                        }
                     }
                 }
                 PlusDivider()
+                PlusRow(icon: "puzzlepiece", title: "Plugins", chevron: true) { usePickTab = .plugins }
+                PlusDivider()
+                PlusRow(icon: "square.stack.3d.up", title: "Artifacts", chevron: true, testId: "plusSheetArtifacts") { usePickTab = .artifacts }
+            }
+
+            PlusGroupHeader(title: "THIS CHAT")
+            PlusGroup {
                 PlusRow(
                     icon: startStore.row(for: startStore.pickedRuntimeId(for: sessionId))?.icon ?? "desktopcomputer",
                     title: "Computer",
@@ -360,41 +421,19 @@ struct ComposerPlusSheet: View {
                 }
                 PlusDivider()
                 PlusRow(icon: "folder", title: "Project", value: selectedProjectTitle, chevron: true) { go(.project) }
-            }
-
-            // Group 3: tools.
-            PlusGroup {
-                Group {
-                    PlusToggleRow(icon: "globe", title: "Web search",
-                                  hint: "Let the agent search the web for current information",
-                                  isOn: $toolOptions.webSearch)
-                    PlusDivider()
-                    PlusToggleRow(icon: "magnifyingglass", title: "Research",
-                                  hint: "Deeper, multi-source research before answering",
-                                  isOn: $toolOptions.research)
-                    PlusDivider()
-                    PlusToggleRow(icon: "brain", title: "Memory",
-                                  hint: "Let Allternit learn from your chats to personalize replies",
-                                  isOn: $settings.generateMemoryFromHistory)
-                }
                 PlusDivider()
-                PlusRow(icon: "bolt", title: "Connectors", chevron: true, testId: "plusSheetConnectors") { isConnectorsPresented = true }
-                PlusDivider()
-                PlusRow(icon: "dot.radiowaves.left.and.right", title: "Watch an app event", chevron: true) { isWatchEventPresented = true }
-                PlusDivider()
-                PlusRow(icon: "graduationcap", title: "Skills", chevron: true) { capabilitiesKind = .skill }
-                if serverSkills.hasSkills {
-                    PlusDivider()
-                    PlusRow(icon: "sparkles", title: "Server skills", testId: "plusSheetServerSkills") {
-                        dismiss()
-                        // The composer types `/` and its list opens.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            NotificationCenter.default.post(name: .composerOpenSkills, object: nil)
-                        }
+                if showsPermission {
+                    PlusRow(
+                        icon: "checkmark.shield",
+                        title: "Permission",
+                        value: permissionRowValue,
+                        chevron: true
+                    ) { go(.permission) }
+                } else {
+                    PlusRow(icon: "checkmark.shield", title: "Permission settings", chevron: true) {
+                        isPermissionSettingsPresented = true
                     }
                 }
-                PlusDivider()
-                PlusRow(icon: "puzzlepiece", title: "Plugins", chevron: true) { capabilitiesKind = .plugin }
             }
 
             // Hosts with no chat ⋯ menu keep these here.
@@ -794,10 +833,28 @@ struct ComposerPlusSheet: View {
             isPhotosPickerPresented = true
             return
         }
-        PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in
-            Task { @MainActor in
-                recentPhotos.load()
-                isPhotosPickerPresented = true
+        Task { @MainActor in
+            _ = await Self.photoAuthorizationStatus()
+            recentPhotos.load()
+            isPhotosPickerPresented = true
+        }
+    }
+
+    // TCC calls these callbacks on a background queue. They live in
+    // nonisolated statics so the closures do not inherit MainActor isolation
+    // (Swift 6 runtime isolation trap).
+    nonisolated private static func photoAuthorizationStatus() async -> PHAuthorizationStatus {
+        await withCheckedContinuation { (c: CheckedContinuation<PHAuthorizationStatus, Never>) in
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { @Sendable status in
+                c.resume(returning: status)
+            }
+        }
+    }
+
+    nonisolated private static func cameraAccessGranted() async -> Bool {
+        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            AVCaptureDevice.requestAccess(for: .video) { @Sendable granted in
+                c.resume(returning: granted)
             }
         }
     }
@@ -822,13 +879,11 @@ struct ComposerPlusSheet: View {
     }
 
     private func requestCameraAccess() {
-        AVCaptureDevice.requestAccess(for: .video) { granted in
-            Task { @MainActor in
-                if granted {
-                    isCameraPresented = true
-                } else {
-                    pickerError = "Camera access is off. Enable it in Settings to take photos."
-                }
+        Task { @MainActor in
+            if await Self.cameraAccessGranted() {
+                isCameraPresented = true
+            } else {
+                pickerError = "Camera access is off. Enable it in Settings to take photos."
             }
         }
     }
@@ -912,6 +967,30 @@ struct PlusGroup<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// Small caps label above a group: ADD, TURN ON, USE, THIS CHAT.
+struct PlusGroupHeader: View {
+    let title: String
+    var note: String? = nil
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .tracking(0.6)
+                .foregroundColor(Color("TextSecondary"))
+            if let note {
+                Text("\u{00B7} \(note)")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color("TextSecondary"))
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -1060,29 +1139,11 @@ struct PlusPickRow: View {
     }
 }
 
-/// Glass sheet: Liquid Glass on iOS 26 (the system sheet), a thick material
-/// before, solid under Reduce Transparency.
+/// Solid sheet background, the same at half and full height.
 private struct PlusSheetBackground: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
     func body(content: Content) -> some View {
-        if reduceTransparency {
-            content.presentationBackground(Color("BgPrimary"))
-        } else {
-            modern(content)
-        }
-    }
-
-    @ViewBuilder private func modern(_ content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.presentationBackground(.thickMaterial)
-        }
-        #else
-        content.presentationBackground(.thickMaterial)
-        #endif
+        // One opaque white at every detent (no glass, no dimmed medium detent).
+        content.presentationBackground(Color("BgPrimary"))
     }
 }
 
@@ -1359,3 +1420,47 @@ struct DocumentPicker: UIViewControllerRepresentable {
     }
 }
 
+
+
+/// A + Use page: the items of one kind with a search field. Picking one puts
+/// its token in the composer text (same API as the @ picker).
+private struct PlusUsePickerSheet: View {
+    let tab: MentionPickerTab
+    let onPick: (MentionPickerItem) -> Void
+    let onManage: () -> Void
+
+    @ObservedObject private var source = MentionPickerSource.shared
+    @ObservedObject private var skills = ServerSkillsStore.shared
+    @ObservedObject private var artifacts = ArtifactLibraryStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        NavigationStack {
+            let rows = source.filtered(tab, query: search)
+            List {
+                if rows.isEmpty {
+                    Text(search.isEmpty ? "Nothing here yet" : "No match for “\(search)”")
+                        .foregroundColor(Color("TextSecondary"))
+                }
+                ForEach(rows) { item in
+                    Button { onPick(item) } label: { MentionPickerRow(item: item) }
+                        .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets())
+                }
+            }
+            .listStyle(.plain)
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))
+            .navigationTitle(tab.rawValue)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } }
+                if tab != .artifacts {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Manage", action: onManage) }
+                }
+            }
+            .onAppear { source.load() }
+        }
+        .presentationDetents([.large])
+    }
+}

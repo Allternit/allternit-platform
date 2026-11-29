@@ -308,12 +308,15 @@ impl RuntimeEntry {
     }
 }
 
-/// The parsed v3 registry: `{version, runtimes}`.
+/// The parsed v3 registry: `{version, runtimes, choices}`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub(crate) struct RuntimeRegistry {
     pub version: u32,
     #[serde(default)]
     pub runtimes: Vec<RuntimeEntry>,
+    /// `choices[]` (cloud, plan:<p>, cli:<runtime>) passed through as-is.
+    #[serde(default)]
+    pub choices: Vec<Value>,
 }
 
 impl RuntimeRegistry {
@@ -356,12 +359,12 @@ pub(crate) fn runtime_registry() -> &'static RuntimeRegistry {
     &RUNTIME_REGISTRY
 }
 
-/// `{version, runtimes}` as served, built once. Byte-identical on
+/// `{version, runtimes, choices}` as served, built once. Byte-identical on
 /// allternit-api and cloud-api because both serialize the same structs' shape
 /// from the same file.
 static RUNTIMES_BODY: Lazy<Value> = Lazy::new(|| {
     let registry = runtime_registry();
-    json!({ "version": registry.version, "runtimes": registry.runtimes })
+    json!({ "version": registry.version, "runtimes": registry.runtimes, "choices": registry.choices })
 });
 
 /// Strong ETag: the first 16 bytes of SHA-256 over the embedded catalog JSON,
@@ -1538,6 +1541,18 @@ mod tests {
         assert_eq!(RUNTIMES_BODY["version"], raw["version"]);
         assert_eq!(RUNTIMES_BODY["runtimes"], raw["runtimes"], "served runtimes differ from cli-catalog.json");
         assert!(RUNTIMES_BODY.get("installed").is_none());
+    }
+
+    #[test]
+    fn runtimes_body_passes_choices_through_one_cli_per_tool_runtime() {
+        let raw: Value = serde_json::from_str(CATALOG_JSON).unwrap();
+        assert_eq!(RUNTIMES_BODY["choices"], raw["choices"], "served choices differ from cli-catalog.json");
+        let choices = RUNTIMES_BODY["choices"].as_array().expect("choices[]");
+        let cli = choices.iter().filter(|c| c["kind"] == "cli").count();
+        let with_tool = runtime_registry().runtimes.iter().filter(|r| r.tool.is_some()).count();
+        assert_eq!(cli, with_tool, "one cli choice per runtime with a tool");
+        assert_eq!(choices.iter().filter(|c| c["kind"] == "cloud").count(), 1);
+        assert!(choices.iter().any(|c| c["id"] == "plan:claude"));
     }
 
     #[test]

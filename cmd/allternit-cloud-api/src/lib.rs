@@ -404,6 +404,8 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         .merge(routes::runtime_relay::routes())
         // Runtime registry (static, public; same JSON allternit-api embeds).
         .merge(routes::runtimes::routes())
+        // Thinking table (static, public, ETag; same JSON allternit-api serves).
+        .merge(routes::model_thinking::routes())
         // Picker catalog (public; locks from the caller's credits when signed in).
         .merge(routes::picker_catalog::routes())
         // Files drive: wake consent, wake settings, endpoints, token keys

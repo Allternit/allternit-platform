@@ -45,7 +45,7 @@ import androidx.compose.ui.Alignment
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.EmptyBox
-import com.allternit.core.design.FilterPills
+import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.GlassPill
 import com.allternit.core.design.ProvideDockScroll
 import com.allternit.core.design.EmptyArtKind
@@ -219,6 +219,13 @@ internal class McpAppsModel(private val backend: ChatBackend) {
 
 private enum class McpTab(val label: String) { Installed("Installed"), Discover("Discover"), Build("Build"), Shelf("Apps") }
 
+private fun mcpTabIcon(t: McpTab): Int = when (t) {
+    McpTab.Installed -> DesignR.drawable.ph_check_circle
+    McpTab.Discover -> DesignR.drawable.ph_compass
+    McpTab.Build -> DesignR.drawable.ph_code
+    McpTab.Shelf -> DesignR.drawable.ph_squares_four
+}
+
 /** ACI › MCP Apps (iOS ACIMcpAppsView): Installed, Discover and Build tabs, Add by URL, and the installed app's sheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -241,22 +248,46 @@ internal fun AciMcpAppsView(host: AciHost) {
     var collection by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(host.signedIn) { if (host.signedIn) model.refresh() }
     LaunchedEffect(model.signIn) { model.signIn?.let { openExternal(context, it); model.signIn = null } }
+    var searching by remember { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
+    fun search(q: String) { query = q; limit = 48; if (q.isNotEmpty() && (tab == McpTab.Build || tab == McpTab.Shelf)) tab = McpTab.Discover }
 
     val scroll = rememberScrollState()
+    // G1 + item 9 + item 19: plain Search and Filter icons in the ACI bar. Search drops the field in at the top; Filter
+    // holds Show (the Installed / Discover / Build tabs) and, on Discover, Category. A picked category sets the dot.
+    AciBarActions(
+        searching = searching,
+        search = { com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search apps", "aciMcpSearch", onCancel = { search(""); searching = false }) { search(it) } },
+    ) {
+        com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search apps", "aciMcpSearchButton") { searching = true }
+        com.allternit.feature.artifacts.LibraryFilterMenu(
+            open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter apps", testTag = "aciMcpFilter",
+            // Discover or Build shows its icon on coral, so the open list is visible without the tab row.
+            activeIcon = if (tab == McpTab.Installed) null else mcpTabIcon(tab),
+            dot = category != null,
+        ) {
+            com.allternit.feature.artifacts.LibraryFilterTitle("Show")
+            tabs.forEach { t ->
+                com.allternit.feature.artifacts.LibraryFilterRow(t.label, mcpTabIcon(t), tab == t, "aciMcpTab-${t.name}") { tab = t; category = null; collection = null; limit = 48 }
+            }
+            if (tab == McpTab.Discover) {
+                val cats = model.directory().map { it.category }.distinct().sorted()
+                com.allternit.feature.artifacts.LibraryFilterTitle("Category")
+                com.allternit.feature.artifacts.LibraryFilterRow("All", DesignR.drawable.ph_squares_four, category == null, "aciMcpCat-all") { category = null; collection = null; limit = 48 }
+                cats.forEach { cat ->
+                    com.allternit.feature.artifacts.LibraryFilterRow(cat, DesignR.drawable.ph_stack, category == cat, "aciMcpCat-$cat") { category = cat; limit = 48 }
+                }
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
     // The header lives in the scroll so its title docks as the page scrolls (see the clipping note in the PR).
     ProvideDockScroll(scroll) {
     AciDockPage("MCP Apps", scroll, Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().testTag("aciMcpApps")) {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
             AciViewHeader("MCP Apps", "Connect apps and services the agent can use.", bottom = 16.dp)
-            AciSearchField(query, "Search apps", { query = it; limit = 48; if (it.isNotEmpty() && (tab == McpTab.Build || tab == McpTab.Shelf)) tab = McpTab.Discover }, "aciMcpSearch")
-            FilterPills(
-                options = tabs.map { it.label }, selectedIndex = tabs.indexOf(tab).coerceAtLeast(0),
-                onSelect = { i -> tab = tabs[i]; category = null; collection = null; limit = 48 },
-                modifier = Modifier.padding(vertical = 4.dp), itemTag = { i -> "aciMcpTab-${tabs[i].name}" },
-            )
             Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AciGlassAction("＋ Add by URL", "aciMcpAdd") { addOpen = true }
                 AciGlassAction("Mini Apps", "aciMiniApps") { miniOpen = true }
             }
             model.notice?.let { n ->
@@ -299,16 +330,10 @@ internal fun AciMcpAppsView(host: AciHost) {
                 }
                 tab == McpTab.Discover -> {
                     val all = model.directory()
-                    val cats = all.map { it.category }.distinct().sorted()
                     fun add(e: McpEntry) { if (!e.connected) scope.launch { model.signIn = if (e.shelfConnector) model.connectCatalog(e) else model.installServer(e.id, e.name, e.serverUrl.orEmpty()) } }
                     // The landing shelf (iOS DirectoryHero): curated collections above the list until a search, category or collection narrows it.
                     if (query.isBlank() && category == null && collection == null) AciDirectoryHero(all, { add(it) }, { collection = it; limit = 48 })
                     mcpCollections.firstOrNull { it.id == collection }?.let { col -> AciGlassAction("${col.title}  ✕", "aciMcpCollectionClear", "Show every app") { collection = null } }
-                    FilterPills(
-                        options = listOf("All") + cats, selectedIndex = (cats.indexOf(category) + 1).coerceAtLeast(0),
-                        onSelect = { i -> if (i == 0) { category = null; collection = null } else category = cats[i - 1]; limit = 48 },
-                        modifier = Modifier.padding(vertical = 4.dp), itemTag = { i -> if (i == 0) "aciMcpCat-all" else "aciMcpCat-${cats[i - 1]}" },
-                    )
                     val q = query.trim().lowercase()
                     val colKeys = mcpCollections.firstOrNull { it.id == collection }?.ids?.toSet()
                     val list = all.filter { (category == null || it.category == category) && (colKeys == null || mcpRankKey(it.id) in colKeys) && (q.isEmpty() || it.name.lowercase().contains(q) || it.description.lowercase().contains(q)) }
@@ -327,6 +352,9 @@ internal fun AciMcpAppsView(host: AciHost) {
         }
     }
     }
+    }
+    // Item 8: no composer in ACI, so Add by URL is the dark New pill bottom-right; it hides while the page scrolls down.
+    AciNewPill("Add by URL", "aciMcpAdd", hidden = rememberAciScrollHidden(scroll)) { addOpen = true }
     }
     if (addOpen) AciAddByUrlSheet(onDismiss = { addOpen = false }) { url -> model.signIn = model.addByUrl(url); addOpen = false }
     selected?.let { app -> AciInstalledAppSheet(app, model, onDismiss = { selected = null }) }

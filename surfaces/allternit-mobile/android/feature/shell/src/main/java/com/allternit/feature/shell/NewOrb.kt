@@ -38,6 +38,12 @@ import com.allternit.core.design.R as DesignR
 /** Shell supplies navigation; standalone composer previews have no shell controls. */
 internal val LocalComposerOrbs = staticCompositionLocalOf<@Composable (Boolean, Boolean, (() -> Unit)?) -> Unit> { { _, _, _ -> } }
 
+/**
+ * The one orb line: the orb row above a resting composer. Views without a composer draw the orb this far
+ * above the bottom inset (the shell does it in WorkspaceShell); composers keep their own row.
+ */
+internal val ComposerOrbLineBottom = 96.dp
+
 @Composable
 internal fun ComposerOrbs(
     mode: ShellMode,

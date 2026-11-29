@@ -7,11 +7,11 @@ Code on a phone is the same Code as on Desktop, sized for one hand. It runs on y
 
 ## Header
 
-From left to right: **☰** (the menu, which only opens the drawer; the drawer's mode icon opens the Shelves hub, as does a hold on the mode orb above the composer) and up to three buttons. Before a session starts, the Code lockup on the page names it, so the header has no title. With the terminal open, the header reads **Terminal**.
+The header is one row with no capsule. The GIZZI CODE wordmark is at the left (tap it for Code's pages menu), and plain icons are at the right: the thread overview and the **Code or Terminal** switch, which is always visible. **☰** only opens the rail. The mode orb, on every view, opens the Shelves hub. With the terminal open, the header reads **Terminal**.
 
 - **Panes** (in a session): the session's panes and actions, each opening full screen.
 - **Count**: how many code threads are open. Tap it for all of them as cards, with **New thread** at the bottom.
-- **New:** the header has no New button. New is the orb at the composer's top right (a new thread, plus Quick task when a session is open), and the drawer keeps its New menu. Inside a session you can also start a thread from the count button.
+- **New:** the header has no New button. New is the orb at the composer's top right (a new thread, plus Quick task when a session is open), and the rail has a **New session** pill at the bottom right. Inside a session you can also start a thread from the count button.
 - **Terminal** (`>_`): opens the terminal. **×** closes it.
 
 ## Session row
@@ -20,15 +20,30 @@ Under the header, one row shows the session's name (tap it for the session menu:
 
 ## Prompt
 
-The prompt is one square terminal line between dashed rules: **+** (attach), `❯`, the text you type, voice and send. As you type more, the line grows upward. Directly under it is the status row: the computer, repo, branch and permission mode (**Manual**, **Auto**…) on the left, and the model, how much of the context is used and **Terminal** on the right. Desktop and ai.allternit.com use the same prompt in Code. See [Terminal and prompt](/code/terminal-and-prompt#prompt).
+At rest the Code composer is a top rule and one prompt row: **+** (attach), `❯`, the text you type, voice and send. As you type more, the line grows upward.
 
-Before a session starts, the row above the prompt holds the computer, the folder and **Worktree**. If they don't fit, swipe the row sideways.
+- **Left of the top rule:** the context meter, how much of the context is used.
+- **Right of the top rule:** the computer chip, beside the model.
+- **In the header:** the **Code or Terminal** switch.
+- **In +:** the permission mode (**Manual**, **Auto**…).
+- **While you type:** the folder, branch and worktree, and the last run's usage, show under the composer.
+
+On Android the **+** sheet holds permission and the folder and branch show while the prompt has focus. Desktop and ai.allternit.com use the same prompt in Code. See [Terminal and prompt](/code/terminal-and-prompt#prompt).
+
 
 Swipe a reply to the right to quote it in your next message.
 
+## Session screen
+
+Open a session and the screen has a **back** button, a jump list of the session's messages, and a **⋯** menu with **Rename**, **Pin**, **Fork** and **Delete**. On iPhone, Pin is kept on the phone and Fork starts a new session linked to this one. A new session opens on its own screen with the back button on its own row, so it does not overlap GIZZI CODE, and it uses this same composer. On Android the session screen has the same actions and there is no separate New session screen.
+
+## Runtime sheet
+
+Tap the runtime chip to open the runtime sheet. It lists the runtimes and, for each, its choices (the choices come from the runtime catalog). A command-line runtime, such as Claude Code, Codex or Gizzi, shows **Needs a computer** on a phone until a computer is connected. The cloud runtime does not.
+
 ## Terminal
 
-The terminal fills the screen in one dark surface. On the iPhone app, the computer's shell opens from the computer icon in the composer: **Open shell** on a connected computer. Its header shows the computer's name with a live status dot, and **Back** returns to Code. The keys under the terminal send **Esc**, **Tab**, **Ctrl** and the arrows.
+The terminal fills the screen in one black surface, edge to edge, including behind the status bar and the home indicator. On the iPhone app, the computer's shell opens from the computer chip on the composer's top rule: **Open shell** on a connected computer. Its header shows the computer's name with a live status dot, and **Back** returns to Code. The keys under the terminal send **Esc**, **Tab**, **Ctrl** and the arrows.
 
 The terminal starts your computer's usual shell. If a computer doesn't have zsh (most Linux cloud computers), it starts that computer's default shell (bash or sh) instead.
 
