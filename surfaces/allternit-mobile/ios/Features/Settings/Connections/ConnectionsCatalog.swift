@@ -82,21 +82,21 @@ struct ConnKeyProvider: Identifiable, Sendable, Equatable {
 enum ConnectionsCatalog {
     static let entries: [ConnEntry] = [
         // Brains
-        ConnEntry(id: "allternit", group: .brains, name: "Allternit Cloud", logo: .asset("AProtocol"), ways: [.included]),
+        ConnEntry(id: "allternit", group: .brains, name: "Allternit Cloud", logo: .asset("rtlogo-allternit-logo"), ways: [.included]),
         // iOS signs in to ChatGPT on the phone itself (contract §9.9): the
         // sign-in and the chat stay on this iPhone.
-        ConnEntry(id: "chatgpt", group: .brains, name: "ChatGPT", logo: .asset("SetupLogoChatGPT"), blurb: "Plus or Pro plan", ways: [.oauth], runsOn: .device),
-        ConnEntry(id: "claude", group: .brains, name: "Claude", logo: .asset("SetupLogoClaude"), blurb: "Pro or Max plan", ways: [.code], runsOn: .runner),
+        ConnEntry(id: "chatgpt", group: .brains, name: "ChatGPT", logo: .asset("rtlogo-openai-logo"), blurb: "Plus or Pro plan", ways: [.oauth], runsOn: .device),
+        ConnEntry(id: "claude", group: .brains, name: "Claude", logo: .asset("rtlogo-claude-logo"), blurb: "Pro or Max plan", ways: [.code], runsOn: .runner),
         // Bills the person's own Claude organization (CONTRACT-oauth-linked-billing Part B;
         // connections contract §10). Hidden until cloud-api sends an available row.
-        ConnEntry(id: "claude-org", group: .brains, name: "Claude organization", logo: .asset("SetupLogoClaude"), blurb: "Bill your own Claude organization", ways: [.oauth], isNew: true),
-        ConnEntry(id: "gemini", group: .brains, name: "Gemini", logo: .asset("applogo-googlegemini"), blurb: "Free Google AI Studio key", ways: [.paste], isNew: true,
+        ConnEntry(id: "claude-org", group: .brains, name: "Claude organization", logo: .asset("rtlogo-claude-logo"), blurb: "Bill your own Claude organization", ways: [.oauth], isNew: true),
+        ConnEntry(id: "gemini", group: .brains, name: "Gemini", logo: .asset("rtlogo-gemini-logo"), blurb: "Free Google AI Studio key", ways: [.paste], isNew: true,
                   keyPage: "https://aistudio.google.com/apikey"),
-        ConnEntry(id: "copilot", group: .brains, name: "GitHub Copilot", logo: .asset("LogoGitHub"), blurb: "Copilot Pro or Business", ways: [.oauth], isNew: true),
-        ConnEntry(id: "grok", group: .brains, name: "Grok", logo: .asset("applogo-grok"), blurb: "SuperGrok plan", ways: [.code], runsOn: .runner, isNew: true),
-        ConnEntry(id: "kimi", group: .brains, name: "Kimi", logo: .asset("SetupLogoKimi"), blurb: "Kimi plan", ways: [.code], runsOn: .runner),
+        ConnEntry(id: "copilot", group: .brains, name: "GitHub Copilot", logo: .asset("rtlogo-copilot"), blurb: "Copilot Pro or Business", ways: [.oauth], isNew: true),
+        ConnEntry(id: "grok", group: .brains, name: "Grok", logo: .asset("rtlogo-grok-logo"), blurb: "SuperGrok plan", ways: [.code], runsOn: .runner, isNew: true),
+        ConnEntry(id: "kimi", group: .brains, name: "Kimi", logo: .asset("rtlogo-kimi-logo"), blurb: "Kimi plan", ways: [.code], runsOn: .runner),
         ConnEntry(id: "api-key", group: .brains, name: "An API key", logo: .symbol("key"), blurb: "OpenAI, Anthropic, Google, xAI, OpenRouter and more", ways: [.paste]),
-        ConnEntry(id: "local", group: .brains, name: "Local brain", logo: .asset("applogo-ollama"), blurb: "Runs offline on your own computer", ways: [.install], runsOn: .computer),
+        ConnEntry(id: "local", group: .brains, name: "Local brain", logo: .asset("rtlogo-ollama-logo"), blurb: "Runs offline on your own computer", ways: [.install], runsOn: .computer),
 
         // Computers
         ConnEntry(id: "cloud-computer", group: .computers, name: "Allternit Cloud computer", logo: .symbol("cloud"), ways: [.included]),
@@ -109,13 +109,13 @@ enum ConnectionsCatalog {
         ConnEntry(id: "phone-control", group: .phones, name: "Let your bots use this iPhone", logo: .symbol("hand.tap"), blurb: "Taps and types in your phone apps for you", ways: [.install], runsOn: .device),
 
         // Coding tools
-        ConnEntry(id: "gizzi", group: .tools, name: "Gizzi Code", logo: .asset("AProtocol"), ways: [.install], runsOn: .computer),
-        ConnEntry(id: "claude-code", group: .tools, name: "Claude Code", logo: .asset("applogo-claude"), ways: [.install, .code], runsOn: .computer),
-        ConnEntry(id: "codex", group: .tools, name: "Codex", logo: .asset("applogo-codex"), ways: [.install, .code], runsOn: .computer),
-        ConnEntry(id: "gemini-cli", group: .tools, name: "Gemini CLI", logo: .asset("applogo-gemini"), ways: [.install, .code], runsOn: .computer),
-        ConnEntry(id: "cursor", group: .tools, name: "Cursor Agent", logo: .asset("applogo-cursor"), ways: [.install, .code], runsOn: .computer),
-        ConnEntry(id: "grok-cli", group: .tools, name: "Grok CLI", logo: .asset("applogo-grok"), ways: [.install, .code], runsOn: .computer),
-        ConnEntry(id: "kimi-cli", group: .tools, name: "Kimi CLI", logo: .asset("applogo-kimi"), ways: [.install, .code], runsOn: .computer),
+        ConnEntry(id: "gizzi", group: .tools, name: "Gizzi Code", logo: .asset("rtlogo-gizzi"), ways: [.install], runsOn: .computer),
+        ConnEntry(id: "claude-code", group: .tools, name: "Claude Code", logo: .asset("rtlogo-claude-logo"), ways: [.install, .code], runsOn: .computer),
+        ConnEntry(id: "codex", group: .tools, name: "Codex", logo: .asset("rtlogo-openai-logo"), ways: [.install, .code], runsOn: .computer),
+        ConnEntry(id: "gemini-cli", group: .tools, name: "Gemini CLI", logo: .asset("rtlogo-gemini-logo"), ways: [.install, .code], runsOn: .computer),
+        ConnEntry(id: "cursor", group: .tools, name: "Cursor Agent", logo: .asset("rtlogo-cursor-agent"), ways: [.install, .code], runsOn: .computer),
+        ConnEntry(id: "grok-cli", group: .tools, name: "Grok CLI", logo: .asset("rtlogo-grok-logo"), ways: [.install, .code], runsOn: .computer),
+        ConnEntry(id: "kimi-cli", group: .tools, name: "Kimi CLI", logo: .asset("rtlogo-kimi-cli"), ways: [.install, .code], runsOn: .computer),
 
         // Voice
         ConnEntry(id: "openai-voice", group: .voice, name: "OpenAI", logo: .asset("applogo-openai"), blurb: "Realtime voice", ways: [.paste], runsOn: .device),
@@ -136,15 +136,15 @@ enum ConnectionsCatalog {
 
     /// Key providers behind "An API key" (cloud-api `user_inference_keys`).
     static let keyProviders: [ConnKeyProvider] = [
-        ConnKeyProvider(id: "openai-key", name: "OpenAI", logo: .asset("applogo-openai"), keyPage: "https://platform.openai.com/api-keys"),
-        ConnKeyProvider(id: "anthropic-key", name: "Anthropic", logo: .asset("applogo-anthropic"), keyPage: "https://console.anthropic.com/settings/keys"),
-        ConnKeyProvider(id: "google-key", name: "Google AI Studio", logo: .asset("applogo-googlegemini"), keyPage: "https://aistudio.google.com/apikey"),
-        ConnKeyProvider(id: "xai-key", name: "xAI", logo: .asset("applogo-xai"), keyPage: "https://console.x.ai"),
-        ConnKeyProvider(id: "openrouter-key", name: "OpenRouter", logo: .asset("applogo-openrouter"), keyPage: "https://openrouter.ai/settings/keys"),
-        ConnKeyProvider(id: "groq-key", name: "Groq", logo: .asset("applogo-groq"), keyPage: "https://console.groq.com/keys"),
-        ConnKeyProvider(id: "deepseek-key", name: "DeepSeek", logo: .asset("applogo-deepseek"), keyPage: "https://platform.deepseek.com/api_keys"),
-        ConnKeyProvider(id: "kimi-key", name: "Kimi (Moonshot)", logo: .asset("applogo-moonshot"), keyPage: "https://platform.moonshot.ai/console/api-keys"),
-        ConnKeyProvider(id: "together-key", name: "Together", logo: .asset("applogo-together"), keyPage: "https://api.together.ai/settings/api-keys"),
+        ConnKeyProvider(id: "openai-key", name: "OpenAI", logo: .asset("rtlogo-openai-logo"), keyPage: "https://platform.openai.com/api-keys"),
+        ConnKeyProvider(id: "anthropic-key", name: "Anthropic", logo: .asset("rtlogo-anthropic-logo"), keyPage: "https://console.anthropic.com/settings/keys"),
+        ConnKeyProvider(id: "google-key", name: "Google AI Studio", logo: .asset("rtlogo-gemini-logo"), keyPage: "https://aistudio.google.com/apikey"),
+        ConnKeyProvider(id: "xai-key", name: "xAI", logo: .asset("rtlogo-xai-logo"), keyPage: "https://console.x.ai"),
+        ConnKeyProvider(id: "openrouter-key", name: "OpenRouter", logo: .asset("rtlogo-openrouter"), keyPage: "https://openrouter.ai/settings/keys"),
+        ConnKeyProvider(id: "groq-key", name: "Groq", logo: .asset("rtlogo-groq-logo"), keyPage: "https://console.groq.com/keys"),
+        ConnKeyProvider(id: "deepseek-key", name: "DeepSeek", logo: .asset("rtlogo-deepseek-logo"), keyPage: "https://platform.deepseek.com/api_keys"),
+        ConnKeyProvider(id: "kimi-key", name: "Kimi (Moonshot)", logo: .asset("rtlogo-kimi-logo"), keyPage: "https://platform.moonshot.ai/console/api-keys"),
+        ConnKeyProvider(id: "together-key", name: "Together", logo: .asset("rtlogo-togetherai-logo"), keyPage: "https://api.together.ai/settings/api-keys"),
         ConnKeyProvider(id: "fireworks-key", name: "Fireworks", logo: .symbol("key"), keyPage: "https://fireworks.ai/account/api-keys"),
         ConnKeyProvider(id: "deepinfra-key", name: "DeepInfra", logo: .symbol("key"), keyPage: "https://deepinfra.com/dash/api_keys"),
     ]

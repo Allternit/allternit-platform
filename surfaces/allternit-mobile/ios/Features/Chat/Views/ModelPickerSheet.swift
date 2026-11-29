@@ -724,7 +724,7 @@ enum RuntimeLogo {
         "kimi": "kimi-logo", "moonshot": "kimi-logo", "kimi-cli": "kimi-cli", "kimi-code": "kimi-cli",
         "zai": "zai-logo", "z-ai": "zai-logo", "zhipu": "zai-logo",
         "qwen": "qwen-logo", "qwen-cli": "qwen-cli", "qwen-code": "qwen-cli",
-        "xai": "xai-logo", "grok": "grok-logo", "grok-cli": "grok-logo",
+        "xai": "xai-logo", "grok": "grok-logo",
         "deepseek": "deepseek-logo", "groq": "groq-logo", "mistral": "mistral-logo",
         "cohere": "cohere-logo", "togetherai": "togetherai-logo", "perplexity": "perplexity-logo",
         "amazon-bedrock": "amazon-bedrock-logo", "bedrock": "amazon-bedrock-logo",
@@ -738,6 +738,11 @@ enum RuntimeLogo {
         "aider": "aider-logo", "amp": "amp-logo", "goose": "goose-logo",
         "allternit": "allternit-logo", "allternit-local-engine": "allternit-logo",
         "allternit-devices": "allternit-logo",
+        "gizzi": "gizzi", "gizzi-code": "gizzi", "gizzi-cli": "gizzi",
+        "cline": "app-cline", "kilo": "app-kilo-code", "droid": "app-factory-droid",
+        "auggie": "app-augment", "openhands": "app-openhands", "warp-oz": "app-warp",
+        "crush": "app-charm-crush", "continue-cli": "app-continue",
+        "grok-cli": "grok-logo",
     ]
 }
 
