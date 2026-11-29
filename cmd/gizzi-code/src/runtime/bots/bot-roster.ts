@@ -41,6 +41,8 @@ export interface BotRosterRow {
   hasCanonicalChat: boolean
   active: boolean
   unreadCount: number
+  /** Allternit account bot id when linked (bot.json platform.id); null for unlinked local bots. */
+  platformId?: string | null
 }
 
 /* -------------------------------------------------------------------------- */
@@ -152,6 +154,7 @@ export async function getBotRosterRows(now?: Date): Promise<BotRosterRow[]> {
         hasCanonicalChat: canonical !== null,
         active: active.has(bot.name),
         unreadCount: inboxPending + chatUnread,
+        platformId: bot.platform?.id ?? null,
       }
     }),
   )

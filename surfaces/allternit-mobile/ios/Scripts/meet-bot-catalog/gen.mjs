@@ -106,3 +106,16 @@ fs.writeFileSync('MeetBotCatalogData.swift', swift);
 // Android reads the same JSON as an asset; keep it in step so nobody copies by hand.
 const here = new URL('.', import.meta.url).pathname;
 fs.writeFileSync(here + '../../../android/feature/shell/src/main/assets/meet-bot-catalog.json', JSON.stringify(data));
+// Gizzi Code (CLI/TUI) reads a slim copy: bots (with instructions + routines) and teams (with step titles).
+const gizzi = {
+  source: data.source,
+  bots: data.templates.map((t) => ({
+    id: t.id, name: t.name, tagline: t.tagline, description: t.createBody?.description ?? t.tagline,
+    instructions: t.createBody?.system_prompt ?? '',
+    routines: t.routines.map((r) => ({ id: r.id, label: r.label, title: r.title, cron: r.cron, event: r.event, prompt: r.prompt, scheduleLabel: r.scheduleLabel })),
+  })),
+  teams: teams.map((t) => ({ id: t.id, title: t.title, tagline: t.tagline, bots: t.bots, plan: t.plan.map((s) => s.title) })),
+};
+const gizziOut = here + '../../../../../cmd/gizzi-code/src/runtime/bots/catalog/allternit-templates.json';
+fs.mkdirSync(new URL('.', 'file://' + gizziOut).pathname, { recursive: true });
+fs.writeFileSync(gizziOut, JSON.stringify(gizzi, null, 1));
