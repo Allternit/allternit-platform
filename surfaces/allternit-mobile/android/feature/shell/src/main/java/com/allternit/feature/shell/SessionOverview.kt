@@ -321,6 +321,7 @@ internal fun SessionOverviewScreen(
         onArm = { armedId = it.id },
         onDisarm = { armedId = null },
         onDelete = ::deleteRow,
+        onPinChanged = { pins = RailPinPrefs.pinned(context) },
     )
 
     Column(Modifier.fillMaxSize().statusBarsPadding().background(c.bgPrimary).testTag("phoneOverview")) {
@@ -542,7 +543,7 @@ internal fun SessionOverviewScreen(
 
 private const val LAYOUT_KEY = "allternit-phone-overview-layout"
 
-/** What a card can do (open, rename in place, archive). */
+/** What a card can do (open, rename in place, archive). Hold (long-press) opens the lifted preview with Pin, Rename, Share, Archive. */
 private class CardActions(
     val editable: Boolean,
     val groupLabel: (AgentSession) -> String,
@@ -563,6 +564,8 @@ private class CardActions(
     val onArm: (AgentSession) -> Unit,
     val onDisarm: () -> Unit,
     val onDelete: (AgentSession) -> Unit,
+    /** The hold menu pinned or unpinned a session: re-read the pins so the Pinned view follows. */
+    val onPinChanged: () -> Unit,
 )
 
 /** The per-row hold-to-delete strip (the same 1 s hold as the bulk bar's, with Cancel). */
@@ -713,6 +716,8 @@ private fun CardControls(s: AgentSession, actions: CardActions, deck: Boolean) {
                 }
             }
             MenuRow(com.allternit.core.design.R.drawable.ph_tray, "Archive") { menu = false; actions.onClose(s) }
+            // Hold now opens the preview, so deleting lives here (it still opens the hold-to-delete strip).
+            MenuRow(DesignR.drawable.ph_trash, "Delete") { menu = false; actions.onArm(s) }
         }
     }
     Box(
@@ -733,11 +738,13 @@ private fun OverviewListRow(
     onTap: () -> Unit,
 ) {
     val c = AllternitTheme.colors
+    val hold = rememberHoldFor(s, actions.editable, { actions.onRename(s) }, { actions.onClose(s) }, actions.onPinChanged)
+    com.allternit.core.design.SessionHoldOverlay(hold)
     Row(
         Modifier
             .fillMaxWidth()
             .testTag("overviewRow${s.id}")
-            .combinedClickable(role = Role.Button, onLongClickLabel = "Delete", onLongClick = if (selecting || !actions.editable) null else ({ actions.onArm(s) })) { if (actions.armedId == s.id) actions.onDisarm() else onTap() }
+            .combinedClickable(role = Role.Button, onLongClickLabel = "Preview and actions", onLongClick = if (selecting) null else hold::show) { if (actions.armedId == s.id) actions.onDisarm() else onTap() }
             .alpha(if (selecting && !selectable) 0.45f else 1f)
             .semantics {
                 contentDescription = if (working) "${s.title}, Working" else if (actions.unread(s)) "${s.title}, New reply" else s.title
@@ -803,12 +810,14 @@ private fun SessionOverviewCard(s: AgentSession, layout: SessionCardLayout, work
 private fun OverviewCard(s: AgentSession, tall: Boolean, working: Boolean, actions: CardActions, onTap: () -> Unit, modifier: Modifier = Modifier) {
     val c = AllternitTheme.colors
     val shape = RoundedCornerShape(16.dp)
+    val hold = rememberHoldFor(s, actions.editable, { actions.onRename(s) }, { actions.onClose(s) }, actions.onPinChanged)
+    com.allternit.core.design.SessionHoldOverlay(hold)
     Box(
         modifier
             .then(if (tall) Modifier.shadow(15.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f)) else Modifier)
             .then(if (working && !tall) Modifier.border(3.dp, Coral.copy(alpha = 0.14f), RoundedCornerShape(19.dp)).padding(1.5.dp) else Modifier)
             .testTag("overviewCard${s.id}")
-            .combinedClickable(role = Role.Button, onLongClickLabel = "Delete", onLongClick = if (!actions.editable) null else ({ actions.onArm(s) })) { if (actions.armedId == s.id) actions.onDisarm() else onTap() }
+            .combinedClickable(role = Role.Button, onLongClickLabel = "Preview and actions", onLongClick = hold::show) { if (actions.armedId == s.id) actions.onDisarm() else onTap() }
             .then(if (tall) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(min = 150.dp)),
     ) {
         SessionOverviewCard(s, if (tall) SessionCardLayout.Deck else SessionCardLayout.Grid, working, actions, if (tall) Modifier.fillMaxSize() else Modifier)

@@ -214,7 +214,7 @@ internal fun ShellDrawer(
                         )
                     }
                     else -> items(recents, key = { "s-${it.id}" }) { session ->
-                        RecentRow(session, unread = store.isUnread(session)) { onOpenSession(session) }
+                        RecentRow(session, store, unread = store.isUnread(session)) { onOpenSession(session) }
                     }
                 }
                 // Room for the floating footer.
@@ -425,10 +425,45 @@ private fun EmptyStateDrawer(title: String, message: String, newLabel: String, o
 }
 
 @Composable
-internal fun RecentRow(session: AgentSession, unread: Boolean = false, onClick: () -> Unit) {
+internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread: Boolean = false, onClick: () -> Unit) {
     val c = AllternitTheme.colors
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var renaming by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var failure by remember { mutableStateOf<String?>(null) }
+    // Terminal runs (ACI) keep their own name and are not archived from here.
+    val editable = !session.isTerminal
+    val hold = rememberHoldFor(
+        session,
+        editable = editable,
+        onRename = if (editable) ({ draft = session.name.orEmpty(); renaming = true }) else null,
+        onArchive = if (editable) ({ scope.launch { store.setArchived(session.id, true)?.let { failure = it } } }) else null,
+    )
+    com.allternit.core.design.SessionHoldOverlay(hold)
+    if (renaming) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { renaming = false },
+        title = { Text("Rename") },
+        text = { androidx.compose.material3.OutlinedTextField(value = draft, onValueChange = { draft = it }, singleLine = true) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                renaming = false
+                val next = draft.trim()
+                if (next.isNotEmpty() && next != session.name.orEmpty()) scope.launch { store.rename(session.id, next)?.let { failure = it } }
+            }) { Text("Save") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { renaming = false }) { Text("Cancel") } },
+    )
+    failure?.let { message ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { failure = null },
+            title = { Text("Something went wrong") },
+            text = { Text(message) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { failure = null }) { Text("OK") } },
+        )
+    }
     com.allternit.core.design.QuietSessionRow(
         title = session.title,
+        onLongClick = hold::show,
         time = relativeTime(session.timestampMillis),
         testTag = "recentRow${session.id}",
         onClick = onClick,
@@ -621,3 +656,75 @@ internal fun AccountAvatar(account: Account?, size: Int) {
 /** Width helper so the shell and the drawer agree: min(80% of the screen, 360dp), iOS WorkspaceShell `sidebarWidth`. */
 internal fun drawerWidth(screenWidth: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
     minOf(screenWidth * 0.80f, 360.dp)
+
+// MARK: - Hold preview wiring (shared by the drawer rows and the overview cards)
+
+/** Last message lines per session, loaded once per app run (`GET agent-sessions/:id/messages`). */
+private val holdLineCache = java.util.concurrent.ConcurrentHashMap<String, List<com.allternit.core.design.SessionHoldLine>>()
+
+private suspend fun loadHoldLines(id: String): List<com.allternit.core.design.SessionHoldLine>? {
+    holdLineCache[id]?.let { return it }
+    val r = ShellApi.api.listAgentSessionMessages(id) as? com.allternit.core.api.ApiResult.Ok ?: return null
+    val lines = r.value.takeLast(8).mapNotNull { m ->
+        val t = m.content.trim()
+        if (t.isEmpty()) null else com.allternit.core.design.SessionHoldLine(user = m.role == "user", text = t)
+    }.takeLast(3)
+    if (lines.isNotEmpty()) holdLineCache[id] = lines
+    return lines
+}
+
+/** Shares the session as plain text through the system sheet; returns an error sentence or null. */
+private suspend fun shareHeldSession(context: android.content.Context, s: AgentSession): String? {
+    val r = ShellApi.api.listAgentSessionMessages(s.id) as? com.allternit.core.api.ApiResult.Ok
+        ?: return "Couldn't load “${s.title}” to share. Check your connection and try again."
+    val text = buildString {
+        append(s.title).append("\n\n")
+        r.value.filter { it.content.isNotBlank() }.forEach { append(if (it.role == "user") "You: " else "Assistant: ").append(it.content.trim()).append("\n\n") }
+    }.trim()
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_SUBJECT, s.title)
+        putExtra(android.content.Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(android.content.Intent.createChooser(send, "Share chat").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    return null
+}
+
+/**
+ * The hold preview for one session: Pin/Unpin (local, as the rail pins), Rename, Share, Archive. Rename and
+ * Archive are left out when the handler is null (session types that cannot do them). There is no "Move to
+ * project" on Android yet, so the menu does not list it.
+ */
+@Composable
+internal fun rememberHoldFor(
+    s: AgentSession,
+    editable: Boolean,
+    onRename: (() -> Unit)?,
+    onArchive: (() -> Unit)?,
+    onPinChanged: () -> Unit = {},
+): com.allternit.core.design.SessionHoldState {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    return com.allternit.core.design.rememberSessionHold(
+        title = s.title,
+        actions = {
+            val design = com.allternit.core.design.R.drawable
+            val pinned = s.id in RailPinPrefs.pinned(context)
+            buildList {
+                add(com.allternit.core.design.SessionHoldAction(if (pinned) "Unpin" else "Pin", if (pinned) design.ph_push_pin_slash else design.ph_push_pin) {
+                    val now = RailPinPrefs.pinned(context)
+                    RailPinPrefs.set(context, if (pinned) now - s.id else now + s.id)
+                    onPinChanged()
+                })
+                if (editable && onRename != null) add(com.allternit.core.design.SessionHoldAction("Rename", design.ph_note_pencil) { onRename() })
+                add(com.allternit.core.design.SessionHoldAction("Share", design.ph_export) {
+                    scope.launch {
+                        shareHeldSession(context, s)?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
+                    }
+                })
+                if (editable && onArchive != null) add(com.allternit.core.design.SessionHoldAction("Archive", design.ph_tray) { onArchive() })
+            }
+        },
+        load = { loadHoldLines(s.id) },
+    )
+}
