@@ -14,16 +14,27 @@ import SwiftUI
 //             `RuntimeRegistryStore.thinking(for:)`).
 //   Footer    one summary line + Done.
 //
-// Presentation is wired separately (I24). The sheet reads and writes the same
-// stores the composer chip uses: `ChatRuntimeStore.runtimeId`,
-// `ModelStore.selectedModelId` and `selectedEffort`.
+// `.chat` (the composer chip) reads and writes the same stores the chip uses:
+// `ChatRuntimeStore.runtimeId`, `ModelStore.selectedModelId` and
+// `selectedEffort`. `.agent(bot)` (Bot Home, a bot chat's chip) reads and
+// writes the bot's `config.botBrain` (runtime, modelRef, effort) and saves it
+// with `AgentHubStore.updateAgent`, the path the old layered picker used.
 // -----------------------------------------------------------------------------
 
 struct RuntimeSheetView: View {
+    enum Target {
+        case chat
+        case agent(AgentRecord)
+    }
+
+    var target: Target = .chat
     /// The bot row: its name and a one-line description. Nil name hides the row.
     var botName: String? = "Gizzi"
     var botDetail: String? = nil
-    var onPickBot: (() -> Void)? = nil
+    /// Picking another bot from the Bot row's list (agent target).
+    var onPickBot: (@MainActor (AgentRecord) -> Void)? = nil
+    /// A Connected bot runs on its vendor: Runtime and Brain are replaced by one line.
+    var lockedVendor: String? = nil
     /// The "Set up" tile and a not-ready plan or cloud tile.
     var onSetUp: (() -> Void)? = nil
     var onDone: (() -> Void)? = nil
@@ -33,9 +44,17 @@ struct RuntimeSheetView: View {
     @ObservedObject private var modelStore = ModelStore.shared
     @ObservedObject private var connections = ConnectionsStore.shared
     @ObservedObject private var auth = AuthManager.shared
+    @ObservedObject private var hubStore = AgentHubStore.shared
+    @EnvironmentObject private var agentModeStore: AgentModeStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var showAll = false
+    @State private var showBots = false
+    /// Agent target: the bot's `config.botBrain`, whole (keys we don't model stay).
+    @State private var agentBrain: [String: JSONValue] = [:]
+    @State private var agentLoaded = false
+    @State private var dirty = false
+    @State private var saveError: String?
     @State private var pickedChoiceId: String? = nil
 
     private static let coral = Color(red: 0.851, green: 0.467, blue: 0.341)
@@ -51,22 +70,94 @@ struct RuntimeSheetView: View {
         return choice.runtime ?? "allternit"
     }
 
+    private var agent: AgentRecord? { if case .agent(let a) = target { return a } else { return nil } }
+
+    /// The bot's stored brain. Older bots carry the brain only in the
+    /// top-level model/provider, so that becomes its modelRef.
+    private static func startBrain(_ agent: AgentRecord) -> [String: JSONValue] {
+        var initial = agent.config?["botBrain"]?.jObject ?? [:]
+        if initial["modelRef"] == nil, !agent.model.isEmpty, !agent.provider.isEmpty {
+            initial["modelRef"] = .object(["providerID": .string(agent.provider), "modelID": .string(agent.model)])
+        }
+        return initial
+    }
+
+    private var resolvedBrain: [String: JSONValue] { RuntimeRegistry.resolveRuntime(agentBrain, in: registry.runtimes) }
+
+    /// The runtime the sheet shows as picked.
+    private var currentRuntimeId: String {
+        agent == nil ? chatRuntime.runtimeId : (resolvedBrain["runtime"]?.jString ?? "allternit")
+    }
+
+    /// The picked brain's full catalog id (`provider/model`).
+    private var currentModelId: String? {
+        guard agent != nil else { return modelStore.selectedModelId }
+        guard let ref = agentBrain["modelRef"]?.jObject,
+              let p = ref["providerID"]?.jString, let m = ref["modelID"]?.jString, !p.isEmpty, !m.isEmpty else { return nil }
+        return brains.first { $0.provider == p && ($0.shortName == m || $0.id == "\(p)/\(m)") }?.id ?? "\(p)/\(m)"
+    }
+
+    private var currentEffort: String {
+        agent == nil ? modelStore.selectedEffort : (agentBrain["effort"]?.jString ?? modelStore.selectedEffort)
+    }
+
+    private func setBrain(_ model: RuntimeModel) {
+        if agent == nil { modelStore.selectedModelId = model.id; return }
+        agentBrain.removeValue(forKey: "autoSwitchedFrom")
+        agentBrain["modelRef"] = .object(["providerID": .string(model.provider), "modelID": .string(model.shortName)])
+        agentBrain["access"] = .string(RuntimeRegistry.accessOf(providerId: model.provider).rawValue)
+        agentBrain = RuntimeRegistry.resolveRuntime(agentBrain, in: registry.runtimes)
+        dirty = true
+    }
+
+    private func setEffort(_ level: String) {
+        if agent == nil { modelStore.selectedEffort = level; return }
+        agentBrain["effort"] = .string(level)
+        dirty = true
+    }
+
+    private func save(then done: (() -> Void)? = nil) {
+        guard let agent, dirty else { done?(); return }
+        dirty = false
+        let final = RuntimeRegistry.resolveRuntime(agentBrain, in: registry.runtimes)
+        var config = agent.config ?? [:]
+        config["botBrain"] = .object(final)
+        if config["agentView"] == nil {
+            let runtime = RuntimeRegistry.get(final["runtime"]?.jString ?? "allternit", in: registry.runtimes)
+            config["agentView"] = .object(["view": .string("allternit"), "look": .string(runtime?.defaultLook ?? "terminal")])
+        }
+        let ref = final["modelRef"]?.jObject
+        Task {
+            do {
+                try await hubStore.updateAgent(id: agent.id, model: ref?["modelID"]?.jString,
+                                               provider: ref?["providerID"]?.jString, config: config)
+                agentModeStore.fetchAgentsIfNeeded(force: true)
+                done?()
+            } catch {
+                dirty = true
+                saveError = "Couldn't save. \(FriendlyErrorMessage.from(error.localizedDescription))"
+            }
+        }
+    }
+
     private var pickedChoice: RuntimeChoice? {
         if let id = pickedChoiceId, let hit = choices.first(where: { $0.id == id }) { return hit }
-        let current = chatRuntime.runtimeId
+        let current = currentRuntimeId
         return choices.first { runtimeId(of: $0) == current && registry.readiness(of: $0).isReady }
             ?? choices.first { runtimeId(of: $0) == current }
     }
 
     private var runtimeEntry: RuntimeEntry? {
-        RuntimeRegistry.get(chatRuntime.runtimeId, in: registry.runtimes)
+        RuntimeRegistry.get(currentRuntimeId, in: registry.runtimes)
     }
 
     /// Only the picked runtime's models (same `fits` rule as the layered picker).
     private var brains: [RuntimeModel] {
         let entry = runtimeEntry
         let planFilter: String? = pickedChoice?.kind == .plan ? pickedChoice?.plan : nil
-        return modelStore.chatModels.filter { model in
+        let source = agent == nil ? modelStore.chatModels
+            : modelStore.automationModels.filter { !$0.provider.hasPrefix("openrouter") }
+        return source.filter { model in
             guard !model.isHidden else { return false }
             if let entry, !RuntimeRegistry.fits(entry, providerId: model.provider) { return false }
             if let planFilter, !(model.provider.contains(planFilter) || model.id.lowercased().contains(planFilter)) { return false }
@@ -75,7 +166,7 @@ struct RuntimeSheetView: View {
     }
 
     private var pickedBrain: RuntimeModel? {
-        guard let id = modelStore.selectedModelId else { return nil }
+        guard let id = currentModelId else { return nil }
         return brains.first { $0.id == id }
     }
 
@@ -99,14 +190,26 @@ struct RuntimeSheetView: View {
                 .frame(width: 36, height: 5)
                 .padding(.top, 8)
                 .padding(.bottom, 6)
-            if showAll {
+            if showBots {
+                botsList
+            } else if showAll {
                 allRuntimes
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         if let botName { botRow(botName) }
-                        runtimeSection
-                        brainSection
+                        if let lockedVendor {
+                            Text("\(botName ?? "This bot") is run by \(lockedVendor). Allternit shows its work and keeps the record.")
+                                .font(.system(size: 14))
+                                .foregroundColor(Color("TextPrimary"))
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            runtimeSection
+                            brainSection
+                        }
+                        if let saveError {
+                            Text(saveError).font(.system(size: 12.5)).foregroundColor(Theme.statusWarning)
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
@@ -116,13 +219,80 @@ struct RuntimeSheetView: View {
             }
         }
         .background(Color("BgPrimary"))
-        .onAppear { registry.refreshThinking() }
+        .onAppear {
+            registry.refreshThinking()
+            if let agent, !agentLoaded {
+                agentLoaded = true
+                agentBrain = Self.startBrain(agent)
+                modelStore.fetchModelsIfNeeded()
+                if hubStore.agents.isEmpty { hubStore.fetchAgentsIfNeeded() }
+            }
+        }
+        // A swipe-down keeps the picks: they save when the sheet goes away.
+        .onDisappear { save() }
+    }
+
+    /// Agent target: the other bots, to open one's chat.
+    private var botsList: some View {
+        let bots = hubStore.agents.filter { $0.isBot && $0.id != agent?.id }
+        return VStack(spacing: 0) {
+            HStack {
+                Button { showBots = false } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold))
+                        Text("Back")
+                    }
+                    .font(.system(size: 15))
+                    .foregroundColor(Color("TextPrimary"))
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Text("Bots").font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                Spacer()
+                Color.clear.frame(width: 50, height: 1)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            ScrollView {
+                if bots.isEmpty {
+                    Text("No other bots yet.")
+                        .font(.system(size: 13))
+                        .foregroundColor(Color("TextSecondary"))
+                        .padding(16)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(bots) { bot in
+                            Button {
+                                Haptics.light()
+                                save {
+                                    dismiss()
+                                    onPickBot?(bot)
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    BotAvatarView(bot: bot, size: 28).accessibilityHidden(true)
+                                    Text(bot.botDisplayName).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if bot.id != bots.last?.id { Divider().padding(.leading, 50) }
+                        }
+                    }
+                    .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.horizontal, 16)
+                }
+            }
+        }
     }
 
     // MARK: Bot
 
     private func botRow(_ name: String) -> some View {
-        Button { onPickBot?() } label: {
+        Button { showBots = true } label: {
             HStack(spacing: 10) {
                 Text(String(name.prefix(1)).uppercased())
                     .font(.system(size: 14, weight: .bold))
@@ -285,9 +455,15 @@ struct RuntimeSheetView: View {
         Haptics.light()
         pickedChoiceId = choice.id
         let id = runtimeId(of: choice)
-        chatRuntime.runtimeId = id
+        if agent == nil {
+            chatRuntime.runtimeId = id
+        } else {
+            agentBrain["runtime"] = .string(id)
+            agentBrain = RuntimeRegistry.resolveRuntime(agentBrain, in: registry.runtimes)
+            dirty = true
+        }
         // A brain that does not fit the new runtime moves to the first that does.
-        if pickedBrain == nil, let first = brains.first { modelStore.selectedModelId = first.id }
+        if pickedBrain == nil, let first = brains.first { setBrain(first) }
     }
 
     // MARK: Brain
@@ -313,11 +489,11 @@ struct RuntimeSheetView: View {
     }
 
     private func brainRow(_ model: RuntimeModel) -> some View {
-        let selected = modelStore.selectedModelId == model.id
+        let selected = currentModelId == model.id
         return VStack(alignment: .leading, spacing: 8) {
             Button {
                 Haptics.light()
-                modelStore.selectedModelId = model.id
+                setBrain(model)
             } label: {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 1) {
@@ -335,8 +511,8 @@ struct RuntimeSheetView: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
             if selected, let levels = thinking(for: model) {
-                ThinkingSliderView(thinking: levels, value: levels.level(modelStore.selectedEffort), onChange: { level in
-                    modelStore.selectedEffort = level
+                ThinkingSliderView(thinking: levels, value: levels.level(currentEffort), onChange: { level in
+                    setEffort(level)
                 }, costLine: model.effortCostLine)
             }
         }
@@ -424,11 +600,11 @@ struct RuntimeSheetView: View {
 
     private var summary: String {
         let runtime = pickedChoice?.name ?? runtimeEntry?.name ?? "Allternit"
-        let brain = pickedBrain?.name ?? modelStore.selectedModel?.name
+        let brain = pickedBrain?.name ?? (agent == nil ? modelStore.selectedModel?.name : nil)
         var parts = [runtime]
         if let brain { parts.append(brain) }
         if let model = pickedBrain, let t = thinking(for: model) {
-            parts.append(t.label(t.level(modelStore.selectedEffort)))
+            parts.append(t.label(t.level(currentEffort)))
         }
         return parts.joined(separator: " · ")
     }
@@ -441,7 +617,7 @@ struct RuntimeSheetView: View {
                 .lineLimit(2)
             Spacer(minLength: 8)
             Button {
-                if let onDone { onDone() } else { dismiss() }
+                save { if let onDone { onDone() } else { dismiss() } }
             } label: {
                 Text("Done")
                     .font(.system(size: 14, weight: .semibold))
