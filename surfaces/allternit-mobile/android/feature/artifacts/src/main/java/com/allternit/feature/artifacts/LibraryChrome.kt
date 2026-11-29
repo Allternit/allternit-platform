@@ -54,6 +54,9 @@ import com.allternit.core.design.LocalDockLeadState
 import com.allternit.core.design.barSubtitleAllowed
 import com.allternit.core.design.dockLeadAnchor
 import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -302,6 +305,107 @@ fun BoxScope.LibraryNewPill(label: String, testTag: String, hidden: Boolean = fa
             Icon(painterResource(DesignR.drawable.ph_plus), null, tint = c.bgPrimary, modifier = Modifier.size(14.dp))
             Text(label, color = c.bgPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
+    }
+}
+
+/**
+ * One Filter menu that grows out of its round button (iOS PhoneFilterMenu, I10): the button's shape stretches into the
+ * menu (spring, about 0.25 s), the rows fade in, and it shrinks back on close. No blur behind; a tap outside closes it.
+ * Put it in the header's trailing slot. [activeIcon] (a drawable) shows on the accent fill while a Type is picked; [dot]
+ * adds the small accent dot (Who is not All). [content] holds [LibraryFilterTitle] / [LibraryFilterRow] rows and scrolls.
+ */
+@Composable
+fun LibraryFilterMenu(
+    open: Boolean,
+    onOpenChange: (Boolean) -> Unit,
+    label: String,
+    testTag: String,
+    activeIcon: Int? = null,
+    dot: Boolean = false,
+    menuWidth: Dp = 248.dp,
+    maxMenuHeight: Dp = 440.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = AllternitTheme.colors
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val reduce = android.provider.Settings.Global.getFloat(LocalContext.current.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    val p by androidx.compose.animation.core.animateFloatAsState(
+        if (open) 1f else 0f,
+        if (reduce) androidx.compose.animation.core.tween(150)
+        else androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 520f), label = "filterMenu",
+    )
+    val coral = activeIcon != null
+    val shape = RoundedCornerShape(22.dp)
+    Box(Modifier.size(44.dp)) {
+        // The in-place button: keeps the layout slot and the tap target; the popup draws over it while open or closing.
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).testTag(testTag)
+                .clickable(role = Role.Button, onClickLabel = label) { Haptics.perform(view, Haptics.Kind.Tap); onOpenChange(true) }
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (coral) Box(Modifier.size(32.dp).clip(CircleShape).background(c.accentPrimary), contentAlignment = Alignment.Center) {
+                Icon(painterResource(activeIcon!!), null, tint = Color.White, modifier = Modifier.size(18.dp))
+            } else Icon(painterResource(DesignR.drawable.ph_sliders_horizontal), null, tint = c.textPrimary, modifier = Modifier.size(22.dp))
+            if (dot) Box(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp).size(8.dp).clip(CircleShape).background(c.accentPrimary).border(BorderStroke(1.5.dp, c.bgPrimary), CircleShape))
+        }
+        if (open || p > 0.01f) {
+            androidx.compose.ui.window.Popup(
+                alignment = Alignment.TopEnd,
+                onDismissRequest = { onOpenChange(false) },
+                properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+            ) {
+                val btn = with(density) { 44.dp.roundToPx() }
+                val fill = if (coral) androidx.compose.ui.graphics.lerp(c.accentPrimary, c.bgPanel, p.coerceIn(0f, 1f)) else c.bgPanel
+                Box(
+                    Modifier.shadow((2 + 14 * p.coerceIn(0f, 1f)).dp, shape, ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.2f))
+                        .clip(shape).background(fill).border(BorderStroke(0.5.dp, c.borderSubtle), shape),
+                ) {
+                    Column(
+                        Modifier
+                            .layout { m, cons ->
+                                val w = menuWidth.roundToPx()
+                                val pl = m.measure(Constraints(minWidth = w, maxWidth = w, maxHeight = maxMenuHeight.roundToPx()))
+                                val k = p.coerceIn(0f, 1.2f)
+                                val ow = (btn + (pl.width - btn) * k).roundToInt().coerceAtLeast(btn)
+                                val oh = (btn + (pl.height - btn) * k).roundToInt().coerceAtLeast(btn)
+                                layout(ow, oh) { pl.place(ow - pl.width, 0) }
+                            }
+                            .graphicsLayer { alpha = ((p - 0.35f) / 0.5f).coerceIn(0f, 1f) }
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                            .semantics { contentDescription = label },
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        content = content,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A group title in [LibraryFilterMenu]. */
+@Composable
+fun LibraryFilterTitle(text: String) {
+    Text(text, color = AllternitTheme.colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 2.dp))
+}
+
+/** A single-select row in [LibraryFilterMenu]: a check slot, the icon, the title. */
+@Composable
+fun LibraryFilterRow(title: String, icon: Int, selected: Boolean, testTag: String, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    val view = LocalView.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp)).testTag(testTag)
+            .clickable(role = Role.RadioButton) { Haptics.perform(view, Haptics.Kind.Tap); onClick() }
+            .semantics { this.selected = selected; contentDescription = title }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(16.dp)) { if (selected) Icon(painterResource(DesignR.drawable.ph_check), null, tint = c.textPrimary, modifier = Modifier.size(16.dp)) }
+        Icon(painterResource(icon), null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
+        Text(title, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
