@@ -60,6 +60,9 @@ struct LibraryProject: Identifiable, Hashable {
 /// setBotProjectFlags does (read the record, merge the two keys, PATCH the
 /// whole blob back). Chat and code projects keep them on the device, as the
 /// web's chat and code stores do in the browser.
+/// Which create path a New project entry point uses.
+enum ProjectCreateKind { case regular, bot }
+
 @MainActor
 final class ProjectsLibraryStore: ObservableObject {
     static let shared = ProjectsLibraryStore()
@@ -550,6 +553,54 @@ final class ProjectsLibraryStore: ObservableObject {
         accountProjects.removeAll { $0.id == created.id }
         accountProjects.insert(created, at: 0)
         return created
+    }
+
+    // MARK: Shared create
+
+    /// What `createProject` made, so the caller can open it.
+    enum CreateOutcome {
+        /// Bot with a computer: the caller opens the bot form.
+        case botForm
+        /// Bot project made through BotModeClient (`kind: .bot`).
+        case botProject(id: String)
+        /// Saved to the account (no computer, or a bot brief).
+        case account(AccountProject)
+        case code(WorkspaceLibraryProject)
+        case design(WorkspaceLibraryProject)
+        case chat(CoworkProject)
+    }
+
+    /// The one create path for every "New project" entry point.
+    /// `.bot` makes a Bots project (BotModeClient.createBotProject).
+    /// `.regular` keeps the Projects behaviour for `mode`, including the bot
+    /// form hand-off for a bot with a computer.
+    @discardableResult
+    func createProject(
+        kind: ProjectCreateKind,
+        mode: LibraryProject.Mode = .chat,
+        title: String,
+        description: String?,
+        noComputer: Bool = false
+    ) async throws -> CreateOutcome {
+        switch kind {
+        case .bot:
+            return .botProject(id: try await BotModeClient.shared.createBotProject(title: title))
+        case .regular:
+            if mode == .bot && !noComputer { return .botForm }
+            if mode == .bot {
+                // Saved to the account; the brief runs once a computer connects.
+                return .account(try await createAccountProject(kind: .bot, title: title, description: nil, brief: description))
+            } else if noComputer {
+                return .account(try await createAccountProject(
+                    kind: AccountProject.Kind(rawValue: mode.rawValue) ?? .chat, title: title, description: description
+                ))
+            } else if mode == .code {
+                return .code(try await createCodeProject(title: title, description: description))
+            } else if mode == .design {
+                return .design(try await createDesignProject(title: title, description: description))
+            }
+            return .chat(try await ProjectStore.shared.createProject(title: title, description: description))
+        }
     }
 
     private func workspaceRow(_ project: WorkspaceLibraryProject, mode: LibraryProject.Mode, lastActivity: Date?, countLine: String) -> LibraryProject {
