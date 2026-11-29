@@ -416,8 +416,6 @@ fun ArtifactsLibraryScreen(
                         modifier = Modifier.bleed(14.dp),
                         title = { Box(Modifier.padding(top = 4.dp).height(DockSpec.BH.dp).semantics { heading(); contentDescription = "Artifacts" }) },
                     ) {}
-                    // R2-C: "+ New" sits on the title line and opens the mode list sheet.
-                    LibraryNewPill("New artifact", "artifactsNew", Modifier.align(Alignment.TopEnd).padding(top = 4.dp)) { newOpen = true }
                 }
             }
             item(key = "kindMenu", span = full) {
@@ -591,6 +589,8 @@ fun ArtifactsLibraryScreen(
         },
     )
     }
+    // G1: no New in the header. The dark pill bottom-right opens the mode list sheet; it hides while scrolling down.
+    LibraryNewPill("New artifact", "artifactsNew", hidden = rememberScrollHidden(gridState)) { newOpen = true }
     }
     }
 

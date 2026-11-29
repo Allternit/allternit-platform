@@ -28,13 +28,11 @@ import com.allternit.feature.chat.ChatSendRequest
 import com.allternit.feature.chat.ChatViewModel
 import com.allternit.feature.chat.ThreadShareSheet
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import com.allternit.core.design.GlassPill
 
 /** A composer send → the chat's send request (iOS ChatView onSend: model, effort, files, tools). */
 internal fun ComposerDraft.toChatRequest(): ChatSendRequest = ChatSendRequest(
@@ -84,7 +82,6 @@ internal fun ChatPage(
     var editingId by remember { mutableStateOf<String?>(null) }
     var prefill by remember { mutableStateOf<String?>(null) }
     var pickerRequest by remember { mutableIntStateOf(0) }
-    var menuOpen by remember { mutableStateOf(false) }
     var shareOpen by remember { mutableStateOf(false) }
     var testCaseOpen by remember { mutableStateOf(false) }
 
@@ -128,40 +125,27 @@ internal fun ChatPage(
     val endVoice: (Int) -> Unit = { seconds -> chat.appendVoiceSummary(seconds) }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding().testTag("chatScreen")) {
+        // G1: no ⋯ in the bar. The open chat's title (with a small chevron) opens its own menu.
         PhoneHeader(
-            title = title,
-            wideSides = true,
+            title = if (chat.currentSessionId != null) title.ifBlank { "New chat" } else title,
             leading = menuButton,
-            trailing = {
-                com.allternit.feature.chat.BrowserImageLibrary(chat)
-                Box {
-                    GlassPill(
-                        onClick = { menuOpen = true },
-                        modifier = Modifier.testTag("chatOptions").semantics { contentDescription = "Chat options" },
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                    ) {
-                        Icon(painterResource(com.allternit.core.design.R.drawable.ph_dots_three), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+            titleMenu = if (chat.currentSessionId != null) ({ expanded, dismiss ->
+                DropdownMenu(expanded = expanded, onDismissRequest = dismiss, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
+                    MenuRow(icon = com.allternit.core.design.R.drawable.ph_link, title = "Share link", testTag = "chatMenushareLink") {
+                        dismiss()
+                        shareOpen = true
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-                        if (chat.currentSessionId == null) {
-                            Text("Send a message to start this chat.", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-                        } else {
-                            MenuRow(icon = com.allternit.core.design.R.drawable.ph_link, title = "Share link", testTag = "chatMenushareLink") {
-                                menuOpen = false
-                                shareOpen = true
-                            }
-                            MenuRow(icon = DesignR.drawable.ph_flask, title = "Save as test case", testTag = "chatMenuSaveTestCase") {
-                                menuOpen = false
-                                testCaseOpen = true
-                            }
-                            MenuRow(icon = DesignR.drawable.ph_trash, title = "Delete chat", testTag = "chatMenuDelete") {
-                                menuOpen = false
-                                chat.deleteCurrentSession(onDeleted)
-                            }
-                        }
+                    MenuRow(icon = DesignR.drawable.ph_flask, title = "Save as test case", testTag = "chatMenuSaveTestCase") {
+                        dismiss()
+                        testCaseOpen = true
+                    }
+                    MenuRow(icon = DesignR.drawable.ph_trash, title = "Delete chat", testTag = "chatMenuDelete") {
+                        dismiss()
+                        chat.deleteCurrentSession(onDeleted)
                     }
                 }
-            },
+            }) else null,
+            trailing = { com.allternit.feature.chat.BrowserImageLibrary(chat) },
         )
         // Start anywhere (step 20): a thread bound to a CLI in a pane terminal shows that terminal with the
         // Code terminal composer; engine-bound threads stay in the chat feed (approvals, Stop).
