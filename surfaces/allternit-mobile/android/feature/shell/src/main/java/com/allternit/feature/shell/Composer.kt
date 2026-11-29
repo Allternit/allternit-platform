@@ -1650,7 +1650,7 @@ internal fun mentionQuery(value: TextFieldValue): Pair<String, TextRange>? {
 /**
  * What the @ picker lists, loaded when it opens and kept for a minute. Each source fails soft: a failure or no
  * computer reads as an empty list with a note, never an error dialog.
- * - Connectors: `GET /api/v1/connectors` (the endpoint the web app and Settings > Connectors use), connected rows only.
+ * - Connectors: `GET /api/v1/connectors` (the endpoint the web app and Settings > Connectors use), connected rows first.
  * - Skills: the enabled server skills (`GET /api/v1/mcp/skills`, cached by [com.allternit.feature.chat.ServerSkillsRepository]).
  * - Artifacts: the library's first page (`ArtifactsV2Client.list`).
  * - Bots: the account's agents (`BotsApi.listAgents`).
@@ -1677,9 +1677,10 @@ internal class AtSources {
                         val o = e as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
                         fun s(o: kotlinx.serialization.json.JsonObject?, k: String) = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
                         val id = s(o, "id") ?: return@mapNotNull null
-                        if (s(o["connection"] as? kotlinx.serialization.json.JsonObject, "status") != "connected") return@mapNotNull null
-                        AtItem(AtTab.Connectors, id, s(o, "name") ?: id, s(o, "category"), DesignR.drawable.ph_plugs_connected)
-                    }.also { if (it.isEmpty()) note(AtTab.Connectors, "No connected apps. Connect one in Settings > Connectors.") }
+                        val connected = s(o["connection"] as? kotlinx.serialization.json.JsonObject, "status") == "connected"
+                        connected to AtItem(AtTab.Connectors, id, s(o, "name") ?: id, if (connected) "Connected" else s(o, "category"), DesignR.drawable.ph_plugs_connected)
+                    }.sortedByDescending { it.first }.map { it.second }  // connected first, like iOS
+                        .also { if (it.isEmpty()) note(AtTab.Connectors, "No connectors.") }
                 }
                 else -> emptyList<AtItem>().also { note(AtTab.Connectors, "Couldn't load connectors.") }
             }
@@ -1716,6 +1717,15 @@ internal class AtSources {
         AtTab.Bots -> bots
         AtTab.All -> listOf(connectors, skills, artifacts, bots).let { all -> if (all.all { it == null }) null else all.flatMap { it.orEmpty() } }
     }
+
+    /** All at rest shows the first three of each kind (iOS I18); a query searches every row. */
+    fun shown(tab: AtTab, query: String): List<AtItem>? {
+        if (tab == AtTab.All && query.isBlank()) {
+            val all = listOf(connectors, skills, artifacts, bots)
+            return if (all.all { it == null }) null else all.flatMap { it.orEmpty().take(3) }
+        }
+        return items(tab)?.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }?.take(60)
+    }
 }
 
 /**
@@ -1727,7 +1737,7 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
     val c = AllternitTheme.colors
     val shape = RoundedCornerShape(14.dp)
     val all = sources.items(tab)
-    val rows = all?.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }?.take(60)
+    val rows = sources.shown(tab, query)
     Column(
         Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(shape).background(c.bgPanel)
             .border(BorderStroke(1.dp, c.borderSubtle), shape).testTag("atPicker"),
