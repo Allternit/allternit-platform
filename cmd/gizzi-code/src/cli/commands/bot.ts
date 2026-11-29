@@ -19,6 +19,7 @@ import { RunCommand } from "@/cli/commands/run"
 import { BotThreadsCommand } from "@/cli/commands/thread"
 import { TuiThreadCommand } from "@/cli/ui/ink-app/thread"
 import { describeSchedule } from "@/runtime/automation/cron/parser"
+import { scheduleWords } from "@/runtime/bots/routine-words"
 import {
   BotStoreError,
   botDir,
@@ -831,7 +832,7 @@ export const BotRoutineListCommand = cmd({
       }
       const rows = jobs.map((job) => [
         botRoutineLabel(job.name),
-        describeSchedule(job.schedule),
+        scheduleWords(job.schedule, describeSchedule),
         job.status,
         job.nextRunAt ?? "—",
       ])

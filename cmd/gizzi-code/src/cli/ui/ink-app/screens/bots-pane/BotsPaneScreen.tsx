@@ -10,6 +10,7 @@
  *   n             create bot (name/title)  d      delete (inline y/n)
  *   r             refresh                  q/Esc  back to REPL
  *   f             the Allternit Factory floor
+ *   t             new bot from an Allternit template (and Teams)
  *
  * Delete confirm idiom mirrors the dashboard's armed double-press: a bot
  * with a canonical chat requires y twice; a bot without one confirms once.
@@ -26,7 +27,15 @@ import { useKeybinding } from '../../keybindings/useKeybinding'
 import { useAppState, useSetAppState } from '../../state/AppState'
 import { useRegisterOverlay } from '../../context/overlayContext'
 import { getBotRosterRows } from '@/runtime/bots/bot-roster.js'
+import { fetchReportLine } from '@/runtime/bots/report-card.js'
 import { createBot, deleteBot, BotStoreError } from '@/runtime/bots/bot-store.js'
+import {
+  botTemplates,
+  routinesNote,
+  teamSummaryLines,
+  teamTemplates,
+  templateToCreateBotInput,
+} from '@/runtime/bots/template-catalog.js'
 import { BotsRowList } from './BotsRowList'
 import { BlockTitle } from '../../components/BlockTitle'
 import { handleBotsPaneKey } from './keys'
@@ -44,7 +53,9 @@ export function BotsPaneScreen(): React.ReactNode {
   const [rows, setRows] = React.useState([])
   const [selected, setSelected] = React.useState(0)
   const [refreshTick, setRefreshTick] = React.useState(0)
-  const [mode, setMode] = React.useState<'list' | 'create'>('list')
+  const [mode, setMode] = React.useState<'list' | 'create' | 'templates'>('list')
+  const [tplIndex, setTplIndex] = React.useState(0)
+  const [info, setInfo] = React.useState<string[]>([])
   const [draft, setDraft] = React.useState('')
   const [deleteConfirm, setDeleteConfirm] = React.useState<DeleteConfirm | null>(null)
   const [statusError, setStatusError] = React.useState<string | null>(null)
@@ -76,6 +87,19 @@ export function BotsPaneScreen(): React.ReactNode {
   }, [refreshTick])
 
   const selectedRow = rows.length > 0 ? rows[Math.min(selected, rows.length - 1)] : undefined
+
+  const [reportLine, setReportLine] = React.useState('')
+  const selectedPlatformId = selectedRow?.platformId ?? null
+  React.useEffect(() => {
+    let cancelled = false
+    setReportLine('')
+    fetchReportLine(selectedPlatformId).then(line => {
+      if (!cancelled) setReportLine(line)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedPlatformId])
 
   const browsing = mode === 'list' && !deleteConfirm
   useKeybinding('bots:exit', exitPane, { context: 'Bots', isActive: browsing })
@@ -124,6 +148,34 @@ export function BotsPaneScreen(): React.ReactNode {
       })
   }, [draft, openRow])
 
+  // Template list: bots first, then a Teams heading with team templates.
+  const tplBots = React.useMemo(() => botTemplates(), [])
+  const tplTeams = React.useMemo(() => teamTemplates(), [])
+  const tplCount = tplBots.length + tplTeams.length
+
+  const submitTemplate = React.useCallback(() => {
+    if (tplIndex >= tplBots.length) {
+      setInfo(teamSummaryLines(tplTeams[tplIndex - tplBots.length], tplBots))
+      setMode('list')
+      return
+    }
+    const tpl = tplBots[tplIndex]
+    setBusy(true)
+    setStatusError(null)
+    createBot(templateToCreateBotInput(tpl))
+      .then(() => {
+        setBusy(false)
+        setMode('list')
+        // Routines are not installed: the cron store has no disabled state and routines default OFF.
+        setInfo([`Created ${tpl.name}.`, routinesNote(tpl)].filter(Boolean))
+        refresh()
+      })
+      .catch(err => {
+        setBusy(false)
+        setStatusError(err instanceof BotStoreError ? err.message : err?.message || String(err))
+      })
+  }, [tplIndex, tplBots, tplTeams, refresh])
+
   const confirmDelete = React.useCallback(() => {
     if (!deleteConfirm) return
     if (!deleteConfirm.armed) {
@@ -168,6 +220,15 @@ export function BotsPaneScreen(): React.ReactNode {
       return
     }
 
+    // ---- template picker ----
+    if (mode === 'templates') {
+      if (key.escape || input === 'q') setMode('list')
+      else if (key.upArrow || input === 'k') setTplIndex(i => Math.max(0, i - 1))
+      else if (key.downArrow || input === 'j') setTplIndex(i => Math.min(tplCount - 1, i + 1))
+      else if (key.return) submitTemplate()
+      return
+    }
+
     // ---- delete confirm (repo idiom: inline y/n, Esc cancels) ----
     if (deleteConfirm) {
       if (input === 'y') {
@@ -188,6 +249,11 @@ export function BotsPaneScreen(): React.ReactNode {
       createNew: () => {
         setDraft('')
         setMode('create')
+      },
+      openTemplates: () => {
+        setInfo([])
+        setTplIndex(0)
+        setMode('templates')
       },
       deleteSelected: () => {
         if (!selectedRow) return
@@ -225,6 +291,25 @@ export function BotsPaneScreen(): React.ReactNode {
               : `Bot '${deleteConfirm.name}' has a canonical chat — press y again to confirm delete. [y/n]`}
           </Text>
         </Box>
+      ) : mode === 'templates' ? (
+        <Box flexDirection="column" marginTop={1}>
+          {tplBots.map((t, i) => (
+            <Text key={t.id} color={i === tplIndex ? 'gizzi' : undefined} wrap="truncate-end">
+              {i === tplIndex ? '❯ ' : '  '}
+              {t.name} — {truncate(t.tagline, Math.max(10, columns - t.name.length - 8))}
+            </Text>
+          ))}
+          <Text bold>Teams</Text>
+          {tplTeams.map((t, j) => {
+            const i = tplBots.length + j
+            return (
+              <Text key={t.id} color={i === tplIndex ? 'gizzi' : undefined} wrap="truncate-end">
+                {i === tplIndex ? '❯ ' : '  '}
+                {t.title} — {truncate(t.tagline, Math.max(10, columns - t.title.length - 8))}
+              </Text>
+            )
+          })}
+        </Box>
       ) : (
         <BotsRowList rows={rows} selectedIndex={selected} />
       )}
@@ -238,6 +323,16 @@ export function BotsPaneScreen(): React.ReactNode {
             </Text>
           </Box>
         ) : null}
+        {reportLine && mode === 'list' ? (
+          <Text dimColor wrap="truncate-end">
+            {truncate(reportLine, columns - 2)}
+          </Text>
+        ) : null}
+        {info.map((line, i) => (
+          <Text key={i} dimColor wrap="truncate-end">
+            {truncate(line, columns - 2)}
+          </Text>
+        ))}
         {statusError ? (
           <Text color="error" wrap="truncate-end">
             {truncate(statusError, columns - 2)}
@@ -247,9 +342,11 @@ export function BotsPaneScreen(): React.ReactNode {
           <Text dimColor>
             {mode === 'create'
               ? 'Enter create <name>[ title] · Esc cancel'
-              : busy
+              : mode === 'templates'
+                ? '↑/↓ select · Enter create bot / show team · Esc back'
+                : busy
                 ? 'working…'
-                : '↑/↓ select · Enter open chat · n new · d delete · r refresh · f factory · q/Esc back'}
+                : '↑/↓ select · Enter open chat · n new · t template · d delete · r refresh · f factory · q/Esc back'}
           </Text>
           <Text dimColor>/bots</Text>
         </Box>
