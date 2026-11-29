@@ -368,12 +368,13 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("botsModeRoot")) {
         LibraryHeader(
             title = "Bots", onBack = null, leading = host.menuButton,
-            // The BOTS wordmark centred in the bar, the word alone (iOS ShellWordmark).
+            // The BOTS wordmark left-aligned with the pages menu, the word alone (iOS ShellWordmark).
+            wordmarkMenu = true,
             titleContent = { PixelWordmark(height = 16.dp, suffix = "BOTS", wordOnly = true) },
             trailing = {
-                // iOS ProjectsPill: one glass capsule with Search bots and Bots options (Office, Threads,
-                // Pause and the rest live in the options sheet, as in iOS BotsOptionsPopover).
-                Row(Modifier.glassSurface(CircleShape).padding(horizontal = 2.dp)) {
+                // G1: plain Search bots and Bots options icons (Office, Threads, Pause and the rest live in the
+                // options sheet, as in iOS BotsOptionsPopover).
+                Row {
                     LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search bots", "botsSearch", iconSize = 19) { searching = !searching }
                     Box {
                         LibraryIconButton(

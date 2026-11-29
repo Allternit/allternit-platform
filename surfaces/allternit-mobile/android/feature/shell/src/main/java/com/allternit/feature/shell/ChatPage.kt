@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -28,13 +29,11 @@ import com.allternit.feature.chat.ChatSendRequest
 import com.allternit.feature.chat.ChatViewModel
 import com.allternit.feature.chat.ThreadShareSheet
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import com.allternit.core.design.GlassPill
 
 /** A composer send → the chat's send request (iOS ChatView onSend: model, effort, files, tools). */
 internal fun ComposerDraft.toChatRequest(): ChatSendRequest = ChatSendRequest(
@@ -86,9 +85,13 @@ internal fun ChatPage(
     var editingId by remember { mutableStateOf<String?>(null) }
     var prefill by remember { mutableStateOf<String?>(null) }
     var pickerRequest by remember { mutableIntStateOf(0) }
-    var menuOpen by remember { mutableStateOf(false) }
     var shareOpen by remember { mutableStateOf(false) }
     var testCaseOpen by remember { mutableStateOf(false) }
+    // "Run on my phone" (the old Home ⋯ item), now in the open chat's title menu; the composer reads it.
+    var phoneArmed by remember { mutableStateOf(false) }
+    val pageContext = androidx.compose.ui.platform.LocalContext.current
+    val pageScope = androidx.compose.runtime.rememberCoroutineScope()
+    var pins by remember { mutableStateOf(RailPinPrefs.pinned(pageContext)) }
 
     // A send that never reached the computer hands its text back (iOS draftToRestore).
     LaunchedEffect(chat.draftToRestore) {
@@ -130,40 +133,42 @@ internal fun ChatPage(
     val endVoice: (Int) -> Unit = { seconds -> chat.appendVoiceSummary(seconds) }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding().testTag("chatScreen")) {
+        // G1: no ⋯ in the bar. The open chat's title (with a small chevron) opens its own menu.
         if (codeSessionBar != null) codeSessionBar(title) else PhoneHeader(
-            title = title,
-            wideSides = true,
+            title = if (chat.currentSessionId != null) title.ifBlank { "New chat" } else title,
             leading = menuButton,
-            trailing = {
-                com.allternit.feature.chat.BrowserImageLibrary(chat)
-                Box {
-                    GlassPill(
-                        onClick = { menuOpen = true },
-                        modifier = Modifier.testTag("chatOptions").semantics { contentDescription = "Chat options" },
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                    ) {
-                        Icon(painterResource(com.allternit.core.design.R.drawable.ph_dots_three), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+            titleMenu = if (chat.currentSessionId != null) ({ expanded, dismiss ->
+                DropdownMenu(expanded = expanded, onDismissRequest = dismiss, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
+                    MenuRow(icon = com.allternit.core.design.R.drawable.ph_link, title = "Share link", testTag = "chatMenushareLink") {
+                        dismiss()
+                        shareOpen = true
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-                        if (chat.currentSessionId == null) {
-                            Text("Send a message to start this chat.", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-                        } else {
-                            MenuRow(icon = com.allternit.core.design.R.drawable.ph_link, title = "Share link", testTag = "chatMenushareLink") {
-                                menuOpen = false
-                                shareOpen = true
-                            }
-                            MenuRow(icon = DesignR.drawable.ph_flask, title = "Save as test case", testTag = "chatMenuSaveTestCase") {
-                                menuOpen = false
-                                testCaseOpen = true
-                            }
-                            MenuRow(icon = DesignR.drawable.ph_trash, title = "Delete chat", testTag = "chatMenuDelete") {
-                                menuOpen = false
-                                chat.deleteCurrentSession(onDeleted)
-                            }
-                        }
+                    MenuRow(icon = DesignR.drawable.ph_flask, title = "Save as test case", testTag = "chatMenuSaveTestCase") {
+                        dismiss()
+                        testCaseOpen = true
+                    }
+                    val sid = chat.currentSessionId.orEmpty()
+                    val pinned = sid in pins
+                    MenuRow(icon = com.allternit.core.design.R.drawable.ph_device_mobile, title = "Run on my phone", checked = phoneArmed, testTag = "chatMenurunOnPhone") {
+                        dismiss()
+                        phoneArmed = !phoneArmed
+                    }
+                    MenuRow(icon = if (pinned) DesignR.drawable.ph_push_pin_slash else DesignR.drawable.ph_push_pin, title = if (pinned) "Unpin" else "Pin", testTag = "chatMenuPin") {
+                        dismiss()
+                        pins = if (pinned) pins - sid else pins + sid
+                        RailPinPrefs.set(pageContext, pins)
+                    }
+                    MenuRow(icon = DesignR.drawable.ph_archive, title = "Archive", testTag = "chatMenuArchive") {
+                        dismiss()
+                        pageScope.launch { if (store.setArchived(sid, true) == null) onDeleted() }
+                    }
+                    MenuRow(icon = DesignR.drawable.ph_trash, title = "Delete chat", testTag = "chatMenuDelete") {
+                        dismiss()
+                        chat.deleteCurrentSession(onDeleted)
                     }
                 }
-            },
+            }) else null,
+            trailing = { com.allternit.feature.chat.BrowserImageLibrary(chat) },
         )
         // Start anywhere (step 20): a thread bound to a CLI in a pane terminal shows that terminal with the
         // Code terminal composer; engine-bound threads stay in the chat feed (approvals, Stop).
@@ -199,8 +204,8 @@ internal fun ChatPage(
                     watchSessionId = chat.currentSessionId,
                     models = models,
                     noComputer = store.noComputer,
-                    phoneArmed = false,
-                    onClearPhone = {},
+                    phoneArmed = phoneArmed,
+                    onClearPhone = { phoneArmed = false },
                     onSend = { draft ->
                         val editing = editingId
                         if (editing != null) {

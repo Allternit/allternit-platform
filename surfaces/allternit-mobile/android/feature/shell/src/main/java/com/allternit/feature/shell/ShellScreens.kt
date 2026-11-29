@@ -94,8 +94,10 @@ internal val ShellSans = FontFamily(
 // MARK: - Header
 
 /**
- * Phone top bar (iOS PhoneHeader): ☰ leads, a centered title, trailing actions. 52dp tall, no
- * separator. [wideSides] is iOS `wideSides` (96dp sides), used where ••• and compose sit together.
+ * Phone top bar (iOS PhoneHeader, G1): one 52 dp row. The menu leads, the title or wordmark is left-aligned beside it, and
+ * the view's own plain icons sit right in the text colour (no glass capsule, no New or +). [wideSides] is kept for callers
+ * and ignored. [wordmarkMenu] makes [titleContent] open the mode's pages menu; [titleMenu] makes a plain [title] open a
+ * menu of its own (an open chat's actions).
  */
 @Composable
 internal fun PhoneHeader(
@@ -106,32 +108,70 @@ internal fun PhoneHeader(
     trailing: @Composable () -> Unit = {},
     /** Drawn in place of the title text (Code's gizzi code lockup); [title] stays the heading. */
     titleContent: (@Composable () -> Unit)? = null,
+    /** The wordmark opens the mode's pages menu ([com.allternit.feature.artifacts.LocalModePages]). */
+    wordmarkMenu: Boolean = false,
+    wordmarkExtra: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
+    /** An open chat: the title (with a small chevron) opens this menu; [dismiss] closes it. */
+    titleMenu: (@Composable (expanded: Boolean, dismiss: () -> Unit) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
-    val side = if (wideSides) 96.dp else 52.dp
     Row(
         modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(side), contentAlignment = Alignment.CenterStart) { leading() }
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+        leading()
+        Column(Modifier.weight(1f).padding(start = 4.dp), horizontalAlignment = Alignment.Start) {
             // A blank title draws nothing (iOS PhoneHeader `if let title, !title.isEmpty`).
-            if (titleContent != null) Box(Modifier.semantics { heading(); contentDescription = title }) { titleContent() } else if (title.isNotBlank()) Text(
-                text = title,
-                color = c.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.2).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { heading() },
-            )
+            if (titleContent != null) Box(Modifier.semantics { heading(); contentDescription = title }) {
+                if (wordmarkMenu) com.allternit.feature.artifacts.ModeWordmarkMenu(wordmarkExtra) { titleContent() } else titleContent()
+            } else if (title.isNotBlank()) {
+                val text: @Composable () -> Unit = {
+                    Text(
+                        text = title,
+                        color = c.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (titleMenu != null) {
+                    var open by remember { mutableStateOf(false) }
+                    Box {
+                        Row(
+                            Modifier.heightIn(min = 44.dp).clickable(role = Role.Button, onClickLabel = "Chat options") { open = true }
+                                .testTag("chatOptions").semantics { contentDescription = "$title, chat options" },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(Modifier.weight(1f, fill = false)) { text() }
+                            Icon(painterResource(DesignR.drawable.ph_caret_down), null, tint = c.textSecondary, modifier = Modifier.size(10.dp))
+                        }
+                        titleMenu(open) { open = false }
+                    }
+                } else Box(Modifier.semantics { heading() }) { text() }
+            }
             if (!subtitle.isNullOrEmpty()) {
                 Text(subtitle, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Row(Modifier.width(side), horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) { trailing() }
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) { trailing() }
     }
+}
+
+/**
+ * The pages menu of a main mode (iOS PhoneWordmarkPages), with the drawer rail rows' destinations. Home: Projects,
+ * Artifacts, Automation Tasks, Catalog (the Customize page); Bots: Projects, Artifacts; Code: Projects, Artifacts,
+ * Automation Tasks; ACI: MCP Apps, ACI Extensions, Computers, Teach.
+ */
+internal fun modePages(mode: ShellMode, onOpen: (RailRow) -> Unit): List<com.allternit.feature.artifacts.ModePage> {
+    val rows = when (mode) {
+        ShellMode.Home -> railRows(mode).map { if (it.id == "customize") it.copy(label = "Catalog") else it }
+        ShellMode.Bots -> railRows(ShellMode.Home).take(2)
+        else -> railRows(mode)
+    }
+    return rows.map { row -> com.allternit.feature.artifacts.ModePage(row.label, row.icon) { onOpen(row) } }
 }
 
 /** A 44dp header button (iOS PhoneIconButton). */
@@ -183,59 +223,41 @@ internal fun ShellHome(
     onPickPdf: (() -> Unit)? = null,
     onOpenArtifactId: ((String) -> Unit)? = null,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
+    // "Run on my phone" (the old Home ⋯ item) lives in Home's wordmark menu while no chat is open.
     var phoneArmed by remember { mutableStateOf(false) }
     // A1: Code's home title docks into this bar 12 dp after the ☰. The header and the Code home sit in different
     // subtrees, so both get this one lead state: the ☰ reports its edge, CodeHome's DockingBlockTitle reads it.
     val codeDockLead = remember { DockLeadState() }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         PhoneHeader(
-            // Home's title is the A://TERNIT wordmark, centred in the bar (titleContent).
+            // Home's title is the A://TERNIT wordmark, left-aligned, with the pages menu (titleContent).
             title = if (mode == ShellMode.Home) "" else mode.label,
-            wideSides = mode == ShellMode.Home,
             leading = {
                 CompositionLocalProvider(LocalDockLeadState provides codeDockLead) {
                     Box(Modifier.dockLeadAnchor()) { menuButton() }
                 }
             },
+            // G1: no ⋯ here (a chat's actions live in its open title menu) and no New; Code keeps its sessions icon, plain.
             trailing = {
-                if (mode == ShellMode.Home) {
-                    Box {
-                        com.allternit.core.design.GlassPill(
-                            onClick = { menuOpen = true },
-                            modifier = Modifier.testTag("chatOptions").semantics { contentDescription = "Chat options" },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                        ) {
-                            Icon(painterResource(com.allternit.core.design.R.drawable.ph_dots_three), contentDescription = null, tint = AllternitTheme.colors.textPrimary, modifier = Modifier.size(20.dp))
-                        }
-                        ChatOptionsMenu(
-                            expanded = menuOpen,
-                            phoneArmed = phoneArmed,
-                            onDismiss = { menuOpen = false },
-                            onRunOnPhone = {
-                                phoneArmed = true
-                                menuOpen = false
-                            },
-                        )
-                    }
-                }
                 if (mode == ShellMode.Code && codeActions != null) {
                     // B1: the Code <-> Terminal switch sits in the header icons, always visible.
                     com.allternit.feature.code.CodeTerminalSwitch(codeActions.onTerminal)
                 }
                 if (mode == ShellMode.Code && onCodeSessions != null) {
-                    // iOS CodeModeView header: the Code sessions view (CodeSessionsButton), no new-chat pencil.
-                    com.allternit.core.design.GlassPill(
-                        onClick = onCodeSessions,
-                        modifier = Modifier.testTag("codeSessionsButton").semantics { contentDescription = "Code sessions" },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                    ) {
-                        Icon(painterResource(com.allternit.core.design.R.drawable.ph_list_checks), contentDescription = null, tint = AllternitTheme.colors.textPrimary, modifier = Modifier.size(20.dp))
-                    }
+                    PhoneIconButton(
+                        com.allternit.core.design.R.drawable.ph_list_checks, "Code sessions",
+                        testTag = "codeSessionsButton", iconSize = 20, onClick = onCodeSessions,
+                    )
                 }
             },
-            // The mode wordmark centred in the bar (iOS ShellWordmark): A://TERNIT on Home, the
-            // gizzi code lockup on the Code launchpad. The computer's name sits in the deck row.
+            // The mode wordmark (iOS ShellWordmark): A://TERNIT on Home, the gizzi code lockup on the Code launchpad.
+            wordmarkMenu = true,
+            wordmarkExtra = if (mode == ShellMode.Home) ({ dismiss ->
+                MenuRow(
+                    icon = com.allternit.core.design.R.drawable.ph_device_mobile, title = "Run on my phone", checked = phoneArmed,
+                    testTag = "chatMenurunOnPhone",
+                ) { phoneArmed = !phoneArmed; dismiss() }
+            }) else null,
             titleContent = when {
                 mode == ShellMode.Home -> ({ PixelWordmark(height = 16.dp, modifier = Modifier.testTag("homeMark")) })
                 mode == ShellMode.Code && onCodeSessions != null -> ({ GizziCodeWordmark(height = 15.dp) })
@@ -292,14 +314,7 @@ internal fun LaunchGreeting(showMark: Boolean = true) {
     val rise = remember { androidx.compose.animation.core.Animatable(if (reduced) 1f else 0f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(Unit) { rise.animateTo(1f, com.allternit.core.design.Motion.standardSpring()) }
-    // Polish 6.7: a neutral wash (fillNeutral, never tan) rises and fades once on open; opacity only.
-    val wash = remember { androidx.compose.animation.core.Animatable(0f) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        if (!reduced) {
-            wash.animateTo(1f, androidx.compose.animation.core.tween(500))
-            wash.animateTo(0f, androidx.compose.animation.core.tween(700))
-        }
-    }
+    // One background edge to edge (iOS #3352 dropped the launch wash): no header band or tint behind the greeting.
     // Night line from 23:00 to 04:59 (matches web launchGreeting.ts) (iOS pool's "Up late" slot).
     val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
     val line = if (hour >= 23 || hour < 5) "Hello, night owl" else "What are we working on?"
@@ -310,12 +325,6 @@ internal fun LaunchGreeting(showMark: Boolean = true) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .drawBehind {
-                if (wash.value > 0f) drawRect(
-                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.fillNeutral, Color.Transparent)),
-                    alpha = wash.value,
-                )
-            }
             .onPlaced { coords ->
                 val y = coords.positionInParent().y
                 if (!lastY.isNaN() && !reduced && kotlin.math.abs(y - lastY) > 1f) {
@@ -349,28 +358,6 @@ internal fun LaunchGreeting(showMark: Boolean = true) {
             softWrap = false,
             autoSize = TextAutoSize.StepBased(minFontSize = 23.sp, maxFontSize = 33.sp, stepSize = 1.sp),
             modifier = Modifier.fillMaxWidth().testTag("homeGreeting"),
-        )
-    }
-}
-
-/** The chat ⋯ menu on a new chat (iOS ChatMenuPopover with chatMenuItems): Run on my phone. */
-@Composable
-private fun ChatOptionsMenu(expanded: Boolean, phoneArmed: Boolean, onDismiss: () -> Unit, onRunOnPhone: () -> Unit) {
-    val c = AllternitTheme.colors
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        offset = DpOffset(0.dp, 4.dp),
-        shape = RoundedCornerShape(16.dp),
-        containerColor = c.bgPrimary,
-        modifier = Modifier.width(300.dp),
-    ) {
-        MenuRow(
-            icon = com.allternit.core.design.R.drawable.ph_device_mobile,
-            title = "Run on my phone",
-            checked = phoneArmed,
-            testTag = "chatMenurunOnPhone",
-            onClick = onRunOnPhone,
         )
     }
 }

@@ -145,8 +145,8 @@ fun AciRoot(host: AciHost) {
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("aciScreen")) {
         // The browser and a run bring their own top bar.
         if (tab != AciTab.Agent || landing) {
-            // On the landing the ACI wordmark (the word alone) sits centred in the bar, like Home, Bots and Code.
-            Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+            // G1: the menu, then the ACI wordmark (the word alone) left-aligned with the pages menu, like Home, Bots and Code.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // A1: report the ☰'s trailing edge so AciDockPage titles dock 12 dp after it.
                 Box(Modifier.onGloballyPositioned { lc ->
                     val b = lc.boundsInRoot()
@@ -156,8 +156,8 @@ fun AciRoot(host: AciHost) {
                     host.menuButton()
                 }
                 if (tab == AciTab.Agent && landing) {
-                    Box(Modifier.align(Alignment.Center).semantics(mergeDescendants = true) { heading() }) {
-                        PixelWordmark(height = 16.dp, suffix = "ACI", wordOnly = true)
+                    Box(Modifier.padding(start = 4.dp).semantics(mergeDescendants = true) { heading() }) {
+                        com.allternit.feature.artifacts.ModeWordmarkMenu { PixelWordmark(height = 16.dp, suffix = "ACI", wordOnly = true) }
                     }
                 }
             }
