@@ -27,6 +27,8 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
         // plain icons right in the text colour. No pill or glass behind them.
         HStack(spacing: 0) {
             HStack(spacing: 0) { leading() }
+                .fixedSize()
+                .layoutPriority(1)
             VStack(alignment: .leading, spacing: 0) {
                 if let wordmark {
                     PhoneWordmarkPages(mode: wordmark)
@@ -66,6 +68,7 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
                         .lineLimit(1)
                 }
             }
+            .padding(.leading, 10)   // G1: 8-12 pt between the ☰ and the wordmark/title
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 0) { trailing() }
         }
