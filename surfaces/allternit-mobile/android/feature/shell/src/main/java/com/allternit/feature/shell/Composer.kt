@@ -48,6 +48,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -178,6 +179,28 @@ internal data class DeckMode(
 
     /** PDF: picking it opens the file picker instead of arming a mode. */
     val picksFile: Boolean get() = entry.launchType == AgentModeLaunchType.PICK
+
+    /** The deck's one-line detail and the tag for the artifact the mode makes (iOS ChatDeckMode.deckLine). */
+    val deckLine: Pair<String, String>
+        get() = when (id) {
+            "agent" -> "picks the format" to "Any"
+            "swarms" -> "many agents, one job" to "Report"
+            "docs" -> "a written document" to "Doc"
+            "sheets" -> "a spreadsheet" to "Sheet"
+            "slides" -> "a slide deck" to "Slides"
+            "pdf" -> "edit, fill in and sign" to "PDF"
+            "page" -> "a single web page" to "Page"
+            "dashboard" -> "numbers you watch" to "Dashboard"
+            "ops" -> "watch a deploy or server" to "Ops"
+            "design" -> "a visual design" to "Design"
+            "image" -> "an image" to "Image"
+            "video" -> "a short clip" to "Video"
+            "motion" -> "an animated explainer" to "Motion"
+            "app" -> "an app" to "App"
+            "build" -> "a website or app" to "Site"
+            "research" -> "a cited report" to "Report"
+            else -> label to (if (entry.artifact) "Artifact" else "Any")
+        }
 }
 
 private fun deckIcon(id: String): Int = when (id) {
@@ -468,7 +491,7 @@ internal fun Composer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(2.dp, cardShape, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
+                .shadow(if (deckOpen) 0.dp else 2.dp, cardShape, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
                 .clip(cardShape)
                 .background(c.bgPanel)
                 .border(BorderStroke(1.dp, if (focused && inputMode.inputMode == InputMode.Keyboard) c.borderStrong else c.borderSubtle), cardShape)
@@ -602,8 +625,6 @@ internal fun Composer(
             DeckBand(
                 onHide = { setDeckFolded(true) },
                 compact = deck == ComposerDeck.Compact,
-                onMention = { tag -> if (!text.contains(tag)) text = tag + text },
-                onAt = { text += if (text.isEmpty() || text.endsWith(" ")) "@" else " @" },
                 armed = armedMode,
                 showPdf = onPickPdf != null,
                 onPickMode = { m ->
@@ -615,15 +636,6 @@ internal fun Composer(
                         itCan = if (m != null && m.startsSession) m.itCanDefaults() else emptyMap()
                     }
                 },
-                onPlugins = { onOpenSection(RailRow("plugins", "Plugins", DesignR.drawable.ph_puzzle_piece)) },
-                onArtifacts = { onOpenSection(RailRow("artifacts-library", "Artifacts", com.allternit.core.design.R.drawable.ph_file_text)) },
-                // Attach stages a removable chip; Send appends the "[Attached artifact: ...]" line (web artifact-launch.store).
-                onAttachArtifact = { id, title, kind ->
-                    if (attachments.none { it.kind == "artifact" && it.artifactId == id }) {
-                        attachments += ComposerAttachment(title, null, "artifact", artifactId = id, artifactKind = kind)
-                    }
-                },
-                onOpenArtifact = { id -> onOpenArtifactId?.invoke(id) ?: onOpenSection(RailRow("artifacts-library", "Artifacts", com.allternit.core.design.R.drawable.ph_file_text)) },
             )
         }
     }
@@ -812,20 +824,10 @@ internal fun AttachmentChip(a: ComposerAttachment, onRemove: (() -> Unit)?) {
     }
 }
 
-/** The Allternit Office suite and the Office extensions in Plugins ▾ (iOS DeckPlugin). */
-private val DeckPluginSuite = listOf(
-    "Allternit Docs" to DesignR.drawable.deck_docs,
-    "Allternit Sheets" to DesignR.drawable.deck_sheets,
-    "Allternit Slides" to DesignR.drawable.deck_slides,
-    "Allternit PDF" to DesignR.drawable.deck_pdf,
-    "Allternit Sign" to DesignR.drawable.deck_sign,
-)
-private val DeckPluginExtensions = listOf("Allternit for Word", "Allternit for Excel", "Allternit for PowerPoint")
-
 /**
- * The deck band under the card (iOS ComposerDeckBand): Agent mode ▾ | Plugins ▾ | Artifacts,
- * tucked 8dp under the card (its top padding clears it), rounded bottom corners, outlined on
- * the sides and bottom. Full: 16 side padding, 52 high; Compact: 12, 40.
+ * The deck band under the card (iOS ComposerDeckBand): just the current mode, its one-line detail and the tag
+ * for the artifact it makes, tucked 8dp under the card (its top padding clears it). Same fill and border as the
+ * card, outlined on the sides and bottom. Plugins and Artifacts live in + and @. Full: 16 side padding; Compact: 12.
  */
 @Composable
 private fun DeckBand(
@@ -834,21 +836,15 @@ private fun DeckBand(
     compact: Boolean,
     armed: DeckMode?,
     onPickMode: (DeckMode?) -> Unit,
-    onMention: (String) -> Unit,
-    onAt: () -> Unit,
-    onPlugins: () -> Unit,
-    onArtifacts: () -> Unit,
-    onAttachArtifact: (id: String, title: String, kind: String) -> Unit,
-    onOpenArtifact: (id: String) -> Unit,
     /** PDF opens a file picker; hidden when the host cannot provide one. */
     showPdf: Boolean,
 ) {
     val c = AllternitTheme.colors
     var menu by remember { mutableStateOf(false) }
-    var plugins by remember { mutableStateOf(false) }
-    var artifactsMenu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
     val border = c.borderSubtle
+    // With no mode armed the deck shows Agent (auto), what a send uses.
+    val shown = armed ?: DeckModes.firstOrNull { it.id == "agent" } ?: DeckModes.firstOrNull()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -857,180 +853,103 @@ private fun DeckBand(
             .clip(shape)
             .background(c.bgPanel)
             .drawBehindOutline(border)
-            .horizontalScroll(rememberScrollState())
-            .heightIn(min = if (compact) 48.dp else 60.dp)
-            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 12.dp else 16.dp, top = if (compact) 20.dp else 22.dp, bottom = if (compact) 6.dp else 8.dp)
+            .heightIn(min = if (compact) 42.dp else 48.dp)
+            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 12.dp else 16.dp, top = if (compact) 14.dp else 16.dp, bottom = if (compact) 4.dp else 6.dp)
             .semantics { customActions = listOf(CustomAccessibilityAction("Hide tools") { onHide(); true }) }
             .testTag("composerDeck"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box {
-            if (armed != null) {
-                // Picking a mode turns the trigger into that mode's chip.
-                DeckTrigger(armed.icon, armed.label, "deckMode", iconSize = 14, ink = armed.color ?: c.textSecondary, tintIcon = false) { menu = true }
-            } else {
-                DeckTrigger(DesignR.drawable.ph_diamond_fill, "Agent mode", "deckMode", iconSize = 10) { menu = true }
+        if (shown != null) {
+            val (detail, tag) = shown.deckLine
+            Box(Modifier.weight(1f, fill = false)) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .testTag("deckMode")
+                        .clickable(role = Role.Button, onClickLabel = "Change mode") { menu = true }
+                        .semantics(mergeDescendants = true) { contentDescription = "Agent mode: ${shown.label}, $detail, makes $tag. Change mode" }
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    androidx.compose.foundation.Image(painterResource(shown.icon), contentDescription = null, modifier = Modifier.size(14.dp))
+                    Text(if (shown.id == "agent") "Agent mode" else shown.label, color = if (armed == null) c.textSecondary else (armed.color ?: c.textSecondary), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Icon(painterResource(DesignR.drawable.ph_caret_up), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.6f), modifier = Modifier.size(8.dp))
+                    Text("\u00B7 $detail", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    // The artifact tag sits right after the detail; the detail shrinks first so the tag is never clipped.
+                    Text(
+                        tag, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                        modifier = Modifier.border(1.dp, border, RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+                if (menu) DeckModeMenu(armed, showPdf, onDismiss = { menu = false }, onPickMode = onPickMode)
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-                Text("Agent mode", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                // One list, two columns, row by row (R2-deck-mode): the registry order reads left to right.
-                Column(Modifier.width(320.dp).padding(horizontal = 4.dp)) {
-                    DeckModes.filter { !it.picksFile || showPdf }.chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth()) {
-                            pair.forEach { m ->
-                                Box(Modifier.weight(1f)) {
-                                    DeckModeCell(m, checked = if (m.id == "agent") armed == null else armed?.id == m.id) {
-                                        menu = false
-                                        onPickMode(if (m.id == "agent") null else m)
-                                    }
-                                }
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-        DeckSeparator()
-        Box {
-            DeckTrigger(null, "Plugins", "deckPlugins") { plugins = true }
-            DropdownMenu(expanded = plugins, onDismissRequest = { plugins = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-                Text("Allternit Office", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                DeckPluginSuite.forEach { (name, icon) ->
-                    MenuRow(icon = icon, title = name, testTag = "deckPlugin$name") {
-                        plugins = false
-                        onMention("@$name ")
-                    }
-                }
-                Text("Extensions", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                DeckPluginExtensions.forEach { name ->
-                    MenuRow(icon = DesignR.drawable.ph_puzzle_piece, title = name, testTag = "deckPlugin$name") {
-                        plugins = false
-                        onMention("@$name ")
-                    }
-                }
-                MenuRow(icon = null, title = "More plugins…", testTag = "deckPluginsMore") {
-                    plugins = false
-                    onAt()
-                }
-                MenuRow(icon = null, title = "Manage plugins…", testTag = "deckPluginsManage") {
-                    plugins = false
-                    onPlugins()
-                }
-            }
-        }
-        DeckSeparator()
-        Box {
-            DeckTrigger(DesignR.drawable.ph_stack, "Artifacts", "deckArtifacts") { artifactsMenu = true }
-            DeckArtifactsMenu(artifactsMenu, { artifactsMenu = false }, onAttachArtifact, onOpenArtifact, onArtifacts)
         }
     }
 }
 
-private data class DeckRow(val id: String, val kind: String, val title: String)
-
-/**
- * The deck Artifacts menu (R2-deck-artifacts, R3-recent; iOS ComposerDeck): Pinned, then Recent (3), each row
- * with Attach and Open, footer "Open Artifacts". Nothing creates here, and plans never appear.
- */
-@Composable
-private fun DeckArtifactsMenu(
-    open: Boolean,
-    onDismiss: () -> Unit,
-    onAttach: (String, String, String) -> Unit,
-    onOpen: (String) -> Unit,
-    onOpenAll: () -> Unit,
-) {
-    val c = AllternitTheme.colors
-    val context = LocalContext.current
-    var items by remember { mutableStateOf<List<com.allternit.feature.artifacts.ArtifactSummary>?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(open) {
-        if (!open) return@LaunchedEffect
-        failed = false
-        when (val r = com.allternit.feature.artifacts.ArtifactsV2Client.list("mine", null, null, null, false)) {
-            is com.allternit.core.api.ApiResult.Ok -> items = r.value.items.filter { it.kind != "plan" }
-            else -> { failed = true; if (items == null) items = emptyList() }
-        }
-    }
-    // Pins live on the runtime (GET/PUT deck-pins), this phone's copy as the fallback; the card menu pins and unpins.
-    LaunchedEffect(open) { if (open) com.allternit.feature.artifacts.DeckPins.load(context) }
-    val pins = com.allternit.feature.artifacts.DeckPins.pins
-    val all = items.orEmpty()
-    val pinIds = pins.map { it.id }.toSet()
-    // Pinned rows keep pin order (newest first); a pin whose artifact is off the first page still shows from its own record.
-    val pinned = pins.map { p -> all.firstOrNull { it.id == p.id }?.let { DeckRow(it.id, it.kind, it.title) } ?: DeckRow(p.id, p.kind, p.title) }
-    val recent = all.filter { it.id !in pinIds }.sortedByDescending { it.updatedAt }.take(3).map { DeckRow(it.id, it.kind, it.title) }
-    DropdownMenu(expanded = open, onDismissRequest = onDismiss, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.width(300.dp).testTag("deckArtifactsMenu")) {
-            @Composable
-            fun Rows(title: String, rows: List<DeckRow>, tag: String) {
-                if (rows.isEmpty()) return
-                Text(title, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                rows.forEach { a ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(painterResource(com.allternit.feature.artifacts.ArtifactKinds.icon(a.kind)), contentDescription = null, modifier = Modifier.padding(start = 12.dp).size(20.dp), tint = androidx.compose.ui.graphics.Color.Unspecified)
-                        Text(a.title.ifBlank { "Untitled" }, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
-                        Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).testTag("${tag}Attach").clickable(role = Role.Button, onClickLabel = "Attach ${a.title}") { onDismiss(); onAttach(a.id, a.title.ifBlank { "Untitled" }, a.kind) }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                            Text("Attach", color = c.textPrimary, fontSize = 13.sp)
-                        }
-                        Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).testTag("${tag}Open").clickable(role = Role.Button, onClickLabel = "Open ${a.title}") { onDismiss(); onOpen(a.id) }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                            Text("Open", color = c.textSecondary, fontSize = 13.sp)
-                        }
-                    }
-                }
-            }
-            Rows("Pinned", pinned, "deckPinned")
-            Rows("Recent", recent, "deckRecent")
-            if (pinned.isEmpty() && recent.isEmpty()) {
-                Text(
-                    if (items == null) "Loading…" else if (failed) "Couldn't load your artifacts." else "Nothing here yet. Your artifacts show up here.",
-                    color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                )
-            }
-            MenuRow(icon = null, title = "Open Artifacts", testTag = "deckOpenArtifacts") { onDismiss(); onOpenAll() }
-        }
+/** Opens the popup above its anchor (the chip), kept inside the window. */
+private object DeckMenuUp : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: androidx.compose.ui.unit.IntRect,
+        windowSize: androidx.compose.ui.unit.IntSize,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        popupContentSize: androidx.compose.ui.unit.IntSize,
+    ): androidx.compose.ui.unit.IntOffset {
+        val x = anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        val y = (anchorBounds.top - popupContentSize.height).coerceAtLeast(0)
+        return androidx.compose.ui.unit.IntOffset(x, y)
     }
 }
 
-/** One cell of the Agent mode list: icon, label, Default / Beta / New badge, check when armed. */
+/** The Agent mode menu: opens UP from the chip; each row has the label, its detail and the artifact it makes. */
 @Composable
-private fun DeckModeCell(m: DeckMode, checked: Boolean, onClick: () -> Unit) {
+private fun DeckModeMenu(armed: DeckMode?, showPdf: Boolean, onDismiss: () -> Unit, onPickMode: (DeckMode?) -> Unit) {
     val c = AllternitTheme.colors
-    val badge = when {
-        m.id == "agent" -> "Default"
-        m.isNew -> "New"
-        m.beta -> "Beta"
-        else -> null
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .testTag("deckMode${m.id}")
-            .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 44.dp)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val menuShape = RoundedCornerShape(16.dp)
+    androidx.compose.ui.window.Popup(
+        popupPositionProvider = DeckMenuUp,
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true),
     ) {
-        Icon(painterResource(m.icon), contentDescription = null, tint = m.color ?: c.textPrimary, modifier = Modifier.size(18.dp))
-        Text(m.label, color = c.textPrimary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-        if (badge != null) {
-            val solid = badge == "New"
-            Text(
-                badge,
-                color = if (solid) c.bgPrimary else c.textSecondary,
-                fontSize = 10.sp,
-                maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (solid) c.textPrimary else c.bgPanel).padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
-        if (checked) {
-            Spacer(Modifier.weight(1f))
-            Icon(painterResource(DesignR.drawable.ph_check), contentDescription = "On", tint = c.textPrimary, modifier = Modifier.size(14.dp))
+        Column(
+            Modifier
+                .padding(bottom = 6.dp)
+                .width(300.dp)
+                .heightIn(max = 420.dp)
+                .shadow(8.dp, menuShape)
+                .clip(menuShape)
+                .background(c.bgPrimary)
+                .border(1.dp, c.borderSubtle, menuShape)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 6.dp)
+                .testTag("deckModeMenu"),
+        ) {
+            DeckModes.filter { !it.picksFile || showPdf }.forEach { m ->
+                val checked = if (m.id == "agent") armed == null else armed?.id == m.id
+                val (detail, tag) = m.deckLine
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("deckMode${m.id}")
+                        .clickable(role = Role.Button) {
+                            onDismiss()
+                            onPickMode(if (m.id == "agent") null else m)
+                        }
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(painterResource(m.icon), contentDescription = null, tint = m.color ?: c.textPrimary, modifier = Modifier.size(18.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(m.label, color = c.textPrimary, fontSize = 15.sp, maxLines = 1)
+                        Text("$detail \u00B7 $tag", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (checked) Icon(painterResource(DesignR.drawable.ph_check), contentDescription = "On", tint = c.textPrimary, modifier = Modifier.size(14.dp))
+                }
+            }
         }
     }
 }
@@ -1077,35 +996,6 @@ private fun StreamingBars() {
             val h by t.animateFloat(6f, 16f, infiniteRepeatable(tween(500, delayMillis = i * 180), RepeatMode.Reverse), label = "bar$i")
             Box(Modifier.width(2.dp).height(h.dp).clip(CircleShape).background(c.textPrimary))
         }
-    }
-}
-
-@Composable
-private fun DeckSeparator() {
-    Text("|", color = AllternitTheme.colors.textSecondary.copy(alpha = 0.4f), fontSize = 11.sp)
-}
-
-/** One deck trigger (iOS trigger): icon (bold), 12pt bold label, a small ▴ at 0.6. */
-@Composable
-private fun DeckTrigger(icon: Int?, label: String, testTag: String, iconSize: Int = 13, ink: Color? = null, tintIcon: Boolean = true, onClick: () -> Unit) {
-    val c = AllternitTheme.colors
-    val color = ink ?: c.textSecondary
-    Row(
-        modifier = Modifier
-            .heightIn(min = 28.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .testTag(testTag)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (icon != null) {
-            if (tintIcon) Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(iconSize.dp))
-            else androidx.compose.foundation.Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(iconSize.dp))
-        }
-        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Icon(painterResource(DesignR.drawable.ph_caret_up), contentDescription = null, tint = color.copy(alpha = 0.6f), modifier = Modifier.size(8.dp))
     }
 }
 
