@@ -43,7 +43,7 @@ enum OverviewLayout: String, CaseIterable, Identifiable {
 }
 
 /// The one layout control on every overview: a single icon button that shows
-/// the NEXT view (list -> grid -> deck -> list) and cycles on tap, like the
+/// the CURRENT layout and cycles list -> grid -> deck -> list on tap, like the
 /// web's overview switch. `options` is the set of layouts the screen supports
 /// (two or three); the order is the cycle order.
 struct OverviewLayoutSwitch: View {
@@ -60,7 +60,7 @@ struct OverviewLayoutSwitch: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             withAnimation(.easeOut(duration: 0.16)) { value = next }
         } label: {
-            Image(systemName: next.icon)
+            Image(systemName: value.icon)
                 .font(.system(size: 15, weight: .regular))
                 .foregroundColor(Color("TextSecondary"))
                 .frame(width: 44, height: 44)
