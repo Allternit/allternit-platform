@@ -680,63 +680,80 @@ enum ModelProviderNames {
         }
     }
 
-    /// Brand logo asset (`applogo-*`) for a provider or runtime id, or nil when
-    /// the catalog has no mark for it (the tile then shows a neutral glyph).
-    static func logoAsset(_ pid: String) -> String? {
-        let id = pid.lowercased()
-        let key = logoAliases[id] ?? id
-        let direct = "applogo-" + key.replacingOccurrences(of: "-", with: "")
-        return knownLogos.contains(direct) ? direct : nil
+    /// Official logo asset name for a provider or runtime id, or nil when the
+    /// web set has no mark for it (the tile then shows a neutral glyph).
+    static func logoAsset(_ pid: String) -> String? { RuntimeLogo.asset(for: pid) }
+}
+
+/// The official runtime / provider logos (Assets.xcassets/RuntimeLogos, the web
+/// app's public/assets/runtime-logos byte for byte). The id -> file table
+/// mirrors web provider-registry.ts `icon:` and the runtimes catalog.
+enum RuntimeLogo {
+    static func image(for id: String) -> Image? { asset(for: id).map { Image($0) } }
+
+    static func asset(for id: String) -> String? {
+        var key = id.lowercased().trimmingCharacters(in: .whitespaces)
+        if key.isEmpty { return nil }
+        for prefix in ["plan:", "cli:", "plan-", "subs-", "runtime:"] where key.hasPrefix(prefix) {
+            key = String(key.dropFirst(prefix.count)); break
+        }
+        if key == "cloud" { key = "allternit" }
+        if let stem = files[key] { return "rtlogo-" + stem }
+        // Model vendor prefixes: "anthropic/claude-x", "gpt-5", "gemini-3-pro".
+        let head = key.split(whereSeparator: { "/:".contains($0) }).first.map(String.init) ?? key
+        if head != key, let stem = files[head] { return "rtlogo-" + stem }
+        for (prefix, stem) in vendorPrefixes where key.hasPrefix(prefix) || head.hasPrefix(prefix) { return "rtlogo-" + stem }
+        return nil
     }
 
-    private static let logoAliases: [String: String] = [
-        "claude-code": "claude", "claude-cli": "claude", "plan-claude": "claude", "claude-org": "claude",
-        "anthropic": "anthropic",
-        "codex-cli": "codex", "plan-chatgpt": "codex", "chatgpt-phone": "codex", "chatgpt": "codex",
-        "qwen-cli": "qwencli", "qwen": "qwen", "qwen-code": "qwencli",
-        "cursor-agent": "cursoragent", "cursor": "cursor",
-        "kimi": "kimi", "kimi-cli": "kimicli", "kimi-code": "kimicli", "plan-kimi": "kimi", "moonshot": "kimi",
-        "grok": "grok", "plan-grok": "grok", "xai": "grok",
-        "gemini-cli": "gemini", "gemini": "gemini", "google": "google",
-        "copilot": "githubcopilot", "github-copilot": "githubcopilot",
-        "ollama": "ollama", "omlx": "ollama", "local-brain": "ollama", "allternit-sidecar": "ollama",
-        "z-ai": "zai", "zhipu": "zai",
-        "bedrock": "amazonbedrock", "amazon-bedrock": "amazonbedrock",
+    private static let vendorPrefixes: [(String, String)] = [
+        ("claude", "claude-logo"), ("gpt", "openai-logo"), ("o1", "openai-logo"), ("o3", "openai-logo"),
+        ("o4", "openai-logo"), ("chatgpt", "openai-logo"), ("gemini", "gemini-logo"),
+        ("kimi", "kimi-logo"), ("moonshot", "kimi-logo"), ("qwen", "qwen-logo"), ("grok", "grok-logo"),
+        ("deepseek", "deepseek-logo"), ("mistral", "mistral-logo"), ("glm", "zai-logo"),
     ]
 
-    /// Logos shipped in Assets.xcassets/AppLogos that runtimes and providers use.
-    private static let knownLogos: Set<String> = [
-        "applogo-claude", "applogo-anthropic", "applogo-codex", "applogo-openai",
-        "applogo-qwen", "applogo-qwencli", "applogo-cursor", "applogo-cursoragent",
-        "applogo-kimi", "applogo-kimicli", "applogo-grok", "applogo-gemini", "applogo-google",
-        "applogo-githubcopilot", "applogo-ollama", "applogo-zai", "applogo-amazonbedrock",
-        "applogo-antigravity", "applogo-opencode", "applogo-openrouter", "applogo-mistral",
-        "applogo-deepseek", "applogo-codebuddy", "applogo-qodercli", "applogo-qoderclicn",
-        "applogo-kirocli", "applogo-omp", "applogo-deveco", "applogo-qwenpaw", "applogo-reasonix",
-        "applogo-aider", "applogo-amp", "applogo-goose", "applogo-openclaw", "applogo-hermes",
-        "applogo-pi", "applogo-traecli", "applogo-mcode", "applogo-dsh",
+    private static let files: [String: String] = [
+        "anthropic": "anthropic-logo", "claude": "claude-logo", "claude-cli": "claude-logo",
+        "claude-code": "claude-logo", "claude-org": "claude-logo",
+        "openai": "openai-logo", "codex-cli": "openai-logo", "codex": "openai-logo",
+        "chatgpt": "openai-logo", "chatgpt-phone": "openai-logo",
+        "google": "google-logo", "gemini": "gemini-logo", "gemini-cli": "gemini-logo",
+        "ollama": "ollama-logo", "ollama-cli": "ollama-logo", "omlx": "ollama-logo",
+        "local-brain": "ollama-logo", "allternit-sidecar": "ollama-logo",
+        "kimi": "kimi-logo", "moonshot": "kimi-logo", "kimi-cli": "kimi-cli", "kimi-code": "kimi-cli",
+        "zai": "zai-logo", "z-ai": "zai-logo", "zhipu": "zai-logo",
+        "qwen": "qwen-logo", "qwen-cli": "qwen-cli", "qwen-code": "qwen-cli",
+        "xai": "xai-logo", "grok": "grok-logo", "grok-cli": "grok-logo",
+        "deepseek": "deepseek-logo", "groq": "groq-logo", "mistral": "mistral-logo",
+        "cohere": "cohere-logo", "togetherai": "togetherai-logo", "perplexity": "perplexity-logo",
+        "amazon-bedrock": "amazon-bedrock-logo", "bedrock": "amazon-bedrock-logo",
+        "alibaba": "alibaba-logo", "antigravity": "antigravity", "agy": "agy",
+        "openrouter": "openrouter", "cursor-agent": "cursor-agent", "cursor": "cursor-logo",
+        "copilot": "copilot", "github-copilot": "copilot", "opencode": "opencode",
+        "openclaw": "openclaw", "hermes": "hermes", "pi": "pi", "codebuddy": "codebuddy",
+        "deveco": "deveco", "kiro-cli": "kiro-cli", "qodercli": "qodercli", "qoderclicn": "qoderclicn",
+        "qwenpaw": "qwenpaw", "reasonix": "reasonix", "traecli": "traecli",
+        "dsh": "dsh-logo", "omp": "omp", "mcode": "mcode", "dim": "dim",
+        "aider": "aider-logo", "amp": "amp-logo", "goose": "goose-logo",
+        "allternit": "allternit-logo", "allternit-local-engine": "allternit-logo",
+        "allternit-devices": "allternit-logo",
     ]
 }
 
-/// Provider mark: the A:// matrix for Allternit Cloud, else the brand logo
-/// from the app-logo catalog, else a neutral glyph (never a letter).
+/// Provider mark: the official logo on a white tile with a hairline ring,
+/// else a neutral glyph (never a letter).
 struct ModelProviderMark: View {
     let providerId: String
     var size: CGFloat = 18
 
     var body: some View {
         Group {
-            if providerId == "allternit" {
-                Image("MatrixLogo")
+            if let logo = RuntimeLogo.image(for: providerId) {
+                logo
                     .resizable()
                     .scaledToFit()
-                    .padding(size * 0.08)
-            } else if let asset = ModelProviderNames.logoAsset(providerId) {
-                Image(asset)
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: size * 0.2))
-                    .padding(size * 0.1)
+                    .padding(size * 0.14)
             } else {
                 Image(systemName: "terminal")
                     .font(.system(size: size * 0.5, weight: .semibold))
@@ -744,7 +761,9 @@ struct ModelProviderMark: View {
             }
         }
         .frame(width: size, height: size)
-        .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: size * 0.28))
+        .background(Color.white, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            .strokeBorder(Color("BorderSubtle"), lineWidth: 0.5))
         .accessibilityHidden(true)
     }
 }
