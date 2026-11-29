@@ -30,6 +30,7 @@ struct ModeHubSheet: View {
 
     @ReducedMotion private var reduced
     @State private var shownMode: ShellMode
+    @State private var shownPlay = 0
     @State private var selectedId: String?
     @State private var drag: CGFloat = 0
     @State private var appeared = false
@@ -212,11 +213,11 @@ struct ModeHubSheet: View {
                         dismiss()
                     } else {
                         ModeHubSpec.fire(.lensMove)
-                        withLens { shownMode = m; selectedId = nil }
+                        withLens { shownMode = m; selectedId = nil; shownPlay += 1 }
                     }
                 } label: {
                     VStack(spacing: 2) {
-                        Image(systemName: m.icon).font(.system(size: 15, weight: on ? .semibold : .regular))
+                        ModeGlyphView(kind: m.glyph, size: 18, weight: on ? .semibold : .regular, play: on ? shownPlay : 0)
                         Text(m.hubLabel).font(.system(size: 12, weight: on ? .semibold : .medium))
                     }
                     .foregroundStyle(on ? Color("TextPrimary") : Color("TextSecondary"))
