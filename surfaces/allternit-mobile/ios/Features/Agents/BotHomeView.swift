@@ -43,6 +43,7 @@ struct BotHomeView: View {
 
     // MARK: - Sheets / navigation flags
     @State private var isModelPickerPresented = false
+    @State private var isSetUpPresented = false
     @State private var isPromptEditorPresented = false
     @State private var isGreetingEditorPresented = false
     @State private var isAvatarEditorPresented = false
@@ -146,7 +147,15 @@ struct BotHomeView: View {
         .navigationTitle(agent.name)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $isModelPickerPresented) {
-            BotBrainPickerSheet(agent: agent)
+            RuntimeSheetView(target: .agent(agent), botName: agent.botDisplayName,
+                             lockedVendor: BotBrainPickerSheet.connectedVendor(agent),
+                             onSetUp: { isSetUpPresented = true })
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(Color("BgPrimary"))
+        }
+        .sheet(isPresented: $isSetUpPresented) {
+            NavigationStack { ConnectionsSettingsView() }
         }
         .sheet(isPresented: $isPromptEditorPresented) {
             SystemPromptEditorSheet(agentId: agent.id, initialPrompt: agent.systemPrompt ?? "")

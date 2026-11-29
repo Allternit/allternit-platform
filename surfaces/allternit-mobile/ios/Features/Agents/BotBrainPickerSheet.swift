@@ -20,34 +20,26 @@ import SwiftUI
 // form's model picker uses (never person-only models); the access badge is
 // read from the provider id and the sign-in state from `ConnectionsStore`.
 //
-// Bot Home saves on Save (whole config, unknown keys kept). The bot form gets
-// the result through `BotFormModel.applyLayers` and saves with the bot.
-//
-// Plain chats (the composer's one Runtime·Brain chip) no longer use this
-// picker: they present `RuntimeSheetView` (I24).
+// Only the Create / Edit bot form uses this picker now: it gets the result
+// through `BotFormModel.applyLayers` and saves with the bot. Plain chats, bot
+// chats and Bot Home present `RuntimeSheetView` (I24).
 // -----------------------------------------------------------------------------
 
 struct BotBrainPickerSheet: View {
     private enum Target {
-        case agent(AgentRecord)
         case form(BotFormModel)
     }
 
-    /// One layer of the picker; the composer chips open the sheet on one.
+    /// One layer of the picker.
     enum Layer: String, CaseIterable, Identifiable {
-        case runtime = "Runtime", brain = "Brain", bot = "Bot"
+        case runtime = "Runtime", brain = "Brain"
         var id: String { rawValue }
     }
 
     @State private var target: Target
-    /// In a bot chat (composer chips) the Bot layer opens the other bot's
-    /// chat instead of moving the picker to it.
-    private var onPickBot: (@MainActor (AgentRecord) -> Void)? = nil
     @StateObject private var registry = RuntimeRegistryStore.shared
     @StateObject private var modelStore = ModelStore.shared
-    @StateObject private var hubStore = AgentHubStore.shared
     @ObservedObject private var connections = ConnectionsStore.shared
-    @EnvironmentObject private var agentModeStore: AgentModeStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -60,33 +52,7 @@ struct BotBrainPickerSheet: View {
     @State private var openLayer: Layer? = .runtime
     @State private var query = ""
     @State private var note: String?
-    @State private var isSaving = false
-    @State private var saveError: String?
     @State private var dirty = false
-
-    /// Bot Home: picks save to the bot. The composer chips pass the layer
-    /// that was tapped, so its choices are open.
-    init(agent: AgentRecord, open layer: Layer = .runtime, onPickBot: (@MainActor (AgentRecord) -> Void)? = nil) {
-        self.onPickBot = onPickBot
-        _target = State(initialValue: .agent(agent))
-        _openLayer = State(initialValue: layer)
-        let start = Self.startState(agent)
-        _brain = State(initialValue: start.brain)
-        _view = State(initialValue: start.view)
-        _look = State(initialValue: start.look)
-    }
-
-    /// A bot's stored brain and view. Older bots carry the brain only in the
-    /// top-level model/provider, so that becomes its modelRef.
-    private static func startState(_ agent: AgentRecord) -> (brain: [String: JSONValue], view: String, look: String?) {
-        let config = agent.config ?? [:]
-        var initial = config["botBrain"]?.jObject ?? [:]
-        if initial["modelRef"] == nil, !agent.model.isEmpty, !agent.provider.isEmpty {
-            initial["modelRef"] = .object(["providerID": .string(agent.provider), "modelID": .string(agent.model)])
-        }
-        let agentView = config["agentView"]?.jObject
-        return (initial, agentView?["view"]?.jString == "runtime" ? "runtime" : "allternit", agentView?["look"]?.jString)
-    }
 
     /// Create bot / Edit bot: picks go back to the form, which saves them.
     init(form: BotFormModel) {
@@ -120,7 +86,6 @@ struct BotBrainPickerSheet: View {
 
     private var botName: String {
         switch target {
-        case .agent(let a): return a.botDisplayName
         case .form(let f):
             let name = f.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
             return name.isEmpty ? "This bot" : name
@@ -129,7 +94,6 @@ struct BotBrainPickerSheet: View {
 
     private var connectedVendor: String? {
         switch target {
-        case .agent(let a): return Self.connectedVendor(a)
         case .form(let f): return f.connectedVendor
         }
     }
@@ -209,10 +173,6 @@ struct BotBrainPickerSheet: View {
         brains.filter { matches($0.name, ModelProviderNames.name($0.provider), $0.access.label) }
     }
 
-    private var bots: [AgentRecord] {
-        hubStore.agents.filter { $0.isBot }.filter { matches($0.botDisplayName, $0.description) }
-    }
-
     // MARK: Body
 
     var body: some View {
@@ -230,9 +190,6 @@ struct BotBrainPickerSheet: View {
                         .foregroundColor(Color("TextPrimary"))
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("agentCardSentence")
-                    if let saveError {
-                        noteLine(saveError, icon: "exclamationmark.triangle", tone: Theme.statusWarning)
-                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -248,18 +205,12 @@ struct BotBrainPickerSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: save) {
-                        if isSaving { ProgressView() } else { Text(isForm ? "Done" : "Save").fontWeight(.semibold) }
-                    }
-                    .disabled(isSaving || (!dirty && !isForm))
+                    Button(action: save) { Text("Done").fontWeight(.semibold) }
                 }
             }
             .task {
                 registry.refreshIfNeeded()
                 modelStore.fetchModelsIfNeeded()
-                if hubStore.agents.isEmpty {
-                    hubStore.fetchAgentsIfNeeded()
-                }
             }
         }
     }
@@ -304,8 +255,6 @@ struct BotBrainPickerSheet: View {
     @ViewBuilder
     private func botFace(size: CGFloat) -> some View {
         switch target {
-        case .agent(let a):
-            BotAvatarView(bot: a, size: size).accessibilityHidden(true)
         case .form(let f):
             Text(String(botName.prefix(1)).uppercased())
                 .font(.system(size: size * 0.45, weight: .semibold))
@@ -327,7 +276,7 @@ struct BotBrainPickerSheet: View {
                     .font(.system(size: 15))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .accessibilityLabel("Search runtimes, brains and bots")
+                    .accessibilityLabel("Search runtimes and brains")
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundColor(Color("TextTertiary"))
@@ -378,10 +327,7 @@ struct BotBrainPickerSheet: View {
     }
 
     private func layerLocked(_ layer: Layer) -> Bool {
-        switch layer {
-        case .runtime, .brain: return locked
-        case .bot: return isForm
-        }
+        locked
     }
 
     @ViewBuilder
@@ -424,7 +370,6 @@ struct BotBrainPickerSheet: View {
         switch layer {
         case .runtime: return locked ? "Run by \(connectedVendor ?? "")" : runtimeName
         case .brain: return locked ? "Run by \(connectedVendor ?? "")" : brainName
-        case .bot: return botName
         }
     }
 
@@ -433,12 +378,11 @@ struct BotBrainPickerSheet: View {
             switch layer {
             case .runtime where !locked: ModelProviderMark(providerId: runtimeId, size: 18)
             case .brain where !locked: ModelProviderMark(providerId: modelRef?.provider ?? "allternit", size: 18)
-            case .bot: botFace(size: 18)
             default: EmptyView()
             }
             Text(chipText(layer))
                 .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color(layerLocked(layer) && layer != .bot ? "TextSecondary" : "TextPrimary"))
+                .foregroundColor(Color(layerLocked(layer) ? "TextSecondary" : "TextPrimary"))
                 .lineLimit(1)
             Image(systemName: layerLocked(layer) ? "lock.fill" : (open ? "chevron.up" : "chevron.down"))
                 .font(.system(size: 10, weight: .semibold))
@@ -457,7 +401,6 @@ struct BotBrainPickerSheet: View {
         switch layer {
         case .runtime: runtimeContent
         case .brain: brainContent
-        case .bot: botContent
         }
     }
 
@@ -538,26 +481,6 @@ struct BotBrainPickerSheet: View {
         }
     }
 
-    @ViewBuilder
-    private var botContent: some View {
-        if hubStore.isLoading && hubStore.agents.isEmpty {
-            skeleton
-        } else if bots.isEmpty {
-            emptyLine(query.isEmpty ? "No other bots yet." : "No bots match “\(query)”.", art: query.isEmpty ? .gizzi : .search)
-        } else {
-            let currentId: String? = { if case .agent(let a) = target { return a.id } else { return nil } }()
-            choices(bots.map { a in
-                let vendor = Self.connectedVendor(a)
-                return Choice(id: a.id, name: a.botDisplayName,
-                              detail: vendor.map { "Run by \($0)" } ?? (a.botProfile?.tagline.flatMap { $0.isEmpty ? nil : $0 } ?? a.description ?? "Allternit bot"),
-                              mark: .bot(a), badges: [Badge(text: vendor == nil ? "Allternit" : "Connected", tone: .plain)],
-                              ok: true, selected: a.id == currentId)
-            }) { id in
-                if let a = hubStore.agents.first(where: { $0.id == id }) { switchBot(a) }
-            }
-        }
-    }
-
     // MARK: Picks
 
     private func pickRuntime(_ r: RuntimeEntry) {
@@ -597,25 +520,6 @@ struct BotBrainPickerSheet: View {
         dirty = true
     }
 
-    /// Bot Home: the Bot layer moves the picker to another bot.
-    private func switchBot(_ a: AgentRecord) {
-        if case .agent(let current) = target, current.id == a.id { return }
-        Haptics.selection()
-        if let onPickBot {
-            dismiss()
-            onPickBot(a)
-            return
-        }
-        let start = Self.startState(a)
-        target = .agent(a)
-        brain = start.brain
-        view = start.view
-        look = start.look
-        note = nil
-        dirty = false
-        openLayer = .runtime
-    }
-
     private func save() {
         let finalBrain = RuntimeRegistry.resolveRuntime(brain, in: registry.runtimes)
         let resolvedLook = look ?? runtime?.defaultLook ?? "terminal"
@@ -623,24 +527,6 @@ struct BotBrainPickerSheet: View {
         case .form(let form):
             form.applyLayers(brain: finalBrain, view: view, look: resolvedLook)
             dismiss()
-        case .agent(let agent):
-            isSaving = true
-            saveError = nil
-            var config = agent.config ?? [:]
-            config["botBrain"] = .object(finalBrain)
-            config["agentView"] = .object(["view": .string(view), "look": .string(resolvedLook)])
-            let ref = finalBrain["modelRef"]?.jObject
-            Task {
-                do {
-                    try await hubStore.updateAgent(id: agent.id, model: ref?["modelID"]?.jString,
-                                                   provider: ref?["providerID"]?.jString, config: config)
-                    agentModeStore.fetchAgentsIfNeeded(force: true)
-                    dismiss()
-                } catch {
-                    saveError = "Couldn't save. \(FriendlyErrorMessage.from(error.localizedDescription))"
-                }
-                isSaving = false
-            }
         }
     }
 
