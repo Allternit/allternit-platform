@@ -151,3 +151,111 @@ struct PhoneFloatingBar: View {
             .contentShape(Circle())
     }
 }
+
+// MARK: - New pill (I9)
+
+/// Dark "+ New …" pill, bottom-right, for views WITHOUT a composer. Slides
+/// down and fades while the page scrolls down (`hidden`, from
+/// `.tracksScrollForHide`) and returns on scroll up or when scrolling stops.
+struct PhoneNewPill: View {
+    let title: String
+    var hidden: Bool = false
+    var busy: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button {
+                Haptics.light()
+                action()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "plus").font(.system(size: 14, weight: .bold))
+                    Text(busy ? "Creating…" : title).font(.system(size: 15, weight: .semibold))
+                }
+                .foregroundColor(Color("BgPrimary"))
+                .padding(.horizontal, 18)
+                .frame(height: 46)
+                .background(Capsule().fill(Color("TextPrimary")))
+                .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 4)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier("phoneNewPill")
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+        .hidesOnScroll(hidden)
+    }
+}
+
+// MARK: - Top search (I9)
+
+/// The Bots search pattern, shared: the field drops in at the very top under
+/// the status bar (the nav bar steps aside), the page slides down one row,
+/// the keyboard comes up, and Cancel closes it. Spring about 0.35 s.
+private struct PhoneTopSearch: ViewModifier {
+    @Binding var active: Bool
+    @Binding var query: String
+    let placeholder: String
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var open: Bool { active || !query.isEmpty }
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar(open ? .hidden : .automatic, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if open {
+                    HStack(spacing: 10) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 15))
+                                .foregroundColor(Color("TextTertiary"))
+                            TextField(placeholder, text: $query)
+                                .font(.system(size: 16))
+                                .focused($focused)
+                                .submitLabel(.search)
+                            if !query.isEmpty {
+                                Button { query = "" } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundColor(Color("TextTertiary"))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Clear search")
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 40)
+                        .background(Capsule().fill(Color("BgPanel")))
+                        .overlay(Capsule().stroke(Color("BorderSubtle"), lineWidth: 0.5))
+                        Button("Cancel") {
+                            focused = false
+                            query = ""
+                            active = false
+                        }
+                        .font(.system(size: 16))
+                        .foregroundColor(Color("TextPrimary"))
+                        .accessibilityIdentifier("phoneTopSearchCancel")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .background(Color("BgPrimary"))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .onAppear { focused = true }
+                }
+            }
+            .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.85), value: open)
+    }
+}
+
+extension View {
+    /// Top search field (Bots pattern). `active` is the search button's
+    /// toggle; the field also stays open while `query` is non-empty.
+    func phoneTopSearch(active: Binding<Bool>, query: Binding<String>, placeholder: String = "Search") -> some View {
+        modifier(PhoneTopSearch(active: active, query: query, placeholder: placeholder))
+    }
+}

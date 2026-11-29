@@ -144,9 +144,8 @@ struct ProjectsListView: View {
                 }
                 .refreshable { await reload() }
                 .tracksScrollForHide($barHidden)
-                GlassPill(title: "New project", systemImage: "plus") { newProjectTapped() }
-                    .padding(.bottom, 14)
-                    .hidesOnScroll(barHidden)
+                .phoneTopSearch(active: $isSearching, query: $searchText, placeholder: "Search projects")
+                PhoneNewPill(title: "New project", hidden: barHidden) { newProjectTapped() }
                 if showExplainer {
                     ProjectsExplainerCard(
                         onOK: {
@@ -348,10 +347,6 @@ struct ProjectsListView: View {
     @ViewBuilder
     private var pageContent: some View {
         let projects = filteredProjects
-        if isSearching || !searchText.isEmpty {
-            ProjectsSearchField(query: $searchText)
-                .padding(.horizontal, -14)
-        }
         errors
         if projectStore.isLoading && allProjects.isEmpty {
             ProgressView()
