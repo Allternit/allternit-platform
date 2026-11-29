@@ -415,7 +415,7 @@ struct CodeModeView: View {
                 let forked = try await AgentChatClient().createSession(
                     name: "\(source.displayTitle) (fork)",
                     originSurface: AppMode.code.originSurface,
-                    sessionMode: "code",
+                    sessionMode: agentModeStore.sessionMode(for: .code),
                     projectId: source.projectId,
                     extraMetadata: ["forkedFrom": source.id]
                 )
