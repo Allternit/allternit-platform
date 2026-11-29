@@ -321,7 +321,8 @@ internal fun Composer(
         }
     }
     var deckFolded by remember { mutableStateOf(true) }
-    var chipDismissed by rememberSaveable { mutableStateOf(false) }
+    val bannerDismissal = com.allternit.core.design.rememberComputerBannerDismissed(noComputer)
+    val chipDismissed = bannerDismissal.dismissed
     var agentMode by rememberSaveable { mutableStateOf<String?>(null) }
     // The picked kind's "It can" choices (registry defaults); a new pick resets them.
     var itCan by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -594,7 +595,7 @@ internal fun Composer(
                 detail = NoComputerCopy.DETAIL,
                 testTag = "composerComputerChip",
                 dismissLabel = "Dismiss",
-                onDismiss = { chipDismissed = true },
+                onDismiss = { bannerDismissal.dismiss() },
             )
         }
         WatchingRows(watchSessionId)
@@ -1214,7 +1215,8 @@ internal fun CodeLaunchComposer(
     var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     var pickerOpen by remember { mutableStateOf(false) }
-    var chipDismissed by rememberSaveable { mutableStateOf(false) }
+    val bannerDismissal = com.allternit.core.design.rememberComputerBannerDismissed(noComputer)
+    val chipDismissed = bannerDismissal.dismissed
     val trimmed = text.trim()
     val deck = com.allternit.feature.code.rememberCodeDeck(actions.host)
     LaunchedEffect(Unit) { models.load() }
@@ -1271,7 +1273,7 @@ internal fun CodeLaunchComposer(
                 detail = NoComputerCopy.DETAIL,
                 testTag = "composerComputerChip",
                 dismissLabel = "Dismiss",
-                onDismiss = { chipDismissed = true },
+                onDismiss = { bannerDismissal.dismiss() },
             )
         }
         LocalComposerOrbs.current(false, false, null)

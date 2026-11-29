@@ -159,7 +159,8 @@ fun AciRoot(host: AciHost) {
             // SPEC batch 2: the menu, then the ACI wordmark (the word alone) left-aligned, and the white capsule on the
             // right. ACI home: Computers · Pages. The open page (Computers, MCP Apps, Extensions) puts its Search / Filter /
             // View icons in the capsule.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 10 dp, the shared top bar's left inset (LibraryHeaderRow), so the ☰ sits where it does on every screen.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // A1: report the ☰'s trailing edge so AciDockPage titles dock 12 dp after it.
                 Box(Modifier.onGloballyPositioned { lc ->
                     val b = lc.boundsInRoot()

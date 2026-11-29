@@ -457,6 +457,13 @@ fun LibraryFilterMenu(
     }
 }
 
+/**
+ * Bottom content padding for a scrolling list screen the mode orb floats over: the orb's line offset (96dp,
+ * ComposerOrbLineBottom in the shell) plus its height (41dp, ModeHubSpec.ORB_DP) plus a 15dp margin, so the last
+ * item and the empty-state card clear it.
+ */
+val LibraryOrbClearance: Dp = 152.dp
+
 /** Closes the [LibraryFilterMenu] around a row; every row calls it after its action. */
 val LocalFilterMenuClose = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
 
@@ -468,7 +475,7 @@ fun LibraryFilterTitle(text: String) {
 
 /** A single-select row in [LibraryFilterMenu]: a check slot, the icon, the title. */
 @Composable
-fun LibraryFilterRow(title: String, icon: Int, selected: Boolean, testTag: String, onClick: () -> Unit) {
+fun LibraryFilterRow(title: String, icon: Int, selected: Boolean, testTag: String, tinted: Boolean = true, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     val close = LocalFilterMenuClose.current
@@ -480,7 +487,8 @@ fun LibraryFilterRow(title: String, icon: Int, selected: Boolean, testTag: Strin
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(Modifier.size(16.dp)) { if (selected) Icon(painterResource(DesignR.drawable.ph_check), null, tint = c.textPrimary, modifier = Modifier.size(16.dp)) }
-        Icon(painterResource(icon), null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
+        // Full-colour artwork (the deck kind icons) keeps its own colours; line icons take the muted tint.
+        Icon(painterResource(icon), null, tint = if (tinted) c.textSecondary else Color.Unspecified, modifier = Modifier.size(18.dp))
         Text(title, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

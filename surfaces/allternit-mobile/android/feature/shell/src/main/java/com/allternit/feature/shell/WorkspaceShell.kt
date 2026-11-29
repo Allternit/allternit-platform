@@ -593,6 +593,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = ShellSans),
         LocalComposerOrbs provides composerChrome,
         LocalIntroSeenStore provides introStore,
+        com.allternit.core.design.LocalBannerAccountId provides account?.userId,
     ) {
     BoxWithConstraints(
         Modifier
