@@ -941,7 +941,11 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     }
                     codeRoute?.let { r ->
                         Box(Modifier.fillMaxSize().testTag("codeRoute")) {
-                            com.allternit.feature.code.CodeRouteScreen(codeHost, codeStore, r, onRoute = { codeRoute = it }, onClose = { codeRoute = null })
+                            com.allternit.feature.code.CodeRouteScreen(
+                                codeHost, codeStore, r, onRoute = { codeRoute = it }, onClose = { codeRoute = null },
+                                // Code sessions' "+ New session" pill: a fresh thread on the Code composer (as CodeHome's New session).
+                                onNewSession = { chat.startNewSession(); codeRoute = null },
+                            )
                         }
                     }
                     // Views without a composer (Projects, Artifacts, Settings, drill-downs): the orb on the composer line.

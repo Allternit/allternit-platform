@@ -68,7 +68,7 @@ import com.allternit.core.design.Haptics
 import com.allternit.core.design.PixelWordmark
 import com.allternit.feature.artifacts.LibraryHeader
 import com.allternit.feature.artifacts.LibraryIconButton
-import com.allternit.feature.artifacts.LibrarySearchField
+import com.allternit.feature.artifacts.LibraryTopSearch
 import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.artifacts.PillRow
@@ -363,7 +363,9 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     }
 
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("botsModeRoot")) {
-        LibraryHeader(
+        // Item 9: the search field drops in at the very top in place of the bar; Cancel clears and closes it.
+        if (searching) LibraryTopSearch(true, query, "Search bots", "botsSearchField", onCancel = { query = ""; searching = false }) { query = it }
+        else LibraryHeader(
             title = "Bots", onBack = null, leading = host.menuButton,
             // The BOTS wordmark left-aligned with the pages menu, the word alone (iOS ShellWordmark).
             wordmarkMenu = true,
@@ -372,7 +374,7 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
                 // G1: plain Search bots and Bots options icons (Office, Threads, Pause and the rest live in the
                 // options sheet, as in iOS BotsOptionsPopover).
                 Row {
-                    LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search bots", "botsSearch", iconSize = 19) { searching = !searching }
+                    LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search bots", "botsSearch", iconSize = 19) { searching = true }
                     Box {
                         LibraryIconButton(
                             DesignR.drawable.ph_sliders_horizontal,
@@ -385,7 +387,6 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
             },
         )
         if (pause.paused) PausedBanner()
-        if (searching || query.isNotEmpty()) LibrarySearchField(query, "Search bots", "botsSearchField", Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { query = it }
         if (!host.signedIn) {
             FriendlyState(
                 FriendlyStyle.Empty, "Sign in to meet your bots", "Your bots, their threads and group chats live in your account.",
