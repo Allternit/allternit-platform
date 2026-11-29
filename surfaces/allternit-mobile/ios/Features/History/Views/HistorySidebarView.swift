@@ -51,6 +51,7 @@ struct HistorySidebarView: View {
     @State private var renameTarget: AgentSession? = nil
     @State private var renameDraft = ""
     @State private var shareTarget: HoldShare? = nil
+    @State private var deleteTarget: AgentSession? = nil
     @State private var statusFilter: RecentsStatusFilter = .all
     @State private var dateFilter: RecentsDateFilter = .all
     /// Home's type filter (PhoneDrawer TYPE_OPTIONS; tasks aren't recents here).
@@ -204,6 +205,16 @@ struct HistorySidebarView: View {
             TextField("Name", text: $renameDraft)
             Button("Cancel", role: .cancel) { renameTarget = nil }
             Button("Save") { commitHoldRename() }
+        }
+        .confirmationDialog(
+            "Delete “\(deleteTarget?.displayTitle ?? "this chat")”?",
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) { if let s = deleteTarget { deleteTarget = nil; delete(s) } }
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
+        } message: {
+            Text("This can't be undone.")
         }
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
@@ -669,7 +680,8 @@ struct HistorySidebarView: View {
                     do { try await store.archive(id: session.id) }
                     catch { actionError = FriendlyErrorMessage.from(error.localizedDescription) }
                 }
-            } : nil
+            } : nil,
+            onDelete: { deleteTarget = session }
         )
     }
 
