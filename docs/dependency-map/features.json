@@ -6247,6 +6247,315 @@
       "evidence": [
         "allternit/surfaces/docs/guides/inbox-approvals.mdx"
       ]
+    },
+    {
+      "id": "feature:phone-mode-orb",
+      "label": "Phone mode orb and hold lens",
+      "product": "product:allternit-mobile-pwa",
+      "status": "building",
+      "description": "Mode orb with animated glyphs on every phone view (41 px orb, 46 px pill, clear lens, no blur) on iOS, Android and the web phone; hold opens the lens.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/ModeHub/ModeOrbView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/ModeHub/ModeHubSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Core/DesignSystem/AnimatedGlyph.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/ModeOrb.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/ModeHubSheet.kt",
+        "allternit/surfaces/allternit-mobile/android/core/design/src/main/java/com/allternit/core/design/AnimatedGlyph.kt",
+        "allternit-ai/src/fabric-session/phone/PhoneModeWheel.tsx",
+        "allternit-ai/src/shell/mode-hub/ModeOrb.tsx",
+        "allternit-ai/src/shell/mode-hub/ModeHubHost.tsx",
+        "surface:pwa",
+        "surface:ai",
+        "surface:ios",
+        "surface:android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-11-29",
+          "note": "Orb on every view, glyphs replace SF/Material icons, 41/46 sizes with a clear lens (platform #3346-3349, #3353, #3355, #3363, #3366, #3367; ai #1506, #1510). TestFlight feedback 2026-11-29."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/ModeHub/ModeOrbView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/ModeHub/ModeHubSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Core/DesignSystem/AnimatedGlyph.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/ModeOrb.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/ModeHubSheet.kt",
+        "allternit/surfaces/allternit-mobile/android/core/design/src/main/java/com/allternit/core/design/AnimatedGlyph.kt"
+      ]
+    },
+    {
+      "id": "feature:phone-rail-sessions",
+      "label": "Phone rail: sessions only, pull to search, hold preview",
+      "product": "product:allternit-mobile-pwa",
+      "status": "building",
+      "description": "The phone drawer lists sessions only; pulling down opens search; holding a session shows a preview with actions; the drawer pushes full size.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/BotsDrawerRail.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/WorkspaceShell.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/ShellSearchView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/QuietSessionRow.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/SessionOverviewView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/History/Views/HistorySidebarView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/ShellDrawer.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/ShellSearch.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/SessionOverview.kt",
+        "allternit-ai/src/fabric-session/phone/PhoneDrawer.tsx",
+        "allternit-ai/src/fabric-session/phone/gestures/useLongPressPeek.tsx",
+        "surface:pwa",
+        "surface:ai",
+        "surface:ios",
+        "surface:android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-11-29",
+          "note": "Rail shows sessions only, pull-to-search, hold preview with Delete (platform #3341, #3351, #3375, #3377, #3383, #3385, #3387, #3388, #3392, #3396; ai #1509, #1519, #1524)."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/BotsDrawerRail.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/WorkspaceShell.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/ShellSearchView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/QuietSessionRow.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/SessionOverviewView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/History/Views/HistorySidebarView.swift"
+      ]
+    },
+    {
+      "id": "feature:phone-g1-header",
+      "label": "Phone G1 headers, wordmark pages menu, New pill",
+      "product": "product:allternit-mobile-pwa",
+      "status": "building",
+      "description": "G1 header on every phone view: wordmark opens a pages menu, a New pill replaces the header New button, with wordmark spell-in.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/PhoneHeader.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/ShellWordmark.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/PhoneSectionChrome.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/WorkspaceShell.kt",
+        "allternit-ai/src/fabric-session/phone/PhoneHeader.tsx",
+        "allternit-ai/src/fabric-session/phone/PhoneSectionChrome.tsx",
+        "allternit-ai/src/fabric-session/phone/PhoneProjectsChrome.tsx",
+        "surface:pwa",
+        "surface:ai",
+        "surface:ios",
+        "surface:android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-11-29",
+          "note": "G1 headers, wordmark pages menu (Phones, Meetings moved in), New pill (platform #3345, #3352, #3364, #3373, #3374, #3378, #3389; ai #1511, #1512, #1513, #1523)."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/PhoneHeader.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/ShellWordmark.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/PhoneSectionChrome.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/WorkspaceShell.kt",
+        "allternit-ai/src/fabric-session/phone/PhoneHeader.tsx",
+        "allternit-ai/src/fabric-session/phone/PhoneSectionChrome.tsx"
+      ]
+    },
+    {
+      "id": "feature:phone-top-search",
+      "label": "Phone top-field search",
+      "product": "product:allternit-mobile-pwa",
+      "status": "building",
+      "description": "Search is a field at the top of lists on every phone view instead of an overlay or compact bar.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/ShellSearchView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Projects/Views/ProjectsListView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Artifacts/Views/ArtifactsLibraryView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/LibraryChrome.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/ShellSearch.kt",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneSearchOverlay.tsx",
+        "surface:pwa",
+        "surface:ai",
+        "surface:ios",
+        "surface:android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-11-29",
+          "note": "Top search field on 8 iOS views, Artifacts and Projects on Android, and the web phone (platform #3364, #3373, #3387, #3397; ai #1517, #1522)."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/ShellSearchView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Projects/Views/ProjectsListView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Artifacts/Views/ArtifactsLibraryView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/LibraryChrome.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/ShellSearch.kt",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneSearchOverlay.tsx"
+      ]
+    },
+    {
+      "id": "feature:phone-artifacts-filter",
+      "label": "Phone Artifacts filter menu",
+      "product": "product:allternit-mobile-pwa",
+      "status": "building",
+      "description": "Artifacts uses a filter menu (kind, view layout, archive) instead of kind tabs on the phone.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Artifacts/Views/ArtifactsLibraryView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/ArtifactsLibrary.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/LibraryChrome.kt",
+        "allternit-ai/src/views/library/ArtifactsView.tsx",
+        "surface:pwa",
+        "surface:ai",
+        "surface:ios",
+        "surface:android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-11-29",
+          "note": "Filter menu replaces the Artifacts kind tabs (platform #3369, #3386, #3397; ai #1522)."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Artifacts/Views/ArtifactsLibraryView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/ArtifactsLibrary.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/LibraryChrome.kt",
+        "allternit-ai/src/views/library/ArtifactsView.tsx"
+      ]
+    },
+    {
+      "id": "feature:phone-composer-chips",
+      "label": "Phone composer: inline chips, @ picker, deck, + sheet",
+      "product": "product:allternit-mobile-pwa",
+      "status": "building",
+      "description": "Composer with inline chip tokens, an @ picker, a deck (mode, detail, tag) and + sheet groups; composer look unchanged.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Composer/ComposerView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Composer/ComposerDeck.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/ComposerPlusSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/SketchSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Services/DictationController.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/Composer.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/code/src/main/java/com/allternit/feature/code/CodeDeck.kt",
+        "allternit-ai/src/fabric-session/phone/screens/ChatsScreen.tsx",
+        "allternit/surfaces/docs/guides/chat-composer.mdx",
+        "surface:pwa",
+        "surface:ai",
+        "surface:ios",
+        "surface:android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-11-29",
+          "note": "Inline chip tokens, @ picker, deck mode-detail-tag, + sheet groups with an Artifacts row, mic permission fix (platform #3339, #3342-#3344, #3356, #3365, #3371, #3381, #3391)."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Composer/ComposerView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Composer/ComposerDeck.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/ComposerPlusSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/SketchSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Services/DictationController.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/Composer.kt"
+      ]
+    },
+    {
+      "id": "feature:phone-code-b1",
+      "label": "Phone Code B1 composer and session screen",
+      "product": "product:allternit-mobile-pwa",
+      "status": "building",
+      "description": "Code on a phone: B1 composer on the bottom line, terminal in the header, session screen with jump list, rename, pin, fork and delete.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Code/CodeComposer.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code/CodeModeView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code/CodeOverviewSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code/CodeLaunchViews.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code/OnYourComputerViews.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/code/src/main/java/com/allternit/feature/code/CodeHome.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/code/src/main/java/com/allternit/feature/code/OnYourComputerViews.kt",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneCodeSessionsView.tsx",
+        "allternit/surfaces/docs/surfaces/mobile.mdx",
+        "surface:pwa",
+        "surface:ai",
+        "surface:ios",
+        "surface:android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-11-29",
+          "note": "Code B1 composer, G1 header, session screen, terminal edge-to-edge (platform #3350, #3357, #3359, #3362, #3370, #3379)."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Code/CodeComposer.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code/CodeModeView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code/CodeOverviewSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code/CodeLaunchViews.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code/OnYourComputerViews.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/code/src/main/java/com/allternit/feature/code/CodeHome.kt"
+      ]
+    },
+    {
+      "id": "feature:phone-runtime-sheet",
+      "label": "Phone runtime sheet (choices contract)",
+      "product": "product:allternit-mobile-pwa",
+      "status": "building",
+      "description": "One runtime sheet to pick runtime, brain and effort from the server choices[] list (platform #3338), shown from the chat chip and for bots.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/ChatRuntimeChips.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/ModelPickerSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Agents/BotBrainPickerSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/RuntimeRegistryClient.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeRegistry.kt",
+        "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs",
+        "allternit/cmd/gizzi-code/src/runtime/providers/discovery/runtime-registry.ts",
+        "surface:pwa",
+        "surface:ai",
+        "surface:ios",
+        "surface:android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-11-29",
+          "note": "Runtime sheet reads choices[] from /runtimes (platform #3338, #3361, #3368, #3376, #3380, #3382, #3384, #3390). New files RuntimeSheetView.swift and RuntimeSheet.kt are listed here once merged."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/ChatRuntimeChips.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/ModelPickerSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Agents/BotBrainPickerSheet.swift",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/RuntimeRegistryClient.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeRegistry.kt",
+        "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs"
+      ]
+    },
+    {
+      "id": "feature:phone-bots-home",
+      "label": "Phone Bots home session overview",
+      "product": "product:allternit-mobile-pwa",
+      "status": "building",
+      "description": "Bots home on a phone: sessions grouped by group chats and projects with an Unassigned group, a needs-you dot and account bots as rows.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotLaunchpadView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotsModeRootView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Agents/BotHomeView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotsRoot.kt",
+        "allternit-ai/src/fabric-session/phone/screens/BotsScreen.tsx",
+        "allternit-ai/src/views/bots/BotLaunchpadView.tsx",
+        "surface:pwa",
+        "surface:ai",
+        "surface:ios",
+        "surface:android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-11-29",
+          "note": "Bots home E overview (platform #3347, #3358; ai #1507). W7 adds PhoneBotsOverview.tsx under screens, listed once merged."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotLaunchpadView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotsModeRootView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Agents/BotHomeView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotsRoot.kt",
+        "allternit-ai/src/fabric-session/phone/screens/BotsScreen.tsx",
+        "allternit-ai/src/views/bots/BotLaunchpadView.tsx"
+      ]
     }
   ],
   "journeys": [
