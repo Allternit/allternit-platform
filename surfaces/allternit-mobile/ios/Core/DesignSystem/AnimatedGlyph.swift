@@ -161,12 +161,12 @@ struct ModeGlyphView: View {
         }
     }
 
-    private var lineWidth: CGFloat {
+    private nonisolated var lineWidth: CGFloat {
         switch weight { case .bold, .heavy, .black, .semibold: return 2.4; case .light, .thin, .ultraLight: return 1.4; default: return 1.8 }
     }
 
     /// Piecewise-linear value of a motion at global progress `t` (0..1 of 600 ms).
-    private func motion(_ ms: Double, _ keys: [(Double, Double)], _ t: Double, still: Bool) -> Double {
+    private nonisolated func motion(_ ms: Double, _ keys: [(Double, Double)], _ t: Double, still: Bool) -> Double {
         let end = keys.last!.1
         if still { return end }
         let u = min(max(t * Self.total * 1000 / ms, 0), 1)
@@ -178,7 +178,7 @@ struct ModeGlyphView: View {
         return end
     }
 
-    private func glyph(_ t: Double, still: Bool) -> some View {
+    private nonisolated func glyph(_ t: Double, still: Bool) -> some View {
         let k = kind, w = lineWidth, size = size
         return Canvas { ctx, sz in
             let coral = GraphicsContext.Shading.color(Self.coral)
