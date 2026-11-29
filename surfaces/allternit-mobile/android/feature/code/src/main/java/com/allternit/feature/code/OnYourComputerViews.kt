@@ -54,6 +54,11 @@ import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
+import com.allternit.core.design.SessionCard
+import com.allternit.core.design.SessionCardChips
+import com.allternit.core.design.SessionCardLayout
+import com.allternit.core.design.SessionCardModel
+import com.allternit.core.design.SessionCardTone
 import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.core.design.R as DesignR
@@ -147,7 +152,13 @@ internal fun TerminalPreviewRow(
  * and the Move's progress or failure.
  */
 @Composable
-internal fun OnYourComputerRow(session: LiveSession, store: TerminalSessionsStore, onOpenTerminal: (terminalId: String, name: String) -> Unit) {
+internal fun OnYourComputerRow(
+    session: LiveSession,
+    store: TerminalSessionsStore,
+    onOpenTerminal: (terminalId: String, name: String) -> Unit,
+    /** The caller's List / Grid / Deck; Grid and Deck cells draw their own panel (chrome = false). */
+    layout: SessionCardLayout = SessionCardLayout.List,
+) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     var confirming by remember { mutableStateOf(false) }
@@ -158,35 +169,57 @@ internal fun OnYourComputerRow(session: LiveSession, store: TerminalSessionsStor
     val job = store.adoptJobs[session.sessionId]
     val progress = job?.takeIf { !it.finished }?.let { OnYourComputer.jobStateText(it.state) }
     val failure = job?.takeIf { it.state == "failed" }?.let { OnYourComputer.moveErrorText(it.code, it.error) }
-    val flags = OnYourComputer.flagChips(session.carriedFlags)
     val detail = listOfNotNull(OnYourComputer.basename(session.cwd), OnYourComputer.appLine(session), OnYourComputer.statusWord(session.status))
         .filter { it.isNotEmpty() }.joinToString(" · ")
 
-    Column(
-        Modifier.fillMaxWidth().testTag("codeLiveSession-${session.sessionId}").padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    var menuOpen by remember { mutableStateOf(false) }
+    val model = SessionCardModel(
+        runtime = session.harness.lowercase(),
+        title = name,
+        subtitle = "$harness · ${session.machineName.ifEmpty { "Your computer" }}",
+        status = OnYourComputer.statusWord(session.status),
+        tone = when (session.status) {
+            "busy" -> SessionCardTone.Working
+            "blocked" -> SessionCardTone.Waiting
+            "idle" -> SessionCardTone.Idle
+            else -> SessionCardTone.Done
+        },
+        preview = null,
+        chips = SessionCardChips.from(session.carriedFlags),
+    )
+    SessionCard(
+        model = model,
+        layout = layout,
+        working = session.status == "busy",
+        accent = c.accentCode,
+        chrome = false,
+        modifier = Modifier.testTag("codeLiveSession-${session.sessionId}").padding(horizontal = 16.dp, vertical = 2.dp),
+        menu = {
+            Box {
+                Box(
+                    Modifier.size(28.dp).clickable(role = Role.Button, onClickLabel = "More") { menuOpen = true }
+                        .semantics { contentDescription = "More for $name" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textTertiary, modifier = Modifier.size(13.dp)) }
+                androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    set.actions.forEach { action ->
+                        androidx.compose.material3.DropdownMenuItem(text = { Text(action.label) }, onClick = {
+                            menuOpen = false
+                            if (action.isMove) confirming = true else { Haptics.perform(view, Haptics.Kind.Tap); store.start(session, action, onOpenTerminal) }
+                        })
+                    }
+                    session.terminalId?.takeIf { it.isNotEmpty() }?.let { id ->
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Open") }, onClick = { menuOpen = false; Haptics.perform(view, Haptics.Kind.Tap); onOpenTerminal(id, name) })
+                    }
+                    if (OnYourComputer.canSteer(session)) androidx.compose.material3.DropdownMenuItem(text = { Text("Steer") }, onClick = { menuOpen = false; steering = true })
+                }
+            }
+        },
     ) {
-        Row(
-            Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "$harness, $name, $detail" },
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                harness, color = c.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(4.dp)).background(c.bgTertiary).padding(horizontal = 5.dp, vertical = 2.dp),
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(name, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(detail, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            val dot = when (session.status) {
-                "blocked" -> AllternitStatic.StatusWarning
-                "busy" -> c.accentCode
-                "idle" -> AllternitStatic.StatusSuccess
-                else -> c.textTertiary
-            }
-            Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(dot))
-        }
+        Text(
+            detail, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "$harness, $name, $detail" },
+        )
         if (OnYourComputer.isBlocked(session)) {
             val badge = "Needs you · ${OnYourComputer.blockedLabel(session.blockedSince)}"
             Text(
@@ -195,7 +228,6 @@ internal fun OnYourComputerRow(session: LiveSession, store: TerminalSessionsStor
                     .padding(horizontal = 8.dp, vertical = 3.dp).testTag("codeLiveBlocked-${session.sessionId}"),
             )
         }
-        if (flags.isNotEmpty()) FlagChips(flags)
         if (set.openElsewhere) {
             Text(OnYourComputer.openElsewhereText(session.holders), color = AllternitStatic.StatusWarning, fontSize = 13.sp, modifier = Modifier.testTag("codeLiveElsewhere-${session.sessionId}"))
         }
