@@ -18,6 +18,9 @@ struct AutomationTasksPhoneView: View {
     @StateObject private var store = AutomationStore()
     @State private var barHidden = false
     @State private var searching = false
+    @State private var choosingNew = false
+    /// What the New task sheet picked; it runs once the sheet has closed.
+    @State private var afterNewSheet: (() -> Void)? = nil
     @State private var filterOpen = false
     @AppStorage("allternit.automation.layout") private var layoutRaw = AutomationLayout.list.rawValue
     @State private var statusTab: StatusTab = .all
@@ -288,7 +291,7 @@ struct AutomationTasksPhoneView: View {
                     }
                 }
             }
-            PhoneNewPill(title: "New task", hidden: barHidden) { newTask = NewTask(kind: activeKind ?? .routine) }
+            PhoneNewPill(title: "New task", hidden: barHidden) { choosingNew = true }
                 .opacity(introShowing ? 0 : 1)
                 .allowsHitTesting(!introShowing)
             if !(searching || !searchQuery.isEmpty) {
@@ -301,8 +304,6 @@ struct AutomationTasksPhoneView: View {
                     ForEach(TaskSort.allCases, id: \.self) { sort in
                         PhoneFilterRow(title: sort.label, selected: sortBy == sort) { sortBy = sort }
                     }
-                    PhoneFilterGroupTitle(title: "New")
-                    PhoneFilterRow(title: "Create with Assistant", icon: "cpu", selected: false, action: startWithAssistant)
                 }
                 .opacity(introShowing ? 0 : 1)
                 .allowsHitTesting(!introShowing)
@@ -311,6 +312,22 @@ struct AutomationTasksPhoneView: View {
         .background(Color("BgPrimary").ignoresSafeArea())
         .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .tracksScrollForHide($barHidden)
+        .sheet(isPresented: $choosingNew, onDismiss: {
+            let run = afterNewSheet
+            afterNewSheet = nil
+            run?()
+        }) {
+            VStack(spacing: 4) {
+                newOption("Create with Assistant", icon: "cpu") { afterNewSheet = startWithAssistant }
+                newOption("Set up manually", icon: "plus") { afterNewSheet = { newTask = NewTask(kind: activeKind ?? .routine) } }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 24)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .presentationDetents([.height(190)])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(Color("BgPanel"))
+        }
         .sheet(item: $newTask, onDismiss: { Task { await loadAll() } }) { new in
             AutomationWizardSheet(
                 store: store,
@@ -366,6 +383,24 @@ struct AutomationTasksPhoneView: View {
         let n = tasks.count
         let text = n == 0 ? "Tasks need a computer" : (n == 1 ? "1 task needs a computer" : "\(n) tasks need a computer")
         return NeedsComputerLine(text: text, style: .line)
+    }
+
+    private func newOption(_ title: String, icon: String, pick: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.light()
+            pick()
+            choosingNew = false
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 24).foregroundColor(Color("TextSecondary"))
+                Text(title).font(.system(size: 16))
+                Spacer(minLength: 0)
+            }
+            .foregroundColor(Color("TextPrimary"))
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func errorBanner(_ message: String) -> some View {
