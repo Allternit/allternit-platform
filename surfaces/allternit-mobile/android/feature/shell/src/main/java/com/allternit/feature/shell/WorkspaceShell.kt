@@ -514,7 +514,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         composer = { spec ->
             Composer(
                 models = models,
-                noComputer = store.noComputer,
+                // The Bots home shows one small chip above the composer instead (BotsHost.noComputer); a bot chat keeps the card.
+                noComputer = store.noComputer && spec.agent != null,
                 phoneArmed = false,
                 onClearPhone = {},
                 onSend = { draft -> spec.onSend(draft.toChatRequest()) },
@@ -538,6 +539,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             )
         },
         currentModel = { models.selectedId to models.selected?.let { models.level(it) } },
+        noComputer = { store.noComputer },
         backdrop = { botId, hex -> BotBackdrop(botId, hex) },
         openConnections = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
         openSignIn = { page = ShellPage.Settings },

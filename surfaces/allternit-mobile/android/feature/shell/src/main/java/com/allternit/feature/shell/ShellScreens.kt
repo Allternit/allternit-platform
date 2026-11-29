@@ -120,7 +120,8 @@ internal fun PhoneHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading()
-        Column(Modifier.weight(1f).padding(start = 4.dp), horizontalAlignment = Alignment.Start) {
+        // 10dp after the 44dp menu button (gap 8-12dp): the wordmark never touches it in any mode header.
+        Column(Modifier.weight(1f).padding(start = 10.dp), horizontalAlignment = Alignment.Start) {
             // A blank title draws nothing (iOS PhoneHeader `if let title, !title.isEmpty`).
             if (titleContent != null) Box(Modifier.semantics { heading(); contentDescription = title }) {
                 if (wordmarkMenu) com.allternit.feature.artifacts.ModeWordmarkMenu(wordmarkExtra) { titleContent() } else titleContent()
