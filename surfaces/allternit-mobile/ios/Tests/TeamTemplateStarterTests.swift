@@ -1,7 +1,7 @@
 import XCTest
 @testable import Allternit
 
-private final class StubTeamAPI: TeamStartAPI {
+private final class StubTeamAPI: TeamStartAPI, @unchecked Sendable {
     var calls: [String] = []
     var threads: [TeamThreadDraft] = []
     var existing: [MeetRosterBot] = []
