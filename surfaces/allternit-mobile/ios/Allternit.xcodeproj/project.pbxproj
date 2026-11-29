@@ -619,6 +619,7 @@
 		9408177BE0C2FA76E88F424B /* SharedAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2A9B142E1D8FA2463A37DB2 /* SharedAccess.swift */; };
 		940D72C1A9031699082F391D /* AllternitNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9A7E49E72A3891CF21E908A8 /* AllternitNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		94444123D9AECC14107F274A /* CatalogDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 061243EEA313C5F2D223A999 /* CatalogDetailView.swift */; };
+		9491B68F85369C9E1ED49945 /* RuntimeSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1995F6BE32341504DF92B923 /* RuntimeSheetView.swift */; };
 		94CC66D2C74EEE1ED16D40F0 /* CronDays.swift in Sources */ = {isa = PBXBuildFile; fileRef = A53CF550D3EEC133E7F574B3 /* CronDays.swift */; };
 		94DD4A38AC104229B08911A0 /* GenerationProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41111B6FD57396304D72272D /* GenerationProgress.swift */; };
 		9659676428438A32C643F67D /* TalkIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E20F23087ED407F24BFE7C /* TalkIntents.swift */; };
@@ -1294,6 +1295,7 @@
 		18789248497BB4F707A0D89F /* DeepLinkRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkRouter.swift; sourceTree = "<group>"; };
 		1932EA8DC5907964F9CC34DD /* OfficeDocumentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfficeDocumentsView.swift; sourceTree = "<group>"; };
 		1975D372BCEC2DE27481DAE6 /* WebhookSubscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebhookSubscription.swift; sourceTree = "<group>"; };
+		1995F6BE32341504DF92B923 /* RuntimeSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeSheetView.swift; sourceTree = "<group>"; };
 		1995FF94FD09905D0F22DBE6 /* DictationOnboardingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationOnboardingSheet.swift; sourceTree = "<group>"; };
 		19C6A9C36FD863EF740362DE /* ComputeStatusStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputeStatusStore.swift; sourceTree = "<group>"; };
 		1A1D492DEAC057BC4E97EC51 /* CreateRoutineSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreateRoutineSheet.swift; sourceTree = "<group>"; };
@@ -3934,6 +3936,7 @@
 				633FE6BD8A7B1B4D43EF53AF /* ModelPickerSheet.swift */,
 				BE3CC250492B1313864FA19D /* PermissionPrimingSheet.swift */,
 				3FF19BAB118D5ED3FB1033F8 /* RunCodeFilesView.swift */,
+				1995F6BE32341504DF92B923 /* RuntimeSheetView.swift */,
 				5804EE19D7773CE38583D3DB /* SaveTestCaseSheet.swift */,
 				FCF6172AAD60A8747CAAE599 /* SettingsChangeCardView.swift */,
 				789BAD46979B02B1781A9877 /* SketchSheet.swift */,
@@ -5534,6 +5537,7 @@
 				6559EFBC975B2EE95BB98CDB /* RuntimePairing.swift in Sources */,
 				FCD226BE42D8C4C91A346B22 /* RuntimeRegistryClient.swift in Sources */,
 				6D4EF2351CEB1D78517E7B10 /* RuntimeRelayClient.swift in Sources */,
+				9491B68F85369C9E1ED49945 /* RuntimeSheetView.swift in Sources */,
 				9883113ED00D20A197EDA578 /* RuntimesConnectionsSection.swift in Sources */,
 				F6022FC728BF78F17BBA5896 /* SSEParser.swift in Sources */,
 				F9C4E2F6EB612BA2F911BE62 /* SSHConnectionModels.swift in Sources */,
