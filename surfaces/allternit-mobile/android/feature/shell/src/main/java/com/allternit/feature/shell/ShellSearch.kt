@@ -3,6 +3,7 @@ package com.allternit.feature.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,7 +77,7 @@ internal object SearchSources {
 }
 
 /**
- * Full-screen search over chats, code threads, ACI runs, projects and bots (iOS ShellSearchView,
+ * Top-field search over chats, code threads, ACI runs, projects and bots (iOS ShellSearchView,
  * the drawer's round search button). Matches titles locally against what the drawer loaded, plus
  * the project and bot lists fetched on open. [signedIn] false skips those fetches.
  */
@@ -109,10 +110,25 @@ internal fun ShellSearchScreen(
     val botHits = if (needle.isEmpty()) emptyList() else bots.filter { it.title.lowercase().contains(needle) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().testTag("shellSearch")) {
-        PhoneHeader(title = "Search", leading = {
-            PhoneIconButton(com.allternit.core.design.R.drawable.ph_x, "Close", testTag = "shellSearchClose", iconSize = 18, onClick = onBack)
-        })
-        SearchField(query, "Search chats and projects", "shellSearchField", focus = focus) { query = it }
+        // Top-field pattern (as Bots search): the field sits at the very top under the status
+        // bar with the keyboard up, and Cancel closes. No header of its own.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                SearchField(query, "Search chats and projects", "shellSearchField", focus = focus) { query = it }
+            }
+            Text(
+                "Cancel",
+                color = c.textPrimary,
+                fontSize = 16.sp,
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .testTag("shellSearchClose")
+                    .clickable(role = Role.Button, onClickLabel = "Close search") { onBack() }
+                    .heightIn(min = 44.dp)
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+            )
+        }
         when {
             needle.isEmpty() -> Text(
                 "Search chats and projects.",
