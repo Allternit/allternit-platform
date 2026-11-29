@@ -594,7 +594,7 @@ struct HistorySidebarView: View {
                 style: .offline,
                 icon: "wifi.slash",
                 title: "Couldn't load conversations",
-                message: FriendlyErrorMessage.from(loadError),
+                message: signedInUnauthorized(loadError) ? "" : FriendlyErrorMessage.from(loadError),
                 actionTitle: "Retry",
                 action: { Task { await store.load() } }
             )
@@ -1116,6 +1116,13 @@ struct HistorySidebarView: View {
 
     private var manualOrder: [String] {
         manualOrderRaw.split(separator: ",").map(String.init)
+    }
+
+    /// A 401 while signed in is a load failure, not a sign-in prompt.
+    private func signedInUnauthorized(_ raw: String) -> Bool {
+        guard AuthManager.shared.isSignedIn else { return false }
+        let t = raw.lowercased()
+        return t.contains("401") || t.contains("unauthorized") || FriendlyErrorMessage.from(raw) == statusSentence(401)
     }
 
     private var recentSessions: [AgentSession] {
