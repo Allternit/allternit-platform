@@ -24,6 +24,10 @@ enum ComposerDeckVariant: Equatable {
 /// band tucked behind its bottom edge.
 struct ComposerView: View {
     @Binding var inputText: String
+    /// The text after a typed "@" (nil = no @ at the caret): drives the @ picker.
+    @State private var mentionQuery: String? = nil
+    /// Escape closed the picker for this "@".
+    @State private var mentionDismissed = false
     /// Staged attachments from the "+" sheet — rendered as the preview strip
     /// above the text, uploaded on send. Owned by ChatContentView (next to the
     /// view model that uploads them).
@@ -192,6 +196,17 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Typing `@` opens the picker above the card (I18).
+            if let mentionQuery, !mentionDismissed, !isTerminal {
+                AtMentionPicker(query: mentionQuery) { item in
+                    Haptics.light()
+                    ComposerTokens.pick(item)
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 6)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+
             // Typing `/` lists the enabled server skills; tap fills `/<id> `.
             SkillSlashList(text: inputText, skills: serverSkills.skills) { skill in
                 inputText = "/\(skill.id) "
@@ -294,6 +309,10 @@ struct ComposerView: View {
             }
         }
         .background(ComposerFrameReporter())
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: mentionQuery != nil && !mentionDismissed)
+        .onReceive(NotificationCenter.default.publisher(for: .composerMentionEscape)) { _ in
+            if mentionQuery != nil { mentionDismissed = true }
+        }
         .onChange(of: dictation.transcript) { _, transcript in
             guard dictation.isRecording || !transcript.isEmpty else { return }
             inputText = dictationBase + transcript
@@ -455,7 +474,12 @@ struct ComposerView: View {
                     onKeyboardFocusChange: { keyboardFocused = $0 },
                     singleLineRest: !isExpanded,
                     pinnedTokens: pinnedTokens,
-                    onRemoveToken: removeToken
+                    onRemoveToken: removeToken,
+                    onMentionQuery: { query in
+                        // Backspacing past the @ (query nil) closes it and re-arms it.
+                        if query == nil { mentionDismissed = false }
+                        mentionQuery = query
+                    }
                 )
                 .accessibilityIdentifier("composerInput")
                 if !isExpanded {
@@ -1002,6 +1026,7 @@ struct ComposerTextView: UIViewRepresentable {
             onInsertMention: { [weak coordinator] editor, mention in coordinator?.insertMention(mention, in: editor) },
             onTraitsChange: { [weak coordinator] editor in coordinator?.rerenderTokens(in: editor) }
         )
+        textView.onDropMentionQuery = { [weak coordinator] editor in coordinator?.dropMentionQuery(in: editor) }
         ComposerEditorView.active = textView
         // Plan Revise / Ask a question (QuestionCardView) focus the composer.
         context.coordinator.focusObserver = NotificationCenter.default.addObserver(
@@ -1211,6 +1236,15 @@ struct ComposerTextView: UIViewRepresentable {
             piece.append(NSAttributedString(string: " ", attributes: parent.baseAttributes))
             storage.replaceCharacters(in: range, with: piece)
             textView.selectedRange = NSRange(location: range.location + piece.length, length: 0)
+            textView.typingAttributes = parent.baseAttributes
+            textViewDidChange(textView)
+        }
+
+        /// Deletes the typed "@query" at the caret.
+        func dropMentionQuery(in textView: UITextView) {
+            guard let range = mentionQueryRange(textView) else { return }
+            textView.textStorage.replaceCharacters(in: range, with: "")
+            textView.selectedRange = NSRange(location: range.location, length: 0)
             textView.typingAttributes = parent.baseAttributes
             textViewDidChange(textView)
         }
@@ -1449,6 +1483,17 @@ enum ComposerTokens {
     static func insertMention(_ mention: ComposerMention) {
         ComposerEditorView.active?.insertMention(mention)
     }
+
+    /// An @ picker or + Use pick: a mention pill, or the artifact pill.
+    static func pick(_ item: MentionPickerItem) {
+        switch item.payload {
+        case .mention(let mention):
+            insertMention(mention)
+        case .artifact(let artifact):
+            ComposerEditorView.active?.dropMentionQuery()
+            AttachedArtifactStore.shared.attach(artifact)
+        }
+    }
 }
 
 /// A pill drawn as an image: neutral fill, hairline border, icon, 12.5pt
@@ -1634,6 +1679,13 @@ final class ComposerEditorView: UITextView {
         onInsertMention?(self, mention)
     }
 
+    var onDropMentionQuery: ((ComposerEditorView) -> Void)?
+
+    /// Removes a typed "@query" (an artifact pick has no mention pill).
+    func dropMentionQuery() {
+        onDropMentionQuery?(self)
+    }
+
     /// The pill under `point` (view coordinates), and whether it is on the ✕.
     private func tokenHit(at point: CGPoint) -> (range: NSRange, onRemove: Bool)? {
         guard textStorage.length > 0 else { return nil }
@@ -1691,6 +1743,9 @@ final class ComposerEditorView: UITextView {
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if presses.contains(where: { $0.key != nil }) { onKeyboardFocusChange?(true) }
+        if presses.contains(where: { $0.key?.keyCode == .keyboardEscape }) {
+            NotificationCenter.default.post(name: .composerMentionEscape, object: nil)
+        }
         super.pressesBegan(presses, with: event)
     }
 
@@ -1708,4 +1763,214 @@ extension Notification.Name {
     /// Focus the chat composer. userInfo["placeholder"]: optional prompt to show
     /// while it is empty (plan Revise / Ask a question).
     static let composerFocusRequest = Notification.Name("com.allternit.composerFocusRequest")
+    /// Escape on a hardware keyboard: closes the @ picker.
+    static let composerMentionEscape = Notification.Name("com.allternit.composerMentionEscape")
+}
+
+
+// MARK: - @ picker (I18)
+
+enum MentionPickerTab: String, CaseIterable, Identifiable {
+    case all = "All", connectors = "Connectors", skills = "Skills", plugins = "Plugins", artifacts = "Artifacts", bots = "Bots"
+    var id: String { rawValue }
+}
+
+struct MentionPickerItem: Identifiable {
+    enum Payload { case mention(ComposerMention), artifact(AttachedArtifact) }
+    let tab: MentionPickerTab
+    let key: String
+    let title: String
+    let subtitle: String
+    let payload: Payload
+    /// Artifact kind (icon asset) when this is an artifact.
+    var artifactKind: String? = nil
+    var connectorURL: String? = nil
+    var id: String { "\(tab.rawValue)|\(key)" }
+
+    var symbol: String {
+        switch payload {
+        case .mention(let mention): return mention.symbol
+        case .artifact: return "doc"
+        }
+    }
+}
+
+/// The lists the @ picker and the + sheet's Use pages read. Loads on demand
+/// and keeps what it got (5 minutes), so the picker opens with rows.
+@MainActor
+final class MentionPickerSource: ObservableObject {
+    static let shared = MentionPickerSource()
+
+    @Published private(set) var connectors: [Connector] = []
+    @Published private(set) var plugins: [InstalledCapability] = []
+    @Published private(set) var installedSkills: [InstalledCapability] = []
+    private var fetchedAt: Date?
+    private var inflight = false
+
+    func load() {
+        ServerSkillsStore.shared.loadIfNeeded()
+        AgentHubStore.shared.fetchAgentsIfNeeded()
+        if ArtifactLibraryStore.shared.phase == .idle { Task { await ArtifactLibraryStore.shared.reload() } }
+        if let fetchedAt, Date().timeIntervalSince(fetchedAt) < 300 { return }
+        guard !inflight else { return }
+        inflight = true
+        Task {
+            async let connectorRows = try? ConnectorsClient().listConnectors()
+            async let skillRows = try? CapabilitiesClient.shared.scanSkills()
+            async let pluginRows = try? CapabilitiesClient.shared.scanPlugins()
+            let (c, s, p) = await (connectorRows, skillRows, pluginRows)
+            if let c { connectors = c.sorted { ($0.isConnected ? 0 : 1, $0.name) < ($1.isConnected ? 0 : 1, $1.name) } }
+            if let s { installedSkills = s.filter(\.enabled) }
+            if let p { plugins = p.filter(\.enabled) }
+            fetchedAt = Date()
+            inflight = false
+        }
+    }
+
+    func items(_ tab: MentionPickerTab) -> [MentionPickerItem] {
+        switch tab {
+        case .all: return []
+        case .connectors:
+            return connectors.map {
+                MentionPickerItem(
+                    tab: .connectors, key: $0.id, title: $0.name,
+                    subtitle: $0.isConnected ? "Connected" : ($0.description ?? ""),
+                    payload: .mention(ComposerMention(kind: .connector, id: $0.id, name: $0.name)),
+                    connectorURL: $0.baseURL)
+            }
+        case .skills:
+            var seen = Set<String>()
+            var rows: [MentionPickerItem] = []
+            let server = ServerSkillsStore.shared.enabledSkills.map { ($0.id, $0.name, $0.description) }
+            let local = installedSkills.map { ($0.dirPath, $0.name, $0.description) }
+            for (id, name, description) in server + local where seen.insert(name.lowercased()).inserted {
+                rows.append(MentionPickerItem(
+                    tab: .skills, key: id, title: name, subtitle: description,
+                    payload: .mention(ComposerMention(kind: .skill, id: id, name: name))))
+            }
+            return rows
+        case .plugins:
+            return plugins.map {
+                MentionPickerItem(
+                    tab: .plugins, key: $0.dirPath, title: $0.name, subtitle: $0.description,
+                    payload: .mention(ComposerMention(kind: .plugin, id: $0.dirPath, name: $0.name)))
+            }
+        case .artifacts:
+            return ArtifactLibraryStore.shared.artifacts.compactMap { saved in
+                guard let summary = saved.summary else { return nil }
+                return MentionPickerItem(
+                    tab: .artifacts, key: summary.id, title: summary.title, subtitle: summary.kind.capitalized,
+                    payload: .artifact(AttachedArtifact(summary: summary)), artifactKind: summary.kind)
+            }
+        case .bots:
+            return BotModeStore.shared.bots.map {
+                MentionPickerItem(
+                    tab: .bots, key: $0.id, title: $0.botDisplayName, subtitle: "Bot",
+                    payload: .mention(ComposerMention(kind: .bot, id: $0.id, name: $0.botDisplayName)))
+            }
+        }
+    }
+
+    /// Items for a tab filtered by `query`. All: a few of each kind at rest,
+    /// every match once something is typed.
+    func filtered(_ tab: MentionPickerTab, query: String) -> [MentionPickerItem] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        func match(_ items: [MentionPickerItem]) -> [MentionPickerItem] {
+            q.isEmpty ? items : items.filter { $0.title.lowercased().contains(q) }
+        }
+        if tab != .all { return match(items(tab)) }
+        let kinds = MentionPickerTab.allCases.filter { $0 != .all }
+        if q.isEmpty { return kinds.flatMap { Array(items($0).prefix(3)) } }
+        return kinds.flatMap { match(items($0)) }
+    }
+}
+
+/// One row: icon, title, one-line detail.
+struct MentionPickerRow: View {
+    let item: MentionPickerItem
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Group {
+                if item.tab == .connectors {
+                    AppLogoView(id: item.key, name: item.title, url: item.connectorURL, size: 28)
+                } else if let kind = item.artifactKind {
+                    Image(ArtifactV2Kind.iconAsset(for: kind)).resizable().scaledToFit().frame(width: 20, height: 20)
+                } else {
+                    Image(systemName: item.symbol).font(.system(size: 15))
+                        .foregroundColor(Color("TextSecondary"))
+                }
+            }
+            .frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
+                if !item.subtitle.isEmpty {
+                    Text(item.subtitle).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The card above the composer while an "@" is typed. It grows up from the
+/// composer and stops at 280pt (the list scrolls past that).
+struct AtMentionPicker: View {
+    let query: String
+    let onPick: (MentionPickerItem) -> Void
+
+    @ObservedObject private var source = MentionPickerSource.shared
+    @ObservedObject private var skills = ServerSkillsStore.shared
+    @ObservedObject private var artifacts = ArtifactLibraryStore.shared
+    @ObservedObject private var bots = BotModeStore.shared
+    @State private var tab: MentionPickerTab = .all
+
+    private var tabs: [MentionPickerTab] { MentionPickerTab.allCases }
+
+    var body: some View {
+        let rows = source.filtered(tab, query: query)
+        VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(tabs) { t in
+                        Button { tab = t } label: {
+                            Text(t.rawValue)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(Color("TextPrimary").opacity(tab == t ? 1 : 0.6))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(tab == t ? Color("FillNeutral") : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(tab == t ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 8)
+            }
+            Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
+            if rows.isEmpty {
+                Text(query.isEmpty ? "Nothing here yet" : "No match for “\(query)”")
+                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows) { item in
+                            Button { onPick(item) } label: { MentionPickerRow(item: item) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(item.title), \(item.tab.rawValue.dropLast())")
+                        }
+                    }
+                }
+                .frame(height: min(220, CGFloat(rows.count) * 46))
+            }
+        }
+        .background(Color("BgPanel"), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color("BorderSubtle")))
+        .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
+        .onAppear { source.load() }
+    }
 }
