@@ -794,10 +794,28 @@ struct ComposerPlusSheet: View {
             isPhotosPickerPresented = true
             return
         }
-        PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in
-            Task { @MainActor in
-                recentPhotos.load()
-                isPhotosPickerPresented = true
+        Task { @MainActor in
+            _ = await Self.photoAuthorizationStatus()
+            recentPhotos.load()
+            isPhotosPickerPresented = true
+        }
+    }
+
+    // TCC calls these callbacks on a background queue. They live in
+    // nonisolated statics so the closures do not inherit MainActor isolation
+    // (Swift 6 runtime isolation trap).
+    nonisolated private static func photoAuthorizationStatus() async -> PHAuthorizationStatus {
+        await withCheckedContinuation { (c: CheckedContinuation<PHAuthorizationStatus, Never>) in
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { @Sendable status in
+                c.resume(returning: status)
+            }
+        }
+    }
+
+    nonisolated private static func cameraAccessGranted() async -> Bool {
+        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            AVCaptureDevice.requestAccess(for: .video) { @Sendable granted in
+                c.resume(returning: granted)
             }
         }
     }
@@ -822,13 +840,11 @@ struct ComposerPlusSheet: View {
     }
 
     private func requestCameraAccess() {
-        AVCaptureDevice.requestAccess(for: .video) { granted in
-            Task { @MainActor in
-                if granted {
-                    isCameraPresented = true
-                } else {
-                    pickerError = "Camera access is off. Enable it in Settings to take photos."
-                }
+        Task { @MainActor in
+            if await Self.cameraAccessGranted() {
+                isCameraPresented = true
+            } else {
+                pickerError = "Camera access is off. Enable it in Settings to take photos."
             }
         }
     }
