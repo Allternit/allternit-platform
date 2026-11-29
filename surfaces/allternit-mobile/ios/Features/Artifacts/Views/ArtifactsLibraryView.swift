@@ -40,6 +40,45 @@ struct ArtifactsLibraryView: View {
     @State private var searchDraft = ""
     @State private var introShowing = false
     @AppStorage("artifacts.recentSearches") private var recentSearchesRaw = ""
+
+    // MARK: Recent searches
+
+    private var recentSearches: [String] {
+        recentSearchesRaw.split(separator: "\n").map(String.init)
+    }
+
+    private func rememberSearch(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        var list = recentSearches.filter { $0.caseInsensitiveCompare(t) != .orderedSame }
+        list.insert(t, at: 0)
+        recentSearchesRaw = list.prefix(8).joined(separator: "\n")
+    }
+
+    private var recentSearchesList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Recent").font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary"))
+                Spacer()
+                Button("Clear") { recentSearchesRaw = "" }.font(.caption.weight(.semibold))
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            ForEach(recentSearches, id: \.self) { term in
+                Button { searchDraft = term } label: {
+                    HStack {
+                        Image(systemName: "clock.arrow.circlepath").foregroundColor(Color("TextTertiary"))
+                        Text(term).foregroundColor(Color("TextPrimary"))
+                        Spacer()
+                    }
+                    .font(.system(size: 15))
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
     @State private var searching = false
     @State private var filterOpen = false
     @State private var pinnedOnly = false
