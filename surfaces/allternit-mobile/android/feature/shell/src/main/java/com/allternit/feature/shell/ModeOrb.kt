@@ -398,7 +398,7 @@ internal fun ModeOrb(
                 if (focusedBot != null) {
                     com.allternit.feature.bots.BotAvatar(focusedBot, size = 30.dp)
                 } else {
-                    Icon(painterResource(mode.icon), contentDescription = null, tint = mode.accent, modifier = Modifier.size(16.dp))
+                    com.allternit.core.design.ModeGlyph(mode.glyph, tint = mode.accent, size = 16.dp, bold = true, playKey = com.allternit.core.design.rememberPlayOnChange(mode))
                 }
             }
             if (mode != ShellMode.Bots && botsWaiting > 0) {
@@ -585,7 +585,10 @@ private fun PillMode(
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-            Icon(painterResource(mode.icon), null, tint = if (active) mode.accent else c.textSecondary, modifier = Modifier.size(15.dp))
+            com.allternit.core.design.ModeGlyph(
+                mode.glyph, tint = if (active) mode.accent else c.textSecondary, size = 15.dp, bold = current,
+                playKey = com.allternit.core.design.rememberPlayOnChange(current).let { if (current) it else 0 }, reduced = reduced,
+            )
             Text(
                 mode.label,
                 color = if (active) c.textPrimary else c.textSecondary,
