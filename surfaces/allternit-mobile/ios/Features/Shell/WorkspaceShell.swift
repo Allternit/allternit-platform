@@ -18,6 +18,9 @@ struct MainWorkspaceView: View {
     @ObservedObject private var computeGate = ComputeStatusStore.shared
     @ReducedMotion private var reduceMotion
     @State private var isModeHubPresented = false
+    /// A page (Code's terminal look) asked for terminal black behind the
+    /// status bar and home indicator.
+    @State private var terminalChrome = false
     @State private var isMeetingsPresented = false
     @ObservedObject private var meetings = MeetingsStore.shared
     @ObservedObject private var hubAgents = AgentHubStore.shared
@@ -57,7 +60,7 @@ struct MainWorkspaceView: View {
             // Root backdrop — also the strip behind the status bar / home
             // indicator (the content pane is clipped to the safe area and
             // can't paint up there itself).
-            Color("BgPrimary")
+            (terminalChrome ? TerminalPalette.background : Color("BgPrimary"))
                 .edgesIgnoringSafeArea(.all)
 
             pageView
@@ -487,6 +490,16 @@ struct MainWorkspaceView: View {
         }
     }
 
+    /// Tabs with no composer of their own. Home, Bots and Code carry the orb in
+    /// the composer's orb row; ACI places its own on the same line (it hides
+    /// it inside a browser or a run, which carry their own bottom bars).
+    private var shellOwnsOrb: Bool {
+        switch modeStore.activeTab {
+        case .projects, .artifacts, .automation, .customize, .tasks, .models: return true
+        case .chats, .agents, .code, .aci: return false
+        }
+    }
+
     /// The page: pushed right, scaled and rounded by the drawer progress.
     private var pageView: some View {
         let p = sidebarProgress
@@ -495,8 +508,16 @@ struct MainWorkspaceView: View {
             // computer chip sits above each composer instead.
             activeSection
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Views without a composer get the orb from the shell, on the
+                // composer orb row's line. Composer views keep their own.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if shellOwnsOrb {
+                        ShellOrbLine()
+                    }
+                }
+                .onPreferenceChange(TerminalChromeKey.self) { terminalChrome = $0 }
         }
-        .background(Color("BgPrimary"))
+        .background(terminalChrome ? TerminalPalette.background : Color("BgPrimary"))
         // Hidden from VoiceOver while the menu is open (useInert).
         .accessibilityHidden(isSidebarOpen || isModeHubPresented)
         .allowsHitTesting(!isSidebarOpen && !isModeHubPresented)
@@ -588,3 +609,30 @@ struct ModePlaceholderView: View {
     }
 }
 
+
+
+/// The one orb line: the composer orb row's horizontal and bottom padding.
+/// The shell's orb, ACI's orb and the composers all use these.
+enum ShellOrbLineMetrics {
+    static let horizontal: CGFloat = 16
+    static let bottom: CGFloat = 6
+}
+
+/// The shell's orb for views that have no composer.
+struct ShellOrbLine: View {
+    var body: some View {
+        HStack {
+            ShellModeOrb()
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, ShellOrbLineMetrics.horizontal)
+        .padding(.bottom, ShellOrbLineMetrics.bottom)
+    }
+}
+
+/// A page sets this while it is drawn as a terminal; the shell's root backdrop
+/// (the strips behind the status bar and home indicator) follows it.
+struct TerminalChromeKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
