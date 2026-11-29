@@ -35,7 +35,6 @@ struct PhoneFilterButtonLabel: View {
             .font(.system(size: 18, weight: .regular))
             .foregroundColor(Color("TextPrimary"))
             .frame(width: 44, height: 44)
-            .background(Circle().fill(Color("FillNeutral")))
             .overlay(alignment: .topTrailing) {
                 if active { PhoneRoundDot().offset(x: -9, y: 9) }
             }
