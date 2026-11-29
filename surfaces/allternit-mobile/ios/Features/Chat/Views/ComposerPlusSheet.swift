@@ -305,7 +305,7 @@ struct ComposerPlusSheet: View {
                 )
             }
 
-            // Group 1: add something.
+            PlusGroupHeader(title: "ADD")
             PlusGroup {
                 PlusRow(icon: "camera", title: "Camera", testId: "plusSheetCamera") { cameraTapped() }
                 PlusDivider()
@@ -329,40 +329,7 @@ struct ComposerPlusSheet: View {
                 }
             }
 
-            // Group 2: how and where this chat runs.
-            PlusGroup {
-                if showsPermission {
-                    PlusRow(
-                        icon: "checkmark.shield",
-                        title: "Permission",
-                        value: permissionRowValue,
-                        chevron: true
-                    ) { go(.permission) }
-                } else {
-                    PlusRow(icon: "checkmark.shield", title: "Permission settings", chevron: true) {
-                        isPermissionSettingsPresented = true
-                    }
-                }
-                PlusDivider()
-                PlusRow(
-                    icon: startStore.row(for: startStore.pickedRuntimeId(for: sessionId))?.icon ?? "desktopcomputer",
-                    title: "Computer",
-                    value: computerValue,
-                    chevron: true,
-                    showsDot: chipStore.showsDot
-                ) { go(.computer) }
-                // Start anywhere: the folder the next message runs in, once a computer is picked.
-                if startStore.pickedRuntimeId(for: sessionId) != nil {
-                    PlusDivider()
-                    PlusRow(icon: "folder.badge.gearshape", title: "Folder",
-                            value: startStore.effectiveFolder?.displayName ?? "Choose",
-                            chevron: true, testId: "plus-sheet-folder") { go(.folder) }
-                }
-                PlusDivider()
-                PlusRow(icon: "folder", title: "Project", value: selectedProjectTitle, chevron: true) { go(.project) }
-            }
-
-            // Group 3: tools.
+            PlusGroupHeader(title: "TURN ON", note: "goes into your message")
             PlusGroup {
                 Group {
                     PlusToggleRow(icon: "globe", title: "Web search",
@@ -377,7 +344,10 @@ struct ComposerPlusSheet: View {
                                   hint: "Let Allternit learn from your chats to personalize replies",
                                   isOn: $settings.generateMemoryFromHistory)
                 }
-                PlusDivider()
+            }
+
+            PlusGroupHeader(title: "USE", note: "goes into your message as @")
+            PlusGroup {
                 PlusRow(icon: "bolt", title: "Connectors", chevron: true, testId: "plusSheetConnectors") { isConnectorsPresented = true }
                 PlusDivider()
                 PlusRow(icon: "dot.radiowaves.left.and.right", title: "Watch an app event", chevron: true) { isWatchEventPresented = true }
@@ -395,6 +365,39 @@ struct ComposerPlusSheet: View {
                 }
                 PlusDivider()
                 PlusRow(icon: "puzzlepiece", title: "Plugins", chevron: true) { capabilitiesKind = .plugin }
+            }
+
+            PlusGroupHeader(title: "THIS CHAT")
+            PlusGroup {
+                PlusRow(
+                    icon: startStore.row(for: startStore.pickedRuntimeId(for: sessionId))?.icon ?? "desktopcomputer",
+                    title: "Computer",
+                    value: computerValue,
+                    chevron: true,
+                    showsDot: chipStore.showsDot
+                ) { go(.computer) }
+                // Start anywhere: the folder the next message runs in, once a computer is picked.
+                if startStore.pickedRuntimeId(for: sessionId) != nil {
+                    PlusDivider()
+                    PlusRow(icon: "folder.badge.gearshape", title: "Folder",
+                            value: startStore.effectiveFolder?.displayName ?? "Choose",
+                            chevron: true, testId: "plus-sheet-folder") { go(.folder) }
+                }
+                PlusDivider()
+                PlusRow(icon: "folder", title: "Project", value: selectedProjectTitle, chevron: true) { go(.project) }
+                PlusDivider()
+                if showsPermission {
+                    PlusRow(
+                        icon: "checkmark.shield",
+                        title: "Permission",
+                        value: permissionRowValue,
+                        chevron: true
+                    ) { go(.permission) }
+                } else {
+                    PlusRow(icon: "checkmark.shield", title: "Permission settings", chevron: true) {
+                        isPermissionSettingsPresented = true
+                    }
+                }
             }
 
             // Hosts with no chat ⋯ menu keep these here.
@@ -931,6 +934,30 @@ struct PlusGroup<Content: View>: View {
     }
 }
 
+/// Small caps label above a group: ADD, TURN ON, USE, THIS CHAT.
+struct PlusGroupHeader: View {
+    let title: String
+    var note: String? = nil
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .tracking(0.6)
+                .foregroundColor(Color("TextSecondary"))
+            if let note {
+                Text("\u{00B7} \(note)")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color("TextSecondary"))
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct PlusDivider: View {
     var body: some View {
         Rectangle()
@@ -1076,29 +1103,11 @@ struct PlusPickRow: View {
     }
 }
 
-/// Glass sheet: Liquid Glass on iOS 26 (the system sheet), a thick material
-/// before, solid under Reduce Transparency.
+/// Solid sheet background, the same at half and full height.
 private struct PlusSheetBackground: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
     func body(content: Content) -> some View {
-        if reduceTransparency {
-            content.presentationBackground(Color("BgPrimary"))
-        } else {
-            modern(content)
-        }
-    }
-
-    @ViewBuilder private func modern(_ content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.presentationBackground(.thickMaterial)
-        }
-        #else
-        content.presentationBackground(.thickMaterial)
-        #endif
+        // One opaque white at every detent (no glass, no dimmed medium detent).
+        content.presentationBackground(Color("BgPrimary"))
     }
 }
 
