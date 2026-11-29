@@ -43,12 +43,20 @@ function primary() {
   return { ...entry(t, false), createBody: placeholder(wire(payload)) };
 }
 const looks = m.LOOKS.filter((l) => l.kind === 'cast').map((l) => ({ id: l.id, label: l.label, field: l.field, avatar: m.lookAvatarConfig(l.id) }));
-const data = { source: 'allternit-ai src/lib/bots/templates (BUILTIN_BOT_TEMPLATES, PRIMARY_BOT)', primary: primary(), templates: m.BUILTIN_BOT_TEMPLATES.map((t) => entry(t, true)), looks };
+function team(t) {
+  return { id: t.id, title: t.title, tagline: t.tagline, description: t.description, brief: t.brief, bots: t.bots,
+    plan: t.plan.map((s) => ({ id: s.id, title: s.title, bot: s.bot, objective: s.objective, dependsOn: s.dependsOn ?? [], output: s.output ?? null, approvalGate: !!s.approvalGate, checklist: s.checklist ?? [] })),
+    sharedContext: t.sharedContext,
+    routines: t.routines.map((r) => ({ id: r.id, label: r.label, cron: 'cron' in r.schedule ? r.schedule.cron : null, event: 'event' in r.schedule ? r.schedule.event : null, prompt: r.prompt })),
+    budgetUsd: t.budgetUsd ?? null, exampleGoal: t.exampleGoal };
+}
+const teams = m.BUILTIN_TEAM_TEMPLATES.map(team);
+const data = { source: 'allternit-ai src/lib/bots/templates (BUILTIN_BOT_TEMPLATES, PRIMARY_BOT, BUILTIN_TEAM_TEMPLATES)', primary: primary(), templates: m.BUILTIN_BOT_TEMPLATES.map((t) => entry(t, true)), looks, teams };
 const json = JSON.stringify(data);
 if (json.includes('"""#') || json.includes('\\#')) throw new Error('raw string delimiter clash');
 const fs = await import('node:fs');
 fs.writeFileSync('catalog.json', JSON.stringify(data, null, 1));
-console.error('templates', data.templates.length, 'looks', looks.map(l=>l.id).join(','), 'bytes', json.length);
+console.error('teams', teams.length, 'templates', data.templates.length, 'looks', looks.map(l=>l.id).join(','), 'bytes', json.length);
 const swift = `import Foundation
 
 // GENERATED from allternit-ai \`src/lib/bots/templates\` (BUILTIN_BOT_TEMPLATES,
@@ -59,6 +67,35 @@ const swift = `import Foundation
 // none of these ids), so the iPhone ships the web's data as-is.
 // \`__MODEL__\` / \`__PROVIDER__\` are filled at create time with the person's
 // model, like the web's \`templateModel()\`. Regenerate; don't hand-edit.
+struct MeetTeamBrief: Codable, Sendable, Hashable { let label: String; let placeholder: String }
+struct MeetTeamPlanStep: Codable, Sendable, Hashable, Identifiable {
+    let id: String, title: String, bot: String, objective: String
+    let dependsOn: [String]
+    let output: String?
+    let approvalGate: Bool
+    let checklist: [String]
+}
+struct MeetTeamRoutine: Codable, Sendable, Hashable, Identifiable {
+    let id: String, label: String, prompt: String
+    let cron: String?, event: String?
+}
+struct MeetTeamTemplate: Codable, Sendable, Hashable, Identifiable {
+    let id: String, title: String, tagline: String, description: String
+    let brief: MeetTeamBrief
+    let bots: [String]
+    let plan: [MeetTeamPlanStep]
+    let sharedContext: [String]
+    let routines: [MeetTeamRoutine]
+    let budgetUsd: Double?
+    let exampleGoal: String
+}
+
+extension MeetBotCatalogData {
+    private struct TeamsRoot: Decodable { let teams: [MeetTeamTemplate] }
+    /// Team templates from the same catalog JSON (web \`BUILTIN_TEAM_TEMPLATES\`).
+    static let teams: [MeetTeamTemplate] = (try? JSONDecoder().decode(TeamsRoot.self, from: Data(json.utf8)).teams) ?? []
+}
+
 enum MeetBotCatalogData {
     static let json = #"""
 ${json}
@@ -66,3 +103,6 @@ ${json}
 }
 `;
 fs.writeFileSync('MeetBotCatalogData.swift', swift);
+// Android reads the same JSON as an asset; keep it in step so nobody copies by hand.
+const here = new URL('.', import.meta.url).pathname;
+fs.writeFileSync(here + '../../../android/feature/shell/src/main/assets/meet-bot-catalog.json', JSON.stringify(data));
