@@ -89,7 +89,7 @@ struct PhoneWordmarkPages: View {
     @EnvironmentObject private var modeStore: AppModeStore
 
     var body: some View {
-        if mode == .bots {
+        if pages.isEmpty {
             ShellWordmark(mode: mode)
         } else {
             Menu {
@@ -147,7 +147,39 @@ struct PhoneWordmarkPages: View {
                         modeStore.selectBarItem(.aci)
                     }]
         case .bots:
-            return []
+            return [bar("Projects", "folder", .projects), bar("Artifacts", "doc.text", .artifacts)]
+        }
+    }
+}
+
+/// Plain header icons for screens that keep their own search and options
+/// (the Bots home): a search button and a sliders button with a popover,
+/// in the text colour, no glass behind them.
+struct PhonePlainSearchOptions<Options: View>: View {
+    @Binding var searching: Bool
+    var optionsActive: Bool
+    var searchLabel: String
+    var dotColor: Color? = nil
+    var optionsLabel: String
+    @ViewBuilder var options: () -> Options
+    @State private var optionsOpen = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            PhoneIconButton(systemName: "magnifyingglass", label: searchLabel) {
+                searching.toggle()
+            }
+            PhoneIconButton(systemName: "slider.horizontal.3", label: optionsLabel) {
+                optionsOpen = true
+            }
+            .overlay(alignment: .topTrailing) {
+                if optionsActive {
+                    Circle().fill(dotColor ?? Color("AccentPrimary")).frame(width: 7, height: 7).offset(x: -9, y: 9)
+                }
+            }
+            .popover(isPresented: $optionsOpen, arrowEdge: .top) {
+                options().presentationCompactAdaptation(.popover)
+            }
         }
     }
 }

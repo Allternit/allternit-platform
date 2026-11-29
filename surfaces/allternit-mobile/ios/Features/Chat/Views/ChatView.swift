@@ -582,7 +582,6 @@ struct ChatContentView: View {
             .background {
                 ZStack {
                     BotWashedBackground()
-                    LaunchNeutralWash()
                 }
                 .ignoresSafeArea()
             }
@@ -1240,33 +1239,6 @@ struct ChatLaunchGreeting: View {
                     handoffMark = false
                 }
             }
-        }
-    }
-}
-
-/// A neutral wash that rises from the top of the launch screen and settles:
-/// white + the neutral fill, graphite in dark, never tan. Plain chats only;
-/// a bot's own tint wash stays as it is.
-private struct LaunchNeutralWash: View {
-    @Environment(\.chatBot) private var bot
-    @State private var risen = false
-    @ReducedMotion private var reduceMotion
-
-    var body: some View {
-        if bot == nil {
-            LinearGradient(colors: [Color("FillNeutral"), Color("FillNeutral").opacity(0)],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: 360)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .opacity(risen ? 0.7 : 0)
-                .offset(y: risen ? 0 : -40)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .onAppear {
-                    if reduceMotion { risen = true } else {
-                        withAnimation(.easeOut(duration: 0.9)) { risen = true }
-                    }
-                }
         }
     }
 }
