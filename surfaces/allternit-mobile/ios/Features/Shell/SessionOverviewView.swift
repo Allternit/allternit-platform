@@ -39,6 +39,8 @@ struct SessionOverviewView: View {
     @State private var draft = ""
     @FocusState private var renameFocused: Bool
     @State private var actionError: String? = nil
+    /// Hold → Share: the session whose messages are loaded into the share sheet.
+    @State private var shareTarget: HoldShare? = nil
     /// Deck card being swiped up to close.
     @State private var swipeId: String? = nil
     @State private var swipeOffset: CGFloat = 0
@@ -184,6 +186,9 @@ struct SessionOverviewView: View {
         }
         .background(Color("BgPrimary").ignoresSafeArea())
         .accessibilityIdentifier("phoneOverview")
+        .sheet(item: $shareTarget) { target in
+            ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
+        }
         .alert("Couldn't update the chat", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -319,6 +324,7 @@ struct SessionOverviewView: View {
                 }
             )
         }
+        .sessionHold(id: session.id, title: session.displayTitle, actions: holdActions(session))
         .padding(.horizontal, layout == .list ? 16 : 0)
         .opacity(select.selecting && !selectable(session) ? 0.45 : 1)
         .accessibilityElement(children: .contain)
@@ -617,6 +623,46 @@ struct SessionOverviewView: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("More for \(session.displayTitle)")
+    }
+
+    // MARK: - Hold menu (lifted preview)
+
+    private struct HoldShare: Identifiable {
+        let id: String
+        let title: String
+        let messages: [MessageRecord]
+    }
+
+    /// Only what this list can do: no menu in select mode; Rename and Archive
+    /// where ⋯ has them (not Agent runs, not the Archived view); nothing moves
+    /// a session to a project from here.
+    private func holdActions(_ session: AgentSession) -> SessionHoldActions {
+        guard !select.selecting else { return SessionHoldActions() }
+        let kind = ShellSessionsStore.belongs(session, to: .code) ? "code" : "chat"
+        return SessionHoldActions(
+            isPinned: pins.isPinned(session.id),
+            onPin: mode == .aci ? nil : {
+                Haptics.selection()
+                pins.toggle(id: session.id, kind: kind, mode: kind)
+            },
+            onRename: editable ? { startRename(session) } : nil,
+            onShare: { shareHold(session) },
+            onMoveToProject: nil,
+            onArchive: editable ? { close(session) } : nil
+        )
+    }
+
+    private func shareHold(_ session: AgentSession) {
+        Haptics.light()
+        Task {
+            do {
+                let all = try await AgentChatClient().listMessages(sessionId: session.id)
+                let records = all.map { MessageRecord(id: $0.id, role: $0.role, content: $0.content) }
+                shareTarget = HoldShare(id: session.id, title: session.displayTitle, messages: records)
+            } catch {
+                actionError = "Couldn't load “\(session.displayTitle)” to share: \(FriendlyErrorMessage.from(error.localizedDescription))"
+            }
+        }
     }
 
     /// Teleport from ⋯: the session keeps its conversation and resumes on the other computer.
