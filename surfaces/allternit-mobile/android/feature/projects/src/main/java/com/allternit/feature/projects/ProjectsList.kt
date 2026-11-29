@@ -84,8 +84,10 @@ import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
-import com.allternit.feature.artifacts.FilterLabel
 import com.allternit.feature.artifacts.LibraryField
+import com.allternit.feature.artifacts.LibraryFilterMenu
+import com.allternit.feature.artifacts.LibraryFilterRow
+import com.allternit.feature.artifacts.LibraryFilterTitle
 import com.allternit.feature.artifacts.LibraryHeader
 import com.allternit.feature.artifacts.LibraryIconButton
 import com.allternit.feature.artifacts.LibraryLayout
@@ -321,7 +323,28 @@ fun ProjectsListScreen(
                     title = "", onBack = null, leading = leading, glass = true,
                     trailing = {
                         LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search projects", "projectsSearch") { searching = true }
-                        LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Filter and layout", "projectsFilter") { filterOpen = true }
+                        // Item 19: one Filter menu that grows out of the button. Show (the project kind), Sort, then View
+                        // (the one cycling layout button and Show archived). A picked kind shows its icon on coral.
+                        LibraryFilterMenu(
+                            open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter projects", testTag = "projectsFilter",
+                            activeIcon = show?.let(::modeIcon),
+                            dot = sort != ProjectSort.Recent || showArchived,
+                        ) {
+                            LibraryFilterTitle("Show")
+                            LibraryFilterRow("All Projects", DesignR.drawable.ph_squares_four, show == null, "projectsShowall") { show = null }
+                            ProjectMode.entries.forEach { m ->
+                                LibraryFilterRow(m.label, modeIcon(m), show == m, "projectsShow${m.raw}") { show = m }
+                            }
+                            LibraryFilterTitle("Sort by")
+                            ProjectSort.entries.forEach { s ->
+                                LibraryFilterRow(s.label, sortIcon(s), sort == s, "projectsSort${s.name}") { sort = s }
+                            }
+                            LibraryFilterTitle("View")
+                            Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
+                                LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
+                            }
+                            LibraryFilterRow("Show archived \u00b7 ${store.projects.count { it.isArchived }}", DesignR.drawable.ph_archive, showArchived, "projectsArchived") { showArchived = !showArchived }
+                        }
                     },
                 )
             }
@@ -342,21 +365,6 @@ fun ProjectsListScreen(
             context.getSharedPreferences("allternit_projects", Context.MODE_PRIVATE).edit().putBoolean(EXPLAINER_KEY, true).apply()
             explainerOpen = false
             newOpen = true
-        }
-    }
-
-    if (filterOpen) {
-        LibrarySheet("Filter and layout", "projectsFilterSheet", onDismiss = { filterOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { filterOpen = false }) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
-                FilterLabel("Layout")
-                LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
-                FilterLabel("Show")
-                PillRow(listOf<ProjectMode?>(null) + ProjectMode.entries, show, { it?.label ?: "All Projects" }, { "projectsShow${it?.raw ?: "all"}" }) { show = it }
-                FilterLabel("Sort by")
-                PillRow(ProjectSort.entries, sort, { it.label }, { "projectsSort${it.name}" }) { sort = it }
-                FilterLabel("Show archived ${store.projects.count { it.isArchived }}")
-                PillRow(listOf(false, true), showArchived, { if (it) "On" else "Off" }, { "projectsArchived$it" }) { showArchived = it }
-            }
         }
     }
 
@@ -398,6 +406,20 @@ fun ProjectsListScreen(
 }
 
 private const val LAYOUT_KEY = "allternit-overview-layout:phone:projects"
+
+/** The Filter menu's kind icons (All uses the grid). */
+private fun modeIcon(m: ProjectMode): Int = when (m) {
+    ProjectMode.Chat -> DesignR.drawable.ph_chat_circle
+    ProjectMode.Code -> DesignR.drawable.ph_code
+    ProjectMode.Design -> DesignR.drawable.ph_paint_brush
+    ProjectMode.Bot -> DesignR.drawable.ph_users_three
+}
+
+private fun sortIcon(s: ProjectSort): Int = when (s) {
+    ProjectSort.Recent -> DesignR.drawable.ph_clock
+    ProjectSort.Name -> DesignR.drawable.ph_list_bullets
+    ProjectSort.Created -> DesignR.drawable.ph_calendar_blank
+}
 private const val EXPLAINER_KEY = "allternit.nudge.projects-explainer"
 
 /** iOS card tone: Archived, Closed, Blocked, "N waiting", "N working". */

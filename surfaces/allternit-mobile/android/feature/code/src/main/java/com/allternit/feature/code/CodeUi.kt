@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -60,14 +61,22 @@ internal fun CodeScaffold(
     trailing: @Composable () -> Unit = {},
     /** The page scroll in dp (`rememberDockOffset(listState)`): the title docks into the bar. Null keeps the plain bar (T7/T8). */
     dockScroll: (() -> Float)? = null,
+    /** While non-null it draws in place of the bar (the top search field, `LibraryTopSearch`). */
+    topSearch: (@Composable () -> Unit)? = null,
+    /** Drawn over the page (a bottom-right `LibraryNewPill`). */
+    overlay: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = AllternitTheme.colors
     BackHandler(onBack = onBack)
     val body: @Composable () -> Unit = {
+        Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding()) {
-            LibraryHeader(title = title, subtitle = subtitle, onBack = onBack, backTag = backTag, trailing = trailing)
+            if (topSearch != null) topSearch()
+            else LibraryHeader(title = title, subtitle = subtitle, onBack = onBack, backTag = backTag, trailing = trailing)
             content()
+        }
+        overlay?.invoke(this)
         }
     }
     if (dockScroll != null) ProvideDockScroll(dockScroll, body) else body()
