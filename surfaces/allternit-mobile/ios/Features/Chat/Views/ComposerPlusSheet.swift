@@ -29,6 +29,8 @@ struct ComposerPlusSheet: View {
     var chatMenuHoldsExtras: Bool = false
     /// Reduced motion: the host presents with no slide and the sheet fades in.
     var fadesIn: Bool = false
+    /// "Open Artifacts" in the artifacts sheet; nil falls back to the Artifacts bar item.
+    var onAllArtifacts: (() -> Void)? = nil
 
     @StateObject private var toolOptions = ToolOptionsStore.shared
     @StateObject private var projectStore = ProjectStore.shared
@@ -58,6 +60,7 @@ struct ComposerPlusSheet: View {
     @State private var isSketchPresented = false
     @State private var isConnectorsPresented = false
     @State private var isWatchEventPresented = false
+    @State private var isArtifactsPresented = false
     @State private var isBrainCapturePresented = false
     @State private var isNewProjectPresented = false
     @State private var capabilitiesKind: CapabilitiesClient.Kind? = nil
@@ -79,7 +82,8 @@ struct ComposerPlusSheet: View {
         allowsPhoneRun: Bool = false,
         showsPermission: Bool = true,
         chatMenuHoldsExtras: Bool = false,
-        fadesIn: Bool = false
+        fadesIn: Bool = false,
+        onAllArtifacts: (() -> Void)? = nil
     ) {
         self.attachmentStore = attachmentStore
         self.sessionId = sessionId
@@ -87,6 +91,7 @@ struct ComposerPlusSheet: View {
         self.showsPermission = showsPermission
         self.chatMenuHoldsExtras = chatMenuHoldsExtras
         self.fadesIn = fadesIn
+        self.onAllArtifacts = onAllArtifacts
         _page = State(initialValue: Self.initialPage(permissionAvailable: showsPermission))
     }
 
@@ -131,6 +136,12 @@ struct ComposerPlusSheet: View {
         }
         .sheet(isPresented: $isConnectorsPresented) {
             ConnectorsListView()
+        }
+        .sheet(isPresented: $isArtifactsPresented) {
+            DeckArtifactsSheet(
+                onAllArtifacts: onAllArtifacts,
+                onAttach: { AttachedArtifactStore.shared.attach(AttachedArtifact(summary: $0)) }
+            )
         }
         .sheet(isPresented: $isWatchEventPresented) {
             McpWatchAppEventSheet(sessionId: sessionId)
@@ -349,6 +360,8 @@ struct ComposerPlusSheet: View {
             PlusGroupHeader(title: "USE", note: "goes into your message as @")
             PlusGroup {
                 PlusRow(icon: "bolt", title: "Connectors", chevron: true, testId: "plusSheetConnectors") { isConnectorsPresented = true }
+                PlusDivider()
+                PlusRow(icon: "square.stack.3d.up", title: "Artifacts", chevron: true, testId: "plusSheetArtifacts") { isArtifactsPresented = true }
                 PlusDivider()
                 PlusRow(icon: "dot.radiowaves.left.and.right", title: "Watch an app event", chevron: true) { isWatchEventPresented = true }
                 PlusDivider()
