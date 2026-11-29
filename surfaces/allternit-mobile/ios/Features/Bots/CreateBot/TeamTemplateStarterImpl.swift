@@ -2,7 +2,7 @@ import Foundation
 
 /// What starting a team needs from the backend. `BotProjectClient` + the
 /// onboarding bot helpers back it in the app; tests stub it.
-protocol TeamStartAPI {
+protocol TeamStartAPI: Sendable {
     func roster() async throws -> [MeetRosterBot]
     func createBot(templateId: String, makeMain: Bool) async throws -> String
     func installRoutine(botId: String, botName: String, title: String, prompt: String, cron: String?, event: String?, enabled: Bool) async throws
@@ -54,7 +54,8 @@ struct TeamStartError: LocalizedError {
 /// dependencies and checklist), then the team's routines on the first step's
 /// bot, paused. Bots made before a later failure are kept (they are the
 /// person's bots and a retry reuses them); the error names what was made.
-struct TeamTemplateStarterImpl: TeamTemplateStarter {
+// @unchecked: `api` is Sendable and `onStarted` only ever runs on the main actor.
+struct TeamTemplateStarterImpl: TeamTemplateStarter, @unchecked Sendable {
     var api: TeamStartAPI = LiveTeamStartAPI()
     /// Called on the main actor with the new project's id and title.
     /// `notes` lists parts that did not finish (paused routines, the first threads) so the person can see them.

@@ -3,7 +3,7 @@ import SwiftUI
 /// Starts a team template (project, bots, plan threads, paused routines).
 /// The implementation lands with the "start a team" step; the detail view only
 /// shows its button when a starter is passed in, so nothing unfinished ships.
-protocol TeamTemplateStarter {
+protocol TeamTemplateStarter: Sendable {
     func start(_ template: MeetTeamTemplate, brief: String) async throws
 }
 
