@@ -11,12 +11,80 @@ struct BotThreadsView: View {
     @ObservedObject private var colors = BotColorStore.shared
 
     var body: some View {
+        if botId == nil {
+            // Every bot's threads: the Bot sessions view (batch 2), the Bots
+            // home's Sessions icon opens it.
+            BotSessionsScreen()
+        } else {
+            oneBot
+        }
+    }
+
+    private var oneBot: some View {
         BotThreadsOverview(botId: botId)
             // One bot's threads wear its colour; all threads stay neutral.
             .background { BotWashedBackground(color: .some(colors.hex(for: botId.flatMap { store.bot($0) }))).ignoresSafeArea() }
             .claimsBotTint(botId)
             .navigationTitle(botId.flatMap { store.bot($0)?.botDisplayName } ?? "Threads")
             .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Bot sessions (SPEC batch 2 section 2): the standard header with ‹ back
+/// and the capsule Search · Filter · View over every bot's open threads.
+/// Same screen type as Code sessions and Home's Sessions view.
+struct BotSessionsScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var searching = false
+    @State private var query = ""
+    /// nil = every status; else a thread group ("waiting", "working", "queued", "idle").
+    @State private var status: String? = nil
+    @AppStorage("allternit.session-overview.layout.bot-threads") private var layoutRaw = OverviewLayout.list.rawValue
+
+    private static let statuses: [(id: String?, label: String, icon: String)] = [
+        (nil, "All", "tray.full"), ("waiting", "Waiting on you", "hand.raised"),
+        ("working", "Working", "circle.dashed"), ("queued", "Queued", "clock"), ("idle", "Idle", "moon"),
+    ]
+
+    private var searchOpen: Bool { searching || !query.isEmpty }
+
+    var body: some View {
+        BotThreadsOverview(botId: nil, title: "Bot sessions", showsTitleRow: false,
+                           externalQuery: query, statusFilter: status)
+            .background(Color("BgPrimary").ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                // The top search field takes this row's place while it is open.
+                if !searchOpen {
+                    PhoneHeader(title: "Bot sessions", sectionStyle: true, leading: {
+                        PhoneBackButton(label: "Back to Bots") { dismiss() }
+                    }) {
+                        PhoneHeaderCapsule {
+                            PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search bot sessions") { searching = true }
+                            Menu {
+                                ForEach(Self.statuses, id: \.label) { option in
+                                    Button { status = option.id } label: {
+                                        if status == option.id { Label(option.label, systemImage: "checkmark") }
+                                        else { Label(option.label, systemImage: option.icon) }
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 17))
+                                    .foregroundColor(Color("TextPrimary"))
+                                    .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                                    .overlay(alignment: .topTrailing) {
+                                        if status != nil { PhoneRoundDot().offset(x: -7, y: 9) }
+                                    }
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Filter bot sessions")
+                            PhoneViewButton(raw: $layoutRaw, fallback: .list)
+                        }
+                    }
+                }
+            }
+            .phoneTopSearch(active: $searching, query: $query, placeholder: "Search bot sessions")
     }
 }
 
@@ -27,6 +95,12 @@ struct BotThreadsView: View {
 struct BotThreadsOverview: View {
     let botId: String?
     var title = "Threads"
+    /// false: the screen's own header holds search and View (Bot sessions).
+    var showsTitleRow = true
+    /// The screen's search text when it owns the search field.
+    var externalQuery: String? = nil
+    /// Only threads in this group ("waiting", "working", ...); nil = all open.
+    var statusFilter: String? = nil
     var onOpen: ((BotThread) -> Void)? = nil
 
     @ObservedObject private var store = BotModeStore.shared
@@ -42,8 +116,9 @@ struct BotThreadsOverview: View {
     /// The open threads as cards; resolved ones stay out (BotThreadsOverview).
     private var cards: [OverviewCardItem] {
         let all = botId.map { id in store.threads.filter { $0.botId == id } } ?? store.threads
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = (externalQuery ?? query).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return all.filter { !$0.incognito && $0.group != "resolved" && !$0.isMainChat }
+            .filter { statusFilter == nil || $0.group == statusFilter }
             .filter { needle.isEmpty || $0.displayTitle.lowercased().contains(needle) }
             .sorted(by: BotModeStore.threadOrder)
             .map { thread in
@@ -74,6 +149,7 @@ struct BotThreadsOverview: View {
     var body: some View {
         ScrollView {
             let waiting = botId.map { store.waitingCount(for: $0) } ?? store.waitingCount
+            if showsTitleRow {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -95,6 +171,16 @@ struct BotThreadsOverview: View {
             .padding(.bottom, 4)
             if searching || !query.isEmpty {
                 ProjectsSearchField(query: $query, placeholder: "Search threads")
+            }
+            } else {
+                // Bot sessions: what waits on you, under the header.
+                Text(waiting == 0 ? "Nothing is waiting on you."
+                     : waiting == 1 ? "1 thread is waiting on you." : "\(waiting) threads are waiting on you.")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextSecondary"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
             }
             if cards.isEmpty {
                 if let error = store.threadsError, !store.isLoadingThreads {
