@@ -19,6 +19,11 @@ enum RecentsDateFilter: String, CaseIterable {
     case month = "Last 30 days"
 }
 
+private struct RailPullKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 /// The phone drawer (allternit-ai src/fabric-session/phone/PhoneDrawer.tsx):
 /// the active mode's rail, laid out like Claude iOS. Top line: the mode orb
 /// (tap opens the four-mode pill over the line; Shelves is the composer
@@ -67,6 +72,12 @@ struct HistorySidebarView: View {
 
     @State private var isSettingsPresented = false
     @State private var isSearchPresented = false
+    /// Pull-to-search: how far the rail list is pulled past its top, the rest
+    /// position of the top marker, and whether the threshold has been crossed.
+    @State private var pullDistance: CGFloat = 0
+    @State private var pullRest: CGFloat? = nil
+    @State private var pullArmed = false
+    private static let pullThreshold: CGFloat = 60
     @State private var isQuickTaskPresented = false
     @State private var isScheduledTaskPresented = false
     @State private var isMiniAppsPresented = false
@@ -261,9 +272,7 @@ struct HistorySidebarView: View {
                 ) {
                     isInboxPresented = true
                 }
-                roundButton(systemName: "magnifyingglass", label: "Search chats, projects and bots", id: "drawerSearch") {
-                    isSearchPresented = true
-                }
+                pullSearchButton
             }
         }
         .frame(minHeight: 44)
@@ -274,6 +283,56 @@ struct HistorySidebarView: View {
     }
 
     private var inboxCount: Int { inbox.items.count }
+
+    /// The search button. While the list is pulled down it grows; past the
+    /// threshold it is the blue "Search" pill, and releasing opens search.
+    private var pullSearchButton: some View {
+        let progress = min(1, pullDistance / Self.pullThreshold)
+        return Group {
+            if pullArmed {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .semibold))
+                    Text("Search").font(.system(size: 15, weight: .medium))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(Capsule().fill(Color.blue))
+                .transition(.scale(scale: 0.9).combined(with: .opacity))
+                .onTapGesture { isSearchPresented = true }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Search chats, projects and bots")
+                .accessibilityIdentifier("drawerSearch")
+            } else {
+                roundButton(systemName: "magnifyingglass", label: "Search chats, projects and bots", id: "drawerSearch") {
+                    isSearchPresented = true
+                }
+                .scaleEffect(1 + 0.25 * progress)
+            }
+        }
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: pullArmed)
+    }
+
+    /// Reports how far the list is pulled below its resting top.
+    private func updatePull(_ minY: CGFloat) {
+        guard let rest = pullRest else { pullRest = minY; return }
+        let pull = max(0, minY - rest)
+        pullDistance = pull
+        if pull >= Self.pullThreshold, !pullArmed {
+            pullArmed = true
+            Haptics.light()
+        } else if pull < Self.pullThreshold, pullArmed {
+            pullArmed = false
+        }
+    }
+
+    /// Releasing past the threshold opens search; releasing earlier does nothing.
+    private func endPull() {
+        let open = pullArmed
+        pullArmed = false
+        pullDistance = 0
+        if open { isSearchPresented = true }
+    }
 
     /// 40pt glass circle (GlassCircleButton), red count top-right.
     private func roundButton(systemName: String, label: String, id: String, badge: Int = 0, action: @escaping () -> Void) -> some View {
@@ -299,6 +358,16 @@ struct HistorySidebarView: View {
 
     private var railList: some View {
         List {
+            // Top marker: its position tells how far the list is pulled down.
+            GeometryReader { proxy in
+                Color.clear.preference(key: RailPullKey.self, value: proxy.frame(in: .named("railList")).minY)
+            }
+            .frame(height: 0)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .accessibilityHidden(true)
+
             if !pinnedSessions.isEmpty {
                 sectionLabel("Pinned")
                 ForEach(pinnedSessions) { session in
@@ -324,7 +393,9 @@ struct HistorySidebarView: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await store.load() }
+        .coordinateSpace(name: "railList")
+        .onPreferenceChange(RailPullKey.self) { updatePull($0) }
+        .simultaneousGesture(DragGesture(minimumDistance: 8).onEnded { _ in endPull() })
     }
 
     /// Recents (a tap opens every Home session as List · Grid · Deck) · filter.
