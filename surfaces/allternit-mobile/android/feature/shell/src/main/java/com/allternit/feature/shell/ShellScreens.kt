@@ -162,12 +162,17 @@ internal fun PhoneHeader(
 
 /**
  * The pages menu of a main mode (iOS PhoneWordmarkPages), with the drawer rail rows' destinations. Home: Projects,
- * Artifacts, Automation Tasks, Catalog (the Customize page); Bots: Projects, Artifacts; Code: Projects, Artifacts,
+ * Artifacts, Automation Tasks, Catalog (the Customize page), Meetings, Phones; Bots: Projects, Artifacts; Code: Projects, Artifacts,
  * Automation Tasks; ACI: MCP Apps, ACI Extensions, Computers, Teach.
  */
-internal fun modePages(mode: ShellMode, onOpen: (RailRow) -> Unit): List<com.allternit.feature.artifacts.ModePage> {
+internal fun modePages(mode: ShellMode, meetings: Boolean = false, onOpen: (RailRow) -> Unit): List<com.allternit.feature.artifacts.ModePage> {
     val rows = when (mode) {
-        ShellMode.Home -> railRows(mode).map { if (it.id == "customize") it.copy(label = "Catalog") else it }
+        // Home also carries the pages the drawer footer buttons used to open: Meetings (with the account's flag) and Phones.
+        ShellMode.Home -> railRows(mode).map { if (it.id == "customize") it.copy(label = "Catalog") else it } +
+            listOfNotNull(
+                if (meetings) RailRow("meetings", "Meetings", com.allternit.core.design.R.drawable.ph_video_camera) else null,
+                RailRow("phones", "Phones", com.allternit.core.design.R.drawable.ph_device_mobile),
+            )
         ShellMode.Bots -> railRows(ShellMode.Home).take(2)
         else -> railRows(mode)
     }
