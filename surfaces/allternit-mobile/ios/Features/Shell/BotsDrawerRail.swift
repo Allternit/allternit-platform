@@ -26,6 +26,7 @@ struct BotsDrawerRail: View {
     @State private var isNewProjectPresented = false
     @State private var newProjectName = ""
     @State private var railError: String?
+    @State private var shareTarget: BotHoldShare? = nil
     /// Index in `promoted` under the finger while scrubbing the promoted row (nil = not scrubbing).
     @State private var scrubIndex: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -122,6 +123,9 @@ struct BotsDrawerRail: View {
                 onOpenBot(botId)
             }
             .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $shareTarget) { target in
+            ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
         }
         .alert("New project", isPresented: $isNewProjectPresented) {
             TextField("Name", text: $newProjectName)
@@ -532,6 +536,7 @@ struct BotsDrawerRail: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .sessionHold(id: latest?.currentSessionId ?? "", title: bot.botDisplayName, actions: botHoldActions(bot, sessionId: latest?.currentSessionId))
         .accessibilityLabel(bot.botDisplayName + (waiting ? ", needs you" : working ? ", working" : ""))
     }
 
@@ -571,6 +576,35 @@ struct BotsDrawerRail: View {
     }
 
     // MARK: - Helpers
+
+    private struct BotHoldShare: Identifiable {
+        let id: String
+        let title: String
+        let messages: [MessageRecord]
+    }
+
+    /// A bot row: Pin is the rail's Promote; Share sends its latest chat.
+    /// Bots have no rename, archive or move here (those live in the bot's settings).
+    private func botHoldActions(_ bot: AgentRecord, sessionId: String?) -> SessionHoldActions {
+        SessionHoldActions(
+            isPinned: store.isPinned(bot.id),
+            onPin: { Haptics.selection(); store.togglePin(bot.id) },
+            onShare: sessionId == nil ? nil : { shareBotChat(bot, sessionId: sessionId ?? "") }
+        )
+    }
+
+    private func shareBotChat(_ bot: AgentRecord, sessionId: String) {
+        Haptics.light()
+        Task {
+            do {
+                let all = try await AgentChatClient().listMessages(sessionId: sessionId)
+                let records = all.map { MessageRecord(id: $0.id, role: $0.role, content: $0.content) }
+                shareTarget = BotHoldShare(id: sessionId, title: bot.botDisplayName, messages: records)
+            } catch {
+                railError = "Couldn't load the chat with \(bot.botDisplayName) to share: \(FriendlyErrorMessage.from(error.localizedDescription))"
+            }
+        }
+    }
 
     private func latestThread(_ botId: String) -> BotThread? {
         store.threads(for: botId).max { $0.lastActivityAt < $1.lastActivityAt }
