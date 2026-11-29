@@ -1,11 +1,25 @@
 ---
 title: Bots on your Home Screen
-description: Save a bot to your phone's Home Screen as its own icon that opens straight into its chat.
+description: The Bots home on a phone, a session overview with your main bot, groups and one row per bot session. Also how to save a bot to your phone's Home Screen as its own icon that opens straight into its chat.
 ---
+
+## Bots home on a phone
+
+On a phone, the Bots home is a session overview, in the iPhone app, the Android app and the phone layout on ai.allternit.com and m.allternit.com. Allternit Desktop keeps its launchpad.
+
+- **Main bot.** Your main bot (Gizzi) is large at the top.
+- **Groups.** Bots are grouped below it: your own groups first, then **Unassigned**. On iPhone, groups come from group chats and projects. On the web phone they come from the section or team a bot is in.
+- **Rows.** Each bot session is one row: avatar, name, a tag for its runtime, the time, the last line and a dot. On iPhone the dot means the bot needs you, and account bots show as rows too. On Android there is no account-bots source yet.
+- **Composer.** The composer and its **To:** row stay as they were. The computer notice is a chip above the composer. There is one **New bot** control. A list, grid and deck switch is no longer in the Bots options on iPhone.
+- **Empty state.** With no bot sessions yet, the page shows its empty state and the composer, so you can start one.
+
+The web phone view is `PhoneBotsOverview.tsx` in `allternit-ai`, `src/fabric-session/phone/`. Its composer is the Launchpad composer, with the other Launchpad sections hidden by phone CSS.
+
+## Add a bot to your Home Screen
 
 Any bot can sit on your phone's Home Screen as its own icon, with the bot's avatar and name. Tapping the icon opens that bot's chat, the same screen you get when you tap the bot in the Bots list. It works on iPhone and Android from the browser. You don't need an app store.
 
-## Add a bot
+### Add a bot
 
 Open the bot's **⋯** menu (on Bot Home or in the Bots rail) and choose **Add to Home Screen**. The steps you see depend on where you are.
 
