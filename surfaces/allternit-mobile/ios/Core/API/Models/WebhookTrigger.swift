@@ -30,11 +30,25 @@ struct WebhookTrigger: Decodable, Sendable, Identifiable, Hashable {
     let active: Bool
     let createdAt: String
     let updatedAt: String
+    /// Where events come from ("github", "custom", ...).
+    var source: String = "custom"
+    /// Events it runs on, comma separated; "*" = all.
+    var eventType: String = "*"
+    /// "ROUTINE" runs the bot's routine for the event (see `WebhookTrigger.routineMode`).
+    var executionMode: String = ""
+    /// The public address senders post to (cloud relay), when it has one.
+    var publicUrl: String? = nil
+
+    static let routineMode = "ROUTINE"
 
     enum CodingKeys: String, CodingKey {
-        case id, name, active
+        case id, name, active, source
         case orgId = "org_id"
         case targetBotId = "target_bot_id"
+        case targetAgentId = "target_agent_id"
+        case eventType = "event_type"
+        case executionMode = "execution_mode"
+        case publicUrl = "public_url"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -46,7 +60,12 @@ struct WebhookTrigger: Decodable, Sendable, Identifiable, Hashable {
         id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
         orgId = try container.decodeIfPresent(String.self, forKey: .orgId) ?? ""
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
-        targetBotId = try container.decodeIfPresent(String.self, forKey: .targetBotId) ?? ""
+        targetBotId = try container.decodeIfPresent(String.self, forKey: .targetAgentId)
+            ?? container.decodeIfPresent(String.self, forKey: .targetBotId) ?? ""
+        source = try container.decodeIfPresent(String.self, forKey: .source) ?? "custom"
+        eventType = try container.decodeIfPresent(String.self, forKey: .eventType) ?? "*"
+        executionMode = try container.decodeIfPresent(String.self, forKey: .executionMode) ?? ""
+        publicUrl = try container.decodeIfPresent(String.self, forKey: .publicUrl)
         active = try container.decodeIfPresent(Bool.self, forKey: .active) ?? false
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
         updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
@@ -132,11 +151,29 @@ struct WebhookTriggerDeliveryListResponse: Decodable, Sendable {
 struct CreateWebhookTriggerBody: Encodable, Sendable {
     let name: String
     let targetBotId: String
+    var source: String? = nil
+    var eventType: String? = nil
+    var executionMode: String? = nil
+    var verify: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case name
+        case name, source, verify
         case targetBotId = "target_bot_id"
+        case eventType = "event_type"
+        case executionMode = "execution_mode"
     }
+}
+
+/// Create answer: the trigger plus the signing secret, shown once.
+struct WebhookTriggerCreated: Decodable, Sendable {
+    let trigger: WebhookTrigger
+    let secret: String?
+}
+
+/// `POST /webhook-triggers/:id/test` answer; `reason` says why nothing ran.
+struct WebhookTriggerTestResult: Decodable, Sendable {
+    let status: String?
+    let reason: String?
 }
 
 /// Body of `PATCH /api/v1/webhook-triggers/:id` (`UpdateTriggerBody`,
@@ -147,10 +184,14 @@ struct UpdateWebhookTriggerBody: Encodable, Sendable {
     var name: String? = nil
     var targetBotId: String? = nil
     var active: Bool? = nil
+    var routeId: String? = nil
+    var publicUrl: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case name
         case targetBotId = "target_bot_id"
         case active
+        case routeId = "route_id"
+        case publicUrl = "public_url"
     }
 }
