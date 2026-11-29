@@ -1,8 +1,9 @@
 import SwiftUI
 import ClerkKit
 
-/// Settings (phone calm I13; web PR #1159 `PHONE_SETTINGS_ROOT`): ✕ and an ⓘ
-/// menu, then about 17 rows in the Claude iOS order. The Accounts card, then
+/// Settings (phone calm I13; web PR #1159 `PHONE_SETTINGS_ROOT`): ✕, then
+/// search and an ⓘ menu as plain icons (G1). Search is the shared top field
+/// and finds every page (root and Advanced) by name. Then about 17 rows in the Claude iOS order. The Accounts card, then
 /// Account · Assistant · Bots and computers · App, the Appearance tiles, one
 /// Advanced row and Log out. `SettingsRoot` holds the list. Every other page
 /// sits on the pushed Advanced screen in its section, so nothing is lost.
@@ -43,6 +44,8 @@ struct SettingsView: View {
     @State private var isCustomizePresented = false
     @State private var isConnectorsPresented = false
     @State private var isInfoOpen = false
+    @State private var searching = false
+    @State private var searchQuery = ""
     @State private var signOutError: String? = nil
     /// Live status line for the System status row; nil until fetched or on failure.
     @State private var systemStatus: SystemStatusLevel? = nil
@@ -69,14 +72,20 @@ struct SettingsView: View {
             // "Settings" is a block title that docks into the nav bar as the page scrolls.
             DockingTitleScrollView(title: "Settings", chrome: .navigationBar) {
                 VStack(spacing: 4) {
-                    ForEach(Array(SettingsRoot.entries.enumerated()), id: \.offset) { _, entry in
-                        entryView(entry)
+                    if trimmedQuery.isEmpty {
+                        ForEach(Array(SettingsRoot.entries.enumerated()), id: \.offset) { _, entry in
+                            entryView(entry)
+                        }
+                    } else {
+                        searchResults
                     }
                 }
                 // The dock adds 14pt per side, so 2 here keeps the 16pt gutter.
                 .padding(EdgeInsets(top: 8, leading: 2, bottom: 32, trailing: 2))
             }
             .background(Color("BgPrimary").ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .phoneTopSearch(active: $searching, query: $searchQuery, placeholder: "Search settings")
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             // The sheet's root has ✕ only, never a ‹ (the PWA's SettingsHome).
@@ -88,7 +97,14 @@ struct SettingsView: View {
                     roundButton("xmark", label: "Close settings") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    infoButton
+                    HStack(spacing: 0) {
+                        roundButton("magnifyingglass", label: "Search settings") {
+                            Haptics.light()
+                            searching = true
+                        }
+                        .accessibilityIdentifier("settingsSearch")
+                        infoButton
+                    }
                 }
             }
             .navigationDestination(for: SettingsPageID.self) { page in
@@ -147,17 +163,74 @@ struct SettingsView: View {
 
     // MARK: - Header
 
-    /// `.phone-round-btn`: 40pt filled circle.
+    /// G1 header icon: plain, in the text colour, 44 pt target, no fill.
     private func roundButton(_ systemImage: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .regular))
+                .font(.system(size: 17, weight: .regular))
                 .foregroundColor(Color("TextPrimary"))
-                .frame(width: 40, height: 40)
-                .background(Circle().fill(Color("FillNeutral")))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+
+    // MARK: - Search
+
+    private var trimmedQuery: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// Every row the search can reach: the root's own rows (Catalog, Open
+    /// links in, the toggles) and every page, on the root or on Advanced,
+    /// under the name the phone gives it.
+    private var searchableRows: [SettingsRootRow] {
+        let rootRows = SettingsRoot.entries.flatMap { entry -> [SettingsRootRow] in
+            if case .group(_, let rows) = entry { return rows.filter { if case .page = $0 { return false }; return true } }
+            return []
+        }
+        let pages = SettingsRoot.pageIDs()
+            + SettingsAdvancedSection.allCases.flatMap { SettingsRoot.advancedItems($0) }
+        return rootRows + pages.map { .page($0, label: SettingsRoot.label(for: $0)) }
+    }
+
+    private var searchHits: [SettingsRootRow] {
+        let q = trimmedQuery
+        return searchableRows.filter { row in
+            if row.title.lowercased().contains(q) { return true }
+            if case .page(let page, _) = row { return page.label.lowercased().contains(q) }
+            return false
+        }
+    }
+
+    @ViewBuilder
+    private var searchResults: some View {
+        let hits = searchHits
+        if hits.isEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 22))
+                    .foregroundColor(Color("TextTertiary"))
+                Text("No matching settings")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                Text("Try a different word")
+                    .font(.system(size: 14))
+                    .foregroundColor(Color("TextSecondary"))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 40)
+            .accessibilityElement(children: .combine)
+        } else {
+            FlatSettingsGroup {
+                ForEach(Array(hits.enumerated()), id: \.element) { index, row in
+                    if index > 0 { PhoneCardDivider() }
+                    rootRow(row)
+                }
+            }
+            .padding(.top, 8)
+        }
     }
 
     // MARK: - ⓘ menu

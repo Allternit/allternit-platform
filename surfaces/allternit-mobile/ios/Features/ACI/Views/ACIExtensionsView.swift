@@ -1,8 +1,10 @@
 import SwiftUI
 
 /// ACI › ACI Extensions, the web's `BrowserExtensionsView compact`
-/// (views/BrowserExtensionsView.tsx): header, one compact bar (category
-/// chips, search, Marketplace, Upload) and the extension cards.
+/// (views/BrowserExtensionsView.tsx): header with plain search and Filter
+/// icons (G1: the shared top search field and `PhoneFilterMenu` with the
+/// categories), one compact bar (My Extensions · Marketplace), the extension
+/// cards, and the dark "+ Upload extension" pill.
 ///
 /// The list lives on the device, like the web's persisted
 /// browserExtensions.store: the four Allternit extensions plus whatever was
@@ -13,6 +15,9 @@ struct ACIExtensionsView: View {
     @StateObject private var store = ACIExtensionsStore.shared
     @Environment(\.openURL) private var openURL
     @State private var query = ""
+    @State private var searching = false
+    @State private var filterOpen = false
+    @State private var barHidden = false
     @State private var category: ACIExtension.Category? = nil
     @State private var showMarketplace = false
     @State private var showUpload = false
@@ -39,19 +44,46 @@ struct ACIExtensionsView: View {
                             .padding(.top, 16)
                             .padding(.bottom, 48)
                     } header: {
-                        VStack(spacing: 0) {
-                            bar
-                            categoryPills
-                        }
-                        .padding(.horizontal, -14)
-                        .background(Color("BgPrimary"))
+                        bar
+                            .padding(.horizontal, -14)
+                            .background(Color("BgPrimary"))
                     }
                 }
             }
+            .tracksScrollForHide($barHidden)
+            .phoneTopSearch(active: $searching, query: $query, placeholder: "Search extensions")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(round: true, onOpen: onMenu)
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    // Search, then (My Extensions) an empty 44 pt slot for the Filter overlay.
+                    HStack(spacing: 8) {
+                        Button {
+                            Haptics.light()
+                            filterOpen = false
+                            searching = true
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 17))
+                                .foregroundColor(Color("TextPrimary"))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Search extensions")
+                        if !showMarketplace { Color.clear.frame(width: 44, height: 44) }
+                    }
+                }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            PhoneNewPill(title: "Upload extension", hidden: barHidden) { showUpload = true }
+        }
+        .overlay {
+            if !showMarketplace && !(searching || !query.isEmpty) {
+                PhoneFilterMenu(open: $filterOpen, activeIcon: category.map(categoryIcon),
+                                accessibilityLabelText: "Filter extensions") { filterMenuRows }
             }
         }
         .background(Color("BgPrimary"))
@@ -69,28 +101,37 @@ struct ACIExtensionsView: View {
         }
     }
 
+    /// My Extensions · Marketplace (the old storefront toggle, as two chips).
     private var bar: some View {
-        ACICompactBar(query: $query, searchLabel: "Search extensions", placeholder: "Search extensions") {
-            EmptyView()
-        } actions: {
-            ACIBarIcon(systemName: "storefront", label: showMarketplace ? "My Extensions" : "Marketplace", isOn: showMarketplace) {
-                showMarketplace.toggle()
+        ACICompactBar {
+            ACIBarChip(title: "My Extensions", isOn: !showMarketplace) { showMarketplace = false }
+            ACIBarChip(title: "Marketplace", isOn: showMarketplace) {
+                filterOpen = false
+                showMarketplace = true
             }
-            ACIBarIcon(systemName: "plus", label: "Upload Extension") { showUpload = true }
+        } actions: {
+            EmptyView()
         }
     }
 
-    /// The category filter, as FilterPills ("" is All).
-    private var categoryPills: some View {
-        FilterPills<String>(
-            items: [FilterPills<String>.Item(id: "", title: "All")]
-                + ACIExtension.Category.allCases.map { FilterPills<String>.Item(id: $0.rawValue, title: $0.label) },
-            selection: Binding(
-                get: { category?.rawValue ?? "" },
-                set: { category = ACIExtension.Category(rawValue: $0) }
-            )
-        )
-        .padding(.vertical, 8)
+    /// The Filter menu's rows: the categories (the old pills, so nothing is lost).
+    @ViewBuilder
+    private var filterMenuRows: some View {
+        PhoneFilterGroupTitle(title: "Category")
+        PhoneFilterRow(title: "All", icon: "square.grid.2x2", selected: category == nil) { category = nil }
+        ForEach(ACIExtension.Category.allCases, id: \.self) { option in
+            PhoneFilterRow(title: option.label, icon: categoryIcon(option), selected: category == option) { category = option }
+        }
+    }
+
+    private func categoryIcon(_ category: ACIExtension.Category) -> String {
+        switch category {
+        case .productivity: return "checklist"
+        case .automation: return "gearshape.2"
+        case .ai: return "sparkles"
+        case .utilities: return "wrench.and.screwdriver"
+        case .office: return "doc.richtext"
+        }
     }
 
     @ViewBuilder

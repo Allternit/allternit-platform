@@ -60,75 +60,32 @@ struct ACIViewHeader: View {
 
 // MARK: - Compact bar
 
-/// CompactViewBar: filters on the left (scrolling sideways), a search button
-/// that opens into a field, then icon actions. 48 pt tall, hairline below.
+/// CompactViewBar: filters or sub-tabs on the left (scrolling sideways),
+/// then icon actions. 48 pt tall, hairline below. Search is not here: the
+/// screen's header has the search icon and the shared top field
+/// (`phoneTopSearch`).
 struct ACICompactBar<Filters: View, Actions: View>: View {
-    @Binding var query: String
-    let searchLabel: String
-    let placeholder: String
     let filters: () -> Filters
     let actions: () -> Actions
 
-    @State private var searching = false
-    @FocusState private var focused: Bool
-
-    init(query: Binding<String>, searchLabel: String, placeholder: String,
-         @ViewBuilder filters: @escaping () -> Filters,
+    init(@ViewBuilder filters: @escaping () -> Filters,
          @ViewBuilder actions: @escaping () -> Actions) {
-        self._query = query
-        self.searchLabel = searchLabel
-        self.placeholder = placeholder
         self.filters = filters
         self.actions = actions
     }
 
     var body: some View {
         HStack(spacing: 4) {
-            if searching {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14))
-                        .foregroundColor(Color("TextTertiary"))
-                    TextField(placeholder, text: $query)
-                        .font(.system(size: 15))
-                        .foregroundColor(Color("TextPrimary"))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .focused($focused)
-                        .accessibilityLabel(searchLabel)
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(Color("BgPanel"))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(focused ? Color("TextPrimary") : Color("BorderStrong"), lineWidth: 1)
-                )
-                ACIBarIcon(systemName: "xmark", label: "Close search") {
-                    query = ""
-                    searching = false
-                }
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) { filters() }
-                }
-                ACIBarIcon(systemName: "magnifyingglass", label: searchLabel) {
-                    searching = true
-                }
-                actions()
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) { filters() }
             }
+            actions()
         }
         .padding(.horizontal, 12)
         .frame(height: 48)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
         }
-        .onChange(of: searching) { _, now in
-            if now { focused = true }
-        }
-        .onAppear { if !query.isEmpty { searching = true } }
     }
 }
 

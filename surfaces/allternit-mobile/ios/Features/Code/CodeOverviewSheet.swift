@@ -43,9 +43,10 @@ struct CodeSessionsOpening: Equatable {
 
 /// The ONE Code sessions screen (brief item 7, contract C6; web
 /// `PhoneCodeSessionsView`). Code home's top-right icon and the drawer entry
-/// both open this, zoomed out of the icon (CodeModeView). The top-right
-/// capsule is the shared Artifacts pill: search, and a sliders popover with
-/// List · Grid · Deck, Status and Show: Scheduled tasks. It shows:
+/// both open this, zoomed out of the icon (CodeModeView). Top right: plain
+/// search and Filter icons (G1). Search is the shared top field; Filter is
+/// the shared `PhoneFilterMenu` with Status (with counts), Show: Scheduled
+/// tasks and View (List · Grid · Deck). It shows:
 /// - Computers (`RuntimeRelayStore`, the list the chip reads), + opens the
 ///   connect kit with its pair paths. A row opens the device sheet.
 /// - Sessions with their C6 status icon (spinner Working, hand Needs input,
@@ -59,7 +60,7 @@ struct CodeSessionsOpening: Equatable {
 ///   (`OnYourComputerRow`). Both come from `TerminalSessionsStore`, polled
 ///   only while this screen is up and the app is active, and are hidden on a
 ///   runtime without the routes.
-/// - A floating glass "+ New session": the start screen (`CodeStartScreen`).
+/// - The dark "+ New session" pill: the start screen (`CodeStartScreen`).
 struct CodeSessionsOverview: View {
     /// Every Code-surface session, archived ones too.
     let sessions: [AgentSession]
@@ -89,6 +90,7 @@ struct CodeSessionsOverview: View {
     @AppStorage("allternit.code.sessions-layout") private var layoutRaw = "list"
     @State private var query = ""
     @State private var searching = false
+    @State private var filterOpen = false
     @State private var previews: [String: [MessageRecordPreview]] = [:]
     @State private var sheet: Sheet? = nil
     @State private var didApplyOpening = false
@@ -193,7 +195,7 @@ struct CodeSessionsOverview: View {
 
     private var layout: OverviewLayout { OverviewLayout(stored: layoutRaw) ?? .list }
 
-    private var filtersActive: Bool { filter != .all }
+    private var searchOpen: Bool { searching || !query.isEmpty }
 
     /// The window's top safe-area inset. This screen is a full-screen cover, so the docking
     /// title's frame starts at the status bar and the header row (8 pt padding + a 44 pt button)
@@ -210,9 +212,6 @@ struct CodeSessionsOverview: View {
             // The block title docks into the header, 12 pt after the back button, as the list scrolls (A1).
             DockingTitleList(title: "Code sessions",
                              chrome: .overlay(barCenter: windowSafeTop + 30, leading: CodeGlassRoundButton.dockLeading)) {
-                if searching || !query.isEmpty {
-                    ProjectsSearchField(query: $query, placeholder: "Search code").plainCodeRow()
-                }
                 computersSection
                 if onOpenTerminal != nil {
                     terminalsSection
@@ -256,7 +255,7 @@ struct CodeSessionsOverview: View {
                 }
                 Color.clear.frame(height: 72).plainCodeRow()
             }
-            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 60) }
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: searchOpen ? 0 : 60) }
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await onRefresh()
@@ -264,11 +263,21 @@ struct CodeSessionsOverview: View {
                 if onOpenTerminal != nil { await terminalSessions.refresh() }
             }
             .animation(reduced ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: filter)
-            header(counts: result.counts)
+            // The top search field takes the header's row while it is open.
+            if !searchOpen { header }
         }
+        .phoneTopSearch(active: $searching, query: $query, placeholder: "Search code")
         .overlay(alignment: .bottom) {
-            CodeFloatingAction(label: "New session") { go(.start) }
-                .padding(.bottom, 12)
+            PhoneNewPill(title: "New session") { go(.start) }
+        }
+        .overlay {
+            if !searchOpen {
+                PhoneFilterMenu(open: $filterOpen, activeIcon: filterIcon(filter), accessibilityLabelText: "Filter code sessions") {
+                    filterMenuRows(counts: result.counts)
+                }
+                .padding(.top, 8)
+                .padding(.trailing, -2)
+            }
         }
         // Poll the computer's terminals only while this screen is up and the
         // app is in front (web: only while visible).
@@ -369,24 +378,63 @@ struct CodeSessionsOverview: View {
         return name.isEmpty ? "On your computer" : "On \(name)"
     }
 
-    /// Back · centered title · the shared glass pill (search + sliders), as
-    /// on Artifacts.
-    private func header(counts: CodeSessionFilterCounts) -> some View {
+    /// Back, then plain search and an empty 44 pt slot: the Filter button is
+    /// the overlay on the screen so its menu can grow out of it (as on
+    /// Artifacts).
+    private var header: some View {
         HStack(spacing: 8) {
             CodeGlassRoundButton(icon: "chevron.left", label: "Back to Code", action: onClose)
             Spacer()
-            ProjectsPill(searching: $searching, filtersActive: filtersActive, searchLabel: "Search code") {
-                CodeSessionsFilterPopover(
-                    layoutRaw: $layoutRaw,
-                    filter: $filter,
-                    counts: counts,
-                    onScheduled: { go(.scheduled) }
-                )
+            Button {
+                Haptics.light()
+                filterOpen = false
+                searching = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17))
+                    .foregroundColor(Color("TextPrimary"))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Search code")
+            Color.clear.frame(width: 44, height: 44)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 4)
+    }
+
+    /// The status's own icon on the coral Filter button; nil for All.
+    private func filterIcon(_ filter: CodeSessionFilter) -> String? {
+        switch filter {
+        case .all: return nil
+        case .needsInput: return "hand.raised"
+        case .readyForReview: return "eye"
+        case .working: return "circle.dashed"
+        case .done: return "checkmark.circle"
+        case .archived: return "archivebox"
+        }
+    }
+
+    /// The Filter menu's rows: Status (with counts), Show: Scheduled tasks,
+    /// and View (List · Grid · Deck), the old sliders popover's rows.
+    @ViewBuilder
+    private func filterMenuRows(counts: CodeSessionFilterCounts) -> some View {
+        PhoneFilterGroupTitle(title: "Status")
+        ForEach(CodeSessionFilter.allCases) { option in
+            PhoneFilterRow(title: "\(option.label) · \(counts[option])", icon: filterIcon(option) ?? "tray.full",
+                           selected: filter == option) { filter = option }
+        }
+        PhoneFilterGroupTitle(title: "Show")
+        PhoneFilterRow(title: "Scheduled tasks", icon: "clock", selected: false) {
+            filterOpen = false
+            go(.scheduled)
+        }
+        PhoneFilterGroupTitle(title: "View")
+        OverviewLayoutSwitch(raw: $layoutRaw, fallback: .list)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 4)
     }
 
     /// A Grid / Deck card; press and hold the card to delete.
@@ -954,60 +1002,3 @@ EmptyBox(icon: "clock", title: "No scheduled tasks",
     }
 }
 
-// MARK: - Sliders popover
-
-/// The sliders popover of the Code sessions pill: the layout switch on top,
-/// then Status (with counts) and Show: Scheduled tasks.
-struct CodeSessionsFilterPopover: View {
-    @Binding var layoutRaw: String
-    @Binding var filter: CodeSessionFilter
-    let counts: CodeSessionFilterCounts
-    let onScheduled: () -> Void
-
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                OverviewLayoutSwitch(raw: $layoutRaw, fallback: .list)
-                    .padding(.bottom, 6)
-                label("Status")
-                ForEach(CodeSessionFilter.allCases) { option in
-                    check(option.label, count: counts[option], on: filter == option) {
-                        Haptics.selection()
-                        filter = option
-                    }
-                }
-                label("Show")
-                check("Scheduled tasks", count: nil, on: false) {
-                    dismiss()
-                    onScheduled()
-                }
-            }
-            .padding(16)
-        }
-        .frame(minWidth: 260, maxHeight: 460)
-    }
-
-    private func label(_ text: String) -> some View {
-        Text(text).font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary")).padding(.top, 6)
-    }
-
-    private func check(_ title: String, count: Int?, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title).font(.system(size: 15))
-                Spacer(minLength: 12)
-                if let count {
-                    Text("\(count)").font(.system(size: 13)).monospacedDigit().foregroundColor(Color("TextSecondary"))
-                }
-                if on { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)) }
-            }
-            .foregroundColor(Color("TextPrimary"))
-            .frame(minHeight: 40)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
