@@ -817,6 +817,9 @@ struct ProjectRoutinesPane: View {
     @State private var isLoading = true
     @State private var error: String?
     @State private var isAdding = false
+    /// Loaded once for the whole screen; every event row checks against it.
+    @StateObject private var webhooks = WebhookTriggersStore.shared
+    @State private var setup: WebhookSetupPrefill?
 
     var body: some View {
         ScrollView {
@@ -847,6 +850,13 @@ struct ProjectRoutinesPane: View {
                             Text(routine.scheduleLine)
                                 .font(.system(size: 11.5))
                                 .foregroundColor(Color("TextTertiary"))
+                            if let event = routine.eventTrigger, let botId = routine.agentId,
+                               webhooks.hasLoaded, webhooks.loadError == nil,
+                               !EventRoutine.hasWebhook(botId: botId, event: event, triggers: webhooks.triggers) {
+                                EventRoutineNeedsWebhook(event: event) {
+                                    setup = WebhookSetupPrefill(botId: botId, event: event)
+                                }
+                            }
                         }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
@@ -857,8 +867,12 @@ struct ProjectRoutinesPane: View {
         }
         .refreshable { await load() }
         .task { await load() }
+        .task { webhooks.fetchTriggersIfNeeded() }
         .sheet(isPresented: $isAdding) {
             ProjectNewRoutineSheet(context: context) { await load() }
+        }
+        .sheet(item: $setup) { prefill in
+            WebhookTriggerEditorSheet(trigger: nil, bots: AgentHubStore.shared.agents.filter(\.isBot), prefill: prefill)
         }
     }
 

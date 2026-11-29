@@ -48,6 +48,16 @@ final class BotEventsClient: @unchecked Sendable {
         try await client.get(path: "bots/\(Self.escape(botId))/operational-state")
     }
 
+    /// `GET /api/v1/bots/:id/report-card?days=` -> the PR/run report card.
+    /// Returns nil on 404 (route not deployed yet), so the UI hides the section.
+    func fetchReportCard(botId: String, days: Int = 30) async throws -> BotReportCardData? {
+        do {
+            return try await client.get(path: "bots/\(Self.escape(botId))/report-card?days=\(days)")
+        } catch let APIError.httpError(statusCode, _) where statusCode == 404 {
+            return nil
+        }
+    }
+
     /// Same path-safety insurance as AgentEventsClient.escape.
     private static func escape(_ botId: String) -> String {
         botId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? botId

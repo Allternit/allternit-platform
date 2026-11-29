@@ -221,11 +221,16 @@ struct ProjectRoutineRow: Decodable, Identifiable, Hashable, Sendable {
     let scheduleType: String
     let scheduleExpression: String
     let nextRunAt: String?
+    /// The bot that runs it (`agent_id`).
+    let agentId: String?
+    /// `config.trigger` of an event routine (manual schedule); nil otherwise.
+    let eventTrigger: String?
     private let workspaceId: String?
     private let metadataProjectId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, status, metadata
+        case id, name, status, metadata, config
+        case agentId = "agent_id"
         case scheduleType = "schedule_type"
         case scheduleExpression = "schedule_expression"
         case nextRunAt = "next_run_at"
@@ -241,6 +246,11 @@ struct ProjectRoutineRow: Decodable, Identifiable, Hashable, Sendable {
         scheduleExpression = try c.decodeIfPresent(String.self, forKey: .scheduleExpression) ?? ""
         nextRunAt = try? c.decodeIfPresent(String.self, forKey: .nextRunAt)
         workspaceId = try? c.decodeIfPresent(String.self, forKey: .workspaceId)
+        agentId = try? c.decodeIfPresent(String.self, forKey: .agentId)
+        var trigger: String? = nil
+        if scheduleType == "manual", case .object(let cfg)? = try? c.decodeIfPresent(JSONValue.self, forKey: .config),
+           case .string(let t)? = cfg["trigger"], !t.isEmpty, t != "startup" { trigger = t }
+        eventTrigger = trigger
         var projectId: String? = nil
         switch try? c.decodeIfPresent(JSONValue.self, forKey: .metadata) {
         case .object(let bag)?:
@@ -260,7 +270,8 @@ struct ProjectRoutineRow: Decodable, Identifiable, Hashable, Sendable {
 
     /// "Every day at 9:00 AM · Active"
     var scheduleLine: String {
-        let schedule = CronWords.describe(type: scheduleType, expression: scheduleExpression)
+        let schedule = eventTrigger.map(EventRoutine.label)
+            ?? CronWords.describe(type: scheduleType, expression: scheduleExpression)
         let word = status == "active" ? "Active" : (status == "paused" ? "Paused" : status.capitalized)
         return "\(schedule) · \(word)"
     }
@@ -720,6 +731,51 @@ final class BotProjectClient: @unchecked Sendable {
         return envelope.status
     }
 
+    // MARK: Start a team (web bots/templates/apply.ts useTeamTemplate)
+
+    /// `POST /api/v1/cowork/projects` { title, description, metadata } (apply.ts:155); returns the project id.
+    func createProject(title: String, description: String, metadata: String) async throws -> String {
+        struct Body: Encodable { let title: String; let description: String; let metadata: String }
+        struct Created: Decodable {
+            struct Project: Decodable { let id: String }
+            let project: Project?
+            let id: String?
+        }
+        let created: Created = try await client.post(path: "cowork/projects", body: Body(title: title, description: description, metadata: metadata))
+        guard let id = created.project?.id ?? created.id else { throw URLError(.cannotParseResponse) }
+        return id
+    }
+
+    /// `PUT /api/v1/projects/:id/bots` { botIds } (apply.ts:162).
+    func setProjectBots(projectId: String, botIds: [String]) async throws {
+        struct Body: Encodable { let botIds: [String] }
+        try await client.put(path: "projects/\(Self.escape(projectId))/bots", body: Body(botIds: botIds))
+    }
+
+    /// `POST /api/v1/threads` (threadApi.create, apply.ts:172); returns the thread id.
+    func createThread(_ thread: TeamThreadDraft) async throws -> String {
+        struct Created: Decodable {
+            struct Thread: Decodable { let id: String }
+            let thread: Thread
+        }
+        let created: Created = try await client.post(path: "threads", body: thread)
+        return created.thread.id
+    }
+
+    /// `POST /api/v1/projects/:id/start` { threads: [{ threadId, text }] } (coordinator.ts:61,
+    /// startProjectThreads): the coordinator starts the threads in the background.
+    /// Returns the thread ids it accepted plus those already working.
+    @discardableResult
+    func startThreads(projectId: String, threads: [(threadId: String, text: String)]) async throws -> [String] {
+        struct Item: Encodable { let threadId: String; let text: String }
+        struct Body: Encodable { let threads: [Item] }
+        struct Result: Decodable { let accepted: [String]?; let skipped: [String]? }
+        let r: Result = try await client.post(
+            path: "projects/\(Self.escape(projectId))/start",
+            body: Body(threads: threads.map { Item(threadId: $0.threadId, text: $0.text) }))
+        return (r.accepted ?? []) + (r.skipped ?? [])
+    }
+
     // MARK: Routines
 
     func routines(projectId: String) async throws -> [ProjectRoutineRow] {
@@ -958,4 +1014,19 @@ final class BotProjectClient: @unchecked Sendable {
         }
         return (members, edges)
     }
+}
+
+/// The body of `POST /api/v1/threads` for one plan step (web CreateThreadInput).
+struct TeamThreadDraft: Encodable, Equatable, Sendable {
+    struct Todo: Encodable, Equatable, Sendable { let text: String; let state: String }
+    let botId: String
+    let title: String
+    let projectId: String
+    let kind: String
+    let objective: String
+    let successCriteria: String?
+    let todo: [Todo]?
+    let status: String
+    let dependsOn: [String]
+    let createdBy: String
 }
