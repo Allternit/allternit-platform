@@ -1,0 +1,29 @@
+---
+title: Bot report card
+description: See what a bot's pull requests did over the last 30 days, and how they are counted.
+---
+
+The report card shows the pull requests a bot has opened and what happened to them.
+
+## What the card shows
+
+For the last 30 days:
+
+- PRs opened.
+- PRs merged.
+- PRs closed without merge.
+- PRs still open.
+- Time to decision: how long from opened to merged or closed.
+- Review rounds.
+- Routine runs.
+
+## How PRs are counted
+
+A bot ends its reply with an `Opened PR:` line when it opens a pull request. The card counts those lines. State changes (merged, closed) come from GitHub webhooks, or from a check made when you open the card.
+
+## What is not counted
+
+- PRs the bot did not report with an `Opened PR:` line.
+- Time people spent reviewing. It can't be measured, so it isn't shown.
+
+See also [Bot and team templates](/guides/bot-templates#event-routines) and [Start a bot from another app](/guides/webhook-triggers).
