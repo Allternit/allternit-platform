@@ -311,7 +311,8 @@ struct ComposerView: View {
                 allowsPhoneRun: allowsPhoneRun,
                 showsPermission: plusShowsPermission,
                 chatMenuHoldsExtras: chatMenuHoldsExtras,
-                fadesIn: reduceMotion
+                fadesIn: reduceMotion,
+                onAllArtifacts: onAllArtifacts
             )
             .composerPlusZoomDestination(plusZoom, enabled: !reduceMotion)
         }

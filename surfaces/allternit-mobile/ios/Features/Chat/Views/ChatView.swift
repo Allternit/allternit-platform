@@ -853,7 +853,7 @@ struct ChatContentView: View {
         .padding(.bottom, 4)
         .background(backdropUnderneath ? Color.clear : (terminal ? TerminalPalette.background : Color("BgPrimary")))
         .sheet(isPresented: $isCodePlusSheetPresented) {
-            ComposerPlusSheet(attachmentStore: attachmentStore, sessionId: viewModel.currentSessionId, showsPermission: false)
+            ComposerPlusSheet(attachmentStore: attachmentStore, sessionId: viewModel.currentSessionId, showsPermission: false, onAllArtifacts: onAllArtifacts)
         }
     }
 
