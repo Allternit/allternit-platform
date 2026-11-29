@@ -60,9 +60,9 @@ import com.allternit.core.design.R as DesignR
 
 /**
  * The composer "+" sheet, "Add to chat" (iOS ComposerPlusSheet root page): ✕ and Photos in the
- * header, then three grouped lists. Group 1 adds something (Camera, Add files, GitHub link);
- * group 2 is how and where the chat runs (Permission settings, Computer, Project); group 3 is
- * tools (Web search and Research toggles, Connectors, Skills, Plugins). Rows whose screens are
+ * header, then four labelled groups: ADD (Camera, Add files, GitHub link, Sketch), TURN ON (Web search,
+ * Research, Memory), USE (Connectors, Skills, Plugins, Artifacts) and THIS CHAT (Project, Computer, Folder,
+ * Permission). Rows whose screens are
  * not on this app yet open their section page. Test ids match iOS (`plusSheet*`).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,6 +88,7 @@ internal fun PlusSheet(
     var githubOpen by remember { mutableStateOf(false) }
     var githubUrl by remember { mutableStateOf("") }
     var sketchOpen by remember { mutableStateOf(false) }
+    var memory by remember { mutableStateOf(com.allternit.feature.settings.SettingsPrefs.flag(context, "generateMemory", true)) }
     // Start anywhere: the Permission, Computer and Folder pages open inside this sheet (mockup E).
     var page by remember { mutableStateOf("menu") }
     val startBackend = com.allternit.feature.chat.PendingStart.backend
@@ -176,6 +177,7 @@ internal fun PlusSheet(
                 if (page != "menu" && startBackend != null) {
                     StartSubPage(page, startBackend, runtime, onBack = { page = "menu" }, onOpenSection = onOpenSection)
                 } else {
+                PlusGroupHeader("ADD")
                 PlusGroup {
                     PlusRow(com.allternit.core.design.R.drawable.ph_camera, "Camera", testTag = "plusSheetCamera") { camera.launch(null) }
                     PlusDivider()
@@ -202,43 +204,19 @@ internal fun PlusSheet(
                         }
                     }
                 }
-                PlusGroup {
-                    if (startBackend != null) {
-                        val pending = com.allternit.feature.chat.PendingStart
-                        PlusRow(com.allternit.core.design.R.drawable.ph_shield_check, "Permission", value = com.allternit.feature.chat.permissionValue(), chevron = true, testTag = "plusSheetPermission") { page = "perm" }
-                        PlusDivider()
-                        PlusRow(
-                            com.allternit.core.design.R.drawable.ph_desktop, "Computer",
-                            value = pending.shownDeviceName ?: if (noComputer) "No computer" else "Automatic",
-                            chevron = true, testTag = "plusSheetComputer",
-                        ) { page = "computer" }
-                        if (pending.shownDeviceName != null) {
-                            PlusDivider()
-                            PlusRow(
-                                com.allternit.core.design.R.drawable.ph_folder, "Folder",
-                                value = pending.folder?.label ?: pending.options?.folders?.firstOrNull()?.name ?: "Pick a folder",
-                                chevron = true, testTag = "plusSheetFolder",
-                            ) { page = "folder" }
-                        }
-                    } else {
-                        PlusRow(com.allternit.core.design.R.drawable.ph_shield_check, "Permission settings", chevron = true) {
-                            onOpenSection(RailRow("permission-settings", "Permission settings", com.allternit.core.design.R.drawable.ph_shield_check))
-                        }
-                        PlusDivider()
-                        PlusRow(com.allternit.core.design.R.drawable.ph_desktop, "Computer", value = if (noComputer) "No computer" else "Connected", chevron = true) {
-                            onOpenSection(RailRow("computers", "Computer", com.allternit.core.design.R.drawable.ph_desktop))
-                        }
-                    }
-                    PlusDivider()
-                    PlusRow(com.allternit.core.design.R.drawable.ph_folder, "Project", value = "None", chevron = true) {
-                        onOpenSection(RailRow("projects", "Projects", com.allternit.core.design.R.drawable.ph_folder))
-                    }
-                }
+                PlusGroupHeader("TURN ON", "goes into your message")
                 PlusGroup {
                     PlusToggleRow(DesignR.drawable.ph_globe, "Web search", "Let the agent search the web for current information", webSearch, onWebSearch)
                     PlusDivider()
                     PlusToggleRow(DesignR.drawable.ph_magnifying_glass, "Research", "Deeper, multi-source research before answering", research, onResearch)
                     PlusDivider()
+                    PlusToggleRow(DesignR.drawable.ph_brain, "Memory", "Let Allternit learn from your chats to personalize replies", memory) {
+                        memory = it
+                        com.allternit.feature.settings.SettingsPrefs.setFlag(context, "generateMemory", it)
+                    }
+                }
+                PlusGroupHeader("USE", "goes into your message as @")
+                PlusGroup {
                     PlusRow(com.allternit.core.design.R.drawable.ph_lightning, "Connectors", chevron = true, testTag = "plusSheetConnectors") {
                         onOpenSection(RailRow("connectors", "Connectors", com.allternit.core.design.R.drawable.ph_lightning))
                     }
@@ -259,8 +237,47 @@ internal fun PlusSheet(
                         onOpenSection(RailRow("plugins", "Plugins", DesignR.drawable.ph_puzzle_piece))
                     }
                     PlusDivider()
+                    PlusRow(DesignR.drawable.ph_file_text, "Artifacts", chevron = true, testTag = "plusSheetArtifacts") {
+                        onOpenSection(RailRow("artifacts-library", "Artifacts", DesignR.drawable.ph_file_text))
+                    }
+                    PlusDivider()
                     PlusRow(DesignR.drawable.ph_check_circle_fill, "Cowork tasks", chevron = true, testTag = "plusSheetCoworkTasks") {
                         onOpenSection(RailRow("cowork-tasks", "Cowork tasks", DesignR.drawable.ph_check_circle_fill))
+                    }
+                }
+                PlusGroupHeader("THIS CHAT")
+                PlusGroup {
+                    if (startBackend != null) {
+                        val pending = com.allternit.feature.chat.PendingStart
+                        PlusRow(
+                            com.allternit.core.design.R.drawable.ph_desktop, "Computer",
+                            value = pending.shownDeviceName ?: if (noComputer) "No computer" else "Automatic",
+                            chevron = true, testTag = "plusSheetComputer",
+                        ) { page = "computer" }
+                        if (pending.shownDeviceName != null) {
+                            PlusDivider()
+                            PlusRow(
+                                com.allternit.core.design.R.drawable.ph_folder, "Folder",
+                                value = pending.folder?.label ?: pending.options?.folders?.firstOrNull()?.name ?: "Pick a folder",
+                                chevron = true, testTag = "plusSheetFolder",
+                            ) { page = "folder" }
+                        }
+                    } else {
+                        PlusRow(com.allternit.core.design.R.drawable.ph_desktop, "Computer", value = if (noComputer) "No computer" else "Connected", chevron = true) {
+                            onOpenSection(RailRow("computers", "Computer", com.allternit.core.design.R.drawable.ph_desktop))
+                        }
+                    }
+                    PlusDivider()
+                    PlusRow(com.allternit.core.design.R.drawable.ph_folder, "Project", value = "None", chevron = true) {
+                        onOpenSection(RailRow("projects", "Projects", com.allternit.core.design.R.drawable.ph_folder))
+                    }
+                    PlusDivider()
+                    if (startBackend != null) {
+                        PlusRow(com.allternit.core.design.R.drawable.ph_shield_check, "Permission", value = com.allternit.feature.chat.permissionValue(), chevron = true, testTag = "plusSheetPermission") { page = "perm" }
+                    } else {
+                        PlusRow(com.allternit.core.design.R.drawable.ph_shield_check, "Permission settings", chevron = true) {
+                            onOpenSection(RailRow("permission-settings", "Permission settings", com.allternit.core.design.R.drawable.ph_shield_check))
+                        }
                     }
                 }
                 }
@@ -316,6 +333,17 @@ private fun StartSubPage(page: String, backend: com.allternit.feature.chat.ChatB
 @Composable
 private fun PlusGroup(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(AllternitTheme.colors.fillNeutral), content = content)
+}
+
+/** Small caps label above a group: ADD, TURN ON, USE, THIS CHAT (iOS PlusGroupHeader). */
+@Composable
+private fun PlusGroupHeader(title: String, note: String? = null) {
+    val c = AllternitTheme.colors
+    val text = if (note != null) "$title \u00B7 $note" else title
+    Text(
+        text, color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp,
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp).semantics { heading() },
+    )
 }
 
 @Composable
