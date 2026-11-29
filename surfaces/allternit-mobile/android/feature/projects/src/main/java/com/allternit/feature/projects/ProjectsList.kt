@@ -90,7 +90,7 @@ import com.allternit.feature.artifacts.LibraryHeader
 import com.allternit.feature.artifacts.LibraryIconButton
 import com.allternit.feature.artifacts.LibraryLayout
 import com.allternit.feature.artifacts.LibraryLayoutButton
-import com.allternit.feature.artifacts.LibraryNewButton
+import com.allternit.feature.artifacts.LibraryTopSearch
 import com.allternit.feature.artifacts.LibraryRowButton
 import com.allternit.feature.artifacts.LibrarySearchField
 import com.allternit.feature.artifacts.LibrarySheet
@@ -234,7 +234,6 @@ fun ProjectsListScreen(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().testTag("projectsList")) {
             Box(Modifier.height(52.dp))
-            if (searching) LibrarySearchField(query, "Search projects", "projectsSearchField", Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { query = it }
             val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
             val gutter = Modifier.padding(horizontal = 14.dp)
             val cardGutter = Modifier.padding(horizontal = if (layout == LibraryLayout.Grid) 6.dp else 14.dp)
@@ -316,36 +315,21 @@ fun ProjectsListScreen(
         CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {
             DockingBlockTitle("Projects", dockOffset, modifier = Modifier.fillMaxSize().statusBarsPadding(), barSubtitle = projectsSubtitle)
             Column(Modifier.statusBarsPadding()) {
-                LibraryHeader(
+                // The top search drops in under the status bar in place of the bar (Bots pattern); Cancel closes it.
+                if (searching) LibraryTopSearch(true, query, "Search projects", "projectsSearchField", onCancel = { query = ""; searching = false }) { query = it }
+                else LibraryHeader(
                     title = "", onBack = null, leading = leading, glass = true,
                     trailing = {
-                        LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search projects", "projectsSearch") { searching = !searching }
+                        LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search projects", "projectsSearch") { searching = true }
                         LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Filter and layout", "projectsFilter") { filterOpen = true }
                     },
                 )
             }
         }
-        // iOS ProjectsNewButton: the floating "New project" capsule.
-        androidx.compose.animation.AnimatedVisibility(
-            visible = !newHidden,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it },
-            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it },
-        ) {
-        GlassPill(
-            onClick = {
-                val prefs = context.getSharedPreferences("allternit_projects", Context.MODE_PRIVATE)
-                if (!prefs.getBoolean(EXPLAINER_KEY, false)) explainerOpen = true else newOpen = true
-            },
-            modifier = Modifier.navigationBarsPadding().padding(bottom = 16.dp).testTag("projectsNew"),
-            height = 50.dp,
-            contentPadding = PaddingValues(horizontal = 22.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(painterResource(DesignR.drawable.ph_plus), null, tint = c.textPrimary, modifier = Modifier.size(16.dp))
-                Text("New project", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
+        // G1: the dark "+ New project" pill, bottom-right; hides while the list scrolls down, returns on scroll up.
+        com.allternit.feature.artifacts.LibraryNewPill("New project", "projectsNew", hidden = newHidden) {
+            val prefs = context.getSharedPreferences("allternit_projects", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(EXPLAINER_KEY, false)) explainerOpen = true else newOpen = true
         }
         if (introOpen) IntroSheet(
             title = "Keep each job in one place.",

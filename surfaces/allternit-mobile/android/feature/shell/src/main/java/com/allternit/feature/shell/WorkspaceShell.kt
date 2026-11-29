@@ -646,6 +646,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         }
                     },
             ) {
+                // G1: the wordmark's pages menu in the 4 main modes uses the drawer rows' destinations.
+                val pagesOfMode = remember(mode) { modePages(mode) { row -> page = ShellPage.Section(row) } }
+                CompositionLocalProvider(com.allternit.feature.artifacts.LocalModePages provides pagesOfMode) {
                 Box(Modifier.fillMaxSize().then(if (drawerOpen || hubOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
                     when (val current = page) {
                         ShellPage.Home -> if (mode == ShellMode.Bots) {
@@ -957,6 +960,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null)
                         }
                     }
+                }
                 }
                 if (p > 0f) {
                     // The visible page strip: tap closes the drawer.
