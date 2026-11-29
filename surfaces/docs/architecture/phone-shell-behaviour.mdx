@@ -44,7 +44,7 @@ The rail is the drawer, and it lists sessions only.
 - **Contents.** The wordmark, **Needs you**, search, **Recents** with **View all**, then one row per session (the mode icon and an unread dot). Your account is at the bottom left and the **New chat** pill at the bottom right. There is no mode switcher in the rail.
 - **Pages.** Projects, Artifacts, Automation Tasks and Catalog (and, in ACI, MCP Apps, Extensions, Computers and Teach) are in the mode's pages menu (see Headers). The Home pages menu also holds **Meetings** and **Phones**. The Desktop rail keeps its page rows.
 - **Pull to search.** Pull the session list down. The search button grows into a blue **Search** pill, with one haptic at the threshold. Release to open search at the top of the screen with the rail at full width and the keyboard up. On iOS, search opens as a full-screen cover and pull-to-refresh is gone.
-- **Hold to preview.** Hold a session row. The row lifts with a preview of its last messages, the background blurs, and a menu opens under it: **Pin**, **Rename**, **Share**, **Move to project** and **Archive**. On iOS the hold is on the rail rows first, and **Move to project** is hidden until it has a handler. Other session lists follow.
+- **Hold to preview.** Hold a session row. The row lifts with a preview of its last messages, the background blurs, and a menu opens under it: **Pin**, **Rename**, **Share**, **Move to project**, **Archive** and, at the bottom in red, **Delete**. Delete always asks you to confirm first (iOS shows a dialog; the web phone uses hold-to-confirm). It works on the rail rows and on session overview cards. **Move to project** is hidden until it has a handler. On Android, Delete stays in the card's **⋯** menu (hold-to-delete strip), and Bots rail rows have no Delete because a bot is not a session.
 
 ## Headers
 
@@ -57,7 +57,7 @@ Every phone header is one row, with no capsule behind it.
 
 ## Search
 
-Search uses one placement everywhere: the field drops in at the very top under the status bar, the page slides down one row, the keyboard comes up, and **Cancel** closes it. It covers Bots, Projects, Artifacts, Code sessions, Settings, Catalog, Computers, MCP Apps and ACI Extensions. The rail uses the same field inside the rail. On the web phone the section-level search in `PhoneSectionChrome` is still inline for now. On Android the Artifacts view uses the top field and other screens still use the full-screen search.
+Search uses one placement everywhere: the field drops in at the very top under the status bar, the page slides down one row, the keyboard comes up, and **Cancel** closes it. It covers Bots, Projects, Artifacts, Code sessions, Settings, Catalog, Computers, MCP Apps and ACI Extensions. The rail uses the same field inside the rail. On the web phone, the search button in a section's floating bar (Automation Tasks, Overview) opens the same top field. On Android every screen in this list uses the top field.
 
 ## Artifacts filter
 
