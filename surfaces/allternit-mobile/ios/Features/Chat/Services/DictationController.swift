@@ -130,14 +130,22 @@ final class DictationController: ObservableObject {
             || AVAudioApplication.shared.recordPermission == .undetermined
     }
 
-    /// Speech + mic authorization; returns false (with `errorMessage` set)
-    /// when either is denied.
-    private func requestAuthorization() async -> Bool {
-        let speechStatus = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
-            SFSpeechRecognizer.requestAuthorization { status in
+    /// Runs the TCC speech request off the main actor. TCC invokes the
+    /// callback on a background queue; a closure created inside this
+    /// @MainActor class would inherit MainActor isolation and trap in the
+    /// Swift 6 runtime isolation check (_dispatch_assert_queue_fail).
+    nonisolated static func speechAuthorizationStatus() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in
                 continuation.resume(returning: status)
             }
         }
+    }
+
+    /// Speech + mic authorization; returns false (with `errorMessage` set)
+    /// when either is denied.
+    private func requestAuthorization() async -> Bool {
+        let speechStatus = await Self.speechAuthorizationStatus()
         guard speechStatus == .authorized else {
             errorMessage = "Speech recognition is off. Enable it in Settings to dictate messages."
             return false
