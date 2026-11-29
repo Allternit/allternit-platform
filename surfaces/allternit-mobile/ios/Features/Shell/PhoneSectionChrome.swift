@@ -289,7 +289,7 @@ struct PhoneFilterGroupTitle: View {
 }
 
 private struct PhoneMenuCloseKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
+    nonisolated(unsafe) static let defaultValue: (() -> Void)? = nil
 }
 
 extension EnvironmentValues {
