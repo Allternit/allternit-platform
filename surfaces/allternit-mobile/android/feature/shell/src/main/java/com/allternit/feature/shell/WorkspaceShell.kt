@@ -629,7 +629,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     .background(c.bgPrimary),
             ) {
                 // G1: the wordmark's pages menu in the 4 main modes uses the drawer rows' destinations.
-                val pagesOfMode = remember(mode) { modePages(mode) { row -> page = ShellPage.Section(row) } }
+                val meetingsOn = com.allternit.feature.meetings.MeetingsStore.isEnabled
+                val pagesOfMode = remember(mode, meetingsOn) { modePages(mode, meetingsOn) { row -> page = ShellPage.Section(row) } }
                 CompositionLocalProvider(com.allternit.feature.artifacts.LocalModePages provides pagesOfMode) {
                 Box(Modifier.fillMaxSize().then(if (drawerOpen || hubOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
                     when (val current = page) {
