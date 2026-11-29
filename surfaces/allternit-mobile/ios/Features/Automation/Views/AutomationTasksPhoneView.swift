@@ -2,9 +2,11 @@ import SwiftUI
 import UIKit
 
 /// Automation Tasks as the web phone draws it (allternit-ai
-/// src/views/tasks/AutomationTasksView.tsx with `phoneChrome`): ☰ · title · a
-/// filter button whose sheet holds Type, Sort by and View; the keep-awake card;
-/// List, Graph or Calendar; and a floating search + "New task" bar.
+/// src/views/tasks/AutomationTasksView.tsx with `phoneChrome`), on the one
+/// phone header standard (batch 2): ☰ and the capsule Search · Filter · View,
+/// the block title, one row of status pills (All, Scheduled, Running, Paused)
+/// with the sliding highlight, a one-line computer row, the list right under,
+/// View cycling List → Grid → Calendar, and the dark New task pill.
 ///
 /// Data: goals, routines and loops from allternit-api `/api/v1/automation/*`
 /// (AutomationClient); heartbeats are the scheduler's cron jobs
@@ -15,16 +17,18 @@ struct AutomationTasksPhoneView: View {
 
     @StateObject private var store = AutomationStore()
     @State private var barHidden = false
+    @State private var searching = false
+    @State private var filterOpen = false
+    @AppStorage("allternit.automation.layout") private var layoutRaw = AutomationLayout.list.rawValue
+    @State private var statusTab: StatusTab = .all
     @State private var introShowing = false
     @ObservedObject private var cron = CronJobStore.shared
     @ObservedObject private var bots = BotModeStore.shared
     @ObservedObject private var agentHub = AgentHubStore.shared
 
-    @AppStorage("allternit.botRoutines.view") private var routinesViewRaw = RoutinesView.list.rawValue
     @State private var activeTab: TaskTab = .all
     @State private var sortBy: TaskSort = .date
     @State private var searchQuery = ""
-    @State private var keepAwake = true
     @State private var loops: [AutomationLoop] = []
     @State private var isLoading = false
     @State private var error: String? = nil
@@ -33,7 +37,6 @@ struct AutomationTasksPhoneView: View {
     @State private var runningTaskId: String? = nil
     @State private var selectedTask: AutomationTaskItem? = nil
     @State private var selectedRoutine: RoutineSelection? = nil
-    @State private var isFilterPresented = false
     @State private var newTask: NewTask? = nil
     /// The agent whose heartbeats are open on the Agent Heartbeats tab.
     @State private var selectedHeartbeatAgent: String? = nil
@@ -73,18 +76,49 @@ struct AutomationTasksPhoneView: View {
         }
     }
 
+    /// The one pill row (SPEC 4).
+    enum StatusTab: String, CaseIterable {
+        case all, scheduled, running, paused
+        var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    }
+
+    /// View cycles List → Grid → Calendar.
+    enum AutomationLayout: String, CaseIterable {
+        case list, grid, calendar
+        var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+        /// Phosphor List / SquaresFour / CalendarBlank.
+        var icon: String {
+            switch self {
+            case .list: return "list.bullet"
+            case .grid: return "square.grid.2x2"
+            case .calendar: return "calendar"
+            }
+        }
+        var next: AutomationLayout {
+            let all = Self.allCases
+            return all[((all.firstIndex(of: self) ?? 0) + 1) % all.count]
+        }
+    }
+
     enum TaskSort: String, CaseIterable {
         case date, name, type
         var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
     }
 
-    /// ROUTINES_VIEWS (RoutinesSchedule.tsx), same storage key as the web.
-    enum RoutinesView: String, CaseIterable {
-        case list, graph, calendar
-        var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
-    }
+    private var layout: AutomationLayout { AutomationLayout(rawValue: layoutRaw) ?? .list }
 
-    private var routinesView: RoutinesView { RoutinesView(rawValue: routinesViewRaw) ?? .list }
+    /// A task's place under the status pills.
+    private func matches(_ task: AutomationTaskItem, _ tab: StatusTab) -> Bool {
+        let running = runningTaskId == task.id || task.status == "running"
+        switch tab {
+        case .all: return true
+        case .running: return running
+        case .paused: return !task.isActive && !running
+        case .scheduled:
+            let hasSchedule = !(task.schedule ?? "").isEmpty || task.nextRun != nil || task.targetDate != nil
+            return task.isActive && !running && hasSchedule
+        }
+    }
 
     // MARK: - Unified tasks
 
@@ -144,6 +178,7 @@ struct AutomationTasksPhoneView: View {
         // Ties keep their order (goals first), as the web's stable sort does.
         let rows = tasks
             .filter { activeTab == .all || $0.type.rawValue == activeTab.rawValue }
+            .filter { matches($0, statusTab) }
             .filter { query.isEmpty || $0.name.lowercased().contains(query) || $0.description.lowercased().contains(query) }
         return rows.enumerated()
             .sorted { left, right in
@@ -196,59 +231,86 @@ struct AutomationTasksPhoneView: View {
     // MARK: - Body
 
     var body: some View {
-        NavigationStack {
-            PolishedTabPage(
-                title: "Automation Tasks",
-                description: "Goals, routines and loops that run on your computer and report back.",
-                introKey: .automation,
-                hero: { AutomationIntroHero() }
-            ) {
-                VStack(alignment: .leading, spacing: 12) {
-                    if noComputer { NeedsComputerLine(text: "Automation tasks run on your computer", style: .card) }
-                    if let error { errorBanner(error) }
-                    if let actionError = store.actionError { errorBanner(actionError) }
-                    typeAndViewBar
-                    if !noComputer { keepAwakeBanner }
-                    SectionLabel("Your tasks")
-                    mainContent
+        ZStack(alignment: .bottom) {
+            NavigationStack {
+                PolishedTabPage(
+                    title: "Automation",
+                    introKey: .automation,
+                    hero: { AutomationIntroHero() }
+                ) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        statusPills
+                        if noComputer { computerLine }
+                        if let error { errorBanner(error) }
+                        if let actionError = store.actionError { errorBanner(actionError) }
+                        mainContent
+                    }
                 }
-            }
-            .refreshable { await loadAll() }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    PhoneMenuButton(round: true, onOpen: { openLibraryDrawer($isSidebarOpen) })
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await loadAll() }
+                .phoneTopSearch(active: $searching, query: $searchQuery, placeholder: "Search automation tasks")
+                // The docked title stops left of the three-icon capsule.
+                .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        PhoneMenuButton(round: true, onOpen: { openLibraryDrawer($isSidebarOpen) })
+                            .opacity(introShowing ? 0 : 1)
+                            .allowsHitTesting(!introShowing)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        // The capsule: Search, an empty 44 pt slot (the Filter
+                        // button is the overlay below so its menu can grow out
+                        // of it), then View (List → Grid → Calendar).
+                        HStack(spacing: 8) {
+                            Button {
+                                Haptics.light()
+                                filterOpen = false
+                                searching = true
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 17))
+                                    .foregroundColor(Color("TextPrimary"))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Search automation tasks")
+                            Color.clear.frame(width: 44, height: 44)
+                            PhoneCapsuleIcon(systemName: layout.next.icon, label: "Show as \(layout.next.label.lowercased())") {
+                                withAnimation(.easeOut(duration: 0.16)) { layoutRaw = layout.next.rawValue }
+                            }
+                            .accessibilityValue(layout.label)
+                            .accessibilityIdentifier("phoneViewButton")
+                            .frame(width: 44, height: 44)
+                        }
                         .opacity(introShowing ? 0 : 1)
                         .allowsHitTesting(!introShowing)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    GlassCircleButton(systemImage: filtersOn ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease",
-                                      label: "Filter and sort", size: 36) { isFilterPresented = true }
-                        .opacity(introShowing ? 0 : 1)
-                        .allowsHitTesting(!introShowing)
+                    }
                 }
             }
-        }
-        .overlay(alignment: .bottom) {
-            LibraryFloatingBar(
-                query: $searchQuery,
-                placeholder: "Search automation tasks",
-                newLabel: "New task",
-                wide: .new,
-                glass: true,
-                newMenu: {
-                    Button { newTask = NewTask(kind: activeKind ?? .routine) } label: { Label("Set up manually", systemImage: "plus") }
-                    Button(action: startWithAssistant) { Label("Create with Assistant", systemImage: "cpu") }
+            PhoneNewPill(title: "New task", hidden: barHidden) { newTask = NewTask(kind: activeKind ?? .routine) }
+                .opacity(introShowing ? 0 : 1)
+                .allowsHitTesting(!introShowing)
+            if !(searching || !searchQuery.isEmpty) {
+                PhoneFilterMenu(open: $filterOpen, dot: filtersOn, accessibilityLabelText: "Filter automation tasks", trailingOffset: 52) {
+                    PhoneFilterGroupTitle(title: "Type")
+                    ForEach(TaskTab.allCases, id: \.self) { tab in
+                        PhoneFilterRow(title: tab.label, icon: tab.icon, selected: activeTab == tab) { activeTab = tab }
+                    }
+                    PhoneFilterGroupTitle(title: "Sort by")
+                    ForEach(TaskSort.allCases, id: \.self) { sort in
+                        PhoneFilterRow(title: sort.label, selected: sortBy == sort) { sortBy = sort }
+                    }
+                    PhoneFilterGroupTitle(title: "New")
+                    PhoneFilterRow(title: "Create with Assistant", icon: "cpu", selected: false, action: startWithAssistant)
                 }
-            )
-            .hidesOnScroll(barHidden)
-            .opacity(introShowing ? 0 : 1)
-            .allowsHitTesting(!introShowing)
+                .opacity(introShowing ? 0 : 1)
+                .allowsHitTesting(!introShowing)
+            }
         }
+        .background(Color("BgPrimary").ignoresSafeArea())
         .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .tracksScrollForHide($barHidden)
-        .sheet(isPresented: $isFilterPresented) {
-            AutomationFilterSheet(activeTab: $activeTab, sortBy: $sortBy, routinesViewRaw: $routinesViewRaw)
-        }
         .sheet(item: $newTask, onDismiss: { Task { await loadAll() } }) { new in
             AutomationWizardSheet(
                 store: store,
@@ -284,50 +346,26 @@ struct AutomationTasksPhoneView: View {
     // MARK: - Chrome
 
     /// `filtersOn`: the filter button's dot.
-    private var filtersOn: Bool { activeTab != .all || sortBy != .date || routinesView != .list }
+    private var filtersOn: Bool { activeTab != .all || sortBy != .date }
 
-    /// Desktop's tab strip and List / Graph / Calendar switch, on the screen
-    /// rather than behind the filter button.
-    private var typeAndViewBar: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            FilterPills(
-                items: TaskTab.allCases.map {
-                    .init(id: $0, title: $0.label, icon: $0.icon, accessibilityID: "automationTab\($0.rawValue)")
-                },
-                selection: $activeTab
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Task type")
-            .padding(.horizontal, -14)
-            SlidingSegmented(
-                items: RoutinesView.allCases.map { .init(id: $0.rawValue, title: $0.label) },
-                selection: $routinesViewRaw
-            )
-        }
+    /// ONE row of status pills with the sliding highlight (Artifacts').
+    private var statusPills: some View {
+        FilterPills(
+            items: StatusTab.allCases.map {
+                .init(id: $0, title: $0.label, accessibilityID: "automationStatus\($0.rawValue)")
+            },
+            selection: $statusTab
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Task status")
+        .padding(.horizontal, -14)
     }
 
-    private var keepAwakeBanner: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: "calendar.badge.checkmark")
-                    .font(.system(size: 16))
-                    .foregroundColor(Color("AccentPrimary"))
-                Text("Automation tasks only run while your computer is awake and online.")
-                    .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 8) {
-                Text("Keep awake")
-                    .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
-                AutomationToggleSwitch(isOn: $keepAwake, label: "Keep awake")
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
+    /// "N tasks need a computer · Connect": one line, Connect opens the flow.
+    private var computerLine: some View {
+        let n = tasks.count
+        let text = n == 0 ? "Tasks need a computer" : (n == 1 ? "1 task needs a computer" : "\(n) tasks need a computer")
+        return NeedsComputerLine(text: text, style: .line)
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -409,34 +447,11 @@ struct AutomationTasksPhoneView: View {
     /// `routineViews` on, so the view switch applies to every tab.
     @ViewBuilder
     private var mainContent: some View {
-        switch (routinesView, activeTab) {
-        case (.graph, .routine):
-            AutomationRoutinesGraph(
-                routines: scheduledRoutines,
-                isLoaded: !isLoading,
-                selectedId: selectedRoutine?.id,
-                onSelect: { selectedRoutine = RoutineSelection(id: $0.id) },
-                onRunNow: { routine in Task { await runRoutineNow(routine) } },
-                onNew: { newTask = NewTask(kind: .routine) }
-            )
-        case (.calendar, .routine):
-            AutomationRoutinesCalendar(
-                routines: scheduledRoutines,
-                store: store,
-                onNew: { cron, day in newTask = NewTask(kind: .routine, cron: cron, targetDate: Self.ymd(day)) }
-            )
-        case (.graph, _):
-            AutomationTasksGraph(
-                tasks: filteredTasks,
-                allTasks: tasks,
-                kind: activeKind,
-                isLoaded: !isLoading || !tasks.isEmpty,
-                runningId: runningTaskId,
-                onOpen: { selectedTask = $0 },
-                onRunNow: { task in Task { await runNow(task) } }
-            )
+        switch (layout, activeTab) {
         case (.calendar, _):
-            AutomationTasksCalendar(tasks: filteredTasks, kind: activeKind, runningId: runningTaskId, actions: actions)
+            AutomationMonthCalendar(tasks: filteredTasks, onOpen: { selectedTask = $0 })
+        case (.grid, _):
+            taskGrid
         case (.list, .heartbeat):
             if let id = selectedHeartbeatAgent, let agent = agentHub.agent(withId: id) {
                 HeartbeatSchedulerView(agent: agent, onClose: { selectedHeartbeatAgent = nil })
@@ -471,7 +486,8 @@ struct AutomationTasksPhoneView: View {
     /// Routines as run rows; routines nothing can run (no bot and no chat
     /// to post into) keep their card.
     private var routineList: some View {
-        let rows = visibleRoutines.filter(\.hasRunner)
+        let shownIds = Set(filteredTasks.map(\.id))
+        let rows = visibleRoutines.filter { $0.hasRunner && shownIds.contains($0.id) }
         let runnable = Set(rows.map(\.id))
         let needBot = filteredTasks.filter { ($0.agentId ?? "").isEmpty && !runnable.contains($0.id) }
         return VStack(spacing: 24) {
@@ -539,6 +555,26 @@ struct AutomationTasksPhoneView: View {
                     ? "Tap New task to set up your first Goal, Routine or Loop."
                     : "Try another search or type."
             )
+        }
+    }
+
+    /// Grid: two columns of the same cards.
+    @ViewBuilder
+    private var taskGrid: some View {
+        let shown = filteredTasks
+        if shown.isEmpty {
+            taskCards
+        } else {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)], spacing: 12) {
+                ForEach(shown, id: \.key) { task in
+                    AutomationTaskCard(
+                        task: task,
+                        isRunning: runningTaskId == task.id,
+                        onOpen: { selectedTask = task },
+                        onRunNow: { Task { await runNow(task) } }
+                    )
+                }
+            }
         }
     }
 
@@ -1346,70 +1382,133 @@ private struct AutomationIntroHero: View {
     }
 }
 
-// MARK: - Filter sheet
 
-/// The filter button's sheet (QuietMenu on a phone): Type, Sort by, View, each
-/// row checked when on; a pick closes it.
-private struct AutomationFilterSheet: View {
-    @Binding var activeTab: AutomationTasksPhoneView.TaskTab
-    @Binding var sortBy: AutomationTasksPhoneView.TaskSort
-    @Binding var routinesViewRaw: String
-    @Environment(\.dismiss) private var dismiss
+// MARK: - Month calendar (View → Calendar)
+
+/// A simple month grid: a dot marks each day a task runs (its schedule's
+/// occurrences, a goal's target day, or, with no schedule, its next-run day).
+/// Tapping a day lists that day's tasks under the grid.
+private struct AutomationMonthCalendar: View {
+    let tasks: [AutomationTaskItem]
+    let onOpen: (AutomationTaskItem) -> Void
+
+    @State private var month = Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: Date())) ?? Date()
+    @State private var picked: Date? = nil
+    private let cal = Calendar.current
+
+    private var monthEnd: Date { cal.date(byAdding: .month, value: 1, to: month) ?? month }
+
+    /// Tasks by the first instant of each day they run in this month.
+    private var byDay: [Date: [AutomationTaskItem]] {
+        var out: [Date: [AutomationTaskItem]] = [:]
+        for task in tasks {
+            var days = Set<Date>()
+            for at in AutomationScheduleLogic.occurrences(task, from: month, to: monthEnd, limit: 200) {
+                days.insert(cal.startOfDay(for: at))
+            }
+            if days.isEmpty, let day = AutomationScheduleLogic.goalDay(task) { days.insert(cal.startOfDay(for: day)) }
+            if days.isEmpty, let next = libraryParseDate(task.nextRun) { days.insert(cal.startOfDay(for: next)) }
+            for day in days where day >= month && day < monthEnd { out[day, default: []].append(task) }
+        }
+        return out
+    }
+
+    private var cells: [Date?] {
+        let first = cal.component(.weekday, from: month) - cal.firstWeekday
+        let lead = (first + 7) % 7
+        let count = cal.range(of: .day, in: .month, for: month)?.count ?? 30
+        return Array(repeating: nil, count: lead) + (0..<count).map { cal.date(byAdding: .day, value: $0, to: month) }
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                section("Type")
-                ForEach(AutomationTasksPhoneView.TaskTab.allCases, id: \.self) { tab in
-                    row(tab.label, checked: activeTab == tab) { activeTab = tab }
-                }
-                Divider().background(Color("BorderSubtle")).padding(.vertical, 6)
-                section("Sort by")
-                ForEach(AutomationTasksPhoneView.TaskSort.allCases, id: \.self) { sort in
-                    row(sort.label, checked: sortBy == sort) { sortBy = sort }
-                }
-                Divider().background(Color("BorderSubtle")).padding(.vertical, 6)
-                section("View")
-                ForEach(AutomationTasksPhoneView.RoutinesView.allCases, id: \.self) { view in
-                    row(view.label, checked: routinesViewRaw == view.rawValue) { routinesViewRaw = view.rawValue }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-        }
-        .presentationDetents([.height(640), .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(24)
-        .presentationBackground(Color("BgPanel"))
-    }
-
-    private func section(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 13))
-            .foregroundColor(Color("TextTertiary"))
-            .padding(.vertical, 6)
-    }
-
-    private func row(_ title: String, checked: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-            dismiss()
-        } label: {
+        let marks = byDay
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(title)
-                    .font(.system(size: 16))
+                Text(month.formatted(.dateTime.month(.wide).year()))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Color("TextPrimary"))
                 Spacer()
-                if checked {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 12))
+                stepButton("chevron.left", "Previous month", -1)
+                stepButton("chevron.right", "Next month", 1)
+            }
+            HStack(spacing: 0) {
+                ForEach(Array(cal.veryShortWeekdaySymbols.enumerated()), id: \.offset) { _, name in
+                    Text(name)
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundColor(Color("TextTertiary"))
+                        .frame(maxWidth: .infinity)
                 }
             }
-            .frame(minHeight: 44)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 4) {
+                ForEach(Array(cells.enumerated()), id: \.offset) { _, day in
+                    if let day { dayCell(day, marks: marks[day]?.count ?? 0) } else { Color.clear.frame(height: 44) }
+                }
+            }
+            if let picked {
+                let list = marks[picked] ?? []
+                Text(picked.formatted(.dateTime.weekday(.wide).month().day()))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color("TextSecondary"))
+                    .padding(.top, 4)
+                if list.isEmpty {
+                    Text("Nothing scheduled")
+                        .font(.system(size: 14))
+                        .foregroundColor(Color("TextTertiary"))
+                }
+                ForEach(list, id: \.key) { task in
+                    Button { onOpen(task) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: task.type.icon).foregroundColor(task.type.tint).frame(width: 20)
+                            Text(task.name).font(.system(size: 15)).foregroundColor(Color("TextPrimary")).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PolishTokens.neutralFill))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func stepButton(_ icon: String, _ label: String, _ delta: Int) -> some View {
+        Button {
+            Haptics.light()
+            month = cal.date(byAdding: .month, value: delta, to: month) ?? month
+            picked = nil
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func dayCell(_ day: Date, marks: Int) -> some View {
+        let isToday = cal.isDateInToday(day)
+        let on = picked.map { cal.isDate($0, inSameDayAs: day) } ?? false
+        return Button {
+            Haptics.selection()
+            picked = on ? nil : day
+        } label: {
+            VStack(spacing: 3) {
+                Text("\(cal.component(.day, from: day))")
+                    .font(.system(size: 15, weight: isToday ? .bold : .regular))
+                    .foregroundColor(on ? Color("BgPrimary") : Color("TextPrimary"))
+                Circle()
+                    .fill(marks > 0 ? (on ? Color("BgPrimary") : Color("AccentPrimary")) : Color.clear)
+                    .frame(width: 5, height: 5)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Circle().fill(on ? Color("TextPrimary") : Color.clear).frame(width: 40, height: 40))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(checked ? .isSelected : [])
+        .accessibilityLabel(day.formatted(.dateTime.month().day()) + (marks > 0 ? ", \(marks) scheduled" : ""))
     }
 }
