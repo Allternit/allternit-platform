@@ -69,6 +69,8 @@ import kotlinx.coroutines.launch
 import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.InlineEmpty
+import androidx.compose.ui.semantics.contentDescription
+import com.allternit.feature.artifacts.LibraryNewPill
 
 /*
  * Code mode (iOS CodeModeView, CodeOverviewSheet, PhoneCodeSessionsView, CodeRuntimePairingView).
@@ -315,7 +317,7 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
         }) else null,
         // G1: no New in the header; the dark "+ New session" pill bottom-right hides while the list scrolls down.
         overlay = if (onNewSession != null) ({
-            com.allternit.feature.artifacts.LibraryNewPill("New session", "codeOverviewNewSession", hidden = rememberListScrollHidden(listState), onClick = onNewSession)
+            LibraryNewPill("New session", "codeOverviewNewSession", hidden = rememberListScrollHidden(listState), onClick = onNewSession)
         }) else null,
         dockScroll = rememberDockOffset(listState)) {
         deleteError?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("codeOverviewDeleteError")) }

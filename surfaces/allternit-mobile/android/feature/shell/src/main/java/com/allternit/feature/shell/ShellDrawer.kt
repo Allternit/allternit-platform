@@ -70,9 +70,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedScroll
-import androidx.compose.ui.input.nestedScroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedScroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import com.allternit.core.design.AllternitStatic
@@ -723,22 +723,21 @@ internal fun rememberHoldFor(
     return com.allternit.core.design.rememberSessionHold(
         title = s.title,
         actions = {
-            val design = com.allternit.core.design.R.drawable
             val pinned = s.id in RailPinPrefs.pinned(context)
             buildList {
-                add(com.allternit.core.design.SessionHoldAction(if (pinned) "Unpin" else "Pin", if (pinned) design.ph_push_pin_slash else design.ph_push_pin) {
+                add(com.allternit.core.design.SessionHoldAction(if (pinned) "Unpin" else "Pin", if (pinned) DesignR.drawable.ph_push_pin_slash else DesignR.drawable.ph_push_pin) {
                     val now = RailPinPrefs.pinned(context)
                     RailPinPrefs.set(context, if (pinned) now - s.id else now + s.id)
                     onPinChanged()
                 })
-                if (editable && onRename != null) add(com.allternit.core.design.SessionHoldAction("Rename", design.ph_note_pencil) { onRename() })
-                add(com.allternit.core.design.SessionHoldAction("Share", design.ph_export) {
+                if (editable && onRename != null) add(com.allternit.core.design.SessionHoldAction("Rename", DesignR.drawable.ph_note_pencil) { onRename() })
+                add(com.allternit.core.design.SessionHoldAction("Share", DesignR.drawable.ph_export) {
                     scope.launch {
                         shareHeldSession(context, s)?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
                     }
                 })
-                if (editable && onArchive != null) add(com.allternit.core.design.SessionHoldAction("Archive", design.ph_tray) { onArchive() })
-                onDelete?.let { del -> add(com.allternit.core.design.SessionHoldAction("Delete", design.ph_trash, destructive = true) { del() }) }
+                if (editable && onArchive != null) add(com.allternit.core.design.SessionHoldAction("Archive", DesignR.drawable.ph_tray) { onArchive() })
+                onDelete?.let { del -> add(com.allternit.core.design.SessionHoldAction("Delete", DesignR.drawable.ph_trash, destructive = true) { del() }) }
             }
         },
         load = { loadHoldLines(s.id) },

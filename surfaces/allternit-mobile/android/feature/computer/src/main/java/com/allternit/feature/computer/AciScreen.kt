@@ -89,6 +89,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import com.allternit.feature.artifacts.LibraryNewPill
 
 /** What the shell hands ACI mode (iOS ACITabView's bindings). */
 data class AciHost(
@@ -547,8 +550,8 @@ internal fun rememberAciScrollHidden(scroll: ScrollState): Boolean {
  */
 @Composable
 internal fun AciNewPill(label: String, testTag: String, hidden: Boolean, onClick: () -> Unit) {
-    Box(Modifier.fillMaxSize().consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars)) {
-        com.allternit.feature.artifacts.LibraryNewPill(label, testTag, hidden = hidden, onClick = onClick)
+    Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.navigationBars)) {
+        LibraryNewPill(label, testTag, hidden = hidden, onClick = onClick)
     }
 }
 

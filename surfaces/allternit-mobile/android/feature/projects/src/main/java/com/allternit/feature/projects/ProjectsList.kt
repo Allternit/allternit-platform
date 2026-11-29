@@ -103,6 +103,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.CompositionLocalProvider
 import com.allternit.core.design.DockLeadState
 import com.allternit.core.design.LocalDockLeadState
+import com.allternit.feature.artifacts.LibraryNewPill
 
 /** Where a project screen sends the person outside the Projects section (the shell owns chat). */
 class ProjectsNav(
@@ -350,7 +351,7 @@ fun ProjectsListScreen(
             }
         }
         // G1: the dark "+ New project" pill, bottom-right; hides while the list scrolls down, returns on scroll up.
-        com.allternit.feature.artifacts.LibraryNewPill("New project", "projectsNew", hidden = newHidden) {
+        LibraryNewPill("New project", "projectsNew", hidden = newHidden) {
             val prefs = context.getSharedPreferences("allternit_projects", Context.MODE_PRIVATE)
             if (!prefs.getBoolean(EXPLAINER_KEY, false)) explainerOpen = true else newOpen = true
         }
