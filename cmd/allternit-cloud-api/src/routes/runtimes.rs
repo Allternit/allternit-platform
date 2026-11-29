@@ -4,7 +4,7 @@
 //! `cli-catalog.json` allternit-api embeds (`cmd/allternit-api/src/cli_catalog.rs`),
 //! included at build time the way `gateway_catalog.rs` includes its JSON.
 //!
-//! Public (no sign-in) and static: `{version, runtimes}` with a strong ETag
+//! Public (no sign-in) and static: `{version, runtimes, choices}` with a strong ETag
 //! (SHA-256 of the file, the same value allternit-api sends) and
 //! `Cache-Control: public, max-age=3600`; `If-None-Match` answers 304. There
 //! is no `installed` here: what is installed is known only on the user's
@@ -43,6 +43,7 @@ fn body() -> &'static Value {
         json!({
             "version": raw.get("version").cloned().unwrap_or(Value::Null),
             "runtimes": raw.get("runtimes").cloned().unwrap_or_else(|| json!([])),
+            "choices": raw.get("choices").cloned().unwrap_or_else(|| json!([])),
         })
     })
 }
@@ -400,6 +401,10 @@ mod tests {
         let runtimes = body()["runtimes"].as_array().expect("runtimes[]");
         assert!(runtimes.len() >= 30, "{} runtimes", runtimes.len());
         assert!(runtimes.iter().any(|r| r["id"] == "allternit"));
+        let choices = body()["choices"].as_array().expect("choices[]");
+        let cli = choices.iter().filter(|c| c["kind"] == "cli").count();
+        assert_eq!(cli, runtimes.iter().filter(|r| !r["tool"].is_null()).count());
+        assert_eq!(choices.iter().filter(|c| c["kind"] == "cloud").count(), 1);
     }
 
     #[tokio::test]

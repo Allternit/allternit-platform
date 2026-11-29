@@ -117,6 +117,17 @@ curl http://127.0.0.1:8013/v1/models \
 | `quality_tier` | string | Catalog quality tier. |
 | `pricing` | object | `input_cents_per_1m` and `output_cents_per_1m`. |
 
+## Thinking levels (Cloud API and runtime gateway)
+
+`GET /api/v1/models/thinking` returns the shared thinking table: each vendor's word and level labels, and the levels and default for each model pattern. Pickers match a model id against it (lowercase, `.` read as `-`, any `provider/` prefix dropped, a trailing `*` as a prefix, first match wins).
+
+- **Cloud API:** public, no sign-in. The body is the table file unchanged, with a strong `ETag` and `Cache-Control: public, max-age=3600`. Send the ETag in `If-None-Match` to get `304 Not Modified`. Web and phones read it here with no computer.
+- **Runtime gateway:** the same table, served on the computer.
+
+```bash
+curl -i https://<cloud-api>/api/v1/models/thinking
+```
+
 ## Policy aliases
 
 Policy aliases (runtime gateway) are not returned by `/v1/models`. Pass one as the `model` of a chat completion to trigger the gateway's benchmark-weighted router, which picks a concrete provider/model pair and derives a cross-provider fallback chain.
