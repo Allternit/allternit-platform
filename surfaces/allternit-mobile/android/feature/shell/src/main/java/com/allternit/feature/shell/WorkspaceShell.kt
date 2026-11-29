@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -109,7 +109,7 @@ private sealed interface ShellPage {
 /**
  * The signed-in shell (iOS MainWorkspaceView, PWA PhoneShell): one page fills the screen, no
  * bottom bar. The drawer is min(80%, 360dp) wide (iOS sidebarWidth), springs in from the left (☰ tap or a pan from
- * the left edge), and the page pushes right with it, scaled to 0.94 with rounded corners.
+ * the left edge), and the page pushes right with it at full size (no scale), keeping the phone corner radius, a thin edge and a light dim.
  * ☰ opens only the drawer; its mode orb opens the four-mode pill. Only a hold on the composer (or
  * ACI) mode orb opens the Shelves hub.
  *
@@ -613,20 +613,32 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     flingBehavior = fling,
                 ),
         ) {
-            // The page: pushed right, scaled from its left edge, corners rounding as it moves.
+            // The page: pushed right by the drawer width at full size (Claude recording), corners rounding as it moves.
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = p * 300.dp.toPx()
-                        val s = 1f - 0.08f * p
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = TransformOrigin(0f, 0.5f)
+                        translationX = offset
                         shape = if (p > 0f) RoundedCornerShape((38 * p).dp) else RectangleShape
                         clip = p > 0f
                     }
-                    .background(c.bgPrimary),
+                    .background(c.bgPrimary)
+                    .drawWithContent {
+                        drawContent()
+                        if (p > 0f) {
+                            drawRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.07f * p))
+                            // Thin edge on top of the content, following the rounded corners.
+                            val r = (38 * p).dp.toPx()
+                            val w = 1.dp.toPx()
+                            drawRoundRect(
+                                color = c.borderSubtle,
+                                topLeft = androidx.compose.ui.geometry.Offset(w / 2, w / 2),
+                                size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(w),
+                            )
+                        }
+                    },
             ) {
                 Box(Modifier.fillMaxSize().then(if (drawerOpen || hubOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
                     when (val current = page) {
