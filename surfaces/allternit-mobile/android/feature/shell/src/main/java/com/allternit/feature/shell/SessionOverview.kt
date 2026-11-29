@@ -87,6 +87,10 @@ import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.Haptics
+import com.allternit.core.design.SessionCard
+import com.allternit.core.design.SessionCardLayout
+import com.allternit.core.design.SessionCardModel
+import com.allternit.core.design.SessionCardTone
 import com.allternit.core.design.R as DesignR
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -96,6 +100,25 @@ internal enum class OverviewLayout(val raw: String, val label: String, val icon:
     List("list", "List", com.allternit.core.design.R.drawable.ph_list),
     Grid("grid", "Grid", com.allternit.core.design.R.drawable.ph_squares_four),
     Deck("deck", "Deck", com.allternit.core.design.R.drawable.ph_stack),
+}
+
+/** The one layout button: its icon shows the CURRENT layout and a tap cycles List -> Grid -> Deck (iOS OverviewLayoutSwitch). */
+@Composable
+private fun OverviewLayoutButton(current: OverviewLayout, onPick: (OverviewLayout) -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val all = OverviewLayout.entries
+    val next = all[(all.indexOf(current) + 1) % all.size]
+    Box(
+        Modifier.size(44.dp).testTag("overviewLayoutCycle")
+            .clickable(role = Role.Button) {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                onPick(next)
+            }
+            .semantics { contentDescription = "Layout: ${current.label}. Show as ${next.label.lowercase()}" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painterResource(current.icon), null, tint = AllternitTheme.colors.textSecondary, modifier = Modifier.size(20.dp))
+    }
 }
 
 /** All · Pinned · Archived (iOS OverviewView). */
@@ -352,7 +375,7 @@ internal fun SessionOverviewScreen(
                             }
                         }
                     }
-                    com.allternit.feature.artifacts.LayoutCycleButton(OverviewLayout.entries, layout, { it.label }, { setLayout(it) })
+                    OverviewLayoutButton(layout, onPick = { setLayout(it) })
                     if (hasOptions) Box {
                         PhoneIconButton(com.allternit.core.design.R.drawable.ph_dots_three, "Recents options", testTag = "recentsOptions", iconSize = 20) { optionsOpen = true }
                         DropdownMenu(
@@ -735,18 +758,43 @@ private fun OverviewListRow(
                 contentAlignment = Alignment.Center,
             ) { if (ticked) Icon(painterResource(DesignR.drawable.ph_check_bold), contentDescription = null, tint = c.onAccent, modifier = Modifier.size(12.dp)) }
         }
-        Icon(painterResource(sessionIcon(s)), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TitleOrField(s, actions, 16.5f, 1, Modifier.weight(1f))
-                Text(relativeTime(s.timestampMillis), color = c.textSecondary, fontSize = 12.sp)
-            }
-            s.description?.takeIf { it.isNotEmpty() }?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            StatusPill(s, working, actions)
-            PlaceBadge(s, actions)
-            RowDeleteStrip(s, actions)
+        SessionOverviewCard(s, SessionCardLayout.List, working, actions, Modifier.weight(1f))
+    }
+}
+
+/** The one session card for List, Grid and Deck (iOS SessionCardView): same content, only the size adapts. */
+@Composable
+private fun SessionOverviewCard(s: AgentSession, layout: SessionCardLayout, working: Boolean, actions: CardActions, modifier: Modifier = Modifier) {
+    val place = actions.place(s.id)
+    val unread = actions.unread(s)
+    val count = (s.messageCount ?: 0L).toInt()
+    val model = SessionCardModel(
+        runtime = when {
+            s.isTerminal -> "gizzi"
+            s.originSurface == "code" -> "code"
+            else -> null
+        },
+        title = s.title,
+        subtitle = "${sessionSurfaceLabel(s)} · ${if (place == null) "Local" else "Cloud"}",
+        status = if (working) "Working" else if (unread) "New reply" else null,
+        tone = if (working) SessionCardTone.Working else SessionCardTone.Idle,
+        preview = s.description?.takeIf { it.isNotEmpty() },
+        time = relativeTime(s.timestampMillis),
+    )
+    SessionCard(
+        model = model,
+        layout = layout,
+        working = working,
+        accent = Coral,
+        modifier = modifier.semantics { contentDescription = if (working) "${s.title}, Working" else if (unread) "${s.title}, New reply" else s.title },
+        title = { TitleOrField(s, actions, if (layout == SessionCardLayout.Deck) 15.5f else 15f, 2, Modifier) },
+        menu = { if (actions.editable) Row { CardControls(s, actions, deck = layout == SessionCardLayout.Deck) } },
+    ) {
+        RowDeleteStrip(s, actions)
+        if (layout != SessionCardLayout.List) {
+            Spacer(Modifier.weight(1f, fill = true))
+            Text("$count message${if (count == 1) "" else "s"}", color = AllternitTheme.colors.textTertiary, fontSize = 11.sp)
         }
-        if (actions.editable) Row { CardControls(s, actions, deck = false) }
     }
 }
 
@@ -755,38 +803,15 @@ private fun OverviewListRow(
 private fun OverviewCard(s: AgentSession, tall: Boolean, working: Boolean, actions: CardActions, onTap: () -> Unit, modifier: Modifier = Modifier) {
     val c = AllternitTheme.colors
     val shape = RoundedCornerShape(16.dp)
-    val count = (s.messageCount ?: 0L).toInt()
-    Column(
+    Box(
         modifier
             .then(if (tall) Modifier.shadow(15.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f)) else Modifier)
             .then(if (working && !tall) Modifier.border(3.dp, Coral.copy(alpha = 0.14f), RoundedCornerShape(19.dp)).padding(1.5.dp) else Modifier)
-            .clip(shape)
-            .background(c.bgPanel)
-            .border(1.dp, if (working) Coral else c.borderSubtle, shape)
             .testTag("overviewCard${s.id}")
             .combinedClickable(role = Role.Button, onLongClickLabel = "Delete", onLongClick = if (!actions.editable) null else ({ actions.onArm(s) })) { if (actions.armedId == s.id) actions.onDisarm() else onTap() }
-            .semantics { contentDescription = if (working) "${s.title}, Working" else if (actions.unread(s)) "${s.title}, New reply" else s.title }
-            .then(if (tall) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(min = 150.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .then(if (tall) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(min = 150.dp)),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(painterResource(sessionIcon(s)), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(13.dp))
-            Text(actions.groupLabel(s), color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
-            Text(relativeTime(s.timestampMillis), color = c.textSecondary, fontSize = 11.sp)
-        }
-        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TitleOrField(s, actions, if (tall) 15.5f else 15f, 2, Modifier.weight(1f))
-            if (actions.editable) CardControls(s, actions, deck = tall)
-        }
-        StatusPill(s, working, actions)
-        PlaceBadge(s, actions)
-        s.description?.takeIf { it.isNotEmpty() }?.let {
-            Text(it, color = c.textSecondary, fontSize = 13.sp, maxLines = if (tall) 12 else 4, overflow = TextOverflow.Ellipsis)
-        }
-        RowDeleteStrip(s, actions)
-        Spacer(Modifier.weight(1f, fill = true))
-        Text("$count message${if (count == 1) "" else "s"}", color = c.textTertiary, fontSize = 11.sp)
+        SessionOverviewCard(s, if (tall) SessionCardLayout.Deck else SessionCardLayout.Grid, working, actions, if (tall) Modifier.fillMaxSize() else Modifier)
     }
 }
 
