@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
+import com.allternit.core.design.dockTrailAnchor
 import com.allternit.feature.chat.ChatBackend
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -135,6 +136,9 @@ fun AciRoot(host: AciHost) {
         }
     }
     val landing = destination == AciDestination.Landing
+    // The mode switch (AciNav.goHome) clears an open browser or run back to the landing.
+    val seenHome = remember { AciNav.homeNonce }
+    LaunchedEffect(AciNav.homeNonce) { if (AciNav.homeNonce != seenHome) destination = AciDestination.Landing }
     LaunchedEffect(host.signedIn) {
         devices = if (host.signedIn) (AciApi.devices() as? AciApi.Result.Ok)?.value.orEmpty() else emptyList()
     }
@@ -146,12 +150,15 @@ fun AciRoot(host: AciHost) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val screenWpx = LocalConfiguration.current.screenWidthDp * density
     val bar = remember { AciBar() }
-    CompositionLocalProvider(LocalAciMenuEnd provides menuEnd, LocalAciBar provides bar) {
+    // The capsule reports its leading edge here so an ACI page's docked title stops before it (SPEC batch 2).
+    val aciLead = remember { com.allternit.core.design.DockLeadState() }
+    CompositionLocalProvider(LocalAciMenuEnd provides menuEnd, LocalAciBar provides bar, com.allternit.core.design.LocalDockLeadState provides aciLead) {
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("aciScreen")) {
         // The browser and a run bring their own top bar.
         if (tab != AciTab.Agent || landing) AciBarRow(bar) { pageTrailing ->
-            // G1: the menu, then the ACI wordmark (the word alone) left-aligned with the pages menu, like Home, Bots and Code.
-            // The open page (Computers, MCP Apps, Extensions) adds its plain Search / Filter icons on the right.
+            // SPEC batch 2: the menu, then the ACI wordmark (the word alone) left-aligned, and the white capsule on the
+            // right. ACI home: Computers · Pages. The open page (Computers, MCP Apps, Extensions) puts its Search / Filter /
+            // View icons in the capsule.
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // A1: report the ☰'s trailing edge so AciDockPage titles dock 12 dp after it.
                 Box(Modifier.onGloballyPositioned { lc ->
@@ -161,14 +168,21 @@ fun AciRoot(host: AciHost) {
                     DisposableEffect(Unit) { onDispose { menuEnd = null } }
                     host.menuButton()
                 }
-                if (tab == AciTab.Agent && landing) {
-                    Box(Modifier.padding(start = 4.dp).semantics(mergeDescendants = true) { heading() }) {
-                        com.allternit.feature.artifacts.ModeWordmarkMenu { PixelWordmark(height = 16.dp, suffix = "ACI", wordOnly = true) }
+                val home = tab == AciTab.Agent && landing
+                if (home) {
+                    Box(Modifier.padding(start = 10.dp).semantics(mergeDescendants = true) { heading() }) {
+                        PixelWordmark(height = 16.dp, suffix = "ACI", wordOnly = true)
                     }
                 }
-                if (pageTrailing != null) {
-                    Spacer(Modifier.weight(1f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) { pageTrailing() }
+                Spacer(Modifier.weight(1f))
+                com.allternit.feature.artifacts.HeaderCapsule(Modifier.dockTrailAnchor()) {
+                    if (home) {
+                        val pagesMenu = com.allternit.feature.artifacts.LocalModePageMenu.current
+                        com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_desktop, "Computers", "aciComputersButton", iconSize = 20) {
+                            pagesMenu?.pages?.firstOrNull { it.id == "computers" }?.onClick?.invoke() ?: AciNav.open(AciTab.Computers)
+                        }
+                        com.allternit.feature.artifacts.ModePagesButton()
+                    } else pageTrailing?.invoke()
                 }
             }
         }

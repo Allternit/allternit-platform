@@ -306,11 +306,9 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
                     val n = all.count { it.status == st }
                     com.allternit.feature.artifacts.LibraryFilterRow("${st.label} \u00b7 $n", statusIcon(st), filter == st, "codeFilter-${st.name}") { filter = st }
                 }
-                com.allternit.feature.artifacts.LibraryFilterTitle("View")
-                Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
-                    com.allternit.feature.artifacts.LayoutCycleButton(LibraryLayout.entries, layout, { it.label }, { layout = it; LibraryLayout.save(context, "code_overview", it) }, tag = "codeOverviewLayoutCycle")
-                }
             }
+            // SPEC batch 2: Search · Filter · View (the one cycling layout button) in the capsule.
+            com.allternit.feature.artifacts.LayoutCycleButton(LibraryLayout.entries, layout, { it.label }, { layout = it; LibraryLayout.save(context, "code_overview", it) }, tag = "codeOverviewLayoutCycle")
         },
         topSearch = if (searching) ({
             com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search threads", "codeOverviewSearch", onCancel = { query = ""; searching = false }) { query = it }
