@@ -269,7 +269,7 @@ struct CodeModeView: View {
             // Code home and threads: the Code sessions view, grown out of
             // this icon. The shell has none (Back instead).
             if !shellOpen {
-                CodeSessionsButton(tint: ink) { openSessionsView() }
+                CodeSessionsButton(tint: darkChrome ? .white : ink) { openSessionsView() }
                     .modifier(CodeSessionsZoomSource(namespace: sessionsZoom))
                 // Code <-> Terminal, always visible (it left the composer).
                 CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)
@@ -277,7 +277,7 @@ struct CodeModeView: View {
         }
         .padding(.horizontal, 6)
         .frame(height: PhoneHeaderMetrics.barHeight)
-        .background(darkChrome ? TerminalPalette.background : Color("BgPrimary"))
+        .background((darkChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea(edges: .top))
     }
 
     /// Between ☰ and the right icons: the gizzi code lockup on the launchpad,
