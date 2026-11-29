@@ -147,7 +147,7 @@ struct TeamTemplateStarterImpl: TeamTemplateStarter {
             do { try await api.startThreads(projectId: projectId, threads: roots) }
             catch { notes.append("The first threads didn’t start. Open the project and start them there.") }
         }
-        AgentHubStore.shared.fetchAgentsIfNeeded(force: true)
+        await AgentHubStore.shared.fetchAgentsIfNeeded(force: true)
         if let onStarted { await onStarted(projectId, title, notes) }
     }
 
