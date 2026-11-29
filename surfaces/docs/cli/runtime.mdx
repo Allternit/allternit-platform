@@ -17,7 +17,7 @@ A **runtime** is the agent program a bot runs on: Allternit's own runtime, or a 
 | `status` | Show the local registry, or a saved self-hosted server |
 | `daemon` | Start a WebSocket runtime daemon for this machine |
 
-`runtimes`, `register`, `status` and `daemon` are also under `gizzi agents harness`. See [Agent daemon](/cli/agent-daemon) and [Self-hosted workers](/self-hosted/workers).
+`runtimes`, `register`, `status` and `daemon` are also under `gizzi agents harness`. `gizzi agents harness runtimes` prints the ready choices (Cloud, plans and CLIs that are installed and signed in); add `--all` to also list the ones that are not ready and the registered runtimes. See [Agent daemon](/cli/agent-daemon) and [Self-hosted workers](/self-hosted/workers).
 
 ## gizzi runtime catalog
 
@@ -64,7 +64,7 @@ The table hides runtimes marked "More" unless you pass `--all`. `--json` always 
 
 ## Pick a runtime in the TUI
 
-`/runtime` opens a picker with two layers. Use the arrow keys, Enter to choose, and type to filter.
+`/runtime` opens a picker with two layers. Use the arrow keys, Enter to choose, and type to filter. The first layer lists the ready choices: **Cloud** when you are signed in, a **plan** when it is connected, and a **CLI** only when it is installed and signed in. **Set up more** is folded below them, with one action per row (**Install**, **Sign in** or **Connect**). After you pick, the brain layer shows only that choice's models.
 
 1. **Runtime** (how it works). The runtimes are grouped by category, the same as `gizzi runtime catalog`. Each row shows the vendor, which brains it can run, whether its CLI is installed on this computer, and a status note such as "API key or Enterprise only". Runtimes under "More" open when you choose the **More** row or type a filter.
 2. **Brain** (how it thinks). Only the brains that fit the runtime are listed, from the same model list as `/model`. Each row has an access badge: `[plan]` (your subscription), `[key]` (your API key), `[local]` (this computer) or `[credits]` (Allternit credits). Esc or ← goes back to the runtime layer.
