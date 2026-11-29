@@ -266,7 +266,7 @@ fun SessionCard(
 data class SessionHoldLine(val user: Boolean, val text: String)
 
 /** One menu row under the preview. A session type that cannot do an action simply leaves it out of the list. */
-class SessionHoldAction(val label: String, val icon: Int, val onClick: () -> Unit)
+class SessionHoldAction(val label: String, val icon: Int, val destructive: Boolean = false, val onClick: () -> Unit)
 
 /** Open/closed state of one session's hold preview; [show] runs on long-press (light haptic). */
 class SessionHoldState internal constructor(internal val title: String, internal val actions: () -> List<SessionHoldAction>, internal val load: suspend () -> List<SessionHoldLine>?) {
@@ -358,8 +358,8 @@ fun SessionHoldOverlay(state: SessionHoldState) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(painterResource(a.icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
-                            Text(a.label, color = c.textPrimary, fontSize = 16.sp)
+                            Icon(painterResource(a.icon), contentDescription = null, tint = if (a.destructive) AllternitStatic.StatusError else c.textPrimary, modifier = Modifier.size(18.dp))
+                            Text(a.label, color = if (a.destructive) AllternitStatic.StatusError else c.textPrimary, fontSize = 16.sp)
                         }
                     }
                 }

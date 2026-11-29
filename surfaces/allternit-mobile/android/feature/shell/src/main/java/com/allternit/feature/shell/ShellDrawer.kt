@@ -431,6 +431,7 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
     var renaming by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var failure by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
     // Terminal runs (ACI) keep their own name and are not archived from here.
     val editable = !session.isTerminal
     val hold = rememberHoldFor(
@@ -438,6 +439,7 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
         editable = editable,
         onRename = if (editable) ({ draft = session.name.orEmpty(); renaming = true }) else null,
         onArchive = if (editable) ({ scope.launch { store.setArchived(session.id, true)?.let { failure = it } } }) else null,
+        onDelete = { confirmDelete = true },
     )
     com.allternit.core.design.SessionHoldOverlay(hold)
     if (renaming) androidx.compose.material3.AlertDialog(
@@ -452,6 +454,18 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
             }) { Text("Save") }
         },
         dismissButton = { androidx.compose.material3.TextButton(onClick = { renaming = false }) { Text("Cancel") } },
+    )
+    if (confirmDelete) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text(if (session.isTerminal) "End and delete?" else "Delete this chat?") },
+        text = { Text("“${session.title}” will be deleted for good.") },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                confirmDelete = false
+                scope.launch { store.delete(session.id)?.let { failure = it } }
+            }) { Text("Delete", color = AllternitStatic.StatusError) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
     )
     failure?.let { message ->
         androidx.compose.material3.AlertDialog(
@@ -701,6 +715,7 @@ internal fun rememberHoldFor(
     editable: Boolean,
     onRename: (() -> Unit)?,
     onArchive: (() -> Unit)?,
+    onDelete: (() -> Unit)? = null,
     onPinChanged: () -> Unit = {},
 ): com.allternit.core.design.SessionHoldState {
     val context = LocalContext.current
@@ -723,6 +738,7 @@ internal fun rememberHoldFor(
                     }
                 })
                 if (editable && onArchive != null) add(com.allternit.core.design.SessionHoldAction("Archive", design.ph_tray) { onArchive() })
+                onDelete?.let { del -> add(com.allternit.core.design.SessionHoldAction("Delete", design.ph_trash, destructive = true) { del() }) }
             }
         },
         load = { loadHoldLines(s.id) },

@@ -738,7 +738,7 @@ private fun OverviewListRow(
     onTap: () -> Unit,
 ) {
     val c = AllternitTheme.colors
-    val hold = rememberHoldFor(s, actions.editable, { actions.onRename(s) }, { actions.onClose(s) }, actions.onPinChanged)
+    val hold = rememberHoldFor(s, actions.editable, { actions.onRename(s) }, { actions.onClose(s) }, if (actions.editable) ({ actions.onArm(s) }) else null, actions.onPinChanged)
     com.allternit.core.design.SessionHoldOverlay(hold)
     Row(
         Modifier
@@ -810,7 +810,7 @@ private fun SessionOverviewCard(s: AgentSession, layout: SessionCardLayout, work
 private fun OverviewCard(s: AgentSession, tall: Boolean, working: Boolean, actions: CardActions, onTap: () -> Unit, modifier: Modifier = Modifier) {
     val c = AllternitTheme.colors
     val shape = RoundedCornerShape(16.dp)
-    val hold = rememberHoldFor(s, actions.editable, { actions.onRename(s) }, { actions.onClose(s) }, actions.onPinChanged)
+    val hold = rememberHoldFor(s, actions.editable, { actions.onRename(s) }, { actions.onClose(s) }, if (actions.editable) ({ actions.onArm(s) }) else null, actions.onPinChanged)
     com.allternit.core.design.SessionHoldOverlay(hold)
     Box(
         modifier
