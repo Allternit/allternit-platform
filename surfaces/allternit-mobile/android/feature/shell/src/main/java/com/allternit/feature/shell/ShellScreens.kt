@@ -110,6 +110,7 @@ internal fun PhoneHeader(
     titleContent: (@Composable () -> Unit)? = null,
     /** The wordmark opens the mode's pages menu ([com.allternit.feature.artifacts.LocalModePages]). */
     wordmarkMenu: Boolean = false,
+    wordmarkExtra: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
     /** An open chat: the title (with a small chevron) opens this menu; [dismiss] closes it. */
     titleMenu: (@Composable (expanded: Boolean, dismiss: () -> Unit) -> Unit)? = null,
 ) {
@@ -122,7 +123,7 @@ internal fun PhoneHeader(
         Column(Modifier.weight(1f).padding(start = 4.dp), horizontalAlignment = Alignment.Start) {
             // A blank title draws nothing (iOS PhoneHeader `if let title, !title.isEmpty`).
             if (titleContent != null) Box(Modifier.semantics { heading(); contentDescription = title }) {
-                if (wordmarkMenu) com.allternit.feature.artifacts.ModeWordmarkMenu { titleContent() } else titleContent()
+                if (wordmarkMenu) com.allternit.feature.artifacts.ModeWordmarkMenu(wordmarkExtra) { titleContent() } else titleContent()
             } else if (title.isNotBlank()) {
                 val text: @Composable () -> Unit = {
                     Text(
@@ -222,6 +223,8 @@ internal fun ShellHome(
     onPickPdf: (() -> Unit)? = null,
     onOpenArtifactId: ((String) -> Unit)? = null,
 ) {
+    // "Run on my phone" (the old Home ⋯ item) lives in Home's wordmark menu while no chat is open.
+    var phoneArmed by remember { mutableStateOf(false) }
     // A1: Code's home title docks into this bar 12 dp after the ☰. The header and the Code home sit in different
     // subtrees, so both get this one lead state: the ☰ reports its edge, CodeHome's DockingBlockTitle reads it.
     val codeDockLead = remember { DockLeadState() }
@@ -245,6 +248,12 @@ internal fun ShellHome(
             },
             // The mode wordmark (iOS ShellWordmark): A://TERNIT on Home, the gizzi code lockup on the Code launchpad.
             wordmarkMenu = true,
+            wordmarkExtra = if (mode == ShellMode.Home) ({ dismiss ->
+                MenuRow(
+                    icon = com.allternit.core.design.R.drawable.ph_device_mobile, title = "Run on my phone", checked = phoneArmed,
+                    testTag = "chatMenurunOnPhone",
+                ) { phoneArmed = !phoneArmed; dismiss() }
+            }) else null,
             titleContent = when {
                 mode == ShellMode.Home -> ({ PixelWordmark(height = 16.dp, modifier = Modifier.testTag("homeMark")) })
                 mode == ShellMode.Code && onCodeSessions != null -> ({ GizziCodeWordmark(height = 15.dp) })
@@ -271,8 +280,8 @@ internal fun ShellHome(
             Composer(
                 models = models,
                 noComputer = store.noComputer,
-                phoneArmed = false,
-                onClearPhone = {},
+                phoneArmed = phoneArmed,
+                onClearPhone = { phoneArmed = false },
                 onSend = onNewChat,
                 onOpenSection = onOpenSection,
                 onVoiceMode = if (mode == ShellMode.Home) onVoiceMode else null,
@@ -301,14 +310,7 @@ internal fun LaunchGreeting(showMark: Boolean = true) {
     val rise = remember { androidx.compose.animation.core.Animatable(if (reduced) 1f else 0f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(Unit) { rise.animateTo(1f, com.allternit.core.design.Motion.standardSpring()) }
-    // Polish 6.7: a neutral wash (fillNeutral, never tan) rises and fades once on open; opacity only.
-    val wash = remember { androidx.compose.animation.core.Animatable(0f) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        if (!reduced) {
-            wash.animateTo(1f, androidx.compose.animation.core.tween(500))
-            wash.animateTo(0f, androidx.compose.animation.core.tween(700))
-        }
-    }
+    // One background edge to edge (iOS #3352 dropped the launch wash): no header band or tint behind the greeting.
     // Night line from 23:00 to 04:59 (matches web launchGreeting.ts) (iOS pool's "Up late" slot).
     val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
     val line = if (hour >= 23 || hour < 5) "Hello, night owl" else "What are we working on?"
@@ -319,12 +321,6 @@ internal fun LaunchGreeting(showMark: Boolean = true) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .drawBehind {
-                if (wash.value > 0f) drawRect(
-                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.fillNeutral, Color.Transparent)),
-                    alpha = wash.value,
-                )
-            }
             .onPlaced { coords ->
                 val y = coords.positionInParent().y
                 if (!lastY.isNaN() && !reduced && kotlin.math.abs(y - lastY) > 1f) {

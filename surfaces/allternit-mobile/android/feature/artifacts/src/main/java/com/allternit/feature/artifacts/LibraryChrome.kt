@@ -155,12 +155,13 @@ fun LibraryHeader(
     barSubtitle: String? = null,
     /** The wordmark in [titleContent] opens the mode's pages menu ([LocalModePages]). Main-mode roots only. */
     wordmarkMenu: Boolean = false,
+    wordmarkExtra: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
     trailing: @Composable () -> Unit = {},
 ) {
     // Docks only when a screen gave a scroll (ProvideDockScroll); with no provider this is the plain bar.
     val offset = LocalDockOffset.current
     if (titleContent != null) {
-        LibraryHeaderRow(title, null, onBack, backTag, leading, glass, trailing, titleContent = titleContent, wordmarkMenu = wordmarkMenu)
+        LibraryHeaderRow(title, null, onBack, backTag, leading, glass, trailing, titleContent = titleContent, wordmarkMenu = wordmarkMenu, wordmarkExtra = wordmarkExtra)
     } else if (offset != null && title.isNotBlank()) {
         Box(Modifier.fillMaxWidth().zIndex(1f)) {
             DockTitleLayer(
@@ -190,6 +191,7 @@ private fun LibraryHeaderRow(
     showTitle: Boolean = true,
     titleContent: (@Composable () -> Unit)? = null,
     wordmarkMenu: Boolean = false,
+    wordmarkExtra: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     // G1: one row. The menu (or back) leads, the title / wordmark is left-aligned beside it, and the view's own plain
@@ -204,7 +206,7 @@ private fun LibraryHeaderRow(
         }
         Column(Modifier.weight(1f).padding(start = if (leading != null || onBack != null) 4.dp else 10.dp), horizontalAlignment = Alignment.Start) {
             if (titleContent != null) Box(Modifier.semantics(mergeDescendants = true) { heading() }) {
-                if (wordmarkMenu) ModeWordmarkMenu { titleContent() } else titleContent()
+                if (wordmarkMenu) ModeWordmarkMenu(wordmarkExtra) { titleContent() } else titleContent()
             }
             else if (showTitle) Text(
                 title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp,
@@ -227,9 +229,9 @@ val LocalModePages = androidx.compose.runtime.compositionLocalOf<List<ModePage>>
 
 /** The mode wordmark with a small chevron; tapping it opens the mode's pages menu (iOS PhoneWordmarkPages). */
 @Composable
-fun ModeWordmarkMenu(wordmark: @Composable () -> Unit) {
+fun ModeWordmarkMenu(extra: (@Composable (dismiss: () -> Unit) -> Unit)? = null, wordmark: @Composable () -> Unit) {
     val pages = LocalModePages.current
-    if (pages.isEmpty()) { wordmark(); return }
+    if (pages.isEmpty() && extra == null) { wordmark(); return }
     val c = AllternitTheme.colors
     val view = LocalView.current
     var open by remember { mutableStateOf(false) }
@@ -252,6 +254,7 @@ fun ModeWordmarkMenu(wordmark: @Composable () -> Unit) {
                     modifier = Modifier.testTag("modePage_${page.label}"),
                 )
             }
+            extra?.invoke { open = false }
         }
     }
 }

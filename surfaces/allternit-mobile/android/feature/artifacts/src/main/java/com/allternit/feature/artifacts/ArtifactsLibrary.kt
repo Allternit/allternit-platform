@@ -373,11 +373,6 @@ fun ArtifactsLibraryScreen(
     Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(52.dp))
         if (searching) {
-            LibrarySearchField(store.query, "Search artifacts", "artifactsSearchField", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), onSubmit = { rememberSearch(it) }) { q ->
-                store.query = q
-                searchJob?.cancel()
-                searchJob = scope.launch { delay(300); store.load() }
-            }
             if (store.query.isBlank() && recents.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Recent", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -578,13 +573,22 @@ fun ArtifactsLibraryScreen(
     // Lead state only (no LocalDockOffset): the header's blank title must not dock a second time.
     CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {
     DockingBlockTitle("Artifacts", dockOffset, barCenter = 26.dp, modifier = Modifier.fillMaxSize(), top = 56.dp)
-    LibraryHeader(
+    // The top search drops in under the status bar in place of the bar (the shared top-field pattern).
+    if (searching) LibraryTopSearch(
+        true, store.query, "Search artifacts", "artifactsSearchField",
+        onCancel = { searching = false; searchJob?.cancel(); store.query = ""; searchJob = scope.launch { store.load() } },
+        onSubmit = { rememberSearch(it) },
+    ) { q ->
+        store.query = q
+        searchJob?.cancel()
+        searchJob = scope.launch { delay(300); store.load() }
+    } else LibraryHeader(
         title = "",
         onBack = null,
         leading = leading,
         glass = true,
         trailing = {
-            LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search artifacts", "artifactsSearch") { searching = !searching }
+            LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search artifacts", "artifactsSearch") { searching = true }
             LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Filter and layout", "artifactsFilter") { filterOpen = true }
         },
     )

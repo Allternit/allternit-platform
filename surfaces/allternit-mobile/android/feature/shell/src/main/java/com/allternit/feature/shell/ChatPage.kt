@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -84,6 +85,11 @@ internal fun ChatPage(
     var pickerRequest by remember { mutableIntStateOf(0) }
     var shareOpen by remember { mutableStateOf(false) }
     var testCaseOpen by remember { mutableStateOf(false) }
+    // "Run on my phone" (the old Home ⋯ item), now in the open chat's title menu; the composer reads it.
+    var phoneArmed by remember { mutableStateOf(false) }
+    val pageContext = androidx.compose.ui.platform.LocalContext.current
+    val pageScope = androidx.compose.runtime.rememberCoroutineScope()
+    var pins by remember { mutableStateOf(RailPinPrefs.pinned(pageContext)) }
 
     // A send that never reached the computer hands its text back (iOS draftToRestore).
     LaunchedEffect(chat.draftToRestore) {
@@ -139,6 +145,21 @@ internal fun ChatPage(
                         dismiss()
                         testCaseOpen = true
                     }
+                    val sid = chat.currentSessionId.orEmpty()
+                    val pinned = sid in pins
+                    MenuRow(icon = com.allternit.core.design.R.drawable.ph_device_mobile, title = "Run on my phone", checked = phoneArmed, testTag = "chatMenurunOnPhone") {
+                        dismiss()
+                        phoneArmed = !phoneArmed
+                    }
+                    MenuRow(icon = if (pinned) DesignR.drawable.ph_push_pin_slash else DesignR.drawable.ph_push_pin, title = if (pinned) "Unpin" else "Pin", testTag = "chatMenuPin") {
+                        dismiss()
+                        pins = if (pinned) pins - sid else pins + sid
+                        RailPinPrefs.set(pageContext, pins)
+                    }
+                    MenuRow(icon = DesignR.drawable.ph_archive, title = "Archive", testTag = "chatMenuArchive") {
+                        dismiss()
+                        pageScope.launch { if (store.setArchived(sid, true) == null) onDeleted() }
+                    }
                     MenuRow(icon = DesignR.drawable.ph_trash, title = "Delete chat", testTag = "chatMenuDelete") {
                         dismiss()
                         chat.deleteCurrentSession(onDeleted)
@@ -181,8 +202,8 @@ internal fun ChatPage(
                     watchSessionId = chat.currentSessionId,
                     models = models,
                     noComputer = store.noComputer,
-                    phoneArmed = false,
-                    onClearPhone = {},
+                    phoneArmed = phoneArmed,
+                    onClearPhone = { phoneArmed = false },
                     onSend = { draft ->
                         val editing = editingId
                         if (editing != null) {
