@@ -87,6 +87,8 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
 struct PhoneWordmarkPages: View {
     let mode: ShellMode
     @EnvironmentObject private var modeStore: AppModeStore
+    @State private var isMeetingsPresented = false
+    @State private var isPhonesPresented = false
 
     var body: some View {
         if pages.isEmpty {
@@ -113,6 +115,14 @@ struct PhoneWordmarkPages: View {
             }
             .accessibilityLabel("\(mode.label) pages")
             .accessibilityIdentifier("phoneWordmarkPages")
+            // Meetings and Phones (Home) open the same sheets the rail footer buttons did.
+            .sheet(isPresented: $isMeetingsPresented) { MeetingsView() }
+            .sheet(isPresented: $isPhonesPresented) {
+                PhonesSheet { botId in
+                    BotModeStore.shared.pendingOpenPhoneBotId = botId
+                    modeStore.selectBarItem(.agents)
+                }
+            }
         }
     }
 
@@ -135,7 +145,9 @@ struct PhoneWordmarkPages: View {
         switch mode {
         case .home:
             return [bar("Projects", "folder", .projects), bar("Artifacts", "doc.text", .artifacts),
-                    bar("Automation Tasks", "clock", .automation), bar("Catalog", "slider.horizontal.3", .customize)]
+                    bar("Automation Tasks", "clock", .automation), bar("Catalog", "slider.horizontal.3", .customize),
+                    Page(label: "Meetings", icon: "person.2.wave.2") { isMeetingsPresented = true },
+                    Page(label: "Phones", icon: "iphone") { isPhonesPresented = true }]
         case .code:
             return [bar("Projects", "folder", .projects), bar("Artifacts", "doc.text", .artifacts),
                     bar("Automation Tasks", "clock", .automation)]
