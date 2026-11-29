@@ -186,6 +186,8 @@ internal fun SPage(
     trailing: @Composable () -> Unit = {},
     animateIn: Boolean = true,
     barSubtitle: String? = null,
+    /** While non-null it draws in place of the bar (the top search field, `LibraryTopSearch`; item 9). */
+    topSearch: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = AllternitTheme.colors
@@ -200,7 +202,8 @@ internal fun SPage(
     ProvideDockScroll(scroll) {
         val offset = LocalDockOffset.current
         Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().navigationBarsPadding().testTag(tag)) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp).zIndex(1f)) {
+            if (topSearch != null) Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).zIndex(1f), contentAlignment = Alignment.Center) { topSearch() }
+            else Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp).zIndex(1f)) {
                 if (offset != null && title.isNotBlank()) DockTitleLayer(title, offset, barSubtitle = barSubtitle)
                 // Anchor only a box that holds a control: an empty one would push the title to x = 24.
                 val hasLead = leading != null || onBack != null

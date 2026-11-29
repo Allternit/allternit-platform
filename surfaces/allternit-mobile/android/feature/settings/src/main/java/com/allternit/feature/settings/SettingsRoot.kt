@@ -176,6 +176,44 @@ private val rootPageIds: Set<String> = ROOT_GROUPS.flatMap { it.second }.mapNotN
 private fun advancedItems(section: String): List<SPageInfo> =
     ALL_PAGES.filter { it.id !in rootPageIds && it.section == section }.sortedBy { it.order }
 
+/**
+ * Settings search: the pages the root and Advanced list (and the Catalog), matched on their labels. A result opens the
+ * page the row would; no match shows the calm empty line.
+ */
+@Composable
+private fun SettingsSearchResults(query: String, push: (String) -> Unit) {
+    val q = query.trim()
+    val pages = buildList {
+        ROOT_GROUPS.flatMap { it.second }.forEach { row ->
+            when (row) {
+                is RootRow.Page -> add(row.id to pageLabel(row.id))
+                RootRow.Customize -> add("customize" to "Catalog")
+                else -> Unit
+            }
+        }
+        add("advanced" to "Advanced")
+        ADVANCED_SECTIONS.forEach { (section, _) -> advancedItems(section).forEach { add(it.id to it.label) } }
+    }.distinctBy { it.first }.filter { it.second.contains(q, ignoreCase = true) }
+    if (pages.isEmpty()) {
+        com.allternit.core.design.EmptyBox(
+            "No matching settings", "Try a different word.",
+            Modifier.padding(top = 8.dp).testTag("settingsSearchEmpty"), art = com.allternit.core.design.EmptyArtKind.Search,
+        )
+        return
+    }
+    SCard {
+        pages.forEachIndexed { i, (id, label) ->
+            if (i > 0) SDivider()
+            val icon = when (id) {
+                "customize" -> DesignR.drawable.ph_sliders_horizontal
+                "advanced" -> DesignR.drawable.ph_terminal
+                else -> ALL_PAGES.firstOrNull { it.id == id }?.icon
+            }
+            SRow(label, "settingsSearchResult_$id", icon = icon, onClick = { push(id) })
+        }
+    }
+}
+
 private fun pageLabel(id: String): String =
     ROOT_GROUPS.flatMap { it.second }.firstNotNullOfOrNull { (it as? RootRow.Page)?.takeIf { r -> r.id == id }?.label } ?: ALL_PAGES.firstOrNull { it.id == id }?.label ?: "Catalog"
 
@@ -305,13 +343,28 @@ private fun RootList(host: SettingsHost, push: (String) -> Unit) {
     var reduceMotion by remember { mutableStateOf(SettingsPrefs.reduceMotion(context)) }
     var inApp by remember { mutableStateOf(SettingsPrefs.openLinksInApp(context)) }
     var signOutError by remember { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     val account = host.account
     remember(context) { ResponseFontPrefs.load(context); 0 }
     SPage(
         "Settings", tag = "settingsScreen", animateIn = false,
         leading = { SRoundButton(DesignR.drawable.ph_x, "Close settings", "settingsClose", host.onClose) },
-        trailing = { SRoundButton(DesignR.drawable.ph_info, "About Allternit", "settingsInfoMenu") { info = true } },
+        trailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SRoundButton(DesignR.drawable.ph_magnifying_glass, "Search settings", "settingsSearch") { searching = true }
+                SRoundButton(DesignR.drawable.ph_info, "About Allternit", "settingsInfoMenu") { info = true }
+            }
+        },
+        // Item 9: Search drops the field in at the very top in place of the bar; Cancel clears and closes it.
+        topSearch = if (searching) ({
+            com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search settings", "settingsSearchField", onCancel = { query = ""; searching = false }) { query = it }
+        }) else null,
     ) {
+        if (searching && query.isNotBlank()) {
+            SettingsSearchResults(query, push)
+            return@SPage
+        }
         // Accounts card: the person (opens Profile) and their organization.
         SCard {
             if (account != null) {

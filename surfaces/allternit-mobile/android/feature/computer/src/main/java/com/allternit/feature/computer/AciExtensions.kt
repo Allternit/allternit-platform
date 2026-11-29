@@ -2,6 +2,7 @@ package com.allternit.feature.computer
 
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.EmptyBox
-import com.allternit.core.design.FilterPills
+import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.ProvideDockScroll
 import com.allternit.core.design.EmptyArtKind
 import org.json.JSONArray
@@ -116,28 +117,42 @@ internal fun AciExtensionsView() {
     var uploadOpen by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<AciExtension?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
     val q = query.trim().lowercase()
     fun match(e: AciExtension) = (q.isEmpty() || e.name.lowercase().contains(q) || e.description.lowercase().contains(q)) && (category == null || e.category == category)
     val mine = store.items.filter(::match)
     val market = MARKETPLACE.filter(::match)
 
     val scroll = rememberScrollState()
+    // G1 + item 9 + item 19: plain Search and Filter icons in the ACI bar; Search drops the field in at the top, Filter
+    // holds Show (My Extensions / Marketplace) and Category. A picked category or the Marketplace sets the dot.
+    AciBarActions(
+        searching = searching,
+        search = { com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search extensions", "aciExtSearch", onCancel = { query = ""; searching = false }) { query = it } },
+    ) {
+        com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search extensions", "aciExtSearchButton") { searching = true }
+        com.allternit.feature.artifacts.LibraryFilterMenu(
+            open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter extensions", testTag = "aciExtFilter",
+            dot = category != null || marketplace,
+        ) {
+            com.allternit.feature.artifacts.LibraryFilterTitle("Show")
+            com.allternit.feature.artifacts.LibraryFilterRow("My Extensions", DesignR.drawable.ph_puzzle_piece, !marketplace, "aciExtShowMine") { marketplace = false }
+            com.allternit.feature.artifacts.LibraryFilterRow("Marketplace", DesignR.drawable.ph_storefront, marketplace, "aciExtMarketplace") { marketplace = true }
+            com.allternit.feature.artifacts.LibraryFilterTitle("Category")
+            com.allternit.feature.artifacts.LibraryFilterRow("All", DesignR.drawable.ph_squares_four, category == null, "aciExtCat-all") { category = null }
+            EXTENSION_CATEGORIES.forEach { (id, label) ->
+                com.allternit.feature.artifacts.LibraryFilterRow(label, DesignR.drawable.ph_stack, category == id, "aciExtCat-$id") { category = id }
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
     // The header lives in the scroll so its title docks as the page scrolls (see the clipping note in the PR).
     ProvideDockScroll(scroll) {
     AciDockPage("ACI Extensions", scroll, Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().testTag("aciExtensions")) {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 56.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
             AciViewHeader("ACI Extensions", bottom = 16.dp)
-            AciSearchField(query, "Search extensions", { query = it }, "aciExtSearch")
-            FilterPills(
-                options = listOf("All") + EXTENSION_CATEGORIES.map { it.second }, selectedIndex = EXTENSION_CATEGORIES.indexOfFirst { it.first == category } + 1,
-                onSelect = { i -> category = if (i == 0) null else EXTENSION_CATEGORIES[i - 1].first },
-                modifier = Modifier.padding(vertical = 4.dp), itemTag = { i -> if (i == 0) "aciExtCat-all" else "aciExtCat-${EXTENSION_CATEGORIES[i - 1].first}" },
-            )
-            Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AciGlassAction(if (marketplace) "My Extensions" else "Marketplace", "aciExtMarketplace") { marketplace = !marketplace }
-                AciGlassAction("＋ Upload Extension", "aciExtUpload") { uploadOpen = true }
-            }
             toast?.let { Text(it, color = c.textPrimary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp).testTag("aciExtToast")) }
             Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
             if (marketplace) {
@@ -173,6 +188,9 @@ internal fun AciExtensionsView() {
         }
     }
     }
+    }
+    // Item 8: no composer in ACI, so Upload is the dark New pill bottom-right; it hides while the page scrolls down.
+    AciNewPill("Upload extension", "aciExtUpload", hidden = rememberAciScrollHidden(scroll)) { uploadOpen = true }
     }
     if (uploadOpen) AciUploadExtensionSheet({ uploadOpen = false }) { name, desc, url -> store.addCustom(name, desc, url); toast = "Added and enabled $name"; uploadOpen = false }
     detail?.let { e ->
