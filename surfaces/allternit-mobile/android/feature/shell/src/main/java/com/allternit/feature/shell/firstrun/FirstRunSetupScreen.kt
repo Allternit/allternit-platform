@@ -477,9 +477,14 @@ internal fun ConnectionRow(
 internal fun ConnLogo(entry: ConnEntry) {
     val c = setupColors
     val logoKey = ConnectionsCatalog.logoKey(entry.id)
+    val runtimeLogo = if (logoKey == null) com.allternit.core.design.runtimeLogo(entry.id) else null
     if (logoKey != null) {
         com.allternit.core.design.AppLogo(entry.name, id = logoKey, size = 34.dp)
-    } else Box(
+    } else if (runtimeLogo != null) Box(
+        Modifier.size(34.dp).background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(9.dp)).border(1.dp, c.line, RoundedCornerShape(9.dp)),
+        contentAlignment = Alignment.Center,
+    ) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(runtimeLogo), null, Modifier.size(20.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit) }
+    else Box(
         Modifier.size(34.dp).background(c.card, RoundedCornerShape(9.dp)).border(1.dp, c.line, RoundedCornerShape(9.dp)),
         contentAlignment = Alignment.Center,
     ) { Text(entry.mono, style = mono(13.sp, FontWeight.Bold), color = c.ink) }

@@ -207,7 +207,11 @@ fun RuntimeLookView(
                     .semantics(mergeDescendants = true) { heading() },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(p.ac), contentAlignment = Alignment.Center) {
+                // The runtime's official logo on a white tile; the letter tile only when no logo is mapped.
+                val logo = remember(runtime.id, runtime.tool) { com.allternit.core.design.runtimeLogo(runtime.id) ?: com.allternit.core.design.runtimeLogo(runtime.tool) }
+                if (logo != null) Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(Color.White), contentAlignment = Alignment.Center) {
+                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(logo), null, Modifier.size(14.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                } else Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(p.ac), contentAlignment = Alignment.Center) {
                     Text(runtime.name.take(1).uppercase(), color = p.bg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(runtime.name, style = base.copy(fontWeight = FontWeight.Bold))
