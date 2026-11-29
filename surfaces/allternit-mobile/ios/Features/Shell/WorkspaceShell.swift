@@ -522,7 +522,7 @@ struct MainWorkspaceView: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHidden(!isSidebarOpen)
         }
-        // Polish push: x 300, scale .92, radius 38, dim .06.
+        // Push: page slides to the drawer width at full size (no scale), radius 38, thin edge, light dim.
         .overlay {
             PolishTokens.pushDim
                 .opacity(p)
@@ -530,8 +530,14 @@ struct MainWorkspaceView: View {
                 .allowsHitTesting(false)
         }
         .clipShape(RoundedRectangle(cornerRadius: reduceMotion ? 0 : PolishTokens.pushCornerRadius * p, style: .continuous))
-        .scaleEffect(reduceMotion ? 1 : 1 - (1 - PolishTokens.pushScale) * p)
-        .offset(x: reduceMotion ? 0 : p * PolishTokens.pushX)
+        .overlay {
+            RoundedRectangle(cornerRadius: reduceMotion ? 0 : PolishTokens.pushCornerRadius * p, style: .continuous)
+                .strokeBorder(Color("BorderSubtle"), lineWidth: 1)
+                .opacity(p)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+        .offset(x: reduceMotion ? 0 : p * sidebarWidth)
     }
 
     private func setSidebar(_ open: Bool) {
