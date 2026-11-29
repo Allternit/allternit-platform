@@ -31,7 +31,7 @@ export type ChoiceState = {
 export type ChoiceAction = 'Install' | 'Sign in' | 'Connect'
 
 export type ChoiceStatus =
-  | { ready: true }
+  | { ready: true; action?: undefined }
   | { ready: false; action: ChoiceAction }
   /** Install state could not be read: shown as "Can't check", never guessed. */
   | { ready: false; action: 'Check'; unknown: true }
