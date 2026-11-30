@@ -53,6 +53,8 @@ struct BotSessionsScreen: View {
                            externalQuery: query, statusFilter: status)
             .background(Color("BgPrimary").ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            // One header: this screen's own back + capsule row, no system back button above it.
+            .navigationBarBackButtonHidden(true)
             .safeAreaInset(edge: .top, spacing: 0) {
                 // The top search field takes this row's place while it is open.
                 if !searchOpen {
@@ -112,6 +114,15 @@ struct BotThreadsOverview: View {
     private var layout: OverviewLayout { OverviewLayout(stored: layoutRaw) ?? .list }
     @State private var searching = false
     @State private var query = ""
+    @State private var isConnectPresented = false
+
+    /// The threads call failed because the account has no computer (or the
+    /// compute gate refused): an empty list, not an error.
+    private func needsComputer(_ message: String) -> Bool {
+        let lowered = message.lowercased()
+        return message == CalmCopy.computeRequired || lowered.contains("connect a computer")
+            || lowered.contains("no computer")
+    }
 
     /// The open threads as cards; resolved ones stay out (BotThreadsOverview).
     private var cards: [OverviewCardItem] {
@@ -183,7 +194,33 @@ struct BotThreadsOverview: View {
                     .padding(.top, 8)
             }
             if cards.isEmpty {
-                if let error = store.threadsError, !store.isLoadingThreads {
+                if let error = store.threadsError, !store.isLoadingThreads, needsComputer(error) {
+                    // No computer: the same quiet empty list as the Bots home, with one
+                    // line to connect, never a page-blocking state.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("No bot sessions yet")
+                            .font(.system(size: 15))
+                            .foregroundColor(Color("TextTertiary"))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(minHeight: 52, alignment: .leading)
+                        Button { isConnectPresented = true } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "desktopcomputer").font(.system(size: 15))
+                                Text("Connect a computer").font(.system(size: 15, weight: .medium))
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(Color("TextTertiary"))
+                            }
+                            .foregroundColor(Color("TextPrimary"))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Connect a computer")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                } else if let error = store.threadsError, !store.isLoadingThreads {
                     FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load threads",
                                       message: error, actionTitle: "Retry", action: { Task { await store.refreshThreads() } })
                 } else {
@@ -211,6 +248,7 @@ struct BotThreadsOverview: View {
             }
         }
         .refreshable { await store.refreshThreads() }
+        .sheet(isPresented: $isConnectPresented) { ConnectComputerSheet() }
         .task {
             await store.refreshThreads()
             while !Task.isCancelled {
