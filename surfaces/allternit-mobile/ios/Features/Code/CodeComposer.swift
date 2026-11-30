@@ -242,6 +242,7 @@ private struct CodePromptEdge: View {
     @StateObject private var environmentStore = EnvironmentStore.shared
     @ObservedObject private var relay = RuntimeRelayStore.shared
     @State private var showsRuntimeBrain = false
+    @State private var showsComputer = false
 
     /// Cloud shows the runtime it runs on; local is "This computer".
     private var computerName: String {
@@ -255,7 +256,7 @@ private struct CodePromptEdge: View {
     /// This computer, on the top rule's right beside the model; opens the
     /// environment sheet.
     private var computerButton: some View {
-        Button { showsRuntimeBrain = true } label: {
+        Button { showsComputer = true } label: {
             HStack(spacing: 3) {
                 Image(systemName: environmentStore.environment == .cloud ? "cloud" : "desktopcomputer")
                     .font(.system(size: 12))
@@ -322,7 +323,14 @@ private struct CodePromptEdge: View {
         .padding(.bottom, -18)
         .task { modelStore.fetchModelsIfNeeded() }
         .sheet(isPresented: $showsRuntimeBrain) {
-            CodeEnvironmentSheet(onPair: onPair, modelStore: modelStore)
+            // The same Runtime and Brain sheet the main composer chip opens.
+            RuntimeSheetView(botName: nil, onSetUp: { showsRuntimeBrain = false; onPair() })
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(Color("BgPrimary"))
+        }
+        .sheet(isPresented: $showsComputer) {
+            CodeEnvironmentSheet(onPair: onPair)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -689,10 +697,6 @@ enum CodeWorktree {
 /// on, and "Pair or configure runtime…".
 private struct CodeEnvironmentSheet: View {
     let onPair: () -> Void
-    /// Set when opened from the prompt chip: adds the brain row and the
-    /// "Runtime and brain" title. Code's own stores only, never chat's.
-    var modelStore: ModelStore? = nil
-    @State private var showsModels = false
     @StateObject private var environmentStore = EnvironmentStore.shared
     @ObservedObject private var relay = RuntimeRelayStore.shared
     @ObservedObject private var startStore = SessionStartStore.shared
@@ -701,22 +705,6 @@ private struct CodeEnvironmentSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                if let modelStore {
-                    Text("Runtime and brain")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(Color("TextPrimary"))
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 8)
-                        .accessibilityAddTraits(.isHeader)
-                    section("Brain")
-                    row(
-                        icon: "sparkles",
-                        title: ComposerModelLabel.label(modelStore),
-                        subtitle: "The model Code runs with",
-                        selected: false
-                    ) { showsModels = true }
-                    Divider().padding(.vertical, 6)
-                }
                 section("This computer")
                 row(
                     icon: "desktopcomputer",
@@ -781,9 +769,6 @@ private struct CodeEnvironmentSheet: View {
         }
         .background(Color("BgPanel"))
         .task { await startStore.refresh() }
-        .sheet(isPresented: $showsModels) {
-            if let modelStore { ModelPickerSheet(modelStore: modelStore) }
-        }
     }
 
     private func section(_ title: String) -> some View {
