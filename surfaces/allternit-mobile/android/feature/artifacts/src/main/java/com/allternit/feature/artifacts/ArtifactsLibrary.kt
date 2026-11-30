@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -134,6 +135,35 @@ fun <T> LayoutCycleButton(options: List<T>, selected: T, label: (T) -> String, o
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(icon), null, tint = AllternitTheme.colors.textPrimary, modifier = Modifier.size(20.dp))
+    }
+}
+
+/**
+ * The two-layout View button of the list pages without a Deck (Catalog, MCP Apps, Extensions, Computers): List <-> Grid.
+ * Same one-button behaviour as [LibraryLayoutButton]; the icon shows the NEXT layout.
+ */
+@Composable
+fun LibraryListGridButton(selected: LibraryLayout, modifier: Modifier = Modifier, onPick: (LibraryLayout) -> Unit) {
+    LayoutCycleButton(listOf(LibraryLayout.List, LibraryLayout.Grid), selected, { it.label }, onPick, modifier)
+}
+
+/** The saved List / Grid pick for a page without a Deck; a stored Deck reads as List, and the default is List. */
+fun LibraryLayout.Companion.loadListGrid(context: Context, key: String): LibraryLayout =
+    load(context, key, LibraryLayout.List).let { if (it == LibraryLayout.Deck) LibraryLayout.List else it }
+
+/**
+ * The 2-column Grid for pages that already scroll in a verticalScroll column (a LazyVerticalGrid cannot nest there):
+ * items in rows of two with equal-height cells, each cell drawn by [cell] (the page's existing card).
+ */
+@Composable
+fun <T> LibraryTwoColumnGrid(items: List<T>, modifier: Modifier = Modifier, cell: @Composable (T) -> Unit) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        items.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEach { Box(Modifier.weight(1f).fillMaxHeight()) { cell(it) } }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
     }
 }
 

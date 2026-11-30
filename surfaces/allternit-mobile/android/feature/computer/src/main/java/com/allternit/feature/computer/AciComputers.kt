@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -99,6 +100,10 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
+    // SPEC batch 2 (Search · Filter · View): List <-> Grid, saved per view.
+    val layoutContext = androidx.compose.ui.platform.LocalContext.current
+    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.loadListGrid(layoutContext, COMPUTERS_LAYOUT_KEY)) }
+    val grid = layout == com.allternit.feature.artifacts.LibraryLayout.Grid
     // Status filter: null = All, true = Online, false = Offline.
     var onlineOnly by remember { mutableStateOf<Boolean?>(null) }
     val shown = devices?.filter { d ->
@@ -123,6 +128,7 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
             com.allternit.feature.artifacts.LibraryFilterRow("Online", DesignR.drawable.ph_circle_fill, onlineOnly == true, "aciComputersStatusOnline") { onlineOnly = true }
             com.allternit.feature.artifacts.LibraryFilterRow("Offline", DesignR.drawable.ph_circle, onlineOnly == false, "aciComputersStatusOffline") { onlineOnly = false }
         }
+        com.allternit.feature.artifacts.LibraryListGridButton(layout) { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(layoutContext, COMPUTERS_LAYOUT_KEY, it) }
     }
     Box(Modifier.fillMaxSize()) {
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
@@ -162,8 +168,8 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                     "No matching computers", "Try a different search or filter.",
                     Modifier.testTag("aciComputersNoMatch"), art = EmptyArtKind.Search,
                 )
-                else -> AciRoundedCard {
-                    shown.forEach { d ->
+                else -> {
+                    val deviceRow: @Composable (AciDevice) -> Unit = { d ->
                         val online = d.status != "offline"
                         Column(
                             Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClickLabel = "Open ${d.displayName}") { detail = d }
@@ -177,7 +183,13 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                             }
                             Text(lastSeen(d.lastSeenAt), color = c.textSecondary, fontSize = 13.sp)
                         }
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+                    }
+                    if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(shown) { d -> AciRoundedCard(Modifier.fillMaxHeight()) { deviceRow(d) } }
+                    else AciRoundedCard {
+                        shown.forEach { d ->
+                            deviceRow(d)
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+                        }
                     }
                 }
             }
@@ -485,3 +497,5 @@ private fun AciWorkflowsSection(host: AciHost, runtime: AciDevice?) {
         }
     }
 }
+
+private const val COMPUTERS_LAYOUT_KEY = "allternit-overview-layout:phone:aci-computers"
