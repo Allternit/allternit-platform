@@ -1,5 +1,6 @@
 package com.allternit.feature.shell
 
+import com.allternit.core.design.dismissOnTapOff
 import com.allternit.core.api.gen.AgentModeEntry
 import com.allternit.core.api.gen.AgentModeLaunchType
 import com.allternit.core.api.gen.AgentModes
@@ -590,6 +591,7 @@ internal fun Composer(
             // Panel A: the card leaves on a spring (slides down and fades), not a bare fade.
             exit = androidx.compose.animation.slideOutVertically(com.allternit.core.design.Motion.standardSpring()) { it / 2 } + fadeOut(),
         ) {
+            // Item 57 (11-30): a full hairline outline, 8dp to the row under it, and a tap anywhere outside closes it.
             NoticeCard(
                 icon = com.allternit.core.design.R.drawable.ph_desktop,
                 title = NoComputerCopy.TITLE,
@@ -597,6 +599,8 @@ internal fun Composer(
                 testTag = "composerComputerChip",
                 dismissLabel = "Dismiss",
                 onDismiss = { bannerDismissal.dismiss() },
+                outlined = true,
+                modifier = Modifier.dismissOnTapOff(chipVisible) { bannerDismissal.dismiss() },
             )
         }
         WatchingRows(watchSessionId)
@@ -920,15 +924,21 @@ private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = fal
 
 /** The grey card above the composer: the swipe tip, or the no-computer chip (one at a time). */
 @Composable
-private fun NoticeCard(icon: Int, title: String, detail: String?, testTag: String, dismissLabel: String, onDismiss: () -> Unit) {
+private fun NoticeCard(
+    icon: Int, title: String, detail: String?, testTag: String, dismissLabel: String, onDismiss: () -> Unit,
+    /** The main composer's card (item 57): a full 1dp BorderSubtle outline and 8dp to the row below. The Code composer keeps the plain card. */
+    outlined: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     val c = AllternitTheme.colors
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 6.dp)
+            .padding(bottom = if (outlined) 8.dp else 6.dp)
             .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(c.fillNeutral)
+            .then(if (outlined) Modifier.border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(12.dp)) else Modifier)
             .testTag(testTag)
             .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -979,6 +989,8 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
  * The deck band under the card (iOS ComposerDeckBand): just the current mode, its one-line detail and the tag
  * for the artifact it makes, tucked 8dp under the card (its top padding clears it). Same fill and border as the
  * card, outlined on the sides and bottom. Plugins and Artifacts live in + and @. Full: 16 side padding; Compact: 12.
+ * Item 61 (11-30): the Desktop dock look: 18dp bottom radius, about 34dp showing, "◆ Agent mode ⌃" at 13 medium,
+ * a 12dp gap, then the mode's description at 13 secondary and the artifact tag.
  */
 @Composable
 private fun DeckBand(
@@ -994,7 +1006,7 @@ private fun DeckBand(
 ) {
     val c = AllternitTheme.colors
     var menu by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+    val shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
     val border = c.borderSubtle
     val tuck = deckTuckDp(cardCorner)
     // With no mode armed the deck shows Agent (auto), what a send uses.
@@ -1012,8 +1024,8 @@ private fun DeckBand(
             .clip(shape)
             .background(c.bgPanel)
             .drawBehindOutline(border)
-            .heightIn(min = tuck.dp + (if (compact) 42.dp else 48.dp))
-            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 12.dp else 16.dp, top = tuck.dp + (if (compact) 6.dp else 8.dp), bottom = if (compact) 4.dp else 6.dp)
+            .heightIn(min = tuck.dp + 34.dp)
+            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 12.dp else 16.dp, top = tuck.dp + 3.dp, bottom = 3.dp)
             .semantics { customActions = listOf(CustomAccessibilityAction("Hide tools") { onHide(); true }) }
             .testTag("composerDeck"),
         verticalAlignment = Alignment.CenterVertically,
@@ -1033,9 +1045,10 @@ private fun DeckBand(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     androidx.compose.foundation.Image(painterResource(shown.icon), contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text(if (shown.id == "agent") "Agent mode" else shown.label, color = if (armed == null) c.textSecondary else (armed.color ?: c.textSecondary), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(if (shown.id == "agent") "Agent mode" else shown.label, color = if (armed == null) c.textPrimary else (armed.color ?: c.textPrimary), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     Icon(painterResource(DesignR.drawable.ph_caret_up), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.6f), modifier = Modifier.size(8.dp))
-                    Text("\u00B7 $detail", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    // 12dp from the caret (6 from the row's spacing, 6 here), as on the Desktop dock.
+                    Text(detail, color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp).weight(1f, fill = false))
                     // The artifact tag sits right after the detail; the detail shrinks first so the tag is never clipped.
                     Text(
                         tag, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,

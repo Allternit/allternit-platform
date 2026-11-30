@@ -1,5 +1,6 @@
 package com.allternit.feature.shell
 
+import com.allternit.core.design.reportTapOff
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -588,8 +589,11 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         }
     }
 
+    // Item 57: every touch-down is reported (never consumed) so the no-computer card can close on a tap outside it.
+    val tapOff = remember { com.allternit.core.design.TapOffSignal() }
     // Every Text in the shell uses the bundled sans (iOS SF Pro sizes); the headline sets Serif itself.
     CompositionLocalProvider(
+        com.allternit.core.design.LocalTapOffSignal provides tapOff,
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = ShellSans),
         LocalComposerOrbs provides composerChrome,
         LocalIntroSeenStore provides introStore,
@@ -599,6 +603,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         Modifier
             .fillMaxSize()
             .background(c.bgPrimary)
+            .reportTapOff(tapOff)
             // Children (buttons, fields) handle their own taps first; a tap on empty space
             // reaches here and clears focus, which hides the keyboard.
             .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) },

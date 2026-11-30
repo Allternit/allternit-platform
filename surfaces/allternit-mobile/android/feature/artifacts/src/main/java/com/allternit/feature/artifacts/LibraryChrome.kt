@@ -67,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalView
@@ -291,11 +292,12 @@ fun ModePagesButton(extra: (@Composable (dismiss: () -> Unit) -> Unit)? = null) 
         LibraryIconButton(DesignR.drawable.pages_stack, "Pages", "modePagesButton", iconSize = 21) { picked = -1; open = true }
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
             Box(Modifier.width(236.dp).padding(horizontal = 6.dp)) {
+                // Item 56 (11-30): the selected row is the mode switcher's glass lens (a capsule inset 4/3dp), not a filled strip.
                 if (current >= 0 || picked >= 0) Box(
                     Modifier.layout { m, cons ->
                         val p = m.measure(cons)
                         layout(p.width, p.height) { p.place(0, (y.value * PAGE_ROW_H.toPx()).roundToInt()) }
-                    }.fillMaxWidth().height(PAGE_ROW_H).clip(RoundedCornerShape(12.dp)).background(c.fillNeutral),
+                    }.fillMaxWidth().height(PAGE_ROW_H).padding(horizontal = 4.dp, vertical = 3.dp).modeGlassLens(),
                 )
                 Column(Modifier.fillMaxWidth()) {
                     pages.forEachIndexed { i, page ->
@@ -330,6 +332,29 @@ fun ModePagesButton(extra: (@Composable (dismiss: () -> Unit) -> Unit)? = null) 
             }
         }
     }
+}
+
+/**
+ * The mode switcher's liquid lens (ModeOrb's OrbPill lens values): a clear capsule with a soft shadow, a top-left
+ * highlight and a white rim; no fill, no blur. The pages menu and the Shelves sheet mark their selected row with it.
+ */
+@Composable
+fun Modifier.modeGlassLens(): Modifier {
+    val dark = com.allternit.core.design.PolishGlass.isDark()
+    return this
+        .shadow(6.dp, CircleShape, ambientColor = Color.Black.copy(alpha = if (dark) 0.35f else 0.16f), spotColor = Color.Black.copy(alpha = if (dark) 0.35f else 0.16f))
+        .clip(CircleShape)
+        .drawBehind {
+            drawRect(
+                androidx.compose.ui.graphics.Brush.radialGradient(
+                    0f to Color.White.copy(alpha = 0.55f),
+                    0.45f to Color.Transparent,
+                    center = androidx.compose.ui.geometry.Offset(size.width * 0.28f, size.height * 0.12f),
+                    radius = size.width * 0.6f,
+                ),
+            )
+        }
+        .border(BorderStroke(1.dp, Color.White.copy(alpha = if (dark) 0.14f else 0.55f)), CircleShape)
 }
 
 /** The iOS glass surface the Projects and Artifacts bars share: a soft white fill with a hairline border and a light shadow. */

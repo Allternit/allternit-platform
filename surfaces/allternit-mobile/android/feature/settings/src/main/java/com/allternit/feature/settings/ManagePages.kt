@@ -172,11 +172,20 @@ internal fun McpPage(host: SettingsHost, back: () -> Unit) {
         AddMcpServer(host, onCancel = { adding = false }, onSaved = { adding = false; reload() })
         return
     }
-    SPage("MCP", tag = "settingsMcp", onBack = back) {
+    // Item 52 (11-30): the Catalog's capsule and top search, like Catalog.
+    val search = rememberPageSearch()
+    SPage(
+        "MCP", tag = "settingsMcp", onBack = back,
+        trailing = { PageSearchCapsule(search, "Search MCP servers", "mcpSearch") },
+        topSearch = pageTopSearch(search, "Search MCP servers", "mcpSearchField"),
+    ) {
         SNote("Servers that give your bots extra tools. They run on your computer.")
         LoadView(load, reload, "load MCP servers") { body ->
-            val rows = body.listUnder("servers", "mcp", "items")
-            if (rows.isEmpty()) StateBox("No MCP servers", "Add a server to your computer's MCP config and it shows up here.", null, null) else SCard {
+            val all = body.listUnder("servers", "mcp", "items")
+            val rows = all.filter { search.matches(it.str("name"), it.str("id")) }
+            if (all.isEmpty()) StateBox("No MCP servers", "Add a server to your computer's MCP config and it shows up here.", null, null)
+            else if (rows.isEmpty()) SNote("No servers match \"${search.query.trim()}\".")
+            else SCard {
                 rows.forEachIndexed { i, s ->
                     val name = s.str("name") ?: s.str("id") ?: return@forEachIndexed
                     val status = s.str("status") ?: if (s.bool("connected") == true) "connected" else "disconnected"
@@ -216,7 +225,13 @@ internal fun WebhooksPage(host: SettingsHost, back: () -> Unit) {
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    SPage("Webhooks", tag = "settingsWebhooks", onBack = if (selected != null) ({ selected = null }) else back) {
+    // Item 51 (11-30): the Catalog's capsule and top search on the list (the detail keeps the plain bar).
+    val search = rememberPageSearch()
+    SPage(
+        "Webhooks", tag = "settingsWebhooks", onBack = if (selected != null) ({ selected = null }) else back,
+        trailing = { if (selected == null) PageSearchCapsule(search, "Search webhooks", "webhooksSearch") },
+        topSearch = if (selected == null) pageTopSearch(search, "Search webhooks", "webhooksSearchField") else null,
+    ) {
         val open = selected
         if (open != null) {
             val id = open.str("id") ?: ""
@@ -238,8 +253,11 @@ internal fun WebhooksPage(host: SettingsHost, back: () -> Unit) {
         } else {
             SNote("A webhook is a URL an outside service can call to start one of your bots.")
             LoadView(load, reload, "load webhooks") { body ->
-                val rows = body.listUnder("triggers", "webhooks", "items")
-                if (rows.isEmpty()) SNote("No webhooks yet.", art = com.allternit.core.design.EmptyArtKind.Bell) else SCard {
+                val all = body.listUnder("triggers", "webhooks", "items")
+                val rows = all.filter { search.matches(it.str("name"), it.str("id")) }
+                if (all.isEmpty()) SNote("No webhooks yet.", art = com.allternit.core.design.EmptyArtKind.Bell)
+                else if (rows.isEmpty()) SNote("No webhooks match \"${search.query.trim()}\".")
+                else SCard {
                     rows.forEachIndexed { i, t ->
                         val id = t.str("id") ?: return@forEachIndexed
                         if (i > 0) SDivider()
