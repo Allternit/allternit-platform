@@ -152,6 +152,7 @@ fun MeetingsScreen(host: MeetingsHost, focusMeetingId: String? = null) {
                     MeetingsStore.Phase.SignedOut -> MeetingsState(FriendlyStyle.Empty, "Sign in to use Meetings", "Gizzi joins your calls, takes notes and makes what you ask for, once you're signed in.")
                     MeetingsStore.Phase.PaidPlan -> PaidPlanCard()
                     is MeetingsStore.Phase.Forbidden -> MeetingsState(FriendlyStyle.Error, "Meetings is off for your organization", p.message)
+                    is MeetingsStore.Phase.Off -> MeetingsState(FriendlyStyle.Empty, "Meetings isn't on for this account", p.reason, actionTitle = "Check again", onAction = { scope.launch { store.load(host.signedIn) } })
                     is MeetingsStore.Phase.Failed -> if (empty) MeetingsState(FriendlyStyle.Offline, "Couldn't load meetings", p.message, actionTitle = "Retry", onAction = { scope.launch { store.load(host.signedIn) } })
                         else Agenda(host, onPaste = { pasteOpen = true }, onSend = { sendTarget = it }, onRoute = { route = it })
                     MeetingsStore.Phase.Loaded -> Agenda(host, onPaste = { pasteOpen = true }, onSend = { sendTarget = it }, onRoute = { route = it })
@@ -193,7 +194,7 @@ private fun Agenda(host: MeetingsHost, onPaste: () -> Unit, onSend: (Meeting) ->
     }
     if (store.upcoming.isEmpty() && store.live.isEmpty()) {
         Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("No calls coming up", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (store.past.isEmpty()) "No meetings yet" else "No calls coming up", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Text("Calls with a Meet, Zoom or Teams link on your calendar show here. Connect a calendar in Meetings settings, or paste a call link to send Gizzi now.",
                 color = c.textSecondary, fontSize = 14.sp, lineHeight = 20.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             SheetButton("Paste a call link", primary = true, tag = "meetingsEmptyPaste", onClick = onPaste)
