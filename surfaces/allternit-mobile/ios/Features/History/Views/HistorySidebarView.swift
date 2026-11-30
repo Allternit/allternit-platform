@@ -915,8 +915,8 @@ struct HistorySidebarView: View {
     private var newLabel: String {
         switch modeStore.shellMode {
         case .home: return "New chat"
-        case .bots, .code: return "New thread"
-        case .aci: return "New session"
+        case .code, .aci: return "New session"
+        case .bots: return "New thread"
         }
     }
 
@@ -935,7 +935,7 @@ struct HistorySidebarView: View {
             return [NewOption(id: "chat", label: "New chat", icon: "bubble.left.and.text.bubble.right") { newItem() },
                     continueCLI("chat"), scheduled, quickTask]
         case .code:
-            return [NewOption(id: "thread", label: "New thread", icon: "chevron.left.forwardslash.chevron.right") { newItem() },
+            return [NewOption(id: "thread", label: "New session", icon: "chevron.left.forwardslash.chevron.right") { newItem() },
                     continueCLI("code"), scheduled, quickTask]
         case .aci:
             return [NewOption(id: "session", label: "New session", icon: "globe") { newItem() }, quickTask]

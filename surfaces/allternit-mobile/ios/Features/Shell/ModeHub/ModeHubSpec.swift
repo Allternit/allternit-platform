@@ -60,8 +60,8 @@ extension ShellMode {
     var newMainLabel: String {
         switch self {
         case .home: return "New chat"
-        case .bots, .code: return "New thread"
-        case .aci: return "New session"
+        case .code, .aci: return "New session"
+        case .bots: return "New thread"
         }
     }
 }
