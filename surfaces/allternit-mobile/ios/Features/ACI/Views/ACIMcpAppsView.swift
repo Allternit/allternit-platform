@@ -53,6 +53,31 @@ struct ACIMcpAppsView: View {
         }
     }
 
+    /// Installed tab's Filter: connection status.
+    enum InstalledFilter: String, CaseIterable {
+        case all, connected, needsSignIn
+
+        var label: String {
+            switch self {
+            case .all: return "All apps"
+            case .connected: return "Connected"
+            case .needsSignIn: return "Needs sign-in"
+            }
+        }
+    }
+
+    private var layout: OverviewLayout { OverviewLayout(stored: layoutRaw) ?? .grid }
+
+    /// The Filter button's dot: something on the current tab is filtered.
+    private var filterActive: Bool {
+        switch tab {
+        case .installed: return installedFilter != .all
+        case .discover: return filter != .all
+        case .build: return buildFilter != nil
+        case .shelf: return shelfShow != .all
+        }
+    }
+
     private static let pageSize = 48
 
     @StateObject private var model = ACIMcpAppsModel()
@@ -71,88 +96,80 @@ struct ACIMcpAppsView: View {
     @State private var limit = ACIMcpAppsView.pageSize
     @State private var detail: DirectoryEntry? = nil
     @State private var isConnectorsOpen = false
+    @State private var installedFilter: InstalledFilter = .all
+    @State private var buildFilter: String? = nil
+    @State private var shelfShow: AppsShelfView.Show = .all
     /// View button (Installed tab): Grid (today's look) or List, stored per view.
     @AppStorage("allternit-overview-layout:phone:mcp-apps") private var layoutRaw = OverviewLayout.grid.rawValue
 
     var body: some View {
         Group {
-            if tab == .shelf {
-                // The shelf keeps its own scroll, so it keeps the serif title.
-                VStack(spacing: 0) {
-                    ACIPhoneHeader(onMenu: onMenu)
-                    ACIViewHeader(title: "MCP Apps", subtitle: Self.subtitle, bottom: 16)
-                        .padding(.horizontal, 16)
-                    bar
-                    noticeRow
-                    AppsShelfView()
-                }
-                .overlay(alignment: .bottom) {
-                    PhoneNewPill(title: "Add by URL") { isAddOpen = true }
-                }
-            } else {
-                NavigationStack {
-                    DockingTitleScrollView(title: "MCP Apps", description: Self.subtitle) {
-                        // The pinned bar pins at the scroll view's top edge, below the docked title.
-                        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                            Section {
-                                switch tab {
-                                case .installed: installed
-                                case .build: ACIMcpBuildTab(model: model, embedded: true)
-                                default: discover
-                                }
-                            } header: {
-                                VStack(spacing: 0) {
-                                    bar
-                                    noticeRow
-                                }
-                                .padding(.horizontal, -14)
-                                .background(Color("BgPrimary"))
+            // One header for all four tabs (N6): block title MCP APPS, ☰ +
+            // Search · Filter · View, and the standard sliding pill row.
+            NavigationStack {
+                DockingTitleScrollView(title: "MCP Apps", description: Self.subtitle) {
+                    // The pinned bar pins at the scroll view's top edge, below the docked title.
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        Section {
+                            switch tab {
+                            case .installed: installed
+                            case .build: ACIMcpBuildTab(model: model, embedded: true, query: q, stateFilter: buildFilter,
+                                                         grid: layout == .grid)
+                            case .shelf: AppsShelfView(embedded: true, query: q, show: shelfShow, grid: layout == .grid)
+                            case .discover: discover
                             }
-                        }
-                    }
-                    .refreshable { await model.refresh() }
-                    .tracksScrollForHide($barHidden)
-                    .phoneTopSearch(active: $searching, query: $query, placeholder: "Search apps")
-                    // The docked title stops left of the capsule.
-                    .phoneToolbarDock(icons: 3)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            PhoneMenuButton(round: true, onOpen: onMenu)
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            // Search, then (Discover) an empty 44 pt slot for the Filter overlay.
-                            HStack(spacing: 8) {
-                                Button {
-                                    Haptics.light()
-                                    filterOpen = false
-                                    searching = true
-                                } label: {
-                                    Image(systemName: "magnifyingglass")
-                                        .font(.system(size: 17))
-                                        .foregroundColor(Color("TextPrimary"))
-                                        .frame(width: 44, height: 44)
-                                        .contentShape(Circle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Search MCP Apps")
-                                if tab == .discover { Color.clear.frame(width: 44, height: 44) }
-                                if tab == .installed {
-                                    PhoneViewButton(raw: $layoutRaw, fallback: .grid, options: [.list, .grid])
-                                        .frame(width: 44, height: 44)
-                                }
+                        } header: {
+                            VStack(spacing: 0) {
+                                bar
+                                noticeRow
                             }
+                            .padding(.horizontal, -14)
+                            .background(Color("BgPrimary"))
                         }
                     }
                 }
-                .overlay(alignment: .bottom) {
-                    PhoneNewPill(title: "Add by URL", hidden: barHidden) { isAddOpen = true }
-                }
-                .overlay {
-                    if tab == .discover && !(searching || !query.isEmpty) {
-                        PhoneFilterMenu(open: $filterOpen, activeIcon: category == nil ? nil : "tag",
-                                        dot: filter != .all,
-                                        accessibilityLabelText: "Filter apps") { filterMenuRows }
+                .refreshable { await model.refresh() }
+                .tracksScrollForHide($barHidden)
+                .phoneTopSearch(active: $searching, query: $query, placeholder: "Search apps")
+                // The docked title stops left of the capsule.
+                .phoneToolbarDock(icons: 3)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        PhoneMenuButton(round: true, onOpen: onMenu)
                     }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        // The capsule: Search, Filter (a flat icon; its menu is the
+                        // overlay below), then View.
+                        HStack(spacing: 8) {
+                            Button {
+                                Haptics.light()
+                                filterOpen = false
+                                searching = true
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 17))
+                                    .foregroundColor(Color("TextPrimary"))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Search MCP Apps")
+                            PhoneFilterSlotButton(open: $filterOpen, activeIcon: tab == .discover && category != nil ? "tag" : nil,
+                                                  dot: filterActive, accessibilityLabelText: "Filter apps")
+                            PhoneViewButton(raw: $layoutRaw, fallback: .grid, options: [.list, .grid])
+                                .frame(width: 44, height: 44)
+                        }
+                    }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                PhoneNewPill(title: "Add by URL", hidden: barHidden) { isAddOpen = true }
+            }
+            .overlay {
+                if !(searching || !query.isEmpty) {
+                    PhoneFilterMenu(open: $filterOpen, activeIcon: tab == .discover && category != nil ? "tag" : nil,
+                                    dot: filterActive,
+                                    accessibilityLabelText: "Filter apps", inHeader: true) { filterMenuRows }
                 }
             }
         }
@@ -198,25 +215,31 @@ struct ACIMcpAppsView: View {
     private static let subtitle = "Connect apps and services the agent can use."
 
     private var bar: some View {
-        ACICompactBar {
-            ForEach(Tab.allCases.filter { $0 != .shelf || AppsShelfFlag.isOn }, id: \.self) { item in
-                ACIBarChip(title: item.label, isOn: tab == item) { go(item) }
-            }
-        } actions: {
-            EmptyView()
-        }
+        FilterPills(
+            items: Tab.allCases.filter { $0 != .shelf || AppsShelfFlag.isOn }.map { FilterPills<Tab>.Item(id: $0, title: $0.label) },
+            selection: Binding(get: { tab }, set: { go($0) })
+        )
+        .padding(.vertical, 8)
         .onChange(of: query) { _, next in
             limit = Self.pageSize
-            if !next.isEmpty {
-                route = .landing
-                if tab == .build || tab == .shelf { go(.discover) }
-            }
+            if !next.isEmpty { route = .landing }
         }
+    }
+
+    private static func isNoComputerNote(_ note: String) -> Bool {
+        let lowered = note.lowercased()
+        return lowered.contains("connect a computer") || lowered.contains("agents need a computer") || lowered.contains("no computer")
     }
 
     @ViewBuilder
     private var noticeRow: some View {
-        if let notice = model.notice ?? connect.note {
+        if let notice = model.notice ?? connect.note, Self.isNoComputerNote(notice) {
+            // Install needs a computer: the one-line row, never an error.
+            NeedsComputerLine(text: "Needs a computer")
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+                .background(Color("FillNeutral"))
+        } else if let notice = model.notice ?? connect.note {
             HStack(spacing: 12) {
                 Text(notice)
                     .font(.system(size: 13))
@@ -238,6 +261,31 @@ struct ACIMcpAppsView: View {
     /// category pills and source menu, so nothing is lost).
     @ViewBuilder
     private var filterMenuRows: some View {
+        switch tab {
+        case .installed:
+            PhoneFilterGroupTitle(title: "Status")
+            ForEach(InstalledFilter.allCases, id: \.self) { option in
+                PhoneFilterRow(title: option.label, icon: option == .connected ? "checkmark.circle" : option == .needsSignIn ? "person.crop.circle.badge.exclamationmark" : "tray.full",
+                               selected: installedFilter == option) { installedFilter = option }
+            }
+        case .build:
+            PhoneFilterGroupTitle(title: "Status")
+            PhoneFilterRow(title: "All", icon: "tray.full", selected: buildFilter == nil) { buildFilter = nil }
+            ForEach(["draft", "in_review", "approved", "published", "rejected"], id: \.self) { state in
+                PhoneFilterRow(title: ACIMcpBuildTab.stateLabel(state), icon: "doc.text", selected: buildFilter == state) { buildFilter = state }
+            }
+        case .shelf:
+            PhoneFilterGroupTitle(title: "Show")
+            ForEach(AppsShelfView.Show.allCases, id: \.self) { option in
+                PhoneFilterRow(title: option.label, icon: "square.grid.2x2", selected: shelfShow == option) { shelfShow = option }
+            }
+        case .discover:
+            discoverFilterRows
+        }
+    }
+
+    @ViewBuilder
+    private var discoverFilterRows: some View {
         PhoneFilterGroupTitle(title: "Source")
         ForEach(SourceFilter.allCases, id: \.self) { option in
             PhoneFilterRow(title: option.label, icon: option == .official ? "checkmark.seal" : option == .styled ? "paintbrush" : "tray.full",
@@ -263,7 +311,7 @@ struct ACIMcpAppsView: View {
     }
 
     private func go(_ next: Tab) {
-        if next != .discover { filterOpen = false }
+        filterOpen = false
         tab = next
         model.notice = nil
         connect.note = nil
@@ -282,7 +330,14 @@ struct ACIMcpAppsView: View {
                 .padding(2)
                 .padding(.vertical, 14)
         } else {
-            let shown = q.isEmpty ? model.apps : model.apps.filter { $0.name.lowercased().contains(q) }
+            let byStatus = model.apps.filter { app in
+                switch installedFilter {
+                case .all: return true
+                case .connected: return app.connected
+                case .needsSignIn: return !app.connected
+                }
+            }
+            let shown = q.isEmpty ? byStatus : byStatus.filter { $0.name.lowercased().contains(q) }
             VStack(alignment: .leading, spacing: 16) {
                 if let failure = model.failure {
                     HStack(spacing: 8) {
@@ -386,7 +441,9 @@ struct ACIMcpAppsView: View {
         let all = directory
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
-                if model.catalogState == .failed {
+                // Browsing needs no computer: a no-computer refusal from the
+                // catalog is not an error (N12). The requirement shows on install.
+                if model.catalogState == .failed, !model.catalogNeedsComputer {
                     HStack(spacing: 8) {
                         Text(model.catalogMessage ?? "Couldn’t load apps.").foregroundColor(Color("TextSecondary"))
                         Button("Retry") { Task { await model.loadCatalog() } }
@@ -575,6 +632,8 @@ final class ACIMcpAppsModel: ObservableObject {
     @Published private(set) var catalog: [DirectoryEntry] = []
     @Published private(set) var catalogState: CatalogState = .loading
     @Published private(set) var catalogMessage: String? = nil
+    /// The catalog refused because the account has no computer (not an outage).
+    @Published private(set) var catalogNeedsComputer = false
     /// Directory ids whose install has finished signing in.
     @Published private(set) var installedIds: Set<String> = []
 
@@ -666,10 +725,13 @@ final class ACIMcpAppsModel: ObservableObject {
             catalog = rows.map(DirectoryEntry.init(connector:))
             catalogState = .ready
             catalogMessage = nil
+            catalogNeedsComputer = false
         } catch is CancellationError {
         } catch {
+            let failure = SettingsLoadFailure.from(error)
+            if case .computerOffline = failure { catalogNeedsComputer = true } else { catalogNeedsComputer = false }
             catalogState = .failed
-            catalogMessage = SettingsLoadFailure.from(error).message
+            catalogMessage = failure.message
         }
     }
 
@@ -1165,8 +1227,15 @@ private struct ACIMcpBuildTab: View {
     @ObservedObject var model: ACIMcpAppsModel
     @State private var mine: [ACIMcpAppsModel.Submission]? = nil
     @State private var loadFailed = false
+    /// No computer answered: the one-line computer row, not an error card.
+    @State private var needsComputer = false
+    @State private var failureLine = "Check your connection and try again."
     /// Inside the docking page (no scroll view of its own).
     var embedded = false
+    /// Search text (lowercased), the Filter's status and the View layout.
+    var query = ""
+    var stateFilter: String? = nil
+    var grid = false
 
     var body: some View {
         if embedded {
@@ -1182,25 +1251,34 @@ private struct ACIMcpBuildTab: View {
                     Text("Your apps")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(Color("TextPrimary"))
-                    if loadFailed {
+                    if needsComputer {
+                        NeedsComputerLine(text: "Needs a computer")
+                    } else if loadFailed {
                         EmptyBox(title: "Couldn’t load your apps",
-                                 line: "Check your connection and try again.",
+                                 line: failureLine,
                                  art: .apps,
                                  actionTitle: "Retry",
                                  action: { Task { await load() } })
-                        Link("Read the MCP Apps docs", destination: URL(string: "https://docs.allternit.com/mini-apps")!)
-                            .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
-                            .frame(maxWidth: .infinity)
                     }
                     if let mine {
-                        if mine.isEmpty {
-                            if !loadFailed {
-                                EmptyRowCard(art: .apps, title: "No apps submitted yet",
-                                             hint: "Package one below and it shows up here.")
+                        let shown = mine.filter { record in
+                            (stateFilter == nil || record.state == stateFilter)
+                                && (query.isEmpty || record.submission.name.lowercased().contains(query))
+                        }
+                        if shown.isEmpty {
+                            if !loadFailed && !needsComputer {
+                                if mine.isEmpty {
+                                    EmptyRowCard(art: .apps, title: "No apps submitted yet",
+                                                 hint: "Package one below and it shows up here.")
+                                } else {
+                                    EmptyRowCard(art: .search, title: "No matches",
+                                                 hint: "No submitted apps match this search or filter.")
+                                }
                             }
                         } else {
-                            ForEach(mine) { record in
+                            LazyVGrid(columns: grid ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)] : [GridItem(.flexible())],
+                                      spacing: 12) {
+                            ForEach(shown) { record in
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack(spacing: 12) {
                                         ACIAppLogo(name: record.submission.name)
@@ -1224,6 +1302,7 @@ private struct ACIMcpBuildTab: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color("BorderSubtle"), lineWidth: 1))
                             }
+                            }
                         }
                     } else {
                         RoundedRectangle(cornerRadius: 12)
@@ -1245,12 +1324,24 @@ private struct ACIMcpBuildTab: View {
 
     private func load() async {
         loadFailed = false
+        needsComputer = false
         do {
             mine = try await model.submissions()
         } catch is CancellationError {
         } catch {
             mine = []
-            loadFailed = true
+            let failure = SettingsLoadFailure.from(error)
+            switch failure {
+            case .computerOffline:
+                // Nothing to show until a computer answers: the one-line row.
+                needsComputer = true
+            case .offline:
+                loadFailed = true
+                failureLine = "Check your connection and try again."
+            default:
+                loadFailed = true
+                failureLine = failure.message
+            }
         }
     }
 
