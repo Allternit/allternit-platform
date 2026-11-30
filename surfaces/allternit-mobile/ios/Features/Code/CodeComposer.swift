@@ -61,16 +61,14 @@ struct CodeLaunchComposer: View {
             HStack(alignment: .bottom, spacing: 4) {
                 if let onAttach {
                     Button(action: onAttach) {
-                        // The same "+" as ComposerView.plusButton: 36pt filled circle, 17pt medium glyph.
                         Image(systemName: "plus")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundColor(Color("TextSecondary"))
-                            .frame(width: 36, height: 36)
-                            .background(Color("FillNeutral"), in: Circle())
-                            .frame(minWidth: 44, minHeight: 44)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(ink.secondary)
+                            .frame(width: 40, height: 40)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .padding(.vertical, 6)
                     .accessibilityLabel("Attach")
                 }
 
@@ -144,9 +142,9 @@ struct CodeLaunchComposer: View {
             }
             .padding(.top, 14)
             .padding(.horizontal, 6)
-            // Rounded like the other modes' composer card (ComposerView.cardRadius, 26).
-            .modifier(ComposerCardChrome(radius: 26,
-                                         border: isFocused ? Color("TextPrimary") : Color("BorderSubtle")))
+            .overlay(alignment: .bottom) {
+                DashedHairline(strong: isFocused, terminal: terminal)
+            }
             if isFocused {
                 CodeDeckRow(folder: folder, terminal: terminal)
                 if let line = lastRunUsage?.line(narrow: sizeClass != .regular) {
