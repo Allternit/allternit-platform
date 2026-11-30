@@ -183,7 +183,14 @@ final class MeetYourBotsModel: ObservableObject {
                 syncDrafts()
             }
         } catch {
-            rosterState = .failed(FriendlyErrorMessage.from(error.localizedDescription))
+            // A 401 is an account problem, not "your computer is offline".
+            // Signed in (the refresh worked) -> show the computer state; the
+            // sign-in sheet already opened if the session is really gone.
+            if case APIError.httpError(401, _) = error {
+                rosterState = .failed(AuthManager.shared.isSignedIn ? "it isn't answering" : "you're signed out")
+            } else {
+                rosterState = .failed(FriendlyErrorMessage.from(error.localizedDescription))
+            }
         }
     }
 
