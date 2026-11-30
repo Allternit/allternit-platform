@@ -227,9 +227,9 @@ internal fun ShellHome(
     onCodeSessions: (() -> Unit)? = null,
     /** Home's Sessions button (SPEC batch 2): the Sessions view, every session (the rail's View all target). */
     onSessions: (() -> Unit)? = null,
-    /** The home composer's voice button (iOS ComposerView onVoiceMode on the home chat): a new chat in voice mode. */
-    /** Code mode's header actions (the Terminal switch); the composer itself is Home's. */
+    /** Code mode's composer deck row (iOS CodeDeckRow): environment, folder, branch, worktree, permission, usage, view menu. */
     codeActions: CodeComposerActions? = null,
+    /** The home composer's voice button (iOS ComposerView onVoiceMode on the home chat): a new chat in voice mode. */
     onVoiceMode: (() -> Unit)? = null,
     /** Artifact mode + Send starts that kind's artifact session (Artifacts redesign D5); PDF opens the file picker. */
     onStartArtifact: ((DeckMode, ComposerDraft, Map<String, Boolean>) -> Unit)? = null,
@@ -297,7 +297,9 @@ internal fun ShellHome(
                 }
             } else ModeArrives(mode)
         }
-        if (mode == ShellMode.Home || (mode == ShellMode.Code && codeHome != null)) {
+        if (mode == ShellMode.Code && codeHome != null && codeActions != null) {
+            CodeLaunchComposer(models = models, noComputer = store.noComputer, actions = codeActions, onSend = onNewChat, onOpenSection = onOpenSection)
+        } else if (mode == ShellMode.Home || (mode == ShellMode.Code && codeHome != null)) {
             Composer(
                 models = models,
                 noComputer = store.noComputer,
@@ -305,8 +307,6 @@ internal fun ShellHome(
                 onClearPhone = { phoneArmed = false },
                 onSend = onNewChat,
                 onOpenSection = onOpenSection,
-                // N20: Code launches from Home's composer card; only the placeholder is Code's.
-                placeholderOverride = if (mode == ShellMode.Code) "Describe a task..." else null,
                 onVoiceMode = if (mode == ShellMode.Home) onVoiceMode else null,
                 onStartArtifact = if (mode == ShellMode.Home) onStartArtifact else null,
                 onPickPdf = if (mode == ShellMode.Home) onPickPdf else null,
