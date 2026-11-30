@@ -184,15 +184,21 @@ class ProjectsLibraryStore(private val context: Context) {
             ?: LibraryProject(mode, nativeId, title, description, false, false, now, now, if (mode == ProjectMode.Code) "0 sessions" else "0 threads", workspaceRowId = rowId))
     }
 
-    /** Bots without a computer go to the account store (cloud-api `account-projects`, kind bot). */
-    suspend fun createAccountBot(title: String, brief: String?): Result<Unit> {
-        val r = com.allternit.core.api.ApiCall.execute(
-            LibraryNet.okHttp, com.allternit.core.api.ApiJson.default,
-            com.allternit.core.api.ApiCall.request("POST", LibraryNet.config.cloudBaseUrl.newBuilder().addPathSegments("api/v1/account-projects").build(),
-                buildJsonObject { put("kind", "bot"); put("title", title); brief?.let { put("instructions", it) } }.toString()),
-            JsonElement.serializer(),
-        )
-        return if (r is ApiResult.Ok || r is ApiResult.Decode) { load(); Result.success(Unit) } else Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
+    /**
+     * Bot mode: the same create as Bots > New project (BotsApi.createProject(kind = bot), iOS createProject(kind: .bot)):
+     * `POST cowork/projects` with `{"kind":"bots"}` in metadata, so both entry points make the same bot project.
+     */
+    suspend fun createBotProject(title: String, description: String?): Result<LibraryProject> {
+        val r = LibraryNet.send("POST", "cowork/projects", buildJsonObject {
+            put("title", title)
+            description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
+            put("metadata", "{\"kind\":\"bots\"}")
+        })
+        val id = (r as? ApiResult.Ok)?.value.obj.child("project").str("id") ?: (r as? ApiResult.Ok)?.value.obj.str("id")
+            ?: return Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
+        load()
+        return Result.success(projects.firstOrNull { it.mode == ProjectMode.Bot && it.nativeId == id }
+            ?: LibraryProject(ProjectMode.Bot, id, title, description, false, false, System.currentTimeMillis(), System.currentTimeMillis(), "0 threads"))
     }
 
     // MARK: Flags, edit, delete

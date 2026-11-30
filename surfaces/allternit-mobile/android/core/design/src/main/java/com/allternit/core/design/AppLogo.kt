@@ -125,16 +125,12 @@ fun AppLogo(name: String, modifier: Modifier = Modifier, id: String? = null, url
  */
 @Composable
 fun ProviderLogoMark(key: String, size: Dp) {
-    val context = LocalContext.current
     val c = AllternitTheme.colors
-    val bitmap = remember(key) {
-        val id = key.lowercase().removePrefix("subs-")
-        listOf(id, id.removeSuffix("-cli")).distinct().firstNotNullOfOrNull { AppLogoCatalog.bitmap(context, AppLogoCatalog.providerKey(it), it, null) }
-    }
+    val logo = remember(key) { runtimeLogo(key) }
     val shape = RoundedCornerShape((size.value * 0.24f).dp)
-    if (bitmap != null) {
+    if (logo != null) {
         Box(Modifier.size(size).clip(shape).background(Color.White).border(1.dp, c.borderSubtle, shape), contentAlignment = Alignment.Center) {
-            Image(bitmap.asImageBitmap(), null, Modifier.size((size.value * 0.58f).dp), contentScale = ContentScale.Fit)
+            Image(painterResource(logo), null, Modifier.size((size.value * 0.58f).dp), contentScale = ContentScale.Fit)
         }
     } else {
         Box(Modifier.size(size).clip(shape).background(c.fillNeutral).border(1.dp, c.borderSubtle, shape), contentAlignment = Alignment.Center) {

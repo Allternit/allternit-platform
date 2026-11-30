@@ -43,6 +43,8 @@ dependencies {
     implementation(libs.androidx.webkit)
     // LibraryNet (the /api/v1 routes), the JSON helpers and the library chrome.
     implementation(project(":feature:artifacts"))
+    // The regular New project sheet (Bots New project reuses it).
+    implementation(project(":feature:projects"))
     implementation(project(":core:auth"))
     // Wave F3: the native RFB viewer (BotDesktopView) and the computer drive screen, shared with ACI.
     implementation(project(":core:rfb"))

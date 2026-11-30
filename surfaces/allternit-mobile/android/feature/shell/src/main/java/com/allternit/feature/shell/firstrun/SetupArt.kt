@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -289,14 +290,13 @@ internal fun SetupGraph(state: SetupState, orb: ThinkingOrbState, orbWord: Strin
                 ring.forEachIndexed { i, b ->
                     val lit = state.ai == b.id
                     Box(Modifier.centerAt(b.at.x, b.at.y)) {
-                        BrainChip(b.mono, b.name, lit, if (lit) "Default" else null, fixedWidth = true, modifier = Modifier.popIn(100 + i * 80))
+                        BrainChip(b.name, lit, if (lit) "Default" else null, fixedWidth = true, modifier = Modifier.popIn(100 + i * 80), logoId = b.id.raw)
                     }
                 }
                 val ai = state.ai
                 if (ai != null && ring.none { it.id == ai }) {
-                    val mono = if (ai.isSubscription) "S" else if (ai == BrainChoice.PhoneApps) "P" else "+"
                     val name = if (ai.isSubscription) "${ai.shortName} sub" else aiOutcome?.label ?: "Other brain"
-                    Box(Modifier.centerAt(otherAt.x, otherAt.y)) { BrainChip(mono, name, true, "Default", false, Modifier.popIn(0)) }
+                    Box(Modifier.centerAt(otherAt.x, otherAt.y)) { BrainChip(name, true, "Default", false, Modifier.popIn(0), logoId = ai.raw) }
                 }
             }
             if (kitBrainLabel != null) {
@@ -320,7 +320,7 @@ internal fun SetupGraph(state: SetupState, orb: ThinkingOrbState, orbWord: Strin
 }
 
 @Composable
-private fun BrainChip(mono: String, name: String, lit: Boolean, tag: String?, fixedWidth: Boolean, modifier: Modifier = Modifier) {
+private fun BrainChip(name: String, lit: Boolean, tag: String?, fixedWidth: Boolean, modifier: Modifier = Modifier, logoId: String? = null) {
     val c = setupColors
     val shape = RoundedCornerShape(9.dp)
     Row(
@@ -333,10 +333,7 @@ private fun BrainChip(mono: String, name: String, lit: Boolean, tag: String?, fi
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Box(
-            Modifier.size(16.dp).background(if (lit) c.coral else c.fill2, RoundedCornerShape(4.dp)),
-            contentAlignment = Alignment.Center,
-        ) { Text(mono, style = mono(9.sp, FontWeight.Bold), color = if (lit) Color.White else c.sub) }
+        com.allternit.core.design.ProviderLogoMark(logoId.orEmpty(), 16.dp)
         Text(name, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (lit) c.ink else c.sub,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = if (fixedWidth) Modifier.weight(1f, fill = false) else Modifier)
         if (tag != null) {

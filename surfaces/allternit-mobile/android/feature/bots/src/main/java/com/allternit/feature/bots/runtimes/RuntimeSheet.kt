@@ -240,13 +240,8 @@ private fun KindBadge(kind: ChoiceKind) {
 
 @Composable
 private fun ChoiceMark(ch: RuntimeChoice, size: androidx.compose.ui.unit.Dp) {
-    if (ch.kind == ChoiceKind.Cloud) {
-        Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-            Icon(painterResource(DesignR.drawable.ph_cloud), null, tint = Coral, modifier = Modifier.size(size * 0.6f))
-        }
-    } else {
-        ProviderLogoMark(ch.logo ?: ch.tool ?: ch.runtime ?: ch.plan?.let { "plan-$it" } ?: ch.id, size)
-    }
+    // Allternit Cloud is the Allternit logo like on web (runtimeLogo("cloud")); a missing logo is the neutral glyph.
+    ProviderLogoMark(if (ch.kind == ChoiceKind.Cloud) "cloud" else ch.logo ?: ch.tool ?: ch.runtime ?: ch.plan?.let { "plan-$it" } ?: ch.id, size)
 }
 
 @Composable
