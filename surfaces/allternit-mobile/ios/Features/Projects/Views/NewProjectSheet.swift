@@ -14,6 +14,8 @@ struct NewProjectSheet: View {
     /// Which create path the caller wires onCreate to (`ProjectsLibraryStore.createProject(kind:)`).
     /// `.bot` is a Bots project: no type picker, name only.
     var createKind: ProjectCreateKind = .regular
+    /// `.bot` only: the id from `CreateOutcome.botProject(id:)`, so the caller opens exactly that project.
+    var onBotProjectCreated: ((String) -> Void)? = nil
 
     @ReducedMotion private var reduced
     @Environment(\.dismiss) private var dismiss
@@ -216,7 +218,8 @@ struct NewProjectSheet: View {
             creating = true
             Task {
                 do {
-                    try await ProjectsLibraryStore.shared.createProject(kind: .bot, title: trimmedTitle, description: desc)
+                    let outcome = try await ProjectsLibraryStore.shared.createProject(kind: .bot, title: trimmedTitle, description: desc)
+                    if case .botProject(let id) = outcome { onBotProjectCreated?(id) }
                     onCreate(trimmedTitle, desc)
                     dismiss()
                 } catch {

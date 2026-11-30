@@ -417,21 +417,12 @@ struct RuntimeSheetView: View {
 
     @ViewBuilder
     private func logo(for choice: RuntimeChoice) -> some View {
-        let key = choice.logo ?? choice.runtime ?? choice.id
-        let asset = ModelProviderNames.logoAsset(key)
-            ?? ModelProviderNames.logoAsset(choice.runtime ?? "")
-            ?? choice.plan.flatMap { ModelProviderNames.logoAsset("plan-\($0)") }
-        if choice.kind == .cloud {
-            Image(systemName: "cloud.fill")
-                .font(.system(size: 18))
-                .foregroundColor(Self.coral)
-        } else if let asset {
-            Image(asset).resizable().scaledToFit().padding(4)
-        } else {
-            Image(systemName: choice.kind == .cli ? "terminal" : "person.crop.circle")
-                .font(.system(size: 17))
-                .foregroundColor(Color("TextSecondary"))
-        }
+        let key = choice.kind == .cloud ? "allternit"
+            : (choice.logo.flatMap { RuntimeLogo.asset(for: $0) != nil ? $0 : nil }
+                ?? choice.runtime.flatMap { RuntimeLogo.asset(for: $0) != nil ? $0 : nil }
+                ?? choice.plan.map { "plan:" + $0 }
+                ?? choice.id)
+        ModelProviderMark(providerId: key, size: 34)
     }
 
     private static func kindLabel(_ kind: RuntimeChoice.Kind) -> String {
