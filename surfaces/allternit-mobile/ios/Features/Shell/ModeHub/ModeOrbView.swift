@@ -415,7 +415,7 @@ struct ModeOrbView: View {
             withAnimation(ModeHubSpec.stretchSpring) { lensStretch = 1 }
         }
         ModeHubSpec.fire(.openItem)
-        if m != mode { onSelect(m) }
+        onSelect(m)  // always: picking the current mode also goes home
         collapseTask?.cancel()
         if reduced {
             collapse()
@@ -478,7 +478,7 @@ struct ModeOrbView: View {
     private func pick(_ m: ShellMode) {
         ModeHubSpec.fire(.openItem)
         collapse()
-        if m != mode { onSelect(m) }
+        onSelect(m)  // always: picking the current mode also goes home
     }
 
     /// Phone has no hover-out, so an untouched pill folds back after a pause.
