@@ -148,6 +148,32 @@ private val CodeGreetings = listOf(
     "Need a hand with the codebase?",
 )
 
+/** Code's own empty state for a new, empty Code session (the Code look): the serif greeting and the one-line prompt. */
+@Composable
+fun CodeEmptyState(modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    val greeting = remember { CodeGreetings.random() }
+    Column(modifier.fillMaxWidth().padding(horizontal = 14.dp).testTag("codeSessionEmpty")) {
+        Text(
+            greeting,
+            color = c.textPrimary,
+            fontSize = 28.sp,
+            lineHeight = 34.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+            letterSpacing = (-0.56).sp,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            "Run a command or describe a task to start coding.",
+            color = c.textSecondary,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
 /**
  * The Code launchpad above the composer (iOS CodeModeView.launchpad): the serif greeting, one
  * line, and Show usage. Terminal, Files and Computer live in the composer's deck row and the
@@ -193,8 +219,6 @@ fun CodeHome(host: CodeHost, store: CodeStore, onRoute: (CodeRoute) -> Unit, onN
                 lineHeight = 20.sp,
                 modifier = Modifier.padding(top = 8.dp).testTag("codeEmpty"),
             )
-            // N8: What's new sits in the page under the greeting (it used to float under the header capsule).
-            CodeWhatsNewButton(Modifier.padding(top = 12.dp))
             if (onNewSession != null) com.allternit.core.design.EmptyPill("New session", Modifier.padding(top = 16.dp).testTag("codeNewSession"), onNewSession)
             Row(
                 Modifier
