@@ -82,13 +82,13 @@ object ChatRuntime {
     }
 
     /** Checks then starts; returns the blocking check, or null once the chat started. */
-    suspend fun startOn(r: RuntimeEntry): RuntimeCheck? {
+    suspend fun startOn(r: RuntimeEntry, navigate: Boolean = true): RuntimeCheck? {
         if (r.id != "allternit") {
             val res = check?.invoke(r) ?: RuntimeCheck.Ready
             if (res != RuntimeCheck.Ready) return res
         }
         runtimeId = r.id
-        onStart?.invoke(r)
+        if (navigate) onStart?.invoke(r)
         return null
     }
 }
@@ -109,6 +109,10 @@ fun ChatRuntimeChip(
     chipBackground: Color = Color.Unspecified,
     /** Opens the existing model picker (effort, limits); shown as the sheet's last row. */
     onOpenModelPicker: (() -> Unit)? = null,
+    /** Code's launch composer: the same sheet, but a runtime pick only sets the runtime (no new chat opens). */
+    codeTarget: Boolean = false,
+    /** Replaces the chip with the caller's own trigger (Code keeps its monospace model chip); it opens the same sheet. */
+    trigger: (@Composable (onClick: () -> Unit) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -139,13 +143,14 @@ fun ChatRuntimeChip(
         dot = if (current.id == "allternit") RuntimeDot.Ready
         else runCatching { ChatRuntime.check?.invoke(current) }.getOrElse { RuntimeCheck.Failed(it.message ?: "Check failed") }.toDot()
     }
-    RuntimeBrainChip(
+    val openSheet = { blocked = null; computerPage = false; open = true }
+    if (trigger != null) trigger(openSheet) else RuntimeBrainChip(
         runtimeKey = current.tool ?: current.id, runtimeName = current.name, brainName = model.brainName,
         background = if (chipBackground == Color.Unspecified) c.bgPrimary else chipBackground, modifier = modifier.testTag("composerRuntimeChip"),
         dot = if (com.allternit.feature.chat.PendingStart.asleep) RuntimeDot.NeedsStep else dot, warning = model.misfit, iconOnly = iconOnly,
         computerName = com.allternit.feature.chat.PendingStart.shownDeviceName ?: com.allternit.feature.chat.PendingStart.bound?.deviceName,
         computerCloud = computerCloud,
-    ) { blocked = null; computerPage = false; open = true }
+    ) { openSheet() }
 
     if (open) {
         val notice = when (val s = registry) {
@@ -176,7 +181,7 @@ fun ChatRuntimeChip(
                         val key = "${ref.s("providerID")}/${ref.s("modelID")}"
                         brains.firstOrNull { it.key == key && key != brainKey }
                     }
-                    val res = ChatRuntime.startOn(r)
+                    val res = ChatRuntime.startOn(r, navigate = !codeTarget)
                     checking = null
                     if (res == null) { switched?.let(onBrainSwitch); open = false } else blocked = r to res
                 }

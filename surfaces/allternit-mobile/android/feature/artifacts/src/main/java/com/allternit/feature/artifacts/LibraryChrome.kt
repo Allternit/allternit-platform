@@ -209,7 +209,7 @@ private fun LibraryHeaderRow(
                 LibraryIconButton(DesignR.drawable.ph_caret_left, "Back", backTag, onClick = onBack)
             }
         }
-        Column(Modifier.weight(1f).padding(start = if (leading != null || onBack != null) 4.dp else 10.dp), horizontalAlignment = Alignment.Start) {
+        Column(Modifier.weight(1f).padding(start = 10.dp), horizontalAlignment = Alignment.Start) {
             if (titleContent != null) Box(Modifier.semantics(mergeDescendants = true) { heading() }) {
                 if (wordmarkMenu) ModeWordmarkMenu(wordmarkExtra) { titleContent() } else titleContent()
             }

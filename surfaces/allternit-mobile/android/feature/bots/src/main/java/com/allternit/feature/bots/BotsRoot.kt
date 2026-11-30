@@ -131,6 +131,8 @@ class BotsHost(
      * bot" ([BotsOfficeKit.MainBotSetup]). [onDone] runs after the choice was applied. Null falls back to [NewBotSheet].
      */
     val mainBotPicker: (@Composable (onDismiss: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
+    /** The account has no computer: the Bots home shows the one small chip above the composer; the composer draws no banner there. */
+    val noComputer: () -> Boolean = { false },
 )
 
 /**
@@ -472,6 +474,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     var prefill by remember { mutableStateOf<String?>(null) }
     var collapsed by remember { mutableStateOf(setOf<String>()) }
     var templates by remember { mutableStateOf<List<AgentTemplate>>(emptyList()) }
+    val appContext = LocalContext.current.applicationContext
 
     val bots = store.bots
     val mainBot = bots.firstOrNull { it.isMainBot }
@@ -507,7 +510,11 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     }
     val showsEmpty = bots.isEmpty() && !store.agentsLoading && needle.isEmpty()
     LaunchedEffect(showsEmpty) {
-        if (showsEmpty && templates.isEmpty()) (BotsApi.listTemplates() as? BotsResult.Ok)?.let { templates = it.value }
+        if (showsEmpty && templates.isEmpty()) {
+            // Offline or an empty answer: the bundled template catalog, so "Build your team" never shows no rows.
+            templates = (BotsApi.listTemplates() as? BotsResult.Ok)?.value?.takeIf { it.isNotEmpty() }
+                ?: BundledTemplates.get(appContext).bots.take(3).map { AgentTemplate(BundledTemplates.ID_PREFIX + it.id, it.name, it.tagline, it.category) }
+        }
     }
     // Group chats, else projects, then Unassigned; a bot sits in the first group that has it.
     val others = bots.filter { !it.isMainBot && matches(it) }
@@ -590,7 +597,8 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                 NewBotRow { newBotOpen = true }
             }
         }
-        store.agentsError?.takeIf { it.isNotBlank() }?.let { ComputerChip(it) }
+        // One small chip above the composer, never a second full-width banner (the composer's own no-computer card is off on this page).
+        if (store.agentsError?.isNotBlank() == true || host.noComputer()) ComputerChip("Can't reach your computer")
         // The launch composer (iOS BotLaunchComposer): the To: line, the card, the hint.
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
