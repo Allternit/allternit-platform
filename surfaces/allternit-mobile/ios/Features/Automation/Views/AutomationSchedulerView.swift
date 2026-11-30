@@ -45,20 +45,19 @@ struct AutomationScheduler: View {
     /// The details for an item: its id, the day it was picked on, and close.
     let details: (String, Date, @escaping () -> Void) -> AnyView
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode: Mode = .day
     @State private var anchor = Calendar.current.startOfDay(for: Date())
     @State private var picked: Pick? = nil
-    @State private var dayList: DayPick? = nil
+    /// The mode a day was opened from, for the "‹ Month" chip.
+    @State private var backTo: Mode? = nil
+    /// The day cell held down (lifted, listing its runs).
+    @State private var heldDay: Date? = nil
 
     private struct Pick: Identifiable {
         let itemId: String
         let day: Date
         var id: String { "\(itemId)@\(day.timeIntervalSince1970)" }
-    }
-
-    private struct DayPick: Identifiable {
-        let day: Date
-        var id: TimeInterval { day.timeIntervalSince1970 }
     }
 
     private static let h0 = 6
@@ -123,6 +122,7 @@ struct AutomationScheduler: View {
     }
 
     private func openDay(_ day: Date) {
+        if mode != .day { backTo = mode }
         anchor = day
         mode = .day
     }
@@ -132,6 +132,7 @@ struct AutomationScheduler: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             toolbar
+            if mode == .day { dayBar }
             if mode == .month {
                 monthGrid
             } else {
@@ -146,20 +147,6 @@ struct AutomationScheduler: View {
         .accessibilityLabel(label)
         .sheet(item: $picked) { pick in
             details(pick.itemId, pick.day, { picked = nil })
-        }
-        .sheet(item: $dayList) { pick in
-            SchedulerDayList(
-                day: pick.day,
-                items: monthDayItems(pick.day),
-                colorOf: colorOf,
-                avatar: avatar,
-                details: details,
-                onOpenDay: {
-                    dayList = nil
-                    openDay(pick.day)
-                },
-                close: { dayList = nil }
-            )
         }
     }
 
@@ -191,7 +178,7 @@ struct AutomationScheduler: View {
             HStack(spacing: 0) {
                 ForEach(Mode.allCases, id: \.self) { value in
                     let on = mode == value
-                    Button { mode = value } label: {
+                    Button { backTo = nil; mode = value } label: {
                         Text(value.rawValue.capitalized)
                             .font(.system(size: 12, weight: .medium))
                             .lineLimit(1)
@@ -229,6 +216,55 @@ struct AutomationScheduler: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+
+    /// Day mode: a way back to the month or week, and an empty day's "+ New task".
+    @ViewBuilder
+    private var dayBar: some View {
+        let empty = monthDayItems(anchor).isEmpty
+        if backTo != nil || empty {
+            HStack(spacing: 8) {
+                if let back = backTo {
+                    Button {
+                        Haptics.light()
+                        mode = back
+                        backTo = nil
+                    } label: {
+                        Label(back.rawValue.capitalized, systemImage: "chevron.left")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(Color("TextPrimary"))
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .background(Capsule().fill(Color("FillNeutral")))
+                            .contentShape(Rectangle().inset(by: -8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back to \(back.rawValue)")
+                }
+                if empty {
+                    Text("Nothing on \(anchor.formatted(.dateTime.month(.abbreviated).day()))")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("TextTertiary"))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button {
+                        Haptics.light()
+                        onNew(anchor, 9 * 60)
+                    } label: {
+                        Label("New task", systemImage: "plus")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(Color("TextPrimary"))
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .background(Capsule().fill(Color("FillNeutral")))
+                            .contentShape(Rectangle().inset(by: -8))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Spacer(minLength: 0)
+                }
+            }
+        }
     }
 
     // MARK: - Day / Week
@@ -496,57 +532,110 @@ struct AutomationScheduler: View {
                         .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ForEach(days, id: \.self) { day in
-                    monthCell(day)
+                ForEach(Array(days.enumerated()), id: \.element) { index, day in
+                    monthCell(day, index: index)
                 }
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    /// Phone: the cell is too small for chips. Dots, and a tap lists the day.
-    private func monthCell(_ day: Date) -> some View {
+    /// Phone: the cell is too small for chips. A tap opens the day; press and
+    /// hold lifts the cell and lists up to 4 runs, and releasing opens the day.
+    private func monthCell(_ day: Date, index: Int) -> some View {
         let list = monthDayItems(day)
         let isToday = calendar.isDate(day, inSameDayAs: today)
         let inMonth = calendar.component(.month, from: day) == calendar.component(.month, from: anchor)
         let dateLabel = day.formatted(.dateTime.weekday(.wide).month(.wide).day())
-        return Button {
-            if list.isEmpty { openDay(day) } else { dayList = DayPick(day: day) }
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(calendar.component(.day, from: day))")
-                    .font(.system(size: 12, weight: isToday ? .semibold : .regular).monospacedDigit())
-                    .foregroundColor(isToday ? Color("AccentPrimary") : Color("TextSecondary"))
-                    .padding(.horizontal, 4)
-                if !list.isEmpty {
-                    HStack(spacing: 2) {
-                        ForEach(list.prefix(3)) { item in
-                            Circle().fill(colorOf(item)).frame(width: 8, height: 8)
-                        }
-                        if list.count > 3 {
-                            Text("+\(list.count - 3)")
-                                .font(.system(size: 10).monospacedDigit())
-                                .foregroundColor(Color("TextTertiary"))
-                        }
+        let held = heldDay.map { calendar.isDate($0, inSameDayAs: day) } ?? false
+        let column = index % 7
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("\(calendar.component(.day, from: day))")
+                .font(.system(size: 12, weight: isToday ? .semibold : .regular).monospacedDigit())
+                .foregroundColor(isToday ? Color("AccentPrimary") : Color("TextSecondary"))
+                .padding(.horizontal, 4)
+            if !list.isEmpty {
+                HStack(spacing: 2) {
+                    ForEach(list.prefix(3)) { item in
+                        Circle().fill(colorOf(item)).frame(width: 8, height: 8)
                     }
-                    .padding(.horizontal, 4)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    if list.count > 3 {
+                        Text("+\(list.count - 3)")
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundColor(Color("TextTertiary"))
+                    }
                 }
+                .padding(.horizontal, 4)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             }
-            .padding(4)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(isToday ? Color("AccentPrimary") : Color("BorderSubtle"), lineWidth: 1)
-            )
-            .opacity(inMonth ? 1 : 0.5)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(4)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(held ? Color("BgPanel") : Color.clear))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(isToday ? Color("AccentPrimary") : Color("BorderSubtle"), lineWidth: 1)
+        )
+        .opacity(inMonth ? 1 : 0.5)
+        .scaleEffect(held && !reduceMotion ? 1.03 : 1)
+        .shadow(color: .black.opacity(held ? 0.18 : 0), radius: held ? 8 : 0, y: held ? 4 : 0)
+        .animation(reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.8), value: held)
+        .overlay(alignment: Alignment(horizontal: column < 3 ? .leading : (column > 3 ? .trailing : .center), vertical: index < 14 ? .bottom : .top)) {
+            if held {
+                heldList(day, list)
+                    .alignmentGuide(index < 14 ? VerticalAlignment.bottom : VerticalAlignment.top) { d in
+                        index < 14 ? d[VerticalAlignment.top] - 6 : d[VerticalAlignment.bottom] + 6
+                    }
+            }
+        }
+        .zIndex(held ? 1 : 0)
+        .contentShape(Rectangle())
+        .onTapGesture { openDay(day) }
+        .onLongPressGesture(minimumDuration: 0.3, maximumDistance: 30, perform: {
+            Haptics.selection()
+            heldDay = day
+        }, onPressingChanged: { pressing in
+            if !pressing, let h = heldDay, calendar.isDate(h, inSameDayAs: day) {
+                heldDay = nil
+                openDay(day)
+            }
+        })
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(list.isEmpty
             ? "\(dateLabel), nothing scheduled. Open the day"
-            : "\(dateLabel), \(list.count) item\(list.count == 1 ? "" : "s"). Show the list")
+            : "\(dateLabel), \(list.count) item\(list.count == 1 ? "" : "s"). Open the day")
+    }
+
+    /// The lifted day's runs: "9:00 · Daily digest · Scheduled", up to 4.
+    private func heldList(_ day: Date, _ list: [SchedulerItem]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+            if list.isEmpty {
+                Text("Nothing on \(day.formatted(.dateTime.month(.abbreviated).day()))")
+                    .font(.system(size: 11))
+                    .foregroundColor(Color("TextTertiary"))
+            }
+            ForEach(list.prefix(4)) { item in
+                Text("\(item.timeLabel.isEmpty ? "All day" : item.timeLabel) · \(item.title) · Scheduled")
+                    .font(.system(size: 11))
+                    .foregroundColor(Color("TextSecondary"))
+                    .lineLimit(1)
+            }
+            if list.count > 4 {
+                Text("+\(list.count - 4) more").font(.system(size: 10)).foregroundColor(Color("TextTertiary"))
+            }
+        }
+        .padding(10)
+        .frame(width: 220, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .fixedSize()
+        .allowsHitTesting(false)
     }
 }
 
@@ -649,90 +738,6 @@ private struct SchedulerChip: View {
             case .decrement: move(by: -15)
             @unknown default: break
             }
-        }
-    }
-}
-
-// MARK: - Day list
-
-/// One day's items as a list (DayList in RoutineScheduler.tsx); a row opens the
-/// details in place, with a way back.
-private struct SchedulerDayList: View {
-    let day: Date
-    let items: [SchedulerItem]
-    let colorOf: (SchedulerItem) -> Color
-    let avatar: (String, CGFloat) -> AnyView
-    let details: (String, Date, @escaping () -> Void) -> AnyView
-    let onOpenDay: () -> Void
-    let close: () -> Void
-
-    @State private var detail: String? = nil
-
-    var body: some View {
-        Group {
-            if let detail {
-                VStack(alignment: .leading, spacing: 6) {
-                    Button { self.detail = nil } label: {
-                        Label(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()), systemImage: "arrow.left")
-                            .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 16)
-                    details(detail, day, close)
-                }
-                .padding(.top, 8)
-            } else {
-                list
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(Color("BgPanel"))
-    }
-
-    private var list: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextPrimary"))
-                    .padding(.bottom, 6)
-                ForEach(items) { item in
-                    Button { detail = item.id } label: {
-                        HStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 2).fill(colorOf(item)).frame(width: 4, height: 24)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(item.title)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundColor(Color("TextPrimary"))
-                                    .lineLimit(1)
-                                Text(item.timeLabel.isEmpty ? "All day" : item.timeLabel)
-                                    .font(.system(size: 11))
-                                    .foregroundColor(Color("TextTertiary"))
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                            avatar(item.botId, 18)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button(action: onOpenDay) {
-                    Label("Open the day", systemImage: "calendar")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
