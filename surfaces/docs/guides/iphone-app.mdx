@@ -34,7 +34,17 @@ Nothing is created until you tap **Start the job**. The last step shows what was
 
 The app looks and works like m.allternit.com: the same white (or graphite, in dark mode) screens, header, drawer and composer.
 
-The header is one row with no capsule behind it: the mode wordmark at the left and the view's plain icons at the right. Tap the wordmark (it has a small ⌄ in Home, Bots, Code and ACI) for the mode's **pages menu**. There is no New or + in a header. On Projects, Artifacts and Automation Tasks, a dark **+ New** pill sits at the bottom right; it hides as you scroll down and comes back as you scroll up. Search drops in as a field at the very top of the screen on every view, with **Cancel** to close it. One background fills every view edge to edge. For the full rules, see [Phone shell behaviour](/architecture/phone-shell-behaviour). Tap **Recents** in the drawer for **all chats at a glance**, as a list, a grid or a deck. Every overview (this one, the Bots home, a bot's Threads and Tasks, Projects and Artifacts) uses the same List · Grid · Deck switch, and each remembers its own choice. Each card shows **Working** while its reply streams and **New reply** when something arrived since you last looked. Tap ⋯ on a card to open, rename or archive it, tap **X** to archive it, or swipe a deck card up.
+The header is one row: **☰** at the left (**‹** on detail views) and a white capsule of up to three icons at the right.
+
+| View | Capsule |
+| --- | --- |
+| Home, Bots | Sessions, Pages |
+| Code | Sessions, Code or Terminal, Pages |
+| ACI | Computers, Pages |
+| Sessions, Bot sessions, Code sessions (**‹**) | Search, Filter, View |
+| Projects, Artifacts, Automation Tasks, Catalog, Computers, MCP Apps, Extensions | Search, Filter, View |
+
+The **Pages** icon opens the mode's pages with the current one highlighted. Pick a page and the highlight moves to it, then the menu closes and the page opens. **Sessions** opens that mode's sessions view. **View** is one button: each tap cycles List, Grid and Deck (Automation Tasks cycles List, Grid and Calendar). Mode homes have no Search or Filter. On Projects, Artifacts and Automation Tasks, a dark **+ New** pill sits at the bottom right; it hides as you scroll down and comes back as you scroll up. Search opens a field at the very top of the screen, with **Cancel** to close it. Picking a mode in the mode switch, even the one you are in, goes to that mode's home. If your sign-in expires, the app refreshes it quietly; if that fails, it asks you to sign in once. One background fills every view edge to edge. For the full rules, see [Phone shell behaviour](/architecture/phone-shell-behaviour). Tap **Recents** in the drawer for **all chats at a glance**, as a list, a grid or a deck. Every overview (this one, the Bots home, a bot's Threads and Tasks, Projects and Artifacts) uses the same List · Grid · Deck switch, and each remembers its own choice. Each card shows **Working** while its reply streams and **New reply** when something arrived since you last looked. Tap ⋯ on a card to open, rename or archive it, tap **X** to archive it, or swipe a deck card up.
 
 Tap ☰ (or swipe from the left edge) to open the drawer. The rail takes about 80% of the width. The page slides aside at full size, with the phone's corner radius and a thin edge, and it follows your finger as you drag. Tap the strip of page to close it. With **Reduce motion** on, the rail fades in and the page stays still.
 
@@ -54,10 +64,10 @@ The rail lists sessions only. It has:
 
 - **Inbox** (the tray button at the top): everything your bots are waiting on you for, such as approvals, held messages, missed calls and failed runs. Tap the button on a row, or swipe right for it; swipe left to snooze it for an hour or dismiss it,
 - **Search**: pull the session list down until the button grows into a blue **Search** pill, then let go. Search opens at the top, with the rail at full width and the keyboard up,
-- the mode wordmark at the top. Its **pages menu** holds the mode's other pages. In Home these are **Projects**, **Artifacts**, **Automation Tasks**, **Catalog**, **Meetings** and **Phones**. In ACI they are **MCP Apps**, **ACI Extensions**, **Computers** and **Teach**,
-- **Recents**: tap the word to see every chat as List · Grid · Deck. Beside it is a filter for type, status (All, Active, Completed, Archived) and last activity. A chat shows **Working** while it answers and a dot when it has something new. Code rows show **Needs input** or **Ready for review** when that applies. Hold a chat to lift it with a preview of its last messages. A menu opens under it with **Pin**, **Rename**, **Share** and **Archive**,
+- the mode wordmark at the top. The mode's other pages are under the **Pages** icon in the header, not in the rail,
+- **Recents**: tap **View all** (or the word) to open the Sessions view, with every chat as List · Grid · Deck. Beside it is a filter for type, status (All, Active, Completed, Archived) and last activity. A chat shows **Working** while it answers and a dot when it has something new. Code rows show **Needs input** or **Ready for review** when that applies. Hold a chat to lift it with a preview of its last messages. A menu opens under it with **Pin**, **Rename**, **Share** and **Archive**,
 - **New chat**, a pill at the bottom right. Press and hold it in Home or Code and pick **Continue CLI session** to bring a Claude Code, Codex, Grok or other CLI session from your computer into Allternit. The app copies it and leaves the original as it was,
-- **Phones**, now in the Home pages menu with a count of unread messages: your bots' phones. Open one to see its number, email and conversations, unread first. **Give a bot a phone** connects one (see [Connect a bot](#connect-a-bot)),
+- **Phones**, now under Home's Pages icon with a count of unread messages: your bots' phones. Open one to see its number, email and conversations, unread first. **Give a bot a phone** connects one (see [Connect a bot](#connect-a-bot)),
 - your account, which opens **Settings**.
 
 ### The composer
@@ -91,7 +101,7 @@ On the Bots home, **Your team** shows each bot in the same round tile, with a ri
 
 ### Code mode
 
-The Code header has the GIZZI CODE wordmark at the left, and on the right the thread overview (a task list) and the **Code or Terminal** switch. The switch is always visible. On the Code home, **What's new** sits under the thread overview. In a session, the session's name takes the middle: tap it to rename the session, copy its ID or archive it.
+The Code header has **☰** at the left, and on the right the **Sessions** icon, the **Code or Terminal** switch (always visible) and **Pages**. On the Code home, **What's new** sits under the capsule. In a session, the session's name takes the middle: tap it to rename the session, copy its ID or archive it.
 
 At rest the Code composer is a top rule and one prompt row. The context meter sits at the left of the top rule, and the computer chip at the right, beside the model. Permission mode is in the **+** sheet. While you type, the folder, branch and worktree, and the last run's usage, show under the composer. A new session opens on its own screen, with its back button on its own row and this same composer. The prompt cache's state (**cache warm**, **cache expiring** or **cache cold**) sits at the left when the provider reports it. After a run in this session, a line under the icon row shows that run's tokens in, cached share and cost. Tap the context meter and set **Context bar** to **Bottom** (the blocks in the icon row, the default) or **Above** (a thin bar just above the prompt). See [Terminal and prompt](/code/terminal-and-prompt#prompt).
 
