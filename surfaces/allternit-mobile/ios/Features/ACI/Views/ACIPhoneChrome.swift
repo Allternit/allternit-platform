@@ -37,6 +37,7 @@ struct ACIPhoneHeader: View {
         .padding(.horizontal, 6)
         .frame(height: PhoneHeaderMetrics.barHeight)
         .background(Color("BgPrimary"))
+        .zIndex(1)
     }
 }
 

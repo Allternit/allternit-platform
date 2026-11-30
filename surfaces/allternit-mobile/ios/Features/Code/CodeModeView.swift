@@ -303,6 +303,8 @@ struct CodeModeView: View {
         .padding(.horizontal, 6)
         .frame(height: PhoneHeaderMetrics.barHeight)
         .background((darkChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea(edges: .top))
+        // Above the page so the button shadows fade out with no edge.
+        .zIndex(1)
     }
 
     /// Between ☰ and the right icons: the gizzi code lockup on the launchpad,
@@ -502,11 +504,6 @@ struct CodeModeView: View {
                         .foregroundColor(Color("TextSecondary"))
                         .padding(.top, 8)
 
-                    // Night N8: What's new is page content under the greeting,
-                    // a small text pill; it no longer floats under the capsule.
-                    CodeWhatsNewButton()
-                        .padding(.top, 12)
-
                     if showUsage {
                         CodeUsageDashboard(sessions: codeSessions) { showUsage = false }
                             .padding(.top, 16)
@@ -533,6 +530,15 @@ struct CodeModeView: View {
                 .padding(.bottom, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .keyboardTapOffPage()
+            }
+            // What's new sits on its own row right under the top-right capsule.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    Spacer()
+                    CodeWhatsNewButton()
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 2)
             }
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await loadSessions() }
