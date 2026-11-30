@@ -23,6 +23,9 @@ struct ACIExtensionsView: View {
     @State private var showUpload = false
     @State private var detail: ACIExtension? = nil
     @State private var toast: ACIToast.Message? = nil
+    /// View button: List or Grid, stored per view.
+    @AppStorage("allternit-overview-layout:phone:extensions") private var layoutRaw = OverviewLayout.list.rawValue
+    private var isGrid: Bool { (OverviewLayout(stored: layoutRaw) ?? .list) == .grid }
 
     private var filtered: [ACIExtension] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -52,6 +55,8 @@ struct ACIExtensionsView: View {
             }
             .tracksScrollForHide($barHidden)
             .phoneTopSearch(active: $searching, query: $query, placeholder: "Search extensions")
+            // The docked title stops left of the capsule.
+            .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(round: true, onOpen: onMenu)
@@ -73,6 +78,8 @@ struct ACIExtensionsView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Search extensions")
                         if !showMarketplace { Color.clear.frame(width: 44, height: 44) }
+                        PhoneViewButton(raw: $layoutRaw, fallback: .list, options: [.list, .grid])
+                            .frame(width: 44, height: 44)
                     }
                 }
             }
@@ -83,7 +90,7 @@ struct ACIExtensionsView: View {
         .overlay {
             if !showMarketplace && !(searching || !query.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: category.map(categoryIcon),
-                                accessibilityLabelText: "Filter extensions") { filterMenuRows }
+                                accessibilityLabelText: "Filter extensions", trailingOffset: 52) { filterMenuRows }
             }
         }
         .background(Color("BgPrimary"))
@@ -146,8 +153,8 @@ struct ACIExtensionsView: View {
                         .font(.system(size: 14))
                         .foregroundColor(Color("TextSecondary"))
                 }
-                ForEach(ACIExtension.marketplace) { ext in
-                    ACIExtensionCard(extension: ext, onOpen: { detail = ext }, onToggle: {}, onRemove: {}, onInstall: {
+                extensionLayout(ACIExtension.marketplace) { ext in
+                    ACIExtensionCard(extension: ext, compact: isGrid, onOpen: { detail = ext }, onToggle: {}, onRemove: {}, onInstall: {
                         perform(.install, on: ext)
                     })
                 }
@@ -196,17 +203,28 @@ struct ACIExtensionsView: View {
             }
             .padding(.vertical, 48)
         } else {
-            VStack(spacing: 20) {
-                ForEach(filtered) { ext in
+            extensionLayout(filtered) { ext in
                     ACIExtensionCard(
                         extension: ext,
+                        compact: isGrid,
                         onOpen: { detail = ext },
                         onToggle: { perform(.toggle, on: ext) },
                         onRemove: { perform(.remove, on: ext) },
                         onInstall: { perform(.install, on: ext) }
                     )
-                }
             }
+        }
+    }
+
+    /// The same cards in one column (List) or two (Grid).
+    @ViewBuilder
+    private func extensionLayout<Card: View>(_ list: [ACIExtension], @ViewBuilder card: @escaping (ACIExtension) -> Card) -> some View {
+        if isGrid {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)], spacing: 12) {
+                ForEach(list) { card($0) }
+            }
+        } else {
+            VStack(spacing: 20) { ForEach(list) { card($0) } }
         }
     }
 
@@ -389,6 +407,8 @@ final class ACIExtensionsStore: ObservableObject {
 /// and author, description, "View details", then the toggle row or Install.
 private struct ACIExtensionCard: View {
     let `extension`: ACIExtension
+    /// Grid layout: the same card with tighter padding.
+    var compact = false
     let onOpen: () -> Void
     let onToggle: () -> Void
     let onRemove: () -> Void
@@ -472,7 +492,7 @@ private struct ACIExtensionCard: View {
             .frame(minHeight: 36)
             .padding(.top, 12)
         }
-        .padding(20)
+        .padding(compact ? 12 : 20)
         .background(Color("BgPanel"))
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))

@@ -23,6 +23,8 @@ struct CustomizeScreen: View {
     @State private var query = ""
     @State private var searching = false
     @State private var filterOpen = false
+    /// View button: List or Grid for the installed items (stored per view).
+    @AppStorage("allternit-overview-layout:phone:catalog") private var layoutRaw = OverviewLayout.list.rawValue
     /// A first-visit intro is up: the floating pill and Filter step aside.
     @State private var introShowing = false
     @State private var barHidden = false
@@ -161,6 +163,8 @@ struct CustomizeScreen: View {
                 .refreshable { await load(section, force: true) }
                 .tracksScrollForHide($barHidden)
                 .phoneTopSearch(active: $searching, query: $query, placeholder: "Search \(section.label.lowercased())")
+                // The docked title stops left of the three-icon capsule.
+                .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
                 if signedIn {
                     PhoneNewPill(title: addTitle, hidden: barHidden) { addTapped() }
                         .opacity(introShowing ? 0 : 1)
@@ -173,7 +177,7 @@ struct CustomizeScreen: View {
                 }
                 if signedIn {
                     ToolbarItem(placement: .topBarTrailing) {
-                        // Search, then an empty 44 pt slot for the Filter overlay.
+                        // Search, an empty 44 pt slot for the Filter overlay, then View.
                         HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
@@ -189,6 +193,8 @@ struct CustomizeScreen: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Search \(section.label.lowercased())")
                             Color.clear.frame(width: 44, height: 44)
+                            PhoneViewButton(raw: $layoutRaw, fallback: .list, options: [.list, .grid])
+                                .frame(width: 44, height: 44)
                         }
                         .blur(radius: introShowing ? PolishTokens.introScrimBlur : 0)
                         .allowsHitTesting(!introShowing)
@@ -230,7 +236,7 @@ struct CustomizeScreen: View {
             if signedIn && !introShowing && path.isEmpty && detail == nil && !(searching || !query.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: category == nil ? nil : "tag",
                                 dot: sort != .recommended,
-                                accessibilityLabelText: "Filter \(section.label.lowercased())") { filterMenuRows }
+                                accessibilityLabelText: "Filter \(section.label.lowercased())", trailingOffset: 52) { filterMenuRows }
             }
         }
         .sheet(isPresented: $isCreatingSkill) {
@@ -414,6 +420,13 @@ struct CustomizeScreen: View {
             connectorsLanding
         } else if filtered.isEmpty {
             emptyState
+        } else if effectiveScope == .yours && (OverviewLayout(stored: layoutRaw) ?? .list) == .grid {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(section == .connectors ? "Connected" : "Installed")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Color("TextPrimary"))
+                cardGrid(filtered)
+            }
         } else if effectiveScope == .yours {
             VStack(alignment: .leading, spacing: 0) {
                 Text(section == .connectors ? "Connected" : "Installed")

@@ -71,6 +71,8 @@ struct ACIMcpAppsView: View {
     @State private var limit = ACIMcpAppsView.pageSize
     @State private var detail: DirectoryEntry? = nil
     @State private var isConnectorsOpen = false
+    /// View button (Installed tab): Grid (today's look) or List, stored per view.
+    @AppStorage("allternit-overview-layout:phone:mcp-apps") private var layoutRaw = OverviewLayout.grid.rawValue
 
     var body: some View {
         Group {
@@ -111,6 +113,8 @@ struct ACIMcpAppsView: View {
                     .refreshable { await model.refresh() }
                     .tracksScrollForHide($barHidden)
                     .phoneTopSearch(active: $searching, query: $query, placeholder: "Search apps")
+                    // The docked title stops left of the capsule.
+                    .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
                             PhoneMenuButton(round: true, onOpen: onMenu)
@@ -132,6 +136,10 @@ struct ACIMcpAppsView: View {
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Search MCP Apps")
                                 if tab == .discover { Color.clear.frame(width: 44, height: 44) }
+                                if tab == .installed {
+                                    PhoneViewButton(raw: $layoutRaw, fallback: .grid, options: [.list, .grid])
+                                        .frame(width: 44, height: 44)
+                                }
                             }
                         }
                     }
@@ -303,8 +311,14 @@ struct ACIMcpAppsView: View {
                     }
                     .padding(.top, 16)
                 } else {
-                    PolishCardGrid {
-                        ForEach(shown) { app in installedCard(app) }
+                    if (OverviewLayout(stored: layoutRaw) ?? .grid) == .list {
+                        VStack(spacing: 12) {
+                            ForEach(shown) { app in installedCard(app) }
+                        }
+                    } else {
+                        PolishCardGrid {
+                            ForEach(shown) { app in installedCard(app) }
+                        }
                     }
                 }
             }
