@@ -604,7 +604,6 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     ) {
         val widthDp = drawerWidth(maxWidth)
         val widthPx = with(density) { widthDp.toPx() }
-        val gapPx = with(density) { 24.dp.toPx() }
         LaunchedEffect(widthPx) {
             drawer.updateAnchors(
                 DraggableAnchors {
@@ -1027,7 +1026,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF1F1E1D).copy(alpha = 0.06f * p))
+                            // Transparent: the one light dim is drawn on the page itself (no stacked scrim).
                             .testTag("drawerScrim")
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -1064,10 +1063,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     .width(widthDp)
                     .fillMaxHeight()
                     .graphicsLayer {
-                        translationX = (p - 1f) * (widthPx + gapPx)
-                        shadowElevation = if (p > 0f) 16.dp.toPx() else 0f
-                        shape = RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp)
-                        clip = true
+                        // The rail's edge meets the page's edge exactly, so no gap opens while dragging.
+                        translationX = (p - 1f) * widthPx
                     }
                     .background(c.bgPrimary)
                     .testTag("shellDrawer")
