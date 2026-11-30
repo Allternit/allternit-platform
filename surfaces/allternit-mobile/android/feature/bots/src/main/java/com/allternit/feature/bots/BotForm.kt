@@ -202,6 +202,8 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
     var brains by remember { mutableStateOf<List<BrainOption>>(emptyList()) }
     var brainsLoading by remember { mutableStateOf(true) }
     var brainsError by remember { mutableStateOf<String?>(null) }
+    // N16: the "pick a brain" line shows only after Create was tapped with nothing picked.
+    var triedCreate by remember { mutableStateOf(false) }
     var connectedVendor by remember { mutableStateOf<String?>(null) }
     var connected by remember { mutableStateOf(false) }
     var editRecord by remember { mutableStateOf<BotRecord?>(null) }
@@ -267,6 +269,12 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
         }
         brainsError = e
         brainsLoading = false
+        // N16: a new bot starts on Allternit Cloud with its default brain (the list is default-first), so the form is valid.
+        if (!editing && botBrainDraft.str("runtime") == "allternit" && (botBrainDraft["modelRef"] as? JsonObject).str("modelID").isNullOrEmpty()) {
+            brains.firstOrNull()?.let { b ->
+                botBrainDraft = JsonObject(botBrainDraft + ("modelRef" to buildJsonObject { put("providerID", b.providerId); put("modelID", b.modelId) }))
+            }
+        }
     }
     LaunchedEffect(editBotId) {
         if (editing) loadBot() else {
@@ -349,6 +357,7 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
 
     fun submit() {
         if (!canSave) {
+            if (brainMissing) { triedCreate = true; moreOpen = true }
             error = when {
                 !nameValid -> "Add a display name (at least 2 characters) to continue."
                 brainMissing -> "Pick a brain first."
@@ -463,9 +472,9 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
                             }
                             SectionTitle("Runtime, brain and bot", "How it works, how it thinks and who it is. Allternit keeps the policy, approvals, memory and record.")
                             AgentPicker()
-                            if (brainMissing) ErrorLine("Pick a brain to create this bot", Modifier.padding(0.dp))
+                            if (brainMissing && triedCreate) ErrorLine("Pick a runtime and brain to create this bot", Modifier.padding(0.dp))
                             Label("Gizzi knowledge")
-                            if (knowledgeBrains.isEmpty()) com.allternit.core.design.InlineEmpty("No Gizzi knowledge brains found. The bot uses its brain alone.", art = com.allternit.core.design.EmptyArtKind.Search)
+                            if (knowledgeBrains.isEmpty()) Text("No Gizzi knowledge brains found. The bot uses the brain picked above.", color = c.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.testTag("botFormNoKnowledge"))
                             else PillRow(listOf("" to "Platform model") + knowledgeBrains, (listOf("" to "Platform model") + knowledgeBrains).first { it.first == knowledgeBrainId }, { it.second }, { "botFormKnowledge${it.first}" }) { knowledgeBrainId = it.first }
                             Text(if (advancedOpen) "▾ Advanced" else "▸ Advanced", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { advancedOpen = !advancedOpen }.testTag("botFormAdvanced"))
                             if (advancedOpen) {

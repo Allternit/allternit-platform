@@ -108,6 +108,15 @@ class RuntimeRelay(private val okHttp: OkHttpClient, private val config: ApiConf
                         lastSeenAt = o.str("lastHeartbeatAt") ?: o.str("lastSeenAt") ?: o.str("last_seen_at"),
                     )
                 }.filter { it.runtimeType.lowercase() !in NON_COMPUTER_TYPES }
+                    // N13: one row per real machine. Stale re-registrations share a device id or a name+type;
+                    // keep the freshest of each (online first, then latest heartbeat), in the server's order.
+                    .let { all ->
+                        fun key(d: RelayDevice) = if (d.name.isBlank()) d.id else d.name.trim().lowercase() + "|" + d.runtimeType.lowercase()
+                        val best = all.groupBy { key(it) }.mapValues { (_, g) ->
+                            g.maxWithOrNull(compareBy<RelayDevice> { it.isOnline }.thenBy { it.lastSeenAt.orEmpty() })!!
+                        }
+                        all.filter { best[key(it)]?.id == it.id }.distinctBy { it.id }
+                    }
                 lastError = null
             }
             is ApiResult.HttpError -> lastError = RelayPick.Failed(
