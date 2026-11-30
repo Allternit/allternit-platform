@@ -197,7 +197,7 @@ internal fun ChatPage(
                 prefill = ""
             },
             // T7: no dock inside the chat thread; its empty state keeps the plain mark greeting.
-            greeting = { LaunchGreeting(showMark = true) },
+            greeting = { if (codeSessionBar != null) com.allternit.feature.code.CodeEmptyState() else LaunchGreeting(showMark = true) },
             composer = {
                 com.allternit.feature.chat.voice.VoiceBarSlot(voiceHost, onEnd = endVoice)
                 Composer(
