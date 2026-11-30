@@ -1301,16 +1301,18 @@ internal fun CodeLaunchComposer(
             com.allternit.feature.code.CodeComputerChip(deck)
             DashedRule(border, Modifier.width(10.dp))
         }
+        // R5: rounded like Home's composer card (same radius), border follows focus.
+        val codeCardShape = RoundedCornerShape(composerCardCornerDp(!focused && trimmed.isEmpty()).dp)
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+            Modifier.fillMaxWidth()
+                .clip(codeCardShape)
+                .background(c.bgPanel)
+                .border(BorderStroke(1.dp, border), codeCardShape),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Box(
-                Modifier.padding(vertical = 6.dp).size(44.dp).clip(CircleShape).background(c.textPrimary).testTag("codeAttach")
-                    .clickable(role = Role.Button, onClickLabel = "Add to chat") { deck.openPlus() },
-                contentAlignment = Alignment.Center,
-            ) { Icon(painterResource(DesignR.drawable.ph_plus), contentDescription = "Add to chat", tint = c.bgPrimary, modifier = Modifier.size(18.dp)) }
+            // R5: the same + as Home's composer (size, glyph, background).
+            ComposerPlusButton(open = false) { deck.openPlus() }
             Row(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("❯", color = CodeCoral, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, lineHeight = 22.sp)
                 Box(Modifier.weight(1f)) {
