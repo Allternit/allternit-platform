@@ -55,14 +55,14 @@ struct ACIExtensionsView: View {
             }
             .tracksScrollForHide($barHidden)
             .phoneTopSearch(active: $searching, query: $query, placeholder: "Search extensions")
-            // The docked title stops left of the capsule.
-            .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
+            // The docked title sits between ☰ and the capsule.
+            .phoneToolbarDock(icons: showMarketplace ? 2 : 3)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(round: true, onOpen: onMenu)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Search, then (My Extensions) an empty 44 pt slot for the Filter overlay.
+                    // Search, then (My Extensions) Filter, whose menu is the overlay below, then View.
                     HStack(spacing: 8) {
                         Button {
                             Haptics.light()
@@ -77,7 +77,10 @@ struct ACIExtensionsView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Search extensions")
-                        if !showMarketplace { Color.clear.frame(width: 44, height: 44) }
+                        if !showMarketplace {
+                            PhoneFilterSlotButton(open: $filterOpen, activeIcon: category.map(categoryIcon),
+                                                  accessibilityLabelText: "Filter extensions")
+                        }
                         PhoneViewButton(raw: $layoutRaw, fallback: .list, options: [.list, .grid])
                             .frame(width: 44, height: 44)
                     }
@@ -90,7 +93,7 @@ struct ACIExtensionsView: View {
         .overlay {
             if !showMarketplace && !(searching || !query.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: category.map(categoryIcon),
-                                accessibilityLabelText: "Filter extensions", trailingOffset: 52) { filterMenuRows }
+                                accessibilityLabelText: "Filter extensions", inHeader: true) { filterMenuRows }
             }
         }
         .background(Color("BgPrimary"))

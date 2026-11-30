@@ -96,14 +96,14 @@ struct ACIComputersPane: View {
             .refreshable { await relay.refresh() }
             .tracksScrollForHide($barHidden)
             .phoneTopSearch(active: $searching, query: $query, placeholder: "Search computers")
-            // The docked title stops left of the three-icon capsule.
-            .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
+            // The docked title sits between ☰ and the three-icon capsule.
+            .phoneToolbarDock(icons: 3)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(round: true, onOpen: onMenu)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Search, then an empty 44 pt slot for the Filter overlay.
+                    // Search, Filter (its menu is the overlay below), then View.
                     HStack(spacing: 8) {
                         Button {
                             Haptics.light()
@@ -118,7 +118,8 @@ struct ACIComputersPane: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Search computers")
-                        Color.clear.frame(width: 44, height: 44)
+                        PhoneFilterSlotButton(open: $filterOpen, activeIcon: statusFilter == .all ? nil : statusFilter.icon,
+                                              accessibilityLabelText: "Filter computers")
                         PhoneViewButton(raw: $layoutRaw, fallback: .list, options: [.list, .grid])
                             .frame(width: 44, height: 44)
                     }
@@ -133,7 +134,7 @@ struct ACIComputersPane: View {
         .overlay {
             if !(searching || !query.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: statusFilter == .all ? nil : statusFilter.icon,
-                                accessibilityLabelText: "Filter computers", trailingOffset: 52) {
+                                accessibilityLabelText: "Filter computers", inHeader: true) {
                     PhoneFilterGroupTitle(title: "Status")
                     ForEach(StatusFilter.allCases, id: \.self) { option in
                         PhoneFilterRow(title: option.label, icon: option.icon, selected: statusFilter == option) {

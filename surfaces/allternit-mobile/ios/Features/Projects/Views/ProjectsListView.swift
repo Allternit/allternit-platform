@@ -151,8 +151,8 @@ struct ProjectsListView: View {
                 .refreshable { await reload() }
                 .tracksScrollForHide($barHidden)
                 .phoneTopSearch(active: $isSearching, query: $searchText, placeholder: "Search projects")
-                // The docked title stops left of the three-icon capsule.
-                .dockTrailingReserve(16 + 3 * 44 + 2 * 8 + 12)
+                // The docked title sits between ☰ and the three-icon capsule.
+                .phoneToolbarDock(icons: 3)
                 PhoneNewPill(title: "New project", hidden: barHidden) { newProjectTapped() }
                     .opacity(introShowing ? 0 : 1)
                     .allowsHitTesting(!introShowing)
@@ -177,9 +177,8 @@ struct ProjectsListView: View {
                     PhoneMenuButton(round: true, onOpen: openMenu)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    // The capsule: Search, an empty 44 pt slot (the Filter
-                    // button is the overlay on the stack so its menu can grow
-                    // out of it), then View (List → Grid → Deck).
+                    // The capsule: Search, Filter (its menu is the overlay on
+                    // the stack and drops from the capsule), then View (List → Grid → Deck).
                     HStack(spacing: 8) {
                         Button {
                             Haptics.light()
@@ -194,7 +193,9 @@ struct ProjectsListView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Search projects")
-                        Color.clear.frame(width: 44, height: 44)
+                        PhoneFilterSlotButton(open: $filterOpen, activeIcon: category == .all ? nil : category.icon,
+                                              dot: pinnedOnly || sortBy != .recent || showArchived,
+                                              accessibilityLabelText: "Filter projects")
                         PhoneViewButton(raw: $layoutRaw, fallback: .grid)
                             .frame(width: 44, height: 44)
                     }
@@ -223,7 +224,7 @@ struct ProjectsListView: View {
             if onRoot && !introShowing && !(isSearching || !searchText.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: category == .all ? nil : category.icon,
                                 dot: pinnedOnly || sortBy != .recent || showArchived,
-                                accessibilityLabelText: "Filter projects", trailingOffset: 52) { filterMenuRows }
+                                accessibilityLabelText: "Filter projects", inHeader: true) { filterMenuRows }
             }
         }
         .environmentObject(navigator)

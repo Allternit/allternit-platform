@@ -252,8 +252,8 @@ struct AutomationTasksPhoneView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable { await loadAll() }
                 .phoneTopSearch(active: $searching, query: $searchQuery, placeholder: "Search automation tasks")
-                // The docked title stops left of the three-icon capsule.
-                .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
+                // The docked title sits between ☰ and the three-icon capsule.
+                .phoneToolbarDock(icons: 3)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         PhoneMenuButton(round: true, onOpen: { openLibraryDrawer($isSidebarOpen) })
@@ -261,9 +261,8 @@ struct AutomationTasksPhoneView: View {
                             .allowsHitTesting(!introShowing)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        // The capsule: Search, an empty 44 pt slot (the Filter
-                        // button is the overlay below so its menu can grow out
-                        // of it), then View (List → Grid → Calendar).
+                        // The capsule: Search, Filter (its menu is the overlay
+                        // below and drops from the capsule), then View (List → Grid → Calendar).
                         HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
@@ -278,7 +277,8 @@ struct AutomationTasksPhoneView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Search automation tasks")
-                            Color.clear.frame(width: 44, height: 44)
+                            PhoneFilterSlotButton(open: $filterOpen, dot: filtersOn,
+                                                  accessibilityLabelText: "Filter automation tasks")
                             PhoneCapsuleIcon(systemName: layout.next.icon, label: "Show as \(layout.next.label.lowercased())") {
                                 withAnimation(.easeOut(duration: 0.16)) { layoutRaw = layout.next.rawValue }
                             }
@@ -295,7 +295,7 @@ struct AutomationTasksPhoneView: View {
                 .opacity(introShowing ? 0 : 1)
                 .allowsHitTesting(!introShowing)
             if !(searching || !searchQuery.isEmpty) {
-                PhoneFilterMenu(open: $filterOpen, dot: filtersOn, accessibilityLabelText: "Filter automation tasks", trailingOffset: 52) {
+                PhoneFilterMenu(open: $filterOpen, dot: filtersOn, accessibilityLabelText: "Filter automation tasks", inHeader: true) {
                     PhoneFilterGroupTitle(title: "Type")
                     ForEach(TaskTab.allCases, id: \.self) { tab in
                         PhoneFilterRow(title: tab.label, icon: tab.icon, selected: activeTab == tab) { activeTab = tab }

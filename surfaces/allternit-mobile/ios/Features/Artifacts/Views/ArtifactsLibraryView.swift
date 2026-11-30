@@ -105,8 +105,8 @@ struct ArtifactsLibraryView: View {
                 .refreshable { await store.reload() }
                 .background(Color("BgPrimary").ignoresSafeArea())
                 .phoneTopSearch(active: $searching, query: $searchDraft, placeholder: "Search artifacts")
-                // The docked title stops left of the three-icon capsule.
-                .dockTrailingReserve(16 + 3 * 44 + 2 * 8 + 12)
+                // The docked title sits between ☰ and the three-icon capsule.
+                .phoneToolbarDock(icons: 3)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         PhoneMenuButton(round: true, onOpen: { openLibraryDrawer($isSidebarOpen) })
@@ -114,9 +114,8 @@ struct ArtifactsLibraryView: View {
                             .allowsHitTesting(!introShowing)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        // The capsule: Search, an empty 44 pt slot (the Filter
-                        // button is the overlay below so its menu can grow out
-                        // of it), then View (Grid → List → Deck).
+                        // The capsule: Search, Filter (its menu is the overlay
+                        // below and drops from the capsule), then View (Grid → List → Deck).
                         HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
@@ -131,7 +130,9 @@ struct ArtifactsLibraryView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Search artifacts")
-                            Color.clear.frame(width: 44, height: 44)
+                            PhoneFilterSlotButton(open: $filterOpen, activeIcon: store.kind?.systemImage,
+                                                  dot: store.scope != .all || pinnedOnly || store.archived,
+                                                  accessibilityLabelText: "Filter artifacts")
                             PhoneViewButton(raw: $layoutRaw, fallback: .grid, options: [.grid, .list, .deck])
                                 .frame(width: 44, height: 44)
                         }
@@ -145,7 +146,7 @@ struct ArtifactsLibraryView: View {
                 .allowsHitTesting(!introShowing)
             if !(searching || !searchDraft.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: store.kind?.systemImage, dot: store.scope != .all || pinnedOnly || store.archived,
-                                accessibilityLabelText: "Filter artifacts", trailingOffset: 52) { filterMenuRows }
+                                accessibilityLabelText: "Filter artifacts", inHeader: true) { filterMenuRows }
                     .opacity(introShowing ? 0 : 1)
                     .allowsHitTesting(!introShowing)
             }
