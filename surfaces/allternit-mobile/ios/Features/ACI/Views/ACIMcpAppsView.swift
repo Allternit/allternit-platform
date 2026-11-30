@@ -114,7 +114,7 @@ struct ACIMcpAppsView: View {
                     .tracksScrollForHide($barHidden)
                     .phoneTopSearch(active: $searching, query: $query, placeholder: "Search apps")
                     // The docked title stops left of the capsule.
-                    .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
+                    .phoneToolbarDock(icons: 3)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
                             PhoneMenuButton(round: true, onOpen: onMenu)

@@ -11,9 +11,9 @@ import SwiftUI
 ///   lockup on the launchpad, the session's name (its menu) in a thread, or
 ///   "Shell". A thread adds the Panes menu (every desktop pane, the session
 ///   panel and background tasks) before them.
-/// - The launchpad (CodeCanvas `LaunchStage`): What's new under the sessions
-///   button, the greeting, "Run a command or describe a task to start
-///   coding.", the Show usage pill / usage card, and the Code prompt.
+/// - The launchpad (CodeCanvas `LaunchStage`): the greeting, "Run a command
+///   or describe a task to start coding.", the What's new pill, the Show
+///   usage pill / usage card, and the Code prompt.
 /// - A thread: the shared chat feed (CodeThreadChatView), or, with Terminal
 ///   on (the view picker, or the composer's one-tap Chat/Terminal toggle),
 ///   the same thread drawn as a terminal session (dark, `❯` prompts, `●`
@@ -502,6 +502,11 @@ struct CodeModeView: View {
                         .foregroundColor(Color("TextSecondary"))
                         .padding(.top, 8)
 
+                    // Night N8: What's new is page content under the greeting,
+                    // a small text pill; it no longer floats under the capsule.
+                    CodeWhatsNewButton()
+                        .padding(.top, 12)
+
                     if showUsage {
                         CodeUsageDashboard(sessions: codeSessions) { showUsage = false }
                             .padding(.top, 16)
@@ -527,15 +532,6 @@ struct CodeModeView: View {
                 .padding(.top, 28)
                 .padding(.bottom, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            // What's new sits right under the sessions button.
-            .safeAreaInset(edge: .top, spacing: 0) {
-                HStack {
-                    Spacer()
-                    CodeWhatsNewButton()
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 2)
             }
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await loadSessions() }

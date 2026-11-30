@@ -163,8 +163,8 @@ struct CustomizeScreen: View {
                 .refreshable { await load(section, force: true) }
                 .tracksScrollForHide($barHidden)
                 .phoneTopSearch(active: $searching, query: $query, placeholder: "Search \(section.label.lowercased())")
-                // The docked title stops left of the three-icon capsule.
-                .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
+                // The docked title sits between ☰ and the three-icon capsule.
+                .phoneToolbarDock(icons: 3)
                 if signedIn {
                     PhoneNewPill(title: addTitle, hidden: barHidden) { addTapped() }
                         .opacity(introShowing ? 0 : 1)
@@ -173,11 +173,11 @@ struct CustomizeScreen: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    PhoneMenuButton(onOpen: { openLibraryDrawer($isSidebarOpen) })
+                    PhoneMenuButton(round: true, onOpen: { openLibraryDrawer($isSidebarOpen) })
                 }
                 if signedIn {
                     ToolbarItem(placement: .topBarTrailing) {
-                        // Search, an empty 44 pt slot for the Filter overlay, then View.
+                        // Search, Filter (its menu is the overlay below), then View.
                         HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
@@ -192,7 +192,9 @@ struct CustomizeScreen: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Search \(section.label.lowercased())")
-                            Color.clear.frame(width: 44, height: 44)
+                            PhoneFilterSlotButton(open: $filterOpen, activeIcon: category == nil ? nil : "tag",
+                                                  dot: sort != .recommended,
+                                                  accessibilityLabelText: "Filter \(section.label.lowercased())")
                             PhoneViewButton(raw: $layoutRaw, fallback: .list, options: [.list, .grid])
                                 .frame(width: 44, height: 44)
                         }
@@ -236,7 +238,7 @@ struct CustomizeScreen: View {
             if signedIn && !introShowing && path.isEmpty && detail == nil && !(searching || !query.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: category == nil ? nil : "tag",
                                 dot: sort != .recommended,
-                                accessibilityLabelText: "Filter \(section.label.lowercased())", trailingOffset: 52) { filterMenuRows }
+                                accessibilityLabelText: "Filter \(section.label.lowercased())", inHeader: true) { filterMenuRows }
             }
         }
         .sheet(isPresented: $isCreatingSkill) {
