@@ -336,6 +336,17 @@ internal fun ListState(loading: Boolean, error: String?, empty: Boolean, errorTi
     return true
 }
 
+/** N10: the account-state "needs a computer" refusal (FriendlyErrorMessage maps the 428 to this line). */
+internal fun isNoComputerMessage(error: String?): Boolean =
+    error != null && (error.contains("Connect a computer", ignoreCase = true) || error.contains("data-plane node", ignoreCase = true))
+
+/** N10: one quiet line instead of a page-blocking "No computer connected" state. */
+@Composable
+internal fun ConnectComputerRow(modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    Text("Connect a computer to run bots.", color = c.textTertiary, fontSize = 13.sp, modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).testTag("botsConnectComputerRow"))
+}
+
 /** The red line under a form (iOS errorBanner / saveError rows). */
 @Composable
 internal fun ErrorLine(message: String, modifier: Modifier = Modifier) {
