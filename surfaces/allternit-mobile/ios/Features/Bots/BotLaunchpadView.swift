@@ -43,6 +43,7 @@ struct BotLaunchpadView: View {
             .padding(.horizontal, 14)
             .padding(.top, 8)
             .padding(.bottom, 24)
+            .keyboardTapOffPage()
         }
         .scrollDismissesKeyboard(.interactively)
         // One bot in To: the top of the page wears its colour (BotColorWash),

@@ -359,6 +359,7 @@ private struct ACIBrowserLanding: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 48)
             .frame(maxWidth: .infinity)
+            .keyboardTapOffPage()
         }
         .scrollDismissesKeyboard(.interactively)
         .background(alignment: .topLeading) { ACIDotGrid().ignoresSafeArea(edges: .bottom) }

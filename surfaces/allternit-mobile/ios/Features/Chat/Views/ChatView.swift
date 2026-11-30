@@ -592,6 +592,7 @@ struct ChatContentView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 8)
                 .frame(minHeight: proxy.size.height)
+                .background { KeyboardTapOffLayer() }
                 // The greeting stays centered in the free area when the
                 // keyboard rises: the spacers recenter on a spring.
                 .animation(reducedMotion ? nil : .spring(response: 0.4, dampingFraction: 0.86), value: launchKeyboardUp)
@@ -683,6 +684,11 @@ struct ChatContentView: View {
                                 // Code thread empty state: terminal boot header.
                                 TerminalEmptyState(folder: codeFolder)
                                     .padding(.top, 24)
+                            } else if isCodeThread {
+                                // The Code look keeps Code's own empty state (the
+                                // same lockup and hint), never Home's greeting.
+                                TerminalEmptyState(folder: codeFolder, terminal: false)
+                                    .padding(.top, 24)
                             } else if let artifactStudio {
                                 ArtifactSessionEmptyState(kind: artifactStudio.kind)
                                     .padding(.top, 60)
@@ -728,6 +734,7 @@ struct ChatContentView: View {
                             .onAppear { tail.reachedBottom() }
                     }
                     .padding(.vertical, 16)
+                    .keyboardTapOffPage()
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .background(GeometryReader { Color.clear.preference(key: AnswerRoomViewportKey.self, value: $0.size.height) })
@@ -1638,24 +1645,33 @@ private struct TerminalWorkingLine: View {
     }
 }
 
-/// The terminal view of a thread with no turns yet: the GIZZI CODE mark, the
-/// working folder and branch, and a hint, like the gizzi TUI's boot screen.
+/// A code thread with no turns yet: the GIZZI CODE mark, the working folder
+/// and branch, and a hint, like the gizzi TUI's boot screen. `terminal`
+/// draws it on the dark terminal surface; off, it is the Code look's page.
 private struct TerminalEmptyState: View {
     let folder: CodeFolderInfo?
+    var terminal: Bool = true
+
+    private var dim: Color { terminal ? TerminalInk.dim : Color("TextSecondary") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            GizziCodeWordmark(height: 15)
-                .environment(\.colorScheme, .dark)
-                .accessibilityLabel("Gizzi Code")
+            if terminal {
+                GizziCodeWordmark(height: 15)
+                    .environment(\.colorScheme, .dark)
+                    .accessibilityLabel("Gizzi Code")
+            } else {
+                GizziCodeWordmark(height: 15)
+                    .accessibilityLabel("Gizzi Code")
+            }
             if let folder {
                 Text(folder.branch.map { "\(folder.directory) · \($0)" } ?? folder.directory)
-                    .foregroundColor(TerminalInk.dim)
+                    .foregroundColor(dim)
                     .lineLimit(2)
                     .truncationMode(.head)
             }
             Text("Describe a task or ask about the code. The agent works in this thread.")
-                .foregroundColor(TerminalInk.dim)
+                .foregroundColor(dim)
         }
         .font(TerminalInk.small)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1751,6 +1767,33 @@ private struct TailFollowTracker18: ViewModifier {
             } action: { _, atBottom in
                 if atBottom { tail.reachedBottom() }
             }
+    }
+}
+
+/// Tap-off: a tap on empty page space puts the keyboard away. The layer
+/// sits BEHIND the page's content, so buttons and text fields keep their own
+/// taps and the field keeps focus when it is the one tapped.
+struct KeyboardTapOffLayer: View {
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// A scroll view's content with the tap-off layer behind it. A short page
+    /// still reaches the bottom of the visible area, so the empty space under
+    /// it takes the tap too (the content itself stays at the top).
+    func keyboardTapOffPage() -> some View {
+        ZStack(alignment: .top) {
+            Color.clear.containerRelativeFrame(.vertical)
+            self
+        }
+        .background { KeyboardTapOffLayer() }
     }
 }
 

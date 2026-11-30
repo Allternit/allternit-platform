@@ -532,6 +532,7 @@ struct CodeModeView: View {
                 .padding(.top, 28)
                 .padding(.bottom, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .keyboardTapOffPage()
             }
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await loadSessions() }
