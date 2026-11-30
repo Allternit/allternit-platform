@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,6 +80,24 @@ internal fun NoComputerState(modifier: Modifier = Modifier, onRetry: (() -> Unit
                 Text("Connect", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
         }
+    }
+}
+
+/** No computer: one line, "N tasks need a computer · Connect" (SPEC batch 2 section 4). */
+@Composable
+internal fun NoComputerLine(tasks: Int, onConnect: () -> Unit, modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    val text = when (tasks) { 0 -> "Tasks need a computer"; 1 -> "1 task needs a computer"; else -> "$tasks tasks need a computer" }
+    Row(
+        modifier.fillMaxWidth().testTag("automationNoComputer"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(text, color = c.textSecondary, fontSize = 13.sp)
+        Text("·", color = c.textTertiary, fontSize = 13.sp)
+        Text(
+            "Connect", color = c.accentPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.heightIn(min = 44.dp).testTag("automationConnect").clickable(role = Role.Button, onClick = onConnect).wrapContentHeight(Alignment.CenterVertically),
+        )
     }
 }
 
