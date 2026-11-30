@@ -42,6 +42,13 @@ final class AuthManager: ObservableObject {
     /// Nil = empty sign-in. Cleared once someone is signed in.
     @Published var pendingSignInEmail: String?
 
+    /// Id of the Clerk session the server refused and could not refresh (revoked
+    /// or expired). While it is the current session the app counts as signed
+    /// out, so no screen shows signed-in UI next to a "sign in again" error.
+    /// A new sign-in has a new session id, which clears it.
+    @Published private(set) var expiredSessionId: String?
+    private var refreshTask: Task<String?, Never>?
+
     private init() {}
 
     #if DEBUG
@@ -94,7 +101,7 @@ final class AuthManager: ObservableObject {
         guard isClerkConfigured, !SampleWorkspace.isEnabled else { return }
         currentSession = Clerk.shared.session
         let wasSignedIn = isSignedIn
-        isSignedIn = currentSession != nil
+        isSignedIn = currentSession != nil && currentSession?.id != expiredSessionId
         Task { await finishOrganizationTaskIfNeeded() }
 
         // The runtime device credential is stored per Clerk user (C7). A
@@ -199,6 +206,34 @@ final class AuthManager: ObservableObject {
         }
         #endif
         return token
+    }
+
+    /// A call came back 401 with a Clerk Bearer. Fetches one fresh token from
+    /// Clerk (skipping its cache) and returns it so the caller retries once.
+    /// If Clerk cannot give one, the session is dead: mark it expired and open
+    /// the sign-in sheet once per session. Returns nil when there is nothing
+    /// to retry with. Calls that overlap share one refresh (no retry loop).
+    func recoverFromUnauthorized(rejectedToken: String) async -> String? {
+        guard isClerkConfigured, !SampleWorkspace.isEnabled, let session = Clerk.shared.session else { return nil }
+        if let refreshTask { return await refreshTask.value }
+        let task = Task { @MainActor () -> String? in
+            let fresh = try? await session.getToken(.init(skipCache: true))
+            if let fresh, !fresh.isEmpty, fresh != rejectedToken { return fresh }
+            markSessionExpired(session.id)
+            return nil
+        }
+        refreshTask = task
+        let result = await task.value
+        refreshTask = nil
+        return result
+    }
+
+    private func markSessionExpired(_ sessionId: String) {
+        guard expiredSessionId != sessionId else { return }
+        expiredSessionId = sessionId
+        isSignedIn = false
+        authEntryMode = .signIn
+        isPresentingAuth = true
     }
 
     /// The Bearer for cloud-api calls, the same as the web: the Clerk session

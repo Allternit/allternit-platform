@@ -125,6 +125,9 @@ struct ComposerView: View {
     @State private var deckFolded = true
     /// The Runtime·Brain chip's width: the gap it leaves in the top border.
     @State private var chipWidth: CGFloat = 0
+    /// The card's drawn height, for the rest pill's shorter corner reach
+    /// (DeckTuck). Unknown (tall) until the first layout.
+    @State private var cardHeight: CGFloat = .infinity
     /// One of the deck's sheets is up: keeps the band open under it.
     @State private var deckSheetActive = false
     /// Dictation (C3): the mic left of the voice button.
@@ -213,15 +216,6 @@ struct ComposerView: View {
             }
             limitStrip
 
-            if let topDeck {
-                ComposerTopDeckTray { topDeck }
-                    .zIndex(0)
-            } else if let launchMode, DeckLaunch.kind(for: launchMode.entry) != nil, deckBandOpen || forcedDeckOpen {
-                // The "It can" row: only the toggles this kind can honour.
-                ComposerTopDeckTray { ItCanRow(entry: launchMode.entry) }
-                    .zIndex(0)
-            }
-
             // Watching rows (live / webhook / poll) for this chat, when it has any.
             McpWatchStrip(sessionId: sessionId)
 
@@ -273,6 +267,15 @@ struct ComposerView: View {
 
             modeOrbRow
 
+            // The tray above the card sits right on it, tucked under its top
+            // edge past the corners (the bottom deck mirrored).
+            if let topDeck {
+                topTray { topDeck }
+            } else if let launchMode, launchModeTrayOpen {
+                // The "It can" row: only the toggles this kind can honour.
+                topTray { ItCanRow(entry: launchMode.entry) }
+            }
+
             card
                 .zIndex(1)
                 .simultaneousGesture(
@@ -288,7 +291,8 @@ struct ComposerView: View {
             if deck != .none, !isTerminal, deckBandOpen || forcedDeckOpen {
                 ComposerDeckBand(
                     variant: deck, inputText: $inputText, sessionKind: artifactKind,
-                    onAllArtifacts: onAllArtifacts, onSheetActive: { deckSheetActive = $0 }
+                    onAllArtifacts: onAllArtifacts, onSheetActive: { deckSheetActive = $0 },
+                    cardRadius: cardRadius, border: trayBorder
                 )
                     .zIndex(0)
                     // With no tab while open, VoiceOver folds it from here.
@@ -502,21 +506,19 @@ struct ComposerView: View {
                     .padding(.horizontal, 8)
             }
         }
-        .background(Color("BgPanel"))
-        .clipShape(RoundedRectangle(cornerRadius: isTerminal ? 0 : (isExpanded ? 22 : 26), style: .continuous))
-        .overlay(
-            // Touch keeps the quiet border. Hardware focus gets a visible cue.
-            RoundedRectangle(cornerRadius: isTerminal ? 0 : (isExpanded ? 22 : 26), style: .continuous)
-                .stroke(keyboardFocused ? Color("TextPrimary") : (accentBorder ?? Color("BorderSubtle")),
-                        style: StrokeStyle(lineWidth: keyboardFocused ? 2 : 1, dash: isTerminal ? [4, 4] : []))
-                .mask { borderGapMask }
-        )
-        // No shadow while the deck tray is open: it would fall across the join.
-        .shadow(color: .black.opacity(trayOpen ? 0 : 0.04), radius: trayOpen ? 0 : 1, y: trayOpen ? 0 : 1)
-        .shadow(color: .black.opacity(trayOpen ? 0 : 0.03), radius: trayOpen ? 0 : 4, y: trayOpen ? 0 : 2)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
+        // Fill, continuous corners, border (touch keeps the quiet border,
+        // hardware focus gets a visible cue) and shadow. A joined tray's edge
+        // has no border line, and no shadow falls across the join.
+        .modifier(ComposerCardChrome(
+            radius: cardRadius, join: deckJoin, height: cardHeight,
+            border: keyboardFocused ? Color("TextPrimary") : trayBorder,
+            lineWidth: keyboardFocused ? 2 : 1, dash: isTerminal ? [4, 4] : [],
+            gapWidth: isTerminal ? 0 : chipWidth, gapTrailingInset: chipInset
+        ))
         // The chip sits on the top border, centred on the line, drawn after
         // the clip so it is not cut. No box behind it: the border leaves a gap
-        // the chip's width (borderGapMask), like a fieldset legend and like
+        // the chip's width (ComposerCardChrome), like a fieldset legend and like
         // Code's prompt rule, so it reads the same over any page or backdrop.
         // The alignment guide sits outside the `if`: an overlay ignores a
         // guide set inside a conditional, which hung the chip's 44pt frame
@@ -532,31 +534,51 @@ struct ComposerView: View {
             .padding(.trailing, chipInset)
         }
         // Room above the card so the chip clears the orb row.
-        .padding(.top, isTerminal ? 0 : 10)
+        .padding(.top, cardTopInset)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isExpanded)
     }
 
     /// The chip's distance from the card's right edge.
     private let chipInset: CGFloat = 18
-
-    /// Cuts the chip's width out of the card's top border so the line stops
-    /// either side of the chip. Padded out so the stroke's outer half stays.
-    private var borderGapMask: some View {
-        Rectangle()
-            .padding(-2)
-            .overlay(alignment: .topTrailing) {
-                Rectangle()
-                    .frame(width: isTerminal ? 0 : chipWidth, height: 6)
-                    .alignmentGuide(VerticalAlignment.top) { d in d[VerticalAlignment.center] }
-                    .padding(.trailing, chipInset)
-                    .blendMode(.destinationOut)
-            }
-            .compositingGroup()
-    }
+    /// How far the chip (drawn 24pt tall, centred on the top border) rises
+    /// above the card. A tray joined above keeps its row clear of it.
+    private let chipRise: CGFloat = 12
 
     /// The Tools tray is open under the card.
     private var trayOpen: Bool {
         deck != .none && !isTerminal && (deckBandOpen || forcedDeckOpen)
+    }
+
+    /// The card's live corner radius: open 22, rest pill 26, square on the
+    /// terminal. The trays tuck under it from this (DeckTuck).
+    private var cardRadius: CGFloat { isTerminal ? 0 : (isExpanded ? 22 : 26) }
+
+    /// Room in the card's frame above its drawn top edge, for the chip.
+    private var cardTopInset: CGFloat { isTerminal ? 0 : 10 }
+
+    /// The card's border colour at rest; the trays' walls use it too.
+    private var trayBorder: Color { accentBorder ?? Color("BorderSubtle") }
+
+    /// A picked artifact mode's "It can" row shows above the card.
+    private var launchModeTrayOpen: Bool {
+        guard let launchMode, DeckLaunch.kind(for: launchMode.entry) != nil else { return false }
+        return deckBandOpen || forcedDeckOpen
+    }
+
+    /// The edges of the card a tray is joined to right now.
+    private var deckJoin: DeckJoin {
+        var join: DeckJoin = []
+        if topDeck != nil || launchModeTrayOpen { join.insert(.top) }
+        if trayOpen { join.insert(.bottom) }
+        return join
+    }
+
+    /// The tray above the card, sized from the card's live radius and height.
+    private func topTray<Content: View>(@ViewBuilder _ content: @escaping () -> Content) -> some View {
+        ComposerTopDeckTray(cardRadius: cardRadius, cardHeight: cardHeight, cardInset: cardTopInset,
+                            chipClearance: isTerminal ? 0 : chipRise + 2,
+                            border: trayBorder, content: content)
+            .zIndex(0)
     }
 
     /// The bare filled "+" (Add to chat).

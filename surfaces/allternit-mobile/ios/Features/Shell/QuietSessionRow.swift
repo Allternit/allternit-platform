@@ -133,35 +133,13 @@ enum SessionCardChips {
     }
 }
 
-/// The runtime's logo, or its initial on a soft tile.
+/// The runtime's official logo on a white tile, or a neutral glyph.
 struct SessionRuntimeMark: View {
     let runtime: String?
     var size: CGFloat = 24
 
-    private var asset: String? {
-        switch (runtime ?? "").lowercased() {
-        case "claude": return "SetupLogoClaude"
-        case "kimi": return "SetupLogoKimi"
-        case "codex": return "SetupLogoChatGPT"
-        case "gizzi": return "GizziMascot"
-        case "grok": return "MeetVendorGrok"
-        default: return nil
-        }
-    }
-
     var body: some View {
-        Group {
-            if let asset, UIImage(named: asset) != nil {
-                Image(asset).resizable().scaledToFit().padding(size * 0.12)
-            } else {
-                Text(String((runtime ?? "chat").prefix(1)).uppercased())
-                    .font(.system(size: size * 0.5, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
-            }
-        }
-        .frame(width: size, height: size)
-        .background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(Color("BgTertiary")))
-        .accessibilityHidden(true)
+        ModelProviderMark(providerId: runtime ?? "", size: size)
     }
 }
 

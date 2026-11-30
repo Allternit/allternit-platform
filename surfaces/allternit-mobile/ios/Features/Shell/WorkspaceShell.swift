@@ -13,8 +13,6 @@ import UIKit
 /// with a tap on the visible page strip or a drag/flick back to the edge. The drawer's mode orb opens the four-mode pill; only a hold on the composer (or ACI) mode orb opens Shelves. Cowork is NOT a mode; it's a composer-level toggle inside Home.
 struct MainWorkspaceView: View {
     @EnvironmentObject private var modeStore: AppModeStore
-    @ObservedObject private var botColors = BotColorStore.shared
-    @ObservedObject private var railBackdrop = RailBackdropStore.shared
     @ObservedObject private var computeGate = ComputeStatusStore.shared
     @ReducedMotion private var reduceMotion
     @State private var isModeHubPresented = false
@@ -57,36 +55,29 @@ struct MainWorkspaceView: View {
 
     private var shellBody: some View {
         ZStack(alignment: .leading) {
-            // Root backdrop — also the strip behind the status bar / home
-            // indicator (the content pane is clipped to the safe area and
-            // can't paint up there itself).
-            (terminalChrome ? TerminalPalette.background : Color("BgPrimary"))
+            // Root backdrop. The page paints its own status bar and home
+            // indicator strips (pageView's mask covers the full screen); this
+            // only shows behind the page's rounded corners while the rail is
+            // out, where it must match the rail.
+            (terminalChrome && sidebarProgress == 0 ? TerminalPalette.background : Color("BgPrimary"))
                 .edgesIgnoringSafeArea(.all)
 
             pageView
 
-            // The drawer panel: rounded trailing corners, slides from the edge.
+            // The drawer panel slides in from the leading edge.
             HistorySidebarView(
                 selectedSessionId: $selectedSessionId,
                 isSidebarOpen: $isSidebarOpen,
                 width: sidebarWidth
             )
             .frame(width: sidebarWidth, alignment: .leading)
-            .background(
-                // In Bots mode the rail wears the colour of the bot on screen
-                // (picked in To:, or whose chat or page is open); in Bots and
-                // Code it also carries the open screen's background, frosted.
-                ZStack {
-                    BotWashedBackground(color: .some(modeStore.shellMode == .bots ? botColors.activeHex : nil))
-                    if let look = railBackdrop.look, look.mode == modeStore.shellMode {
-                        RailBackdropView(look: look)
-                    }
-                }
-                .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 26, topTrailingRadius: 26, style: .continuous))
-                .ignoresSafeArea()
-            )
-            .shadow(color: .black.opacity(sidebarProgress > 0 ? 0.12 : 0), radius: 16, x: 4, y: 0)
-            .offset(x: reduceMotion ? 0 : (sidebarProgress - 1) * (sidebarWidth + 24))
+            // One solid rail colour from the status bar through the home
+            // indicator (the Claude iOS rail): no bot wash, no frosted page
+            // show-through, nothing that turns clear rows into pale patches.
+            .background(Color("BgPrimary").ignoresSafeArea())
+            // The rail's edge tracks the page's edge: no strip between them
+            // while dragging. Closed, it sits exactly one width off screen.
+            .offset(x: reduceMotion ? 0 : (sidebarProgress - 1) * sidebarWidth)
             .opacity(reduceMotion ? Double(sidebarProgress) : 1)
             .simultaneousGesture(drawerGesture, including: isSidebarOpen ? .all : .subviews)
             .accessibilityHidden(!isSidebarOpen)
@@ -193,6 +184,11 @@ struct MainWorkspaceView: View {
                 }
             )
             .environmentObject(modeStore)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .shellModeReset)) { _ in
+            selectedSessionId = nil
+            artifactSession = nil
+            isOverviewPresented = false
         }
         .onReceive(NotificationCenter.default.publisher(for: .shellOpenOverview)) { _ in
             Task { await ShellSessionsStore.shared.load() }
@@ -517,7 +513,9 @@ struct MainWorkspaceView: View {
                 }
                 .onPreferenceChange(TerminalChromeKey.self) { terminalChrome = $0 }
         }
-        .background(terminalChrome ? TerminalPalette.background : Color("BgPrimary"))
+        // Edge to edge, so the pushed page carries its own status bar and
+        // home indicator strips.
+        .background((terminalChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea())
         // Hidden from VoiceOver while the menu is open (useInert).
         .accessibilityHidden(isSidebarOpen || isModeHubPresented)
         .allowsHitTesting(!isSidebarOpen && !isModeHubPresented)
@@ -531,11 +529,15 @@ struct MainWorkspaceView: View {
                     .gesture(drawerGesture)
             }
         }
-        // Scrim over the visible page strip; a tap closes the drawer.
+        // Push: page slides to the drawer width at full size (no scale),
+        // radius 38, thin edge, and one light even dim over the whole page,
+        // status bar and home indicator included. A tap on it closes the
+        // drawer.
         .overlay {
-            Color.black
-                .opacity(0.16 * p)
+            PolishTokens.pushDim
+                .opacity(p)
                 .ignoresSafeArea()
+                .contentShape(Rectangle())
                 .allowsHitTesting(isSidebarOpen)
                 .onTapGesture { setSidebar(false) }
                 .gesture(drawerGesture, including: isSidebarOpen ? .all : .none)
@@ -543,14 +545,15 @@ struct MainWorkspaceView: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHidden(!isSidebarOpen)
         }
-        // Push: page slides to the drawer width at full size (no scale), radius 38, thin edge, light dim.
-        .overlay {
-            PolishTokens.pushDim
-                .opacity(p)
+        // A mask, not clipShape: clipShape cuts at the safe-area frame, which
+        // left the status bar and home indicator strips behind (undimmed,
+        // unmoved: the white band at the bottom of the pushed page). The
+        // mask shape ignores the safe area, so the page's background and
+        // dim travel with it edge to edge.
+        .mask {
+            RoundedRectangle(cornerRadius: reduceMotion ? 0 : PolishTokens.pushCornerRadius * p, style: .continuous)
                 .ignoresSafeArea()
-                .allowsHitTesting(false)
         }
-        .clipShape(RoundedRectangle(cornerRadius: reduceMotion ? 0 : PolishTokens.pushCornerRadius * p, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: reduceMotion ? 0 : PolishTokens.pushCornerRadius * p, style: .continuous)
                 .strokeBorder(Color("BorderSubtle"), lineWidth: 1)
