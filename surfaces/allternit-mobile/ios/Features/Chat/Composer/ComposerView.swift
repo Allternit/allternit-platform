@@ -639,7 +639,12 @@ struct ComposerView: View {
             if deck != .none, !isTerminal {
                 toolsButton
             }
+            // Play lives in the + sheet now; the button stays mounted, hidden.
             gamesButton
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
             Spacer(minLength: 0)
 

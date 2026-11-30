@@ -341,6 +341,20 @@ struct RuntimeSheetView: View {
                 ForEach(choices) { choice in choiceTile(choice) }
                 setUpTile
             }
+            // N19: "needs a computer" is said once for the CLI group, not inside each tile.
+            if choices.contains(where: { $0.kind == .cli && !registry.readiness(of: $0).isReady }) {
+                HStack(spacing: 4) {
+                    Text("CLI runtimes run on your computer ·")
+                        .foregroundColor(Color("TextTertiary"))
+                    Button { onSetUp?() } label: {
+                        Text("Connect").foregroundColor(Color("TextSecondary")).underline()
+                    }
+                    .buttonStyle(.plain)
+                }
+                .font(.system(size: 11.5))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            }
         }
     }
 
@@ -363,13 +377,12 @@ struct RuntimeSheetView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 kindBadge(choice.kind)
-                if case .needs(let action) = readiness {
-                    Text(action)
-                        .font(.system(size: 9.5))
-                        .foregroundColor(Color("TextTertiary"))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                // A plan tile that is not connected reads as tappable: one word, and it opens Connect.
+                if case .needs = readiness, choice.kind != .cli {
+                    Text("Connect")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(Color("TextSecondary"))
+                        .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -380,7 +393,7 @@ struct RuntimeSheetView: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(selected ? Self.coral : Color.clear, lineWidth: 1.5)
             )
-            .opacity(readiness.isReady ? 1 : 0.55)
+            .opacity(readiness.isReady || choice.kind != .cli ? 1 : 0.55)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel(choice, readiness: readiness, selected: selected))
