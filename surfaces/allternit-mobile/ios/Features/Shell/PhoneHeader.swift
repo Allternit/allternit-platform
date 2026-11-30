@@ -297,6 +297,10 @@ struct PhonePagesButton: View {
     @State private var isPhonesPresented = false
 
     private var here: PhonePage { current ?? PhonePage.home(of: mode) }
+    /// The highlighted row: a pick's target while the popover closes, else the
+    /// page on screen. Read at render time, so the popover never opens with
+    /// no row marked (the @State write and the popover's first render raced).
+    private var shown: PhonePage { highlight ?? here }
 
     var body: some View {
         PhoneCapsuleIcon(systemName: "square.on.square", label: "\(mode.label) pages", tint: tint) {
@@ -322,7 +326,7 @@ struct PhonePagesButton: View {
             ForEach(PhonePage.pages(for: mode), id: \.self) { page in
                 Button { pick(page) } label: { pageRow(page) }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(highlight == page ? .isSelected : [])
+                    .accessibilityAddTraits(shown == page ? .isSelected : [])
             }
             if !actions.isEmpty {
                 Divider().padding(.vertical, 4)
@@ -361,7 +365,7 @@ struct PhonePagesButton: View {
     }
 
     private func pageRow(_ page: PhonePage) -> some View {
-        let on = highlight == page
+        let on = shown == page
         return HStack(spacing: 10) {
             Image(systemName: page.icon).font(.system(size: 15)).frame(width: 22)
             Text(page.label).font(.system(size: 15, weight: on ? .semibold : .regular))
