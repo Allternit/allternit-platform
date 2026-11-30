@@ -75,7 +75,7 @@ struct LibrarySectionHeader<Filter: View>: View {
             }
             HStack {
                 // Tap opens the drawer; hold fans the modes out (step 24).
-                PhoneMenuButton(round: true, onOpen: onMenu)
+                PhoneMenuButton(onOpen: onMenu)
                 Spacer()
                 filter()
             }

@@ -132,14 +132,14 @@ struct ACIMcpAppsView: View {
                 .tracksScrollForHide($barHidden)
                 .phoneTopSearch(active: $searching, query: $query, placeholder: "Search apps")
                 // The docked title stops left of the capsule.
-                .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
+                .phoneToolbarDock(icons: 3)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         PhoneMenuButton(round: true, onOpen: onMenu)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        // The capsule: Search, an empty 44 pt slot for the Filter
-                        // overlay (its menu grows out of it), then View.
+                        // The capsule: Search, Filter (a flat icon; its menu is the
+                        // overlay below), then View.
                         HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
@@ -154,7 +154,8 @@ struct ACIMcpAppsView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Search MCP Apps")
-                            Color.clear.frame(width: 44, height: 44)
+                            PhoneFilterSlotButton(open: $filterOpen, activeIcon: tab == .discover && category != nil ? "tag" : nil,
+                                                  dot: filterActive, accessibilityLabelText: "Filter apps")
                             PhoneViewButton(raw: $layoutRaw, fallback: .grid, options: [.list, .grid])
                                 .frame(width: 44, height: 44)
                         }
@@ -168,7 +169,7 @@ struct ACIMcpAppsView: View {
                 if !(searching || !query.isEmpty) {
                     PhoneFilterMenu(open: $filterOpen, activeIcon: tab == .discover && category != nil ? "tag" : nil,
                                     dot: filterActive,
-                                    accessibilityLabelText: "Filter apps", trailingOffset: 52) { filterMenuRows }
+                                    accessibilityLabelText: "Filter apps", inHeader: true) { filterMenuRows }
                 }
             }
         }

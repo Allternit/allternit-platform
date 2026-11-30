@@ -511,6 +511,14 @@ struct PhonePressStyle: ButtonStyle {
 }
 
 /// The hamburger has one action: open the drawer, by touch or keyboard.
+///
+/// `round`: the button sits in a nav-bar `ToolbarItem` (Projects, Artifacts,
+/// Automation, MCP Apps, Catalog, Extensions, Computers). On iOS 26 the system
+/// already wraps toolbar items in a glass circle, so the button draws none of
+/// its own there (night N3: the glass inside glass read as a double ring).
+/// The glyph frame is 36 so the system circle is the same 44 pt as Home's
+/// ☰, from 16 to 60 pt (`PhoneHeaderMetrics.toolbarLeadEnd`). Before iOS 26
+/// the bar draws nothing behind items and the button draws its own glass.
 struct PhoneMenuButton: View {
     var round: Bool = false
     var tint: Color? = nil
@@ -525,18 +533,29 @@ struct PhoneMenuButton: View {
             Haptics.light()
             onOpen()
         } label: {
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: glyphSize ?? 17, weight: .semibold))
-                .foregroundStyle(tint ?? PolishTokens.ink)
-                .frame(width: 40, height: 40)
-                .polishGlass(cornerRadius: 20)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
+            if #available(iOS 26.0, *), round {
+                // The system toolbar glass is the one ring.
+                glyph
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+            } else {
+                glyph
+                    .frame(width: 40, height: 40)
+                    .polishGlass(cornerRadius: 20)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
         }
         .buttonStyle(PhoneMenuPressStyle())
         .accessibilityLabel("Open menu")
         .accessibilityValue("\(modeStore.shellMode.label) mode")
         .accessibilityIdentifier("phoneMenuButton")
+    }
+
+    private var glyph: some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: glyphSize ?? 17, weight: .semibold))
+            .foregroundStyle(tint ?? PolishTokens.ink)
     }
 }
 
@@ -631,5 +650,31 @@ enum PhoneHeaderMetrics {
     }
     static func trailingReserve(icons: Int) -> CGFloat {
         capsuleWidth(icons: icons) + 16
+    }
+
+    /// Nav-bar toolbar pages (☰ ToolbarItem + a trailing HStack of 44 pt
+    /// icons, 8 apart): the trailing edge of the ☰ circle, 16 inset + 44.
+    static let toolbarLeadEnd: CGFloat = 16 + 44
+
+    /// Nav-bar toolbar pages: from the screen's trailing edge to the capsule's
+    /// leading edge. 16 inset, the icons, and on iOS 26 the 4 pt the system
+    /// glass capsule adds on each side.
+    static func toolbarTrailingReserve(icons: Int) -> CGFloat {
+        let n = CGFloat(max(1, icons))
+        let glassPad: CGFloat
+        if #available(iOS 26.0, *) { glassPad = 8 } else { glassPad = 0 }
+        return 16 + n * 44 + (n - 1) * 8 + glassPad
+    }
+}
+
+extension View {
+    /// Docked block title on a nav-bar toolbar page (night N1): it starts 12
+    /// after the ☰ circle and stops 12 before the header capsule (shrinks to
+    /// 0.6x, then truncates). Pages without system toolbar items (Code
+    /// sessions) pass `.overlay(leading:)` and `dockTrailingReserve` instead.
+    func phoneToolbarDock(icons: Int) -> some View {
+        self
+            .dockLeadingReserve(PhoneHeaderMetrics.toolbarLeadEnd)
+            .dockTrailingReserve(PhoneHeaderMetrics.toolbarTrailingReserve(icons: icons))
     }
 }
