@@ -243,9 +243,12 @@ struct ComputerChipSlot: View {
     @ObservedObject private var store = ComputerChipStore.shared
     @ReducedMotion private var reduceMotion
     @State private var sheet: ComputerChipAction?
+    /// The chip sits in layout above the composer and steps aside while the
+    /// keyboard (the composer has focus) is up, so it never covers content.
+    @State private var keyboardUp = false
 
     private var visible: Bool {
-        store.state.kind != .none && !(dismissible && store.showsDot)
+        store.state.kind != .none && !(dismissible && store.showsDot) && !keyboardUp
     }
 
     private var animation: Animation { Motion.pick(Motion.deck, reduced: reduceMotion) }
@@ -278,6 +281,9 @@ struct ComputerChipSlot: View {
         }
         .frame(maxWidth: .infinity)
         .animation(animation, value: store.state)
+        .animation(animation, value: keyboardUp)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .task { await store.refreshSources() }
         .sheet(item: $sheet) { action in
             switch action {

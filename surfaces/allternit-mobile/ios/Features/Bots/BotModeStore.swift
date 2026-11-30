@@ -137,6 +137,7 @@ final class BotModeStore: ObservableObject {
             threads = try await client.listAllThreads()
             threadsError = nil
         } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
         } catch {
             threadsError = FriendlyErrorMessage.from(error.localizedDescription)
         }

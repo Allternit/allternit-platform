@@ -210,7 +210,7 @@ func plainErrorText(_ error: Error?, fallback: String = CalmCopy.fallback) -> St
         }
         return api.errorDescription ?? fallback
     }
-    if error is CancellationError { return "The request was cancelled." }
+    if error is CancellationError || (error as? URLError)?.code == .cancelled { return "The request was cancelled." }
     return plainErrorText(message: error.localizedDescription, fallback: fallback)
 }
 
@@ -431,7 +431,17 @@ final class APIClient: @unchecked Sendable {
         return try await sendOnce(retry)
     }
 
+    /// A cancelled URL load (leaving a screen mid-request) is a CancellationError,
+    /// so every store that already ignores that keeps its last list and shows no error.
     private func sendOnce(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await sendOnceRaw(request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        }
+    }
+
+    private func sendOnceRaw(_ request: URLRequest) async throws -> (Data, URLResponse) {
         // `-sample-workspace` (DEBUG): SampleURLProtocol answers every call,
         // whatever the route or computer.
         if SampleURLProtocol.handles(request.url) {
