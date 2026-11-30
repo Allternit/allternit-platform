@@ -567,12 +567,15 @@ internal fun rememberAciScrollHidden(scroll: ScrollState): Boolean {
 
 /**
  * The dark "+ New ..." pill bottom-right of an ACI page (item 8). The ACI orb row under the page already clears the
- * navigation bar, so the pill does not pad for it again.
+ * navigation bar, so the pill does not pad for it again. Item 50: the pill is centred on the orb, which sits in that row
+ * below the page (ComposerOrbs: the 41dp orb over an 8dp bottom pad), so the orb's centre is half the orb below the
+ * page's bottom edge and the pill reaches down into the row's empty right side. Nothing between here and the window
+ * clips, so it stays tappable.
  */
 @Composable
 internal fun AciNewPill(label: String, testTag: String, hidden: Boolean, onClick: () -> Unit) {
     Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.navigationBars)) {
-        LibraryNewPill(label, testTag, hidden = hidden, onClick = onClick)
+        LibraryNewPill(label, testTag, hidden = hidden, orbCenter = (-20.5).dp, onClick = onClick)
     }
 }
 

@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.zIndex
 import com.allternit.core.design.DockingBlockTitle
 import com.allternit.core.design.dockDescription
@@ -353,21 +354,34 @@ fun LibraryNewButton(label: String, testTag: String, modifier: Modifier = Modifi
 }
 
 /**
- * The dark "+ New ..." pill, bottom-right, for views without a composer (iOS PhoneNewPill). Slides down and fades while
- * the page scrolls down ([hidden], from [rememberScrollHidden]) and returns on scroll up. Place it in a Box over the page.
+ * The mode orb's centre above the navigation bar on a view without a composer (11-30 item 50): the shell's orb line
+ * (ComposerOrbLineBottom, 96dp) + ComposerOrbs' 8dp bottom padding + half the 41dp orb (ModeHubSpec.ORB_DP). The
+ * shell draws that orb with navigation-bar padding only, so the keyboard covers both rather than moving either.
+ */
+val LibraryOrbLineCenter: Dp = 124.5.dp
+
+private val NewPillHeight = 46.dp
+
+/**
+ * The dark "+ New ..." pill, bottom-right, for views without a composer (iOS PhoneNewPill). Its centre sits on the mode
+ * orb's centre (item 50): [orbCenter] is that centre's height above the Box's bottom (after the navigation bar), the
+ * shell's [LibraryOrbLineCenter] by default; a page that ends above its own orb row passes a negative value. Slides down
+ * and fades while the page scrolls down ([hidden], from [rememberScrollHidden]) and returns on scroll up. Place it in a
+ * Box over the page.
  */
 @Composable
-fun BoxScope.LibraryNewPill(label: String, testTag: String, hidden: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun BoxScope.LibraryNewPill(label: String, testTag: String, hidden: Boolean = false, modifier: Modifier = Modifier, orbCenter: Dp = LibraryOrbLineCenter, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
+    val lift = orbCenter - NewPillHeight / 2
     androidx.compose.animation.AnimatedVisibility(
         visible = !hidden,
-        modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp),
+        modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp).offset { IntOffset(0, -lift.roundToPx()) },
         enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it },
         exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it },
     ) {
         Row(
-            modifier.height(46.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(c.textPrimary).testTag(testTag)
+            modifier.height(NewPillHeight).shadow(8.dp, CircleShape).clip(CircleShape).background(c.textPrimary).testTag(testTag)
                 .clickable(role = Role.Button, onClickLabel = label) { Haptics.perform(view, Haptics.Kind.Tap); onClick() }
                 .padding(horizontal = 18.dp).semantics { contentDescription = label },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),

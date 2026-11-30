@@ -440,7 +440,7 @@ internal fun SessionOverviewScreen(
                     art = EmptyArtKind.Sheets,
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp).testTag("overviewEmpty"),
                 ) {}
-                layout == OverviewLayout.List -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+                layout == OverviewLayout.List -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = 4.dp, bottom = com.allternit.feature.artifacts.LibraryOrbClearance)) {
                     if (!selecting) item(key = "dock-title") { Spacer(Modifier.height(titleRoom)) }
                     items(shown, key = { it.id }) { s ->
                         OverviewListRow(
@@ -458,7 +458,7 @@ internal fun SessionOverviewScreen(
                     columns = GridCells.Fixed(2),
                     state = gridState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = com.allternit.feature.artifacts.LibraryOrbClearance),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -764,7 +764,6 @@ private fun OverviewListRow(
 private fun SessionOverviewCard(s: AgentSession, layout: SessionCardLayout, working: Boolean, actions: CardActions, modifier: Modifier = Modifier) {
     val place = actions.place(s.id)
     val unread = actions.unread(s)
-    val count = (s.messageCount ?: 0L).toInt()
     val model = SessionCardModel(
         runtime = when {
             s.isTerminal -> "gizzi"
@@ -778,6 +777,8 @@ private fun SessionOverviewCard(s: AgentSession, layout: SessionCardLayout, work
         preview = s.description?.takeIf { it.isNotEmpty() },
         time = relativeTime(s.timestampMillis),
     )
+    // Item 45: Grid and Deck show the last messages (a mini chat), loaded per card as it scrolls into view.
+    val messages = if (layout == SessionCardLayout.List) null else rememberCardMessages(s)
     SessionCard(
         model = model,
         layout = layout,
@@ -786,13 +787,38 @@ private fun SessionOverviewCard(s: AgentSession, layout: SessionCardLayout, work
         modifier = modifier.semantics { contentDescription = if (working) "${s.title}, Working" else if (unread) "${s.title}, New reply" else s.title },
         title = { TitleOrField(s, actions, if (layout == SessionCardLayout.Deck) 15.5f else 15f, 2, Modifier) },
         menu = { if (actions.editable) Row { CardControls(s, actions, deck = layout == SessionCardLayout.Deck) } },
+        messages = messages,
     ) {
         RowDeleteStrip(s, actions)
-        if (layout != SessionCardLayout.List) {
-            Spacer(Modifier.weight(1f, fill = true))
-            Text("$count message${if (count == 1) "" else "s"}", color = AllternitTheme.colors.textTertiary, fontSize = 11.sp)
-        }
     }
+}
+
+/**
+ * Last message lines per session for the card previews (decision 1: the last 6 non-empty of the last 10 messages;
+ * Grid shows 3 of them). Keyed by id + message count + last activity, so a session with new messages reloads.
+ */
+private val cardLineCache = java.util.concurrent.ConcurrentHashMap<String, List<com.allternit.core.design.SessionHoldLine>>()
+
+private suspend fun loadCardLines(id: String, key: String): List<com.allternit.core.design.SessionHoldLine>? {
+    cardLineCache[key]?.let { return it }
+    val r = ShellApi.api.listAgentSessionMessages(id) as? com.allternit.core.api.ApiResult.Ok ?: return null
+    val lines = r.value.takeLast(10).mapNotNull { m ->
+        val t = m.content.trim()
+        if (t.isEmpty()) null else com.allternit.core.design.SessionHoldLine(user = m.role == "user", text = t)
+    }.takeLast(6)
+    cardLineCache[key] = lines
+    return lines
+}
+
+/** The card's preview state: loading (null lines) until the messages arrive; a failed load shows "No messages yet". */
+@Composable
+private fun rememberCardMessages(s: AgentSession): com.allternit.core.design.SessionCardMessages {
+    val key = "${s.id}:${s.messageCount ?: 0}:${s.timestampMillis}"
+    var lines by remember(key) { mutableStateOf<List<com.allternit.core.design.SessionHoldLine>?>(cardLineCache[key]) }
+    androidx.compose.runtime.LaunchedEffect(key) {
+        if (lines == null) lines = runCatching { loadCardLines(s.id, key) }.getOrNull().orEmpty()
+    }
+    return com.allternit.core.design.SessionCardMessages(lines)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -808,19 +834,21 @@ private fun OverviewCard(s: AgentSession, tall: Boolean, working: Boolean, actio
             .then(if (working && !tall) Modifier.border(3.dp, Coral.copy(alpha = 0.14f), RoundedCornerShape(19.dp)).padding(1.5.dp) else Modifier)
             .testTag("overviewCard${s.id}")
             .combinedClickable(role = Role.Button, onLongClickLabel = "Preview and actions", onLongClick = hold::show) { if (actions.armedId == s.id) actions.onDisarm() else onTap() }
-            .then(if (tall) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(min = 150.dp)),
+            .then(if (tall) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(200.dp)),
     ) {
-        SessionOverviewCard(s, if (tall) SessionCardLayout.Deck else SessionCardLayout.Grid, working, actions, if (tall) Modifier.fillMaxSize() else Modifier)
+        SessionOverviewCard(s, if (tall) SessionCardLayout.Deck else SessionCardLayout.Grid, working, actions, Modifier.fillMaxSize())
     }
 }
 
-/** A deck card (iOS OverviewDeck, 280 × 420): swipe up past 90dp to archive it. */
+/** A deck card, w = min(screen − 64, 320), h = w × 1.2 (decision 1; 320 × 384 on a wide phone): swipe up past 90dp to archive it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DeckCard(s: AgentSession, working: Boolean, actions: CardActions, onTap: () -> Unit, onSwipeClose: () -> Unit) {
     var offset by remember { mutableFloatStateOf(0f) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val threshold = with(density) { 90.dp.toPx() }
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val cardW = minOf(screenW - 64, 320).coerceAtLeast(200)
     OverviewCard(
         s,
         tall = true,
@@ -828,8 +856,8 @@ private fun DeckCard(s: AgentSession, working: Boolean, actions: CardActions, on
         actions = actions,
         onTap = onTap,
         modifier = Modifier
-            .width(280.dp)
-            .height(420.dp)
+            .width(cardW.dp)
+            .height((cardW * 1.2f).roundToInt().dp)
             .offset { IntOffset(0, offset.roundToInt()) }
             .alpha((1f + offset / with(density) { 400.dp.toPx() }).coerceIn(0f, 1f))
             .then(
