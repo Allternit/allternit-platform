@@ -3719,7 +3719,8 @@
       "description": "Bots home opens with Your team above the composer: main bot first, then pinned, other bots and group chats, each with a live status word (Working, Needs you, Talking with a Join pill, Idle) and the overview List / Grid / Deck switch. With one bot in To:, the title, To: chip, composer border and a faint page wash take that bot's own colour. Bot rail rows show the last activity time, an unread dot, and Working / Needs you in place of the last line. One Bot Mode for every door (full app, phone, PWA, Allternit Bots).",
       "touches": [
         "allternit-ai/src/components/bots-launch",
-        "allternit-ai/src/views/bots"
+        "allternit-ai/src/views/bots",
+        "allternit-ai/src/views/bots/BotsHomeGallery.tsx"
       ],
       "decisions": [
         {
@@ -6303,7 +6304,8 @@
         "allternit-ai/src/shell/rail",
         "allternit-ai/src/shell/ShellRail.tsx",
         "allternit-ai/src/shell/FloatingWidgets.tsx",
-        "allternit-ai/src/components/bots"
+        "allternit-ai/src/components/bots",
+        "allternit-ai/src/shell/rail/SessionHoverPreview.tsx"
       ],
       "decisions": [
         {
@@ -6533,6 +6535,7 @@
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/ArtifactsLibrary.kt",
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/LibraryChrome.kt",
         "allternit-ai/src/views/library/ArtifactsView.tsx",
+        "allternit-ai/src/components/ui/polish/FilterMenu.tsx",
         "surface:pwa",
         "surface:ai",
         "surface:ios",
@@ -6548,7 +6551,8 @@
         "allternit/surfaces/allternit-mobile/ios/Features/Artifacts/Views/ArtifactsLibraryView.swift",
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/ArtifactsLibrary.kt",
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/LibraryChrome.kt",
-        "allternit-ai/src/views/library/ArtifactsView.tsx"
+        "allternit-ai/src/views/library/ArtifactsView.tsx",
+        "allternit-ai/src/components/ui/polish/FilterMenu.tsx"
       ]
     },
     {
@@ -6637,6 +6641,8 @@
         "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeRegistry.kt",
         "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs",
         "allternit/cmd/gizzi-code/src/runtime/providers/discovery/runtime-registry.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/RuntimeSheetView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeSheet.kt",
         "surface:pwa",
         "surface:ai",
         "surface:ios",
@@ -6654,7 +6660,9 @@
         "allternit/surfaces/allternit-mobile/ios/Features/Agents/BotBrainPickerSheet.swift",
         "allternit/surfaces/allternit-mobile/ios/Core/API/RuntimeRegistryClient.swift",
         "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeRegistry.kt",
-        "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs"
+        "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/RuntimeSheetView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeSheet.kt"
       ]
     },
     {
@@ -6670,6 +6678,7 @@
         "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotsRoot.kt",
         "allternit-ai/src/fabric-session/phone/screens/BotsScreen.tsx",
         "allternit-ai/src/views/bots/BotLaunchpadView.tsx",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneBotsOverview.tsx",
         "surface:pwa",
         "surface:ai",
         "surface:ios",
@@ -6687,7 +6696,8 @@
         "allternit/surfaces/allternit-mobile/ios/Features/Agents/BotHomeView.swift",
         "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotsRoot.kt",
         "allternit-ai/src/fabric-session/phone/screens/BotsScreen.tsx",
-        "allternit-ai/src/views/bots/BotLaunchpadView.tsx"
+        "allternit-ai/src/views/bots/BotLaunchpadView.tsx",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneBotsOverview.tsx"
       ]
     }
   ],
