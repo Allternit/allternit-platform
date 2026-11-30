@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -465,8 +466,26 @@ class DockLeadState {
     var anchorRightPx by mutableFloatStateOf(Float.NaN)
         private set
 
+    /** The bar's trailing capsule (both edges, window pixels), reported by [dockTrailAnchor]. */
+    var trailLeftPx by mutableFloatStateOf(Float.NaN)
+        private set
+    var trailRightPx by mutableFloatStateOf(Float.NaN)
+        private set
+
     fun report(leftPx: Float, rightPx: Float) { anchorLeftPx = leftPx; anchorRightPx = rightPx }
     fun clear() { anchorLeftPx = Float.NaN; anchorRightPx = Float.NaN }
+    fun reportTrail(leftPx: Float, rightPx: Float) { trailLeftPx = leftPx; trailRightPx = rightPx }
+    fun clearTrail() { trailLeftPx = Float.NaN; trailRightPx = Float.NaN }
+
+    /**
+     * Where the trailing capsule starts, in dp from the overlay's leading edge, or NaN with no capsule (or an empty one).
+     * The docked title gets only the width before it (SPEC batch 2 section 2: it never runs under the capsule).
+     */
+    fun trailStartDp(overlayLeftPx: Float, overlayRightPx: Float, density: Float, rtl: Boolean): Float {
+        if (trailLeftPx.isNaN() || trailRightPx - trailLeftPx < 1f) return Float.NaN
+        val px = if (rtl) overlayRightPx - trailRightPx else trailLeftPx - overlayLeftPx
+        return max(0f, px / density)
+    }
 
     /**
      * leadEnd in dp measured from the overlay's leading edge, or 0 with no anchor. The overlay spans
@@ -490,6 +509,28 @@ fun Modifier.dockLeadAnchor(): Modifier {
         state.report(b.left, b.right)
     }
 }
+
+/** Marks the bar's trailing capsule: the docked title stops 8 dp before it and shrinks or truncates to fit. */
+@Composable
+fun Modifier.dockTrailAnchor(): Modifier {
+    val state = LocalDockLeadState.current ?: return this
+    DisposableEffect(state) { onDispose { state.clearTrail() } }
+    return this.onGloballyPositioned { c ->
+        val b = c.boundsInWindow()
+        state.reportTrail(b.left, b.right)
+    }
+}
+
+/**
+ * The docked title's fit (SPEC batch 2): the scale of the small cells (never under [DOCK_MIN_SCALE]) and the width the
+ * title may use, in dp. [natural] is the docked title's full width at scale 1.
+ */
+fun dockFit(natural: Float, available: Float): Pair<Float, Float> {
+    if (natural <= 0f || available <= 0f || natural <= available) return 1f to available
+    return max(DOCK_MIN_SCALE, available / natural) to available
+}
+
+const val DOCK_MIN_SCALE = 0.6f
 
 /** Gives headers inside [content] (LibraryHeader, SPage, ACI headers) the page scroll [offset] in dp. */
 @Composable
@@ -624,6 +665,11 @@ fun DockingBlockTitle(
     var overlayR by remember { mutableFloatStateOf(0f) }
     val leadEnd = lead?.leadEndDp(overlayL, overlayR, density, rtl) ?: 0f
     val dockXv = dockStart?.value ?: dockX(leadEnd)
+    // The width left of the trailing capsule (8 dp gap), else the bar's width less the 16 dp edge.
+    val overlayWdp = max(0f, (overlayR - overlayL) / density)
+    val trailStart = lead?.trailStartDp(overlayL, overlayR, density, rtl) ?: Float.NaN
+    val availW = if (trailStart.isNaN()) overlayWdp - DockSpec.DOCK_LEAD_ROOT - dockXv else trailStart - 8f - dockXv
+    val (fitK, _) = dockFit(cells.cols * (DockSpec.SH / 5f), availW)
     val sub = barSubtitle?.takeIf { barSubtitleAllowed(it) }
     val hasSub = sub != null
     val raise by animateFloatAsState(
@@ -660,8 +706,12 @@ fun DockingBlockTitle(
         val s = sh / 5f
         val topDp = top.value
         val hc = barCenter.value
-        val sx0 = dockSmallOriginX(viewW, dockXv, cells.cols, rtl)
-        val sy0 = dockSmallOriginY(hc, raise)
+        // Shrunk to fit the room left of the capsule; whatever still does not fit is cut at the edge (truncated).
+        val sk = s * fitK
+        val sx0 = if (rtl) viewW - dockXv - cells.cols * sk else dockXv
+        val sy0 = dockSmallOriginY(hc, raise) + DockSpec.SH * (1f - fitK) / 2f
+        val limitL = viewW - dockXv - availW
+        val limitR = dockXv + availW
 
         // Band that holds the waiting letters; collapses at t .82 -> 1.
         val titleH = cells.lines * bh + (cells.lines - 1) * (bh * 1.36f - bh)
@@ -698,18 +748,21 @@ fun DockingBlockTitle(
             val sm = cells.small[i]
             val x0 = DockSpec.LEFT + c.bx * b
             val y0 = topDp - shiftY + c.li * (bh * 1.36f) + c.by * b
-            val x1 = sx0 + sm.x * s
-            val y1 = sy0 + sm.y * s
+            val x1 = sx0 + sm.x * sk
+            val y1 = sy0 + sm.y * sk
+            // A docked cell past the room left of the capsule is cut: it fades out as it lands.
+            val cut = availW > 0f && (if (rtl) x1 < limitL else x1 + sk > limitR)
 
             if (reduceMotion) {
                 val a = fade.value
                 if (a < 1f) cellRect(x0, y0, b, 0f, ink.copy(alpha = ink.alpha * (1f - a)), d)
-                if (a > 0f) cellRect(x1, y1, s, 0f, ink.copy(alpha = ink.alpha * a), d)
+                if (a > 0f && !cut) cellRect(x1, y1, sk, 0f, ink.copy(alpha = ink.alpha * a), d)
                 continue
             }
 
             val pk = letterAnims[c.letter].value.coerceIn(0f, 1f)
-            val sz = b + (s - b) * pk
+            if (cut && pk >= 0.999f) continue
+            val sz = b + (sk - b) * pk
             val arc = sin(PI.toFloat() * pk)
             val hop = -arc * (8f + (c.letter % 3) * 3f)
             val rot = arc * (if (c.letter % 2 == 1) 18f else -18f)
@@ -723,7 +776,7 @@ fun DockingBlockTitle(
                 pk > 0.001f && pk < 0.999f -> CORAL
                 else -> ink
             }
-            cellRect(x, yy, sz, rot, color, d)
+            cellRect(x, yy, sz, rot, if (cut) color.copy(alpha = color.alpha * (1f - pk)) else color, d)
         }
     }
     if (sub != null) {
@@ -731,6 +784,7 @@ fun DockingBlockTitle(
             sub,
             modifier = Modifier
                 .padding(start = dockXv.dp, top = (barCenter.value + DockSpec.DOCK_SUB_TOP).dp)
+                .then(if (availW > 0f) Modifier.widthIn(max = availW.dp) else Modifier)
                 .clearAndSetSemantics {}
                 .graphicsLayer {
                     val f = barSubtitleFrame(
@@ -747,6 +801,7 @@ fun DockingBlockTitle(
             color = subColor,
             fontSize = DockSpec.DOCK_SUB_SIZE.sp,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             textAlign = TextAlign.Start,
         )
     }

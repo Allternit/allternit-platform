@@ -340,12 +340,10 @@ fun ProjectsListScreen(
                             ProjectSort.entries.forEach { s ->
                                 LibraryFilterRow(s.label, sortIcon(s), sort == s, "projectsSort${s.name}") { sort = s }
                             }
-                            LibraryFilterTitle("View")
-                            Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
-                                LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
-                            }
                             LibraryFilterRow("Show archived \u00b7 ${store.projects.count { it.isArchived }}", DesignR.drawable.ph_archive, showArchived, "projectsArchived") { showArchived = !showArchived }
                         }
+                        // SPEC batch 2: Search · Filter · View (the one cycling layout button).
+                        LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
                     },
                 )
             }

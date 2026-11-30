@@ -372,23 +372,27 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
         if (searching) LibraryTopSearch(true, query, "Search bots", "botsSearchField", onCancel = { query = ""; searching = false }) { query = it }
         else LibraryHeader(
             title = "Bots", onBack = null, leading = host.menuButton,
-            // The BOTS wordmark left-aligned with the pages menu, the word alone (iOS ShellWordmark).
-            wordmarkMenu = true,
+            // The BOTS wordmark left-aligned, the word alone (iOS ShellWordmark); no pages menu behind it.
             titleContent = { PixelWordmark(height = 16.dp, suffix = "BOTS", wordOnly = true) },
             trailing = {
-                // G1: plain Search bots and Bots options icons (Office, Threads, Pause and the rest live in the
-                // options sheet, as in iOS BotsOptionsPopover).
-                Row {
-                    LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search bots", "botsSearch", iconSize = 19) { searching = true }
-                    Box {
-                        LibraryIconButton(
-                            DesignR.drawable.ph_sliders_horizontal,
-                            if (store.waitingCount > 0) "Bots options · ${store.waitingCount} waiting on you" else "Bots options", "botsOptions",
-                            iconSize = 19,
-                        ) { optionsOpen = true }
-                        if (store.waitingCount > 0) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp)) { Dot(AllternitStatic.StatusWarning, 7.dp) }
-                    }
+                // SPEC batch 2 table 2: Sessions · Pages, no Search and no Filter on a mode home. Sessions opens the bot
+                // sessions view; Bots options (Office, Threads, Pause and the rest) sit under the Pages menu.
+                Box {
+                    LibraryIconButton(
+                        DesignR.drawable.ph_list_checks,
+                        if (store.waitingCount > 0) "Bot sessions · ${store.waitingCount} waiting on you" else "Bot sessions", "botsSessionsButton",
+                        iconSize = 20,
+                    ) { nav.open(BotRoute.Threads(null)) }
+                    if (store.waitingCount > 0) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp)) { Dot(AllternitStatic.StatusWarning, 7.dp) }
                 }
+                com.allternit.feature.artifacts.ModePagesButton(extra = { dismiss ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(if (store.waitingCount > 0) "Bots options · ${store.waitingCount} waiting" else "Bots options", color = c.textPrimary, fontSize = 15.sp) },
+                        leadingIcon = { Icon(painterResource(DesignR.drawable.ph_sliders_horizontal), null, tint = c.textPrimary, modifier = Modifier.size(20.dp)) },
+                        onClick = { dismiss(); optionsOpen = true },
+                        modifier = Modifier.testTag("botsOptions"),
+                    )
+                })
             },
         )
         if (pause.paused) PausedBanner()
