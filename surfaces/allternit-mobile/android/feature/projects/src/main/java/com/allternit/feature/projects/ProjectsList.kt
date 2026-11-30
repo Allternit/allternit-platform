@@ -244,7 +244,7 @@ fun ProjectsListScreen(
                 state = gridState,
                 columns = GridCells.Fixed(if (layout == LibraryLayout.Grid) 2 else 1),
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = if (layout == LibraryLayout.Grid) 8.dp else 0.dp, end = if (layout == LibraryLayout.Grid) 8.dp else 0.dp, top = 0.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = if (layout == LibraryLayout.Grid) 8.dp else 0.dp, end = if (layout == LibraryLayout.Grid) 8.dp else 0.dp, top = 0.dp, bottom = com.allternit.feature.artifacts.LibraryOrbClearance),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (layout == LibraryLayout.List) 8.dp else 12.dp),
             ) {
@@ -372,7 +372,7 @@ fun ProjectsListScreen(
             when (mode) {
                 ProjectMode.Chat -> store.createChat(title, description).map { open(it) }
                 ProjectMode.Code, ProjectMode.Design -> store.createWorkspace(mode, title, description).map { open(it, asksForFolder = mode == ProjectMode.Code) }
-                ProjectMode.Bot -> store.createAccountBot(title, description)
+                ProjectMode.Bot -> store.createBotProject(title, description)
             }
         }
     }
@@ -508,10 +508,10 @@ private fun ProjectsExplainer(onOk: () -> Unit) {
  * Description (Brief for a bot); Create project / Create bot. [create] runs the mode's call.
  */
 @Composable
-fun NewProjectSheet(onDismiss: () -> Unit, create: suspend (ProjectMode, String, String?) -> Result<Unit>) {
+fun NewProjectSheet(onDismiss: () -> Unit, modes: List<ProjectMode> = ProjectMode.entries, create: suspend (ProjectMode, String, String?) -> Result<Unit>) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
-    var mode by remember { mutableStateOf(ProjectMode.Chat) }
+    var mode by remember { mutableStateOf(modes.first()) }
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -535,7 +535,7 @@ fun NewProjectSheet(onDismiss: () -> Unit, create: suspend (ProjectMode, String,
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("New project", color = c.textPrimary, fontSize = 22.sp, fontFamily = AllternitSerif, modifier = Modifier.testTag("newProjectTitle"))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { FolderCover(null, name.ifBlank { "the new project" }, mode, width = 120.dp) }
-            PillRow(ProjectMode.entries, mode, { it.label }, { "newProjectMode${it.raw}" }) { mode = it }
+            if (modes.size > 1) PillRow(modes, mode, { it.label }, { "newProjectMode${it.raw}" }) { mode = it }
             LibraryField("Name", name, "Project name", "newProjectName") { name = it }
             LibraryField(
                 if (mode == ProjectMode.Bot) "Brief" else "Description", description,

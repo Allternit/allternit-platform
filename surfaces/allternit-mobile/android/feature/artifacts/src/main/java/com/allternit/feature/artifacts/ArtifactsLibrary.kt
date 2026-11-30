@@ -430,7 +430,7 @@ fun ArtifactsLibraryScreen(
             columns = GridCells.Fixed(columns),
             state = gridState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 84.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = LibraryOrbClearance),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -588,6 +588,7 @@ fun ArtifactsLibraryScreen(
             LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search artifacts", "artifactsSearch") { searching = true }
             LibraryFilterMenu(
                 open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter artifacts", testTag = "artifactsFilter",
+                maxMenuHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 96).dp,
                 activeIcon = store.kind?.let(ArtifactKinds::icon),
                 dot = store.owner != ArtifactLibraryStore.Owner.All || store.pinnedOnly || store.show == ArtifactLibraryStore.Show.Archive,
             ) {
@@ -607,7 +608,7 @@ fun ArtifactsLibraryScreen(
                 LibraryFilterTitle("Type")
                 LibraryFilterRow(count("All types", store.counts?.total), DesignR.drawable.ph_squares_four, store.kind == null, "artifactsTypeAll") { pickKind(null) }
                 ArtifactKinds.filterKinds.forEach { k ->
-                    LibraryFilterRow(count(ArtifactKinds.label(k), store.counts?.byKind?.get(k)), ArtifactKinds.icon(k), store.kind == k, "artifactsType_$k") { pickKind(k) }
+                    LibraryFilterRow(count(ArtifactKinds.label(k), store.counts?.byKind?.get(k)), ArtifactKinds.icon(k), store.kind == k, "artifactsType_$k", tinted = false) { pickKind(k) }
                 }
                 val archived = store.show == ArtifactLibraryStore.Show.Archive
                 LibraryFilterRow("Archive", DesignR.drawable.ph_archive, archived, "artifactsShowArchive") {

@@ -40,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -130,25 +129,28 @@ internal fun ShellDrawer(
     var pull by remember { mutableFloatStateOf(0f) }
     var armed by remember { mutableStateOf(false) }
     val openSearch by androidx.compose.runtime.rememberUpdatedState(onSearch)
-    val pullConnection = remember(thresholdPx) {
+    val listState = rememberLazyListState()
+    val pullConnection = remember(thresholdPx, listState) {
         object : NestedScrollConnection {
+            // Handled before the list (and Compose's overscroll effect) sees the drag, so it works on a
+            // short or empty list and on every mode's rail: at the top, a downward drag grows the pull.
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y > 0f && !listState.canScrollBackward) {
+                    pull += available.y * 0.6f
+                    val now = pull >= thresholdPx
+                    if (now && !armed) PolishHaptic.perform(view, PolishHaptic.Kind.Light)
+                    armed = now
+                    return Offset(0f, available.y)
+                }
                 // Scrolling back up while pulled shrinks the pull first.
                 if (pull > 0f && available.y < 0f) {
-                    val used = maxOf(available.y, -pull)
+                    val used = maxOf(available.y / 0.6f, -pull)
                     pull += used
                     armed = pull >= thresholdPx
-                    return Offset(0f, used)
+                    return Offset(0f, used * 0.6f)
                 }
                 return Offset.Zero
-            }
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
-                pull += available.y * 0.6f
-                val now = pull >= thresholdPx
-                if (now && !armed) PolishHaptic.perform(view, PolishHaptic.Kind.Light)
-                armed = now
-                return Offset(0f, available.y)
             }
             override suspend fun onPreFling(available: Velocity): Velocity {
                 val open = armed
@@ -162,7 +164,7 @@ internal fun ShellDrawer(
     Box(modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             DrawerHeader(mode = mode, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullProgress = (pull / thresholdPx).coerceIn(0f, 1f), pullArmed = armed)
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(pullConnection)) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(pullConnection)) {
                 item(key = "recents-label") {
                     RecentsLabel(
                         filtered = filtered,
@@ -527,9 +529,10 @@ private fun DrawerFooter(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(0f to c.bgPrimary.copy(alpha = 0f), 0.42f to c.bgPrimary))
+            // One rail colour top to bottom: the footer is the rail's own colour, no separate band.
+            .background(c.bgPrimary)
             .navigationBarsPadding()
-            .padding(start = 14.dp, end = 14.dp, top = 28.dp, bottom = 14.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

@@ -68,14 +68,13 @@ private data class Occurrence(val at: LocalDateTime, val task: AutoTask)
 @Composable
 internal fun AutomationCalendar(store: AutomationStore, tasks: List<AutoTask>, onOpen: (AutoTask) -> Unit, onNewAt: (String) -> Unit) {
     val c = AllternitTheme.colors
-    var mode by remember { mutableStateOf(CalMode.Week) }
+    var mode by remember { mutableStateOf(CalMode.Month) }
     var picked by remember { mutableStateOf(LocalDate.now()) }
     val today = LocalDate.now()
     val occ = remember(tasks) { tasks.filter { it.isActive }.flatMap { t -> CronWords.upcoming(t, 62).map { Occurrence(it, t) } }.sortedBy { it.at } }
     val byDay = remember(occ) { occ.groupBy { it.at.toLocalDate() } }
 
     Column(Modifier.fillMaxSize().testTag("automationCalendar")) {
-        PillRow(CalMode.entries, mode, { it.label }, { "automationCal${it.name}" }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { mode = it }
         if (tasks.isEmpty()) {
             EmptyState("Nothing scheduled", "Schedule a task and its runs show up here.", Modifier.padding(horizontal = 20.dp), "New task", onAction = { onNewAt(CronWords.DEFAULT_CRON) }, art = com.allternit.core.design.EmptyArtKind.Bell)
             return
