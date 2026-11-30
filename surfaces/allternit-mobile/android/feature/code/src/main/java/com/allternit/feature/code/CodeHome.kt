@@ -209,6 +209,11 @@ fun CodeHome(host: CodeHost, store: CodeStore, onRoute: (CodeRoute) -> Unit, onN
                 Icon(painterResource(com.allternit.core.design.R.drawable.ph_chart_bar), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(13.dp))
                 Text("Show usage", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
+            // N20: the composer no longer carries the Code deck row; Files and the computer stay one tap away here.
+            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CodePill("Files", testTag = "codeHomeFiles") { onRoute(CodeRoute.Files) }
+                CodePill("Computer", testTag = "codeHomeComputer") { onRoute(CodeRoute.Computer) }
+            }
         }
     }
     // The block title docks into the bar as the page scrolls (UI feedback 11-25 A4).
