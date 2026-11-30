@@ -43,6 +43,7 @@ struct ComposerPlusSheet: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var startStore = SessionStartStore.shared
     @ObservedObject private var chatRuntime = ChatRuntimeStore.shared
+    @AppStorage(WaitingGamesStore.enabledKey) private var waitingGamesOn = true
     @State private var otherFolderPath = ""
     @State private var isTypingFolder = false
     @ReducedMotion private var reduceMotion
@@ -353,6 +354,14 @@ struct ComposerPlusSheet: View {
                 }
                 PlusDivider()
                 PlusRow(icon: "scribble.variable", title: "Sketch") { isSketchPresented = true }
+                if waitingGamesOn {
+                    PlusDivider()
+                    // The composer's gamepad button moved here (night N20).
+                    PlusRow(icon: "gamecontroller", title: "Play a game", testId: "plusSheetPlayGame") {
+                        dismiss()
+                        WaitingGamesStore.shared.openFor(UUID().uuidString, busy: false)
+                    }
+                }
                 if IslandBarFlag.isOn {
                     PlusDivider()
                     // The island bar (Features/IslandBar): run one tool of a connected app.
