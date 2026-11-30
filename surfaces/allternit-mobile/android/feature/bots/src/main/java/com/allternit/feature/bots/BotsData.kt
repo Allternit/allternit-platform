@@ -697,20 +697,27 @@ class BotModeStore(private val context: Context) {
 
     suspend fun refreshAgents() {
         agentsLoading = true
-        when (val r = BotsApi.listAgents()) {
-            is BotsResult.Ok -> { agents = r.value; agentsError = null }
-            is BotsResult.Failed -> agentsError = r.message
+        try {
+            when (val r = BotsApi.listAgents()) {
+                is BotsResult.Ok -> { agents = r.value; agentsError = null }
+                is BotsResult.Failed -> agentsError = r.message
+            }
+        } finally {
+            agentsLoading = false
         }
-        agentsLoading = false
     }
 
     suspend fun refreshThreads() {
         isLoadingThreads = true
-        when (val r = BotsApi.listAllThreads()) {
-            is BotsResult.Ok -> { threads = r.value; threadsError = null }
-            is BotsResult.Failed -> threadsError = r.message
+        // N9: a cancelled load (leaving and re-entering the page) clears the spinner and shows no error.
+        try {
+            when (val r = BotsApi.listAllThreads()) {
+                is BotsResult.Ok -> { threads = r.value; threadsError = null }
+                is BotsResult.Failed -> threadsError = r.message
+            }
+        } finally {
+            isLoadingThreads = false
         }
-        isLoadingThreads = false
     }
 
     suspend fun refreshGroups() { BotsApi.listGroups().orNull()?.let { groups = it.sortedByDescending { g -> g.updatedAt } } }

@@ -115,7 +115,12 @@ internal fun AgentHubScreen(host: BotsHost, store: BotModeStore, nav: BotNavigat
                     }
                     HubTab.Sessions -> {
                         val list = sessions
-                        if (!ListState(list == null && sessionsError == null, sessionsError, list.isNullOrEmpty(), "Couldn't load bot sessions", "No bot sessions yet. Start a bot to see its runs here.", com.allternit.core.design.EmptyArtKind.Envelope) {
+                        val noComputerSessions = isNoComputerMessage(sessionsError)
+                        if (noComputerSessions) {
+                            // N10: an empty list plus one quiet line, not a blocking error card.
+                            ListState(false, null, true, "", "No bot sessions yet. Start a bot to see its runs here.", com.allternit.core.design.EmptyArtKind.Envelope) {}
+                            ConnectComputerRow()
+                        } else if (!ListState(list == null && sessionsError == null, sessionsError, list.isNullOrEmpty(), "Couldn't load bot sessions", "No bot sessions yet. Start a bot to see its runs here.", com.allternit.core.design.EmptyArtKind.Envelope) {
                                 sessions = null; sessionsError = null; sessionsReload++
                             } && list != null) {
                             SectionHeader("Bot sessions")

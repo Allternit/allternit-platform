@@ -107,7 +107,10 @@ object ApiCall {
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                if (cont.isActive) cont.resume(ApiResult.Network(e))
+                // N9: a cancelled call ("Canceled") is not a failure to show: end the caller quietly.
+                // Every other IOException (offline, DNS, TLS, timeout) is still a Network result.
+                if (call.isCanceled()) cont.cancel(kotlinx.coroutines.CancellationException("Canceled"))
+                else if (cont.isActive) cont.resume(ApiResult.Network(e))
             }
 
             override fun onResponse(call: Call, response: Response) {
