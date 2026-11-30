@@ -32,6 +32,10 @@ struct MainWorkspaceView: View {
     @State private var artifactSession: ArtifactStudioSession?
     /// A Recents row from another install, while the server says what it opens as.
     @State private var sessionLookup: SessionLookupState? = nil
+    /// The section last drawn. `.shellModeReset` arrives inside
+    /// `setShellMode`, before this follows `activeTab`, so the reset can tell
+    /// a re-pick of the mode on screen from an arrival from elsewhere.
+    @State private var shownTab: ModeBarItem? = nil
 
     /// PhoneShell DRAWER_FRACTION / DRAWER_MAX.
     private var sidebarWidth: CGFloat { min(screenWidth * 0.80, 360) }
@@ -189,7 +193,10 @@ struct MainWorkspaceView: View {
             selectedSessionId = nil
             artifactSession = nil
             isOverviewPresented = false
+            resetModeHome(was: shownTab)
         }
+        .onAppear { shownTab = modeStore.activeTab }
+        .onChange(of: modeStore.activeTab) { _, tab in shownTab = tab }
         .onReceive(NotificationCenter.default.publisher(for: .shellOpenOverview)) { _ in
             Task { await ShellSessionsStore.shared.load() }
             isOverviewPresented = true
@@ -295,6 +302,30 @@ struct MainWorkspaceView: View {
         }
     }
 
+    /// Item 60: picking a mode, the one on screen included, lands on that
+    /// mode's home. `setShellMode` already puts the mode's root section back
+    /// (that undoes a shared page such as Artifacts); this also clears what a
+    /// root section pushed inside itself, which the root tab alone never
+    /// reset: ACI's Apps / Computers / Extensions pane and Teach
+    /// (ACINavStore), the Bots stack, a just-sent Home chat. Code clears its
+    /// own thread on the same notification (CodeModeView).
+    private func resetModeHome(was previous: ModeBarItem?) {
+        switch modeStore.shellMode {
+        case .aci:
+            ACINavStore.shared.goHome()
+        case .bots:
+            // Only when the Bots stack is on screen: a stale flag would pop a
+            // bot the drawer opens later, when Bots mounts.
+            if previous == .agents { hubBots.pendingHome = true }
+        case .home:
+            // A just-sent chat has no selection to clear; start fresh as the
+            // drawer's New chat does (ChatView is only there on Chats).
+            if previous == .chats { NotificationCenter.default.post(name: .shellNewChat, object: nil) }
+        case .code:
+            break
+        }
+    }
+
     private func selectHubMode(_ mode: ShellMode) {
         let from = modeStore.shellMode
         modeStore.setShellMode(mode)
@@ -341,6 +372,9 @@ struct MainWorkspaceView: View {
             isMeetingsPresented = true
         case .bots(let part):
             modeStore.selectBarItem(.agents)
+            // The mode pick above asked for the Bots home; this row's own
+            // target wins (openPendingBot pops home after opening a bot).
+            hubBots.pendingHome = false
             switch part {
             case .mainBot:
                 if let bot = hubBots.bots.first(where: \.isMainBot) {
@@ -511,6 +545,9 @@ struct MainWorkspaceView: View {
                         ShellOrbLine()
                     }
                 }
+                // PhoneNewPill centres on the orb line under these (ACI's
+                // panes sit over ACI's own line).
+                .environment(\.phoneOrbLineBelow, shellOwnsOrb || modeStore.activeTab == .aci)
                 .onPreferenceChange(TerminalChromeKey.self) { terminalChrome = $0 }
         }
         // Edge to edge, so the pushed page carries its own status bar and

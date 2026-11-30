@@ -48,11 +48,32 @@ struct PhoneFilterButtonLabel: View {
 /// Dark "+ New …" pill, bottom-right, for views WITHOUT a composer. Slides
 /// down and fades while the page scrolls down (`hidden`, from
 /// `.tracksScrollForHide`) and returns on scroll up or when scrolling stops.
+///
+/// It sits on the mode orb's line (item 50): its centre is the orb's centre,
+/// `ShellOrbLineMetrics.bottom + orbSize / 2` above the bottom safe edge.
+/// Callers lay it at their container's bottom. Under the shell that bottom
+/// is the top of the orb line (`ShellOrbLine` is a bottom inset there, or
+/// ACI's own line under its panes), so the pill reaches down into that
+/// line; screens with no orb (the session overviews) get the same height
+/// over the safe edge. The orb line rides on the keyboard, so the pill rises
+/// with the orb when the keyboard or the top search opens.
 struct PhoneNewPill: View {
     let title: String
     var hidden: Bool = false
     var busy: Bool = false
     let action: () -> Void
+
+    @Environment(\.phoneOrbLineBelow) private var orbLineBelow
+
+    static let height: CGFloat = 46
+
+    /// How far the pill's bottom sits below its container's bottom edge so
+    /// its centre lands on the orb's centre (negative = above).
+    private var dropToOrbLine: CGFloat {
+        let orb = ModeHubSpec.orbSize
+        let lineBelow = orbLineBelow ? orb + ShellOrbLineMetrics.bottom : 0
+        return lineBelow - ShellOrbLineMetrics.bottom - orb / 2 + Self.height / 2
+    }
 
     var body: some View {
         HStack {
@@ -67,7 +88,7 @@ struct PhoneNewPill: View {
                 }
                 .foregroundColor(Color("BgPrimary"))
                 .padding(.horizontal, 18)
-                .frame(height: 46)
+                .frame(height: Self.height)
                 .background(Capsule().fill(Color("TextPrimary")))
                 .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 4)
                 .contentShape(Capsule())
@@ -77,9 +98,25 @@ struct PhoneNewPill: View {
             .accessibilityLabel(title)
             .accessibilityIdentifier("phoneNewPill")
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 14)
+        .padding(.horizontal, ShellOrbLineMetrics.horizontal)
+        // Onto the orb line (offset moves the tap area with it).
+        .offset(y: dropToOrbLine)
         .hidesOnScroll(hidden)
+    }
+}
+
+/// True where the shell's orb line sits directly under a screen's content
+/// (WorkspaceShell sets it for the tabs whose orb it or ACI draws), so
+/// `PhoneNewPill` knows its container ends at the orb line's top rather than
+/// at the bottom safe edge.
+private struct PhoneOrbLineBelowKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var phoneOrbLineBelow: Bool {
+        get { self[PhoneOrbLineBelowKey.self] }
+        set { self[PhoneOrbLineBelowKey.self] = newValue }
     }
 }
 
