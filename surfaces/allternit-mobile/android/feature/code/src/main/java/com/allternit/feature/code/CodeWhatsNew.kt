@@ -226,7 +226,7 @@ private val Coral = Color(0xFFD97757)
 
 /**
  * The "What's new" pill (iOS CodeWhatsNewButton): a coral dot while the latest gizzi-code release
- * is unseen; a tap opens the sheet and marks it seen. The shell puts it right under the sessions button.
+ * is unseen; a tap opens the sheet and marks it seen. Code home shows it under the greeting (night N8).
  */
 @Composable
 fun CodeWhatsNewButton(modifier: Modifier = Modifier) {

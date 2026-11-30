@@ -150,9 +150,8 @@ fun AciRoot(host: AciHost) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val screenWpx = LocalConfiguration.current.screenWidthDp * density
     val bar = remember { AciBar() }
-    // The capsule reports its leading edge here so an ACI page's docked title stops before it (SPEC batch 2).
-    val aciLead = remember { com.allternit.core.design.DockLeadState() }
-    CompositionLocalProvider(LocalAciMenuEnd provides menuEnd, LocalAciBar provides bar, com.allternit.core.design.LocalDockLeadState provides aciLead) {
+    // The capsule reports its leading edge here (bar.lead) so an ACI page's docked title stops before it (SPEC batch 2).
+    CompositionLocalProvider(LocalAciMenuEnd provides menuEnd, LocalAciBar provides bar, com.allternit.core.design.LocalDockLeadState provides bar.lead) {
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("aciScreen")) {
         // The browser and a run bring their own top bar.
         if (tab != AciTab.Agent || landing) AciBarRow(bar) { pageTrailing ->
@@ -496,10 +495,15 @@ internal fun AciDockPage(title: String, scroll: ScrollState, modifier: Modifier 
         content()
         // A1: the bar it docks into is the ACI menu row, outside any ProvideDockScroll, so no anchor reaches it:
         // start 12 dp after the measured ☰ (LocalAciMenuEnd), else 16 dp.
-        AciDockOverlay(
-            title, offset, counterScroll = false, titleTop = { y -> (y + DockSpec.TOP).dp }, barCenter = { DockSpec.BAR_CENTER.dp },
-            dockStart = aciMenuDockStart(),
-        )
+        // N1: a page's ProvideDockScroll gives its own lead state, which the ACI capsule never reports to; read the
+        // bar's, so the docked title stops 8 dp before the capsule (shrinks, then truncates) instead of running under it.
+        val barLead = LocalAciBar.current?.lead
+        CompositionLocalProvider(com.allternit.core.design.LocalDockLeadState provides (barLead ?: com.allternit.core.design.LocalDockLeadState.current)) {
+            AciDockOverlay(
+                title, offset, counterScroll = false, titleTop = { y -> (y + DockSpec.TOP).dp }, barCenter = { DockSpec.BAR_CENTER.dp },
+                dockStart = aciMenuDockStart(),
+            )
+        }
     }
 }
 
@@ -509,6 +513,8 @@ internal fun AciDockPage(title: String, scroll: ScrollState, modifier: Modifier 
  */
 internal class AciBar {
     var slot by mutableStateOf<AciBarSlot?>(null)
+    /** The ACI bar's dock lead state: the capsule reports its edges here ([dockTrailAnchor]). */
+    val lead = com.allternit.core.design.DockLeadState()
 }
 
 internal class AciBarSlot(

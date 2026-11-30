@@ -193,6 +193,8 @@ fun CodeHome(host: CodeHost, store: CodeStore, onRoute: (CodeRoute) -> Unit, onN
                 lineHeight = 20.sp,
                 modifier = Modifier.padding(top = 8.dp).testTag("codeEmpty"),
             )
+            // N8: What's new sits in the page under the greeting (it used to float under the header capsule).
+            CodeWhatsNewButton(Modifier.padding(top = 12.dp))
             if (onNewSession != null) com.allternit.core.design.EmptyPill("New session", Modifier.padding(top = 16.dp).testTag("codeNewSession"), onNewSession)
             Row(
                 Modifier
