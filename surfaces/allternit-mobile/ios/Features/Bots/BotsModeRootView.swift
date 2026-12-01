@@ -94,6 +94,8 @@ struct BotsModeRootView: View {
     @StateObject private var navigator = BotNavigator()
     @ObservedObject private var colors = BotColorStore.shared
     @State private var isConnectionsPresented = false
+    /// DEBUG `-open-bot-detail`: the page opens once per launch.
+    @State private var openedBotDetail = false
     @StateObject private var pause = BotPauseModel()
 
     /// Opens the shell drawer (the edge swipe also works).
