@@ -472,6 +472,8 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                         }
                     case .cursor(let id):
                         cursor = id
+                    case .modelSwitch(let event):
+                        TerminalModelStore.shared.handle(event)
                     case .handedOff(let from, let to):
                         if sessions.contains(from) { sessions.insert(to) }
                     case .paneRender(let request):

@@ -251,6 +251,8 @@ private struct CodePromptEdge: View {
     @ObservedObject private var relay = RuntimeRelayStore.shared
     @ObservedObject private var registry = RuntimeRegistryStore.shared
     @ObservedObject private var sessionsStore = ShellSessionsStore.shared
+    @ObservedObject private var terminalModel = TerminalModelStore.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showsRuntimeBrain = false
     @State private var showsComputer = false
 
@@ -309,6 +311,10 @@ private struct CodePromptEdge: View {
 
     /// ChatComposer `modelPillLabel`: "Allternit Cloud · Kimi K3".
     private var modelLabel: String {
+        if terminalModel.isTerminal, terminalModel.sessionID == sessionId {
+            if terminalModel.switching { return "Switching…" }
+            if let current = terminalModel.current { return current.label }
+        }
         let name = ComposerModelLabel.label(modelStore)
         guard let provider = modelStore.selectedModel?.provider, !provider.isEmpty else { return name }
         let providerName = CodeProviderName.name(provider)
@@ -347,9 +353,13 @@ private struct CodePromptEdge: View {
         .frame(height: 36)
         .padding(.bottom, -18)
         .task { modelStore.fetchModelsIfNeeded() }
+        .task(id: sessionId) { await terminalModel.load(sessionID: sessionId) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await terminalModel.load(sessionID: sessionId) } }
+        }
         .sheet(isPresented: $showsRuntimeBrain) {
             // The same Runtime and Brain sheet the main composer chip opens.
-            RuntimeSheetView(botName: nil, onSetUp: { showsRuntimeBrain = false; onPair() })
+            RuntimeSheetView(botName: nil, onSetUp: { showsRuntimeBrain = false; onPair() }, terminalSessionId: sessionId)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.hidden)
                 .presentationBackground(Color("BgPrimary"))
