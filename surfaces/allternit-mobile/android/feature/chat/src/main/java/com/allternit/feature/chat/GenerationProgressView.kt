@@ -76,7 +76,7 @@ import com.allternit.core.design.DotField
 import com.allternit.core.design.DotFieldMode
 import com.allternit.core.design.DotPattern
 import com.allternit.core.design.DotRevealStyle
-import com.allternit.core.design.pixelEdge
+import com.allternit.core.design.PixelBar
 import com.allternit.core.design.R as DesignR
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -207,7 +207,8 @@ internal fun GenerationProgress(
     // Remember how this picture card looked, so the finished image replaces it with cells (field only) or a crossfade (halftone).
     if (lane == GenerationLane.Picture) {
         val halftone = detail?.hasPreview == true
-        androidx.compose.runtime.SideEffect { store.noteShown(callId, halftone) }
+        val preview = detail?.takeIf { it.hasPreview }?.preview
+        androidx.compose.runtime.SideEffect { store.noteShown(callId, halftone, preview) }
     }
     val speak = fraction?.let { "$main, ${Math.round(it * 100)} percent" } ?: main
     Box(
@@ -280,25 +281,11 @@ private fun Art(detail: GenerationProgressDetail?, thumb: String?, lane: Generat
     DotField(mode, modifier)
 }
 
-/** 4 dp bar; the fill's leading edge is a 12 x 2 pixel dither of 2 dp cells (H1 [pixelEdge]). */
+/** 4 dp bar with the H1 pixel edge (shared [PixelBar]). */
 @Composable
 private fun Bar(fraction: Double?, rounded: Boolean) {
     if (fraction == null) return
-    val c = AllternitTheme.colors
-    val reduce = rememberReducedMotion()
-    val f by animateFloatAsState(fraction.toFloat(), if (reduce) tween(0) else tween(300), label = "bar")
-    val shape = RoundedCornerShape(if (rounded) 2.dp else 0.dp)
-    val ink = c.textPrimary
-    Box(Modifier.fillMaxWidth().height(4.dp).clip(shape).background(c.fillNeutral)) {
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(4.dp)) {
-            val edge = (size.width * f.coerceIn(0f, 1f))
-            drawRect(ink, androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Size(edge, size.height))
-            val cell = 2.dp.toPx()
-            for (i in 0 until 12) for (j in 0 until 2) {
-                if (pixelEdge(i, j)) drawRect(ink, androidx.compose.ui.geometry.Offset(edge + i * cell, j * cell), androidx.compose.ui.geometry.Size(cell, cell))
-            }
-        }
-    }
+    PixelBar(fraction, rounded = rounded)
 }
 
 /** Motion stage chips, in order: Render, Encode, Save. */
@@ -616,6 +603,8 @@ private fun revealBitmap(call: ToolCallRecord): Bitmap? = runCatching {
 @Composable
 private fun RevealedImageResult(call: ToolCallRecord, store: GenerationProgressStore) {
     val wasHalftone = remember(call.id) { store.takeRevealStyle(call.id) }
+    // D8: the crossfade starts from the sharp preview that was showing, never from dots.
+    val lastPreview = remember(call.id) { store.takeLastPreview(call.id)?.let { PreviewCache.bitmap(it) } }
     if (wasHalftone == null) { BrowserImageResult(call); return }
     var revealing by remember(call.id) { mutableStateOf(true) }
     val bmp by androidx.compose.runtime.produceState<Bitmap?>(null, call.id) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { revealBitmap(call) } }
@@ -626,7 +615,7 @@ private fun RevealedImageResult(call: ToolCallRecord, store: GenerationProgressS
     Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(shape)) {
         DotField(
             if (decoded == null) DotFieldMode.Field(DotPattern.Band)
-            else DotFieldMode.Reveal(decoded, if (wasHalftone) DotRevealStyle.Crossfade else DotRevealStyle.Cells),
+            else DotFieldMode.Reveal(decoded, if (wasHalftone) DotRevealStyle.Crossfade else DotRevealStyle.Cells, if (wasHalftone) lastPreview else null),
             Modifier.fillMaxSize(),
             onRevealed = { revealing = false },
         )
