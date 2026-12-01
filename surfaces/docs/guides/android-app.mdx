@@ -232,6 +232,7 @@ After sign-in, `:feature:shell` shows the home shell, ported from the iOS app (`
 
 Wave D adds two modules, `:feature:projects` and `:feature:artifacts`, ported from iOS `Features/Projects` and `Features/Artifacts`. The drawer's **Projects** and **Artifacts** rows open them.
 
+- **Start a project:** the top of Projects has the **Start a project** hero: type or tap an idea, name the folder and choose **Start**, or pick one of the five built-in templates. See [The project pad](/guides/project-pad#start-a-project).
 - **Projects:** chat projects (`GET /api/v1/cowork/projects`), bot projects (`GET /api/v1/bot-projects`) and code and design projects (`GET /api/v1/project-workspaces`) in one list, with a counts line ("N open · N working · N need you"). The filter button switches **List**, **Grid** (the default) and **Deck**, and filters by type, sort and archived. Each card shows its folder cover; **⋯** (or a long press) opens **Open**, **Pin**, **Edit details**, **Archive** and **Delete**. **New project** shows a one-time explainer first, then the new project sheet (Chat, Code, Design or Bot; bots without a computer save to your account).
 - **Folder look:** presets (Classic, Blueprint, Notebook, Editorial, Circuit, Badge), folder, paper and tab colours (a colour picker with **Grid**, **Spectrum** and a hex field), cover art (title, symbol, text, an image from your photos, or none), font, position, pattern, frame, edge, sheets of paper, the tab label and the mode label. It saves to `PUT /api/v1/appearance/<key>`; with no computer connected it says the look was not saved.
 - **Project detail:** the project's stage backdrop behind the page, the breadcrumb, the title (tap to rename), **Pin** and **Customize**, and three tabs. **Overview** has the pad, the conversation with the project coordinator ("Ask your coordinator a question or start work…"), and the project's threads with **New chat** (a new chat is created in the project and opens). **Delegate** opens the task board (To do, Working, Needs you, Done; **Auto**, **Assign**). **Board** opens the pad alone. **Details** has the status, **Memory** (facts from the project's chats), **Add files** (Photos or Files), the instructions, the files and the **Folder** on your computer. Bot projects open the bot project page in Bots mode (wave E); its **Project settings** comes back here.
@@ -337,6 +338,7 @@ Pick **ACI** in the Shelves hub to open ACI mode. The drawer's ACI rows pick the
 The drawer's **Automation Tasks** row opens the hub (in Home and Code). **Scheduled** and **Board** sit at the top.
 
 - **Scheduled:** tabs for **All**, **Goals**, **Routines**, **Loops** and **Agent Heartbeats**, each with a count, and a **List / Graph / Calendar** switch. The list has search and a Date, Name or Type sort, and pull to refresh. Each card shows its type, schedule in words, the next run (or the live step while it runs), the last 14 runs as dots, **Run now** (and **Stop** while a routine runs) and an on/off switch. Tap a card for the detail: instructions, run history, **Run now**, **Pause**, **Change time** (the same time editor the Bots routines use), **Mark done** for a goal, and **Delete** (asks first).
+- **Automate a task:** the top of the hub has a clock card, a week grid and ten templates; a template opens the new-task form pre-filled. See [Tasks](/guides/tasks#automate-a-task).
 - **Calendar:** Day, Week and Month over the next runs. Tap a run to open it, then **Change time** to move it; there is no dragging. Tap an empty day to start a task at 9:00 AM.
 - **Graph:** goals with the routines and loops that serve them, then everything else, each with its recent runs.
 - **New task (+):** pick Routine, Loop, Goal or Heartbeat, then fill the name, what it should do, which bot runs it, the goal it serves, and **When**. Nothing is created until you tap **Create**. A routine needs a bot.
@@ -414,7 +416,8 @@ Bots mode's top bar has one glass pill with **Search bots** and **Bots options**
 ## Gap run E
 
 - Automation, Agent Heartbeats lists heartbeats that no agent runs, and Sync gives a matching one to the agent.
-- Code Usage has an Overview and a Models tab, with messages, estimated tokens and favorite model.
+- Code Usage is the same card as Settings, Usage: credits, a 7-day sparkline, session, week and month meters, a breakdown, and a Details view with three rings. Runs, Tool calls, Success rate and Average latency show when available. There is no Context bar setting. See [Usage and billing](/guides/usage-and-billing#the-usage-card).
+- Settings, Billing's member card flips to show your plan, price, what is included and a credits meter.
 - A PDF artifact shows a Sign this PDF bar, and imported Office records show an Open in editor banner, both outside the more menu.
 - Settings, Usage has a Connected accounts section with Allternit Cloud and each connected account's limits.
 - Meeting banners post when the Meetings screen is closed.
