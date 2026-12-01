@@ -131,6 +131,8 @@ internal data class ComposerAttachment(
     /** Kind "artifact" only: the artifact's id and kind. The chat sends it as a text line, not an upload (web attachedArtifactLine). */
     val artifactId: String? = null,
     val artifactKind: String? = null,
+    /** The key of this attachment's upload in the chat's AttachmentUploads (the composer's own id, passed on to Send). */
+    val id: String = java.util.UUID.randomUUID().toString(),
 )
 
 /** The line that carries an attached artifact in the message text (web `attachedArtifactLine`, same text so the agent can tell two same-titled artifacts apart). */
@@ -299,6 +301,16 @@ internal fun Composer(
     onOpenArtifactId: ((String) -> Unit)? = null,
     /** The open chat's session id: shows its MCP watch rows above the composer and the "Watch an app event" entry. */
     watchSessionId: String? = null,
+    /** Attachment id to upload state (missing = pending). Callers without a ChatViewModel leave the defaults: plain thumbnails. */
+    attachmentUploads: Map<String, com.allternit.feature.chat.AttachmentUploadState> = emptyMap(),
+    /** A picture or file was attached: start its upload now (ChatViewModel.stageAttachment). */
+    onStageAttachment: (ComposerAttachment, String?) -> Unit = { _, _ -> },
+    /** The thumbnail's x or a pill's x: cancel its upload. Never called to clear the composer after Send. */
+    onRemoveAttachment: (String) -> Unit = {},
+    onRetryAttachment: (String) -> Unit = {},
+    /** A failed send's attachments, with their ids, to put back next to the restored draft. */
+    restoreAttachments: List<ComposerAttachment>? = null,
+    onAttachmentsRestored: () -> Unit = {},
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -308,6 +320,12 @@ internal fun Composer(
     var text by rememberSaveable { mutableStateOf("") }
     var watchSheet by remember { mutableStateOf(false) }
     val attachments = remember { mutableStateListOf<ComposerAttachment>() }
+    LaunchedEffect(restoreAttachments) {
+        restoreAttachments?.let { back ->
+            back.filter { r -> attachments.none { it.id == r.id } }.forEach { attachments += it }
+            onAttachmentsRestored()
+        }
+    }
     var focused by remember { mutableStateOf(false) }
     // Plan Revise / Ask a question (feature/chat ComposerFocusRequests): focus the field and show the
     // web's prompt until focus leaves.
@@ -401,7 +419,7 @@ internal fun Composer(
             if (research) add(ComposerToken.Toggle(ComposerToggle.Research))
             if (memory) add(ComposerToken.Toggle(ComposerToggle.Memory))
         }
-        attachments.forEach { add(ComposerToken.Attached(it)) }
+        attachments.filter { !it.isImage }.forEach { add(ComposerToken.Attached(it)) }
     }
     // `text` stays the plain string the composer always sent; the editor value is rebuilt from it after an outside
     // fill (prefill, dictation, the / list, a send) and carries the pills otherwise.
@@ -420,7 +438,10 @@ internal fun Composer(
                 ComposerToggle.Research -> { research = false; prefs.edit().putBoolean("composer-research", false).apply() }
                 ComposerToggle.Memory -> { memory = false; com.allternit.feature.settings.SettingsPrefs.setFlag(context, "generateMemory", false) }
             }
-            is ComposerToken.Attached -> attachments.indexOfFirst { it === token.attachment }.takeIf { it >= 0 }?.let { attachments.removeAt(it) }
+            is ComposerToken.Attached -> attachments.indexOfFirst { it === token.attachment }.takeIf { it >= 0 }?.let {
+                onRemoveAttachment(attachments[it].id)
+                attachments.removeAt(it)
+            }
             is ComposerToken.Mention -> Unit
         }
     }
@@ -633,6 +654,18 @@ internal fun Composer(
                     ModelChip(models = models, open = pickerOpen, iconOnly = false) { pickerOpen = true }
                 }
             }
+            // Pictures are a thumbnail strip (upload on attach, H1 while it runs); files and links stay pills in the text.
+            val pictures = attachments.filter { it.isImage }
+            if (pictures.isNotEmpty()) AttachmentThumbStrip(
+                items = pictures,
+                uploads = attachmentUploads,
+                onRemove = { a ->
+                    Haptics.perform(view, Haptics.Kind.Tap)
+                    onRemoveAttachment(a.id)
+                    attachments.removeAll { it.id == a.id }
+                },
+                onRetry = onRetryAttachment,
+            )
             // No chip row: toggles, attachments and mentions are pills inside the text (A16).
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (rest) ComposerPlusButton(open = plusOpen) { plusOpen = true }
@@ -832,7 +865,10 @@ internal fun Composer(
                 research = it
                 prefs.edit().putBoolean("composer-research", it).apply()
             },
-            onAttach = { attachments += it },
+            onAttach = { a ->
+                attachments += a
+                onStageAttachment(a, models.selectedId)
+            },
             // + > Use rows go into the message as @ (A17): Skills, Connectors and Artifacts open the @ picker on
             // that tab. Plugins still opens its page (no plugin source for the picker yet).
             onServerSkills = if (skillsOn && skills.isNotEmpty()) ({

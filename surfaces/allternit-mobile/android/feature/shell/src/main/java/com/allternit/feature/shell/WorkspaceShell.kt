@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -162,6 +163,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // to the home and back. It shares the shell's OkHttp client and API.
     val chatBackend = remember { ChatBackends.create(context, ShellApi.okHttp, ShellApi.api).also { com.allternit.feature.chat.ServerSkillsRepository.attach(it) } }
     val chat = remember(account?.userId) { ChatViewModel(chatBackend, context.contentResolver).also { it.attachBrowserImages(context, account?.userId ?: "signed-out") } }
+    val homeUploads by chat.attachmentUploads.collectAsState()
     // An Allternit Cloud model the computer's catalog doesn't list goes straight to cloud-api (iOS routesDirect).
     chat.computerListsModel = { id -> models.models.any { it.id == id } }
     DisposableEffect(chat) { onDispose { chat.dispose() } }
@@ -683,6 +685,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onStartArtifact = startArtifact,
                             onPickPdf = onPickPdf,
                             onOpenArtifactId = openArtifactId,
+                            attachmentUploads = homeUploads,
+                            onStageAttachment = { a, modelId -> stageComposerAttachment(chat, a, modelId) },
+                            onRemoveAttachment = chat::removeAttachment,
+                            onRetryAttachment = chat::retryAttachment,
                             onOpenSection = { row -> page = ShellPage.Section(row) },
                             // The microphone permission was asked on the home composer; the chat starts voice mode.
                             onVoiceMode = {

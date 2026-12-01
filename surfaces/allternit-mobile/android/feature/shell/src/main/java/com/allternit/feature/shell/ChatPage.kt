@@ -9,6 +9,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,12 +36,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 
+/** The composer attached [a]: hand it to the chat's upload staging with its own id (artifact lines are text, never uploaded). */
+internal fun stageComposerAttachment(chat: ChatViewModel, a: ComposerAttachment, runtimeModelId: String?) {
+    if (a.kind == "artifact") return
+    chat.stageAttachment(ChatAttachmentInput(a.name, a.uri, a.kind, a.bytes, a.mediaType, id = a.id), runtimeModelId)
+}
+
 /** A composer send → the chat's send request (iOS ChatView onSend: model, effort, files, tools). */
 internal fun ComposerDraft.toChatRequest(): ChatSendRequest = ChatSendRequest(
     text = text,
     imagePrompt = if (agentModeId == "image" || agentModeId == "artifact") text.trim().take(16000).takeIf { it.isNotEmpty() } else null,
     personTurn = true,
-    attachments = attachments.map { ChatAttachmentInput(it.name, it.uri, it.kind, it.bytes, it.mediaType) },
+    attachments = attachments.map { ChatAttachmentInput(it.name, it.uri, it.kind, it.bytes, it.mediaType, id = it.id) },
     runtimeModelId = modelId,
     effort = effort,
     agentModeId = agentModeId,
@@ -100,6 +107,9 @@ internal fun ChatPage(
             chat.draftToRestore = null
         }
     }
+
+    val uploads by chat.attachmentUploads.collectAsState()
+    val restoredAttachments = chat.attachmentsToRestore?.map { ComposerAttachment(it.name, it.uri, it.kind, it.bytes, it.mediaType, id = it.id) }
 
     val callbacks = remember(chat, models) {
         ChatCallbacks(
@@ -232,6 +242,12 @@ internal fun ChatPage(
                     onStartArtifact = onStartArtifact,
                     onPickPdf = onPickPdf,
                     onOpenArtifactId = onOpenArtifactId,
+                    attachmentUploads = uploads,
+                    onStageAttachment = { a, modelId -> stageComposerAttachment(chat, a, modelId) },
+                    onRemoveAttachment = chat::removeAttachment,
+                    onRetryAttachment = chat::retryAttachment,
+                    restoreAttachments = restoredAttachments,
+                    onAttachmentsRestored = { chat.attachmentsToRestore = null },
                 )
             },
             modifier = Modifier.weight(1f),
