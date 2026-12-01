@@ -744,7 +744,11 @@ struct ChatContentView: View {
                     .padding(.vertical, 16)
                     .keyboardTapOffPage()
                 }
-                .scrollDismissesKeyboard(.interactively)
+                // A thread with a stage above it scrolls from the start, and the
+                // keyboard rising moves that offset: .interactively read it as a
+                // drag and put the keyboard away at once. .immediately waits for
+                // the reader's own drag.
+                .scrollDismissesKeyboard(.immediately)
                 .background(GeometryReader { Color.clear.preference(key: AnswerRoomViewportKey.self, value: $0.size.height) })
                 .onPreferenceChange(AnswerRoomViewportKey.self) { answerViewport = $0 }
                 .onPreferenceChange(AnswerRoomTurnHeightKey.self) { answerTurnHeight = $0 }
