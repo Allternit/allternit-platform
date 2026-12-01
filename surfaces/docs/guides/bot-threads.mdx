@@ -141,6 +141,28 @@ In a thread, click the thread title (with the small arrow) to open the switcher.
 
 Type to filter by title. Use the arrow keys and Enter, or click; **Esc** closes. Picking a thread opens its session in place. The footer has **+ New thread**, **+ Incognito** and a link to all of the bot's threads on its bot screen. On a phone the switcher opens as a bottom sheet.
 
+## Thread rows in a project
+
+<Warning>
+The row changes below are part of the Projects work views change under implementation review. They are not yet available in a released app.
+</Warning>
+
+In a project's thread list, each row shows:
+
+- **A status badge on the avatar.** One small icon says what the thread is doing: working, waiting on you, in review, done or failed.
+- **Approve or Review, inline.** A thread with a short result shows **Approve** on the row. A thread with a document or file result shows **Review**, which opens the thread's detail view (Approve, Ask for changes, Open thread).
+- **A "Waits for" line** when the thread depends on earlier steps, naming them.
+- The ring and time, as before.
+
+What was already there stays:
+
+- **Groups collapse.** Click a group header to fold it.
+- **Hover.** A row fills on hover.
+- **Reopen.** On a resolved thread, **Reopen** shows on hover on a computer. On a touch screen it is always visible.
+- The open thread is marked as current for screen readers.
+
+This works the same on Desktop, the phone layout, the PWA, iOS and Android.
+
 ## Status and progress
 
 | Server status | Panel group |
