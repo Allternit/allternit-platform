@@ -113,6 +113,12 @@ private struct BotFormSheet: View {
                                 .font(.system(size: 13))
                                 .foregroundColor(Color("TextSecondary"))
                         }
+                        if !model.isEditing, auth.isSignedIn, BotFormModel.savesToAccount {
+                            // No computer: Create saves the bot to the account (BotFormModel.createOnAccount).
+                            Text("No computer yet. The bot is saved to your account and runs when a computer connects.")
+                                .font(.system(size: 13))
+                                .foregroundColor(Color("TextSecondary"))
+                        }
                         if let bannerError { errorBanner(bannerError) }
                         if model.loading {
                             ProgressView().frame(maxWidth: .infinity, minHeight: 200)
@@ -237,7 +243,8 @@ private struct BotFormSheet: View {
 
     /// No catalog and no brain: Create stays disabled (neutral caption); otherwise a tap with no brain shows the red line.
     private var primaryEnabled: Bool {
-        auth.isSignedIn && model.canSave && (model.isEditing || !model.brainMissing || !models.automationModels.isEmpty)
+        auth.isSignedIn && model.canSave
+            && (model.isEditing || !model.brainMissing || !models.automationModels.isEmpty || BotFormModel.savesToAccount)
     }
 
     private func errorBanner(_ message: String) -> some View {
