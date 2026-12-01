@@ -319,13 +319,13 @@ struct ComposerView: View {
                     DragGesture(minimumDistance: 12)
                         .onEnded { value in
                             guard deck != .none, !isTerminal else { return }
-                            let next = nextSwipedOpen(current: deckBandOpen, startY: value.startLocation.y, endY: value.location.y)
+                            let next = nextSwipedOpen(current: !deckCollapsed, startY: value.startLocation.y, endY: value.location.y)
                             // A swipe only opens the deck. A swipe down (often
                             // just dismissing the keyboard) never folds it: the
                             // rest pill has no tools button to bring it back.
                             // Folding is the tools button's job (item 64).
-                            guard next, !deckBandOpen else { return }
-                            if deckCollapsed { setDeckCollapsed(false) }
+                            guard next, deckCollapsed else { return }
+                            setDeckCollapsed(false)
                         }
                 )
 
@@ -1188,8 +1188,11 @@ struct ComposerTextView: UIViewRepresentable {
         context.coordinator.reconcilePinned(pinnedTokens, in: textView)
         context.coordinator.updatePlaceholder(textView)
         #if DEBUG
-        // `-focus-composer` (DEBUG only): focus the editor on launch.
-        if launchArgumentEnabled("focus-composer"), !textView.isFirstResponder {
+        // `-focus-composer` (DEBUG only): focus the editor once when it
+        // appears. Once only: refocusing on every update kept the keyboard up
+        // after a tap off, so the screen looked stuck.
+        if launchArgumentEnabled("focus-composer"), !context.coordinator.focusedForLaunch {
+            context.coordinator.focusedForLaunch = true
             DispatchQueue.main.async { textView.becomeFirstResponder() }
         }
         #endif
@@ -1215,6 +1218,8 @@ struct ComposerTextView: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: ComposerTextView
+        /// `-focus-composer` already focused this editor (DEBUG only).
+        var focusedForLaunch = false
         let placeholderLabel = UILabel()
         var placeholderLeading: NSLayoutConstraint?
         var placeholderWidth: NSLayoutConstraint?

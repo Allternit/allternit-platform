@@ -1222,8 +1222,10 @@ struct ChatLaunchGreeting: View {
                     .font(.system(size: 12))
                     .foregroundColor(Color("TextSecondary"))
             }
+            // No pull-up: the stage ends with its "Hand <bot> a file" chip
+            // (or the "Before I start" card), and a -44 pt pull-up drew this
+            // line on top of it.
             .frame(maxWidth: .infinity)
-            .padding(.top, -44)
         } else {
             greeting
         }

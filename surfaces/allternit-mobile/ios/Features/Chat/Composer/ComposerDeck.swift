@@ -151,8 +151,9 @@ struct ComposerDeckBand: View {
     var onTemplates: (() -> Void)? = nil
     /// The card's border colour, so the tray's walls continue the card's.
     var border: Color = Color("BorderSubtle")
-    /// Item 88: collapsed to a thin always-visible handle. Tapping the handle
-    /// (or the chevron when open) toggles it, so the deck is never unreachable.
+    /// Item 88: collapsed to a thin always-visible handle. The tools button
+    /// beside + toggles it; tapping the handle opens it again, so the deck is
+    /// never unreachable.
     var collapsed: Bool = false
     var onToggleCollapse: (() -> Void)? = nil
 
@@ -171,6 +172,25 @@ struct ComposerDeckBand: View {
     }
 
     var body: some View {
+        Group {
+            if collapsed, let onToggleCollapse {
+                collapsedHandle(onToggleCollapse)
+            } else {
+                openRow
+            }
+        }
+        // The tray chrome (tuck under the card, fill, join probe) wraps both
+        // states, as on J1 (#3456); the t3 merge had dropped it.
+        .deckTray(.bottom, border: border)
+        .sheet(isPresented: $templatesOpen) {
+            DeckTemplatesSheet(preferredMode: current?.tile) { template in
+                pickTemplate(template)
+            }
+        }
+        .onChange(of: templatesOpen) { _, open in onSheetActive?(open) }
+    }
+
+    private var openRow: some View {
         HStack(spacing: 10) {
             if let sessionKind {
                 sessionKindLabel(sessionKind)
@@ -189,6 +209,22 @@ struct ComposerDeckBand: View {
         .padding(.horizontal, variant == .full ? 16 : 12)
         .padding(.top, DeckGeometry.tuck + 8)
         .padding(.bottom, bottomPadding)
+    }
+
+    /// Collapsed (item 88): a thin handle under the card. It is the way back
+    /// at rest, where the rest pill has no tools button.
+    private func collapsedHandle(_ expand: @escaping () -> Void) -> some View {
+        Button(action: expand) {
+            Capsule()
+                .fill(Color("TextTertiary"))
+                .frame(width: 36, height: 4)
+                .frame(maxWidth: .infinity)
+                .padding(.top, DeckGeometry.tuck + 8)
+                .padding(.bottom, 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show tools")
     }
 
     private var bottomPadding: CGFloat { variant == .full ? 10 : 8 }
