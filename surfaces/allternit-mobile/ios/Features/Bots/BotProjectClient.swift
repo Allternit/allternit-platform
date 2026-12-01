@@ -74,14 +74,66 @@ struct DelegateBot: Decodable, Identifiable, Hashable, Sendable {
     let queue: [DelegateLaneItem]
 }
 
+/// One entry of `workers[]`: every `bots[]` field plus the kind, team and
+/// cost-basis fields. All the new fields are optional so older servers decode.
+struct DelegateWorker: Decodable, Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let running: Bool
+    let costPerTaskCents: Double?
+    let costSample: Int
+    let busyMinutes: Int
+    let unestimated: Int
+    let queue: [DelegateLaneItem]
+    /// "bot" | "subagent" | "terminal" | "vendor"
+    let kind: String?
+    /// Shown as is ("Subagent of Al", "Terminal agent · Codex").
+    let kindLabel: String?
+    let onTeam: Bool?
+    let assignable: Bool?
+    let unavailableReason: String?
+    /// "measured" | "plan" | "none"
+    let costBasis: String?
+    let planName: String?
+
+    var isAssignable: Bool { assignable ?? true }
+    var isOnTeam: Bool { onTeam ?? true }
+    var kindKey: String { kind ?? "bot" }
+
+    /// The lane numbers `DelegateWords` works on.
+    var lane: DelegateBot {
+        DelegateBot(id: id, name: name, running: running, costPerTaskCents: costPerTaskCents, costSample: costSample,
+                    busyMinutes: busyMinutes, unestimated: unestimated, queue: queue)
+    }
+
+    init(_ bot: DelegateBot) {
+        id = bot.id; name = bot.name; running = bot.running; costPerTaskCents = bot.costPerTaskCents
+        costSample = bot.costSample; busyMinutes = bot.busyMinutes; unestimated = bot.unestimated; queue = bot.queue
+        kind = nil; kindLabel = nil; onTeam = nil; assignable = nil; unavailableReason = nil
+        costBasis = nil; planName = nil
+    }
+}
+
+/// What to hand a task to: a worker, or a new subagent Al starts.
+enum DelegateAssignTarget: Sendable {
+    case worker(String)
+    case startSubagent(name: String)
+}
+
 struct DelegateBoard: Decodable, Sendable {
     let projectId: String
     let auto: Bool
     let tasks: [DelegateTask]
     let bots: [DelegateBot]
+    /// Absent on older servers; use `allWorkers`.
+    let workers: [DelegateWorker]?
+    let canStartSubagent: Bool?
     let queuedCostCents: Double?
     let now: String
     let autoError: String?
+
+    /// Workers when the server sends them, else the bots as plain workers.
+    var allWorkers: [DelegateWorker] { workers ?? bots.map(DelegateWorker.init) }
 }
 
 /// The numbers and words of lib/bots/delegate.ts.
@@ -673,9 +725,18 @@ final class BotProjectClient: @unchecked Sendable {
         try await client.delete(path: "\(delegatePath(projectId))/tasks/\(Self.escape(taskId))")
     }
 
-    func assignDelegateTask(projectId: String, taskId: String, botId: String) async throws {
-        struct Body: Encodable { let botId: String }
-        try await client.post(path: "\(delegatePath(projectId))/tasks/\(Self.escape(taskId))/assign", body: Body(botId: botId))
+    func assignDelegateTask(projectId: String, taskId: String, to target: DelegateAssignTarget) async throws {
+        struct Subagent: Encodable { let name: String }
+        struct Body: Encodable {
+            var workerId: String?
+            var startSubagent: Subagent?
+        }
+        var body = Body()
+        switch target {
+        case .worker(let id): body.workerId = id
+        case .startSubagent(let name): body.startSubagent = Subagent(name: name)
+        }
+        try await client.post(path: "\(delegatePath(projectId))/tasks/\(Self.escape(taskId))/assign", body: body)
     }
 
     func setDelegateAuto(projectId: String, auto: Bool) async throws {
