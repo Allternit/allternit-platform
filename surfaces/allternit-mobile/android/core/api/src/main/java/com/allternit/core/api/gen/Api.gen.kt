@@ -81,6 +81,24 @@ class AllternitApi(
         return ApiCall.execute(client, json, request, ListSerializer(AgentSessionMessage.serializer()))
     }
 
+    /**
+     * POST /agent-sessions/{id}/messages (api): Send a message to a chat session
+     * Handler: cmd/allternit-api/src/agent_session_routes.rs send_message
+     */
+    suspend fun sendAgentSessionMessage(id: String, body: SendAgentSessionMessageRequest): ApiResult<Unit> {
+        val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("agent-sessions").addPathSegment(id).addPathSegment("messages").build(), json.encodeToString(SendAgentSessionMessageRequest.serializer(), body))
+        return ApiCall.executeUnit(client, json, request)
+    }
+
+    /**
+     * POST /projects/{id}/messages (api): Post a message to a project's coordinator
+     * Handler: cmd/allternit-api/src/coordinator_routes.rs post_message
+     */
+    suspend fun postProjectMessage(id: String, body: PostProjectMessageRequest): ApiResult<Unit> {
+        val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("projects").addPathSegment(id).addPathSegment("messages").build(), json.encodeToString(PostProjectMessageRequest.serializer(), body))
+        return ApiCall.executeUnit(client, json, request)
+    }
+
     // ── chat ──
 
     /**
