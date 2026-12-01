@@ -58,6 +58,7 @@ pub fn router() -> Router<Arc<ServiceState>> {
         .merge(crate::agents::live_sessions::route())
         .merge(crate::agents::trees::http::route())
         .route("/api/factory/send", post(send_h))
+        .route("/api/factory/terminal-tasks", get(terminal_tasks_list).post(terminal_task_start))
         .route("/api/factory/deliveries", get(deliveries_h))
         .route("/api/factory/events", get(events_h))
         .route("/api/factory/templates", get(templates_list).post(templates_save))
@@ -499,6 +500,29 @@ fn api_link(headers: &HeaderMap) -> ApiLink {
         link.desktop = Some((token, user));
     }
     link
+}
+
+/// `POST /api/factory/terminal-tasks`: allternit-api hands a project thread's
+/// task to a terminal agent's pane; the engine reports the result back to
+/// `/api/v1/threads/:id/terminal-result` when the pane is done.
+async fn terminal_task_start(
+    State(state): S,
+    headers: HeaderMap,
+    body: Option<Json<crate::orchestration::terminal_tasks::StartBody>>,
+) -> Response {
+    let Some(Json(body)) = body else {
+        return error("usage", "terminal-tasks needs a JSON body { threadId, text, agent | paneId }", "See terminal_tasks.rs.");
+    };
+    let owner = header(&headers, "x-allternit-user");
+    match crate::orchestration::terminal_tasks::start(&state.root_dir, api_link(&headers), owner, body).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => error(e.code, e.fact, e.action),
+    }
+}
+
+/// `GET /api/factory/terminal-tasks`: the tasks the engine is following (no credentials).
+async fn terminal_tasks_list(State(state): S) -> Response {
+    Json(json!({ "tasks": crate::orchestration::terminal_tasks::pending(&state.root_dir) })).into_response()
 }
 
 async fn send_h(State(state): S, headers: HeaderMap, body: Option<Json<SendRequest>>) -> Response {

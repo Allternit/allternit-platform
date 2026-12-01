@@ -255,11 +255,18 @@ fn is_active(status: &str) -> bool {
 
 // ─── Workers ────────────────────────────────────────────────────────────────
 
-/// Why a worker of this kind can't take a project task, `None` when it can.
-/// Terminal agents wait for live delivery (a later step); their tasks must
-/// never fall through to the native brain.
-pub fn unavailable_reason(kind: &str) -> Option<&'static str> {
-    (kind == "terminal").then_some("Terminal agents can't take project tasks yet.")
+/// Why a worker can't take a project task, `None` when it can. A terminal
+/// agent takes tasks through its pane (the Factory engine pastes them in and
+/// reports the reply), so it can only when its binding names a pane or engine
+/// agent to deliver to. Its tasks never fall through to a native brain.
+pub fn unavailable_reason(db: &DbHandle, worker_id: &str, kind: &str) -> Option<&'static str> {
+    if kind != "terminal" {
+        return None;
+    }
+    match crate::bot_routing::terminal_binding(db, worker_id) {
+        Some(b) if b.reachable() => None,
+        _ => Some(crate::bot_routing::PANE_NOT_RUNNING),
+    }
 }
 
 fn capitalize(s: &str) -> String {
@@ -458,7 +465,7 @@ pub fn pick_bot(db: &DbHandle, project_id: &str, team: &[TeamBot]) -> Option<Str
     team.iter()
         .enumerate()
         .filter_map(|(i, b)| {
-            unavailable_reason(b.kind).is_none().then_some(())?;
+            unavailable_reason(db, &b.id, b.kind).is_none().then_some(())?;
             let items: Vec<LaneItem> = lane(db, project_id, &b.id).ok()?.into_iter().filter(|it| is_active(&it.status)).collect();
             let minutes: i64 = items.iter().filter_map(|it| remaining_min(it, at)).sum();
             Some(((minutes, items.len(), i), b.id.clone()))
@@ -510,7 +517,7 @@ pub async fn assign_to<R: CoordinatorRuntime>(
             let team = coordinator_routes::load_team(db, project_id, user_id)?;
             let workers = list_workers(db, project_id, user_id, &team)?;
             let w = workers.iter().find(|w| w.id == id).ok_or(DelegateError::NotOnTeam)?;
-            if let Some(reason) = unavailable_reason(w.kind) {
+            if let Some(reason) = unavailable_reason(db, &w.id, w.kind) {
                 return Err(DelegateError::WorkerUnavailable(reason.into()));
             }
             if !w.on_team {
@@ -655,7 +662,7 @@ pub fn board(db: &DbHandle, project_id: &str, user_id: &str) -> Result<Value, De
             Some(b) => b.clone(),
             None => bot_json(&w.id, &w.name, &lane(db, project_id, &w.id)?, cost_per_task_cents(db, user_id, &w.id), at),
         };
-        let reason = unavailable_reason(w.kind);
+        let reason = unavailable_reason(db, &w.id, w.kind);
         let plan = matches!(w.kind, "terminal" | "vendor").then(|| w.harness.as_deref().map(capitalize)).flatten();
         j["kind"] = json!(w.kind);
         // The project's own worker is Al, not one of its subagents.
@@ -1128,14 +1135,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_terminal_worker_is_never_assignable_or_picked() {
+    async fn a_terminal_worker_is_assignable_only_when_its_pane_is_known() {
         let state = setup("terminal").await;
         let rt = Fake::default();
         add_bound_bot(&state, "term", "terminal", "codex");
         state.db.connect().unwrap().execute("INSERT INTO project_bots (project_id, bot_id, added_at) VALUES ('p1', 'term', ?1)", params![now()]).unwrap();
+        // No pane on the binding: not assignable, with the plain reason, and never picked.
         let b = board(&state.db, "p1", "u").unwrap();
         assert_eq!(worker(&b, "term")["assignable"], false);
-        assert_eq!(worker(&b, "term")["unavailableReason"], "Terminal agents can't take project tasks yet.");
+        assert_eq!(worker(&b, "term")["unavailableReason"], "This terminal agent's pane isn't running.");
         let a = add(&state, "Run the migration", None);
         let err = assign(&state.db, &rt, "u", "p1", &a, "term").await.unwrap_err();
         assert!(matches!(err, DelegateError::WorkerUnavailable(_)));
@@ -1145,7 +1153,18 @@ mod tests {
         let team = coordinator_routes::load_team(&state.db, "p1", "u").unwrap();
         assert_eq!(team.iter().find(|t| t.id == "term").unwrap().kind, "terminal");
         let only_term: Vec<TeamBot> = team.into_iter().filter(|t| t.id == "term").collect();
-        assert_eq!(pick_bot(&state.db, "p1", &only_term), None, "Auto skips a terminal worker");
+        assert_eq!(pick_bot(&state.db, "p1", &only_term), None, "Auto skips a terminal worker without a pane");
+
+        // The binding names its pane: assignable, picked, and the task waits for the pane (no brain turn).
+        state.db.connect().unwrap().execute("UPDATE bot_execution_bindings SET harness = 'codex', pane_id = 'w1:p2' WHERE bot_id = 'term'", []).unwrap();
+        let b = board(&state.db, "p1", "u").unwrap();
+        assert_eq!(worker(&b, "term")["assignable"], true);
+        assert_eq!(worker(&b, "term")["unavailableReason"], Value::Null);
+        assert_eq!(pick_bot(&state.db, "p1", &only_term).as_deref(), Some("term"));
+        let (thread, start) = assign(&state.db, &rt, "u", "p1", &a, "term").await.unwrap();
+        assert_eq!(thread.worker_kind, "terminal");
+        assert_eq!(start.len(), 1, "a free terminal worker starts at once");
+        assert!(rt.turns.lock().unwrap().is_empty(), "no native turn ran for the terminal worker");
     }
 
     #[tokio::test]

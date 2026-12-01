@@ -594,7 +594,7 @@ fn client() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
-async fn api_call(api: &ApiLink, method: reqwest::Method, path: &str, body: Option<Value>) -> std::result::Result<(u16, Value), String> {
+pub(crate) async fn api_call(api: &ApiLink, method: reqwest::Method, path: &str, body: Option<Value>) -> std::result::Result<(u16, Value), String> {
     let resp = api_send(api, client(), method, path, body).await?;
     let status = resp.status().as_u16();
     let value = resp.json::<Value>().await.unwrap_or(Value::Null);
