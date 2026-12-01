@@ -39,7 +39,7 @@ When the phone is locked or the app is suspended, the app does not promise to ke
 
 The frame starts as a field of dots. When a preview arrives, it goes from big squares to grays to colour dots to the picture, following the real progress. A thin line wipes down the frame at each change, and the progress bar has a pixel edge. The finished picture crossfades in. With Reduce Motion on, you see one still look. When the finished picture downloads, the look follows the real bytes received. For the full description, see [The dot field while you wait](/guides/agent-steps#the-dot-field-while-you-wait).
 
-On Desktop, ai.allternit.com and m.allternit.com, a picture you attach in the composer shows the same reveal on its thumbnail until it is ready to send. The iPhone and Android composers do not show upload progress.
+On Desktop, ai.allternit.com and m.allternit.com, a picture you attach in the composer shows the same reveal on its thumbnail until it is ready to send. On iPhone and Android, a file starts uploading as soon as you attach it. A picture's thumbnail shows the reveal: the first look, then a wipe to the picture when the upload ends. No upload reports progress. Send reuses finished uploads and waits for any that are still running. If an upload fails, the thumbnail shows a retry mark, and Send also retries it. If the send fails, your text and attachments come back in the composer. On the web and Desktop, picture thumbnails reveal while the file is read, and data files upload when you attach them.
 
 ## Gizzi terminal
 
