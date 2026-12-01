@@ -44,7 +44,7 @@ struct ConnectComputerSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            DockingTitleList(title: "Connect a computer", grouped: true) {
                 Section {
                     if showsPairPaths {
                         ComputerConnectPanel(onConnected: onConnected)
@@ -95,6 +95,7 @@ struct ConnectComputerSheet: View {
             .background(Color("BgPrimary"))
             .navigationTitle("Connect a computer")
             .navigationBarTitleDisplayMode(.inline)
+            .dockSheetBar(trailingText: true)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
