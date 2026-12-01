@@ -1135,7 +1135,13 @@ struct BotLaunchComposer: View {
             showsPermission: false,
             // Templates ⌃ opens the Bots home gallery (web galleryOpen), not a sheet.
             onTemplates: {
-                if galleryOpen { closeGallery() } else {
+                // BotLaunchComposer has no gallery state of its own: toggle the
+                // shared store the Bots home gallery reads.
+                let store = BotModeStore.shared
+                if store.templatesGalleryOpen && !store.templatesGalleryDismissed {
+                    store.templatesGalleryOpen = false
+                    store.templatesGalleryDismissed = true
+                } else {
                     store.templatesGalleryDismissed = false
                     store.templatesGalleryOpen = true
                 }
