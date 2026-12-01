@@ -86,13 +86,13 @@ struct ComputeBillingView: View {
         DockingTitleList(title: title) {
             if title != "Usage" {
                 Section {
-                    MemberCardView(
-                        planId: plan.subscription?.planId ?? "free",
+                    FlipPlanCardView(
                         member: memberName,
-                        renewsAt: plan.subscription?.isPaid == true ? plan.subscription?.renewsAt : nil,
-                        status: plan.subscription?.status,
-                        width: 320
-                    )
+                        width: 320,
+                        canBuy: AuthManager.shared.isSignedIn && storefront.allowsPurchaseLinks
+                    ) { focus in
+                        creditsRequest = CloudCreditsRequest(reason: nil, focus: focus)
+                    }
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
