@@ -977,7 +977,7 @@ export function delegateLines(b: DelegateBoard): string[] {
   else out.push("  Nothing waiting.")
   for (const w of b.workers) {
     const load = w.queue.length ? `${w.queue.length} open, ${w.busyMinutes} min` : "idle"
-    out.push("", `${w.name} · ${w.kindLabel}${w.onTeam ? "" : " · not on team"} · ${load} · ${workerCost(w)}`)
+    out.push("", `${w.kindLabel.startsWith(w.name) ? w.kindLabel : `${w.name} · ${w.kindLabel}`}${w.onTeam ? "" : " · not on team"} · ${load} · ${workerCost(w)}`)
     if (!w.assignable) out.push(`  Can't take tasks: ${w.unavailableReason ?? "unavailable"}`)
     out.push(...w.queue.map((q) => `  [${q.status}] ${q.title}`))
   }
@@ -1001,7 +1001,7 @@ export async function assignTaskLine(projectId: string, taskKey: string, workerK
   }
   const w = findWorker(board.workers, workerKey)
   if (!w) return `No worker "${workerKey}" in project ${projectId}. Workers: ${board.workers.map((x) => x.name).join(", ") || "none"}.`
-  if (!w.assignable) return `${w.name} can't take this task: ${w.unavailableReason ?? "unavailable"}.`
+  if (!w.assignable) return `${w.name} can't take this task: ${(w.unavailableReason ?? "unavailable").replace(/\.$/, "")}.`
   try {
     await assignDelegateTask(projectId, task.id, { workerId: w.id })
   } catch (e) {
