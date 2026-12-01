@@ -819,6 +819,200 @@ pub async fn route_live(db: &DbHandle, root: &std::path::Path, caller: &Caller, 
     Ok(with_receipt(db, v, &hop_id))
 }
 
+// ─── Terminal project tasks (work views T1) ─────────────────────────────────
+//
+// A project thread whose worker is bound to a terminal never runs on a native
+// brain. Its task goes to the Factory engine (`POST /api/factory/terminal-tasks`
+// on `factory_proxy::engine_url()`), which pastes it into the worker's pane
+// through its one send path, carrying the thread and project ids, follows the
+// pane until it goes idle, and reports the reply to
+// `POST /threads/:id/terminal-result` (coordinator_routes) as the owner.
+
+/// Why a terminal worker can't take a project task.
+pub const PANE_NOT_RUNNING: &str = "This terminal agent's pane isn't running.";
+/// What a turn caller hears when the turn went to a pane instead of a brain.
+pub const SENT_TO_PANE: &str = "Sent to the terminal agent's pane. Its result comes back to this thread when it finishes.";
+
+/// A worker's terminal execution binding: where the engine finds its pane.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TerminalBinding {
+    pub harness: Option<String>,
+    /// The engine agent the binding names, when a writer set one.
+    pub agent: Option<String>,
+    /// The engine pane id.
+    pub pane_id: Option<String>,
+    pub machine: Option<String>,
+}
+
+impl TerminalBinding {
+    /// The engine has something to deliver to: an engine agent or a pane.
+    /// A machine alone is not enough: the engine sends to panes.
+    pub fn reachable(&self) -> bool {
+        self.agent.is_some() || self.pane_id.is_some()
+    }
+}
+
+fn non_empty(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// The bot's terminal binding, when its execution binding is a terminal.
+pub fn terminal_binding(db: &DbHandle, bot_id: &str) -> Option<TerminalBinding> {
+    let conn = db.connect().ok()?;
+    conn.query_row(
+        "SELECT harness, external_agent_id, pane_id, machine FROM bot_execution_bindings
+         WHERE bot_id = ?1 AND type = 'terminal' ORDER BY updated_at DESC LIMIT 1",
+        params![bot_id],
+        |r| {
+            Ok(TerminalBinding {
+                harness: non_empty(r.get(0)?),
+                agent: non_empty(r.get(1)?),
+                pane_id: non_empty(r.get(2)?),
+                machine: non_empty(r.get(3)?),
+            })
+        },
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+/// Headers the engine keeps for this task, so its report reaches this API as
+/// the owner: the same Desktop pair and API base `factory_proxy` forwards.
+fn engine_headers(owner: &str) -> Vec<(&'static str, String)> {
+    let mut h = vec![("x-allternit-user", owner.to_string())];
+    if let Some(base) = crate::factory_proxy::self_base() {
+        h.push(("x-allternit-api-base", base));
+    }
+    if let Some(token) = std::env::var("ALLTERNIT_DESKTOP_ACCESS_TOKEN").ok().filter(|t| !t.trim().is_empty()) {
+        h.push(("x-allternit-desktop-access-token", token));
+        h.push(("x-allternit-user-id", owner.to_string()));
+    }
+    h
+}
+
+/// Hand a thread's task to its terminal worker's pane through the Factory
+/// engine. On success the thread is `working` and the task text is recorded in
+/// the thread's session (no turn). `Err` is a plain sentence for the user.
+pub async fn deliver_terminal_task(db: &DbHandle, thread_id: &str, text: &str) -> Result<Value, String> {
+    type Row = (String, String, Option<String>, Option<String>);
+    let row: Option<Row> = db.connect().ok().and_then(|c| {
+        c.query_row(
+            "SELECT user_id, bot_id, project_id, current_session_id FROM bot_threads WHERE id = ?1",
+            params![thread_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    });
+    let Some((owner, bot_id, project_id, session)) = row else {
+        return Err("That thread no longer exists.".into());
+    };
+    let binding = terminal_binding(db, &bot_id).ok_or_else(|| "This worker isn't a terminal agent.".to_string())?;
+    if !binding.reachable() {
+        return Err(PANE_NOT_RUNNING.into());
+    }
+    let body = json!({
+        "threadId": thread_id,
+        "projectId": project_id,
+        "agent": binding.agent,
+        "paneId": binding.pane_id,
+        "text": text,
+    });
+    let base = crate::factory_proxy::engine_url();
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(60))
+        .build()
+        .unwrap_or_else(|_| crate::net_client::client());
+    let mut rb = client.post(format!("{base}/api/factory/terminal-tasks")).json(&body);
+    for (name, value) in engine_headers(&owner) {
+        rb = rb.header(name, value);
+    }
+    let resp = rb
+        .send()
+        .await
+        .map_err(|e| format!("The Factory engine isn't running, so the task couldn't reach the pane ({e})."))?;
+    let status = resp.status();
+    let out: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        return Err(out["error"]["fact"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("The Factory engine refused the task ({status}).")));
+    }
+    if let Ok(conn) = db.connect() {
+        let ts = chrono::Utc::now().to_rfc3339();
+        let _ = conn.execute(
+            "UPDATE bot_threads SET status = 'working', status_line = 'Working in its terminal pane',
+                 started_at = COALESCE(started_at, ?2), last_activity_at = ?2, updated_at = ?2
+             WHERE id = ?1",
+            params![thread_id, ts],
+        );
+    }
+    if let Some(session) = session {
+        if let Err(e) = crate::agent_session_routes::seed_session_message(db, &session, text).await {
+            tracing::warn!(thread_id, error = %e, "couldn't record the terminal task in the thread's session");
+        }
+    }
+    Ok(out)
+}
+
+/// The turn path's guard (`agent_session_routes::bot_turn_with_brain`): a
+/// terminal-bound worker never runs on a native brain. `None` = not a terminal
+/// worker. In one of the worker's threads the text goes to its pane and the
+/// caller gets `Err(SENT_TO_PANE)` (the reply arrives later, on the thread);
+/// anywhere else the turn is refused.
+pub async fn terminal_turn(db: &DbHandle, session_id: &str, bot_id: &str, text: &str) -> Option<Result<String, String>> {
+    terminal_binding(db, bot_id)?;
+    let thread: Option<String> = db.connect().ok().and_then(|c| {
+        c.query_row(
+            "SELECT id FROM bot_threads WHERE current_session_id = ?1 AND bot_id = ?2 ORDER BY updated_at DESC LIMIT 1",
+            params![session_id, bot_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    });
+    Some(match thread {
+        Some(t) => match deliver_terminal_task(db, &t, text).await {
+            Ok(_) => Err(SENT_TO_PANE.to_string()),
+            Err(e) => Err(e),
+        },
+        None => Err("This is a terminal agent: it works in its own terminal pane, not on a model here. Give it work from a project, or open its pane.".into()),
+    })
+}
+
+/// `POST /agent-sessions/:id/messages` guard: a person's message in a
+/// terminal worker's thread (a follow-up such as "Ask for changes") goes to
+/// its pane, never to a native brain. `None` = not a terminal worker's thread.
+pub async fn intercept_terminal_message(db: &DbHandle, session_id: &str, text: &str) -> Option<Response> {
+    let (thread, bot): (String, String) = db.connect().ok().and_then(|c| {
+        c.query_row(
+            "SELECT id, bot_id FROM bot_threads WHERE current_session_id = ?1 ORDER BY updated_at DESC LIMIT 1",
+            params![session_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    })?;
+    terminal_binding(db, &bot)?;
+    Some(match deliver_terminal_task(db, &thread, text).await {
+        Ok(_) => Json(json!({
+            "id": format!("terminal-{}", uuid::Uuid::new_v4()),
+            "role": "assistant",
+            "content": SENT_TO_PANE,
+            "timestamp": chrono::Utc::now().to_rfc3339(),
+            "metadata": { "terminal": true, "pending": true, "threadId": thread },
+        }))
+        .into_response(),
+        Err(e) => (StatusCode::CONFLICT, Json(json!({ "error": e, "code": "terminal_unavailable" }))).into_response(),
+    })
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HopBody {

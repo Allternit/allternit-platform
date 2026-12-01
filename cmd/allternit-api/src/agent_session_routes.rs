@@ -1734,6 +1734,10 @@ async fn send_message(
 
     label_owner_turn(&state.db, user.as_ref().map(|u| u.0.user_id.as_str()), credential.is_some(), &session_id, &body);
 
+    // A person's message in a terminal worker's thread goes to its pane.
+    if let Some(resp) = crate::bot_routing::intercept_terminal_message(&state.db, &session_id, &body.text).await {
+        return resp;
+    }
     if let Some(resp) = crate::gateway_runner::intercept_message(&session_id, &body.text, body.metadata.as_ref()).await {
         return resp;
     }
@@ -4339,6 +4343,11 @@ fn apply_project_role_hint(payload: &mut serde_json::Value, bag: Option<&serde_j
 }
 
 async fn native_turn_request_on(db: &DbHandle, session_id: &str, bot_id: &str, text: &str, model: Option<serde_json::Value>) -> Result<(Client, String, serde_json::Value), String> {
+    // Never a native brain for a terminal-bound worker (the streaming voice turn
+    // comes here without passing `bot_turn_with_brain`'s pane guard).
+    if crate::bot_routing::terminal_binding(db, bot_id).is_some() {
+        return Err("This is a terminal agent: it works in its own terminal pane, not on a model here.".to_string());
+    }
     if passive_project_session(db, session_id) {
         let client = gizzi_client(&session_directory_headers(db, session_id));
         let path = format!("/v1/session/{}/message", urlencoding::encode(session_id));
@@ -4440,6 +4449,12 @@ async fn bot_turn_with_brain(
     extra: Option<&serde_json::Value>,
 ) -> Result<String, String> {
     let _membership_lease = crate::project_session_routes::turn_lease(db, session_id).await;
+    // Terminal-bound workers work in their pane, never on a native brain (or a
+    // fallback brain): in their thread the text goes to the pane, elsewhere the
+    // turn is refused.
+    if let Some(terminal) = crate::bot_routing::terminal_turn(db, session_id, bot_id, text).await {
+        return terminal;
+    }
     // Vendor-bound bots run through the Agent Gateway; never a native brain,
     // unless the owner opted in to a fallback brain (disclosed in the reply).
     if let Some(vendor) = crate::gateway_runner::intercept_turn_with_fallback(session_id, text, Default::default(), |brain| {
