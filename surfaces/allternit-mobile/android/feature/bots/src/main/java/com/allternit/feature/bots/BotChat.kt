@@ -225,20 +225,21 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
 
     val deckRow: @Composable () -> Unit = {
         val waiting = store.waitingCount(bot.id)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            DeckButton(if (isMainChat) "Main chat" else thread?.displayTitle?.takeIf { it.isNotEmpty() } ?: "Thread", deck == DeckTab.Thread, "botDeckThread") { deck = DeckTab.Thread; if (sessionId == null) scope.launch { resolve() } }
-            DeckButton("Threads", deck == DeckTab.Threads, "botDeckThreads", dot = waiting > 0) { deck = DeckTab.Threads }
-            DeckButton("Tasks", deck == DeckTab.Tasks, "botDeckTasks", meta = thread?.progressLabel) { deck = DeckTab.Tasks }
-            DeckButton("Bot", deck == DeckTab.Bot, "botDeckBot") { deck = DeckTab.Bot }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            DeckButton(if (isMainChat) "Main chat" else thread?.displayTitle?.takeIf { it.isNotEmpty() } ?: "Thread", deck == DeckTab.Thread, "botDeckThread", DesignR.drawable.ph_chat_circle) { deck = DeckTab.Thread; if (sessionId == null) scope.launch { resolve() } }
+            DeckButton("Threads", deck == DeckTab.Threads, "botDeckThreads", DesignR.drawable.ph_chats_circle, dot = waiting > 0) { deck = DeckTab.Threads }
+            DeckButton("Tasks", deck == DeckTab.Tasks, "botDeckTasks", DesignR.drawable.ph_list_checks, meta = thread?.progressLabel) { deck = DeckTab.Tasks }
+            DeckButton("Bot", deck == DeckTab.Bot, "botDeckBot", DesignR.drawable.ph_user_circle) { deck = DeckTab.Bot }
         }
     }
     // [voice]: the thread's composer, with the voice bar over it and the voice button on.
     val composer: @Composable (voice: Boolean, onSend: (ChatSendRequest) -> Unit) -> Unit = { voice, send ->
         Column {
             if (voice) VoiceBarSlot(voiceHost, onEnd = endVoice, bot = voiceBot)
-            deckRow()
             host.composer(BotComposerSpec(
                 sessionOpen = sessionId != null,
+                // Tab navigation must stay reachable on Threads/Tasks even before a session exists.
+                topDeck = if (sessionId != null || deck != DeckTab.Thread) deckRow else null,
                 onNewThread = { prefill = ""; deck = DeckTab.Threads },
                 placeholder = placeholder, isStreaming = vm.isStreaming && deck == DeckTab.Thread, sendDisabled = vm.isCreatingSession,
                 prefill = prefill, onPrefillConsumed = { prefill = null }, onSend = send, onStop = vm::stopStreaming, pickerRequest = pickerRequest, agent = agent,
@@ -332,7 +333,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                     }
                     DeckTab.Bot -> Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f)) { BotPageView(bot, store, nav, onOpenThreads = { deck = DeckTab.Threads }, onOpenTasks = { deck = DeckTab.Tasks }, backend = host.backend, onCall = { deck = DeckTab.Thread; if (sessionId == null) scope.launch { resolve() }; callRequested = true }) }
-                        deckRow()
+                        Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { deckRow() }
                     }
                 }
             }
@@ -385,16 +386,18 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
 }
 
 @Composable
-private fun DeckButton(label: String, on: Boolean, testTag: String, meta: String? = null, dot: Boolean = false, onClick: () -> Unit) {
+private fun DeckButton(label: String, on: Boolean, testTag: String, icon: Int, meta: String? = null, dot: Boolean = false, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
+    // Desktop top deck: icon + 13sp label, no pill; the open tab reads in the primary colour.
     Row(
-        Modifier.height(32.dp).clip(CircleShape).background(if (on) c.textPrimary else c.fillNeutral.copy(alpha = c.fillNeutral.alpha * 0.7f)).testTag(testTag)
-            .clickable(role = Role.Tab) { Haptics.perform(view, Haptics.Kind.Tap); onClick() }.padding(horizontal = 12.dp),
+        Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).testTag(testTag)
+            .clickable(role = Role.Tab) { Haptics.perform(view, Haptics.Kind.Tap); onClick() }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(label, color = if (on) c.bgPrimary else c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
-        meta?.let { Text(it, color = if (on) c.bgPrimary.copy(alpha = 0.7f) else c.textTertiary, fontSize = 11.5.sp) }
+        Icon(painterResource(icon), contentDescription = null, tint = if (on) c.textPrimary else c.textSecondary, modifier = Modifier.size(14.dp))
+        Text(label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
+        meta?.let { Text(it, color = c.textTertiary, fontSize = 11.5.sp) }
         if (dot) Dot(AllternitStatic.StatusWarning, 6.dp)
     }
 }
