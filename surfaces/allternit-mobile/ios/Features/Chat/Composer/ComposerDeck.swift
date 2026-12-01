@@ -40,26 +40,32 @@ struct ChatDeckMode: Identifiable, Equatable {
         return nil
     }
 
-    /// The deck's one-line detail and the tag for the artifact the mode makes.
-    var deckLine: (detail: String, tag: String) {
+    /// The deck's one-line detail and the tag for the artifact the mode makes
+    /// (nil = no tag). The Desktop dock's copy (allternit-ai
+    /// src/components/composer-deck/mode-deck-info.ts), so the phone strip
+    /// reads the same (item 61).
+    var deckLine: (detail: String, tag: String?) {
         switch entry.id {
-        case "agent": return ("picks the format", "Any")
-        case "swarms": return ("many agents, one job", "Report")
-        case "docs": return ("a written document", "Doc")
-        case "sheets": return ("a spreadsheet", "Sheet")
-        case "slides": return ("a slide deck", "Slides")
-        case "pdf": return ("edit, fill in and sign", "PDF")
-        case "page": return ("a single web page", "Page")
-        case "dashboard": return ("numbers you watch", "Dashboard")
-        case "ops": return ("watch a deploy or server", "Ops")
-        case "design": return ("a visual design", "Design")
-        case "image": return ("an image", "Image")
-        case "video": return ("a short clip", "Video")
-        case "motion": return ("an animated explainer", "Motion")
-        case "app": return ("an app", "App")
-        case "build": return ("a website or app", "Site")
-        case "research": return ("a cited report", "Report")
-        default: return (entry.label, entry.artifact ? "Artifact" : "Any")
+        case "agent": return ("Picks the right tools for the job", nil)
+        case "swarms": return ("A team of agents, one owner per task", "Swarm run")
+        case "docs": return ("Reports, letters and proposals you can edit", "Doc")
+        case "sheets": return ("Tables, formulas and charts", "Sheet")
+        case "slides": return ("A deck with layouts and speaker notes", "Slides")
+        case "pdf": return ("A finished PDF to share or sign", "PDF")
+        case "page": return ("A web page you can preview and publish", "Page")
+        case "dashboard": return ("Live numbers on one screen", "Dashboard")
+        case "ops": return ("A tracker the team fills in", "Ops sheet")
+        case "design": return ("Layouts and visuals on a canvas", "Design")
+        case "image": return ("Generate or edit pictures", "Image")
+        case "video": return ("Cut or generate a short clip", "Video")
+        case "motion": return ("Animated graphics and titles", "Motion")
+        case "app": return ("A small working app", "App")
+        case "build": return ("Write and run code in a project", "Page")
+        case "research": return ("Reads many sources, cites them", "Report")
+        default:
+            var detail = entry.placeholder
+            for suffix in ["...", "\u{2026}"] where detail.hasSuffix(suffix) { detail.removeLast(suffix.count) }
+            return (detail, nil)
         }
     }
 
@@ -104,9 +110,12 @@ struct ChatDeckMode: Identifiable, Equatable {
 
 // MARK: - Deck band
 
-/// The composer's bottom deck (web ComposerDeck + DeckSelectors): a tray
-/// tucked behind the card's bottom edge holding Agent mode ▾ | Plugins ▾ |
-/// Artifacts ▾ on one line that scrolls sideways when it outgrows the phone.
+/// The composer's bottom deck (web ComposerDeck + DeckSelectors), drawn like
+/// the Desktop dock (item 61): one strip tucked under the card in the card's
+/// fill with a 1 pt border and no top line, 18 pt bottom corners, about 34 pt
+/// showing. One line: "◆ Agent mode ⌃" (opens the mode menu upward), 12 pt,
+/// the mode's description, then the tag for what it makes. Plugins and
+/// Artifacts live in the + sheet (F2, 11-29).
 struct ComposerDeckBand: View {
     let variant: ComposerDeckVariant
     @Binding var inputText: String
@@ -122,6 +131,9 @@ struct ComposerDeckBand: View {
     /// The card's live corner radius (open 22, rest 26): the tray tucks
     /// under it far enough to pass its continuous corner (DeckTuck).
     var cardRadius: CGFloat = 22
+    /// The card's drawn height: under the short rest pill the strip tucks
+    /// only to its middle, where its side is widest (DeckTuck).
+    var cardHeight: CGFloat = .infinity
     /// The card's border colour, so the tray's walls continue the card's.
     var border: Color = Color("BorderSubtle")
 
@@ -151,12 +163,11 @@ struct ComposerDeckBand: View {
         }
         .padding(.horizontal, variant == .full ? 16 : 12)
         // Full width and tucked under the card past its round bottom
-        // corners, so the tray fills them and its side walls run on from the
-        // card's sides. Only the part below the card shows.
-        .deckTray(.bottom, cardRadius: cardRadius, border: border,
-                  innerPadding: variant == .full ? 8 : 6,
-                  outerPadding: variant == .full ? 6 : 4,
-                  minVisibleHeight: variant == .full ? 40 : 34)
+        // corners, so the strip fills them and its side walls run on from the
+        // card's sides. Only the part below the card shows (~34 pt).
+        .deckTray(.bottom, cardRadius: cardRadius, cardHeight: cardHeight, border: border,
+                  innerPadding: 3, outerPadding: 5,
+                  minVisibleHeight: 34, radius: 18)
     }
 
     private func sessionKindLabel(_ kind: ArtifactStudioKind) -> some View {
@@ -165,11 +176,10 @@ struct ComposerDeckBand: View {
                 .resizable()
                 .frame(width: 14, height: 14)
             Text(kind.label)
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: 13, weight: .medium))
         }
         .foregroundColor(Color("TextSecondary"))
-        .padding(.horizontal, 6)
-        .frame(minHeight: 28)
+        .frame(minHeight: 26)
         .accessibilityElement(children: .combine)
     }
 
@@ -184,7 +194,7 @@ struct ComposerDeckBand: View {
                 Button(action: { select(mode) }) {
                     Label {
                         Text(mode.label)
-                        Text("\(mode.deckLine.detail) · \(mode.deckLine.tag)")
+                        Text(mode.deckLine.tag.map { "\(mode.deckLine.detail) · \($0)" } ?? mode.deckLine.detail)
                     } icon: {
                         if current == mode { Image(systemName: "checkmark") } else { Image(mode.icon) }
                     }
@@ -199,37 +209,49 @@ struct ComposerDeckBand: View {
         } label: {
             if let shown {
                 let line = shown.deckLine
-                HStack(spacing: 6) {
-                    Image(shown.icon)
-                        .resizable()
-                        .frame(width: 14, height: 14)
-                    Text(shown.id == "agent" ? "Agent mode" : shown.label)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(current == nil ? Color("TextSecondary") : shown.color)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 8, weight: .bold))
-                        .opacity(0.6)
-                        .foregroundColor(Color("TextSecondary"))
-                    Text("· \(line.detail)")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text(line.tag)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().strokeBorder(Color("BorderSubtle"), lineWidth: 1))
-                        .lineLimit(1)
-                        .fixedSize()
+                let isAgent = shown.id == "agent"
+                HStack(spacing: 12) {
+                    // "◆ Agent mode ⌃", or the picked mode's icon and name.
+                    HStack(spacing: 6) {
+                        if isAgent {
+                            Image(systemName: "diamond.fill")
+                                .font(.system(size: 10))
+                        } else {
+                            Image(shown.icon)
+                                .resizable()
+                                .frame(width: 14, height: 14)
+                        }
+                        Text(isAgent ? "Agent mode" : shown.label)
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 8, weight: .bold))
+                            .opacity(0.6)
+                    }
+                    .foregroundColor(current == nil || isAgent ? Color("TextSecondary") : shown.color)
+                    .fixedSize()
+                    HStack(spacing: 8) {
+                        Text(line.detail)
+                            .font(.system(size: 13))
+                            .foregroundColor(Color("TextSecondary"))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if let tag = line.tag {
+                            Text(tag)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(Color("TextSecondary"))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
                 }
-                .padding(.horizontal, 6)
-                .frame(minHeight: 28)
+                .frame(minHeight: 26)
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Agent mode: \(shown.label), \(line.detail), makes \(line.tag). Change mode")
+                .accessibilityLabel("Agent mode: \(shown.label), \(line.detail)\(line.tag.map { ", makes \($0)" } ?? ""). Change mode")
             }
         }
         .buttonStyle(.plain)
@@ -452,10 +474,10 @@ struct DeckTrayChrome: ViewModifier {
 extension View {
     func deckTray(_ edge: VerticalEdge, cardRadius: CGFloat, cardHeight: CGFloat = .infinity, cardInset: CGFloat = 0,
                   border: Color = Color("BorderSubtle"), innerPadding: CGFloat, outerPadding: CGFloat,
-                  minVisibleHeight: CGFloat) -> some View {
+                  minVisibleHeight: CGFloat, radius: CGFloat = 16) -> some View {
         modifier(DeckTrayChrome(edge: edge, cardRadius: cardRadius, cardHeight: cardHeight, cardInset: cardInset,
                                 border: border, innerPadding: innerPadding, outerPadding: outerPadding,
-                                minVisibleHeight: minVisibleHeight))
+                                minVisibleHeight: minVisibleHeight, radius: radius))
     }
 }
 

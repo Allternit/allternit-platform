@@ -374,14 +374,25 @@ struct PhonePagesButton: View {
             Text(page.label).font(.system(size: 15, weight: on ? .semibold : .regular))
             Spacer(minLength: 0)
         }
-        .foregroundColor(on ? Color("BgPrimary") : Color("TextPrimary"))
+        .foregroundColor(Color("TextPrimary"))
         .padding(.horizontal, 10)
         .frame(minHeight: 40)
+        // The selected row wears the mode switcher's glass lens (item 56),
+        // not a black fill. It slides between rows on the orb's lens spring;
+        // under Reduce Motion it cross-fades instead.
         .background {
             if on {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color("TextPrimary"))
-                    .matchedGeometryEffect(id: "pagesHighlight", in: highlightSpace)
+                if reduceMotion {
+                    ModeLens()
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 3)
+                        .transition(.opacity)
+                } else {
+                    ModeLens()
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 3)
+                        .matchedGeometryEffect(id: "pagesHighlight", in: highlightSpace)
+                }
             }
         }
         .contentShape(Rectangle())
@@ -391,7 +402,7 @@ struct PhonePagesButton: View {
     /// sheet or a section change never lands on a closing popover).
     private func pick(_ page: PhonePage) {
         Haptics.selection()
-        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.3, dampingFraction: 0.82)) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : ModeHubSpec.lensSpring) {
             highlight = page
         }
         let store = modeStore

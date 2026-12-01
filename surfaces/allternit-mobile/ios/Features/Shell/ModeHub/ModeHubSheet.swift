@@ -223,11 +223,15 @@ struct ModeHubSheet: View {
                     .foregroundStyle(on ? Color("TextPrimary") : Color("TextSecondary"))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
+                    // The mode switcher's glass lens (item 56), sliding on the
+                    // lens spring; Reduce Motion cross-fades it.
                     .background {
                         if on {
-                            RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                .fill(Color("BgPrimary"))
-                                .matchedGeometryEffect(id: "modeLens", in: ns)
+                            if reduced {
+                                ModeLens().transition(.opacity)
+                            } else {
+                                ModeLens().matchedGeometryEffect(id: "modeLens", in: ns)
+                            }
                         }
                     }
                     .contentShape(Rectangle())

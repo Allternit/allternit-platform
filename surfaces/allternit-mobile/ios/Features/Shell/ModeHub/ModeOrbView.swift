@@ -223,20 +223,7 @@ struct ModeOrbView: View {
         }
     }
 
-    /// Clear lens: no material or blur. Thin bright rim and a top highlight only.
-    private var lensBody: some View {
-        let dark = scheme == .dark
-        return ZStack {
-            // Clear: a whisper of tint only, so the label under the lens stays sharp.
-            Capsule().fill(Color.white.opacity(dark ? 0.06 : 0.10))
-            Capsule().fill(
-                RadialGradient(colors: [Color.white.opacity(0.55), .clear],
-                               center: UnitPoint(x: 0.28, y: 0.12), startRadius: 0, endRadius: 22)
-            )
-            Capsule().strokeBorder(Color.white.opacity(dark ? 0.30 : 0.75), lineWidth: 1)
-        }
-        .shadow(color: (dark ? Color.black.opacity(0.35) : Color.black.opacity(0.14)), radius: 9, x: 0, y: 6)
-    }
+    private var lensBody: some View { ModeLens() }
 
     private func noAnimation(_ body: () -> Void) {
         var t = Transaction()
@@ -539,5 +526,49 @@ private struct PlayOnAppearGlyph: View {
     var body: some View {
         ModeGlyphView(kind: kind, size: size, weight: weight, play: tick)
             .onAppear { if play { tick = 1 } }
+    }
+}
+
+/// The mode switcher's glass lens, shared by the orb's pill and every pages
+/// menu's selected row (item 56, 11-30): a clear capsule with a bright rim, a
+/// top highlight and a soft drop shadow, no blur, so the label under it stays
+/// sharp. With `ModeHubSpec.lensUsesNativeGlass` on iOS 26 it is native
+/// interactive Liquid Glass instead; the hand-drawn lens is the fallback
+/// before iOS 26 and the look in use while that flag is off (2026-11-29).
+struct ModeLens: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if ModeHubSpec.lensUsesNativeGlass && NativeGlass.available {
+            native
+        } else {
+            drawn
+        }
+    }
+
+    @ViewBuilder private var native: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(Glass.regular.interactive(), in: Capsule())
+        } else {
+            drawn
+        }
+        #else
+        drawn
+        #endif
+    }
+
+    private var drawn: some View {
+        let dark = scheme == .dark
+        return ZStack {
+            // Clear: a whisper of tint only, so the label under the lens stays sharp.
+            Capsule().fill(Color.white.opacity(dark ? 0.06 : 0.10))
+            Capsule().fill(
+                RadialGradient(colors: [Color.white.opacity(0.55), .clear],
+                               center: UnitPoint(x: 0.28, y: 0.12), startRadius: 0, endRadius: 22)
+            )
+            Capsule().strokeBorder(Color.white.opacity(dark ? 0.30 : 0.75), lineWidth: 1)
+        }
+        .shadow(color: (dark ? Color.black.opacity(0.35) : Color.black.opacity(0.14)), radius: 9, x: 0, y: 6)
     }
 }
