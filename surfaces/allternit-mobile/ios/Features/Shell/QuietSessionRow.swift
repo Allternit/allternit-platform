@@ -256,8 +256,9 @@ extension SessionCardView where Footer == EmptyView {
 
 // MARK: - Hold preview (long-press a session: lifted preview + menu)
 
-/// The last few message lines of a session, loaded once for the hold preview
-/// (`GET agent-sessions/:id/messages`) and kept for the app's run.
+/// The last message lines of a session (`GET agent-sessions/:id/messages`),
+/// kept for the app's run. The hold preview shows the last 3; the overview's
+/// Grid and Deck cards show up to 3 and 6 as a mini chat (FEEDBACK 45).
 @MainActor
 final class SessionHoldPreviewStore: ObservableObject {
     static let shared = SessionHoldPreviewStore()
@@ -272,22 +273,155 @@ final class SessionHoldPreviewStore: ObservableObject {
 
     @Published private(set) var phases: [String: Phase] = [:]
     private let client = AgentChatClient()
+    /// The session version each ready phase was loaded at (its updatedAt).
+    private var loadedVersion: [String: String] = [:]
+    private var inFlight: Set<String> = []
 
     func phase(_ id: String) -> Phase { phases[id] ?? .loading }
 
-    /// Loads once per session; a failed load shows the empty note, not a spinner.
-    func load(_ id: String) async {
-        if case .ready = phase(id) { return }
+    /// Loads once per session version: a card whose session changed since
+    /// (a new reply) loads again and keeps its old lines while it does. A
+    /// failed load shows the empty note, not a spinner.
+    func load(_ id: String, version: String? = nil) async {
+        if case .ready = phase(id), version == nil || loadedVersion[id] == version { return }
+        guard !inFlight.contains(id) else { return }
+        inFlight.insert(id)
+        defer { inFlight.remove(id) }
         do {
             let all = try await client.listMessages(sessionId: id)
-            let lines = all.suffix(8).compactMap { m -> Line? in
+            let lines = all.suffix(10).compactMap { m -> Line? in
                 let text = m.content.trimmingCharacters(in: .whitespacesAndNewlines)
                 return text.isEmpty ? nil : Line(id: m.id, isUser: m.role == "user", text: text)
-            }.suffix(3)
+            }.suffix(6)
             phases[id] = lines.isEmpty ? .empty : .ready(Array(lines))
+            if let version { loadedVersion[id] = version }
         } catch {
+            if case .ready = phase(id) { return }
             phases[id] = .empty
         }
+    }
+}
+
+/// A session's latest lines as a mini chat (FEEDBACK 45, PLAN-1130 decision
+/// 1): the user's line is a right bubble, the assistant's a left text line.
+/// Loading is two still bars; a session with nothing yet says so.
+struct SessionMiniChat: View {
+    let phase: SessionHoldPreviewStore.Phase
+    /// Grid 3, Deck 6.
+    let maxLines: Int
+    /// How many lines an assistant reply may wrap to: Grid 2, Deck 4.
+    let assistantLines: Int
+
+    var body: some View {
+        GeometryReader { geo in
+            VStack(alignment: .leading, spacing: 6) {
+                switch phase {
+                case .loading:
+                    VStack(alignment: .leading, spacing: 8) {
+                        Capsule().fill(Color("FillNeutral")).frame(width: geo.size.width * 0.6, height: 8)
+                        Capsule().fill(Color("FillNeutral")).frame(width: geo.size.width * 0.4, height: 8)
+                    }
+                    .padding(.top, 2)
+                    .accessibilityLabel("Loading messages")
+                case .empty:
+                    Text("No messages yet")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("TextTertiary"))
+                case .ready(let lines):
+                    ForEach(Array(lines.suffix(maxLines))) { line in
+                        if line.isUser {
+                            Text(line.text)
+                                .font(.system(size: 12))
+                                .foregroundColor(Color("TextPrimary"))
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))
+                                .frame(maxWidth: geo.size.width * 0.8, alignment: .trailing)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        } else {
+                            Text(line.text)
+                                .font(.system(size: 12))
+                                .foregroundColor(Color("TextSecondary"))
+                                .lineLimit(assistantLines)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }
+        .clipped()
+        // 20 pt fade where the lines run past the card's bottom.
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [Color("BgPanel").opacity(0), Color("BgPanel")], startPoint: .top, endPoint: .bottom)
+                .frame(height: 20)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// A Grid or Deck card on the Sessions overview (PLAN-1130 decision 1): a
+/// 2-line title, a meta row (mode glyph · time ago · status dot), then the
+/// session's latest lines as a mini chat. List rows stay `SessionCardView`.
+struct SessionChatCard<Title: View, Menu: View>: View {
+    let sessionId: String
+    /// Reloads the lines when it changes (the session's updatedAt).
+    var version: String? = nil
+    let mode: ShellMode
+    var time: String? = nil
+    /// Working pulses in the accent; a new reply is a still dot.
+    var dot: Color? = nil
+    var working: Bool = false
+    let deck: Bool
+    var accent: Color = Theme.accentChat
+    @ViewBuilder var title: () -> Title
+    @ViewBuilder var menu: () -> Menu
+
+    @ObservedObject private var store = SessionHoldPreviewStore.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
+                title()
+                menu()
+            }
+            HStack(spacing: 5) {
+                ModeGlyphView(kind: mode.glyph, size: 12)
+                if let time, !time.isEmpty {
+                    Text("·")
+                    Text(time).monospacedDigit()
+                }
+                if let dot {
+                    if working {
+                        Circle().fill(dot).frame(width: 6, height: 6)
+                            .phaseAnimator([1.0, 0.35]) { d, phase in d.opacity(phase) } animation: { _ in .easeInOut(duration: 0.9) }
+                    } else {
+                        Circle().fill(dot).frame(width: 6, height: 6)
+                    }
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Color("TextSecondary"))
+            .lineLimit(1)
+            .padding(.bottom, 2)
+            SessionMiniChat(phase: store.phase(sessionId), maxLines: deck ? 6 : 3, assistantLines: deck ? 4 : 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: deck ? nil : 200)
+        .frame(maxHeight: deck ? .infinity : nil)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(working ? accent : Color("BorderSubtle"), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(deck ? 0.10 : 0), radius: 15, y: 10)
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // Inside the lazy grid / deck, so only cards on screen load.
+        .task(id: "\(sessionId)@\(version ?? "")") { await store.load(sessionId, version: version) }
     }
 }
 
@@ -317,7 +451,7 @@ struct SessionHoldPreview: View {
                     .font(.system(size: 14))
                     .foregroundColor(Color("TextTertiary"))
             case .ready(let lines):
-                ForEach(lines) { line in
+                ForEach(Array(lines.suffix(3))) { line in
                     Text(line.text)
                         .font(.system(size: 14))
                         .foregroundColor(Color(line.isUser ? "TextSecondary" : "TextPrimary"))
