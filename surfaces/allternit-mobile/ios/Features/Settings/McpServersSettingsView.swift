@@ -17,6 +17,8 @@ struct McpServersSettingsView: View {
     @State private var actionError: String? = nil
     @State private var pending: Set<String> = []
     @State private var search = ""
+    /// The top search field is open (item 52).
+    @State private var searching = false
     @State private var isAdding = false
 
     private var visible: [McpServer] {
@@ -77,13 +79,40 @@ struct McpServersSettingsView: View {
         }
         .navigationTitle("MCP servers")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $search, prompt: "Search servers")
+        // Item 52 (11-30): the standard top search (Catalog, Bots), not the
+        // system .searchable bar that iOS 26 puts at the bottom of the screen.
+        .phoneTopSearch(active: $searching, query: $search, placeholder: "Search servers")
+        // The docked title stops before the Search + Add capsule.
+        .phoneToolbarDock(icons: authManager.canCallAccountAPIs ? 2 : 1)
         .toolbar {
             if authManager.canCallAccountAPIs {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { isAdding = true } label: { Image(systemName: "plus") }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 8) {
+                        Button {
+                            Haptics.light()
+                            searching = true
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 17))
+                                .foregroundColor(Color("TextPrimary"))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Search servers")
+                        let addDisabled = !loaded || (failure != nil && servers.isEmpty)
+                        Button { isAdding = true } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 17))
+                                .foregroundColor(Color("TextPrimary"))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(addDisabled)
+                        .opacity(addDisabled ? 0.4 : 1)
                         .accessibilityLabel("Add a server")
-                        .disabled(!loaded || (failure != nil && servers.isEmpty))
+                    }
                 }
             }
         }

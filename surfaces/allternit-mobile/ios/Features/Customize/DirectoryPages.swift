@@ -49,18 +49,29 @@ enum PersonalSources {
     }
 }
 
-/// Customize → Sources (web SourcesSection).
+/// Customize → Sources (web SourcesSection). Item 53 (11-30): the standard
+/// page, like Catalog: the SOURCES block title docks into the bar on scroll,
+/// with the Search + Add capsule top right and the top search field.
 struct CustomizeSourcesView: View {
     @State private var sources = PersonalSources.load()
     @State private var isAdding = false
+    @State private var searching = false
+    @State private var query = ""
+
+    private var visible: [PersonalSource] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return sources }
+        return sources.filter {
+            "\($0.label ?? "") \($0.value) \($0.type)".localizedCaseInsensitiveContains(q)
+        }
+    }
 
     var body: some View {
-        ScrollView {
+        PolishedTabPage(title: "Sources",
+                        description: "Where skills and plugins come from: marketplaces, GitHub repos, URLs, and local folders you've added.") {
             VStack(alignment: .leading, spacing: 0) {
-                DirectoryPageHeader(title: "Sources",
-                                    subtitle: "Where skills and plugins come from: marketplaces, GitHub repos, URLs, and local folders you've added.")
                 VStack(spacing: 8) {
-                    ForEach(sources) { source in
+                    ForEach(visible) { source in
                         HStack(spacing: 12) {
                             PhIcon("books", size: 17)
                                 .foregroundColor(Color("TextSecondary"))
@@ -92,6 +103,12 @@ struct CustomizeSourcesView: View {
                         .padding(14)
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
                     }
+                    if !sources.isEmpty && visible.isEmpty {
+                        FriendlyInlineStateView(style: .empty, icon: "magnifyingglass", title: "No matches",
+                                                message: "No sources match “\(query)”.", art: .search)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                    }
                     if sources.isEmpty {
                         FriendlyInlineStateView(title: "No sources added yet.", art: .sheets)
                             .frame(maxWidth: .infinity)
@@ -117,12 +134,21 @@ struct CustomizeSourcesView: View {
                 .buttonStyle(.plain)
                 .padding(.top, 16)
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 48)
         }
         .background(Color("BgPrimary").ignoresSafeArea())
-        .navigationTitle("Catalog")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Sources")
+        .scrollDismissesKeyboard(.interactively)
+        .phoneTopSearch(active: $searching, query: $query, placeholder: "Search sources")
+        // The docked title stops before the Search + Add capsule.
+        .phoneToolbarDock(icons: 2)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                HStack(spacing: 8) {
+                    DirectoryCapsuleIcon(systemName: "magnifyingglass", label: "Search sources") { searching = true }
+                    DirectoryCapsuleIcon(systemName: "plus", label: "Add source") { isAdding = true }
+                }
+            }
+        }
         .sheet(isPresented: $isAdding, onDismiss: { sources = PersonalSources.load() }) {
             AddSourceSheet()
         }
@@ -143,10 +169,10 @@ struct CustomizePublishView: View {
     ]
 
     var body: some View {
-        ScrollView {
+        // Same standard page as Sources (item 53): block title that docks.
+        PolishedTabPage(title: "Publish",
+                        description: "Share what you've built. Published artifacts from sessions live in Artifacts.") {
             VStack(alignment: .leading, spacing: 0) {
-                DirectoryPageHeader(title: "Publish",
-                                    subtitle: "Share what you've built. Published artifacts from sessions live in Artifacts.")
                 VStack(spacing: 8) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                         HStack(spacing: 12) {
@@ -190,12 +216,9 @@ struct CustomizePublishView: View {
                 .buttonStyle(.plain)
                 .padding(.top, 16)
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 48)
         }
         .background(Color("BgPrimary").ignoresSafeArea())
-        .navigationTitle("Catalog")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Publish")
     }
 }
 
@@ -243,22 +266,25 @@ struct AddSourceSheet: View {
     }
 }
 
-/// ViewHeader on a Customize sub-page: serif title and a secondary line.
-private struct DirectoryPageHeader: View {
-    let title: String
-    let subtitle: String
+/// One 44 pt icon in a pushed Catalog page's capsule (the system toolbar
+/// draws the glass around the HStack), matching Catalog's own Search button.
+private struct DirectoryCapsuleIcon: View {
+    let systemName: String
+    let label: String
+    let action: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.system(size: 28, design: .serif))
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            Image(systemName: systemName)
+                .font(.system(size: 17))
                 .foregroundColor(Color("TextPrimary"))
-            Text(subtitle)
-                .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 8)
-        .padding(.bottom, 20)
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
