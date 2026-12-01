@@ -31,6 +31,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -261,15 +264,18 @@ internal fun RowGroup(modifier: Modifier = Modifier, content: @Composable Column
 internal fun NavRow(label: String, icon: Int?, value: String? = null, testTag: String? = null, last: Boolean = true, destructive: Boolean = false, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
+    var playKey by remember { mutableIntStateOf(0) }
+    val reduced = com.allternit.feature.bots.runtimes.rememberReduceMotion()
     Column {
         Row(
             Modifier.fillMaxWidth().then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-                .clickable(role = Role.Button) { Haptics.perform(view, Haptics.Kind.Tap); onClick() }
+                .clickable(role = Role.Button) { playKey++; Haptics.perform(view, Haptics.Kind.Tap); onClick() }
                 .heightIn(min = 50.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (icon != null) Icon(painterResource(icon), null, tint = if (destructive) AllternitStatic.StatusError else c.textSecondary, modifier = Modifier.size(20.dp))
+            // The animated Settings glyph set (one-shot motion on appear and on press; still under reduce motion).
+            if (icon != null) com.allternit.core.design.AnimatedGlyph(icon, if (destructive) AllternitStatic.StatusError else c.textSecondary, 20.dp, playKey = playKey, playOnAppear = true, reduced = reduced)
             Text(label, color = if (destructive) AllternitStatic.StatusError else c.textPrimary, fontSize = 16.sp, modifier = Modifier.weight(1f, fill = false))
             Spacer(Modifier.weight(1f))
             if (value != null) Text(value, color = c.textSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))

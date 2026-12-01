@@ -122,7 +122,7 @@ internal fun BotPageView(bot: BotRecord, store: BotModeStore, nav: BotNavigator,
         }
         BotReportCardSection(bot)
         RowGroup {
-            NavRow("Model", DesignR.drawable.ph_cpu, summary?.model?.split("/")?.lastOrNull()?.takeIf { it.isNotBlank() } ?: bot.modelShort, "botPageModel", last = false) { nav.open(BotRoute.Settings(bot.id)) }
+            BotModelRow(bot, backend, nav, onChanged = { scope.launch { store.refreshAgents() } }, testTag = "botPageModel", last = false)
             NavRow("Threads", com.allternit.core.design.R.drawable.ph_chat_circle, "${store.openThreadCount(bot.id)} open", "botPageThreads", last = false) { onOpenThreads?.invoke() ?: nav.open(BotRoute.BotHome(bot.id, BotHomeTab.Threads)) }
             NavRow("Tasks", com.allternit.core.design.R.drawable.ph_list, if (waiting > 0) "$working working · $waiting need you" else "$working working", "botPageTasks", last = false) { onOpenTasks?.invoke() ?: nav.open(BotRoute.Tasks(bot.id)) }
             NavRow("Routines", com.allternit.core.design.R.drawable.ph_clock, routinesOn?.let { "$it on" }, "botPageRoutines", last = false) { nav.open(BotRoute.BotHome(bot.id, BotHomeTab.Routines)) }
@@ -184,7 +184,7 @@ internal fun BotHomeTabsScreen(bot: BotRecord, initial: BotHomeTab, host: BotsHo
                 BotHomeTab.Artifacts -> BotArtifactsList(bot, host)
                 BotHomeTab.Routines -> BotRoutinesView(bot)
                 BotHomeTab.Memory -> BotMemoryView(bot, nav, host.backend)
-                BotHomeTab.Config -> AgentDetailView(bot, store, nav)
+                BotHomeTab.Config -> AgentDetailView(bot, store, nav, host)
             }
         }
     } }
@@ -396,7 +396,7 @@ internal fun BotChannelsView(bot: BotRecord) {
         loading = false
     }
     LaunchedEffect(bot.id) { load() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp).testTag("botChannels")) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberDockSourceScrollState()).padding(vertical = 8.dp).testTag("botChannels")) {
         if (!ListState(loading, error, channels.isEmpty(), "Couldn't load channels", "No messaging connections yet.", com.allternit.core.design.EmptyArtKind.Envelope) { scope.launch { load() } }) {
             RowGroup {
                 channels.forEachIndexed { i, ch ->

@@ -640,6 +640,45 @@ fun BotBrainPickerSheet(bot: BotRecord, host: BotsHost?, onDismiss: () -> Unit, 
     }, onDismiss = onDismiss, onPick = {})
 }
 
+/**
+ * The bot's Model row (FEEDBACK 94): runtime · brain, opening the same Runtime · Brain · Bot sheet the composer chip
+ * opens ([com.allternit.feature.bots.runtimes.RuntimeSheet]), scoped to this bot. A pick saves to the bot like the chips do.
+ */
+@Composable
+internal fun BotModelRow(bot: BotRecord, backend: com.allternit.feature.chat.ChatBackend?, nav: BotNavigator, onChanged: () -> Unit, testTag: String, last: Boolean = true, onOpenConnections: (() -> Unit)? = null) {
+    val agent = com.allternit.feature.bots.runtimes.rememberBotAgentState(bot) { id -> nav.open(BotRoute.Page(id)) }
+    val registry by RuntimeRegistry.state.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var brains by remember { mutableStateOf<List<BrainOption>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(bot.id) {
+        brains = loadModels(backend).first.filter { !it.provider.startsWith("openrouter") }
+            .map { m -> BrainOption(m.provider, if (m.provider == "ondevice" || '/' !in m.id) m.id else m.id.substringAfter('/'), m.name.ifEmpty { m.id }) }
+            .distinctBy { it.key }
+        loading = false
+    }
+    val model = AgentLayersModel(
+        botBrain = agent.botBrain, agentView = agent.agentView, runtimes = registry.runtimes.ifEmpty { listOf(BUILT_IN_ALLTERNIT) }, brains = brains,
+        bots = agent.bots, botId = bot.id, botName = bot.displayName, locked = agent.connected, vendorName = agent.vendor,
+    )
+    val summary = listOf(model.runtimeName, model.brainName).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { if (bot.model.isEmpty()) "Default" else bot.modelShort }
+    NavRow("Model", com.allternit.core.design.R.drawable.ph_cpu, summary, testTag, last = last) { open = true }
+    if (open) {
+        val notice = when (val s = registry) {
+            is RegistryState.Stale -> RegistryNotice("Couldn't load the latest runtimes. Showing the saved list. ${s.message}") { scope.launch { RuntimeRegistry.load(context, force = true) } }
+            is RegistryState.Error -> RegistryNotice("Couldn't load the runtimes. ${s.message}") { scope.launch { RuntimeRegistry.load(context, force = true) } }
+            else -> null
+        }
+        com.allternit.feature.bots.runtimes.RuntimeSheet(
+            model, onDismiss = { open = false; onChanged() }, onChange = { ch -> agent.apply(ch) },
+            note = agent.note, registryNotice = notice, brainsLoading = loading, onOpenConnections = onOpenConnections,
+            onPickBot = { open = false; agent.onOpenBot(bot.id) },
+        )
+    }
+}
+
 /** New from Template (iOS AgentTemplateSheet): pick one, confirm, create with the default model. */
 @Composable
 fun AgentTemplateSheet(onDismiss: () -> Unit, teamStarter: TeamTemplateStarter? = null, onConfirm: (AgentTemplate) -> Unit) {

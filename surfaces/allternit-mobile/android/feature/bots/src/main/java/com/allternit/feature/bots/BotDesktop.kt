@@ -235,7 +235,7 @@ internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Bool
             }
         }
     }
-    if (embedded) Box(Modifier.fillMaxSize().testTag("botComputerScreen")) { body() } else BotScreen("Computer", nav, testTag = "botComputerScreen", content = body)
+    if (embedded) Box(Modifier.fillMaxSize().testTag("botComputerScreen")) { body() } else BotScreen("Computer", nav, subtitle = bot.displayName, testTag = "botComputerScreen", dock = true, content = body)
     viewing?.let { status ->
         Dialog(onDismissRequest = { viewing = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             BotDesktopView(bot, status, onClose = { viewing = null })
