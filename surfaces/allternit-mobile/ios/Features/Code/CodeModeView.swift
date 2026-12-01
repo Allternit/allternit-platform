@@ -334,7 +334,7 @@ struct CodeModeView: View {
     private func headerTitle(ink: Color) -> some View {
         if shellOpen {
             ShellHeaderTitle(ink: ink)
-        } else if inThread && !emptySession {
+        } else if inThread && !emptySession && !terminalLook {
             Menu {
                 // I21: jump to any session.
                 ForEach(codeSessions.prefix(15)) { session in
@@ -478,7 +478,7 @@ struct CodeModeView: View {
         if let prompt = thread?.initialPrompt, !prompt.isEmpty {
             return prompt.prefix(1).uppercased() + prompt.dropFirst()
         }
-        return "New session"
+        return "Gizzi Code"
     }
 
     /// The session's panes (pane-manager `CODE_PANE_STRIP` plus the session

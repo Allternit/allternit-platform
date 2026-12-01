@@ -56,6 +56,7 @@ struct CodeLaunchComposer: View {
             CodePromptEdge(strong: isFocused, terminal: terminal, isRunning: isRunning, usage: lastRunUsage,
                            context: contextState,
                            showsMeter: contextBarRaw != CodeContextBarPosition.above.rawValue,
+                           sessionId: sessionId,
                            onPair: { showsPairing = true })
                 .zIndex(1)
             HStack(alignment: .bottom, spacing: 4) {
@@ -241,25 +242,42 @@ private struct CodePromptEdge: View {
     @ObservedObject var context: CodeContextState
     /// False while the context bar sits above the prompt.
     var showsMeter: Bool = true
+    /// The thread's session: its runtime picks the chip's name and logo.
+    var sessionId: String? = nil
     var onPair: () -> Void = {}
 
     @StateObject private var modelStore = ModelStore.shared
     @StateObject private var environmentStore = EnvironmentStore.shared
     @ObservedObject private var relay = RuntimeRelayStore.shared
+    @ObservedObject private var registry = RuntimeRegistryStore.shared
+    @ObservedObject private var sessionsStore = ShellSessionsStore.shared
     @State private var showsRuntimeBrain = false
     @State private var showsComputer = false
 
-    /// Cloud shows the runtime it runs on; local is "This computer".
+    /// Cloud shows the runtime it runs on; local is "This computer". Long
+    /// names are shortened ("Mac", "Cloud", "Mac 2") so the brain never clips.
     private var computerName: String {
         if environmentStore.environment == .cloud {
             guard let device = relay.activeDevice else { return "Cloud" }
-            return device.name.isEmpty ? "Allternit runtime" : device.name
+            return CodeComputerName.short(device, among: CodeComputers.list(relay.devices))
         }
         return "This computer"
     }
 
+    /// The session's runtime (FIX-1201 85): its registry entry, else Gizzi
+    /// (a terminal session, or one with no recorded runtime).
+    private var sessionRuntime: (id: String, name: String) {
+        let harness = sessionsStore.session(id: sessionId)?.sourceHarness
+        if let harness, harness != "gizzi-tui" {
+            let entry = registry.runtimes.first { $0.legacy?.harness == harness } ?? registry.runtime(harness)
+            if let entry { return (entry.id, entry.name) }
+            return (harness, harness)
+        }
+        return ("gizzi", "gizzi")
+    }
+
     /// This computer, on the top rule's right beside the model; opens the
-    /// environment sheet.
+    /// environment sheet. It gives up room first (priority below the chip).
     private var computerButton: some View {
         Button { showsComputer = true } label: {
             HStack(spacing: 3) {
@@ -269,13 +287,14 @@ private struct CodePromptEdge: View {
                     .font(.system(size: 11, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 84, alignment: .leading)
+                    .frame(maxWidth: 64, alignment: .leading)
             }
             .foregroundColor(ink.secondary)
             .frame(minHeight: 36)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .layoutPriority(-1)
         .accessibilityLabel("Computer: \(computerName)")
     }
 
@@ -315,13 +334,14 @@ private struct CodePromptEdge: View {
             DashedHairline(strong: strong, terminal: terminal).frame(minWidth: 8)
             computerButton
             RuntimeBrainChip(
-                runtimeId: "gizzi",
-                runtimeName: "gizzi",
+                runtimeId: sessionRuntime.id,
+                runtimeName: sessionRuntime.name,
                 brainName: modelLabel,
                 state: chipState,
                 warning: chipState == .needsStep ? "Pair a computer" : nil,
                 action: { showsRuntimeBrain = true }
             )
+            .layoutPriority(1)
             DashedHairline(strong: strong, terminal: terminal).frame(width: 10)
         }
         .frame(height: 36)
@@ -923,5 +943,30 @@ private struct CodePermissionSheet: View {
         .padding(.horizontal, 10)
         .padding(.top, 24)
         .background(Color("BgPanel"))
+    }
+}
+
+/// A short computer name for tight lines: "Mac", "iPhone", "PC", "Cloud",
+/// else the first word; a number follows when two computers share the short
+/// name ("Mac 2"). The full name stays in the accessibility label and sheets.
+enum CodeComputerName {
+    static func short(_ device: RelayRuntimeDevice, among devices: [RelayRuntimeDevice]) -> String {
+        let base = baseName(device)
+        let same = devices.filter { baseName($0) == base }
+        guard same.count > 1, let index = same.firstIndex(where: { $0.id == device.id }) else { return base }
+        return "\(base) \(index + 1)"
+    }
+
+    private static func baseName(_ device: RelayRuntimeDevice) -> String {
+        let full = device.displayName
+        let label = "\(full) \(device.platform ?? "") \(device.runtimeType)".lowercased()
+        if label.contains("cloud") { return "Cloud" }
+        if label.contains("iphone") { return "iPhone" }
+        if label.contains("ipad") { return "iPad" }
+        if label.contains("mac") || label.contains("darwin") { return "Mac" }
+        if label.contains("windows") || label.contains("win32") { return "PC" }
+        if label.contains("linux") { return "Linux" }
+        let first = full.split(separator: " ").first.map(String.init) ?? full
+        return String(first.prefix(10))
     }
 }
