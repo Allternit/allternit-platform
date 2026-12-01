@@ -172,9 +172,12 @@ struct ComposerView: View {
         !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachmentStore.attachments.isEmpty
     }
 
-    /// The deck band shows (it is folded at rest). Hosts with no deck never.
+    /// The deck band always shows on a host with a deck, as on Desktop (item
+    /// 64): it no longer folds. A saved fold hid it with no way back from the
+    /// rest pill, which is why "the deck doesn't connect / is missing" kept
+    /// coming back.
     private var deckBandOpen: Bool {
-        deckOpen(folded: deck == .full ? launchDeckFolded : deckFolded)
+        deck != .none
     }
 
     private var forcedDeckOpen: Bool {
@@ -316,8 +319,6 @@ struct ComposerView: View {
                     onTemplates: onTemplates, border: trayBorder
                 )
                     .zIndex(0)
-                    // With no tab while open, VoiceOver folds it from here.
-                    .accessibilityAction(named: Text("Hide tools")) { setDeckFolded(true) }
                     .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
             }
             }
@@ -678,9 +679,6 @@ struct ComposerView: View {
         HStack(spacing: 6) {
             if showsAttach { plusButton(size: 44) }
             // Permission (Auto · Ask · Read-only) lives in the + sheet (C2).
-            if deck != .none, !isTerminal {
-                toolsButton
-            }
             // Play lives in the + sheet now; the button stays mounted, hidden.
             gamesButton
                 .opacity(0)
@@ -692,18 +690,6 @@ struct ComposerView: View {
 
             sendSlot
         }
-    }
-
-    private var toolsButton: some View {
-        Button { setDeckFolded(deckBandOpen) } label: {
-            Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(deckBandOpen ? "Hide tools" : "Tools")
     }
 
     /// Play (the waiting games): beside Tools when expanded, hidden at rest.
