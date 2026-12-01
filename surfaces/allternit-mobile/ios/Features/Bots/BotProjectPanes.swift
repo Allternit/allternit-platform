@@ -1109,7 +1109,7 @@ struct ProjectSettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            DockingTitleList(title: "Project settings", grouped: true) {
                 Section("Appearance") {
                     Button("Background") { appearanceOpen = true }
                         .foregroundColor(Color("TextPrimary"))
@@ -1132,6 +1132,7 @@ struct ProjectSettingsSheet: View {
             }
             .navigationTitle("Project settings")
             .navigationBarTitleDisplayMode(.inline)
+            .dockSheetBar(leadingText: true, trailingText: true)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

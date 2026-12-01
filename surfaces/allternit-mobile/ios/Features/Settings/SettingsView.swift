@@ -88,6 +88,7 @@ struct SettingsView: View {
             .phoneTopSearch(active: $searching, query: $searchQuery, placeholder: "Search settings")
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .phoneToolbarDock(icons: 2)
             // The sheet's root has ✕ only, never a ‹ (the PWA's SettingsHome).
             .navigationBarBackButtonHidden(true)
             // Pushed pages show a bare ‹ like the PWA's CaretLeft, not "‹ Settings".

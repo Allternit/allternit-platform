@@ -107,6 +107,12 @@ struct OverviewCardItem: Identifiable {
 enum OverviewDeck {
     static let width: CGFloat = 226
     static var height: CGFloat { min(540, max(360, UIScreen.main.bounds.height * 0.56)) }
+
+    /// Session deck cards (FEEDBACK 45: long and squarer, not a tall thin
+    /// strip): w = min(screen - 64, 320), h = round(w x 1.2), so 320 x 384 on
+    /// a 402 pt phone. Home's Sessions view and the bot thread overviews.
+    static var sessionWidth: CGFloat { min(UIScreen.main.bounds.width - 64, 320) }
+    static var sessionHeight: CGFloat { (sessionWidth * 1.2).rounded() }
 }
 
 /// The same three layouts every overview has: one-line rows, a two-column
@@ -143,7 +149,7 @@ struct OverviewCards<Leading: View>: View {
                     ForEach(items) { item in
                         Button { onOpen(item) } label: { card(item, tall: true) }
                             .buttonStyle(.plain)
-                            .frame(width: OverviewDeck.width, height: OverviewDeck.height)
+                            .frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight)
                     }
                 }
                 .padding(.horizontal, 16)

@@ -215,6 +215,15 @@ struct ArtifactsLibraryView: View {
         .task {
             // `-calm-artifacts-filter=<kind>` / `-calm-artifacts-list` (DEBUG only).
             if launchArgumentEnabled("calm-artifacts-list") { layoutRaw = LibraryLayout.list.rawValue }
+            // `-calm-artifacts-layout <list|grid|deck>`: capture each layout (FEEDBACK 46).
+            if let value = launchArgumentValue("calm-artifacts-layout"), let pick = LibraryLayout(stored: value) {
+                layoutRaw = pick.rawValue
+            }
+            // `-calm-artifacts-studio <docs|sheets|slides|design|...>`: open that
+            // mode's editor from this pane (FEEDBACK 58 capture).
+            if let value = launchArgumentValue("calm-artifacts-studio"), let kind = ArtifactStudioKind(rawValue: value) {
+                start(kind)
+            }
             if let value = launchArgumentValue("calm-artifacts-filter"), let kind = ArtifactTileFilter.kind(fromArgument: value) {
                 store.kind = kind
                 await store.reload()
@@ -369,9 +378,17 @@ struct ArtifactsLibraryView: View {
     private func startMode(_ kind: ArtifactStudioKind, _ mode: ChatDeckMode) {
         Haptics.light()
         let can = ItCanStore.shared.choices(for: mode.entry)
+        let picked = Date()
         Task {
             do {
-                studio = try await launcher.launch(kind, can: can, recordKind: mode.entry.id == "app" ? "app" : nil)
+                let session = try await launcher.launch(kind, can: can, recordKind: mode.entry.id == "app" ? "app" : nil)
+                // FEEDBACK 58: the + New sheet is still sliding away when a
+                // fast launch returns, and SwiftUI drops a full-screen cover
+                // asked for during that dismissal, so the editor never
+                // opened. Present it once the sheet is gone.
+                let left = 0.45 - Date().timeIntervalSince(picked)
+                if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
+                studio = session
             } catch is CancellationError {
                 return
             } catch {
@@ -791,14 +808,17 @@ struct ArtifactsLibraryView: View {
                 ForEach(artifacts) { tile($0) }
             }
         case .deck:
+            // FEEDBACK 46: paged cards 280 wide with a 180 pt picture (Android
+            // ArtifactsLibrary reference), as tall as their content, not a
+            // tall strip with the card floating in it.
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(artifacts) { tile($0).frame(width: OverviewDeck.width, height: OverviewDeck.height) }
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(artifacts) { tile($0).frame(width: ArtifactLibraryCard.deckWidth) }
                 }
                 .scrollTargetLayout()
             }
             .scrollTargetBehavior(.viewAligned)
-            .frame(height: OverviewDeck.height)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -862,7 +882,7 @@ struct ArtifactsLibraryView: View {
 
     private var skeleton: some View {
         let count = layout == .grid ? 6 : layout == .deck ? 2 : 5
-        let height: CGFloat = layout == .grid ? 190 : layout == .deck ? 260 : 90
+        let height: CGFloat = layout == .grid ? 190 : layout == .deck ? 256 : 90
         return Group {
             if layout == .grid {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -942,6 +962,14 @@ private struct ArtifactLibraryCard: View {
     let onDelete: () -> Void
 
     @State private var confirmDelete = false
+
+    /// Picture sizes per layout (FEEDBACK 46, same as Android
+    /// ArtifactsLibrary.kt): List row 58, Grid (2 columns) 110, Deck 180 on
+    /// a 280 wide card.
+    static let listThumb: CGFloat = 58
+    static let gridThumb: CGFloat = 110
+    static let deckThumb: CGFloat = 180
+    static let deckWidth: CGFloat = 280
 
     private var isApp: Bool { appRow != nil }
 
@@ -1047,7 +1075,7 @@ private struct ArtifactLibraryCard: View {
     private var horizontal: some View {
         HStack(spacing: 12) {
             thumbnail
-                .frame(width: 96, height: 58)
+                .frame(width: 96, height: Self.listThumb)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary.title)
@@ -1071,7 +1099,7 @@ private struct ArtifactLibraryCard: View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
                 thumbnail
-                    .frame(height: layout == .deck ? OverviewDeck.height * 0.6 : 110)
+                    .frame(height: layout == .deck ? Self.deckThumb : Self.gridThumb)
                 HStack {
                     badge
                     Spacer()
