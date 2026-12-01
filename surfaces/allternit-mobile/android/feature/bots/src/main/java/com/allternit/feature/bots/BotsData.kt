@@ -839,6 +839,11 @@ internal object BotAttachments {
         if (files.size > MAX) return BotsResult.Failed("You can send up to $MAX files at a time.")
         val refs = mutableListOf<AttachmentRef>()
         for (a in files) {
+            // A GitHub link has no bytes on the phone: it goes into the message text, never through upload.
+            if (a.kind == "github" && a.bytes == null) {
+                a.uri?.let { refs += AttachmentRef(url = it, mediaType = LINK_TYPE, name = a.name) }
+                continue
+            }
             val failed = BotsResult.Failed("Couldn't upload ${a.name}. Check the connection and try again.")
             val (bytes, mediaType) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { read(resolver, a) } ?: return failed
             val r = backend.upload(a.name, mediaType, bytes)
@@ -848,8 +853,16 @@ internal object BotAttachments {
         return BotsResult.Ok(refs)
     }
 
-    /** Adds `attachments` to a hand-built message body; nothing when there are no files. */
-    fun addTo(body: kotlinx.serialization.json.JsonObjectBuilder, refs: List<AttachmentRef>) {
+    /** Marks a ref that is a web link, not an upload: [addTo] writes it into the message text as "Attached link: <url>". */
+    private const val LINK_TYPE = "text/x-attached-link"
+
+    /** Adds `attachments` to a hand-built message body (call after `text` is set); links are appended to the text instead. */
+    fun addTo(body: kotlinx.serialization.json.JsonObjectBuilder, allRefs: List<AttachmentRef>) {
+        val (links, refs) = allRefs.partition { it.mediaType == LINK_TYPE }
+        if (links.isNotEmpty()) {
+            val prior = (body.put("text", JsonPrimitive("")) as? JsonPrimitive)?.contentOrNull.orEmpty()
+            body.put("text", (listOf(prior).filter { it.isNotEmpty() } + links.map { "Attached link: ${it.url}" }).joinToString("\n"))
+        }
         if (refs.isEmpty()) return
         body.put("attachments", JsonArray(refs.map { r ->
             buildJsonObject { put("url", r.url); put("mediaType", r.mediaType); put("name", r.name) }

@@ -300,8 +300,16 @@ fun CoordinatorComposer(sending: Boolean, onSend: suspend (text: String, files: 
         files = (files + uris.filter { it !in files }).take(CoordinatorClient.MAX_FILES)
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (files.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            files.forEach { u ->
+        // Pictures are the same 56 dp thumbnails as the main composer (plain: upload happens at send); other files stay chips.
+        val pictures = files.filter { u -> context.contentResolver.getType(u)?.startsWith("image/") == true }
+        if (pictures.isNotEmpty()) com.allternit.core.design.AttachmentThumbStrip(
+            items = pictures.map { u -> com.allternit.core.design.ThumbItem(u.toString(), CoordinatorClient.fileName(context, u), u.toString(), null) },
+            onRemove = { t -> if (!busy) files = files.filter { it.toString() != t.id } },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        val others = files - pictures.toSet()
+        if (others.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            others.forEach { u ->
                 Row(
                     Modifier.clip(RoundedCornerShape(14.dp)).background(c.fillNeutral).border(1.dp, c.borderSubtle, RoundedCornerShape(14.dp)).padding(start = 10.dp, end = 4.dp).heightIn(min = 32.dp),
                     verticalAlignment = Alignment.CenterVertically,

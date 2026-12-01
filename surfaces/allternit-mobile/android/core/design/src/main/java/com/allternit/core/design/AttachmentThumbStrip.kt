@@ -1,4 +1,4 @@
-package com.allternit.feature.shell
+package com.allternit.core.design
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -37,17 +37,18 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.allternit.core.design.AllternitTheme
-import com.allternit.core.design.DitherStage
-import com.allternit.core.design.DotField
-import com.allternit.core.design.DotFieldMode
-import com.allternit.feature.chat.AttachmentUploadState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Photos, camera shots and sketches show as thumbnails; files and GitHub links stay text pills. */
-internal val ComposerAttachment.isImage: Boolean
-    get() = kind == "photo" || kind == "camera" || (kind != "artifact" && mediaType?.startsWith("image/") == true)
+/** One picture in the strip: bytes (camera) or a content uri string. */
+data class ThumbItem(val id: String, val name: String, val uri: String?, val bytes: ByteArray?)
+
+/** Upload state of a thumbnail; no entry means a plain picture. */
+sealed interface ThumbState {
+    data object Uploading : ThumbState
+    data object Uploaded : ThumbState
+    data class Failed(val message: String? = null) : ThumbState
+}
 
 /**
  * The staged pictures above the editor: 56 dp thumbnails. While a picture uploads it plays the H1 halftone reveal
@@ -55,11 +56,11 @@ internal val ComposerAttachment.isImage: Boolean
  * picture and shows a retry glyph; the whole thumbnail is the retry target. Pending (no early upload) is the plain picture.
  */
 @Composable
-internal fun AttachmentThumbStrip(
-    items: List<ComposerAttachment>,
-    uploads: Map<String, AttachmentUploadState>,
-    onRemove: (ComposerAttachment) -> Unit,
-    onRetry: (String) -> Unit,
+fun AttachmentThumbStrip(
+    items: List<ThumbItem>,
+    uploads: Map<String, ThumbState> = emptyMap(),
+    onRemove: (ThumbItem) -> Unit,
+    onRetry: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -71,7 +72,7 @@ internal fun AttachmentThumbStrip(
 }
 
 @Composable
-private fun Thumb(a: ComposerAttachment, state: AttachmentUploadState?, onRemove: () -> Unit, onRetry: () -> Unit) {
+private fun Thumb(a: ThumbItem, state: ThumbState?, onRemove: () -> Unit, onRetry: () -> Unit) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     var bitmap by remember(a.id) { mutableStateOf<Bitmap?>(null) }
@@ -86,12 +87,12 @@ private fun Thumb(a: ComposerAttachment, state: AttachmentUploadState?, onRemove
             }.getOrNull()
         }
     }
-    val failed = state as? AttachmentUploadState.Failed
+    val failed = state as? ThumbState.Failed
     val shape = RoundedCornerShape(8.dp)
     val label = when (state) {
-        is AttachmentUploadState.Failed -> "Upload failed, ${a.name}. Tap to retry."
-        AttachmentUploadState.Uploading -> "Uploading ${a.name}"
-        is AttachmentUploadState.Uploaded -> "${a.name}, uploaded"
+        is ThumbState.Failed -> "Upload failed, ${a.name}. Tap to retry."
+        ThumbState.Uploading -> "Uploading ${a.name}"
+        ThumbState.Uploaded -> "${a.name}, uploaded"
         else -> a.name
     }
     Box(Modifier.size(56.dp)) {
@@ -102,12 +103,12 @@ private fun Thumb(a: ComposerAttachment, state: AttachmentUploadState?, onRemove
         ) {
             val bmp = bitmap
             if (bmp != null) when (state) {
-                AttachmentUploadState.Uploading -> DotField(DotFieldMode.Halftone(bmp, fraction = null), Modifier.fillMaxSize())
-                is AttachmentUploadState.Uploaded -> DotField(DotFieldMode.Halftone(bmp, fraction = null, stage = DitherStage.Saving), Modifier.fillMaxSize())
-                is AttachmentUploadState.Failed -> {
+                ThumbState.Uploading -> DotField(DotFieldMode.Halftone(bmp, fraction = null), Modifier.fillMaxSize())
+                ThumbState.Uploaded -> DotField(DotFieldMode.Halftone(bmp, fraction = null, stage = DitherStage.Saving), Modifier.fillMaxSize())
+                is ThumbState.Failed -> {
                     Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().alpha(0.45f), contentScale = ContentScale.Crop)
                     Box(Modifier.align(Alignment.Center).size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-                        Icon(painterResource(com.allternit.core.design.R.drawable.ph_arrow_clockwise), contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(painterResource(R.drawable.ph_arrow_clockwise), contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                 }
                 else -> Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -119,7 +120,7 @@ private fun Thumb(a: ComposerAttachment, state: AttachmentUploadState?, onRemove
             contentAlignment = Alignment.Center,
         ) {
             Box(Modifier.size(18.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
-                Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                Icon(painterResource(R.drawable.ph_x), contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
             }
         }
     }
