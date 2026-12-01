@@ -1160,16 +1160,21 @@
     },
     {
       "id": "feature:project-delegate",
-      "label": "Project Delegate board",
+      "label": "Project Delegate (work views)",
       "product": "product:ai-allternit",
       "status": "live",
-      "description": "A project's to-do list handed to its bots, shown as a board of To do, Working, Needs you and Done (latest 20) with card details: drag a task onto a bot or use Assign to, drag Ready for review onto Done to resolve, one task at a time per bot, Auto gives tasks to whoever is free first, cost and time shown as estimates. On phones a switch shows one column at a time.",
+      "description": "A project's to-do list handed to any worker: bots, subagents Al starts for the project, terminal agents (Codex / Claude Code / Gizzi in a Factory pane, result collected by the Factory) and vendor agents. Delegate switches between By worker (one lane per worker with kind, load and cost, a Not handed out tray on top) and List. Calm cards open a detail view; short results get Approve on the card, documents get Review (Approve / Ask for changes / Open thread), chosen by the server's resultKind. Assign is grouped by worker kind with Let Al start a new subagent. The steps graph and thread rows show the same approval and Waits for state. Same on Desktop, web, phone layout, PWA, iOS, Android and Gizzi (/projects delegate | assign | steps).",
       "touches": [
         "allternit-ai/src/components/threads",
         "allternit-ai/src/lib/bots",
         "allternit-ai/src/views/project",
         "allternit/cmd/allternit-api/src/delegate_*",
-        "allternit/cmd/allternit-api/src/coordinator_*"
+        "allternit/cmd/allternit-api/src/coordinator_*",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots",
+        "allternit/surfaces/allternit-mobile/android/feature/projects",
+        "allternit/surfaces/allternit-mobile/android/feature/bots",
+        "allternit/cmd/gizzi-code/src/cli/work",
+        "allternit/cmd/allternit-api/src/thread_routes.rs"
       ],
       "decisions": [
         {
@@ -1179,10 +1184,16 @@
         {
           "on": "2026-10-24",
           "note": "Eoj: BoardUI look pass — the per-bot lanes became a light four-column board (To do, Working, Needs you, Done) built from thread status (delegateColumn), with a Bots list under it, card details in the pane, and Ready for review → Done as the only column drag (threadApi.resolve). Board API lanes return open task threads only (ai #807)."
+        },
+        {
+          "on": "2026-12-01",
+          "note": "Eoj approved the work views design (By worker + List switch, no four-column board; Delegate means any worker, not just bots; calm cards + detail; hybrid Approve/Review; steps graph; threads keep hover behaviour; standard loading/error/empty) and the original-way build (no prototype port). Terminal agents: T1-full, the Factory engine collects the pane result. Contract: workers[] with kind/assignable/costBasis, assign by workerId (botId alias kept) or startSubagent, resultKind on threads; no migration."
         }
       ],
       "evidence": [
-        "allternit/surfaces/docs/guides/project-delegate.mdx"
+        "allternit/surfaces/docs/guides/project-delegate.mdx",
+        "allternit/surfaces/docs/guides/bot-threads.mdx",
+        "allternit/surfaces/docs/guides/project-coordination.mdx"
       ]
     },
     {
