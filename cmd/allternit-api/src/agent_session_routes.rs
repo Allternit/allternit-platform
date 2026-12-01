@@ -306,6 +306,11 @@ struct SendMessageBody {
     /// which owns the per-turn past-chats block; absent means gizzi's default (on).
     #[serde(default)]
     memory_search: Option<bool>,
+    /// Composer files: `[{ url?, dataBase64?, mediaType, name? }]` (the
+    /// `/api/agent-chat` AttachmentRef shape). Each becomes a file part on the
+    /// turn; absent on older clients.
+    #[serde(default)]
+    attachments: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -1721,7 +1726,9 @@ async fn send_message(
 
     label_owner_turn(&state.db, user.as_ref().map(|u| u.0.user_id.as_str()), credential.is_some(), &session_id, &body);
 
-    if let Some(resp) = crate::gateway_runner::intercept_message(&session_id, &body.text, body.metadata.as_ref()).await {
+    // A vendor runtime takes text only: it gets the file names, never a silent drop.
+    let vendor_text = with_attached_files_line(&body.text, body.attachments.as_ref());
+    if let Some(resp) = crate::gateway_runner::intercept_message(&session_id, &vendor_text, body.metadata.as_ref()).await {
         return resp;
     }
     let client = gizzi_client(&headers);
@@ -2341,6 +2348,7 @@ fn send_message_payload(body: &SendMessageBody) -> serde_json::Value {
         part["metadata"] = json!({ "source": source });
     }
     let mut payload = json!({ "parts": [part] });
+    append_file_parts(&mut payload, body.attachments.as_ref());
     if let Some(model) = select_model(body.metadata.as_ref()) {
         payload["model"] = model;
     }
@@ -2375,6 +2383,92 @@ fn send_message_payload(body: &SendMessageBody) -> serde_json::Value {
         }
     }
     payload
+}
+
+/// Composer files → gizzi file parts after the turn's text part (the same
+/// mapping and caps as `/api/agent-chat`).
+fn append_file_parts(payload: &mut serde_json::Value, attachments: Option<&serde_json::Value>) {
+    let files = crate::gizzi_chat_stream::attachment_file_parts(attachments);
+    if files.is_empty() {
+        return;
+    }
+    if let Some(parts) = payload.get_mut("parts").and_then(serde_json::Value::as_array_mut) {
+        parts.extend(files);
+    }
+}
+
+/// "Attached files: a.png, b.pdf" for the files a message carries (the same
+/// set `attachment_file_parts` keeps; a file with no name shows its media
+/// type). `None` without files.
+pub(crate) fn attached_files_line(attachments: Option<&serde_json::Value>) -> Option<String> {
+    let names: Vec<String> = crate::gizzi_chat_stream::attachment_file_parts(attachments)
+        .iter()
+        .map(|part| {
+            part["filename"]
+                .as_str()
+                .filter(|n| !n.trim().is_empty())
+                .or_else(|| part["mime"].as_str())
+                .unwrap_or("file")
+                .to_string()
+        })
+        .collect();
+    (!names.is_empty()).then(|| format!("Attached files: {}", names.join(", ")))
+}
+
+/// `text` for a runtime that takes text only (an Agent Gateway vendor): the
+/// files can't go with it, so the turn names them instead of dropping them
+/// silently.
+pub(crate) fn with_attached_files_line(text: &str, attachments: Option<&serde_json::Value>) -> String {
+    match attached_files_line(attachments) {
+        Some(line) => format!("{text}\n\n[{line}. This runtime takes text only, so the files were not passed on.]"),
+        None => text.to_string(),
+    }
+}
+
+/// Files bound for a session placed on another computer. An upload path
+/// (`/api/v1/uploads/:id`) is stored on THIS server; the other computer's
+/// gizzi resolves such paths against its own API (`upload-part.ts`
+/// `platformFetch`), which doesn't have the file. So each one travels inline
+/// as `dataBase64` (with its stored name and media type), up to the same
+/// inline budget `attachment_file_parts` allows. Other refs (data:, http(s))
+/// pass unchanged; an upload this server can't read stays a path.
+pub(crate) fn inline_upload_refs(attachments: &serde_json::Value) -> serde_json::Value {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let Some(items) = attachments.as_array() else { return attachments.clone() };
+    let mut inline_chars = 0usize;
+    serde_json::Value::Array(
+        items
+            .iter()
+            .map(|item| {
+                let id = item.get("url").and_then(|v| v.as_str()).and_then(|u| u.strip_prefix("/api/v1/uploads/"));
+                let Some((bytes, stored_name, stored_type)) = id.and_then(crate::upload_routes::read_upload) else {
+                    return item.clone();
+                };
+                let data = STANDARD.encode(&bytes);
+                inline_chars += data.len();
+                if inline_chars > crate::gizzi_chat_stream::MAX_INLINE_ATTACHMENT_CHARS {
+                    return item.clone();
+                }
+                let media_type = item.get("mediaType").and_then(|v| v.as_str()).unwrap_or(&stored_type);
+                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or(&stored_name);
+                json!({ "dataBase64": data, "mediaType": media_type, "name": name })
+            })
+            .collect(),
+    )
+}
+
+/// A `POST /agent-sessions/:id/messages` body on its way to the computer a
+/// session is placed on (`placement::passthrough`): upload paths inlined per
+/// [`inline_upload_refs`]. `None` = forward the body unchanged.
+pub(crate) fn inline_forwarded_message_body(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut body: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let refs = body.get("attachments").filter(|a| a.as_array().is_some_and(|a| !a.is_empty()))?;
+    let inlined = inline_upload_refs(refs);
+    if &inlined == refs {
+        return None;
+    }
+    body["attachments"] = inlined;
+    serde_json::to_vec(&body).ok()
 }
 
 async fn abort_session(
@@ -3747,6 +3841,47 @@ mod send_message_payload_tests {
         assert!(payload.get("noReply").is_none());
         assert!(payload["parts"][0].get("metadata").is_none());
         assert_eq!(payload["parts"][0]["text"], "hi");
+        assert_eq!(payload["parts"].as_array().unwrap().len(), 1, "no attachments, no file parts");
+    }
+
+    #[test]
+    fn attached_files_land_as_file_parts_after_the_text() {
+        let payload = send_message_payload(&body(serde_json::json!({
+            "text": "What is in this?",
+            "attachments": [
+                { "url": "/api/v1/uploads/abc123", "mediaType": "image/png", "name": "menu.png" },
+                { "dataBase64": "JVBERi0=", "mediaType": "application/pdf", "name": "costs.pdf" }
+            ]
+        })));
+        assert_eq!(
+            payload["parts"],
+            serde_json::json!([
+                { "type": "text", "text": "What is in this?" },
+                { "type": "file", "url": "/api/v1/uploads/abc123", "mime": "image/png", "filename": "menu.png" },
+                { "type": "file", "url": "data:application/pdf;base64,JVBERi0=", "mime": "application/pdf", "filename": "costs.pdf" }
+            ])
+        );
+    }
+
+    #[test]
+    fn a_text_only_runtime_gets_the_file_names_not_a_silent_drop() {
+        let files = serde_json::json!([
+            { "url": "/api/v1/uploads/abc123", "mediaType": "image/png", "name": "menu.png" },
+            { "url": "data:image/jpeg;base64,AAAA", "mediaType": "image/jpeg" }
+        ]);
+        let text = super::with_attached_files_line("Read this", Some(&files));
+        assert!(text.starts_with("Read this\n\n[Attached files: menu.png, image/jpeg."), "{text}");
+        assert_eq!(super::with_attached_files_line("Read this", None), "Read this");
+    }
+
+    #[test]
+    fn a_forwarded_body_keeps_non_upload_refs_and_no_files_means_unchanged() {
+        // No attachments, or none that are uploads on this server: forwarded as is.
+        assert!(super::inline_forwarded_message_body(br#"{"text":"hi"}"#).is_none());
+        assert!(super::inline_forwarded_message_body(
+            br#"{"text":"hi","attachments":[{"url":"data:image/png;base64,AAAA","mediaType":"image/png"}]}"#
+        )
+        .is_none());
     }
 
     #[test]
@@ -4361,7 +4496,14 @@ pub(crate) fn gizzi_message_error(body: &[u8]) -> Option<String> {
 
 /// Run one user turn in a session and return the assistant's text.
 pub(crate) async fn send_bot_turn(db: &DbHandle, session_id: &str, bot_id: &str, text: &str) -> Result<String, String> {
-    bot_turn_with_brain(db, session_id, bot_id, text, None, false, None).await
+    bot_turn_with_brain(db, session_id, bot_id, text, None, false, None, None).await
+}
+
+/// [`send_bot_turn`] with the sender's files (`[{ url?, dataBase64?,
+/// mediaType, name? }]`): file parts on a native turn, inlined uploads on a
+/// placed one, and a line naming them on a vendor (text-only) turn.
+pub(crate) async fn send_bot_turn_with_files(db: &DbHandle, session_id: &str, bot_id: &str, text: &str, files: Option<&serde_json::Value>) -> Result<String, String> {
+    bot_turn_with_brain(db, session_id, bot_id, text, None, false, None, files).await
 }
 
 /// [`send_bot_turn`] with extra user-message metadata (a scheduled run's
@@ -4375,20 +4517,21 @@ pub(crate) async fn send_bot_turn_marked(
     model: Option<&str>,
     metadata: &serde_json::Value,
 ) -> Result<String, String> {
-    bot_turn_with_brain(db, session_id, bot_id, text, model, false, Some(metadata)).await
+    bot_turn_with_brain(db, session_id, bot_id, text, model, false, Some(metadata), None).await
 }
 
 /// [`send_bot_turn`] for a spoken reply: the runtime adds its voice prompt block
 /// (`metadata.reply_mode: "voice"`). Used by the phone-call channel fallback.
 pub(crate) async fn send_voice_bot_turn(db: &DbHandle, session_id: &str, bot_id: &str, text: &str) -> Result<String, String> {
-    bot_turn_with_brain(db, session_id, bot_id, text, None, true, None).await
+    bot_turn_with_brain(db, session_id, bot_id, text, None, true, None, None).await
 }
 
 /// [`send_bot_turn`] on `"provider/model"` instead of the bot's own model.
 pub(crate) async fn send_bot_turn_on_model(db: &DbHandle, session_id: &str, bot_id: &str, text: &str, model: &str) -> Result<String, String> {
-    bot_turn_with_brain(db, session_id, bot_id, text, Some(model), false, None).await
+    bot_turn_with_brain(db, session_id, bot_id, text, Some(model), false, None, None).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn bot_turn_with_brain(
     db: &DbHandle,
     session_id: &str,
@@ -4397,18 +4540,21 @@ async fn bot_turn_with_brain(
     brain: Option<&str>,
     voice: bool,
     extra: Option<&serde_json::Value>,
+    files: Option<&serde_json::Value>,
 ) -> Result<String, String> {
     // Vendor-bound bots run through the Agent Gateway; never a native brain,
     // unless the owner opted in to a fallback brain (disclosed in the reply).
-    if let Some(vendor) = crate::gateway_runner::intercept_turn_with_fallback(session_id, text, Default::default(), |brain| {
+    // The vendor takes text only, so it gets the file names (never a silent drop).
+    let vendor_text = with_attached_files_line(text, files);
+    if let Some(vendor) = crate::gateway_runner::intercept_turn_with_fallback(session_id, &vendor_text, Default::default(), |brain| {
         let db = db.clone();
-        async move { native_turn_on(&db, session_id, bot_id, text, Some(&brain), voice, extra).await }
+        async move { native_turn_on(&db, session_id, bot_id, text, Some(&brain), voice, extra, files).await }
     })
     .await
     {
         return vendor;
     }
-    native_turn_on(db, session_id, bot_id, text, brain, voice, extra).await
+    native_turn_on(db, session_id, bot_id, text, brain, voice, extra, files).await
 }
 
 /// Copy `extra`'s keys into `payload.metadata` (a scheduled run's marker).
@@ -4422,6 +4568,7 @@ fn merge_payload_metadata(payload: &mut serde_json::Value, extra: Option<&serde_
 
 /// The native (placed or local gizzi) half of [`send_bot_turn`]. `brain` =
 /// `"provider/model"` overrides the bot's model for a fallback turn.
+#[allow(clippy::too_many_arguments)]
 async fn native_turn_on(
     db: &DbHandle,
     session_id: &str,
@@ -4430,6 +4577,7 @@ async fn native_turn_on(
     brain: Option<&str>,
     voice: bool,
     extra: Option<&serde_json::Value>,
+    files: Option<&serde_json::Value>,
 ) -> Result<String, String> {
     let brain_ref = brain.and_then(|b| b.split_once('/')).map(|(p, m)| json!(GizziModelRef::new(p.to_string(), m.to_string(), None)));
     if let Some(target) = crate::placement::session_target(db, session_id) {
@@ -4442,11 +4590,17 @@ async fn native_turn_on(
         if let Some(system) = bot_turn_system(db, session_id, bot_id) {
             body["system"] = json!(format!("+{system}"));
         }
+        // The placed server builds the file parts; uploads go inline since
+        // they live here, not there.
+        if let Some(files) = files.filter(|f| f.as_array().is_some_and(|a| !a.is_empty())) {
+            body["attachments"] = inline_upload_refs(files);
+        }
         let path = format!("/agent-sessions/{}/messages", urlencoding::encode(session_id));
         let reply = crate::placement::call(&target, reqwest::Method::POST, &path, Some(body)).await?;
         return placed_turn_report(&reply);
     }
     let (client, path, mut payload) = native_turn_request_on(db, session_id, bot_id, text, brain_ref).await?;
+    append_file_parts(&mut payload, files);
     if voice {
         set_payload_metadata(&mut payload, "reply_mode", json!("voice"));
     }
