@@ -102,6 +102,9 @@ final class BotModeStore: ObservableObject {
     /// The Bots home template gallery, opened by the composer deck's Templates
     /// chip (web `galleryOpen`). Typing opens it too, without this flag.
     @Published var templatesGalleryOpen = false
+    /// The person closed the gallery (✕ or the Templates chip again); it stays
+    /// shut until the chip reopens it or they start typing.
+    @Published var templatesGalleryDismissed = false
 
     /// The promoted bots in promote order: pins that are live bots, not the main bot.
     var promotedBots: [AgentRecord] {
