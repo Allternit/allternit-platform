@@ -658,7 +658,13 @@ pub fn board(db: &DbHandle, project_id: &str, user_id: &str) -> Result<Value, De
         let reason = unavailable_reason(w.kind);
         let plan = matches!(w.kind, "terminal" | "vendor").then(|| w.harness.as_deref().map(capitalize)).flatten();
         j["kind"] = json!(w.kind);
-        j["kindLabel"] = json!(kind_label(w.kind, w.harness.as_deref()));
+        // The project's own worker is Al, not one of its subagents.
+        let label = if w.id.starts_with("project-worker-") {
+            "Al · project worker".to_string()
+        } else {
+            kind_label(w.kind, w.harness.as_deref())
+        };
+        j["kindLabel"] = json!(label);
         j["onTeam"] = json!(w.on_team);
         j["assignable"] = json!(reason.is_none());
         j["unavailableReason"] = json!(reason);
