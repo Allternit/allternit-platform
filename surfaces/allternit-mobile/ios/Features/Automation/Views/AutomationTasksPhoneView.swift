@@ -50,16 +50,18 @@ struct AutomationTasksPhoneView: View {
         let kind: AutomationTaskItem.Kind
         var cron: String? = nil
         var targetDate: String? = nil
+        var template: AutomationStarter? = nil
     }
 
     private struct RoutineSelection: Identifiable { let id: String }
 
     enum TaskTab: String, CaseIterable {
-        case all, goal, routine, loop, heartbeat
+        case all, goal, routine, loop, heartbeat, templates
 
         var label: String {
             switch self {
             case .all: return "All"
+            case .templates: return "Templates"
             case .goal: return "Goals"
             case .routine: return "Routines"
             case .loop: return "Loops"
@@ -75,6 +77,7 @@ struct AutomationTasksPhoneView: View {
             case .routine: return "clock"
             case .loop: return "repeat"
             case .heartbeat: return "cpu"
+            case .templates: return "square.on.square"
             }
         }
     }
@@ -242,7 +245,7 @@ struct AutomationTasksPhoneView: View {
                     hero: { AutomationIntroHero() }
                 ) {
                     VStack(alignment: .leading, spacing: 12) {
-                        statusPills
+                        if activeTab != .templates { statusPills }
                         if noComputer { computerLine }
                         if let error { errorBanner(error) }
                         if let actionError = store.actionError { errorBanner(actionError) }
@@ -331,7 +334,8 @@ struct AutomationTasksPhoneView: View {
         .sheet(item: $newTask, onDismiss: { Task { await loadAll() } }) { new in
             AutomationWizardSheet(
                 store: store,
-                draft: AutomationTaskDraft(kind: new.kind, slotCron: new.cron, targetDate: new.targetDate)
+                draft: new.template?.draft()
+                    ?? AutomationTaskDraft(kind: new.kind, slotCron: new.cron, targetDate: new.targetDate)
             )
         }
         .sheet(item: $selectedTask) { task in
@@ -483,6 +487,8 @@ struct AutomationTasksPhoneView: View {
     @ViewBuilder
     private var mainContent: some View {
         switch (layout, activeTab) {
+        case (_, .templates):
+            templatesList
         case (.calendar, _):
             AutomationMonthCalendar(tasks: filteredTasks, onOpen: { selectedTask = $0 })
         case (.grid, _):
@@ -515,6 +521,44 @@ struct AutomationTasksPhoneView: View {
             routineList
         case (.list, _):
             taskCards
+        }
+    }
+
+    /// Templates tab: starter automations that open the wizard prefilled.
+    private var templatesList: some View {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rows = AutomationStarter.all.filter {
+            query.isEmpty || $0.name.lowercased().contains(query) || $0.summary.lowercased().contains(query)
+        }
+        return VStack(spacing: 0) {
+            if rows.isEmpty {
+                emptyState(title: "No templates match your search", message: "Try another word.")
+                    .padding(.vertical, 40)
+            } else {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, starter in
+                    if index > 0 { Divider().background(Color("BorderSubtle")) }
+                    Button {
+                        Haptics.light()
+                        newTask = NewTask(kind: starter.kind, template: starter)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: starter.icon).font(.system(size: 16))
+                                .foregroundColor(Color("TextSecondary")).frame(width: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(starter.name).font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(Color("TextPrimary"))
+                                Text(starter.summary).font(.system(size: 13))
+                                    .foregroundColor(Color("TextSecondary")).lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(starter.name), template")
+                }
+            }
         }
     }
 
@@ -1546,4 +1590,48 @@ private struct AutomationMonthCalendar: View {
         .buttonStyle(.plain)
         .accessibilityLabel(day.formatted(.dateTime.month().day()) + (marks > 0 ? ", \(marks) scheduled" : ""))
     }
+}
+
+
+/// A starter automation shown on the Templates tab. Picking one opens the
+/// new-task wizard with these fields filled in; nothing runs until Save.
+struct AutomationStarter: Identifiable {
+    let id: String
+    let name: String
+    let summary: String
+    let icon: String
+    let kind: AutomationTaskItem.Kind
+    let frequency: AutomationFrequency
+    let prompt: String
+
+    func draft() -> AutomationTaskDraft {
+        var d = AutomationTaskDraft(kind: kind)
+        d.name = name
+        d.description = summary
+        d.prompt = prompt
+        d.frequency = frequency
+        if frequency != .manual { d.expression = frequency.defaultExpression }
+        return d
+    }
+
+    static let all: [AutomationStarter] = [
+        .init(id: "morning-brief", name: "Morning brief", summary: "Every weekday: what's on your calendar, inbox and open tasks.",
+              icon: "sun.max", kind: .routine, frequency: .weekdays,
+              prompt: "Summarize today's calendar, new important email and my open tasks in five lines."),
+        .init(id: "weekly-review", name: "Weekly review", summary: "Monday: what got done last week and what is next.",
+              icon: "calendar.badge.checkmark", kind: .routine, frequency: .weekly,
+              prompt: "Review last week's finished work and list the top priorities for this week."),
+        .init(id: "inbox-triage", name: "Inbox triage", summary: "Every hour: sort new email and draft replies for approval.",
+              icon: "tray", kind: .routine, frequency: .hourly,
+              prompt: "Sort new email by urgency and draft replies for anything that needs one. Do not send."),
+        .init(id: "site-check", name: "Site check", summary: "Daily: confirm your site and key pages are up.",
+              icon: "waveform.path.ecg", kind: .routine, frequency: .daily,
+              prompt: "Check that my site and key pages load, and tell me only if something is wrong."),
+        .init(id: "keep-going", name: "Keep going loop", summary: "A loop that keeps working on a task until it is done.",
+              icon: "repeat", kind: .loop, frequency: .continuous,
+              prompt: "Keep working on the task I describe, checking progress every few minutes, until it is done."),
+        .init(id: "launch-goal", name: "Launch goal", summary: "A goal with a target date and a progress bar.",
+              icon: "target", kind: .goal, frequency: .manual,
+              prompt: "Break the goal into steps and track progress toward it."),
+    ]
 }

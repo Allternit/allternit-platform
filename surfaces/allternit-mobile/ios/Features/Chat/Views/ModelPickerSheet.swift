@@ -729,7 +729,7 @@ enum RuntimeLogo {
         "cohere": "cohere-logo", "togetherai": "togetherai-logo", "perplexity": "perplexity-logo",
         "amazon-bedrock": "amazon-bedrock-logo", "bedrock": "amazon-bedrock-logo",
         "alibaba": "alibaba-logo", "antigravity": "antigravity", "agy": "agy",
-        "openrouter": "openrouter", "cursor-agent": "cursor-agent", "cursor": "cursor-logo",
+        "openrouter": "openrouter", "cursor-agent": "cursor-agent", "cursor": "cursor-agent",
         "copilot": "copilot", "github-copilot": "copilot", "opencode": "opencode",
         "openclaw": "openclaw", "hermes": "hermes", "pi": "pi", "codebuddy": "codebuddy",
         "deveco": "deveco", "kiro-cli": "kiro-cli", "qodercli": "qodercli", "qoderclicn": "qoderclicn",
@@ -742,7 +742,7 @@ enum RuntimeLogo {
         "cline": "app-cline", "kilo": "app-kilo-code", "droid": "app-factory-droid",
         "auggie": "app-augment", "openhands": "app-openhands", "warp-oz": "app-warp",
         "crush": "app-charm-crush", "continue-cli": "app-continue",
-        "grok-cli": "grok-logo",
+        "grok-cli": "grok-logo", "qoder": "qodercli", "llm-cli": "llm-cli", "aichat-cli": "aichat-cli",
     ]
 }
 
