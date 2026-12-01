@@ -227,7 +227,11 @@ struct MainWorkspaceView: View {
             // session loaded, from whichever section is showing.
             guard let sessionId = note.openChatSessionId else { return }
             selectedSessionId = sessionId
-            modeStore.selectBarItem(.chats)
+            switch note.userInfo?["originSurface"] as? String {
+            case "code": modeStore.selectBarItem(.code)
+            case "browser": modeStore.selectBarItem(.aci)
+            default: modeStore.selectBarItem(.chats)
+            }
             setSidebar(false)
         }
         .onAppear {
@@ -467,7 +471,11 @@ struct MainWorkspaceView: View {
                 },
                 onOpenChat: { session in
                     selectedSessionId = session.id
-                    modeStore.selectBarItem(.chats)
+                    switch session.originSurface {
+                    case "code": modeStore.selectBarItem(.code)
+                    case "browser": modeStore.selectBarItem(.aci)
+                    default: modeStore.selectBarItem(.chats)
+                    }
                 },
                 onOpenSidebar: { setSidebar(true) }
             )

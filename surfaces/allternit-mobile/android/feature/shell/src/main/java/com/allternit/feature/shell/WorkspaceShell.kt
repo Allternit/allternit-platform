@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawWithContent
@@ -66,6 +68,7 @@ import com.allternit.feature.projects.ProjectsNav
 import com.allternit.feature.shell.backdrop.BackdropScope
 import com.allternit.feature.shell.backdrop.BackdropSurface
 import com.allternit.feature.shell.backdrop.StageBackdrop
+import com.allternit.feature.shell.backdrop.StageBackdrops
 import com.allternit.feature.shell.backdrop.StageBackdropStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -430,6 +433,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 openSessionId(id)
             },
             backdrop = { scopeId -> ProjectBackdrop(scopeId) },
+            backgroundEditor = { scopeId -> ProjectBackgroundEditor(scopeId) },
             // The no-computer card's Connect opens Computers, the same place ChatRuntime.onPair and Meetings go.
             onConnect = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
             openBotProject = { id ->
@@ -1244,5 +1248,38 @@ private suspend fun runtimeCheck(backend: com.allternit.feature.chat.ChatBackend
             if (h.value.any { it.present && it.id.lowercase() in ids }) com.allternit.feature.bots.runtimes.RuntimeCheck.Ready
             else com.allternit.feature.bots.runtimes.RuntimeCheck.NotInstalled("your computer")
         else -> com.allternit.feature.bots.runtimes.RuntimeCheck.Failed(NativeSessionsClient.friendly(h))
+    }
+}
+
+
+/** The same scope and production registry used by ProjectBackdrop. */
+@Composable
+private fun ProjectBackgroundEditor(scopeId: String) {
+    val context = LocalContext.current
+    val store = remember(context) { StageBackdropStore.get(context) }
+    val scope = BackdropScope.project(scopeId)
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            androidx.compose.material3.TextButton(onClick = { store.setOwn(scope, null) }) {
+                androidx.compose.material3.Text("Same as Settings" + if (store.own(scope) == null) " ✓" else "")
+            }
+        }
+        listOf("ASCII" to StageBackdrops.ascii, "Classic" to StageBackdrops.classic).forEach { (family, rows) ->
+            item { androidx.compose.material3.Text(family) }
+            rows.forEach { option ->
+                item(key = option.id) {
+                    androidx.compose.material3.TextButton(onClick = { store.setOwn(scope, option.id) }) {
+                        androidx.compose.foundation.layout.Column {
+                            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(64.dp)) {
+                                StageBackdrop(variant = option.id, modifier = Modifier.fillMaxSize(),
+                                    size = com.allternit.feature.shell.backdrop.BackdropSize.Tile, still = true, veil = false)
+                            }
+                            androidx.compose.material3.Text(option.name + if (store.own(scope) == option.id) " ✓" else "")
+                            androidx.compose.material3.Text(option.note)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

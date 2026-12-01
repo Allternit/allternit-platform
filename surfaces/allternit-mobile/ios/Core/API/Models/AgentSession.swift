@@ -105,6 +105,8 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         case messageCount = "message_count"
         case active, tags
         case metadata
+        case canonicalProjectId = "projectId"
+        case legacyProjectId = "project_id"
     }
 
     /// Keys inside the `metadata` object emitted by `transform_session`
@@ -114,6 +116,7 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         case originSurface
         case agentId = "agent_id"
         case projectId = "project_id"
+        case camelProjectId = "projectId"
         case ephemeral
         case agentName
         case archived
@@ -158,11 +161,14 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         messageCount = try container.decodeIfPresent(Int.self, forKey: .messageCount) ?? 0
         active = try container.decodeIfPresent(Bool.self, forKey: .active) ?? true
         tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+        let canonicalProjectId = try container.decodeIfPresent(String.self, forKey: .canonicalProjectId)
+            ?? container.decodeIfPresent(String.self, forKey: .legacyProjectId)
         if container.contains(.metadata), try !container.decodeNil(forKey: .metadata) {
             let metadata = try container.nestedContainer(keyedBy: MetadataKeys.self, forKey: .metadata)
             originSurface = try metadata.decodeIfPresent(String.self, forKey: .originSurface)
             agentId = try metadata.decodeIfPresent(String.self, forKey: .agentId)
-            projectId = try metadata.decodeIfPresent(String.self, forKey: .projectId)
+            projectId = try canonicalProjectId ?? metadata.decodeIfPresent(String.self, forKey: .projectId)
+                ?? metadata.decodeIfPresent(String.self, forKey: .camelProjectId)
             agentName = (try? metadata.decodeIfPresent(String.self, forKey: .agentName)) ?? nil
             archived = ((try? metadata.decodeIfPresent(Bool.self, forKey: .archived)) ?? nil) ?? false
             artifactSessionKind = ((try? metadata.decodeIfPresent(ArtifactSessionTag.self, forKey: .artifactSession)) ?? nil)?.kind
@@ -189,7 +195,7 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         } else {
             originSurface = nil
             agentId = nil
-            projectId = nil
+            projectId = canonicalProjectId
             agentName = nil
             archived = false
             artifactSessionKind = nil

@@ -107,7 +107,15 @@ data class BotThread(
     val projectId: String?,
     val todo: List<Pair<String, String>>,
     val summary: String?,
+    val resultRevision: Int = 0,
+    val approvedRevision: Int? = null,
+    val needsApproval: Boolean = false,
+    val dependsOn: List<String> = emptyList(),
+    val dependencyConditions: Map<String, String> = emptyMap(),
 ) {
+    val waitingOnYou: Boolean get() = group == "waiting" || needsApproval
+    val approvalDependencyIds: List<String> get() = dependsOn.filter { dependencyConditions[it] == "approval" }
+
     /** iOS AutomationScheduleLogic.displayName: drop a `[bot:Name] ` prefix. */
     val displayTitle: String
         get() = if (title.startsWith("[bot:")) title.substringAfter("]").trim() else title
@@ -134,6 +142,11 @@ data class BotThread(
                 projectId = o.str("projectId"),
                 todo = (o["todo"] as? JsonArray)?.mapNotNull { e -> (e as? JsonObject)?.let { (it.str("text") ?: return@let null) to (it.str("state") ?: "pending") } }.orEmpty(),
                 summary = o.str("summary"),
+                resultRevision = o.num("resultRevision")?.toInt() ?: 0,
+                approvedRevision = o.num("approvedRevision")?.toInt(),
+                needsApproval = o.bool("needsApproval") == true,
+                dependsOn = (o["dependsOn"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
+                dependencyConditions = (o["dependencyConditions"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
             )
         }
 

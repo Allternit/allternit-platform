@@ -321,3 +321,341 @@ struct FolderLookSheet<Extras: View>: View {
         }
     }
 }
+
+
+/// Full-screen native Customize pane. Existing editors own their saved records;
+/// switching sections does not migrate legacy appearance or pad keys.
+struct ProjectCustomizeView<Details: View, Manage: View>: View {
+    let title: String
+    let mode: String
+    let key: [String]
+    let initial: Appearance?
+    let scope: BackdropScope
+    @ObservedObject var pad: ProjectPadStore
+    let onSaved: (Appearance) -> Void
+    @ViewBuilder var details: () -> Details
+    @ViewBuilder var manage: () -> Manage
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected = "Templates"
+    private let sections = ["Templates", "Styles", "Tiles", "Cover", "Colors", "Background", "Details", "Manage"]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Customize").font(.headline)
+                Spacer()
+                Button("Close") { dismiss() }.frame(minWidth: 44, minHeight: 44)
+            }.padding(.horizontal, 16)
+            Picker("Customize section", selection: $selected) {
+                Section("Dashboard") { ForEach(sections.prefix(3), id: \.self) { Text($0).tag($0) } }
+                Section("Appearance") { ForEach(sections[3...5], id: \.self) { Text($0).tag($0) } }
+                Section("Project") { ForEach(sections.suffix(2), id: \.self) { Text($0).tag($0) } }
+            }.pickerStyle(.menu).frame(minHeight: 44)
+            if ["Templates", "Styles", "Tiles", "Colors"].contains(selected) {
+                PadEditSheet(store: pad, templates: PadTemplatesStore.shared,
+                             isStyle: pad.pad.layout.style != nil, section: selected)
+                    .id(selected)
+            } else if selected == "Cover" {
+                FolderLookSheet(title: title, mode: mode, key: key, initial: initial,
+                                onSaved: onSaved) { EmptyView() }
+            } else if selected == "Background" {
+                StageBackdropScopeSheet(scope: scope, title: "Background")
+            } else if selected == "Details" {
+                details()
+            } else {
+                NavigationStack {
+                    Form { manage() }.navigationTitle(selected).navigationBarTitleDisplayMode(.inline)
+                }
+            }
+        }
+        .background(Color("BgPrimary").ignoresSafeArea())
+    }
+}
+
+/// Membership actions never mutate session metadata, workdir, model or tools.
+struct ProjectMembershipView: View {
+    let projectId: String
+    let onOpen: (AgentSession) -> Void
+    @State private var members: [ProjectSessionMembership] = []
+    @State private var candidates: [AgentSession] = []
+    @State private var selected: AgentSession?
+    @State private var removing: ProjectSessionMembership?
+    @State private var loading = true
+    @State private var busy = false
+    @State private var error: String?
+    @State private var picking = false
+    private let client = ProjectsClient()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Project sessions").font(.headline)
+            if loading { ProgressView("Loading sessions") }
+            if let error { Text(error).foregroundColor(Theme.statusError) }
+            if !loading && members.isEmpty { Text("No attached sessions.").foregroundColor(.secondary) }
+            ForEach(members) { member in
+                HStack {
+                    Button(member.name.flatMap { $0.isEmpty ? nil : $0 } ?? "Session") {
+                        Task {
+                            do {
+                                let all = try await AgentChatClient().listSessions()
+                                guard let session = all.first(where: { $0.id == member.sessionId }) else {
+                                    error = "This session is no longer available."; return
+                                }
+                                onOpen(session)
+                            } catch { self.error = FriendlyErrorMessage.from(error) }
+                        }
+                    }.frame(minHeight: 44)
+                    Spacer()
+                    Button("Detach") { removing = member }.disabled(busy).frame(minHeight: 44)
+                }
+            }
+            Button("Attach existing session") {
+                Task {
+                    busy = true
+                    defer { busy = false }
+                    do {
+                        let ids = Set(members.map(\.sessionId))
+                        candidates = try await AgentChatClient().listSessions().filter { !ids.contains($0.id) && !$0.ephemeral }
+                        picking = true
+                    } catch { self.error = FriendlyErrorMessage.from(error) }
+                }
+            }.disabled(busy || loading).frame(minHeight: 44)
+            Button("Refresh sessions") { Task { await reload() } }.disabled(busy).frame(minHeight: 44)
+        }
+        .task(id: projectId) { await reload() }
+        .fullScreenCover(isPresented: $picking) {
+            NavigationStack {
+                List {
+                    Text("Attachment changes project context on subsequent turns. The session keeps its history, model and computer folder.")
+                    ForEach(candidates) { session in
+                        Button {
+                            selected = session
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(session.displayTitle)
+                                Text(session.projectId == nil ? "Unattached" : "In another project · Move explicitly")
+                                    .font(.caption).foregroundColor(.secondary)
+                            }.frame(minHeight: 44)
+                        }.disabled(busy)
+                    }
+                    if candidates.isEmpty { Text("No other sessions available.") }
+                    if let error { Text(error).foregroundColor(Theme.statusError) }
+                }
+                .navigationTitle("Attach session")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { picking = false } } }
+                .confirmationDialog("Attach this session to this project?", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }), titleVisibility: .visible) {
+                    if let session = selected {
+                        Button(session.projectId == nil ? "Attach session" : "Move to this project") {
+                            Task {
+                                busy = true
+                                defer { busy = false; selected = nil }
+                                do {
+                                    _ = try await client.attach(projectId: projectId, sessionId: session.id, expectedProjectId: session.projectId)
+                                    picking = false
+                                    await reload()
+                                } catch { self.error = membershipError(error) }
+                            }
+                        }
+                    }
+                    Button("Cancel", role: .cancel) { selected = nil }
+                }
+            }
+        }
+        .confirmationDialog("Detach session? History and files stay intact.", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            if let member = removing {
+                Button("Detach membership", role: .destructive) {
+                    Task {
+                        busy = true
+                        defer { busy = false; removing = nil }
+                        do { try await client.detach(projectId: projectId, sessionId: member.sessionId); await reload() }
+                        catch { self.error = membershipError(error) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func membershipError(_ error: Error) -> String {
+        if (error as? APIError)?.httpStatus == 409 {
+            return "The session is running or its project changed. Refresh and try again after the turn ends."
+        }
+        if (error as? APIError)?.httpStatus == 404 { return "Update your computer to manage project sessions." }
+        return FriendlyErrorMessage.from(error)
+    }
+
+    private func reload() async {
+        loading = true
+        defer { loading = false }
+        do { members = try await client.sessions(projectId: projectId); error = nil }
+        catch { self.error = membershipError(error) }
+    }
+}
+
+
+func openNativeProjectSession(_ session: AgentSession) {
+    NotificationCenter.default.post(name: .openChatSession, object: nil,
+                                    userInfo: ["sessionId": session.id, "originSurface": session.originSurface ?? "chat"])
+}
+
+/// Canonical records use the existing CRUD contract. Flags merge into metadata.
+struct ProjectRecordManageView: View {
+    let projectId: String
+    let onDeleted: () -> Void
+    @State private var archived = false
+    @State private var loaded = false
+    @State private var busy = false
+    @State private var confirming = false
+    @State private var metadata: [String: JSONValue] = [:]
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let error { Text(error).foregroundColor(Theme.statusError) }
+            Button(archived ? "Unarchive" : "Archive") {
+                Task {
+                    busy = true
+                    defer { busy = false }
+                    do {
+                        struct Envelope: Decodable {
+                            struct Record: Decodable { let metadata: String? }
+                            let project: Record
+                        }
+                        let current: Envelope = try await APIClient.shared.get(path: "cowork/projects/\(BotModeClient.escape(projectId))")
+                        var next: [String: JSONValue] = [:]
+                        if let raw = current.project.metadata?.data(using: .utf8) {
+                            next = try JSONDecoder().decode([String: JSONValue].self, from: raw)
+                        }
+                        next["archived"] = .bool(!archived)
+                        struct Body: Encodable { let metadata: String }
+                        let raw = String(decoding: try JSONEncoder().encode(next), as: UTF8.self)
+                        try await APIClient.shared.patch(path: "cowork/projects/\(BotModeClient.escape(projectId))", body: Body(metadata: raw))
+                        let library = ProjectsLibraryStore.shared
+                        if let row = library.projects(from: []).first(where: { $0.canonicalProjectId == projectId }), row.isArchived != !archived {
+                            library.toggleArchive(row)
+                        }
+                        metadata = next; archived.toggle(); error = nil
+                    } catch { self.error = FriendlyErrorMessage.from(error) }
+                }
+            }.disabled(busy || !loaded).frame(minHeight: 44)
+            Button("Delete project", role: .destructive) { confirming = true }.disabled(busy).frame(minHeight: 44)
+        }
+        .task(id: projectId) {
+            do {
+                struct Envelope: Decodable {
+                    struct Record: Decodable { let metadata: String? }
+                    let project: Record
+                }
+                let record: Envelope = try await APIClient.shared.get(path: "cowork/projects/\(BotModeClient.escape(projectId))")
+                if let raw = record.project.metadata?.data(using: .utf8) {
+                    metadata = try JSONDecoder().decode([String: JSONValue].self, from: raw)
+                }
+                if case .bool(let value)? = metadata["archived"] { archived = value }
+                if let row = ProjectsLibraryStore.shared.projects(from: []).first(where: { $0.canonicalProjectId == projectId }) {
+                    archived = row.isArchived
+                }
+                loaded = true
+            } catch { self.error = FriendlyErrorMessage.from(error) }
+        }
+        .confirmationDialog("Delete project?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Delete project", role: .destructive) {
+                Task {
+                    busy = true
+                    defer { busy = false }
+                    do { try await ProjectsClient().deleteProject(id: projectId); onDeleted() }
+                    catch { self.error = FriendlyErrorMessage.from(error) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+/// The same Al project conversation used by the main project page.
+struct NativeProjectCoordinatorView: View {
+    let projectId: String
+    @State private var messages: [ProjectMessage] = []
+    @State private var draft = ""
+    @State private var sending = false
+    @State private var error: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Al · Project coordinator").font(.headline)
+            ForEach(messages) { message in Text(message.text).frame(maxWidth: .infinity, alignment: .leading) }
+            if let error { Text(error).foregroundColor(Theme.statusError) }
+            TextField("Tell Al what this project needs", text: $draft, axis: .vertical)
+                .lineLimit(1...6).textFieldStyle(.roundedBorder)
+            Button(sending ? "Sending…" : "Send to Al") {
+                let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty, !sending else { return }
+                sending = true
+                Task {
+                    defer { sending = false }
+                    do {
+                        try await BotModeClient.shared.sendToCoordinator(projectId: projectId, text: text)
+                        draft = ""
+                        messages = try await BotProjectClient.shared.messages(projectId: projectId)
+                        error = nil
+                    } catch { self.error = FriendlyErrorMessage.from(error) }
+                }
+            }.disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).frame(minHeight: 44)
+        }
+        .task(id: projectId) {
+            while !Task.isCancelled {
+                do { messages = try await BotProjectClient.shared.messages(projectId: projectId); error = nil }
+                catch is CancellationError { return }
+                catch { self.error = FriendlyErrorMessage.from(error) }
+                do { try await Task.sleep(nanoseconds: 5_000_000_000) }
+                catch { return }
+            }
+        }
+    }
+}
+
+struct NativeProjectDetailsView: View {
+    let projectId: String
+    let onSaved: () -> Void
+    @State private var title: String
+    @State private var description: String
+    @State private var instructions = ""
+    @State private var loaded = false
+    @State private var busy = false
+    @State private var error: String?
+
+    init(projectId: String, title: String, description: String, onSaved: @escaping () -> Void) {
+        self.projectId = projectId; self.onSaved = onSaved
+        _title = State(initialValue: title); _description = State(initialValue: description)
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Name", text: $title)
+                TextField("Description", text: $description, axis: .vertical).lineLimit(2...6)
+                Section("Coordinator instructions") {
+                    if loaded { TextField("How should Al manage this project?", text: $instructions, axis: .vertical).lineLimit(4...12) }
+                    else if error == nil { ProgressView("Loading instructions") }
+                    else { Button("Retry loading instructions") { Task { await load() } } }
+                }
+                if let error { Text(error).foregroundColor(Theme.statusError) }
+            }
+            .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(busy ? "Saving…" : "Save") {
+                        busy = true
+                        Task {
+                            defer { busy = false }
+                            do {
+                                try await ProjectsClient().updateProject(id: projectId, title: title.trimmingCharacters(in: .whitespacesAndNewlines), description: description, instructions: instructions)
+                                error = nil; onSaved()
+                            } catch { self.error = FriendlyErrorMessage.from(error) }
+                        }
+                    }.disabled(!loaded || busy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }.task(id: projectId) { await load() }
+    }
+    private func load() async {
+        do { instructions = try await BotProjectClient.shared.instructions(projectId: projectId); loaded = true; error = nil }
+        catch { self.error = FriendlyErrorMessage.from(error) }
+    }
+}

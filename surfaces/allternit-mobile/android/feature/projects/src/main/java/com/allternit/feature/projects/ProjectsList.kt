@@ -1,5 +1,12 @@
 package com.allternit.feature.projects
 
+import com.allternit.core.api.ApiResult
+import com.allternit.feature.artifacts.LibraryNet
+import com.allternit.feature.artifacts.obj
+import com.allternit.feature.artifacts.str
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
 import com.allternit.core.design.AllternitSerif
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
@@ -84,6 +91,7 @@ import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
+import com.allternit.feature.artifacts.child
 import com.allternit.feature.artifacts.LibraryField
 import com.allternit.feature.artifacts.LibraryFilterMenu
 import com.allternit.feature.artifacts.LibraryFilterRow
@@ -119,6 +127,8 @@ class ProjectsNav(
     val onConnect: (() -> Unit)? = null,
     /** An intro store for this screen; null uses the shell's shared [LocalIntroSeenStore] (null there too = no intro). */
     val introStore: IntroSeenStore? = null,
+    /** Shell-owned registered backgrounds; the projects module does not depend on shell. */
+    val backgroundEditor: @Composable (scope: String) -> Unit = {},
 )
 
 private enum class ProjectSort(val label: String) { Recent("Recent"), Name("Name"), Created("Created") }
@@ -181,8 +191,8 @@ fun ProjectsListScreen(
         page = when (p.mode) {
             ProjectMode.Code -> ProjectPage.Code(p, asksForFolder)
             ProjectMode.Design -> ProjectPage.Design(p)
-            // Bot projects open the bot project page (wave E) when the shell can show it.
-            ProjectMode.Bot -> nav.openBotProject?.let { openBot -> openBot(p.nativeId); return } ?: ProjectPage.Chat(p)
+            // Bot projects share the project home; the team editor remains an explicit action.
+            ProjectMode.Bot -> ProjectPage.Chat(p)
             else -> ProjectPage.Chat(p)
         }
     }
@@ -210,7 +220,7 @@ fun ProjectsListScreen(
             return
         }
         is ProjectPage.Design -> {
-            DesignProjectCanvasScreen(current.project, onClose = { page = null; reload() })
+            DesignProjectCanvasScreen(current.project, store, nav, onClose = { page = null; reload() })
             return
         }
         null -> Unit
@@ -537,7 +547,7 @@ fun NewProjectSheet(onDismiss: () -> Unit, create: suspend (ProjectMode, String,
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("New project", color = c.textPrimary, fontSize = 22.sp, fontFamily = AllternitSerif, modifier = Modifier.testTag("newProjectTitle"))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { FolderCover(null, name.ifBlank { "the new project" }, mode, width = 120.dp) }
-            PillRow(ProjectMode.entries, mode, { it.label }, { "newProjectMode${it.raw}" }) { mode = it }
+            Text("Choose a work type when you create a task or open an editor.", color = c.textSecondary, fontSize = 13.sp)
             LibraryField("Name", name, "Project name", "newProjectName") { name = it }
             LibraryField(
                 if (mode == ProjectMode.Bot) "Brief" else "Description", description,
@@ -558,22 +568,35 @@ fun NewProjectSheet(onDismiss: () -> Unit, create: suspend (ProjectMode, String,
 
 /** iOS ProjectDetailSettingsSheet: the cover, Name, Description; ✓ saves through PATCH. */
 @Composable
-fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLibraryStore, onDismiss: () -> Unit) {
+fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLibraryStore, onDismiss: () -> Unit, fullScreen: Boolean = false) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(p.title) }
     var description by remember { mutableStateOf(p.description ?: "") }
+    var instructions by remember { mutableStateOf(p.instructions.orEmpty()) }
+    var instructionsLoaded by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    LibrarySheet(
-        "Project settings", "projectDetailsSheet", onDismiss = onDismiss,
+    LaunchedEffect(p.canonicalProjectId) {
+        val response = LibraryNet.get("cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}")
+        if (response is ApiResult.Ok) {
+            instructions = response.value.obj.child("project").str("instructions").orEmpty()
+            instructionsLoaded = true
+        } else error = "Could not load instructions. Close and reopen Details to retry."
+    }
+    ProjectEditorFrame(
+        fullScreen = fullScreen,
+        title = "Project settings", testTag = "projectDetailsSheet", onDismiss = onDismiss,
         leading = LibrarySheetAction("✕", testTag = "projectDetailsClose", onClick = onDismiss),
-        trailing = LibrarySheetAction("✓", enabled = name.trim().isNotEmpty() && !saving, bold = true, testTag = "projectDetailsSave") {
+        trailing = LibrarySheetAction("✓", enabled = name.trim().isNotEmpty() && !saving && instructionsLoaded, bold = true, testTag = "projectDetailsSave") {
             saving = true
             scope.launch {
                 val r = store.saveDetails(p, name.trim(), description.trim().ifEmpty { null })
+                r.onSuccess {
+                    val saved = LibraryNet.send("PUT", "cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}", buildJsonObject { put("instructions", instructions) })
+                    if (saved is ApiResult.Ok) onDismiss() else error = "Details saved. Instructions could not be saved; try again."
+                }.onFailure { error = it.message }
                 saving = false
-                r.onSuccess { onDismiss() }.onFailure { error = it.message }
             }
         },
     ) {
@@ -581,6 +604,7 @@ fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLib
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { FolderCover(look, name, p.mode, width = 110.dp) }
             LibraryField("Name", name, "Name this project", "projectDetailsName") { name = it }
             LibraryField("Description", description, "What is this project about?", "projectDetailsDescription", singleLine = false, minHeight = 88) { description = it }
+            LibraryField("Coordinator instructions", instructions, "How should Al manage this project?", "projectDetailsInstructions", singleLine = false, minHeight = 100) { instructions = it }
             error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
         }
     }

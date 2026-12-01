@@ -293,10 +293,10 @@ class BotNavigator {
     fun open(route: BotRoute) { path.add(route) }
     fun back() { if (path.isNotEmpty()) path.removeAt(path.lastIndex) }
     fun reset(route: BotRoute? = null) { path.clear(); route?.let { path.add(it) } }
-    /** iOS openThread: its chat, or its waiting page while the thread has no session. */
+    /** iOS openThread: its chat, or its thread page while it has no session or its result waits on the owner's approval (Approve + Open chat there). */
     fun openThread(thread: BotThread) {
         val sid = thread.currentSessionId
-        if (sid != null) open(BotRoute.Chat(thread.botId, sid)) else open(BotRoute.ProjectThread(thread))
+        if (sid != null && !thread.needsApproval) open(BotRoute.Chat(thread.botId, sid)) else open(BotRoute.ProjectThread(thread))
     }
 }
 

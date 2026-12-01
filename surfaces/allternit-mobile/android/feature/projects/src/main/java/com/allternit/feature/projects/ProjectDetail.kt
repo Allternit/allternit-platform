@@ -175,35 +175,39 @@ fun ProjectDetailScreen(
         }
     }
     LaunchedEffect(project.id, filesReload) {
-        when (val r = LibraryNet.get("cowork/projects/${LibraryNet.escape(project.nativeId)}/files")) {
+        when (val r = LibraryNet.get("cowork/projects/${LibraryNet.escape(project.canonicalProjectId)}/files")) {
             is ApiResult.Ok -> { files = r.value.listUnder("files").mapNotNull { o -> o.str("id")?.let { ProjectFile(it, o.str("name") ?: "File") } }; filesFailed = false }
             else -> filesFailed = true
         }
     }
-    val threads = store.sessions.filter { it.projectId == project.nativeId }.sortedByDescending { it.updatedAt }
+    val threads = store.sessions.filter { it.projectId == project.canonicalProjectId }.sortedByDescending { it.updatedAt }
     val color = hexColor(look?.color)
     val board = ProjectBoardData(
         status = status,
         work = threads.map { BoardWork(it.id, it.name.ifEmpty { "Untitled" }, "queued", it.updatedAt) } +
-            serverThreads.map { BoardWork(it.id, it.title, ProjectBoardData.column(it.group), it.at) },
+            serverThreads.map { BoardWork(it.id, it.title, if (it.needsApproval) "needsYou" else ProjectBoardData.column(it.group), it.at) },
         made = files.orEmpty().map { it.name },
     )
     val padData = PadBoardData(threads, files.orEmpty().map { it.name }, board.needsYou, board, onOpenStatus = { statusOpen = true })
     val sessionIds = (threads.map { it.id } + serverThreads.mapNotNull { it.sessionId }).toSet()
 
     val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
-        uris.forEachIndexed { i, u -> scope.launch { attachProjectFile(context, project.nativeId, u, "photo-${i + 1}.jpg")?.let { error = it }; filesReload += 1 } }
+        uris.forEachIndexed { i, u -> scope.launch { attachProjectFile(context, project.canonicalProjectId, u, "photo-${i + 1}.jpg")?.let { error = it }; filesReload += 1 } }
     }
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        uris.forEach { u -> scope.launch { attachProjectFile(context, project.nativeId, u, "file")?.let { error = it }; filesReload += 1 } }
+        uris.forEach { u -> scope.launch { attachProjectFile(context, project.canonicalProjectId, u, "file")?.let { error = it }; filesReload += 1 } }
     }
 
     fun newChat() {
         if (starting) return
         starting = true
         scope.launch {
-            createProjectSession("New chat", "chat", mapOf("projectId" to project.nativeId, "project_id" to project.nativeId))
-                .onSuccess { nav.openSession(it, "chat") }
+            createProjectSession("New chat", "chat", emptyMap())
+                .onSuccess { id ->
+                    ProjectMembershipClient.attach(project.canonicalProjectId, ProjectSession(id, "New chat", 0, null, null))
+                        .onSuccess { nav.openSession(id, "chat") }
+                        .onFailure { error = "Session created but not attached. ${it.message}" }
+                }
                 .onFailure { error = it.message }
             starting = false
         }
@@ -213,6 +217,12 @@ fun ProjectDetailScreen(
             if (coordinatorId == null) coordinatorId = CoordinatorClient.ensure(project, folder)
             pane = t
         }
+    }
+
+    if (customizeOpen && !confirmDelete) {
+        ProjectCustomizeScreen(project, look, pad, store, nav, onSaved = onLookSaved,
+            onDelete = { confirmDelete = true }, onClose = { customizeOpen = false })
+        return
     }
 
     when (pane) {
@@ -226,7 +236,7 @@ fun ProjectDetailScreen(
             Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().navigationBarsPadding().testTag("projectBoard")) {
                 com.allternit.feature.artifacts.LibraryHeader("Board", subtitle = project.title, onBack = { pane = null })
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    ProjectPadCard(project.title, project.mode, pad, color, padData, onEdit = { padEditOpen = true }, onOpenThread = { nav.openSession(it, "chat") })
+                    ProjectPadCard(project.title, project.mode, pad, color, padData, onEdit = { padEditOpen = true }, onOpenThread = { nav.openSession(it, threads.firstOrNull { s -> s.id == it }?.originSurface ?: "chat") })
                 }
             }
             if (padEditOpen) PadEditSheet(pad, onDismiss = { padEditOpen = false })
@@ -264,12 +274,15 @@ fun ProjectDetailScreen(
                 }
                 error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = Modifier.clickable { error = null }) }
                 if (tab == DetailTab.Overview) {
-                    ProjectPadCard(project.title, project.mode, pad, color, padData, onEdit = { padEditOpen = true }, onOpenThread = { nav.openSession(it, "chat") })
+                    ProjectPadCard(project.title, project.mode, pad, color, padData, onEdit = { padEditOpen = true }, onOpenThread = { nav.openSession(it, threads.firstOrNull { s -> s.id == it }?.originSurface ?: "chat") })
                     if (threads.isEmpty() && messages.isEmpty()) {
                         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.fillNeutral).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Keep goals, decisions, and updates here with your project coordinator. Open a thread alongside this conversation for a specific task.", color = c.textSecondary, fontSize = 14.sp)
                             LibraryRowButton(if (starting) "Starting…" else "Start a thread", DesignR.drawable.ph_plus, "projectStartThread", enabled = !starting, onClick = ::newChat)
                         }
+                    }
+                    if (project.mode == ProjectMode.Bot && nav.openBotProject != null) {
+                        LibraryRowButton("Open team and bot threads", DesignR.drawable.ph_plus, "projectOpenTeam") { nav.openBotProject.invoke(project.nativeId) }
                     }
                     if (messages.isNotEmpty()) ProjectConversation(messages, serverThreads) { t -> t.sessionId?.let { nav.openSession(it, "chat") } }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -282,7 +295,8 @@ fun ProjectDetailScreen(
                     if (threads.isEmpty() && serverThreads.isEmpty()) {
                         FriendlyState(FriendlyStyle.Empty, "No threads yet", "Start one from the composer.", art = EmptyArtKind.Envelope, panel = true, icon = {})
                     }
-                    threads.forEach { s -> ThreadRow(s.name.ifEmpty { "Untitled" }, relativeTime(s.updatedAt), "projectThread${s.id}") { nav.openSession(s.id, "chat") } }
+                    ProjectMembershipPanel(project.canonicalProjectId, nav)
+                    threads.forEach { s -> ThreadRow(s.name.ifEmpty { "Untitled" }, relativeTime(s.updatedAt), "projectThread${s.id}") { nav.openSession(s.id, s.originSurface) } }
                     serverThreads.forEach { t -> ThreadRow(t.title, t.statusLine ?: relativeTime(t.at), "projectServerThread${t.id}") { t.sessionId?.let { nav.openSession(it, "chat") } } }
                 } else {
                     // Details.
@@ -330,7 +344,7 @@ fun ProjectDetailScreen(
                                 Text(f.name, color = c.textPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 LibraryIconButton(DesignR.drawable.ph_x, "Remove ${f.name}", iconSize = 14) {
                                     scope.launch {
-                                        val r = LibraryNet.send("DELETE", "cowork/projects/${LibraryNet.escape(project.nativeId)}/files/${LibraryNet.escape(f.id)}")
+                                        val r = LibraryNet.send("DELETE", "cowork/projects/${LibraryNet.escape(project.canonicalProjectId)}/files/${LibraryNet.escape(f.id)}")
                                         if (r is ApiResult.Ok) filesReload += 1 else error = "Couldn't remove ${f.name}: ${r.friendly("remove it")}"
                                     }
                                 }
@@ -368,18 +382,7 @@ fun ProjectDetailScreen(
         }
     }
 
-    if (customizeOpen) {
-        FolderLookSheet(project, look, onSaved = onLookSaved, onDismiss = { customizeOpen = false }) {
-            LibraryRowButton("Project settings", DesignR.drawable.ph_sliders_horizontal, "projectLookSettings") { customizeOpen = false; detailsOpen = true }
-            LibraryRowButton("Edit pad", DesignR.drawable.ph_sliders_horizontal, "projectLookEditPad") { customizeOpen = false; padEditOpen = true }
-            LibraryRowButton("Edit details", DesignR.drawable.ph_sliders_horizontal, "projectLookEditDetails") { customizeOpen = false; detailsOpen = true }
-            LibraryRowButton(if (project.isArchived) "Unarchive" else "Archive", DesignR.drawable.ph_floppy_disk, "projectLookArchive") {
-                customizeOpen = false
-                scope.launch { store.setArchived(project, !project.isArchived) }
-            }
-            LibraryRowButton("Delete", DesignR.drawable.ph_trash, "projectLookDelete", destructive = true) { customizeOpen = false; confirmDelete = true }
-        }
-    }
+
     if (detailsOpen) ProjectDetailsSheet(project, look, store, onDismiss = { detailsOpen = false })
     if (padEditOpen) PadEditSheet(pad, onDismiss = { padEditOpen = false })
     if (memoryOpen) ProjectMemorySheet(sessionIds, onDismiss = { memoryOpen = false })
@@ -468,11 +471,43 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     val project = store.projects.firstOrNull { it.id == initial.id } ?: initial
-    var folderOpen by remember { mutableStateOf(asksForFolder && project.directory == null) }
+    val context = LocalContext.current
+    val pad = remember(project.id) { ProjectPadStore(context, ProjectPadStore.scope(project.mode, project.nativeId), project.mode) }
+    var look by remember(project.id) { mutableStateOf<Appearance?>(null) }
+    var customize by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(project.id) { pad.load(); look = AppearanceClient.get(project.mode, project.nativeId) }
+    if (customize) {
+        ProjectCustomizeScreen(project, look, pad, store, nav, onSaved = { look = it },
+            onDelete = { confirmDelete = true }, onClose = { customize = false })
+        if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete project?") }, text = { Text(error ?: "Only delete this project if you no longer need it.") },
+            confirmButton = { TextButton(onClick = { scope.launch { store.delete(project).onSuccess { onClose() }.onFailure { error = it.message ?: "Could not delete the project. Try again." } } }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
+        return
+    }
+    var folderOpen by remember { mutableStateOf(asksForFolder && project.directory == null) }
     var starting by remember { mutableStateOf(false) }
+    var statusOpen by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<ProjectStatus?>(null) }
+    var canonicalSessions by remember(project.id) { mutableStateOf<List<ProjectSession>?>(null) }
+    var messages by remember(project.id) { mutableStateOf<List<ProjectMessage>>(emptyList()) }
+    var sending by remember { mutableStateOf(false) }
+    var serverThreads by remember(project.id) { mutableStateOf<List<ProjectThread>>(emptyList()) }
+    LaunchedEffect(project.id) {
+        while (true) {
+            ProjectMembershipClient.list(project.canonicalProjectId).onSuccess { canonicalSessions = it }
+            CoordinatorClient.messages(project.canonicalProjectId)?.let { messages = it }
+            serverThreads = CoordinatorClient.threads(project.canonicalProjectId)
+            status = CoordinatorClient.status(project.canonicalProjectId)
+            kotlinx.coroutines.delay(5_000)
+        }
+    }
     BackHandler(onBack = onClose)
-    val sessions = store.sessions.filter { it.workspaceId != null && (it.workspaceId == project.workspaceRowId || it.workspaceId == project.nativeId) }.sortedByDescending { it.updatedAt }
+    val sessions = canonicalSessions ?: store.sessions.filter {
+        if (it.projectId != null) it.projectId == project.canonicalProjectId || it.projectId == project.nativeId
+        else it.workspaceId != null && (it.workspaceId == project.workspaceRowId || it.workspaceId == project.nativeId)
+    }.sortedByDescending { it.updatedAt }
     val scopeId = ProjectPadStore.scope(project.mode, project.nativeId)
 
     Box(Modifier.fillMaxSize().background(c.bgPrimary)) {
@@ -480,6 +515,7 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().testTag("codeProjectDetail")) {
             Breadcrumb(project.title, onClose)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FolderCover(look, project.title, project.mode, width = 100.dp, flat = true)
                 Text(project.title, color = c.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                 project.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = c.textSecondary, fontSize = 14.sp) }
                 val dir = project.directory
@@ -497,11 +533,34 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
                     scope.launch {
                         val meta = buildMap { put("workspaceId", project.workspaceRowId ?: project.nativeId); put("projectMode", "code"); project.directory?.let { put("directory", it) } }
                         createProjectSession("New session", "code", meta)
-                            .onSuccess { nav.openSession(it, "code") }
+                            .onSuccess { id ->
+                                val membership = ProjectSession(id, "New session", 0, null, project.nativeId, "code")
+                                ProjectMembershipClient.attach(project.canonicalProjectId, membership)
+                                    .onSuccess { nav.openSession(id, "code") }
+                                    .onFailure { error = "Session created but not attached. ${it.message}" }
+                            }
                             .onFailure { error = "Couldn't add the session to this project. ${it.message ?: ""}".trim() }
                         starting = false
                     }
                 }
+                TextButton(onClick = { customize = true }) { Text("Customize") }
+                ProjectPadCard(project.title, project.mode, pad, hexColor(look?.color),
+                    PadBoardData(sessions, emptyList(), 0, ProjectBoardData(status, sessions.map { BoardWork(it.id, it.name, "queued", it.updatedAt) }, emptyList()), onOpenStatus = { statusOpen = true }),
+                    onEdit = { customize = true }, onOpenThread = { id -> nav.openSession(id, sessions.firstOrNull { it.id == id }?.originSurface ?: "code") })
+                ProjectMembershipPanel(project.canonicalProjectId, nav)
+                ProjectConversation(messages, serverThreads) { thread ->
+                    thread.sessionId?.let { nav.openSession(it, sessions.firstOrNull { session -> session.id == it }?.originSurface ?: "code") }
+                }
+                CoordinatorComposer(sending = sending, onSend = { text ->
+                    if (!sending) {
+                        sending = true
+                        scope.launch {
+                            if (!CoordinatorClient.send(project.canonicalProjectId, text)) error = "Al did not receive this message. Try again."
+                            else CoordinatorClient.messages(project.canonicalProjectId)?.let { messages = it }
+                            sending = false
+                        }
+                    }
+                })
                 Text("Sessions", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 if (store.loading && sessions.isEmpty()) LibrarySpinner("Loading sessions")
                 else if (sessions.isEmpty()) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -510,7 +569,7 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
                 }
                 sessions.forEach { s ->
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).testTag("codeProjectSession${s.id}").clickable { nav.openSession(s.id, "code") }.padding(horizontal = 8.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).testTag("codeProjectSession${s.id}").clickable { nav.openSession(s.id, s.originSurface) }.padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(s.name.ifEmpty { "Untitled session" }, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -520,6 +579,7 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
             }
         }
     }
+    if (statusOpen) ProjectStatusSheet(status, onDismiss = { statusOpen = false })
     if (folderOpen) {
         // iOS ProjectFolderPickerSheet: browse the computer's folders (or type a full path).
         ProjectFolderPickerSheet(project.title, nav.runtimeGet, onPick = { picked ->
@@ -532,10 +592,20 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
 // MARK: - Design project (iOS DesignProjectCanvasView)
 
 @Composable
-fun DesignProjectCanvasScreen(project: LibraryProject, onClose: () -> Unit) {
+fun DesignProjectCanvasScreen(project: LibraryProject, store: ProjectsLibraryStore, nav: ProjectsNav, onClose: () -> Unit) {
     val c = AllternitTheme.colors
     val dark = c.bgPrimary.luminance() < 0.5f
-    BackHandler(onBack = onClose)
+    var editor by remember { mutableStateOf(false) }
+    var look by remember(project.id) { mutableStateOf<Appearance?>(null) }
+    LaunchedEffect(project.id) { look = AppearanceClient.get(project.mode, project.nativeId) }
+    if (!editor) {
+        Column(Modifier.fillMaxSize()) {
+            TextButton(onClick = { editor = true }) { Text("Open design canvas") }
+            Box(Modifier.weight(1f)) { ProjectDetailScreen(project, store, look, nav, onLookSaved = { look = it }, onClose = onClose) }
+        }
+        return
+    }
+    BackHandler { editor = false }
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("designProjectCanvas")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onClose, modifier = Modifier.testTag("designCanvasClose")) { Text("Close", color = c.textPrimary) }

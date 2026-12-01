@@ -9,9 +9,40 @@ struct DesignProjectCanvasView: View {
     var createdHere = false
 
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var library = ProjectsLibraryStore.shared
+    private var live: WorkspaceLibraryProject { library.designProjects.first { $0.id == project.id } ?? project }
+    @State private var members: [AgentSession] = []
+    @State private var showsCanvas = false
+    @State private var customizing = false
+    @ObservedObject private var backdrops = StageBackdropStore.shared
+    @State private var statusOpen = false
+    @State private var appearance: Appearance?
+    @StateObject private var pad: ProjectPadStore
+    @StateObject private var looks: ProjectLookStore
+
+    init(project: WorkspaceLibraryProject, createdHere: Bool = false) {
+        self.project = project; self.createdHere = createdHere
+        _pad = StateObject(wrappedValue: ProjectPadStore(scope: ProjectPadStore.scope(mode: "design", id: project.nativeId), mode: .design))
+        _looks = StateObject(wrappedValue: ProjectLookStore(scope: "project:design:\(project.nativeId)"))
+    }
+
     @State private var saveHandle = EditorSaveHandle()
     @State private var isSaving = false
     @State private var saveFailed = false
+
+    private var board: ProjectBoardData {
+        var data = ProjectBoardData()
+        data.work = members.map { session in
+            ProjectBoardWork(id: session.id, title: session.displayTitle, column: session.needsInput ? .needsYou : .queued,
+                             owner: nil, at: ProjectBoardData.date(session.updatedAt), open: { openNativeProjectSession(session) })
+        }
+        return data
+    }
+    private var padThreads: [PadThread] {
+        members.map { session in
+            PadThread(id: session.id, title: session.displayTitle, at: ProjectBoardData.date(session.updatedAt), open: { openNativeProjectSession(session) })
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,20 +59,62 @@ struct DesignProjectCanvasView: View {
                 .buttonStyle(.plain)
                 .disabled(isSaving)
                 .frame(minWidth: 44, minHeight: 44)
-                Text(project.title)
+                Text(live.title)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Color("TextPrimary"))
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
+            if !showsCanvas {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        FolderCoverView(title: live.title, mode: "design", appearance: appearance, width: 100, flat: true)
+                        Button("Customize") { customizing = true }.frame(minHeight: 44)
+                        ProjectPadCard(store: pad, looks: looks, data: board, threads: padThreads, title: live.title,
+                                       modeLabel: "Project", colorHex: appearance?.color ?? Appearance.defaultColor,
+                                       onEdit: { customizing = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true })
+                        ProjectMembershipView(projectId: project.id, onOpen: openNativeProjectSession)
+                        NativeProjectCoordinatorView(projectId: project.id)
+                        Button("Open design canvas") { showsCanvas = true }.frame(minHeight: 44)
+                    }.padding(16)
+                }
+            } else {
             ArtifactLiveWebView(
-                route: .design(projectId: project.nativeId, title: project.title, fromProject: !createdHere),
+                route: .design(projectId: project.nativeId, title: live.title, fromProject: !createdHere),
                 onClose: { close() },
                 saveHandle: saveHandle
             )
+            }
         }
-        .background(Color("BgPrimary").ignoresSafeArea())
+        .background {
+            ZStack {
+                Color("BgPrimary").ignoresSafeArea()
+                StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id)), colors: StageBackdrops.sampleColors)
+            }
+        }
+        .task {
+            pad.load()
+            if let membership = try? await ProjectsClient().sessions(projectId: project.id),
+               let all = try? await AgentChatClient().listSessions() {
+                let ids = Set(membership.map(\.sessionId))
+                members = all.filter { ids.contains($0.id) }
+            }
+            appearance = try? await AppearanceClient(client: .shared).appearance(key: AppearanceClient.projectKey(mode: "design", id: project.nativeId))
+        }
+        .sheet(isPresented: $statusOpen) {
+            ProjectStatusSheet(projectId: project.id) {}
+        }
+        .onDisappear { Task { await pad.flush() } }
+        .fullScreenCover(isPresented: $customizing) {
+            ProjectCustomizeView(title: live.title, mode: "design", key: AppearanceClient.projectKey(mode: "design", id: project.nativeId),
+                                 initial: appearance, scope: .project(project.id), pad: pad, onSaved: { appearance = $0 }) {
+                NativeProjectDetailsView(projectId: project.id, title: live.title, description: live.description ?? "") { Task { await ProjectsLibraryStore.shared.loadWorkspaceProjects() } }
+            } manage: {
+                ProjectRecordManageView(projectId: project.id) { customizing = false; dismiss() }
+                ProjectMembershipView(projectId: project.id, onOpen: openNativeProjectSession)
+            }
+        }
         .alert("Couldn't save the canvas", isPresented: $saveFailed) {
             Button("Keep editing", role: .cancel) {}
             Button("Close anyway", role: .destructive) { dismiss() }
@@ -52,6 +125,7 @@ struct DesignProjectCanvasView: View {
 
     private func close() {
         guard !isSaving else { return }
+        guard showsCanvas else { dismiss(); return }
         isSaving = true
         Task {
             let saved = await saveHandle.save()

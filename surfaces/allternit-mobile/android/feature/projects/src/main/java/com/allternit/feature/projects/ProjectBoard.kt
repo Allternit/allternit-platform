@@ -1,5 +1,7 @@
 package com.allternit.feature.projects
 
+import com.allternit.feature.artifacts.list
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitTheme
 import com.allternit.feature.artifacts.child
-import com.allternit.feature.artifacts.list
 import com.allternit.feature.artifacts.parseTime
 import com.allternit.feature.artifacts.str
 import java.text.SimpleDateFormat
@@ -339,6 +340,55 @@ private fun ActivityChart(days: List<Int>, accent: Color, ink: Color) {
             val first = startOfToday() - 13 * 86_400_000L
             Text(dateShort.format(first), color = ink.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.weight(1f))
             Text("Today", color = ink.copy(alpha = 0.6f), fontSize = 12.sp)
+        }
+    }
+}
+
+/** Registry shared by selection and rendering; saved free-pad tiles stay intact. */
+internal data class ProjectStyle(val id: String, val name: String, val tiles: List<PadTileId>)
+internal val projectStyles = listOf(
+    ProjectStyle("pulse", "Pulse", listOf(PadTileId.Decision, PadTileId.Chart, PadTileId.Schedule, PadTileId.Activity)),
+    ProjectStyle("bento", "Bento", PadTileId.entries.filter { it.style }),
+    ProjectStyle("mission", "Mission control", listOf(PadTileId.Decision, PadTileId.Team, PadTileId.Schedule, PadTileId.Activity)),
+    ProjectStyle("score", "Scoreboard", listOf(PadTileId.Countdown, PadTileId.Progress, PadTileId.Decision, PadTileId.Team)),
+    ProjectStyle("cover", "Cover story", listOf(PadTileId.Decision, PadTileId.Schedule, PadTileId.Files)),
+    ProjectStyle("runway", "Runway", listOf(PadTileId.Decision, PadTileId.Schedule)),
+    ProjectStyle("board", "Board", listOf(PadTileId.Decision)),
+    ProjectStyle("crew", "Crew", listOf(PadTileId.Decision, PadTileId.Activity)),
+    ProjectStyle("orbit", "Orbit", listOf(PadTileId.Decision)),
+    ProjectStyle("gallery", "Gallery", listOf(PadTileId.Decision)),
+)
+
+@Composable
+internal fun ProjectStyleDashboard(pad: ProjectPad, board: ProjectBoardData, onStatus: () -> Unit) {
+    val c = AllternitTheme.colors
+    val style = projectStyles.firstOrNull { it.id == pad.layout } ?: projectStyles.first()
+    val hidden = (pad.extra["hidden"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        style.tiles.filter { it.raw !in hidden }.forEach { tile ->
+            StyleTile(tile, board, pad.colors, Modifier.fillMaxWidth(), onStatus)
+        }
+        when (style.id) {
+            "board" -> listOf("queued", "working", "needsYou", "done").forEach { column ->
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.fillNeutral).padding(16.dp)) {
+                    Text(when (column) { "needsYou" -> "Needs you"; else -> column.replaceFirstChar { it.uppercase() } }, color = c.textPrimary, fontWeight = FontWeight.SemiBold)
+                    val rows = board.work.filter { it.column == column }
+                    if (rows.isEmpty()) Text("No work here", color = c.textSecondary)
+                    rows.forEach { work -> TextButton(onClick = onStatus) { Text(work.title) } }
+                }
+            }
+            "crew", "orbit" -> {
+                Text(if (style.id == "orbit") "Project orbit" else "Team activity", color = c.textPrimary, fontWeight = FontWeight.SemiBold)
+                if (board.work.isEmpty()) Text("No project work yet", color = c.textSecondary)
+                board.work.forEach { work ->
+                    TextButton(onClick = onStatus) { Text("${work.title} · ${work.column}") }
+                }
+            }
+            "gallery" -> {
+                Text("Outputs", color = c.textPrimary, fontWeight = FontWeight.SemiBold)
+                if (board.made.isEmpty()) Text("Project outputs will appear here", color = c.textSecondary)
+                board.made.forEach { name -> TextButton(onClick = onStatus) { Text(name) } }
+            }
         }
     }
 }

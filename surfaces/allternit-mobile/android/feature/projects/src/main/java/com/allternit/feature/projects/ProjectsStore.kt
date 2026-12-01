@@ -55,12 +55,13 @@ data class LibraryProject(
     val nextAction: String? = null,
     val closed: Boolean = false,
 ) {
+    val canonicalProjectId: String get() = workspaceRowId ?: nativeId
     val id: String get() = "${mode.raw}:$nativeId"
     val workspaceKey: String get() = "${mode.raw}-$nativeId"
 }
 
 /** A session linked to a project (iOS LinkedSessionList row). */
-data class ProjectSession(val id: String, val name: String, val updatedAt: Long, val projectId: String?, val workspaceId: String?)
+data class ProjectSession(val id: String, val name: String, val updatedAt: Long, val projectId: String?, val workspaceId: String?, val originSurface: String = "chat", val threadId: String? = null)
 
 private fun plural(n: Int, one: String) = "$n $one${if (n == 1) "" else "s"}"
 
@@ -100,7 +101,7 @@ class ProjectsLibraryStore(private val context: Context) {
             if (meta.str("projectRole") == "coordinator") return@mapNotNull null
             ProjectSession(
                 id, o.str("name")?.takeIf { it.isNotBlank() } ?: "", parseTime(o.str("updated_at") ?: o.str("updatedAt")),
-                o.str("project_id") ?: meta.str("project_id") ?: meta.str("projectId"), meta.str("workspaceId"),
+                o.str("projectId") ?: o.str("project_id") ?: meta.str("project_id") ?: meta.str("projectId"), meta.str("workspaceId"), o.str("originSurface") ?: meta.str("originSurface") ?: "chat", o.str("threadId") ?: meta.str("threadId"),
             )
         }
         sessions = sessionRows
@@ -151,7 +152,9 @@ class ProjectsLibraryStore(private val context: Context) {
             )
         }
         // iOS order: chats + code + design + bots.
-        projects = chats + ws.filter { it.mode == ProjectMode.Code } + ws.filter { it.mode == ProjectMode.Design } + botItems
+        val workspaceIds = ws.map { it.canonicalProjectId }.toSet()
+        projects = (chats.filter { it.canonicalProjectId !in workspaceIds } + ws.filter { it.mode == ProjectMode.Code } + ws.filter { it.mode == ProjectMode.Design } + botItems)
+            .distinctBy { it.canonicalProjectId }
         failures = errors
         loading = false
         loaded = true
@@ -226,7 +229,7 @@ class ProjectsLibraryStore(private val context: Context) {
     }
 
     suspend fun saveInstructions(p: LibraryProject, instructions: String): Result<Unit> {
-        val r = LibraryNet.send("PUT", "cowork/projects/${LibraryNet.escape(p.nativeId)}", buildJsonObject { put("instructions", instructions) })
+        val r = LibraryNet.send("PUT", "cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}", buildJsonObject { put("instructions", instructions) })
         if (r !is ApiResult.Ok) return Result.failure(IllegalStateException("Couldn't save instructions: ${r.friendly("save instructions")}"))
         projects = projects.map { if (it.id == p.id) it.copy(instructions = instructions) else it }
         return Result.success(Unit)

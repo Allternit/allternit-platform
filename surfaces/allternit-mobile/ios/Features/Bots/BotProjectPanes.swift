@@ -119,7 +119,7 @@ struct ProjectThreadsPane: View {
                 } else {
                     BotThreadsPanel(
                         botId: nil,
-                        greeting: threads.contains { $0.group == "waiting" } ? "Needs you" : "All on track",
+                        greeting: threads.contains { $0.isWaitingOnYou } ? "Needs you" : "All on track",
                         threadsOverride: threads,
                         onOpen: { navigator.openThread($0) },
                         onReopen: { thread in
@@ -127,7 +127,8 @@ struct ProjectThreadsPane: View {
                                 try? await BotProjectClient.shared.reopenThread(thread)
                                 await load()
                             }
-                        }
+                        },
+                        onChanged: { await load() }
                     )
                 }
             }
@@ -168,13 +169,28 @@ struct BotProjectThreadPage: View {
     @ObservedObject private var store = BotModeStore.shared
     @EnvironmentObject private var navigator: BotNavigator
     @State private var reopenError: String?
+    @State private var siblings: [BotThread] = []
 
     init(thread: BotThread) {
         _thread = State(initialValue: thread)
     }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            if thread.awaitsApproval {
+                ThreadApprovalBar(thread: thread, siblings: siblings) { await reloadThread() }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color("BgPrimary"))
+            } else if let title = ThreadApprovalLogic.blockedOnTitle(thread, in: siblings) {
+                Text("Waiting for approval of \(title)")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Theme.statusWarning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color("BgPrimary"))
+            }
             if let sessionId = thread.currentSessionId, let bot = store.bot(thread.botId) {
                 BotChatSessionView(bot: bot, explicitSessionId: sessionId)
             } else {
@@ -182,11 +198,20 @@ struct BotProjectThreadPage: View {
             }
         }
         .task {
+            await reloadThread()
+        }
+        .task {
             while !Task.isCancelled, thread.currentSessionId == nil {
                 if let fresh = try? await BotProjectClient.shared.thread(id: thread.id) { thread = fresh }
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
+    }
+
+    private func reloadThread() async {
+        if let fresh = try? await BotProjectClient.shared.thread(id: thread.id) { thread = fresh }
+        if let projectId = thread.projectId,
+           let all = try? await BotModeClient.shared.listProjectThreads(projectId: projectId) { siblings = all }
     }
 
     private var waiting: some View {

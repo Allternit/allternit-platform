@@ -73,6 +73,51 @@ final class ProjectsClient: @unchecked Sendable {
     }
 
     private static func escape(_ id: String) -> String {
-        id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        id.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? id
     }
+}
+
+// Project membership is independent of execution binding and origin surface.
+// The server validates ownership, active turns and expected membership atomically.
+struct ProjectSessionMembership: Decodable, Identifiable {
+    let sessionId: String
+    let threadId: String?
+    let originSurface: String?
+    let name: String?
+    var id: String { sessionId }
+}
+
+extension ProjectsClient {
+    func sessions(projectId: String) async throws -> [ProjectSessionMembership] {
+        struct Envelope: Decodable { let sessions: [ProjectSessionMembership] }
+        let result: Envelope = try await client.get(path: "projects/\(Self.escape(projectId))/sessions")
+        return result.sessions
+    }
+
+    @discardableResult
+    func attach(projectId: String, sessionId: String, expectedProjectId: String?) async throws -> ProjectSessionAttachment {
+        struct Body: Encodable {
+            let expectedProjectId: String?
+            enum CodingKeys: String, CodingKey { case expectedProjectId }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                if let expectedProjectId { try c.encode(expectedProjectId, forKey: .expectedProjectId) }
+                else { try c.encodeNil(forKey: .expectedProjectId) }
+            }
+        }
+        return try await client.post(
+            path: "projects/\(Self.escape(projectId))/sessions/\(Self.escape(sessionId))/attach",
+            body: Body(expectedProjectId: expectedProjectId)
+        )
+    }
+
+    func detach(projectId: String, sessionId: String) async throws {
+        try await client.delete(path: "projects/\(Self.escape(projectId))/sessions/\(Self.escape(sessionId))")
+    }
+}
+
+struct ProjectSessionAttachment: Decodable {
+    let projectId: String
+    let sessionId: String
+    let threadId: String
 }
