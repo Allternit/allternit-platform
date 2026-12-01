@@ -108,6 +108,12 @@ fun playSubscriptionsUrl(productId: String? = null): String =
  * subscription or consumes the pack. The app never acknowledges or consumes: a purchase the server has not recorded
  * stays open in Play and is posted again on the next launch, sign-in or Restore.
  */
+/**
+ * Eoj 12-01: no Play Billing as the buying path (no business developer account yet). Credits and plans finish on
+ * allternit.com in a Custom Tab (CloudCreditsSheet). The Play code stays compiled and is switched on here only.
+ */
+const val PLAY_PURCHASES_ENABLED = false
+
 object PlayPurchases {
     enum class CatalogState { Idle, Loading, Ready, Unavailable, NotConfigured }
 
@@ -130,7 +136,7 @@ object PlayPurchases {
     val packs: List<StoreCatalogItem> get() = items.filter { it.kind == StoreKind.Pack }
 
     /** Kinds Play can sell right now (iOS StorefrontGate.storeKinds). Empty while the server keeps Google off (D10). */
-    fun showsStoreButtons(kind: StoreKind? = null): Boolean = if (kind == null) items.isNotEmpty() else items.any { it.kind == kind }
+    fun showsStoreButtons(kind: StoreKind? = null): Boolean = if (!PLAY_PURCHASES_ENABLED) false else if (kind == null) items.isNotEmpty() else items.any { it.kind == kind }
 
     val canRetry: Boolean get() = retryPurchase != null || retryItem != null
 
@@ -182,6 +188,7 @@ object PlayPurchases {
 
     /** Plans and packs the server has Google on for, with Play's prices (iOS loadCatalog). */
     suspend fun loadCatalog(force: Boolean = false) {
+        if (!PLAY_PURCHASES_ENABLED) return
         if (catalogState == CatalogState.Loading) return
         if (!force && catalogState == CatalogState.Ready) return
         if (!force && catalogState == CatalogState.NotConfigured && System.currentTimeMillis() - catalogLoadedAt < 600_000) return
