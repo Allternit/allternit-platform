@@ -172,6 +172,13 @@ object CoordinatorClient {
     suspend fun send(id: String, text: String): Boolean =
         LibraryNet.send("POST", "projects/${esc(id)}/messages", buildJsonObject { put("text", text); put("workdir", JsonNull) }) is ApiResult.Ok
 
+    /** A user message on a thread's chat session: the bots feature's `sendUserMessage` (`POST agent-sessions/<id>/messages`). */
+    suspend fun sendToThread(sessionId: String, text: String): Boolean =
+        LibraryNet.send("POST", "agent-sessions/${esc(sessionId)}/messages", buildJsonObject {
+            put("text", text)
+            putJsonObject("metadata") { put("time_zone", java.util.TimeZone.getDefault().id) }
+        }) is ApiResult.Ok
+
     suspend fun status(id: String): ProjectStatus? =
         ProjectStatus.from((LibraryNet.get("cowork/projects/${esc(id)}/status") as? ApiResult.Ok)?.value.obj.child("status"))
 
@@ -384,6 +391,8 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit, onOpenThread: ((Str
     var newTask by remember { mutableStateOf("") }
     var mode by remember { mutableIntStateOf(0) }
     var assignFor by remember { mutableStateOf<DelegateTask?>(null) }
+    var subagentFor by remember { mutableStateOf<DelegateTask?>(null) }
+    var subagentName by remember { mutableStateOf("Researcher") }
     var detail by remember { mutableStateOf<DelegateCard?>(null) }
     val base = "projects/${LibraryNet.escape(coordinatorId)}/delegate"
     BackHandler(onBack = onClose)
@@ -520,13 +529,30 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit, onOpenThread: ((Str
                 if (canStartSubagent) {
                     LibraryRowButton("Let Al start a new subagent", DesignR.drawable.ph_sparkle, "delegateStartSubagent") {
                         assignFor = null
-                        act("Couldn't start a subagent for ${t.title}. Try again.") {
-                            LibraryNet.send("POST", "$base/tasks/${LibraryNet.escape(t.id)}/assign", buildJsonObject { putJsonObject("startSubagent") { put("name", t.title.take(40)) } })
-                        }
+                        subagentName = "Researcher"
+                        subagentFor = t
                     }
                 }
             }
         }
+    }
+    // "Let Al start a new subagent" asks for the subagent's name first (web and iOS do the same).
+    subagentFor?.let { t ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { subagentFor = null },
+            title = { Text("Name the new subagent") },
+            text = { LibraryField("", subagentName, "Researcher", "delegateSubagentName") { subagentName = it } },
+            confirmButton = {
+                TextButton(enabled = subagentName.isNotBlank(), onClick = {
+                    val name = subagentName.trim().take(40)
+                    subagentFor = null
+                    act("Couldn't start a subagent for ${t.title}. Try again.") {
+                        LibraryNet.send("POST", "$base/tasks/${LibraryNet.escape(t.id)}/assign", buildJsonObject { putJsonObject("startSubagent") { put("name", name) } })
+                    }
+                }, modifier = Modifier.testTag("delegateSubagentStart")) { Text("Start") }
+            },
+            dismissButton = { TextButton(onClick = { subagentFor = null }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -602,8 +628,10 @@ private fun DelegateDetailSheet(
                     TextButton(enabled = feedback.isNotBlank(), onClick = {
                         val text = feedback.trim()
                         scope.launch {
-                            val ok = CoordinatorClient.send(coordinatorId, "Changes needed on \"${card.title}\": $text")
-                            note = if (ok) "Sent to Al." else "Couldn't send that. Try again."
+                            // The user's own words, as a user message on that task's thread (not a coordinator message).
+                            val sid = thread.sessionId
+                            val ok = sid != null && CoordinatorClient.sendToThread(sid, text)
+                            note = if (ok) "Sent to the thread." else if (sid == null) "This step hasn't started a chat yet. Open the thread once it has." else "Couldn't send that. Try again."
                             if (ok) { feedback = ""; asking = false }
                         }
                     }) { Text("Send") }

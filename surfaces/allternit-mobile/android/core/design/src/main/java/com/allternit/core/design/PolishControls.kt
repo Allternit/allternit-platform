@@ -371,15 +371,6 @@ fun TabPage(
     }
 }
 
-/** True when the system animator scale is 0 (Developer options or "Remove animations"): motion should stay still. */
-@Composable
-fun rememberReducedMotion(): Boolean {
-    val resolver = androidx.compose.ui.platform.LocalContext.current.contentResolver
-    return remember {
-        runCatching { android.provider.Settings.Global.getFloat(resolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
-    }
-}
-
 /**
  * Shared loading state for lists: [count] grey rows with a soft shimmer. The shimmer stops when the
  * system animator scale is 0 (reduced motion), leaving still grey rows.

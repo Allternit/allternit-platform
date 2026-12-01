@@ -112,6 +112,9 @@ data class BotThread(
     val needsApproval: Boolean = false,
     val dependsOn: List<String> = emptyList(),
     val dependencyConditions: Map<String, String> = emptyMap(),
+    val workerKind: String? = null,
+    /** "short" (Approve on the row) or "document" (Review opens the thread). */
+    val resultKind: String? = null,
 ) {
     val waitingOnYou: Boolean get() = group == "waiting" || needsApproval
     val approvalDependencyIds: List<String> get() = dependsOn.filter { dependencyConditions[it] == "approval" }
@@ -147,6 +150,8 @@ data class BotThread(
                 needsApproval = o.bool("needsApproval") == true,
                 dependsOn = (o["dependsOn"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
                 dependencyConditions = (o["dependencyConditions"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
+                workerKind = o.str("workerKind"),
+                resultKind = o.str("resultKind"),
             )
         }
 

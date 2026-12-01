@@ -193,24 +193,93 @@ private fun ProgressRing(t: BotThread, label: String) {
     }
 }
 
-/** A grouped list row (iOS BotThreadRow): face or dot, TASK tag, title, status line, progress, time. */
+/** The lock on an approval edge turns into a check once the step it waits on is approved. */
+internal fun approvalEdgeApproved(dep: BotThread) = !dep.needsApproval && dep.approvedRevision != null
+
+/** "Waits for <step>" lines (approval edges carry a lock that turns into a check when approved). */
 @Composable
-internal fun BotThreadRow(t: BotThread, store: BotModeStore, showsBot: Boolean, onOpen: () -> Unit) {
+internal fun WaitsLines(t: BotThread, all: List<BotThread>, modifier: Modifier = Modifier) {
+    if (t.dependsOn.isEmpty()) return
+    val c = AllternitTheme.colors
+    val still = com.allternit.core.design.rememberReducedMotion()
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        t.dependsOn.forEach { id ->
+            val dep = all.firstOrNull { it.id == id }
+            val title = dep?.displayTitle?.ifEmpty { null } ?: "another step"
+            val approval = t.dependencyConditions[id] == "approval"
+            val approved = dep != null && approvalEdgeApproved(dep)
+            Row(Modifier.testTag("botWaits${t.id}_$id"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (approval) androidx.compose.animation.Crossfade(approved, animationSpec = androidx.compose.animation.core.tween(if (still) 120 else 240), label = "edgeLock") { ok ->
+                    Icon(
+                        painterResource(if (ok) DesignR.drawable.ph_check else DesignR.drawable.ph_lock), if (ok) "Approved" else "Needs approval",
+                        tint = if (ok) AllternitStatic.StatusSuccess else c.textTertiary, modifier = Modifier.size(12.dp),
+                    )
+                }
+                Text(
+                    "Waits for $title" + if (approval && !approved) " (once you approve it)" else "",
+                    color = c.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Approve (short result) or Review (document result) on a step that is waiting on you. */
+@Composable
+internal fun StepInlineActions(t: BotThread, onReview: () -> Unit, onChanged: (() -> Unit)?, modifier: Modifier = Modifier, tagPrefix: String = "botThread") {
+    if (!t.needsApproval) return
+    val c = AllternitTheme.colors
+    val scope = rememberCoroutineScope()
+    var busy by remember(t.id, t.resultRevision) { mutableStateOf(false) }
+    var note by remember(t.id, t.resultRevision) { mutableStateOf<String?>(null) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (t.resultKind == "document") Pill("Review", "${tagPrefix}Review${t.id}") { onReview() }
+        else Pill(if (busy) "Approving…" else "Approve", "${tagPrefix}Approve${t.id}", primary = true, enabled = !busy, busy = busy) {
+            busy = true; note = null
+            scope.launch {
+                when (com.allternit.feature.artifacts.ThreadApprovalClient.approve(t.id, t.resultRevision)) {
+                    com.allternit.feature.artifacts.ApproveOutcome.Approved -> onChanged?.invoke()
+                    com.allternit.feature.artifacts.ApproveOutcome.Stale -> { note = "This result changed. Check the latest and approve again."; onChanged?.invoke() }
+                    com.allternit.feature.artifacts.ApproveOutcome.SignInRequired -> note = "Sign in as the project owner to approve."
+                    com.allternit.feature.artifacts.ApproveOutcome.Forbidden -> note = "Only the owner can approve this step."
+                    com.allternit.feature.artifacts.ApproveOutcome.Failed -> note = "Couldn't approve. Check your connection and try again."
+                }
+                busy = false
+            }
+        }
+        note?.let { Text(it, color = c.textSecondary, fontSize = 12.sp) }
+    }
+}
+
+/**
+ * A grouped list row (iOS BotThreadRow): face (with a working or waiting badge) or dot, TASK tag, title,
+ * time; when the step waits on others, "Waits for" lines; when its result needs you, Approve or Review.
+ */
+@Composable
+internal fun BotThreadRow(t: BotThread, store: BotModeStore, showsBot: Boolean, allThreads: List<BotThread> = emptyList(), onChanged: (() -> Unit)? = null, onOpen: () -> Unit) {
     val c = AllternitTheme.colors
     val g = BotThreadGroup.of(t.group)
     val bot = store.bot(t.botId)
-    com.allternit.core.design.QuietSessionRow(
-        title = t.displayTitle,
-        time = botTimeRelative(t.lastActivityAt),
-        testTag = "botThreadRow${t.id}",
-        onClick = onOpen,
-        leading = {
-            if (showsBot && bot != null) BotAvatar(bot, 22.dp) else Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { Dot(groupColor(g)) }
-        },
-        status = {
-            if (t.kind == "task") Text("TASK", color = c.textTertiary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
-        },
-    )
+    val pool = allThreads.ifEmpty { store.threads }
+    Column(Modifier.fillMaxWidth()) {
+        com.allternit.core.design.QuietSessionRow(
+            title = t.displayTitle,
+            time = botTimeRelative(t.lastActivityAt),
+            testTag = "botThreadRow${t.id}",
+            onClick = onOpen,
+            leading = {
+                if (showsBot && bot != null) BotStatusAvatar(bot, 22.dp, working = g == BotThreadGroup.Working, waiting = g == BotThreadGroup.Waiting || t.needsApproval)
+                else Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { Dot(groupColor(g)) }
+            },
+            status = {
+                if (t.kind == "task") Text("TASK", color = c.textTertiary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
+            },
+        )
+        if (t.dependsOn.isNotEmpty() || t.needsApproval) Column(Modifier.padding(start = 52.dp, end = 16.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            WaitsLines(t, pool)
+            StepInlineActions(t, onReview = onOpen, onChanged = onChanged)
+        }
+    }
 }
 
 /**
@@ -218,7 +287,7 @@ internal fun BotThreadRow(t: BotThread, store: BotModeStore, showsBot: Boolean, 
  * Idle, Resolved (folded by default, with Reopen when the caller can).
  */
 @Composable
-internal fun BotThreadsPanel(store: BotModeStore, threads: List<BotThread>, botId: String?, greeting: String?, onOpen: (BotThread) -> Unit, onReopen: ((BotThread) -> Unit)? = null) {
+internal fun BotThreadsPanel(store: BotModeStore, threads: List<BotThread>, botId: String?, greeting: String?, onOpen: (BotThread) -> Unit, onReopen: ((BotThread) -> Unit)? = null, onChanged: (() -> Unit)? = null) {
     val c = AllternitTheme.colors
     var collapsed by remember { mutableStateOf(setOf("resolved")) }
     val rows = threads.filter { !it.incognito }.sortedWith(BotThread.order)
@@ -248,7 +317,7 @@ internal fun BotThreadsPanel(store: BotModeStore, threads: List<BotThread>, botI
             }
             if (!folded) items.forEach { t ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { BotThreadRow(t, store, botId == null) { onOpen(t) } }
+                    Box(Modifier.weight(1f)) { BotThreadRow(t, store, botId == null, allThreads = threads, onChanged = onChanged) { onOpen(t) } }
                     if (g == BotThreadGroup.Resolved && onReopen != null) Pill("Reopen", "botThreadReopen${t.id}") { onReopen(t) }
                 }
             }
