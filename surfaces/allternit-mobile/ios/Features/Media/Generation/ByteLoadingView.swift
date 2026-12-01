@@ -59,7 +59,7 @@ struct ByteLoadingView: View {
         ZStack(alignment: .bottom) {
             Color("FillNeutral")
             if let finished {
-                DotFieldView(mode: .reveal(finished, .crossfade, duration: 0.8))
+                DotFieldView(mode: .reveal(finished, .crossfade, duration: 0.8, from: poster))
             } else if let poster {
                 // Halftone poster, finer by the real byte fraction; unknown size holds coarse.
                 DotFieldView(mode: .halftone(poster, fraction: progress?.fraction))

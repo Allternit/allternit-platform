@@ -30,7 +30,7 @@ enum GenerationPreviewCache {
 ///
 /// It opens on the block pulse at the final aspect, with the stage and the
 /// elapsed seconds along the foot, and changes only when the app reports
-/// something real: a picture's preview turns to halftone dots that get finer, then
+/// something real: a picture's preview turns to blocks, then halftone dots, that get finer, then
 /// "Saving"; a motion clip's pulse gives way to the latest frame, "Frame N of
 /// M", a bar from the fraction and the stage chips Render, Encode, Save.
 /// Reduced motion: still dots and a fixed medium halftone.
@@ -108,10 +108,16 @@ struct GenerationProgressView: View {
     @ViewBuilder
     private func art(detail: GenerationProgressDetail?, thumb: String?) -> some View {
         let source = thumb ?? ((detail?.hasPreview ?? false) ? detail?.preview : nil)
+        // The band and the preview are one DotFieldView position, so the handover
+        // from the band to the first preview wipes (H1) instead of swapping views.
         if let source, let image = GenerationPreviewCache.image(source) {
             if lane == .picture && thumb == nil {
-                // Option B: the preview as halftone dots, finer by the real fraction.
-                DotFieldView(mode: .halftone(image, fraction: Self.halftoneFraction(detail)))
+                // H1: the preview as blocks, then dots, finer by the real fraction and stage.
+                DotFieldView(mode: .halftone(image,
+                                             fraction: Self.halftoneFraction(detail),
+                                             stage: detail?.stage,
+                                             bytes: detail?.bytes.map(Double.init),
+                                             totalBytes: detail?.totalBytes.map(Double.init)))
             } else {
                 GeometryReader { proxy in
                     Image(uiImage: image)
@@ -122,7 +128,7 @@ struct GenerationProgressView: View {
                 }
             }
         } else {
-            // Option C: a light band sweeps the dots; half amplitude while queued.
+            // A light band sweeps the dots; half amplitude while queued.
             let queued = detail == nil || detail?.stage == .queued
             DotFieldView(mode: .field(.band, amplitude: queued ? 0.45 : 1))
         }
@@ -213,23 +219,42 @@ struct GenerationProgressView: View {
 
 // MARK: - Pieces
 
-/// The thin bar along the foot; nothing when no fraction is known.
+/// The 4 pt bar along the foot; nothing when no fraction is known. A pixel edge
+/// (12 x 2 cells of 2 pt, dithered by `DotFieldView.pixelEdge()`) rides the fill's
+/// leading edge; Reduce Motion drops the animation, not the edge.
 private struct ProgressBar: View {
     let fraction: Double?
     let reduceMotion: Bool
     var rounded = false
 
+    private static let cell: CGFloat = 2
+    private static let edge = DotFieldView.pixelEdge()
+
     var body: some View {
         if let fraction {
             GeometryReader { proxy in
+                let fill = proxy.size.width * min(1, max(0, fraction))
                 ZStack(alignment: .leading) {
                     Rectangle().fill(Color("FillNeutral"))
                     Rectangle().fill(Color("TextPrimary"))
-                        .frame(width: proxy.size.width * fraction)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: fraction)
+                        .frame(width: fill)
+                    if fraction < 1 {
+                        Canvas { ctx, _ in
+                            for (j, row) in Self.edge.enumerated() {
+                                for (i, on) in row.enumerated() where on {
+                                    ctx.fill(Path(CGRect(x: CGFloat(i) * Self.cell, y: CGFloat(j) * Self.cell,
+                                                         width: Self.cell, height: Self.cell)),
+                                             with: .color(Color("TextPrimary")))
+                                }
+                            }
+                        }
+                        .frame(width: CGFloat(Self.edge.first?.count ?? 0) * Self.cell, height: CGFloat(Self.edge.count) * Self.cell)
+                        .offset(x: fill)
+                    }
                 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: fraction)
             }
-            .frame(height: 3)
+            .frame(height: 4)
             .clipShape(RoundedRectangle(cornerRadius: rounded ? 2 : 0))
             .accessibilityHidden(true)
         }
