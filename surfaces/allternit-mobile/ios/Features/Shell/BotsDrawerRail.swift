@@ -122,11 +122,13 @@ struct BotsDrawerRail: View {
             }
         }
         .sheet(isPresented: $isMainSetupPresented) {
-            MainBotSetupSheet(bots: bots) { botId in
+            MainBotSetupSheet(bots: bots, onDone: { botId in
                 hub.fetchAgentsIfNeeded(force: true)
                 onOpenBot(botId)
-            }
-            .presentationDetents([.medium, .large])
+            }, onNewBot: {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { isTemplatesPresented = true }
+            })
+            .presentationDetents([.large])
         }
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
@@ -618,75 +620,145 @@ struct BotsDrawerRail: View {
     }
 }
 
-/// "Set up your main bot" (PrimaryBotSetupDialog, phone): A:// as it comes,
-/// or one of your bots. The main bot sits at the top of the Bots rail.
+/// "Set up your main bot" (PrimaryBotSetupDialog, phone layout BotSetupPhone):
+/// dot-word MAIN BOT title, a large character stage, look tiles (A:// as it
+/// comes, or one of your bots, + New bot, Import), then Set up / Not now.
+/// The main bot sits at the top of the Bots rail.
 struct MainBotSetupSheet: View {
     let bots: [AgentRecord]
     let onDone: (String) -> Void
+    /// "+ New bot": the caller closes this sheet and opens its own creator.
+    var onNewBot: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
-    @State private var busyId: String?
+    @State private var selectedId = "primary"
+    @State private var busy = false
+    @State private var done = false
     @State private var error: String?
 
+    private var selectedBot: AgentRecord? { bots.first { $0.id == selectedId } }
+    private var selectedName: String { selectedBot?.botDisplayName ?? "A://" }
+
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text("Your main bot sits at the top of the Bots rail and is your first stop for anything.")
-                        .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
-                }
-                Section {
-                    row(id: "primary", title: "A://", subtitle: "Allternit's own main bot") {
-                        try await MeetMainBot.setUpPrimary(name: nil, avatar: nil, dress: false,
-                                                           bots: (try? await MeetAgentsAPI.roster()) ?? [])
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Bots \u{00B7} main bot")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(Color("TextSecondary"))
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Capsule().fill(Color("FillNeutral")))
+                        BlockText("MAIN BOT", height: 26, isHeader: true)
                     }
-                }
-                if !bots.isEmpty {
-                    Section("Or one of your bots") {
+                    stage
+                    Text("Your main bot sits at the top of the Bots rail and is your first stop for anything.")
+                        .font(.system(size: 14))
+                        .foregroundColor(Color("TextSecondary"))
+                    VStack(spacing: 8) {
+                        tile(id: "primary", title: "A://", subtitle: "Allternit's own main bot", bot: nil)
                         ForEach(bots) { bot in
-                            row(id: bot.id, title: bot.botDisplayName, subtitle: bot.botTagline, bot: bot) {
-                                try await MeetMainBot.set(bot.id, in: (try? await MeetAgentsAPI.roster()) ?? [])
-                                return bot.id
+                            tile(id: bot.id, title: bot.botDisplayName, subtitle: bot.botTagline, bot: bot)
+                        }
+                        if let onNewBot {
+                            Button {
+                                Haptics.light()
+                                dismiss()
+                                onNewBot()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(Color("TextPrimary"))
+                                        .frame(width: 40, height: 40)
+                                        .background(Circle().fill(Color("FillNeutral")))
+                                    Text("New bot").font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(Color("TextTertiary"))
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 10)
+                                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(Color("BorderSubtle"), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .disabled(busy)
                         }
                     }
+                    if let error {
+                        Text(error).font(.footnote).foregroundColor(Theme.statusError)
+                    }
                 }
-                if let error {
-                    Section { Text(error).font(.footnote).foregroundColor(Theme.statusError) }
+                .padding(.horizontal, 20)
+                .padding(.top, 22)
+                .padding(.bottom, 16)
+            }
+            VStack(spacing: 8) {
+                if done {
+                    Label("Main bot set \u{00B7} Pinned to the top of the Bots rail.", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Color("TextPrimary"))
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                } else {
+                    Button {
+                        setUp()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if busy { ProgressView().tint(Color("BgPrimary")) }
+                            Text("Set up \(selectedName)").font(.system(size: 16, weight: .semibold))
+                        }
+                        .foregroundColor(Color("BgPrimary"))
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(Capsule().fill(Color("TextPrimary")))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                    Button("Not now") { dismiss() }
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .disabled(busy)
                 }
             }
-            .navigationTitle("Set up your main bot")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Not now") { dismiss() }.disabled(busyId != nil) }
-            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 12)
         }
+        .background(Color("BgPrimary").ignoresSafeArea())
     }
 
-    private func row(id: String, title: String, subtitle: String, bot: AgentRecord? = nil,
-                     action: @escaping () async throws -> String) -> some View {
-        Button {
-            busyId = id
-            error = nil
-            Task {
-                do {
-                    let botId = try await action()
-                    busyId = nil
-                    dismiss()
-                    onDone(botId)
-                } catch {
-                    busyId = nil
-                    self.error = "Couldn't set the main bot: \(FriendlyErrorMessage.from(error.localizedDescription))"
+    /// The large character stage: the chosen look, big.
+    private var stage: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color("FillNeutral"))
+            Group {
+                if let bot = selectedBot {
+                    BotAvatarView(bot: bot, size: 132, live: true)
+                } else {
+                    AllternitOrbView(state: .idle, size: 96, label: "A://")
                 }
             }
+            .id(selectedId)
+            .transition(.opacity)
+        }
+        .frame(height: 190)
+        .animation(.easeOut(duration: 0.18), value: selectedId)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Main bot look: \(selectedName)")
+    }
+
+    private func tile(id: String, title: String, subtitle: String, bot: AgentRecord?) -> some View {
+        let on = selectedId == id
+        return Button {
+            Haptics.light()
+            selectedId = id
         } label: {
             HStack(spacing: 12) {
                 if let bot {
-                    BotAvatarView(bot: bot, size: 44)
+                    BotAvatarView(bot: bot, size: 40)
                 } else {
-                    Image(systemName: "crown")
-                        .frame(width: 36, height: 36)
+                    AllternitOrbView(state: .idle, size: 26, label: "A://")
+                        .frame(width: 40, height: 40)
                         .background(Circle().fill(Color("FillNeutral")))
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -695,11 +767,46 @@ struct MainBotSetupSheet: View {
                         Text(subtitle).font(.system(size: 12.5)).foregroundColor(Color("TextSecondary")).lineLimit(1)
                     }
                 }
-                Spacer()
-                if busyId == id { ProgressView() }
+                Spacer(minLength: 0)
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 20))
+                    .foregroundColor(on ? Color("TextPrimary") : Color("TextTertiary"))
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color("FillNeutral")))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(on ? Color("TextPrimary") : Color.clear, lineWidth: 1.5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func setUp() {
+        busy = true
+        error = nil
+        let id = selectedId
+        Task {
+            do {
+                let roster = (try? await MeetAgentsAPI.roster()) ?? []
+                let botId: String
+                if id == "primary" {
+                    botId = try await MeetMainBot.setUpPrimary(name: nil, avatar: nil, dress: false, bots: roster)
+                } else {
+                    try await MeetMainBot.set(id, in: roster)
+                    botId = id
+                }
+                busy = false
+                done = true
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                dismiss()
+                onDone(botId)
+            } catch {
+                busy = false
+                self.error = "Couldn't set the main bot: \(FriendlyErrorMessage.from(error.localizedDescription))"
             }
         }
-        .disabled(busyId != nil)
     }
 }
 
