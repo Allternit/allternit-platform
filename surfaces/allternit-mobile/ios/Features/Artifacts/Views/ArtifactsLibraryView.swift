@@ -375,13 +375,15 @@ struct ArtifactsLibraryView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
-    private func startMode(_ kind: ArtifactStudioKind, _ mode: ChatDeckMode) {
+    /// `firstMessage`: Make an app's prompt; the studio sends it once its chat is up.
+    private func startMode(_ kind: ArtifactStudioKind, _ mode: ChatDeckMode, firstMessage: String? = nil) {
         Haptics.light()
         let can = ItCanStore.shared.choices(for: mode.entry)
         let picked = Date()
         Task {
             do {
-                let session = try await launcher.launch(kind, can: can, recordKind: mode.entry.id == "app" ? "app" : nil)
+                let session = try await launcher.launch(kind, can: can, firstMessage: firstMessage,
+                                                        recordKind: mode.entry.id == "app" ? "app" : nil)
                 // FEEDBACK 58: the + New sheet is still sliding away when a
                 // fast launch returns, and SwiftUI drops a full-screen cover
                 // asked for during that dismissal, so the editor never
@@ -581,12 +583,16 @@ struct ArtifactsLibraryView: View {
         Task { await store.reload() }
     }
 
-    private func makeApp() {
-        guard let mode = newModes.first(where: { $0.entry.id == "app" }) else {
+    /// The deck's App mode, unless the org turned apps off.
+    private var appMode: ChatDeckMode? { newModes.first { $0.entry.id == "app" } }
+
+    /// Make an app › Build: starts App mode with the prompt (FEEDBACK 71).
+    private func makeApp(_ prompt: String) {
+        guard let mode = appMode, let kind = DeckLaunch.kind(for: mode.entry) else {
             notice = "Apps are turned off for your organization."
             return
         }
-        pick(mode)
+        startMode(kind, mode, firstMessage: prompt)
     }
 
     private func openApp(_ row: AppsShelfRow) {
@@ -624,8 +630,14 @@ struct ArtifactsLibraryView: View {
             }
             ArtifactsShowChips(value: $show, onChange: showChanged)
             if (show == .all || show == .apps) && !store.archived && store.phase != .signedOut {
-                ArtifactAppsRow(model: appsModel, meta: appMeta, busy: launcher.launching != nil,
-                                onMakeApp: makeApp, onOpen: openApp)
+                // FEEDBACK 71: Make an app (hero + templates) replaces the dashed
+                // Make card. Hidden while a filter or search narrows the list,
+                // and when the org turned apps off.
+                if !filtered, appMode != nil {
+                    MakeAnAppView(busy: launcher.launching != nil, onBuild: makeApp)
+                        .padding(.top, 4)
+                }
+                ArtifactAppsRow(model: appsModel, meta: appMeta, onOpen: openApp)
                     .padding(.vertical, 4)
             }
             if show != .plans { sectionLabel(show == .apps ? "Apps" : show == .shared ? "Shared with you" : "Your artifacts").padding(.bottom, -4) }
@@ -881,13 +893,24 @@ struct ArtifactsLibraryView: View {
     }
 
     private var skeleton: some View {
+        // Sized like the real cards (ArtifactLibraryCard: List row 76, Grid
+        // 110 thumb + two lines, Deck 280 wide with a 180 thumb) so the
+        // content lands without a jump.
         let count = layout == .grid ? 6 : layout == .deck ? 2 : 5
-        let height: CGFloat = layout == .grid ? 190 : layout == .deck ? 256 : 90
+        let height: CGFloat = layout == .grid ? 168 : layout == .deck ? 238 : 76
         return Group {
             if layout == .grid {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(0..<count, id: \.self) { _ in skeletonBlock(height) }
                 }
+            } else if layout == .deck {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(0..<count, id: \.self) { _ in
+                        skeletonBlock(height).frame(width: ArtifactLibraryCard.deckWidth)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
             } else {
                 VStack(spacing: 10) {
                     ForEach(0..<count, id: \.self) { _ in skeletonBlock(height) }

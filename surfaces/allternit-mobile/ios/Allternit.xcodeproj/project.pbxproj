@@ -615,6 +615,8 @@
 		93268B9EABC62F8BC790B16F /* ArtifactDetailsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15187B0C77E90FFBEE394F9A /* ArtifactDetailsView.swift */; };
 		937A45ADCE190EA57C4BBA1C /* ModeIntros.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5C3EAC8540F8EE15999F62 /* ModeIntros.swift */; };
 		9385E59F21D8DFAB0594C4BD /* SignInStageMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02A9822297D81E2FB62B5186 /* SignInStageMotion.swift */; };
+		4056ADCDF8FD16AF2547826D /* AppTemplates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A18206B6C14046C7F2A801D /* AppTemplates.swift */; };
+		954EDF922E9DD28654995D2A /* MakeAnAppView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B619927A75311CFC0F9E315 /* MakeAnAppView.swift */; };
 		93BBEF8FB0B6058E47480A86 /* ArtifactsLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 384E354DC0746B0247176A44 /* ArtifactsLibraryView.swift */; };
 		93C6789B18079E7BA58BA1E9 /* ThreadShareClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 436DEFC5F3B8C4C5D70DFB98 /* ThreadShareClient.swift */; };
 		9408177BE0C2FA76E88F424B /* SharedAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2A9B142E1D8FA2463A37DB2 /* SharedAccess.swift */; };
@@ -1414,6 +1416,8 @@
 		3805BD78B0431F98B8FC1399 /* BotStageLive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotStageLive.swift; sourceTree = "<group>"; };
 		38088029D8E26A5E11A29881 /* SelfHostedClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfHostedClientTests.swift; sourceTree = "<group>"; };
 		382E9BAA1EF1BE843BB05BFA /* BrowserComputerToolLoopTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserComputerToolLoopTests.swift; sourceTree = "<group>"; };
+		2A18206B6C14046C7F2A801D /* AppTemplates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTemplates.swift; sourceTree = "<group>"; };
+		2B619927A75311CFC0F9E315 /* MakeAnAppView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MakeAnAppView.swift; sourceTree = "<group>"; };
 		384E354DC0746B0247176A44 /* ArtifactsLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactsLibraryView.swift; sourceTree = "<group>"; };
 		39168AAAA2A1729A6320147C /* SharedPhoneRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedPhoneRun.swift; sourceTree = "<group>"; };
 		3924CEA01BDCC8043A376D4E /* AgentChatEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentChatEvent.swift; sourceTree = "<group>"; };
@@ -3434,6 +3438,7 @@
 				03E34A99F6B335FE86510DB1 /* ArtifactContentLoader.swift */,
 				618D8F1B0F9B6750E88250A6 /* ArtifactFileShare.swift */,
 				1484FBF4E7FCFDF0EF1262E1 /* ArtifactLibraryStore.swift */,
+				2A18206B6C14046C7F2A801D /* AppTemplates.swift */,
 				0CE7FC9A661803D01A04DDA2 /* ArtifactStudio.swift */,
 				56C84C557603C2BBF5738654 /* ArtifactTileFilter.swift */,
 				71FBAC71A02DB3F3525F61AF /* Resources */,
@@ -4224,6 +4229,7 @@
 				4690E0ABB5E1C5E7196838B4 /* ArtifactLiveWebView.swift */,
 				5EDC9BA111B9FC7A7B0998FB /* ArtifactNewModeSheet.swift */,
 				D63FEA2F5A4F240A19DFEA95 /* ArtifactPageWebView.swift */,
+				2B619927A75311CFC0F9E315 /* MakeAnAppView.swift */,
 				384E354DC0746B0247176A44 /* ArtifactsLibraryView.swift */,
 				AFBEB71FDD9354580851CCDA /* ArtifactsShowChips.swift */,
 				708964A04AD9EA1B5D2AEFE0 /* ArtifactStudioView.swift */,
@@ -5006,6 +5012,8 @@
 				ABBD477A88134612DCDDCE1A /* ArtifactStudioView.swift in Sources */,
 				930C1204768B15212990D2E1 /* ArtifactTemplateCatalog.swift in Sources */,
 				45C726779D0976CBED691AF1 /* ArtifactTileFilter.swift in Sources */,
+				4056ADCDF8FD16AF2547826D /* AppTemplates.swift in Sources */,
+				954EDF922E9DD28654995D2A /* MakeAnAppView.swift in Sources */,
 				93BBEF8FB0B6058E47480A86 /* ArtifactsLibraryView.swift in Sources */,
 				06FC09D141F6F683BD330087 /* ArtifactsShowChips.swift in Sources */,
 				F345B2FB5086CE638D8EED40 /* ArtifactsV2Client.swift in Sources */,
