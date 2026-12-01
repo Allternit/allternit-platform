@@ -150,11 +150,45 @@ class ProjectsLibraryStore(private val context: Context) {
                 state = status.str("state"), nextAction = status.str("next_action"), closed = status.str("lifecycle") == "closed",
             )
         }
+        // No computer: the projects on the account still list (and a new one lands there), so Create always works.
+        val known = (chats + ws + botItems).map { it.id }.toSet()
+        val onAccount = if (noComputer) accountProjects().filter { it.id !in known } else emptyList()
         // iOS order: chats + code + design + bots.
-        projects = chats + ws.filter { it.mode == ProjectMode.Code } + ws.filter { it.mode == ProjectMode.Design } + botItems
+        projects = chats + ws.filter { it.mode == ProjectMode.Code } + ws.filter { it.mode == ProjectMode.Design } + botItems + onAccount
         failures = errors
         loading = false
         loaded = true
+    }
+
+    /** Live account projects (kind chat / code / design / bot), by the cloud-api `account-projects` rows. */
+    private suspend fun accountProjects(): List<LibraryProject> =
+        (LibraryNet.account("GET") as? ApiResult.Ok)?.value.listUnder("projects").mapNotNull { o ->
+            if (o.str("deleted_at") != null) return@mapNotNull null
+            val id = o.str("id") ?: return@mapNotNull null
+            val mode = when (o.str("kind")) { "code" -> ProjectMode.Code; "design" -> ProjectMode.Design; "bot", "bots" -> ProjectMode.Bot; else -> ProjectMode.Chat }
+            LibraryProject(
+                mode, id, o.str("title") ?: "Untitled project", o.str("description"), isFavorite = false, isArchived = false,
+                updatedAt = parseTime(o.str("updated_at")), createdAt = parseTime(o.str("created_at")),
+                countLine = if (mode == ProjectMode.Bot) "Runs when a computer connects" else "Files and runs need a computer", instructions = o.str("instructions"),
+            )
+        }
+
+    private fun noComputerGate(r: ApiResult<*>) = r is ApiResult.HttpError && (r.status == 503 || com.allternit.core.api.NoComputerRule.isGate(r))
+
+    /** A plan chat with no computer is first-class: the project goes on the account and moves onto a computer when one connects. */
+    private suspend fun createOnAccount(mode: ProjectMode, title: String, description: String?): Result<LibraryProject>? {
+        val kind = when (mode) { ProjectMode.Code -> "code"; ProjectMode.Design -> "design"; ProjectMode.Bot -> "bot"; else -> "chat" }
+        val r = LibraryNet.account("POST", "", buildJsonObject {
+            put("kind", kind); put("title", title); description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
+            if (mode == ProjectMode.Bot) description?.takeIf { it.isNotBlank() }?.let { put("instructions", it) }
+            putJsonObject("metadata") {}
+        })
+        val body = (r as? ApiResult.Ok)?.value.obj
+        val id = body.child("project").str("id") ?: body.str("id") ?: return null
+        load()
+        val now = System.currentTimeMillis()
+        return Result.success(projects.firstOrNull { it.mode == mode && it.nativeId == id }
+            ?: LibraryProject(mode, id, title, description, false, false, now, now, "Files and runs need a computer"))
     }
 
     // MARK: Create (iOS createProject per mode)
@@ -162,7 +196,8 @@ class ProjectsLibraryStore(private val context: Context) {
     suspend fun createChat(title: String, description: String?): Result<LibraryProject> {
         val r = LibraryNet.send("POST", "cowork/projects", buildJsonObject { put("title", title); description?.let { put("description", it) } })
         val id = (r as? ApiResult.Ok)?.value.obj.child("project").str("id") ?: (r as? ApiResult.Ok)?.value.obj.str("id")
-            ?: return Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
+            ?: return (if (noComputerGate(r)) createOnAccount(ProjectMode.Chat, title, description) else null)
+                ?: Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
         load()
         return Result.success(projects.firstOrNull { it.mode == ProjectMode.Chat && it.nativeId == id }
             ?: LibraryProject(ProjectMode.Chat, id, title, description, false, false, System.currentTimeMillis(), System.currentTimeMillis(), "0 threads"))
@@ -178,7 +213,7 @@ class ProjectsLibraryStore(private val context: Context) {
             putJsonObject("settings") { put("context", "") }
         })
         val rowId = (r as? ApiResult.Ok)?.value.obj.str("projectId")
-            ?: return Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
+            ?: return (if (noComputerGate(r)) createOnAccount(mode, title, description) else null) ?: Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
         load()
         return Result.success(projects.firstOrNull { it.mode == mode && it.nativeId == nativeId }
             ?: LibraryProject(mode, nativeId, title, description, false, false, now, now, if (mode == ProjectMode.Code) "0 sessions" else "0 threads", workspaceRowId = rowId))
@@ -195,7 +230,8 @@ class ProjectsLibraryStore(private val context: Context) {
             put("metadata", "{\"kind\":\"bots\"}")
         })
         val id = (r as? ApiResult.Ok)?.value.obj.child("project").str("id") ?: (r as? ApiResult.Ok)?.value.obj.str("id")
-            ?: return Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
+            ?: return (if (noComputerGate(r)) createOnAccount(ProjectMode.Bot, title, description) else null)
+                ?: Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
         load()
         return Result.success(projects.firstOrNull { it.mode == ProjectMode.Bot && it.nativeId == id }
             ?: LibraryProject(ProjectMode.Bot, id, title, description, false, false, System.currentTimeMillis(), System.currentTimeMillis(), "0 threads"))

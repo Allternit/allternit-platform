@@ -92,6 +92,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1882,16 +1883,23 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(DesignR.drawable.ph_x), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(12.dp)) }
         }
-        Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
+        Column(Modifier.fillMaxWidth().height(240.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
             when {
                 rows == null -> Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
                     Text("Loading…", color = c.textSecondary, fontSize = 13.sp)
                 }
-                rows.isEmpty() -> Text(
-                    if (query.isNotBlank() && !all.isNullOrEmpty()) "Nothing matches “$query”." else sources.notes[tab] ?: "Nothing here yet.",
-                    color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                )
+                rows.isEmpty() -> Column(
+                    Modifier.fillMaxWidth().height(228.dp).padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    // Animated magnifier (EmptyArt stills itself under reduce motion).
+                    com.allternit.core.design.EmptyArt(com.allternit.core.design.EmptyArtKind.Search, size = 64.dp, paper = c.bgPanel)
+                    Text(
+                        if (query.isNotBlank() && !all.isNullOrEmpty()) "Nothing matches “$query”." else sources.notes[tab] ?: "Nothing here yet.",
+                        color = c.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 else -> rows.forEach { item ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -1900,7 +1908,10 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+                        // Artifact rows show the same coloured tile picture as the Artifacts view; other rows keep the quiet glyph.
+                        if (item.tab == AtTab.Artifacts) {
+                            androidx.compose.foundation.Image(painterResource(item.icon), contentDescription = null, modifier = Modifier.size(28.dp))
+                        } else Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
                             Icon(painterResource(item.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
                         }
                         Column(Modifier.weight(1f)) {

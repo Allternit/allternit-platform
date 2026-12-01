@@ -1,5 +1,6 @@
 package com.allternit.feature.automation
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -101,7 +102,18 @@ class AutomationHost(
     val introStore: IntroSeenStore? = null,
 )
 
-private enum class Top(val label: String) { Scheduled("Scheduled"), Board("Board") }
+private enum class Top(val label: String) { Scheduled("Scheduled"), Board("Board"), Templates("Templates") }
+
+/** A starter for the New task sheet (the same real-world tasks as the web wizard's template step). */
+private class TaskTemplate(val name: String, val line: String, val type: TaskType, val icon: Int, val instruction: String)
+private val TEMPLATES = listOf(
+    TaskTemplate("Review recent code", "Review the latest commits and give feedback", TaskType.Routine, DesignR.drawable.ph_code, "Review the code changes from the last 24 hours and give constructive feedback on security, performance and tests."),
+    TaskTemplate("Update documentation", "Keep docs in sync with code changes", TaskType.Routine, DesignR.drawable.ph_file_text, "Review recent code changes and update the documentation to match. List what you changed."),
+    TaskTemplate("Check dependencies", "Report outdated or vulnerable packages", TaskType.Routine, DesignR.drawable.ph_shield, "Check the project dependencies and report anything outdated or vulnerable, with the safest upgrade for each."),
+    TaskTemplate("Daily summary", "A short digest of what happened", TaskType.Routine, DesignR.drawable.ph_chart_bar, "Write a short summary of what changed today across my projects and what needs my attention."),
+    TaskTemplate("Inbox triage", "Sort mail and draft replies for approval", TaskType.Loop, DesignR.drawable.ph_envelope, "Go through new email, group it by urgency and draft replies. Never send anything without my approval."),
+    TaskTemplate("Ship the next release", "A goal with a target date", TaskType.Goal, DesignR.drawable.ph_target, "Get the next release built, tested and ready to ship."),
+)
 /** SPEC batch 2 section 4: the one pill row, by state. */
 private enum class StatePill(val label: String) { All("All"), Scheduled("Scheduled"), Running("Running"), Paused("Paused") }
 /** Icons follow iOS TaskTab.icon (calendar check, target, clock, repeat, cpu). */
@@ -136,6 +148,7 @@ fun AutomationRoot(host: AutomationHost) {
     var filterOpen by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<AutoTask?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var template by remember { mutableStateOf<TaskTemplate?>(null) }
     var slotCron by remember { mutableStateOf<String?>(null) }
     var local by remember { mutableStateOf(false) }
     var hbAgent by remember { mutableStateOf<String?>(null) }
@@ -161,7 +174,7 @@ fun AutomationRoot(host: AutomationHost) {
     val titleTop = statusTop + HEADER_HEIGHT.dp + 4.dp
     val titleLines = remember { wrapLines(PAGE_TITLE).size }
     val titleHeight = (titleLines * DockSpec.BH + (titleLines - 1) * 0.36f * DockSpec.BH).dp
-    val newTask = { slotCron = null; creating = true }
+    val newTask = { slotCron = null; template = null; creating = true }
     val listMode = view != RoutinesView.Calendar || tab == TaskTab.Goals
 
     Box(Modifier.fillMaxSize().background(c.bgPrimary).testTag("automationHub")) {
@@ -201,6 +214,9 @@ fun AutomationRoot(host: AutomationHost) {
                 }
                 when {
                     !host.signedIn -> item("signedOut") { EmptyState("Sign in to see your automations", "Routines, goals and loops run on your bots, so they belong to your account.", Modifier.padding(horizontal = 20.dp), "Sign in", host.openSignIn) }
+                    top == Top.Templates -> items(TEMPLATES, key = { "tpl" + it.name }) { t ->
+                        Box(Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) { TemplateCard(t) { slotCron = null; template = t; creating = true } }
+                    }
                     top == Top.Board -> item("board") { Box(Modifier.fillParentMaxHeight()) { TasksBoardScreen(host, onScheduled = { top = Top.Scheduled }) } }
                     else -> {
                         store.actionError?.let { err -> item("actionError") { Text(err, color = com.allternit.core.design.AllternitStatic.StatusError, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).testTag("automationActionError")) } }
@@ -247,7 +263,7 @@ fun AutomationRoot(host: AutomationHost) {
                         LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search tasks", "automationSearchButton") { searchOpen = true }
                         LibraryFilterMenu(
                             open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter tasks", testTag = "automationFilter",
-                            dot = tab != TaskTab.All || sort != TaskSort.Date || top == Top.Board,
+                            dot = tab != TaskTab.All || sort != TaskSort.Date || top != Top.Scheduled,
                         ) {
                             LibraryFilterTitle("Type")
                             TaskTab.entries.forEach { t ->
@@ -257,6 +273,7 @@ fun AutomationRoot(host: AutomationHost) {
                             TaskSort.entries.forEach { o -> LibraryFilterRow(o.label, DesignR.drawable.ph_arrows_down_up, sort == o, "automationSort" + o.name) { sort = o } }
                             LibraryFilterTitle("Show")
                             LibraryFilterRow("Board", DesignR.drawable.ph_columns, top == Top.Board, "automationTopBoard") { top = if (top == Top.Board) Top.Scheduled else Top.Board }
+                            LibraryFilterRow("Templates", DesignR.drawable.ph_file_text, top == Top.Templates, "automationTopTemplates") { top = if (top == Top.Templates) Top.Scheduled else Top.Templates }
                         }
                         AutoViewButton(view) { view = it }
                     }
@@ -287,7 +304,7 @@ fun AutomationRoot(host: AutomationHost) {
         val current = store.tasks.firstOrNull { it.key == t.key } ?: t
         AutomationTaskDetailSheet(store, current, onClose = { selected = null })
     }
-    if (creating) AutomationWizardSheet(store, kind = null, slotCron = slotCron, onClose = { creating = false })
+    if (creating) AutomationWizardSheet(store, kind = template?.type, slotCron = slotCron, onClose = { creating = false; template = null }, presetName = template?.name.orEmpty(), presetInstruction = template?.instruction.orEmpty())
 }
 
 /** The empty box under "Your tasks": a clock, the title and one grey line (no computer, filtered, or nothing yet). */
@@ -308,6 +325,26 @@ private fun NoTasksBox(type: TaskType?, query: String?, onNew: (() -> Unit)?) {
             onClick = onNew,
             art = com.allternit.core.design.EmptyArtKind.Bell,
         )
+    }
+}
+
+@Composable
+private fun TemplateCard(t: TaskTemplate, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape).border(1.dp, c.borderSubtle, shape).testTag("automationTemplate_" + t.name)
+            .clickable(role = Role.Button, onClickLabel = "Use template " + t.name, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+            Icon(painterResource(t.icon), null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(t.name, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(t.line, color = c.textSecondary, fontSize = 12.sp)
+        }
+        Text(t.type.label, color = c.textTertiary, fontSize = 11.sp)
     }
 }
 

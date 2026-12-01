@@ -263,7 +263,7 @@ fun ProjectsListScreen(
                         gutter.fillMaxWidth().clip(cardShape).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), cardShape).padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        InlineEmpty("No computer connected. Connect a computer or start Allternit Cloud to use this.", modifier = Modifier.weight(1f).testTag("projectsNoComputer"), art = EmptyArtKind.ConnectScene)
+                        InlineEmpty(if (store.loaded && store.projects.isEmpty()) "No projects yet. Create one now; files and runs need a computer." else "Files and runs need a computer.", modifier = Modifier.weight(1f).testTag("projectsNoComputer"), art = EmptyArtKind.ConnectScene)
                         nav.onConnect?.let { connect ->
                             GlassPill(onClick = connect, height = 34.dp, modifier = Modifier.testTag("projectsConnect")) {
                                 Text("Connect", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -290,7 +290,7 @@ fun ProjectsListScreen(
                         }
                     }
                     store.loading && store.projects.isEmpty() -> item(key = "loading", span = full) { LibrarySpinner("Loading projects") }
-                    store.loaded && store.projects.isEmpty() -> item(key = "empty", span = full) {
+                    store.loaded && store.projects.isEmpty() && !store.noComputer -> item(key = "empty", span = full) {
                         EmptyBox(
                             "No projects yet",
                             "Tap the New project button to start one. Its chats, tasks and files stay together.",

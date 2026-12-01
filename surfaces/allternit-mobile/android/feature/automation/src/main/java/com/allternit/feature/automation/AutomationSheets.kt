@@ -41,12 +41,12 @@ private val NO_BOT = BotLite("", "No bot")
 private val PRIORITIES = listOf("low", "medium", "high")
 
 @Composable
-internal fun AutomationWizardSheet(store: AutomationStore, kind: TaskType?, slotCron: String?, onClose: () -> Unit) {
+internal fun AutomationWizardSheet(store: AutomationStore, kind: TaskType?, slotCron: String?, onClose: () -> Unit, presetName: String = "", presetInstruction: String = "") {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var picked by remember { mutableStateOf(kind) }
-    var name by remember { mutableStateOf("") }
-    var instruction by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(presetName) }
+    var instruction by remember { mutableStateOf(presetInstruction) }
     var botId by remember { mutableStateOf<String?>(null) }
     var goalId by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("medium") }
