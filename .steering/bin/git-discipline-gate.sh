@@ -17,6 +17,14 @@
 #
 # Guards: no-ops outside git repos and repos without .steering/checkpoint.md.
 # Escape for humans/orchestrators: STEER_GUARD_OFF=1 (same as the other hooks).
+#
+# Never loops (2026-12-01: two Factory Codex workers sat in this gate for
+# ~15 minutes, one block every 4 seconds, and burned the account's weekly
+# quota). It blocks a session at most once per distinct gate result:
+#   - Factory bots (ALLTERNIT_FACTORY_BOT set) only warn. They work in their
+#     own worktree, are told not to merge, and cannot fix the shared checkout.
+#   - stop_hook_active (this stop was already blocked once) only warns.
+#   - The same failure text already shown to this session only warns.
 set -u
 . "$(dirname "$0")/steer-common.sh"
 
@@ -40,6 +48,18 @@ rc=$?
 steer_log "$shared" "$STEER_SESSION_ID" "git-discipline rc=$rc"
 
 [ "$rc" -eq 0 ] && exit 0
+
+warn_only() {
+  printf '[steering] git discipline gate (warning only: %s):\n%s\n' "$1" "$out" >&2
+  exit 0
+}
+[ -n "${ALLTERNIT_FACTORY_BOT:-}" ] && warn_only "Factory bot; the shared checkout is not this lane's"
+[ -n "${STEER_STOP_ACTIVE:-}" ] && warn_only "this stop was already blocked once"
+mkdir -p "$shared/.steering/state" 2>/dev/null
+seen="$shared/.steering/state/$STEER_SESSION_ID.git-gate"
+cur=$(printf '%s' "$out" | shasum -a 256 | awk '{print $1}')
+[ -f "$seen" ] && [ "$(cat "$seen" 2>/dev/null)" = "$cur" ] && warn_only "already shown to this session"
+printf '%s\n' "$cur" > "$seen" 2>/dev/null
 
 steer_block "[steering] GIT DISCIPLINE GATE — the shared checkout drifted, and a session cannot end while it has (AGENTS.md commandment 6; Eoj's rule: 'merge to main' must mean it).
 
