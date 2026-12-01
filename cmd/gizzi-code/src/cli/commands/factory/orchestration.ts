@@ -13,11 +13,59 @@ import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import { engineGroup, engineVerb } from "@/cli/factory/forward"
 import { OrchestrationThreadsCommand } from "@/cli/commands/thread"
+import { readFile, stat } from "node:fs/promises"
+import { basename, extname } from "node:path"
 import { platformRequest } from "@/runtime/bots/platform-api"
 import { withLocalMailCommands } from "@/cli/commands/mail"
 import { AcCommand } from "@/cli/commands/ac"
 
 const P = "orchestration" as const
+
+/** Same cap as POST /api/v1/uploads (20 MB). */
+const MAX_ATTACH_BYTES = 20 * 1024 * 1024
+
+const MEDIA_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".pdf": "application/pdf",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".csv": "text/csv",
+  ".json": "application/json",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".mp4": "video/mp4",
+  ".zip": "application/zip",
+}
+
+type AttachmentRef = { url: string; dataBase64?: string; mediaType: string; name: string }
+
+/** Read each file, upload it, and return the refs the message route takes. */
+async function uploadFiles(paths: string[]): Promise<AttachmentRef[]> {
+  const refs: AttachmentRef[] = []
+  for (const path of paths) {
+    let size: number
+    try {
+      size = (await stat(path)).size
+    } catch {
+      throw new Error(`file not found: ${path}`)
+    }
+    if (size > MAX_ATTACH_BYTES) throw new Error(`file too large: ${path} is over the 20 MB limit`)
+    const bytes = await readFile(path)
+    const name = basename(path)
+    const mediaType = MEDIA_TYPES[extname(name).toLowerCase()] ?? "application/octet-stream"
+    const res = await platformRequest<{ uploadId: string; url: string }>("POST", "/api/v1/uploads", {
+      name,
+      mediaType,
+      dataBase64: bytes.toString("base64"),
+    })
+    refs.push({ url: res.url, mediaType, name })
+  }
+  return refs
+}
 
 /**
  * `gizzi orchestration coordinate <project> "…"`: hand a request to the
@@ -33,6 +81,7 @@ const CoordinateCommand = cmd({
     y
       .positional("project", { type: "string", demandOption: true, describe: "project id" })
       .positional("text", { type: "string", array: true, demandOption: true })
+      .option("file", { type: "string", array: true, default: [] as string[], describe: "attach a file (repeatable, up to 20 MB each)" })
       .option("dry-run", { type: "boolean", default: false, describe: "print what would be sent and send nothing" })
       .option("json", { type: "boolean", default: false, describe: "print the Coordinator's reply as JSON" }),
   handler: async (args) => {
@@ -42,15 +91,27 @@ const CoordinateCommand = cmd({
       console.error("error: coordinate needs the request text")
       process.exit(64)
     }
+    const files = ((args.file as string[] | undefined) ?? []).map(String)
     if (args["dry-run"]) {
-      console.log(JSON.stringify({ dryRun: true, plan: { project, post: "the request to the project's Coordinator", text } }))
+      console.log(JSON.stringify({ dryRun: true, plan: { project, post: "the request to the project's Coordinator", text, ...(files.length ? { files } : {}) } }))
       return
+    }
+    let attachments: AttachmentRef[] = []
+    if (files.length) {
+      try {
+        attachments = await uploadFiles(files)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        if (args.json) console.log(JSON.stringify({ error: { code: "bad_file", fact: msg, action: "Check the --file path and keep each file under 20 MB." } }))
+        else console.error(`error: ${msg}`)
+        process.exit(64)
+      }
     }
     try {
       const res = await platformRequest<{ message: unknown }>(
         "POST",
         `/api/v1/projects/${encodeURIComponent(project)}/messages`,
-        { text },
+        attachments.length ? { text, attachments } : { text },
       )
       if (args.json) {
         console.log(JSON.stringify(res))

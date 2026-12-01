@@ -47,6 +47,8 @@ These are authenticated private data-plane routes, not a promise of public Cloud
 | GET / PUT | `/api/v1/project-workspaces/:project_key` | Read or register a project workspace. |
 | POST | `/api/v1/project-workspaces/:project_key/threads` | Create a workspace thread. |
 
+The message POST takes `text` and an optional `attachments` array of `{url, dataBase64?, mediaType, name}`. Upload each file first with `POST /api/v1/uploads` (JSON `{name, mediaType, dataBase64}`, up to 20 MB) and pass the returned `url`. Old clients can leave `attachments` out.
+
 The start request takes `threads`, each with `threadId` and `text`. It returns `accepted` and `skipped` thread ids after accepting background execution; an accepted request is not a finished deliverable.
 
 See [threads](/guides/bot-threads), [templates](/guides/bot-templates), and the [Allternit Factory](/factory/overview).

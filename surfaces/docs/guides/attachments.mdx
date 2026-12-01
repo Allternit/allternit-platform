@@ -8,6 +8,10 @@ Attach files in the composer the same way on the desktop app, on ai.allternit.co
 - **Small images** (under 1 MB) travel inside the message.
 - **Larger images, and video, audio and other files**, are uploaded to your private Allternit Cloud storage when you are signed in, and the agent receives a permanent link that keeps working in old conversations until you delete the file (on servers without permanent links, a link that works for 7 days). Signed-out or local-only sessions keep sending the file inside the message.
 
+## Where attached files reach the bot
+
+Files you attach on the project page, the bot launchpad, a bot's project page and in group chat now reach the bot. They are uploaded first, then sent with your message. This works the same on web, Desktop, iPhone and Android. The Gizzi terminal does it with `--file`, for example `gizzi orchestration coordinate <project> "look at this" --file a.png`.
+
 ## What you can attach
 
 Any file: documents, images, video, audio, archives, code and files with any extension, including dotfiles such as `.env.local`. On Desktop and in a desktop browser you can also attach a whole **folder**: choose **Add a folder** in the **+** menu, or drag a folder onto the chat. Phones can't pick folders, because iOS and Android browsers don't offer it.
