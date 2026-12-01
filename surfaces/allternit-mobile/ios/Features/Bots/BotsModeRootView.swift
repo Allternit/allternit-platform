@@ -165,6 +165,17 @@ struct BotsModeRootView: View {
             UserDefaults.standard.removeObject(forKey: "open-bot-chat")
             navigator.path = [.chat(botId: bot.id, sessionId: nil)]
         }
+        // `-open-bot-detail[=<name>]`: opens that bot's detail page once bots load.
+        .onChange(of: store.bots.count) { _, _ in
+            guard launchArgumentEnabled(LaunchArgument.openBotDetail),
+                  navigator.path.isEmpty, !openedBotDetail else { return }
+            let name = launchArgumentValue(LaunchArgument.openBotDetail)
+            guard let bot = store.bots.first(where: { $0.botDisplayName == name })
+                ?? store.bots.first(where: { $0.botDisplayName == "Goldie" })
+                ?? store.bots.dropFirst().first ?? store.bots.first else { return }
+            openedBotDetail = true
+            navigator.path = [.page(bot.id)]
+        }
         // `-open-bot-project <title>`: opens that project once projects load.
         .onChange(of: store.projects.count) { _, _ in
             guard let title = UserDefaults.standard.string(forKey: "open-bot-project"),

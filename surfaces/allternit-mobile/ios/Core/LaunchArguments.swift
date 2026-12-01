@@ -47,6 +47,12 @@ enum LaunchArgument {
     /// Combine with `-bots` / `-code` / `-open-aci` etc. to pick the screen.
     static let sampleWorkspace = "sample-workspace"
 
+    /// `-open-bot-detail[=<name>]` (DEBUG only): opens the bot detail page
+    /// (BotPageView) for that sample bot (default Goldie, the first non-main
+    /// bot) in Bots mode. Implies `-sample-workspace`, whose four bots, threads,
+    /// routines and skills fill the page and the Bots home. Never in Release.
+    static let openBotDetail = "open-bot-detail"
+
     /// `-calm-drawer-open` (DEBUG only): launch with the drawer open (page
     /// pushed right, scaled, rounded) for screenshots.
     static let calmDrawerOpen = "calm-drawer-open"

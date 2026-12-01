@@ -151,6 +151,10 @@ struct ComposerDeckBand: View {
     var onTemplates: (() -> Void)? = nil
     /// The card's border colour, so the tray's walls continue the card's.
     var border: Color = Color("BorderSubtle")
+    /// Item 88: collapsed to a thin always-visible handle. Tapping the handle
+    /// (or the chevron when open) toggles it, so the deck is never unreachable.
+    var collapsed: Bool = false
+    var onToggleCollapse: (() -> Void)? = nil
 
     @EnvironmentObject private var modeStore: AppModeStore
     @EnvironmentObject private var agentModeStore: AgentModeStore
@@ -180,18 +184,24 @@ struct ComposerDeckBand: View {
                 .accessibilityHidden(true)
             templatesButton
             Spacer(minLength: 0)
+            if onToggleCollapse != nil {
+                Button {
+                    onToggleCollapse?()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(width: 32, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Hide deck")
+            }
         }
         .frame(minHeight: DeckGeometry.bottomVisible(variant) - 8 - bottomPadding)
         .padding(.horizontal, variant == .full ? 16 : 12)
         .padding(.top, DeckGeometry.tuck + 8)
         .padding(.bottom, bottomPadding)
-        .deckTray(.bottom, border: border)
-        .sheet(isPresented: $templatesOpen) {
-            DeckTemplatesSheet(preferredMode: current?.tile) { template in
-                pickTemplate(template)
-            }
-        }
-        .onChange(of: templatesOpen) { _, open in onSheetActive?(open) }
     }
 
     private var bottomPadding: CGFloat { variant == .full ? 10 : 8 }

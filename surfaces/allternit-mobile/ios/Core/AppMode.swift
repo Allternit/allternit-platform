@@ -163,7 +163,7 @@ final class AppModeStore: ObservableObject {
             shell = .code
         } else if launchArgumentEnabled("browser") || launchArgumentEnabled("open-aci") {
             shell = .aci
-        } else if launchArgumentEnabled("bots") || launchArgumentEnabled("open-bots") {
+        } else if launchArgumentEnabled("bots") || launchArgumentEnabled("open-bots") || launchArgumentEnabled("open-bot-detail") {
             shell = .bots
         } else if let saved = defaults.string(forKey: Self.shellStorageKey).flatMap(ShellMode.init(rawValue:)) {
             shell = saved
