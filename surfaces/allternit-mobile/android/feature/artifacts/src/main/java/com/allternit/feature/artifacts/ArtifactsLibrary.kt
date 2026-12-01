@@ -338,6 +338,7 @@ fun ArtifactsLibraryScreen(
     var appsReload by remember { mutableStateOf(0) }
     var installFor by remember { mutableStateOf<InstallRequest?>(null) }
     var makeAppFor by remember { mutableStateOf<ArtifactSummary?>(null) }
+    var makeAppPage by remember { mutableStateOf(false) }
     var appPage by remember { mutableStateOf<Pair<String, String>?>(null) }
     val appIds = remember(appRows) { appRows.mapNotNull { it.artifactId }.toSet() }
     val pins = DeckPins.pins
@@ -372,6 +373,7 @@ fun ArtifactsLibraryScreen(
         V2ArtifactScreen(artifactId = id, onClose = { openId = null; reload() }, onOpenChat = onOpenChat, onSignIn = onSignIn)
         return
     }
+    if (makeAppPage) { MakeAnApp(onBuild = ::buildApp, onClose = { makeAppPage = false }, busy = launching != null); return }
     studio?.let { s ->
         ArtifactStudioScreen(session = s, chatPane = studioChat, onClose = { studio = null; reload() }, onOpenArtifact = { openId = it })
         return
@@ -387,7 +389,27 @@ fun ArtifactsLibraryScreen(
         }
     }
 
-    fun makeApp() { StudioKind.forMode("app")?.let { startSession(it, sessionKind = "app") } }
+    // Build on the Make an app page: the same App-mode session, with the idea kept in its metadata.
+    fun buildApp(idea: String) {
+        val kind = StudioKind.forMode("app") ?: return
+        if (launching != null) return
+        launching = kind
+        scope.launch {
+            val r = ArtifactStudioLauncher.launch(context, kind, sessionKind = "app")
+            launching = null
+            makeAppPage = false
+            r.onSuccess { s ->
+                if (idea.isNotBlank()) LibraryNet.send("PATCH", "agent-sessions/${LibraryNet.escape(s.sessionId)}", kotlinx.serialization.json.buildJsonObject {
+                    put("metadata", kotlinx.serialization.json.buildJsonObject {
+                        put("artifactSession", kotlinx.serialization.json.buildJsonObject {
+                            put("kind", kotlinx.serialization.json.JsonPrimitive("app")); put("title", kotlinx.serialization.json.JsonPrimitive(s.title)); put("brief", kotlinx.serialization.json.JsonPrimitive(idea))
+                        })
+                    })
+                })
+                studio = s
+            }.onFailure { store.notice = "Couldn't start an app session. ${it.message ?: ""}".trim() }
+        }
+    }
 
     // One list for "+ New" and the empty library: the deck's modes. PDF picks a file; the rest start a session.
     fun launchMode(e: com.allternit.core.api.gen.AgentModeEntry) {
@@ -458,7 +480,7 @@ fun ArtifactsLibraryScreen(
                         ArtifactsShowChips(chip, ::pickChip, Modifier.padding(top = 4.dp))
                         if (chip == ShowChip.Everything || chip == ShowChip.Apps) {
                             ArtifactAppsRow(
-                                artifacts = store.items, onMakeApp = ::makeApp, onRows = { appRows = it }, reloadKey = appsReload,
+                                artifacts = store.items, onMakeApp = { makeAppPage = true }, onRows = { appRows = it }, reloadKey = appsReload,
                                 onOpen = { app ->
                                     val id = app.artifactId
                                     if (id != null) openId = id else app.link?.let { appPage = it to app.name }
@@ -514,7 +536,7 @@ fun ArtifactsLibraryScreen(
                     PlansList(onOpen = { openId = it }, reloadKey = store.items.size)
                 }
                 chip == ShowChip.Apps && store.loaded && shown.isEmpty() -> item(key = "noapps", span = full) {
-                    FriendlyState(FriendlyStyle.Empty, "No apps yet", "Make an artifact into an app from its menu, or start one with Make an app.", actionTitle = "Make an app", onAction = ::makeApp) {
+                    FriendlyState(FriendlyStyle.Empty, "No apps yet", "Make an artifact into an app from its menu, or start one with Make an app.", actionTitle = "Make an app", onAction = { makeAppPage = true }) {
                         Icon(painterResource(DesignR.drawable.deck_page), null, tint = c.textSecondary)
                     }
                 }
