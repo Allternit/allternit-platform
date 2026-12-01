@@ -111,39 +111,6 @@ struct ProjectsSearchField: View {
     }
 }
 
-/// The glass "+ New …" capsule label (Projects and Artifacts share it).
-struct ProjectsNewLabel: View {
-    var title = "New project"
-    var busy = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
-            Text(busy ? "Creating…" : title).font(.system(size: 16, weight: .semibold))
-        }
-        .foregroundColor(Color("TextPrimary"))
-        .padding(.horizontal, 22)
-        .frame(height: 50)
-        .glassSurface(cornerRadius: 25)
-    }
-}
-
-/// Floating glass "+ New project".
-struct ProjectsNewButton: View {
-    var busy = false
-    var title = "New project"
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            ProjectsNewLabel(title: title, busy: busy)
-        }
-        .buttonStyle(.plain)
-        .disabled(busy)
-        .accessibilityLabel(title)
-    }
-}
-
 /// One-time explainer card; OK opens the create flow.
 struct ProjectsExplainerCard: View {
     let onOK: () -> Void
