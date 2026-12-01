@@ -9,6 +9,10 @@ import {
   listProjectThreads,
   approvalLines,
   approveThreadCurrent,
+  delegateLines,
+  getDelegateBoard,
+  assignTaskLine,
+  stepsLines,
   listProjects,
   projectPadScope,
   PROJECT_STATE_LABELS,
@@ -125,8 +129,16 @@ export const call: LocalJSXCommandCall = async (onDone, context, args) => {
         message = `Detached ${r.sessionId} · thread ${r.threadId}`
       } else if (action === 'approve' && project && session && words.length === 3) {
         message = await approveThreadCurrent(project, session)
+      } else if (action === 'delegate' && project && words.length === 2) {
+        message = delegateLines(await getDelegateBoard(project)).join('\n')
+      } else if (action === 'assign' && project && session && expected && words.length >= 4 && expected !== '--subagent') {
+        message = await assignTaskLine(project, session, words.slice(3).join(' '))
+      } else if (action === 'assign' && project && session && expected === '--subagent') {
+        message = await assignTaskLine(project, session, null, words.slice(4).join(' ') || undefined)
+      } else if (action === 'steps' && project && words.length === 2) {
+        message = stepsLines(await listProjectThreads(project)).join('\n')
       } else {
-        message = 'Usage: /projects | /projects approve PROJECT THREAD | /projects sessions PROJECT | /projects attach PROJECT SESSION EXPECTED_PROJECT_OR_null | /projects detach PROJECT SESSION'
+        message = 'Usage: /projects | /projects delegate PROJECT | /projects assign PROJECT TASK WORKER|--subagent [NAME] | /projects steps PROJECT | /projects approve PROJECT THREAD | /projects sessions PROJECT | /projects attach PROJECT SESSION EXPECTED_PROJECT_OR_null | /projects detach PROJECT SESSION'
       }
       onDone(message, { display: 'system' })
     } catch (error) {
