@@ -184,19 +184,6 @@ struct ComposerDeckBand: View {
                 .accessibilityHidden(true)
             templatesButton
             Spacer(minLength: 0)
-            if onToggleCollapse != nil {
-                Button {
-                    onToggleCollapse?()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Color("TextSecondary"))
-                        .frame(width: 32, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Hide deck")
-            }
         }
         .frame(minHeight: DeckGeometry.bottomVisible(variant) - 8 - bottomPadding)
         .padding(.horizontal, variant == .full ? 16 : 12)
