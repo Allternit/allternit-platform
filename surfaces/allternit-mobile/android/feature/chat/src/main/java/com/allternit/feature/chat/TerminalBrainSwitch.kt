@@ -38,9 +38,14 @@ class TerminalBrainSwitch(
     private var pendingId: String? = null
     private var wanted: String? = null
     private var timeout: Job? = null
+    private var lastRefresh = 0L
 
     /** Called when the sheet opens, and after 20 s without a frame. */
     fun refresh() {
+        // Debounce: the screen appearing, a resume and the sheet opening can land together.
+        val now = System.currentTimeMillis()
+        if (now - lastRefresh < 1_500) return
+        lastRefresh = now
         scope.launch { readState(backend.runtimeJson("GET", path())) }
     }
 
