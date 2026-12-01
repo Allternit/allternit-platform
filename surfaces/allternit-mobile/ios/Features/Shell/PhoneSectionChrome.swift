@@ -49,14 +49,16 @@ struct PhoneFilterButtonLabel: View {
 /// down and fades while the page scrolls down (`hidden`, from
 /// `.tracksScrollForHide`) and returns on scroll up or when scrolling stops.
 ///
-/// It sits on the mode orb's line (item 50): its centre is the orb's centre,
-/// `ShellOrbLineMetrics.bottom + orbSize / 2` above the bottom safe edge.
-/// Callers lay it at their container's bottom. Under the shell that bottom
-/// is the top of the orb line (`ShellOrbLine` is a bottom inset there, or
-/// ACI's own line under its panes), so the pill reaches down into that
-/// line; screens with no orb (the session overviews) get the same height
-/// over the safe edge. The orb line rides on the keyboard, so the pill rises
-/// with the orb when the keyboard or the top search opens.
+/// It sits on the mode orb's line (items 50, 62): its centre is the orb's
+/// centre. Under the shell (and ACI's panes) the pill measures where the
+/// orb really is (`ShellOrbLineTracker`, reported by `ShellOrbLine`) and
+/// moves by the difference from its own laid-out centre, so it does not
+/// matter whether the caller's container stops at the orb line's top
+/// (`safeAreaInset`) or at the bottom safe edge (a NavigationStack, which
+/// does not pass the shell's inset in). The orb line rides on the keyboard,
+/// so the pill rises with the orb when the keyboard or the top search opens.
+/// Screens with no orb (the session overviews, Code's overview) put the
+/// centre `ShellOrbLineMetrics.bottom + orbSize / 2` over the safe edge.
 struct PhoneNewPill: View {
     let title: String
     var hidden: Bool = false
@@ -64,18 +66,36 @@ struct PhoneNewPill: View {
     let action: () -> Void
 
     @Environment(\.phoneOrbLineBelow) private var orbLineBelow
+    /// Global centre of the pill's laid-out slot (the anchor below, which
+    /// no offset touches).
+    @State private var laidOutCenterY: CGFloat?
 
     static let height: CGFloat = 46
 
-    /// How far the pill's bottom sits below its container's bottom edge so
-    /// its centre lands on the orb's centre (negative = above).
+    /// How far to move the pill down (negative = up) so its centre lands on
+    /// the orb's centre.
     private var dropToOrbLine: CGFloat {
-        let orb = ModeHubSpec.orbSize
-        let lineBelow = orbLineBelow ? orb + ShellOrbLineMetrics.bottom : 0
-        return lineBelow - ShellOrbLineMetrics.bottom - orb / 2 + Self.height / 2
+        if orbLineBelow, let orbY = ShellOrbLineTracker.shared.centerY, let ownY = laidOutCenterY {
+            return orbY - ownY
+        }
+        // No orb on screen: the orb line's height over the container's
+        // bottom, which is the bottom safe edge here.
+        return Self.height / 2 - ShellOrbLineMetrics.bottom - ModeHubSpec.orbSize / 2
     }
 
     var body: some View {
+        // The anchor holds the slot and is measured; the pill draws over it.
+        // Measuring the pill itself would include its own offsets (the drop
+        // and the scroll hide), and every move would re-measure: a layout loop.
+        Color.clear
+            .allowsHitTesting(false)
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.height)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: { laidOutCenterY = $0 }
+            .overlay { pill }
+    }
+
+    private var pill: some View {
         HStack {
             Spacer(minLength: 0)
             Button {
@@ -105,10 +125,10 @@ struct PhoneNewPill: View {
     }
 }
 
-/// True where the shell's orb line sits directly under a screen's content
-/// (WorkspaceShell sets it for the tabs whose orb it or ACI draws), so
-/// `PhoneNewPill` knows its container ends at the orb line's top rather than
-/// at the bottom safe edge.
+/// True on screens drawn over a `ShellOrbLine` (WorkspaceShell sets it for
+/// the tabs whose orb it or ACI draws), so `PhoneNewPill` follows that orb's
+/// measured centre. Covers presented from the shell root (the session
+/// overviews) do not inherit it and use the fixed safe-edge height.
 private struct PhoneOrbLineBelowKey: EnvironmentKey {
     static let defaultValue = false
 }

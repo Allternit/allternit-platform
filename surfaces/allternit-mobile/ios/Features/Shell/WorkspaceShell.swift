@@ -664,15 +664,40 @@ enum ShellOrbLineMetrics {
     static let bottom: CGFloat = 6
 }
 
-/// The shell's orb for views that have no composer.
+/// The shell's orb for views that have no composer. It reports the orb's
+/// on-screen centre to `ShellOrbLineTracker` so `PhoneNewPill` can sit on
+/// the same line whatever its own container's bottom edge is.
 struct ShellOrbLine: View {
+    @State private var id = UUID()
+
     var body: some View {
         HStack {
             ShellModeOrb()
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: {
+                    ShellOrbLineTracker.shared.report(id, centerY: $0)
+                }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, ShellOrbLineMetrics.horizontal)
         .padding(.bottom, ShellOrbLineMetrics.bottom)
+        .onDisappear { ShellOrbLineTracker.shared.report(id, centerY: nil) }
+    }
+}
+
+/// Where the shell's orb line is on screen (global y of the orb's centre),
+/// or nil when no `ShellOrbLine` is drawn. Keyed per line so a tab
+/// crossfade (the shell's line leaving as ACI's arrives) never clears the
+/// one still showing.
+@MainActor @Observable
+final class ShellOrbLineTracker {
+    static let shared = ShellOrbLineTracker()
+
+    private var lines: [UUID: CGFloat] = [:]
+
+    var centerY: CGFloat? { lines.values.max() }
+
+    func report(_ id: UUID, centerY: CGFloat?) {
+        if lines[id] != centerY { lines[id] = centerY }
     }
 }
 
