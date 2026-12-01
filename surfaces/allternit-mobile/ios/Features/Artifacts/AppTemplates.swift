@@ -92,10 +92,6 @@ enum AppTemplates {
                     blurb: "Sliders, Randomize, Save as PNG"),
     ]
 
-    /// Artifact storage (the db capability) does not exist on any surface
-    /// yet, so a template that keeps data resets on reload and the card says
-    /// so. Flip this when the capability ships.
-    static let dbCapabilityOn = false
 
     static func templates(in category: AppTemplate.Category?) -> [AppTemplate] {
         guard let category else { return all }

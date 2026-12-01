@@ -309,13 +309,6 @@ struct MakeAnAppView: View {
                         .font(.system(size: 12))
                         .foregroundColor(Color("TextSecondary"))
                         .lineLimit(1)
-                    if template.keepsData && !AppTemplates.dbCapabilityOn {
-                        Label("Resets on reload", systemImage: "arrow.clockwise")
-                            .font(.system(size: 11))
-                            .foregroundColor(Color("TextTertiary"))
-                            .labelStyle(.titleAndIcon)
-                            .padding(.top, 1)
-                    }
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 9)
@@ -340,7 +333,6 @@ struct MakeAnAppView: View {
         var parts = [template.name, template.blurb]
         if template.usesGizzi == .yes { parts.append("Uses Gizzi") }
         if template.usesGizzi == .optional { parts.append("Can use Gizzi") }
-        if template.keepsData && !AppTemplates.dbCapabilityOn { parts.append("Resets on reload") }
         return parts.joined(separator: ", ")
     }
 
