@@ -133,6 +133,8 @@ struct DockTitleLayout {
     let lines: Int
     let letters: Int
     let smallCols: Int
+    /// Width in cells of each wrapped (big) line, for a centred title.
+    private(set) var lineCols: [Int] = []
 
     init(text: String) {
         let wrapped = BlockText.lines(for: text, height: PolishTokens.bigHeight, maxWidth: PolishTokens.titleMaxWidth)
@@ -140,6 +142,7 @@ struct DockTitleLayout {
         var offset = 0
         for (li, line) in wrapped.enumerated() {
             let r = BlockText.cells(for: line)
+            lineCols.append(r.cols)
             var count = 0
             for c in r.cells {
                 big.append((c.col, c.row, li, c.letter + offset))
@@ -261,6 +264,8 @@ struct DockingTitleScrollView<Content: View>: View {
     /// Freeweights uses a taller header: top 112, bar centre 75 in the mockup.
     var taller = false
     var chrome: DockChrome = .navigationBar
+    /// Centre the title, at rest and docked (default: leading edge).
+    var centered = false
     /// True when `content` is List rows (see `DockingTitleList`).
     fileprivate var isList = false
     /// Inset-grouped List (Form look) instead of plain rows.
@@ -303,8 +308,9 @@ struct DockingTitleScrollView<Content: View>: View {
     private var hasSub: Bool { subtitle != nil }
 
     init(title: String, description: String? = nil, barSubtitle: String? = nil, taller: Bool = false,
-         chrome: DockChrome = .navigationBar,
+         chrome: DockChrome = .navigationBar, centered: Bool = false,
          @ViewBuilder content: @escaping () -> Content) {
+        self.centered = centered
         self.title = title
         self.description = description
         self.barSubtitle = barSubtitle
@@ -586,12 +592,15 @@ struct DockingTitleScrollView<Content: View>: View {
             // trailing icons. It shrinks, then truncates (DockMath.dockFit).
             let dx = DockMath.dockX(leadEnd: leadEnd)
             let reserve = trailReserve
-            let available = reserve > 0 ? width - dx - reserve - PolishTokens.dockLeadGap : .infinity
+            // Centred: keep clear of both bar controls, so the room is symmetric.
+            let sideClear = max(dx, reserve + PolishTokens.dockLeadGap)
+            let available = reserve > 0 ? (centered ? width - 2 * sideClear : width - dx - reserve - PolishTokens.dockLeadGap) : .infinity
             let fit = DockMath.dockFit(cols: layout.smallCols, natural: PolishTokens.smallHeight / 5, available: available)
             let smallS = fit.cell
             let shownCols = fit.truncated ? fit.visibleCols + DockMath.dockDotsCols : layout.smallCols
             // A1: starts at the leading edge; rises by `raise` (0 to 7) with a subtitle.
-            let sx0 = rtl ? width - dx - CGFloat(shownCols) * smallS : dx
+            var sx0 = rtl ? width - dx - CGFloat(shownCols) * smallS : dx
+            if centered { sx0 = max(dx, (width - CGFloat(shownCols) * smallS) / 2) }
             let sy0 = hc - smallS * 2.5 - raise
             // A letter is drawn docked only when all its cells fit.
             var letterEnd: [Int: Int] = [:]
@@ -606,7 +615,9 @@ struct DockingTitleScrollView<Content: View>: View {
             let coral = PolishTokens.coral
             for p in pairs {
                 let pk = fixed ?? DockMath.progress(t: f.t, n: n, letter: p.letter)
-                let x0 = 14 + CGFloat(p.bigCol) * bigB
+                let lineStart: CGFloat = centered && p.line < layout.lineCols.count
+                    ? max(14, (width - CGFloat(layout.lineCols[p.line]) * bigB) / 2) : 14
+                let x0 = lineStart + CGFloat(p.bigCol) * bigB
                 let y0 = top - scroll + CGFloat(p.line) * lineGap + CGFloat(p.bigRow) * bigB
                 let x1 = sx0 + CGFloat(p.smallCol) * smallS
                 let y1 = sy0 + CGFloat(p.smallRow) * smallS

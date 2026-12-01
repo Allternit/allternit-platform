@@ -32,7 +32,7 @@ struct BotPageView: View {
                 // Inside a bot chat the deck owns the header: plain scroll, the name in the banner.
                 ScrollView { pageColumn }
             } else {
-                DockingTitleScrollView(title: bot.botDisplayName) { pageColumn }
+                DockingTitleScrollView(title: bot.botDisplayName, centered: true) { pageColumn }
             }
         }
         // The page wears the bot's wash (the phone bot page's tint); the
