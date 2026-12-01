@@ -159,6 +159,8 @@ struct AutomationScheduler: View {
                 Button { anchor = today } label: {
                     Text("Today")
                         .font(.system(size: 12))
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundColor(Color("TextPrimary"))
                         .padding(.horizontal, 10)
                         .frame(height: 28)

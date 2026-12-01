@@ -884,11 +884,13 @@ struct AutomationTaskCard: View {
     var body: some View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top) {
+                HStack(alignment: .top, spacing: 4) {
                     HStack(spacing: 8) {
                         Text(task.type.label.uppercased())
                             .font(.system(size: 10, weight: .bold))
                             .tracking(0.5)
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundColor(task.type.tint)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 2)
@@ -898,12 +900,16 @@ struct AutomationTaskCard: View {
                             Text(task.frequency)
                                 .font(.system(size: 11))
                                 .foregroundColor(Color("TextTertiary"))
+                                .lineLimit(1)
+                                .layoutPriority(-1)
                         }
                     }
                     Spacer()
                     HStack(spacing: 6) {
                         Text(task.isActive ? "Active" : "Paused")
                             .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundColor(task.isActive ? Color(hex: "#059669") : Color("TextTertiary"))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
@@ -1511,6 +1517,8 @@ private struct AutomationDeckCard: View {
                 Spacer()
                 Text(isRunning ? "Running" : (task.isActive ? "Active" : "Paused"))
                     .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
                     .foregroundColor(task.isActive ? Color(hex: "#059669") : Color("TextTertiary"))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
