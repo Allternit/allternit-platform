@@ -525,6 +525,15 @@ async fn terminal_tasks_list(State(state): S) -> Response {
     Json(json!({ "tasks": crate::orchestration::terminal_tasks::pending(&state.root_dir) })).into_response()
 }
 
+/// Who a send is from. allternit-api's `message_agent` names the bot or
+/// teammate it sends for (`x-allternit-sender: agent:<id> | team:<id>`; its
+/// proxy never forwards this header from a client); anything else is the caller.
+fn send_sender(headers: &HeaderMap) -> String {
+    header(headers, "x-allternit-sender")
+        .filter(|s| s.split_once(':').is_some_and(|(kind, id)| matches!(kind, "agent" | "team") && !id.trim().is_empty()))
+        .unwrap_or_else(|| caller(headers))
+}
+
 async fn send_h(State(state): S, headers: HeaderMap, body: Option<Json<SendRequest>>) -> Response {
     let Some(Json(mut req)) = body else {
         return error("usage", "send needs a JSON body { to, text }", "See API.md: POST /api/factory/send.");
@@ -538,7 +547,7 @@ async fn send_h(State(state): S, headers: HeaderMap, body: Option<Json<SendReque
         root: state.root_dir.clone(),
         registry: Registry::open_default(),
         api: api_link(&headers),
-        sender: caller(&headers),
+        sender: send_sender(&headers),
     };
     if req.dry_run {
         return match send::plan(&ctx, &req).await {

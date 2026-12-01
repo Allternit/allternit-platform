@@ -779,12 +779,7 @@ pub async fn route_live(db: &DbHandle, root: &std::path::Path, caller: &Caller, 
         LiveTarget::Session(s) => s.address.clone(),
         LiveTarget::Terminal { agent, .. } => agent.clone(),
     };
-    let sctx = SendCtx {
-        root: root.to_path_buf(),
-        registry: allternit_factory_engine::agents::registry::Registry::open_default(),
-        api: ApiLink::default(),
-        sender: team.map_or_else(|| format!("agent:{}", caller.bot_id), |t| format!("team:{}", t.user_id)),
-    };
+    let sender = team.map_or_else(|| format!("agent:{}", caller.bot_id), |t| format!("team:{}", t.user_id));
     let req = SendRequest {
         to,
         text: fenced,
@@ -794,13 +789,27 @@ pub async fn route_live(db: &DbHandle, root: &std::path::Path, caller: &Caller, 
         fenced: true,
         ..Default::default()
     };
-    let delivery = match send::send(&sctx, &req).await {
+    let sent = match &live {
+        // A live session is found through the lookup this process registered: deliver here.
+        LiveTarget::Session(_) => {
+            let sctx = SendCtx {
+                root: root.to_path_buf(),
+                registry: allternit_factory_engine::agents::registry::Registry::open_default(),
+                api: ApiLink::default(),
+                sender,
+            };
+            send::send(&sctx, &req).await.map_err(|e| e.fact)
+        }
+        // Panes (and the remote-computer relay for them) live in the Factory engine process.
+        LiveTarget::Terminal { .. } => send_via_engine(&caller.user_id, &sender, &req).await,
+    };
+    let delivery = match sent {
         Ok(d) => d,
-        Err(e) => {
+        Err(fact) => {
             if let Ok(conn) = db.connect() {
-                hops::advance(&conn, &hop_id, "failed", Some(&truncate(&e.fact, 140)), None, None);
+                hops::advance(&conn, &hop_id, "failed", Some(&truncate(&fact, 140)), None, None);
             }
-            return Err(RouteError::Failed(e.fact));
+            return Err(RouteError::Failed(fact));
         }
     };
     let c1 = delivery.c1();
@@ -817,6 +826,53 @@ pub async fn route_live(db: &DbHandle, root: &std::path::Path, caller: &Caller, 
     v["status"] = json!(state);
     v["target"] = json!(to_name);
     Ok(with_receipt(db, v, &hop_id))
+}
+
+/// The `POST /api/factory/send` body for a send allternit-api already recorded a hop for.
+fn engine_send_body(req: &allternit_factory_engine::send::SendRequest) -> Value {
+    json!({
+        "to": req.to,
+        "text": req.text,
+        "hopId": req.hop_id,
+        "fromAddress": req.from_address,
+        "fromPerson": req.from_person,
+        "fenced": req.fenced,
+    })
+}
+
+/// Send to a terminal agent through the running Factory engine
+/// (`POST /api/factory/send` on `factory_proxy::engine_url()`): only the
+/// `allternit-factory` process has a pane engine, so the in-process library
+/// can't paste into a pane from here. `Err` is a plain sentence for the user.
+async fn send_via_engine(
+    owner: &str,
+    sender: &str,
+    req: &allternit_factory_engine::send::SendRequest,
+) -> Result<allternit_factory_engine::send::Delivery, String> {
+    let base = crate::factory_proxy::engine_url();
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(60))
+        .build()
+        .unwrap_or_else(|_| crate::net_client::client());
+    let mut rb = client.post(format!("{base}/api/factory/send")).json(&engine_send_body(req));
+    for (name, value) in engine_headers(owner) {
+        rb = rb.header(name, value);
+    }
+    rb = rb.header("x-allternit-sender", sender);
+    let resp = rb
+        .send()
+        .await
+        .map_err(|e| format!("The Factory engine isn't running, so the message couldn't reach the pane ({e})."))?;
+    let status = resp.status();
+    let out: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        return Err(out["error"]["fact"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("The Factory engine refused the message ({status}).")));
+    }
+    serde_json::from_value(out).map_err(|e| format!("The Factory engine's delivery receipt couldn't be read ({e})."))
 }
 
 // ─── Terminal project tasks (work views T1) ─────────────────────────────────
