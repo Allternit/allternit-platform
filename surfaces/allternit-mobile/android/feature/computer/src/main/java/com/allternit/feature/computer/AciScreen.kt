@@ -572,7 +572,8 @@ internal fun rememberAciScrollHidden(scroll: ScrollState): Boolean {
 @Composable
 internal fun AciNewPill(label: String, testTag: String, hidden: Boolean, onClick: () -> Unit) {
     Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.navigationBars)) {
-        LibraryNewPill(label, testTag, hidden = hidden, onClick = onClick)
+        // ACI's page ends above its own orb row, so it keeps the old 16 dp margin (the shared default is for the shell's orb line).
+        LibraryNewPill(label, testTag, hidden = hidden, bottom = 16.dp, onClick = onClick)
     }
 }
 

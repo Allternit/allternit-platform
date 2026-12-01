@@ -320,7 +320,7 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
     }
     val computerSections = terminals.isNotEmpty() || external.isNotEmpty()
     val statuses = listOf(CodeSessionStatus.NeedsInput, CodeSessionStatus.Working, CodeSessionStatus.ReadyForReview, CodeSessionStatus.Done, CodeSessionStatus.Archived)
-    CodeScaffold(title = "Code threads", subtitle = "${all.count { it.status != CodeSessionStatus.Archived }} threads", onBack = onBack, backTag = "codeOverviewBack",
+    CodeScaffold(title = "Sessions", subtitle = "${all.count { it.status != CodeSessionStatus.Archived }} threads", onBack = onBack, backTag = "codeOverviewBack",
         trailing = {
             // G1: plain Search and Filter icons. Item 9: Search drops the field in at the top; item 19: one Filter menu
             // (Status, then View with the one cycling layout button). A picked status shows its icon on coral.
@@ -673,6 +673,23 @@ fun CodeSessionBar(
     var renaming by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val status = sessions.firstOrNull { it.id == sessionId }?.status?.label.orEmpty().ifEmpty { "Active" }
+    if (sessionId == null) {
+        // Item 70: a new empty session uses the standard header: round back + "New session", no ⋯ until the session exists.
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            com.allternit.core.design.GlassCircleButton(
+                onClick = { Haptics.perform(view, Haptics.Kind.Tap); actions.onBack() },
+                contentDescription = "Back", modifier = Modifier.testTag("codeSessionBack"),
+            ) {
+                androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(com.allternit.core.design.R.drawable.ph_caret_left), null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+            }
+            Text(
+                "New session", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                modifier = Modifier.weight(1f).padding(start = 10.dp).semantics { heading() },
+            )
+            CodeTerminalSwitch(onTerminal)
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.height(44.dp).clip(RoundedCornerShape(22.dp))
