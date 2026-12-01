@@ -21,12 +21,11 @@ struct BotThreadsView: View {
     }
 
     private var oneBot: some View {
-        BotThreadsOverview(botId: botId)
+        BotThreadsOverview(botId: botId, title: botId.flatMap { store.bot($0)?.botDisplayName } ?? "Threads",
+                           showsTitleRow: false, dockChrome: .navigationBar)
             // One bot's threads wear its colour; all threads stay neutral.
             .background { BotWashedBackground(color: .some(colors.hex(for: botId.flatMap { store.bot($0) }))).ignoresSafeArea() }
             .claimsBotTint(botId)
-            .navigationTitle(botId.flatMap { store.bot($0)?.botDisplayName } ?? "Threads")
-            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -121,6 +120,8 @@ struct BotThreadsOverview: View {
     /// Bot sessions: the big block title that docks into the header row as the
     /// list scrolls (same setup as Code sessions). nil = a plain ScrollView.
     var dockChrome: DockChrome? = nil
+    /// The bot screen's tab picker, when this is one of its tabs.
+    @Environment(\.botTabHeader) private var tabHeader
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var colors = BotColorStore.shared
@@ -184,7 +185,10 @@ struct BotThreadsOverview: View {
         Group {
             if let dockChrome {
                 DockingTitleScrollView(title: title, description: waitingLine, chrome: dockChrome) {
-                    VStack(spacing: 0) { content }
+                    VStack(spacing: 0) {
+                        if let tabHeader { tabHeader }
+                        content
+                    }
                 }
             } else {
                 ScrollView { content }
@@ -512,6 +516,8 @@ struct BotThreadTasksView: View {
     /// The chat this tab sits in, so its thread leads.
     var currentSessionId: String? = nil
     var onOpen: ((BotThread) -> Void)? = nil
+    /// Set when the page is its own screen: the dot-word title that docks.
+    var dockTitle: String? = nil
 
     @ObservedObject private var store = BotModeStore.shared
     @EnvironmentObject private var navigator: BotNavigator
@@ -533,7 +539,18 @@ struct BotThreadTasksView: View {
     }
 
     var body: some View {
-        ScrollView {
+        Group {
+            if let dockTitle {
+                DockingTitleScrollView(title: dockTitle) { tasksColumn }
+            } else {
+                ScrollView { tasksColumn }
+            }
+        }
+        .refreshable { await store.refreshThreads() }
+        .task { await store.refreshThreads() }
+    }
+
+    private var tasksColumn: some View {
             VStack(alignment: .leading, spacing: 8) {
                 let rows = threads
                 if rows.isEmpty {
@@ -555,9 +572,6 @@ struct BotThreadTasksView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-        }
-        .refreshable { await store.refreshThreads() }
-        .task { await store.refreshThreads() }
     }
 
     private func taskGroup(_ thread: BotThread) -> some View {

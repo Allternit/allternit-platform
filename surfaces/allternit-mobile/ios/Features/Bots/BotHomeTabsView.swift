@@ -44,6 +44,24 @@ struct BotHomeTabsView: View {
     }
 
     var body: some View {
+        // Each tab is a docking-title page; the tab picker is its first row.
+        Group {
+            switch tab {
+            case .threads:
+                BotThreadsOverview(botId: bot.id, title: "Threads", showsTitleRow: false, dockChrome: .navigationBar)
+            case .artifacts: BotArtifactsList(bot: bot)
+            case .routines: BotRoutinesView(bot: bot)
+            case .memory: BotMemoryView(bot: bot)
+            case .config: AgentDetailView(initialAgent: bot)
+            }
+        }
+        .environment(\.botTabHeader, AnyView(tabHeader))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { BotWashedBackground(color: .some(colors.hex(for: bot))).ignoresSafeArea() }
+        .claimsBotTint(bot.id)
+    }
+
+    private var tabHeader: some View {
         VStack(spacing: 0) {
             Picker("Bot", selection: $tab) {
                 ForEach(BotHomeTab.allCases, id: \.self) { Text($0.phoneLabel).tag($0) }
@@ -51,26 +69,8 @@ struct BotHomeTabsView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-
-            Group {
-                switch tab {
-                case .threads:
-                    VStack(spacing: 0) {
-                        mainChatCard
-                        BotThreadsOverview(botId: bot.id)
-                    }
-                case .artifacts: BotArtifactsList(bot: bot)
-                case .routines: BotRoutinesView(bot: bot)
-                case .memory: BotMemoryView(bot: bot)
-                case .config: AgentDetailView(initialAgent: bot)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if tab == .threads { mainChatCard }
         }
-        .background { BotWashedBackground(color: .some(colors.hex(for: bot))).ignoresSafeArea() }
-        .claimsBotTint(bot.id)
-        .navigationTitle(bot.botDisplayName)
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// The bot's main chat as the first card on the Chat tab (BotMainChatCard).
@@ -118,7 +118,7 @@ struct BotArtifactsList: View {
     }
 
     var body: some View {
-        List {
+        BotDockList(title: "Artifacts") {
             if isLoading && artifacts.isEmpty {
                 ProgressView().frame(maxWidth: .infinity)
             } else if let error, artifacts.isEmpty {
@@ -132,11 +132,7 @@ struct BotArtifactsList: View {
                 ForEach(artifacts) { saved in
                     Button { selected = saved.record } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: saved.record.isPreviewable ? "safari" : "doc.text")
-                                .font(.system(size: 14))
-                                .foregroundColor(Color("TextSecondary"))
-                                .frame(width: 28, height: 28)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color("FillNeutral")))
+                            BotGlyphTile(systemImage: saved.record.isPreviewable ? "safari" : "doc.text", size: 28)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(saved.record.title)
                                     .foregroundColor(Color("TextPrimary"))
@@ -152,9 +148,6 @@ struct BotArtifactsList: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Color("BgPrimary"))
         .refreshable { await load() }
         .task { await load() }
         .sheet(item: $selected) { ArtifactDetailsView(artifact: $0) }

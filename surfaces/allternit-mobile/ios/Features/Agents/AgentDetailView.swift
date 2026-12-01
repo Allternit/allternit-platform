@@ -50,8 +50,15 @@ struct AgentDetailView: View {
         hubStore.agent(withId: initialAgent.id) ?? initialAgent
     }
 
+    @Environment(\.botTabHeader) private var tabHeader
+
     var body: some View {
-        List {
+        DockingTitleList(title: tabHeader == nil ? agent.name : "Settings", grouped: true) {
+            if let tabHeader {
+                Section { tabHeader }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+            }
             heroSection
             identitySection
             workspaceSections
@@ -75,11 +82,6 @@ struct AgentDetailView: View {
         .sheet(isPresented: $isEditBotFormPresented) {
             EditBotSheet(botId: agent.id) { Task { _ = try? await hubStore.refreshAgent(id: agent.id) } }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Color("BgPrimary"))
-        .navigationTitle(agent.name)
-        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if agent.isBot {
@@ -200,10 +202,6 @@ struct AgentDetailView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                Text(agent.name)
-                    .font(.system(.title3, design: .serif))
-                    .fontWeight(.semibold)
-                    .foregroundColor(Color("TextPrimary"))
                 Text(heroSubtitle)
                     .font(.caption)
                     .foregroundColor(Color("TextSecondary"))
@@ -238,7 +236,12 @@ struct AgentDetailView: View {
                         .foregroundColor(Color("TextPrimary"))
                 }
             }
-            modelRow
+            if agent.isBot {
+                // The runtime · brain · bot selector the composer chip opens.
+                BotRuntimeBrainRow(bot: agent)
+            } else {
+                modelRow
+            }
             responseStyleRow
             promptFileRows
             // When a prompt file carries the instructions, the empty DB
@@ -933,6 +936,9 @@ struct AgentDetailView: View {
             workspaceFiles = try await agentClient.listWorkspaceFiles(agentId: agent.id)
         } catch is CancellationError {
             // View went away mid-flight — keep current state.
+        } catch let APIError.httpError(statusCode, _) where statusCode == 404 {
+            // No workspace yet is an empty workspace, not an error.
+            workspaceFiles = []
         } catch {
             filesError = error.localizedDescription
         }

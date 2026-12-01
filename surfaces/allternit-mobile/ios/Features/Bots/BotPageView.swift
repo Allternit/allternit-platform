@@ -27,7 +27,7 @@ struct BotPageView: View {
     }
 
     var body: some View {
-        ScrollView {
+        DockingTitleScrollView(title: bot.botDisplayName) {
             VStack(spacing: 16) {
                 banner
                 BotSummaryTiles(bot: bot, model: summary)
@@ -41,7 +41,6 @@ struct BotPageView: View {
         // drawer follows while it is open.
         .background { BotWashedBackground(color: .some(colors.hex(for: bot))).ignoresSafeArea() }
         .claimsBotTint(bot.id)
-        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $isEditFormPresented) {
             EditBotSheet(botId: bot.id) { Task { await store.refreshAll() } }
         }
@@ -59,11 +58,6 @@ struct BotPageView: View {
             BotAvatarView(bot: bot, size: 92, live: true)
                 .padding(4)
                 .background(Circle().fill((accent ?? .clear).opacity(0.16)))
-            BotNameText(bot.botDisplayName, size: 22)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundColor(Color("TextPrimary"))
-                .lineLimit(1)
-                .padding(.top, 8)
             if let lastActive {
                 Text(lastActive)
                     .font(.system(size: 12))
@@ -177,9 +171,7 @@ struct BotPageView: View {
         let working = store.workingCount(for: bot.id)
         let waiting = store.waitingCount(for: bot.id)
         return VStack(spacing: 0) {
-            pageRow("Model", icon: "cpu", value: modelLabel) {
-                navigator.open(.model(bot.id))
-            }
+            BotRuntimeBrainRow(bot: bot, inCard: true)
             pageRow("Threads", icon: "bubble.left.and.bubble.right", value: "\(store.openThreadCount(for: bot.id)) open") {
                 if let onOpenThreads { onOpenThreads() } else { navigator.open(.botHome(bot.id, .threads)) }
             }
@@ -192,9 +184,6 @@ struct BotPageView: View {
             }
             pageRow("Artifacts", icon: "square.grid.2x2", value: nil) {
                 navigator.open(.botHome(bot.id, .artifacts))
-            }
-            pageRow("Memory", icon: "brain", value: nil) {
-                navigator.open(.botHome(bot.id, .memory))
             }
             pageRow("Computer", icon: "desktopcomputer", value: computerLabel) {
                 navigator.open(.botComputer(bot.id))
@@ -230,10 +219,7 @@ struct BotPageView: View {
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 17))
-                    .frame(width: 22)
-                    .foregroundColor(Color("TextSecondary"))
+                BotGlyphTile(systemImage: icon, size: 28)
                 Text(label)
                     .font(.system(size: 16))
                     .foregroundColor(Color("TextPrimary"))
@@ -289,7 +275,7 @@ struct BotRoutinesView: View {
     @State private var setup: WebhookSetupPrefill?
 
     var body: some View {
-        List {
+        BotDockList(title: "Routines") {
             if !eventRoutines.isEmpty {
                 Section {
                     ForEach(eventRoutines) { r in
@@ -360,7 +346,6 @@ struct BotRoutinesView: View {
                 }
             }
         }
-        .navigationTitle("Routines")
         .refreshable { await load() }
         .task { await load() }
         .task { webhooks.fetchTriggersIfNeeded() }
@@ -440,7 +425,7 @@ struct BotMemoryView: View {
     }
 
     var body: some View {
-        List {
+        BotDockList(title: "Memory") {
             // Memory & Learning: the map first, then stored memory, then the list.
             Section {
                 ImpactMapView(
@@ -486,7 +471,6 @@ struct BotMemoryView: View {
             }
         }
         .searchable(text: $search)
-        .navigationTitle("Memory & Learning")
         .refreshable { await load() }
         .task { await load() }
     }
@@ -538,7 +522,7 @@ struct BotChannelsView: View {
     @State private var connecting = false
 
     var body: some View {
-        List {
+        BotDockList(title: "Channels") {
             if isLoading && channels.isEmpty {
                 ProgressView().frame(maxWidth: .infinity)
             } else if let error {
@@ -573,7 +557,6 @@ struct BotChannelsView: View {
                 }
             }
         }
-        .navigationTitle("Channels")
         .refreshable { await load() }
         .task { await load() }
         .sheet(isPresented: $connecting, onDismiss: { Task { await load() } }) {

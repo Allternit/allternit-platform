@@ -294,10 +294,8 @@ struct BotRouteDestination: View {
             withBot(botId) { BotComputerView(bot: $0) }
         case .tasks(let botId):
             withBot(botId) { bot in
-                BotThreadTasksView(bot: bot)
+                BotThreadTasksView(bot: bot, dockTitle: "Tasks")
                     .background { BotWashedBackground(color: .some(BotColorStore.shared.hex(for: bot))).ignoresSafeArea() }
-                    .navigationTitle("Tasks")
-                    .navigationBarTitleDisplayMode(.inline)
             }
         case .routines(let botId):
             withBot(botId) { BotRoutinesView(bot: $0) }
