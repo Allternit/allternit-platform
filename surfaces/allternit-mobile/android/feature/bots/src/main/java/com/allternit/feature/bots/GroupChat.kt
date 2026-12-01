@@ -95,6 +95,7 @@ import androidx.compose.ui.semantics.Role
 import com.allternit.feature.chat.TailFollow
 import com.allternit.core.stream.ChatStreamEvent
 import com.allternit.feature.artifacts.LibraryField
+import com.allternit.feature.artifacts.LibraryIconButton
 import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.artifacts.str
@@ -586,24 +587,53 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
         loading = false
     }
     LaunchedEffect(Unit) { load() }
-    val shown = query.trim().lowercase().let { q -> if (q.isEmpty()) store.groups else store.groups.filter { it.name.lowercase().contains(q) } }
+    var searching by remember { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
+    var botFilter by remember { mutableStateOf<String?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var layout by remember { mutableStateOf(if (ctx.getSharedPreferences("allternit_bots", Context.MODE_PRIVATE).getString("groups-layout", "list") == "grid") RosterLayout.Grid else RosterLayout.List) }
+    val q = query.trim().lowercase()
+    val shown = store.groups.filter { (q.isEmpty() || it.name.lowercase().contains(q)) && (botFilter == null || botFilter in it.memberIds) }
     val scroll = rememberScrollState()
+    Box(Modifier.fillMaxSize()) {
     ProvideDockScroll(scroll) {
     BotScreen("Group chats", nav, testTag = "groupsListScreen", trailing = {
-        GlassPill(onClick = { creating = true }, modifier = Modifier.testTag("groupsNew"), height = 36.dp, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) {
-            Icon(painterResource(com.allternit.core.design.R.drawable.ph_plus), "New group chat", tint = c.textPrimary, modifier = Modifier.size(18.dp))
+        LibraryIconButton(com.allternit.core.design.R.drawable.ph_magnifying_glass, "Search group chats", "groupsSearchOpen") { searching = !searching; if (!searching) query = "" }
+        com.allternit.feature.artifacts.LibraryFilterMenu(
+            open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter group chats", testTag = "groupsFilter", dot = botFilter != null,
+        ) {
+            com.allternit.feature.artifacts.LibraryFilterTitle("Bot")
+            com.allternit.feature.artifacts.LibraryFilterRow("All bots", com.allternit.core.design.R.drawable.ph_users_three, botFilter == null, "groupsBotAll") { botFilter = null }
+            store.bots.forEach { b -> com.allternit.feature.artifacts.LibraryFilterRow(b.displayName, com.allternit.core.design.R.drawable.ph_user, botFilter == b.id, "groupsBot${b.id}") { botFilter = b.id } }
         }
-    }) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(vertical = 8.dp)) {
-            if (store.groups.isNotEmpty()) {
-                SectionLabel("${store.groups.size} OPEN", Modifier.padding(horizontal = 20.dp))
+        com.allternit.feature.artifacts.LayoutCycleButton(listOf(RosterLayout.List, RosterLayout.Grid), layout, { it.label }, tag = "groupsLayoutCycle", onPick = {
+            layout = it
+            ctx.getSharedPreferences("allternit_bots", Context.MODE_PRIVATE).edit().putString("groups-layout", it.raw).apply()
+        })
+        LibraryIconButton(com.allternit.core.design.R.drawable.ph_plus, "New group chat", "groupsNew") { creating = true }
+    }, dock = true) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 8.dp, bottom = 80.dp)) {
+            if (searching) {
                 Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", query, "Search group chats", "groupsSearch") { query = it } }
                 Gap(8.dp)
             }
             if (store.groups.isEmpty() && !loading && error == null) {
                 EmptyBox("No group chats yet.", "Pick two or more bots and start a room.", Modifier.padding(horizontal = 16.dp).testTag("groupsEmptyNew"), onClick = { creating = true }, art = com.allternit.core.design.EmptyArtKind.Envelope)
             } else if (!ListState(loading && store.groups.isEmpty(), error, store.groups.isEmpty(), "Couldn't load group chats", "No group chats yet.") { scope.launch { load() } }) {
-                Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(20.dp))) {
+                if (layout == RosterLayout.Grid) {
+                    shown.chunked(2).forEach { pair ->
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { g ->
+                                Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(20.dp)).clickable { nav.open(BotRoute.Group(g.id)) }.testTag("groupRow${g.id}").padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    GroupFaces(store, g.memberIds, 26.dp)
+                                    Text("# ${g.name}", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(g.lastLine ?: "${g.memberIds.size} bots", color = c.textSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (pair.size == 1) Box(Modifier.weight(1f))
+                        }
+                    }
+                } else Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(20.dp))) {
                     shown.forEachIndexed { i, g ->
                         SwipeDeleteRow("groupRow${g.id}", onDelete = { confirmDelete = g }) {
                             Row(Modifier.fillMaxWidth().observedPressScale(0.98f).clickable { nav.open(BotRoute.Group(g.id)) }.testTag("groupRow${g.id}").padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -621,6 +651,8 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
             }
         }
     }
+    }
+    com.allternit.feature.artifacts.LibraryNewPill("New group chat", "groupsNewPill", hidden = false) { creating = true }
     }
     if (creating) NewGroupChatSheet(store, onDismiss = { creating = false }) { room -> creating = false; nav.open(BotRoute.Group(room.id)) }
     confirmDelete?.let { g ->
@@ -693,59 +725,121 @@ private fun GroupFaces(store: BotModeStore, ids: List<String>, size: androidx.co
     }
 }
 
-/** Pick 2 to 6 bots and a name (iOS NewGroupChatSheet). */
+/** Topic chips from Desktop GroupChatChannelDialog.tsx:60. */
+private val GROUP_TOPICS = listOf("Daily standup", "Research and findings", "Content and social", "Client delivery", "Engineering", "Ops and finance", "Planning")
+
+/**
+ * NEW GROUP (Desktop GroupChatChannelDialog.tsx): dot-word title, channel name, members with search, default responder,
+ * topic with chips, working folder. The backend room record has no metadata field, so topic, default responder and
+ * folder are kept on this device, keyed by the room id ([GroupRoomMeta]).
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCreated: (GroupRoom) -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var name by remember { mutableStateOf("") }
+    var memberQuery by remember { mutableStateOf("") }
+    var topic by remember { mutableStateOf("") }
+    var folder by remember { mutableStateOf("") }
+    var responder by remember { mutableStateOf("") }
+    var respOpen by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var vendors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var saving by remember { mutableStateOf(false) }
+    var nameError by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(store.bots.size) { vendors = VendorGroupTurn.labels(store.bots.map { it.id }) }
-    val canCreate = name.isNotBlank() && selected.size in 2..6 && !saving
     fun create() {
+        if (name.isBlank()) { nameError = true; return }
+        if (selected.size < 2) { error = "Pick at least two bots."; return }
         saving = true
         scope.launch {
             when (val r = store.createGroup(name.trim(), store.bots.filter { it.id in selected }, vendors.keys)) {
-                is BotsResult.Ok -> onCreated(r.value)
+                is BotsResult.Ok -> {
+                    GroupRoomMeta.save(ctx, r.value.id, topic.trim(), responder, folder.trim())
+                    onCreated(r.value)
+                }
                 is BotsResult.Failed -> error = r.message
             }
             saving = false
         }
     }
     LibrarySheet(
-        title = "New group chat", testTag = "newGroupSheet", onDismiss = onDismiss,
+        title = "", testTag = "newGroupSheet", onDismiss = onDismiss,
         leading = LibrarySheetAction("Cancel", enabled = !saving, onClick = onDismiss),
-        trailing = LibrarySheetAction(if (saving) "Creating…" else "Create", enabled = canCreate, bold = true, testTag = "newGroupCreate", onClick = ::create),
+        trailing = LibrarySheetAction(if (saving) "Creating\u2026" else "Create group", enabled = !saving, bold = true, testTag = "newGroupCreate", onClick = ::create),
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 620.dp).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-            SectionHeader("Name")
-            Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", name, "Launch crew", "newGroupName") { name = it } }
+            Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) { com.allternit.core.design.BlockText("NEW GROUP") }
+            Text("A channel where bots collaborate in bounded rounds.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+            SectionHeader("Channel name")
+            Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", name, "Launch crew", "newGroupName") { name = it; nameError = false } }
+            if (nameError) Text("Channel name is required.", color = AllternitStatic.StatusError, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).testTag("newGroupNameError"))
             SectionHeader("Members")
+            Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", memberQuery, "Search bots", "newGroupMemberSearch") { memberQuery = it } }
+            val mq = memberQuery.trim().lowercase()
+            val shown = store.bots.filter { mq.isEmpty() || it.displayName.lowercase().contains(mq) }
+            Gap(6.dp)
             RowGroup {
-                store.bots.forEachIndexed { i, b ->
+                shown.forEachIndexed { i, b ->
                     val on = b.id in selected
                     Row(
                         Modifier.fillMaxWidth().clickable {
-                            if (on) selected.remove(b.id) else if (selected.size < 6) selected.add(b.id)
+                            if (on) { selected.remove(b.id); if (responder == b.id) responder = "" } else if (selected.size < 6) selected.add(b.id)
                         }.testTag("newGroupMember${b.id}").padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         BotAvatar(b, 28.dp)
                         Column(Modifier.weight(1f)) {
                             com.allternit.core.design.BotNameText(b.displayName, color = c.textPrimary, fontSize = 15.sp)
-                            vendors[b.id]?.let { Text("Runs on $it", color = c.textSecondary, fontSize = 12.sp) }
+                            Text("@${BotModeStore.slugify(b.displayName)}", color = c.textSecondary, fontSize = 12.sp)
                         }
-                        if (on) Text("✓", color = c.accentPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Box(Modifier.size(20.dp).border(BorderStroke(1.5.dp, if (on) c.accentPrimary else c.borderStrong), CircleShape), contentAlignment = Alignment.Center) {
+                            if (on) Box(Modifier.size(10.dp).clip(CircleShape).background(c.accentPrimary))
+                        }
                     }
-                    if (i < store.bots.lastIndex) Hairline()
+                    if (i < shown.lastIndex) Hairline()
                 }
             }
-            Text("Pick 2 to 6 bots. Bots on another service (Grok, Poke…) answer through their own connection.", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            Text(if (selected.size < 2) "Pick at least two" else "${selected.size} selected", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp).testTag("newGroupCount"))
+            SectionHeader("Default responder")
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                val label = store.bots.firstOrNull { it.id == responder && it.id in selected }?.displayName ?: "First available"
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).clickable { respOpen = true }.testTag("newGroupResponder").padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(label, color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_down), null, tint = c.textTertiary, modifier = Modifier.size(12.dp))
+                }
+                androidx.compose.material3.DropdownMenu(expanded = respOpen, onDismissRequest = { respOpen = false }) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("First available") }, onClick = { responder = ""; respOpen = false })
+                    store.bots.filter { it.id in selected }.forEach { b -> androidx.compose.material3.DropdownMenuItem(text = { Text(b.displayName) }, onClick = { responder = b.id; respOpen = false }) }
+                }
+            }
+            SectionHeader("Topic")
+            Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", topic, "What is this channel for?", "newGroupTopic") { topic = it } }
+            androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                GROUP_TOPICS.forEach { t ->
+                    val on = topic == t
+                    Text(t, color = if (on) c.bgPrimary else c.textPrimary, fontSize = 13.sp, modifier = Modifier.clip(CircleShape).background(if (on) c.textPrimary else c.fillNeutral).clickable { topic = t }.testTag("newGroupTopic$t").padding(horizontal = 12.dp, vertical = 7.dp))
+                }
+            }
+            SectionHeader("Working folder")
+            Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", folder, "None chosen", "newGroupFolder") { folder = it } }
             error?.let { ErrorLine(it) }
         }
+    }
+}
+
+/** Topic, default responder and working folder of a room, per device (the bot-groups record has no field for them). */
+internal object GroupRoomMeta {
+    private const val PREFS = "allternit_bots"
+    fun save(ctx: Context, roomId: String, topic: String, responderId: String, folder: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("group-meta-$roomId", buildJsonObject { put("topic", topic); put("default_responder_id", responderId); put("working_folder", folder) }.toString()).apply()
     }
 }
 
