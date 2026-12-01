@@ -14,7 +14,8 @@ import SwiftUI
 /// (`PadTemplate.builtIns`); a tap puts the template's name in the field.
 struct MakeAProjectHero: View {
     let busy: Bool
-    let onStart: (String) -> Void
+    /// The name, and the built-in pad template id when one was picked.
+    let onStart: (String, String?) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
@@ -183,7 +184,7 @@ struct MakeAProjectHero: View {
         guard !busy, !value.isEmpty else { return }
         Haptics.light()
         focused = false
-        onStart(value)
+        onStart(value, pickedTemplate)
     }
 
     // MARK: Sequence
@@ -279,6 +280,22 @@ struct MakeAProjectHero: View {
         c += (2...12).map { ($0, 7) }
         return c
     }()
+}
+
+extension ProjectPadStore {
+    /// Web `padFromTemplate` + the hero's seed: writes the built-in template as
+    /// this device's pad for a new project (same key the pad store reads first;
+    /// the runtime syncs it on the pad's first save).
+    @MainActor
+    static func seedPad(templateId: String, projectId: String, defaults: UserDefaults = .standard) {
+        guard let tpl = PadTemplate.builtIn(id: templateId) else { return }
+        var data = PadData.empty
+        if !tpl.actions.isEmpty { data.actions = tpl.actions }
+        let pad = ProjectPad(view: .pad, layout: .pad, colors: "quiet", hidden: [], template: tpl.id, tiles: tpl.tiles,
+                             data: data, updatedAt: Int64(Date().timeIntervalSince1970 * 1000))
+        let scope = scope(mode: "cowork", id: projectId)
+        if let encoded = try? JSONEncoder().encode(pad) { defaults.set(encoded, forKey: localPrefix + scope) }
+    }
 }
 
 // MARK: - Pieces
