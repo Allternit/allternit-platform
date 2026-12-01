@@ -5,6 +5,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -39,6 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -108,6 +120,8 @@ data class BotComposerSpec(
     val topDeck: (@Composable () -> Unit)? = null,
     /** The deck's Templates button; null opens the composer's own menu. */
     val onTemplates: (() -> Unit)? = null,
+    /** True while the composer has text (the Bots home gallery opens when typing starts). */
+    val onTyping: ((Boolean) -> Unit)? = null,
 )
 
 /**
@@ -500,11 +514,28 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     var prefill by remember { mutableStateOf<String?>(null) }
     var collapsed by remember { mutableStateOf(setOf<String>()) }
     var templates by remember { mutableStateOf<List<AgentTemplate>>(emptyList()) }
+    var routines by remember { mutableStateOf<List<AutomationRoutine>>(emptyList()) }
+    var teams by remember { mutableStateOf<List<TeamTemplate>>(emptyList()) }
+    // The 69 gallery: the deck's Templates button toggles it, typing opens it (Desktop galleryIsOpen).
+    var galleryPinned by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }
+    var galleryTab by remember { mutableStateOf(GalleryTab.BotTemplates) }
+    // 68 drag: the dragged bot, its pointer position in root coordinates and each slot's bounds.
+    var dragId by remember { mutableStateOf<String?>(null) }
+    var dragPos by remember { mutableStateOf(Offset.Zero) }
+    val slotBounds = remember { mutableStateMapOf<Int, Rect>() }
     val appContext = LocalContext.current.applicationContext
 
     val bots = store.bots
     val mainBot = bots.firstOrNull { it.isMainBot }
     val mainName = mainBot?.displayName ?: "Gizzi"
+    // 68: with no main-bot record after a good load, the 65 setup opens once on its own (Desktop BotModeRail.tsx:150-153).
+    var sawLoad by remember { mutableStateOf(false) }
+    var autoOffered by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(store.agentsLoading) { if (store.agentsLoading) sawLoad = true }
+    LaunchedEffect(sawLoad, store.agentsLoading, store.agentsError, mainBot == null) {
+        if (sawLoad && !store.agentsLoading && store.agentsError == null && mainBot == null && !autoOffered) { autoOffered = true; mainSetupOpen = true }
+    }
     val selected = selectedBotId?.let { id -> bots.firstOrNull { it.id == id } }
 
     fun statusOf(b: BotRecord): RosterStatus = when {
@@ -536,11 +567,16 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     }
     // Bots home E always: with no session rows the page shows one calm row and the templates, never a whole-page empty state.
     val showsEmpty = bots.none { !it.isMainBot } && !store.agentsLoading && needle.isEmpty()
-    LaunchedEffect(showsEmpty) {
-        if (showsEmpty && templates.isEmpty()) {
-            // Offline or an empty answer: the bundled template catalog, so "Build your team" never shows no rows.
+    val galleryOpen = galleryPinned || typing
+    LaunchedEffect(showsEmpty, galleryOpen) {
+        if ((showsEmpty || galleryOpen) && templates.isEmpty()) {
+            // Offline or an empty answer: the bundled template catalog, so the gallery never shows no rows.
             templates = (BotsApi.listTemplates() as? BotsResult.Ok)?.value?.takeIf { it.isNotEmpty() }
-                ?: BundledTemplates.get(appContext).bots.take(3).map { AgentTemplate(BundledTemplates.ID_PREFIX + it.id, it.name, it.tagline, it.category) }
+                ?: BundledTemplates.get(appContext).bots.map { AgentTemplate(BundledTemplates.ID_PREFIX + it.id, it.name, it.tagline, it.category) }
+        }
+        if (galleryOpen) {
+            teams = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BundledTemplates.get(appContext).teams }
+            (BotsApi.listRoutines() as? BotsResult.Ok)?.let { routines = it.value }
         }
     }
     // Group chats, else projects, then Unassigned; a bot sits in the first group that has it.
@@ -602,8 +638,21 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
             val gizzi = "gizzi".contains(needle)
             if (mainBot != null) { if (matches(mainBot)) MainBotHeader(mainBot, statusOf(mainBot), latestThread(mainBot)?.let { t -> t.statusLine?.takeIf { l -> l.isNotEmpty() } ?: t.displayTitle } ?: mainBot.tagline) { nav.open(BotRoute.Chat(mainBot.id, null)) } }
             else if (needle.isEmpty() || gizzi) DefaultMainBotHeader { mainSetupOpen = true }
-            if (needle.isEmpty()) PromotedSlots(store, bots.filter { !it.isMainBot }, onOpen = { nav.open(BotRoute.Chat(it, null)) }, onUnpromote = { store.togglePin(it) })
-            sections.forEach { (head, list) ->
+            if (needle.isEmpty()) PromotedSlots(
+                store, bots.filter { !it.isMainBot }, dragging = dragId, dragPos = dragPos, slotBounds = slotBounds,
+                onOpen = { nav.open(BotRoute.Chat(it, null)) }, onUnpromote = { store.togglePin(it) },
+            )
+            AnimatedVisibility(galleryOpen && needle.isEmpty(), enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = 380f)), exit = shrinkVertically()) {
+                BotsHomeGallery(
+                    tab = galleryTab, onTab = { galleryTab = it },
+                    botTemplates = templates, teams = teams, routines = routines.filter { it.isEnabled },
+                    botName = { id -> bots.firstOrNull { it.id == id }?.displayName },
+                    onBotTemplate = ::createFromTemplate,
+                    onTeam = { templatesOpen = true },
+                    onRoutine = { r -> r.agentId?.let { nav.open(BotRoute.Chat(it, null)) } },
+                )
+            }
+            if (!(galleryOpen && needle.isEmpty())) sections.forEach { (head, list) ->
                 val (key, title) = head
                 val folded = key in collapsed
                 Column {
@@ -618,13 +667,28 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                         Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_down), null, tint = c.textTertiary, modifier = Modifier.size(11.dp).rotate(if (folded) -90f else 0f))
                     }
                     if (!folded) list.forEach { b ->
-                        SessionRow(b, runtimeTag(b), latestThread(b), statusOf(b), onLongPress = { hint = store.togglePin(b.id) }) { nav.open(BotRoute.Chat(b.id, null)) }
+                        SessionRow(
+                            b, runtimeTag(b), latestThread(b), statusOf(b),
+                            dragged = dragId == b.id,
+                            onTogglePin = { hint = store.togglePin(b.id) },
+                            onDragStart = { pos -> dragId = b.id; dragPos = pos },
+                            onDrag = { delta -> dragPos += delta },
+                            onDragEnd = {
+                                val slot = slotBounds.entries.firstOrNull { dragPos in it.value }?.key
+                                if (slot != null) hint = store.placePromoted(b.id, slot)
+                                dragId = null
+                            },
+                            onDragCancel = { dragId = null },
+                        ) { nav.open(BotRoute.Chat(b.id, null)) }
                     }
                 }
             }
-            if (sections.isEmpty() && needle.isEmpty()) {
+            if (sections.isEmpty() && needle.isEmpty() && !galleryOpen) {
                 EmptyRow(if (store.agentsLoading) "Loading your bots\u2026" else "No bot sessions yet")
-                if (showsEmpty) TemplatesSection(templates.take(3), onTemplate = ::createFromTemplate)
+                if (showsEmpty) BotsHomeGallery(
+                    tab = GalleryTab.BotTemplates, onTab = {}, botTemplates = templates.take(3), teams = emptyList(), routines = emptyList(),
+                    botName = { null }, onBotTemplate = ::createFromTemplate, onTeam = {}, onRoutine = {}, showTabs = false,
+                )
             }
             NewBotRow { newBotPicker = bots.isEmpty(); newBotOpen = true }
         }
@@ -655,6 +719,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                 BotComposerSpec(
                     placeholder = selected?.let { "Ask ${it.displayName} to…" } ?: "e.g. Get the pricing page ready for Monday and check we still beat Lambda on H100s…",
                     sendDisabled = busy, prefill = prefill, onPrefillConsumed = { prefill = null }, onSend = ::send,
+                    onTemplates = { galleryPinned = !galleryPinned }, onTyping = { typing = it },
                 ),
             )
             hint?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 18.dp).testTag("botsLaunchHint")) }
@@ -735,15 +800,32 @@ private fun MainBotHeader(bot: BotRecord, status: RosterStatus, line: String, on
 /** One row per bot: avatar, name, runtime badge, time, last line and the blue needs-you dot (iOS sessionRow). */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun SessionRow(bot: BotRecord, runtime: String, latest: BotThread?, status: RosterStatus, onLongPress: (() -> Unit)? = null, onOpen: () -> Unit) {
+private fun SessionRow(
+    bot: BotRecord, runtime: String, latest: BotThread?, status: RosterStatus,
+    dragged: Boolean = false, onTogglePin: (() -> Unit)? = null,
+    onDragStart: ((Offset) -> Unit)? = null, onDrag: ((Offset) -> Unit)? = null, onDragEnd: (() -> Unit)? = null, onDragCancel: (() -> Unit)? = null,
+    onOpen: () -> Unit,
+) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     val line = latest?.let { it.statusLine?.takeIf { l -> l.isNotEmpty() } ?: it.displayTitle } ?: bot.tagline
     val botId = bot.id
     DisposableEffect(botId) { onDispose { BotRosterPositions.faces.remove(botId) } }
+    // Long-press then drag the row onto a promoted slot (Desktop placeBot); the pin toggle stays as an accessibility action.
+    var origin by remember { mutableStateOf(Offset.Zero) }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("botsRow$botId")
-            .combinedClickable(role = Role.Button, onClickLabel = "Open ${bot.displayName}, $runtime, ${status.word}", onLongClickLabel = if (onLongPress != null) "Promote or unpromote ${bot.displayName}" else null, onLongClick = onLongPress?.let { f -> { Haptics.perform(view, Haptics.Kind.Tap); f() } }) { Haptics.perform(view, Haptics.Kind.Tap); onOpen() }
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("botsRow$botId").alpha(if (dragged) 0.5f else 1f)
+            .onGloballyPositioned { origin = it.boundsInRoot().topLeft }
+            .semantics { if (onTogglePin != null) customActions = listOf(CustomAccessibilityAction("Promote or unpromote ${bot.displayName}") { onTogglePin(); true }) }
+            .pointerInput(botId) {
+                if (onDragStart != null) detectDragGesturesAfterLongPress(
+                    onDragStart = { off -> Haptics.perform(view, Haptics.Kind.Tap); onDragStart(origin + off) },
+                    onDrag = { change, amount -> change.consume(); onDrag?.invoke(amount) },
+                    onDragEnd = { onDragEnd?.invoke() },
+                    onDragCancel = { onDragCancel?.invoke() },
+                )
+            }
+            .clickable(role = Role.Button, onClickLabel = "Open ${bot.displayName}, $runtime, ${status.word}") { Haptics.perform(view, Haptics.Kind.Tap); onOpen() }
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -782,15 +864,22 @@ private fun NewBotRow(onClick: () -> Unit) {
  * a tap opens the bot's chat, its menu unpromotes. Empty slots stay as dashed circles. Saved per device in [BotModeStore.pinnedBotIds].
  */
 @Composable
-private fun PromotedSlots(store: BotModeStore, bots: List<BotRecord>, onOpen: (String) -> Unit, onUnpromote: (String) -> Unit) {
+private fun PromotedSlots(
+    store: BotModeStore, bots: List<BotRecord>, dragging: String?, dragPos: Offset, slotBounds: MutableMap<Int, Rect>,
+    onOpen: (String) -> Unit, onUnpromote: (String) -> Unit,
+) {
     val c = AllternitTheme.colors
     val promoted = store.pinnedBotIds.mapNotNull { id -> bots.firstOrNull { it.id == id } }.take(BotModeStore.MAX_PROMOTED)
-    if (promoted.isEmpty()) return
+    if (promoted.isEmpty() && dragging == null) return
     Row(Modifier.fillMaxWidth().testTag("botsPromoted"), horizontalArrangement = Arrangement.Center) {
         repeat(BotModeStore.MAX_PROMOTED) { i ->
             val b = promoted.getOrNull(i)
             var menu by remember { mutableStateOf(false) }
-            Column(Modifier.width(92.dp).padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val hot = dragging != null && slotBounds[i]?.contains(dragPos) == true
+            Column(
+                Modifier.width(92.dp).padding(horizontal = 6.dp).onGloballyPositioned { slotBounds[i] = it.boundsInRoot() }
+                    .then(if (hot) Modifier.border(BorderStroke(2.dp, c.accentPrimary), RoundedCornerShape(16.dp)) else Modifier),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (b != null) {
                     Box {
                         Box(Modifier.size(52.dp).clip(CircleShape).testTag("botsPromoted${b.id}").clickable(role = Role.Button, onClickLabel = "Open ${b.displayName}") { onOpen(b.id) }) { BotAvatar(b, 52.dp) }
@@ -822,24 +911,57 @@ private fun EmptyRow(text: String) {
     )
 }
 
-/** "Start from a template": a section under the rows, not the whole page (iOS templatesSection). */
+internal enum class GalleryTab(val label: String) { BotTemplates("Bot templates"), Marketplace("Marketplace"), Routines("Routines") }
+
+/**
+ * The Bots home gallery (Desktop BotsHomeGallery, bots-home-gallery.ts): Bot templates (hub templates, else the bundled
+ * catalog), Marketplace (team templates, "N bots · tagline") and Routines (enabled routines; a tap opens the bot's chat).
+ * A 2-column grid; every card is real data, nothing invented.
+ */
 @Composable
-private fun TemplatesSection(templates: List<AgentTemplate>, onTemplate: (AgentTemplate) -> Unit) {
+private fun BotsHomeGallery(
+    tab: GalleryTab, onTab: (GalleryTab) -> Unit,
+    botTemplates: List<AgentTemplate>, teams: List<TeamTemplate>, routines: List<AutomationRoutine>,
+    botName: (String) -> String?,
+    onBotTemplate: (AgentTemplate) -> Unit, onTeam: (TeamTemplate) -> Unit, onRoutine: (AutomationRoutine) -> Unit,
+    showTabs: Boolean = true,
+) {
     val c = AllternitTheme.colors
-    Column(Modifier.fillMaxWidth().testTag("botsTemplates")) {
-        Text("Start from a template", color = c.textTertiary, fontSize = 13.sp, modifier = Modifier.heightIn(min = 36.dp).padding(horizontal = 20.dp).wrapContentHeight(Alignment.CenterVertically))
-        templates.forEach { t ->
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("botsTemplate${t.id}").clickable(role = Role.Button) { onTemplate(t) }.padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(Modifier.size(44.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
+    data class Card(val key: String, val title: String, val sub: String, val onClick: () -> Unit)
+    val cards = when (tab) {
+        GalleryTab.BotTemplates -> botTemplates.map { t -> Card("t${t.id}", t.name, t.description, { onBotTemplate(t) }) }
+        GalleryTab.Marketplace -> teams.map { t -> Card("m${t.id}", t.title, "${t.botIds.size} bot${if (t.botIds.size == 1) "" else "s"} \u00B7 ${t.tagline}", { onTeam(t) }) }
+        GalleryTab.Routines -> routines.map { r -> Card("r${r.id}", r.name, r.agentId?.let(botName) ?: "Routine", { onRoutine(r) }) }
+    }
+    Column(Modifier.fillMaxWidth().testTag("botsGallery").padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (showTabs) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            GalleryTab.values().forEach { t ->
+                val on = t == tab
+                Text(
+                    t.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.heightIn(min = 36.dp).clip(CircleShape).background(if (on) c.fillNeutral else Color.Transparent).testTag("botsGalleryTab${t.name}")
+                        .clickable(role = Role.Tab, onClickLabel = t.label) { onTab(t) }.padding(horizontal = 14.dp).wrapContentHeight(Alignment.CenterVertically),
+                )
+            }
+        } else Text("Start from a template", color = c.textTertiary, fontSize = 13.sp, modifier = Modifier.heightIn(min = 36.dp).wrapContentHeight(Alignment.CenterVertically))
+        if (cards.isEmpty()) Text(
+            when (tab) { GalleryTab.BotTemplates -> "No bot templates yet"; GalleryTab.Marketplace -> "No team templates yet"; GalleryTab.Routines -> "No routines are on yet" },
+            color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 14.dp).testTag("botsGalleryEmpty"),
+        )
+        cards.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { card ->
+                    Column(
+                        Modifier.weight(1f).heightIn(min = 92.dp).clip(RoundedCornerShape(16.dp)).background(c.fillNeutral).testTag("botsGalleryCard${card.key}")
+                            .clickable(role = Role.Button, onClickLabel = card.title, onClick = card.onClick).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(painterResource(DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
+                        Text(card.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (card.sub.isNotEmpty()) Text(card.sub, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(t.name, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (t.description.isNotEmpty()) Text(t.description, color = c.textSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
