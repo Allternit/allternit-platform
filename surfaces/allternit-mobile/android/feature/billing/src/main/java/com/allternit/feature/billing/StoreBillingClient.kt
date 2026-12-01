@@ -307,12 +307,12 @@ object StoreBillingClient {
 
     private fun url(path: String): HttpUrl? = (config.apiBaseUrl.toString().trimEnd('/') + "/" + path.trimStart('/')).toHttpUrlOrNull()
 
-    private suspend fun get(path: String): StoreResult<JsonElement> {
+    internal suspend fun get(path: String): StoreResult<JsonElement> {
         val url = url(path) ?: return StoreResult.Err(StoreBillingError.InvalidResponse)
         return send(Request.Builder().url(url).header("Accept", "application/json").get().build())
     }
 
-    private suspend fun post(path: String, body: JsonObject): StoreResult<JsonElement> {
+    internal suspend fun post(path: String, body: JsonObject): StoreResult<JsonElement> {
         val url = url(path) ?: return StoreResult.Err(StoreBillingError.InvalidResponse)
         val request = Request.Builder().url(url).header("Accept", "application/json")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()

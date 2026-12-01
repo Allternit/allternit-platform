@@ -601,7 +601,6 @@ fun DockingBlockTitle(
     val colors = AllternitTheme.colors
     val ink = colors.textPrimary
     val bg = colors.bgPrimary
-    val hairline = colors.textPrimary.copy(alpha = 0.09f)
     val view = LocalView.current
 
     // Night batch N2: the title moves into the bar as one piece, driven by the scroll alone. No per-letter flight, no
@@ -694,15 +693,7 @@ fun DockingBlockTitle(
             )
         }
 
-        // Hairline under the bar, appears as the title docks.
-        val hairA = 1f - frame.bandFactor
-        if (hairA > 0f) {
-            drawRect(
-                color = hairline.copy(alpha = hairline.alpha * hairA),
-                topLeft = Offset(0f, hc * 2f * d),
-                size = Size(size.width, d),
-            )
-        }
+        // No hairline under the docked title (Eoj 12-01).
 
         val shiftY = max(0f, y - DockSpec.DOCK)
         // One progress for every letter (N2): the whole title scales and moves together.

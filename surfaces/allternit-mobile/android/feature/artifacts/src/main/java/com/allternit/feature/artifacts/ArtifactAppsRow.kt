@@ -70,7 +70,7 @@ fun appSubtitle(row: AppShelfRow, artifact: ArtifactSummary?): String {
 
 /**
  * "Your apps" shelf (Artifacts redesign 6.5; web `YourAppsRow.tsx`): a dashed "Make an app" card first
- * (starts App mode), then one card per app on a horizontal shelf. States: loading placeholder, error line
+ * (opens the Make an app page, MakeAnApp.kt, whose Build starts App mode), then one card per app on a horizontal shelf. States: loading placeholder, error line
  * with Retry, empty (just the Make card). The page hides it when signed out.
  */
 @Composable

@@ -353,16 +353,22 @@ fun LibraryNewButton(label: String, testTag: String, modifier: Modifier = Modifi
 }
 
 /**
+ * Bottom margin that centres the 46 dp New pill on the mode-switcher (orb) line: the orb line sits 96 dp above the
+ * bottom inset (ComposerOrbLineBottom) with an 8 dp row pad, and the 41 dp orb's centre is 124.5 dp up; 124.5 - 23 = 101.5.
+ */
+val NEW_PILL_ORB_BOTTOM = 101.5.dp
+
+/**
  * The dark "+ New ..." pill, bottom-right, for views without a composer (iOS PhoneNewPill). Slides down and fades while
  * the page scrolls down ([hidden], from [rememberScrollHidden]) and returns on scroll up. Place it in a Box over the page.
  */
 @Composable
-fun BoxScope.LibraryNewPill(label: String, testTag: String, hidden: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun BoxScope.LibraryNewPill(label: String, testTag: String, hidden: Boolean = false, modifier: Modifier = Modifier, bottom: androidx.compose.ui.unit.Dp = NEW_PILL_ORB_BOTTOM, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     androidx.compose.animation.AnimatedVisibility(
         visible = !hidden,
-        modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp),
+        modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = bottom),
         enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it },
         exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it },
     ) {
