@@ -53,12 +53,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.api.ApiResult
 import com.allternit.core.design.EmptyArtKind
+import com.allternit.core.design.EmptyBox
+import com.allternit.core.design.ErrorRetry
+import com.allternit.core.design.SectionLabel
+import com.allternit.core.design.SkeletonRows
+import com.allternit.core.design.SlidingSegmented
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.InlineEmpty
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
+import com.allternit.feature.artifacts.ApproveOutcome
+import com.allternit.feature.artifacts.ThreadApprovalClient
 import com.allternit.feature.artifacts.LibraryField
 import com.allternit.feature.artifacts.LibraryHeader
 import com.allternit.feature.artifacts.LibraryIconButton
@@ -105,6 +112,7 @@ data class ProjectMessage(val id: String, val role: String, val text: String, va
 data class ProjectThread(val id: String, val title: String, val group: String, val statusLine: String?, val sessionId: String?, val at: Long,
     val resultRevision: Int = 0, val approvedRevision: Int? = null, val needsApproval: Boolean = false,
     val dependsOn: List<String> = emptyList(), val dependencyConditions: Map<String, String> = emptyMap(),
+    val workerKind: String? = null, val resultKind: String? = null,
 ) {
     /** Waiting on you: the thread asks, or its result needs approval. */
     val waitingOnYou get() = group == "waiting" || needsApproval
@@ -177,6 +185,7 @@ object CoordinatorClient {
                     resultRevision = o.num("resultRevision")?.toInt() ?: 0,
                     approvedRevision = o.num("approvedRevision")?.toInt(),
                     needsApproval = o.bool("needsApproval") == true,
+                    workerKind = o.str("workerKind"), resultKind = o.str("resultKind"),
                     dependsOn = (o["dependsOn"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }.orEmpty(),
                     dependencyConditions = (o["dependencyConditions"] as? kotlinx.serialization.json.JsonObject)
                         ?.mapNotNull { (k, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
@@ -303,23 +312,79 @@ fun CoordinatorComposer(sending: Boolean, onSend: (String) -> Unit) {
     }
 }
 
-// MARK: - Delegate (iOS BotProjectPanes Delegate pane)
+// MARK: - Delegate (work views: By worker / List, calm cards, hybrid approval)
 
 private data class DelegateTask(val id: String, val title: String, val estimateMin: Int?)
-private data class DelegateBot(val id: String, val name: String, val running: Boolean, val queue: List<Pair<String, String>>)
+private data class DelegateQueueItem(val threadId: String?, val taskId: String?, val title: String, val status: String, val estimateMin: Int?)
+private data class DelegateWorker(
+    val id: String, val name: String, val kind: String, val kindLabel: String, val running: Boolean, val onTeam: Boolean,
+    val assignable: Boolean, val unavailableReason: String?, val costPerTaskCents: Double?, val costBasis: String, val planName: String?,
+    val busyMinutes: Int?, val queue: List<DelegateQueueItem>,
+)
+
+/** One card: an unassigned task (status "todo") or a queue item on a worker. */
+private data class DelegateCard(val key: String, val task: DelegateTask?, val threadId: String?, val title: String, val status: String, val worker: DelegateWorker?, val estimateMin: Int?)
+
+private val delegateKindOrder = listOf("bot", "subagent", "terminal", "vendor")
+private fun delegateKindHeading(kind: String) = when (kind) {
+    "bot" -> "Bots"; "subagent" -> "Subagents of Al"; "terminal" -> "Terminal agents"; "vendor" -> "Vendor agents"; else -> "Other workers"
+}
+
+private fun parseDelegateWorker(b: JsonObject, legacy: Boolean): DelegateWorker? {
+    val id = b.str("id") ?: return null
+    return DelegateWorker(
+        id = id, name = b.str("name") ?: "Bot",
+        kind = b.str("kind") ?: "bot", kindLabel = b.str("kindLabel") ?: "Bot",
+        running = b.bool("running") ?: false,
+        onTeam = if (legacy) true else b.bool("onTeam") ?: true,
+        assignable = b.bool("assignable") ?: true, unavailableReason = b.str("unavailableReason"),
+        costPerTaskCents = b.num("costPerTaskCents")?.toDouble(), costBasis = b.str("costBasis") ?: "measured", planName = b.str("planName"),
+        busyMinutes = b.num("busyMinutes")?.toInt(),
+        queue = b.list("queue").map { q -> DelegateQueueItem(q.str("threadId"), q.str("taskId"), q.str("title") ?: "", q.str("status") ?: "", q.num("estimateMin")?.toInt()) },
+    )
+}
+
+private fun delegateCostLine(w: DelegateWorker): String? = when {
+    w.costBasis == "plan" -> "your ${w.planName ?: "plan"} plan"
+    w.costPerTaskCents != null -> String.format(Locale.US, "about \$%.2f a task", w.costPerTaskCents / 100.0)
+    else -> null
+}
+
+private fun delegateLoadLine(w: DelegateWorker): String {
+    val n = w.queue.count { it.status != "resolved" }
+    val load = if (n == 0) "free" else "$n task${if (n == 1) "" else "s"}${w.busyMinutes?.takeIf { it > 0 }?.let { ", about $it min" } ?: ""}"
+    return listOfNotNull(w.kindLabel, load, delegateCostLine(w)).joinToString(" · ")
+}
+
+private fun delegateStatusIcon(status: String): Int = when (status) {
+    "working" -> DesignR.drawable.ph_arrows_clockwise
+    "waiting" -> DesignR.drawable.ph_hourglass
+    "resolved" -> DesignR.drawable.ph_check_circle
+    "queued" -> DesignR.drawable.ph_clock
+    else -> DesignR.drawable.ph_circle_dashed
+}
+
+private fun delegateStatusLabel(status: String) = when (status) {
+    "working" -> "Working"; "waiting" -> "Needs you"; "resolved" -> "Done"; "queued" -> "Queued"; else -> "Not handed out"
+}
 
 @Composable
-fun DelegatePane(coordinatorId: String, onClose: () -> Unit) {
+fun DelegatePane(coordinatorId: String, onClose: () -> Unit, onOpenThread: ((String) -> Unit)? = null) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var auto by remember { mutableStateOf(false) }
     var tasks by remember { mutableStateOf<List<DelegateTask>>(emptyList()) }
-    var bots by remember { mutableStateOf<List<DelegateBot>>(emptyList()) }
+    var workers by remember { mutableStateOf<List<DelegateWorker>>(emptyList()) }
+    var threads by remember { mutableStateOf<List<ProjectThread>>(emptyList()) }
+    var canStartSubagent by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
+    var loadFailed by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var newTask by remember { mutableStateOf("") }
+    var mode by remember { mutableIntStateOf(0) }
     var assignFor by remember { mutableStateOf<DelegateTask?>(null) }
+    var detail by remember { mutableStateOf<DelegateCard?>(null) }
     val base = "projects/${LibraryNet.escape(coordinatorId)}/delegate"
     BackHandler(onBack = onClose)
     LaunchedEffect(reload) {
@@ -329,12 +394,17 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit) {
                     val o = r.value.obj
                     auto = o.bool("auto") ?: false
                     tasks = o.list("tasks").mapNotNull { t -> t.str("id")?.let { DelegateTask(it, t.str("title") ?: "", t.num("estimateMin")?.toInt()) } }
-                    bots = o.list("bots").mapNotNull { b ->
-                        b.str("id")?.let { DelegateBot(it, b.str("name") ?: "Bot", b.bool("running") ?: false, b.list("queue").map { q -> (q.str("title") ?: "") to (q.str("status") ?: "") }) }
-                    }
+                    val rawWorkers = o.list("workers")
+                    workers = if (rawWorkers.isNotEmpty()) rawWorkers.mapNotNull { parseDelegateWorker(it, false) } else o.list("bots").mapNotNull { parseDelegateWorker(it, true) }
+                    canStartSubagent = o.bool("canStartSubagent") ?: false
                     error = o.str("autoError")
+                    loadFailed = null
+                    threads = CoordinatorClient.threads(coordinatorId)
                 }
-                else -> error = "Couldn't load Delegate. ${r.friendly("load Delegate")}"
+                else -> {
+                    val msg = "Couldn't load Delegate. ${r.friendly("load Delegate")}"
+                    if (workers.isNotEmpty() || tasks.isNotEmpty()) error = msg else loadFailed = msg
+                }
             }
             loaded = true
             kotlinx.coroutines.delay(10_000)
@@ -343,8 +413,29 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit) {
     fun act(fail: String, block: suspend () -> ApiResult<*>) {
         scope.launch { if (block() !is ApiResult.Ok) error = fail else reload += 1 }
     }
+    fun approve(t: ProjectThread) {
+        scope.launch {
+            when (ThreadApprovalClient.approve(t.id, t.resultRevision)) {
+                ApproveOutcome.Approved -> { error = null; reload += 1 }
+                ApproveOutcome.Stale -> { error = "This result changed. Check the latest and approve again."; reload += 1 }
+                ApproveOutcome.SignInRequired -> error = "Sign in as the project owner to approve."
+                ApproveOutcome.Forbidden -> error = "Only the owner can approve this step."
+                ApproveOutcome.Failed -> error = "Couldn't approve. Check your connection and try again."
+            }
+        }
+    }
+    val threadById = threads.associateBy { it.id }
+    fun threadFor(card: DelegateCard): ProjectThread? = card.threadId?.let { threadById[it] }
+    val removeTask: (DelegateTask) -> Unit = { t -> act("Couldn't remove ${t.title}. Try again.") { LibraryNet.send("DELETE", "$base/tasks/${LibraryNet.escape(t.id)}") } }
+    val todoCards = tasks.map { DelegateCard("task-${it.id}", it, null, it.title, "todo", null, it.estimateMin) }
+    val workerCards = workers.flatMap { w ->
+        w.queue.mapIndexed { i, q -> DelegateCard("q-${w.id}-${q.threadId ?: q.taskId ?: i}", null, q.threadId, q.title, q.status, w, q.estimateMin) }
+    }
+    val allCards = todoCards + workerCards
+    val shownWorkers = workers.filter { it.onTeam || it.queue.isNotEmpty() }
+
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().navigationBarsPadding().testTag("projectDelegate")) {
-        LibraryHeader("Delegate", subtitle = if (auto) "New tasks go to whoever is free first" else "Tap Assign to hand a task to a bot", onBack = onClose, trailing = {
+        LibraryHeader("Delegate", subtitle = if (auto) "New tasks go to whoever is free first" else "Tap Assign to hand a task to a worker", onBack = onClose, trailing = {
             Text(
                 if (auto) "Auto ✓" else "Auto", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clip(CircleShape).background(c.fillNeutral).testTag("delegateAuto")
@@ -353,19 +444,30 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit) {
             )
         })
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
-            if (!loaded) LibrarySpinner("Loading Delegate")
-            Text("To do (${tasks.size})", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            if (tasks.isEmpty()) InlineEmpty("Nothing here", art = EmptyArtKind.Sheets)
-            tasks.forEach { t ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                        Text(t.title, color = c.textPrimary, fontSize = 14.sp)
-                        Text(t.estimateMin?.let { "~$it min" } ?: "No estimate", color = c.textTertiary, fontSize = 12.sp)
-                    }
-                    TextButton(onClick = { assignFor = t }) { Text("Assign") }
-                    LibraryIconButton(DesignR.drawable.ph_x, "Remove ${t.title}", iconSize = 14) {
-                        act("Couldn't remove ${t.title}. Try again.") { LibraryNet.send("DELETE", "$base/tasks/${LibraryNet.escape(t.id)}") }
+            SlidingSegmented(listOf("By worker", "List"), mode, { mode = it }, itemTag = { if (it == 0) "delegateByWorker" else "delegateList" })
+            error?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("delegateError")) }
+            when {
+                !loaded -> SkeletonRows(3)
+                loadFailed != null -> ErrorRetry(loadFailed!!, onRetry = { loadFailed = null; loaded = false; reload += 1 })
+                else -> {
+                    if (allCards.isEmpty() && shownWorkers.isEmpty()) {
+                        EmptyBox("Nothing to hand out", "Add a task below, or ask Al to plan the work.", art = EmptyArtKind.Sheets, panel = true)
+                    } else if (mode == 0) {
+                        SectionLabel("Not handed out (${todoCards.size})")
+                        if (todoCards.isEmpty()) InlineEmpty("Everything is handed out", art = EmptyArtKind.Sheets)
+                        todoCards.forEach { DelegateCardView(it, threadFor(it), { detail = it }, { t -> assignFor = t }, { t -> approve(t) }, removeTask) }
+                        shownWorkers.forEach { w ->
+                            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(w.name, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(delegateLoadLine(w), color = c.textSecondary, fontSize = 12.sp)
+                            }
+                            val cards = workerCards.filter { it.worker?.id == w.id }
+                            if (cards.isEmpty()) Text("Nothing assigned yet.", color = c.textTertiary, fontSize = 13.sp)
+                            cards.forEach { DelegateCardView(it, threadFor(it), { detail = it }, { t -> assignFor = t }, { t -> approve(t) }, null) }
+                        }
+                    } else {
+                        SectionLabel("All tasks (${allCards.size})")
+                        allCards.forEach { DelegateCardView(it, threadFor(it), { detail = it }, { t -> assignFor = t }, { t -> approve(t) }, if (it.task != null) removeTask else null) }
                     }
                 }
             }
@@ -376,27 +478,137 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit) {
                     act("Couldn't add that task. Try again.") { LibraryNet.send("POST", "$base/tasks", buildJsonObject { put("title", title); put("estimateMin", JsonNull) }) }
                 }) { Text("Add") }
             }
-            for ((label, wanted) in listOf("Working" to "working", "Needs you" to "waiting", "Done" to "resolved")) {
-                val rows = bots.flatMap { b -> b.queue.filter { it.second == wanted }.map { b.name to it.first } }
-                Text("$label (${rows.size})", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                if (rows.isEmpty()) InlineEmpty("Nothing here", art = EmptyArtKind.Sheets)
-                rows.forEach { (bot, title) -> Text("$title · $bot", color = c.textSecondary, fontSize = 14.sp) }
-            }
-            Text("Bots", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            if (bots.isEmpty()) Text("Add a bot to this project to hand tasks to.", color = c.textTertiary, fontSize = 13.sp)
-            bots.forEach { b -> Text("${b.name}${if (b.running) " · working" else ""}", color = c.textPrimary, fontSize = 14.sp) }
         }
+    }
+    detail?.let { card ->
+        DelegateDetailSheet(
+            card = card, thread = threadFor(card), threads = threads, coordinatorId = coordinatorId,
+            onDismiss = { detail = null }, onApprove = { t -> detail = null; approve(t) },
+            onOpenThread = onOpenThread?.let { open -> { id: String -> detail = null; open(id) } },
+        )
     }
     assignFor?.let { t ->
         LibrarySheet("Assign to…", "delegateAssignSheet", onDismiss = { assignFor = null }) {
-            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (bots.isEmpty()) Text("Add a bot to this project to hand tasks to.", color = c.textSecondary, fontSize = 14.sp)
-                bots.forEach { b ->
-                    LibraryRowButton(b.name, DesignR.drawable.ph_cpu, "delegateAssign${b.id}") {
-                        assignFor = null
-                        act("Couldn't hand ${t.title} to ${b.name}. Try again.") { LibraryNet.send("POST", "$base/tasks/${LibraryNet.escape(t.id)}/assign", buildJsonObject { put("botId", b.id) }) }
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (workers.isEmpty() && !canStartSubagent) Text("Add a bot to this project to hand tasks to.", color = c.textSecondary, fontSize = 14.sp)
+                val kinds = delegateKindOrder + workers.map { it.kind }.filter { it !in delegateKindOrder }.distinct()
+                kinds.forEach { kind ->
+                    val group = workers.filter { it.kind == kind }
+                    if (group.isNotEmpty()) {
+                        Text(delegateKindHeading(kind), color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                        group.forEach { w ->
+                            val ok = w.assignable
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).testTag("delegateAssign${w.id}")
+                                    .clickable(enabled = ok) {
+                                        assignFor = null
+                                        act("Couldn't hand ${t.title} to ${w.name}. Try again.") { LibraryNet.send("POST", "$base/tasks/${LibraryNet.escape(t.id)}/assign", buildJsonObject { put("workerId", w.id) }) }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(painterResource(DesignR.drawable.ph_cpu), null, tint = if (ok) c.textPrimary else c.textTertiary, modifier = Modifier.size(18.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(w.name, color = if (ok) c.textPrimary else c.textTertiary, fontSize = 15.sp)
+                                    val sub = if (!ok) w.unavailableReason ?: "Not available right now." else if (!w.onTeam) "Joins this project when you assign" else null
+                                    sub?.let { Text(it, color = c.textTertiary, fontSize = 12.sp) }
+                                }
+                            }
+                        }
                     }
                 }
+                if (canStartSubagent) {
+                    LibraryRowButton("Let Al start a new subagent", DesignR.drawable.ph_sparkle, "delegateStartSubagent") {
+                        assignFor = null
+                        act("Couldn't start a subagent for ${t.title}. Try again.") {
+                            LibraryNet.send("POST", "$base/tasks/${LibraryNet.escape(t.id)}/assign", buildJsonObject { putJsonObject("startSubagent") { put("name", t.title.take(40)) } })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A calm card: one grey status icon, title (2 lines), result (3 lines), worker line, one action. */
+@Composable
+private fun DelegateCardView(
+    card: DelegateCard, thread: ProjectThread?, onOpen: () -> Unit,
+    onAssign: (DelegateTask) -> Unit, onApprove: (ProjectThread) -> Unit, onRemove: ((DelegateTask) -> Unit)?,
+) {
+    val c = AllternitTheme.colors
+    val needsApproval = thread?.needsApproval == true
+    val resultText = if (card.status == "waiting" || card.status == "resolved" || needsApproval) thread?.statusLine else null
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.fillNeutral).testTag("delegateCard${card.key}").clickable(onClick = onOpen).padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+        verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(painterResource(delegateStatusIcon(card.status)), delegateStatusLabel(card.status), tint = c.textTertiary, modifier = Modifier.padding(top = 2.dp).size(18.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(card.title, color = c.textPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            resultText?.let { Text(it, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            val meta = listOfNotNull(card.worker?.name, card.estimateMin?.let { "~$it min" }, if (card.task != null) null else delegateStatusLabel(card.status)).joinToString(" · ")
+            if (meta.isNotEmpty()) Text(meta, color = c.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        when {
+            card.task != null -> {
+                TextButton(onClick = { onAssign(card.task) }) { Text("Assign") }
+                onRemove?.let { rm -> LibraryIconButton(DesignR.drawable.ph_x, "Remove ${card.title}", iconSize = 14) { rm(card.task) } }
+            }
+            needsApproval && thread != null && thread.resultKind == "document" -> TextButton(onClick = onOpen) { Text("Review") }
+            needsApproval && thread != null -> TextButton(onClick = { onApprove(thread) }) { Text("Approve") }
+        }
+    }
+}
+
+@Composable
+private fun DelegateDetailSheet(
+    card: DelegateCard, thread: ProjectThread?, threads: List<ProjectThread>, coordinatorId: String,
+    onDismiss: () -> Unit, onApprove: (ProjectThread) -> Unit, onOpenThread: ((String) -> Unit)?,
+) {
+    val c = AllternitTheme.colors
+    val scope = rememberCoroutineScope()
+    var asking by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf<String?>(null) }
+    val deps = thread?.dependsOn.orEmpty().map { id -> threads.firstOrNull { it.id == id }?.title ?: "Another step" to (thread?.dependencyConditions?.get(id) ?: "result") }
+    val waitsFor = deps.map { (title, cond) -> if (cond == "approval") "$title (once you approve it)" else "$title (once it is done)" }
+    val result = thread?.statusLine
+    LibrarySheet(card.title.take(40), "delegateDetailSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(painterResource(delegateStatusIcon(card.status)), null, tint = c.textTertiary, modifier = Modifier.size(18.dp))
+                Text(listOfNotNull(delegateStatusLabel(card.status), card.worker?.name).joinToString(" · "), color = c.textSecondary, fontSize = 13.sp)
+            }
+            Text(card.title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (!result.isNullOrBlank()) Text(result, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.testTag("delegateDetailResult"))
+            Text("Waits for", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (waitsFor.isEmpty()) "Nothing" else waitsFor.joinToString("\n"), color = c.textPrimary, fontSize = 14.sp)
+            Text("Starts when", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                when {
+                    waitsFor.isNotEmpty() -> deps.joinToString(" and ") { (title, cond) -> if (cond == "approval") "$title is approved" else "$title is done" }
+                    card.status == "todo" -> "As soon as you hand it to a worker"
+                    else -> "Right away"
+                },
+                color = c.textPrimary, fontSize = 14.sp,
+            )
+            note?.let { Text(it, color = c.textSecondary, fontSize = 13.sp) }
+            if (thread != null) {
+                if (thread.needsApproval) LibraryRowButton("Approve", DesignR.drawable.ph_check, "delegateDetailApprove") { onApprove(thread) }
+                LibraryRowButton("Ask for changes", DesignR.drawable.ph_chat_text, "delegateDetailChanges") { asking = !asking }
+                if (asking) {
+                    LibraryField("", feedback, "What should change?", "delegateDetailFeedback", singleLine = false, minHeight = 80) { feedback = it }
+                    TextButton(enabled = feedback.isNotBlank(), onClick = {
+                        val text = feedback.trim()
+                        scope.launch {
+                            val ok = CoordinatorClient.send(coordinatorId, "Changes needed on \"${card.title}\": $text")
+                            note = if (ok) "Sent to Al." else "Couldn't send that. Try again."
+                            if (ok) { feedback = ""; asking = false }
+                        }
+                    }) { Text("Send") }
+                }
+                if (onOpenThread != null) LibraryRowButton("Open thread", DesignR.drawable.ph_arrow_right, "delegateDetailOpen") { onOpenThread(thread.id) }
             }
         }
     }
