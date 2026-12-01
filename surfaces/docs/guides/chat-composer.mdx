@@ -7,7 +7,7 @@ These work the same in Allternit Desktop, on ai.allternit.com (including its pho
 
 ## The text box
 
-At rest the text box is one line: the **+** button, a line to type on, the **mic** and the **voice** button. Click or tap it and it grows to the full card. When you reply to something, or attach files on Desktop, a soft grey band appears around it: the reply strip above, the attachment cards below. Clicking the box does not draw a focus ring. A ring shows only when you reach the box with the keyboard.
+At rest the text box is one line: the **+** button, a line to type on, the **mic** and the **voice** button. Click or tap it and it grows to the full card. When you reply to something, or attach files on Desktop, a soft grey band appears around it: the reply strip above, the attachment cards below. Clicking the box, or typing in it, does not draw a focus ring. A ring shows only when you reach the box with the keyboard.
 
 The **Runtime · Brain** chip sits on the card's top border at the right. It is there in every mode (Home, Bots, Code and ACI), at rest and when the box is open. It shows the runtime's mark and name, then the brain, with a status dot: green when ready, amber when a step is needed, coral while the agent is running. Tap it to open the **Runtime and brain** selector. The selector has a **Runtime** row and a **Brain** row, each with the provider's logo. In a bot chat it also has a **Bot** row. In Code the chip shows Code's own runtime (the paired computer or coding agent) and its model. With no brain picked yet it reads **Pick a brain**. There is no default brain, so send then keeps your message, opens the selector and says **Pick a brain first**. Once you pick one, it stays your brain on every surface until you change it.
 
@@ -110,6 +110,21 @@ Source: `allternit-ai/src/`:
 Chips are tokens inside the text, like @ mentions, each with a **✕** to remove it. They show what is on for this message: **Web search**, **Research** and **Memory** (turned on from **+**), connectors, skills and plugins (from @), and artifacts you attached. They are not in a row above or below the box. On iPhone they are drawn inside the text view and send is unchanged. On iPhone, Web search is on by default, so its chip shows until you remove it.
 
 Type **@** to open a picker above the composer. Its tabs are **All**, **Connectors**, **Skills**, **Plugins**, **Artifacts** and **Bots**. Pick one and it becomes a chip at the cursor. On iPhone the **Use** rows of the **+** sheet insert chips the same way.
+
+### The @ menu
+
+- **It has a fixed height.** The menu grows up from the composer and stays the same size on every tab, so an empty tab does not make it jump.
+- **Artifact rows have a picture.** Image, Video, Slides, Website, Research and Data show the same small tile picture as in Artifacts.
+- **An empty tab is animated.** It shows Gizzi with a book and a magnifier, the same art as other empty screens. With reduced motion the picture stays still.
+- **It works in Bots too.** In the Bots composer, **@** opens the same menu above the **To:** row, with the same rows and icons. Pick a bot and it lands in **To:**. Pick a skill and `/skill ` leads the text. Pick an artifact and it attaches. Pick a plugin or connector and it becomes the **plugin chip** of the Bots home, with no `@Name` left in the text.
+
+### The @ chip
+
+The chip is a full pill with a 16 px picture: the tile picture for an artifact kind, the A://TERNIT mark for Allternit, the logo for a connector or plugin, or a plain glyph. Its name reads in full up to 32 characters; a longer name is cut with an ellipsis (point at **✕** to see the whole name). Backspace removes the chip whole. The text that is sent still reads `@Name`. Home and Bots use the same chip.
+
+### The Code composer
+
+On Desktop the Code composer has rounded corners, the same as Home, and the same round **+** button. The Runtime · Brain chip, mic, voice, games and the row under the box stay where they were. The phone Code composer is unchanged. The Bots composer is white, like Home, in light and dark mode.
 
 ## The bottom deck
 
