@@ -80,12 +80,81 @@ final class BotModeStore: ObservableObject {
 
     func isPinned(_ botId: String) -> Bool { pinnedBotIds.contains(botId) }
 
+    /// Pin (Promote) or unpin. Adding goes through `promote`, so the cap holds
+    /// from every entry point (the drawer's hold menu too).
     func togglePin(_ botId: String) {
-        if let index = pinnedBotIds.firstIndex(of: botId) {
-            pinnedBotIds.remove(at: index)
+        if pinnedBotIds.contains(botId) {
+            unpromote(botId)
         } else {
-            pinnedBotIds.append(botId)
+            promote(botId)
         }
+    }
+
+    // MARK: - Promoted bots (web PromotedBotsRow, MAX_PROMOTED)
+
+    /// Up to three promoted bots sit under the main bot (Bots home and rail).
+    static let maxPromoted = 3
+    static let promoteCapMessage = "You can promote up to \(maxPromoted) bots. Unpromote one first."
+
+    /// Set when a promote is refused at the cap; the Bots home shows it once.
+    @Published var promoteNotice: String?
+
+    /// The Bots home template gallery, opened by the composer deck's Templates
+    /// chip (web `galleryOpen`). Typing opens it too, without this flag.
+    @Published var templatesGalleryOpen = false
+
+    /// The promoted bots in promote order: pins that are live bots, not the main bot.
+    var promotedBots: [AgentRecord] {
+        let all = hub.agents.filter { $0.isBot }
+        let mainId = all.first(where: \.isMainBot)?.id
+        return Array(pinnedBotIds
+            .filter { $0 != mainId }
+            .compactMap { id in all.first { $0.id == id } }
+            .prefix(Self.maxPromoted))
+    }
+
+    /// web BotModeRail `promote`: refuses the main bot, a promoted bot, and a 4th.
+    @discardableResult
+    func promote(_ botId: String) -> Bool {
+        let all = hub.agents.filter { $0.isBot }
+        guard let bot = all.first(where: { $0.id == botId }), !bot.isMainBot else { return false }
+        let promoted = promotedBots
+        if promoted.contains(where: { $0.id == botId }) { return true }
+        guard promoted.count < Self.maxPromoted else {
+            promoteNotice = Self.promoteCapMessage
+            return false
+        }
+        // A stale pin of this bot (hidden past the cap) is replaced, not doubled.
+        pinnedBotIds.removeAll { $0 == botId }
+        pinnedBotIds.append(botId)
+        savePins()
+        return true
+    }
+
+    func unpromote(_ botId: String) {
+        guard pinnedBotIds.contains(botId) else { return }
+        pinnedBotIds.removeAll { $0 == botId }
+        savePins()
+    }
+
+    /// web BotModeRail `placeBot`: a bot dropped on a filled slot takes it. A
+    /// promoted bot swaps places; a bot from the list replaces the slot's bot.
+    func placeBot(_ botId: String, onto targetId: String) {
+        guard botId != targetId,
+              let bot = hub.agents.first(where: { $0.id == botId && $0.isBot }), !bot.isMainBot,
+              let target = pinnedBotIds.firstIndex(of: targetId) else { return }
+        var next = pinnedBotIds
+        if let source = next.firstIndex(of: botId) {
+            next[source] = targetId
+            next[target] = botId
+        } else {
+            next[target] = botId
+        }
+        pinnedBotIds = next
+        savePins()
+    }
+
+    private func savePins() {
         UserDefaults.standard.set(pinnedBotIds, forKey: Keys.pins)
     }
 
