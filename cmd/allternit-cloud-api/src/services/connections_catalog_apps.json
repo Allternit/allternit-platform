@@ -10902,8 +10902,8 @@
       "slug": "microsoft-365",
       "title": "Microsoft 365",
       "one_liner": "Access SharePoint, OneDrive, Outlook, and Teams directly in Claude",
-      "author": "Anthropic",
-      "author_url": "https://anthropic.com/",
+      "author": "Microsoft",
+      "author_url": "https://www.microsoft.com/",
       "server_url": "https://microsoft365.mcp.claude.com/mcp",
       "categories": [
         "communication",
