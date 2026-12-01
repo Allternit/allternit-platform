@@ -704,7 +704,7 @@ export const SessionRoutes = lazy(() =>
         const { sessionID } = c.req.valid("param") as any
         await Session.get(sessionID)
         const { TerminalLive } = await import("@/runtime/session/terminal-live")
-        const sw = TerminalLive.switchModel(sessionID, c.req.valid("json"), { explicit: true })
+        const sw = TerminalLive.switchModel(sessionID, c.req.valid("json"))
         return c.json({ switch: sw, ...TerminalLive.modelState(sessionID) })
       },
     )

@@ -27,12 +27,6 @@ describe("TerminalLive.switchDecision", () => {
     expect(TerminalLive.switchDecision({ ...base, attached: false, requested: gpt })).toBe("none")
   })
 
-  test("a re-sent pick does not undo the terminal's own /model; an explicit pick does", () => {
-    // The surface asked for gpt earlier, then the terminal user typed /model sonnet.
-    expect(TerminalLive.switchDecision({ ...base, requested: gpt, lastRequested: gpt })).toBe("none")
-    expect(TerminalLive.switchDecision({ ...base, requested: gpt, lastRequested: gpt, explicit: true })).toBe("switch")
-  })
-
   test("the terminal gets its own provider/model ref", () => {
     expect(TerminalLive.terminalModel(gpt)).toBe("openrouter/openai/gpt-6.2-sol")
   })
@@ -40,6 +34,6 @@ describe("TerminalLive.switchDecision", () => {
 
 describe("TerminalLive.switchModel", () => {
   test("no terminal attached returns null and sends nothing", () => {
-    expect(TerminalLive.switchModel("ses_none", gpt, { explicit: true })).toBeNull()
+    expect(TerminalLive.switchModel("ses_none", gpt)).toBeNull()
   })
 })

@@ -284,9 +284,8 @@ export namespace SessionPrompt {
         .filter((part): part is MessageV2.TextPart => part.type === "text" && !(part as MessageV2.TextPart).synthetic)
         .map((part) => part.text)
         .join("\n")
-      // A model that differs from the terminal's goes first as the terminal's own model command,
-      // so this turn runs on it (session.model_switch tells surfaces how it went).
-      if (input.noReply !== true && input.model) TerminalLive.switchModel(input.sessionID, input.model)
+      // The prompt's model is NOT a switch: clients send the account-wide pick with every prompt.
+      // Only an explicit pick switches the terminal (POST /session/:id/terminal/model, or /model typed there).
       // The terminal echoes the prompt into its transcript, which syncs back as the stored user message.
       if (input.noReply !== true) TerminalLive.deliver(input.sessionID, text)
       const info: MessageV2.User = {

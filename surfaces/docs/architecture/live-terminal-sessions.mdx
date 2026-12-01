@@ -77,7 +77,7 @@ Re-attach. When the inbox (re)connects, which includes the first connect and a r
 | Inbox event | Sent when | The terminal does |
 |---|---|---|
 | `{ type: "input", id, text }` | Any prompt route runs `SessionPrompt.prompt` on a live row: `/v1/session/:id/message`, `prompt_async`, `/api/v1/agent-sessions/:id/messages`, `/api/agent-chat`, `/v1/remote-control/sessions/:id/messages` | Queues it like typed input. During a turn it steers the turn. The echo comes back as the stored user message. |
-| `{ type: "model", id, model }` | A surface picked a model that differs from the terminal's (the prompt's `model`, or `POST /v1/session/:id/terminal/model`), and the terminal attached with `caps=model`. `model` is the `provider/model` ref; `id` is the switch id | Sets its model like `/model` does (`mainLoopModel`), before the next queued prompt runs, then reports it on `POST …/model`. A model its allowlist refuses is reported with `error`. |
+| `{ type: "model", id, model }` | A surface picked a model in the sheet (`POST /v1/session/:id/terminal/model`) that differs from the terminal's, and the terminal attached with `caps=model`. `model` is the `provider/model` ref; `id` is the switch id | Sets its model like `/model` does (`mainLoopModel`), before the next queued prompt runs, then reports it on `POST …/model`. A model its allowlist refuses is reported with `error`. |
 | `{ type: "stop" }` | `SessionPrompt.cancel`: every abort route | Like Esc: denies any open approval or question (their cards close everywhere), aborts the turn, then reports busy/idle itself. The engine does not mark a live row idle on Stop. |
 | `{ type: "permission", requestID, allow, message? }` | A surface replied through `/v1/permission/:id/reply` | Resolves the waiting tool through the same callbacks the interactive permission dialog races (`replBridgePermissionCallbacks`) |
 | `{ type: "question", requestID, answers? }` | A surface answered (`/v1/question/:id/reply`) or declined (`/reject`) | Answers AskUserQuestion with the labels (a decision tree joins them with " → ", multi-select with ", "); no answers declines it |
@@ -92,7 +92,7 @@ When the inbox closes (the terminal exits or loses the engine), the row goes idl
 
 A pick in the runtime sheet for a terminal-held session switches the model the terminal runs (`TerminalLive.switchModel`, `session/terminal-live.ts`).
 
-**When it switches.** On a live row, `SessionPrompt.prompt` compares the prompt's `model` with the terminal's current model before it delivers the text. The current model is the one the terminal adopted with, last reported, or last answered on. Models match by model id: the last path segment, ignoring `[1m]` and a dated suffix. A different model goes to the terminal first as a `model` inbox event, so the prompt that follows runs on it. If the same pick is sent again after the terminal changed its model with its own `/model`, it does not undo that change. A new pick, or an explicit `POST …/terminal/model`, does. A row with no terminal attached gets no switch: the engine runs the prompt on its `model` itself.
+**Only explicit picks switch.** A pick in the sheet (`POST /v1/session/:id/terminal/model`) and `/model` typed in the terminal switch the model. A prompt's `model` never does: clients send the account-wide pick with every prompt, so on a live row `SessionPrompt.prompt` ignores it (no switch, no event) and the terminal keeps its own model. A sheet pick that differs from the terminal's current model (the one it adopted with, last reported, or last answered on) goes to the terminal at once as a `model` inbox event, so the next prompt runs on it. Models match by model id: the last path segment, ignoring `[1m]` and a dated suffix. With no terminal attached, nothing is sent: the engine runs the next prompt on that prompt's `model` itself.
 
 **Routes (surfaces):**
 
@@ -101,7 +101,7 @@ A pick in the runtime sheet for a terminal-held session switches the model the t
 | `POST /v1/session/:id/terminal/model` `{ providerID, modelID }` | `{ switch: ModelSwitch \| null, attached, canSwitch, current, pending }`. A sheet pick sends it at once, without waiting for a prompt. `switch` is null when the terminal already runs that model or no terminal is attached. |
 | `GET /v1/session/:id/terminal/model` | `{ attached, canSwitch, current: ModelRef \| null, pending: ModelSwitch \| null }`, for a surface that opens in the middle of a switch |
 
-**Event.** `session.model_switch` goes out on the engine event feed. The `/api/agent-chat` stream carries it as a `{ type: "model_switch", messageId, ...ModelSwitch }` frame.
+**Event.** `session.model_switch` goes out on the engine event feed. The chat streams carry it as a `{ type: "model_switch", messageId, ...ModelSwitch }` frame: the engine's `/api/agent-chat` and allternit-api's chat bridge (`v1_routes.rs`).
 
 ```ts
 type ModelRef = { providerID: string; modelID: string }
@@ -111,7 +111,7 @@ type ModelSwitch = {
   from: ModelRef | null          // the terminal's model before; null when unknown
   to: ModelRef
   status: "pending" | "confirmed" | "unsupported" | "failed"
-  origin: "surface" | "terminal" // a sheet/prompt pick, or /model typed in the terminal
+  origin: "surface" | "terminal" // a sheet pick, or /model typed in the terminal
   error?: string                 // unsupported / failed: a sentence to show
   time: number                   // ms
 }
@@ -122,7 +122,7 @@ type ModelSwitch = {
 | `pending` | The switch went to the terminal, or the terminal reported its own `/model`. Show "Switching…". |
 | `confirmed` | The first reply that started after the switch ran on the new model. |
 | `unsupported` | The terminal attached without `caps=model` (an older Gizzi). Nothing was sent. Show `error` and keep the current model. |
-| `failed` | The terminal refused the model (allowlist), the next completed reply ran on another model, a newer pick replaced it, or the terminal went offline first. Show `error`. |
+| `failed` | The terminal refused the model (allowlist), the next completed reply ran on another model, a newer pick (or a `/model` in the terminal) replaced it, or the terminal went offline first. Show `error`. |
 
 A reply already running when the switch arrives keeps its model and does not count. Only Gizzi TUI sessions attach as live terminals. Claude Code, Codex and the other CLIs open in Code's terminal panes do not attach, so this switch does not apply to them.
 

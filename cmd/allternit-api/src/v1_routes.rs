@@ -3143,6 +3143,19 @@ async fn agent_chat_bridge(
                             yield Ok(sse_frame(trace_cursor).data(plan_frame_for_todos(todos, &msg_id).to_string()));
                         }
                     }
+                    "session.model_switch" => {
+                        // A terminal-held session's model switch (gizzi TerminalLive.ModelSwitch):
+                        // forward it whole, the same frame gizzi's agent-compat route sends.
+                        if let Some(sw) = props.as_object() {
+                            let mut frame = serde_json::Map::new();
+                            frame.insert("type".into(), json!("model_switch"));
+                            frame.insert("messageId".into(), json!(msg_id));
+                            for (k, v) in sw {
+                                frame.insert(k.clone(), v.clone());
+                            }
+                            yield Ok(sse_frame(trace_cursor).data(serde_json::Value::Object(frame).to_string()));
+                        }
+                    }
                     "session.compacted" => {
                         // Context compaction ran on this session mid-turn —
                         // forward it so the chat can render a divider instead

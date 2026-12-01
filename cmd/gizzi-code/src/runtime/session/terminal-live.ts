@@ -98,7 +98,7 @@ export namespace TerminalLive {
     from: ModelRef.nullable(),
     to: ModelRef,
     status: ModelSwitchStatus,
-    /** Who picked it: a surface (sheet or prompt model) or the terminal's own /model. */
+    /** Who picked it: a surface (the sheet's explicit pick) or the terminal's own /model. */
     origin: z.enum(["surface", "terminal"]),
     error: z.string().optional(),
     time: z.number(),
@@ -415,8 +415,6 @@ export namespace TerminalLive {
 
   /** The terminal's model as it last reported it or last answered with. */
   const current = new Map<string, ModelRef>()
-  /** The last model a surface asked for, so re-sending the same pick does not undo a /model typed in the terminal. */
-  const lastRequested = new Map<string, ModelRef>()
   /** The switch waiting for a reply, per session. */
   const pending = new Map<string, ModelSwitch>()
 
@@ -433,24 +431,21 @@ export namespace TerminalLive {
   }
 
   /**
-   * Whether a requested model switches a terminal's model:
-   * - none: no request, no terminal, or the terminal already runs it (or a re-sent pick the terminal moved off with its own /model);
+   * Whether an explicit pick (the sheet's POST /session/:id/terminal/model) switches a terminal's model.
+   * A prompt's model never does: clients send the account-wide pick with every prompt.
+   * - none: no request, no terminal, or the terminal already runs it;
    * - switch: send the terminal its model command;
    * - unsupported: this terminal can't switch models.
-   * `explicit` (a pick in the sheet) switches even when the same pick was sent before.
    */
   export function switchDecision(input: {
     attached: boolean
     canSwitch: boolean
     requested?: ModelRef
     current?: ModelRef
-    lastRequested?: ModelRef
-    explicit?: boolean
   }): "none" | "switch" | "unsupported" {
     const { requested } = input
     if (!input.attached || !requested || requested.providerID === HARNESS || !requested.modelID) return "none"
     if (sameModel(requested, input.current)) return "none"
-    if (!input.explicit && sameModel(requested, input.lastRequested)) return "none"
     return input.canSwitch ? "switch" : "unsupported"
   }
 
@@ -469,28 +464,23 @@ export namespace TerminalLive {
 
   function settleSwitch(entry: ModelSwitch, status: "confirmed" | "failed", error?: string) {
     if (pending.get(entry.sessionID) === entry) pending.delete(entry.sessionID)
-    // A failed pick can be sent again.
-    if (status === "failed") lastRequested.delete(entry.sessionID)
     publishSwitch({ ...entry, status, ...(error ? { error } : {}), time: Date.now() })
   }
 
   /**
-   * A surface picked a model for a live terminal session: send the terminal its
-   * model command before the next prompt. Returns the switch (pending or
+   * A surface picked a model in the sheet for a live terminal session: send the
+   * terminal its model command now. Returns the switch (pending or
    * unsupported), or null when nothing changes.
    */
-  export function switchModel(sessionID: string, to: ModelRef, options: { explicit?: boolean } = {}): ModelSwitch | null {
+  export function switchModel(sessionID: string, to: ModelRef): ModelSwitch | null {
     const entry = live.get(sessionID)
     const decision = switchDecision({
       attached: !!entry,
       canSwitch: !!entry?.caps?.includes("model"),
       requested: to,
       current: current.get(sessionID),
-      lastRequested: lastRequested.get(sessionID),
-      explicit: options.explicit,
     })
     if (decision === "none" || !entry) return null
-    lastRequested.set(sessionID, to)
     const sw: ModelSwitch = {
       sessionID,
       switchID: crypto.randomUUID(),
