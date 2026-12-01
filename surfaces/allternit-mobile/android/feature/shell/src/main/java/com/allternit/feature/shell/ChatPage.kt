@@ -118,6 +118,12 @@ internal fun ChatPage(
         )
     }
 
+    // A Code thread's terminal: brain picks switch its model; model_switch frames settle the chip.
+    val terminalSwitch = if (codeSessionBar != null) chat.currentSessionId?.let { sid ->
+        val sc = androidx.compose.runtime.rememberCoroutineScope()
+        remember(chat, sid) { com.allternit.feature.chat.TerminalBrainSwitch(backend, sc, sid) }
+    } else null
+    if (terminalSwitch != null) LaunchedEffect(terminalSwitch) { chat.modelSwitches.collect { terminalSwitch.onEvent(it) } }
     val title = store.sessions.firstOrNull { it.id == chat.currentSessionId }?.title.orEmpty()
     // Wave H2: voice mode (iOS ChatView voiceHost): the bar over the composer, expanding to full screen. Like iOS,
     // the composer's voice button (and the home's, which opens this chat) starts it as the bar.
@@ -202,6 +208,7 @@ internal fun ChatPage(
                 com.allternit.feature.chat.voice.VoiceBarSlot(voiceHost, onEnd = endVoice)
                 Composer(
                     watchSessionId = chat.currentSessionId,
+                    terminalSwitch = terminalSwitch,
                     models = models,
                     noComputer = store.noComputer,
                     phoneArmed = phoneArmed,

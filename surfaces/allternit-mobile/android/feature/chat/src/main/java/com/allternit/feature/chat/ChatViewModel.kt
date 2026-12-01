@@ -884,6 +884,9 @@ class ChatViewModel(
         }
     }
 
+    /** `model_switch` frames of a Code terminal session; [TerminalBrainSwitch] reads them. */
+    val modelSwitches = kotlinx.coroutines.flow.MutableSharedFlow<ChatStreamEvent.ModelSwitch>(extraBufferCapacity = 16)
+
     /** Applies one frame to the streaming reply (iOS apply). True when the reply failed. */
     private fun apply(event: ChatStreamEvent, id: String): Boolean {
         when (event) {
@@ -967,6 +970,7 @@ class ChatViewModel(
                 update(id) { m -> if (part.id in m.mcpFormIds) m else m.copy(mcpFormIds = m.mcpFormIds + part.id) }
             }
             is ChatStreamEvent.McpElicitationResolved -> McpTasksStore.markResolved(event.requestId, event.action ?: "resolved")
+            is ChatStreamEvent.ModelSwitch -> modelSwitches.tryEmit(event)
             is ChatStreamEvent.MessageStart, ChatStreamEvent.Done, is ChatStreamEvent.Failed -> Unit
         }
         return false

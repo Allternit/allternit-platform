@@ -113,6 +113,8 @@ fun ChatRuntimeChip(
     codeTarget: Boolean = false,
     /** Replaces the chip with the caller's own trigger (Code keeps its monospace model chip); it opens the same sheet. */
     trigger: (@Composable (onClick: () -> Unit) -> Unit)? = null,
+    /** A Code session that runs a terminal: a brain pick switches the terminal's model (platform #3470). */
+    terminalSwitch: com.allternit.feature.chat.TerminalBrainSwitch? = null,
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -143,9 +145,12 @@ fun ChatRuntimeChip(
         dot = if (current.id == "allternit") RuntimeDot.Ready
         else runCatching { ChatRuntime.check?.invoke(current) }.getOrElse { RuntimeCheck.Failed(it.message ?: "Check failed") }.toDot()
     }
-    val openSheet = { blocked = null; computerPage = false; open = true }
+    val openSheet = { blocked = null; computerPage = false; open = true; terminalSwitch?.refresh() }
+    // The terminal's own model wins over the shell's selection while a Code terminal is attached.
+    val shownBrain = if (terminalSwitch?.switching == true) "Switching…" else terminalSwitch?.currentKey?.let { k -> brains.firstOrNull { it.key == k }?.name ?: k.substringAfter('/') } ?: model.brainName
+    terminalSwitch?.error?.let { err -> LaunchedEffect(err) { android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show() } }
     if (trigger != null) trigger(openSheet) else RuntimeBrainChip(
-        runtimeKey = current.tool ?: current.id, runtimeName = current.name, brainName = model.brainName,
+        runtimeKey = current.tool ?: current.id, runtimeName = current.name, brainName = shownBrain,
         background = if (chipBackground == Color.Unspecified) c.bgPrimary else chipBackground, modifier = modifier.testTag("composerRuntimeChip"),
         dot = if (com.allternit.feature.chat.PendingStart.asleep) RuntimeDot.NeedsStep else dot, warning = model.misfit, iconOnly = iconOnly,
         computerName = com.allternit.feature.chat.PendingStart.shownDeviceName ?: com.allternit.feature.chat.PendingStart.bound?.deviceName,
@@ -167,6 +172,10 @@ fun ChatRuntimeChip(
                 if (ch.layer == AgentLayer.Brain) {
                     val ref = ch.botBrain["modelRef"] as? JsonObject
                     val key = "${ref.s("providerID")}/${ref.s("modelID")}"
+                    if (terminalSwitch != null) {
+                        if (terminalSwitch.canSwitch && !terminalSwitch.switching) terminalSwitch.pick(ref.s("providerID") ?: return@RuntimeSheet, ref.s("modelID") ?: return@RuntimeSheet)
+                        return@RuntimeSheet
+                    }
                     brains.firstOrNull { it.key == key }?.let(onBrainSwitch)
                     return@RuntimeSheet
                 }
@@ -186,7 +195,9 @@ fun ChatRuntimeChip(
                     if (res == null) { switched?.let(onBrainSwitch); open = false } else blocked = r to res
                 }
             },
-            note = null, registryNotice = notice, brainsLoading = false,
+            note = if (terminalSwitch != null && !terminalSwitch.canSwitch) "This terminal changes its brain with /model in the terminal." else null,
+            brainsReadOnly = terminalSwitch != null && !terminalSwitch.canSwitch,
+            registryNotice = notice, brainsLoading = false,
             top = if (com.allternit.feature.chat.PendingStart.backend == null) null else ({
                 com.allternit.feature.chat.PickGroup {
                     com.allternit.feature.chat.PickRow(
@@ -204,6 +215,7 @@ fun ChatRuntimeChip(
                 }
             }),
             extra = {
+                terminalSwitch?.error?.let { NoticeLine(it, null, null, warn = true) }
                 checking?.let { id ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.semantics(mergeDescendants = true) {}.testTag("composerRuntimeChecking")) {
                         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = c.textSecondary)

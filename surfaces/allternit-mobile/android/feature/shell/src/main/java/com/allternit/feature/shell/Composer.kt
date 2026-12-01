@@ -300,6 +300,8 @@ internal fun Composer(
     onOpenArtifactId: ((String) -> Unit)? = null,
     /** The open chat's session id: shows its MCP watch rows above the composer and the "Watch an app event" entry. */
     watchSessionId: String? = null,
+    /** A Code thread running a terminal: the runtime chip's brain pick switches the terminal's model. */
+    terminalSwitch: com.allternit.feature.chat.TerminalBrainSwitch? = null,
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -635,7 +637,7 @@ internal fun Composer(
                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
             ) {
                 if (agentChips != null) agentChips(false) else {
-                    PlainChatRuntimeChip(models, iconOnly = false)
+                    PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
                     ModelChip(models = models, open = pickerOpen, iconOnly = false) { pickerOpen = true }
                 }
             }
@@ -718,7 +720,7 @@ internal fun Composer(
                 // Rest has no hanging controls: icon chips and Tools share the input line.
                 if (rest) {
                     if (agentChips != null) agentChips(true) else {
-                        PlainChatRuntimeChip(models, iconOnly = true)
+                        PlainChatRuntimeChip(models, iconOnly = true, terminalSwitch = terminalSwitch)
                         ModelChip(models = models, open = pickerOpen, iconOnly = true) { pickerOpen = true }
                     }
                     if (deck != ComposerDeck.None) ControlGlyph(DesignR.drawable.ph_sliders_horizontal,

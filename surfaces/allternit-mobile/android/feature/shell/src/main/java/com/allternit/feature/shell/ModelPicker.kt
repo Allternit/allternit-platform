@@ -505,11 +505,12 @@ internal fun brainOptions(models: ModelStore): List<Pair<com.allternit.feature.b
 internal fun PlainChatRuntimeChip(
     models: ModelStore, iconOnly: Boolean = false, codeTarget: Boolean = false,
     trigger: (@Composable (onClick: () -> Unit) -> Unit)? = null,
+    terminalSwitch: com.allternit.feature.chat.TerminalBrainSwitch? = null,
 ) {
     val options = brainOptions(models)
     val current = options.firstOrNull { it.second == models.selectedId }?.first?.key
     com.allternit.feature.bots.runtimes.ChatRuntimeChip(
-        brains = options.map { it.first }, brainKey = current, iconOnly = iconOnly, codeTarget = codeTarget, trigger = trigger,
+        brains = options.map { it.first }, brainKey = current, iconOnly = iconOnly, codeTarget = codeTarget, trigger = trigger, terminalSwitch = terminalSwitch,
         onBrainSwitch = { b -> options.firstOrNull { it.first.key == b.key }?.let { models.select(it.second) } },
     )
 }

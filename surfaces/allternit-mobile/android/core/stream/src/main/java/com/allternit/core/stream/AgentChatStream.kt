@@ -94,6 +94,16 @@ sealed interface ChatStreamEvent {
     data class McpElicitationResolved(val requestId: String, val action: String?) : ChatStreamEvent
 
     /**
+     * `model_switch` (event `session.model_switch`, platform #3470): a Code terminal's model changed or is changing.
+     * [from] and [to] are `providerID/modelID` keys; [status] is pending, confirmed, unsupported or failed;
+     * [origin] is `surface` (a pick here) or `terminal` (someone ran /model).
+     */
+    data class ModelSwitch(
+        val sessionId: String?, val switchId: String?, val from: String?, val to: String?,
+        val status: String, val origin: String?, val error: String?,
+    ) : ChatStreamEvent
+
+    /**
      * The stream could not start or broke. [status] is the HTTP status when there was one
      * (409 + [code] `no_brain`: the computer has no model signed in); null for network errors.
      */
@@ -192,8 +202,25 @@ object AgentChatFrames {
                 val id = inner.str("requestID") ?: inner.str("request_id") ?: inner.str("requestId")
                 id?.let { ChatStreamEvent.McpElicitationResolved(it, inner.str("action")) }
             }
+            "model_switch", "session.model_switch" -> {
+                val inner = frame["properties"] as? JsonObject ?: frame
+                ChatStreamEvent.ModelSwitch(
+                    inner.str("sessionID") ?: inner.str("sessionId"), inner.str("switchID") ?: inner.str("switchId"),
+                    modelKey(inner["from"]), modelKey(inner["to"]), inner.str("status") ?: "pending", inner.str("origin"), inner.str("error"),
+                )
+            }
             else -> null
         }
+    }
+
+    /** A model ref as `providerID/modelID`: `{providerID, modelID}` or already a string. */
+    fun modelKey(v: JsonElement?): String? = when (v) {
+        is JsonObject -> {
+            val p = v.str("providerID") ?: v.str("providerId"); val m = v.str("modelID") ?: v.str("modelId")
+            if (m == null) null else if (p == null) m else "$p/$m"
+        }
+        is kotlinx.serialization.json.JsonPrimitive -> v.content.takeIf { v.isString && it.isNotEmpty() }
+        else -> null
     }
 
     /** `{type, properties:{sessionID, part}}` or the same fields flat (iOS McpBusEnvelope). */
