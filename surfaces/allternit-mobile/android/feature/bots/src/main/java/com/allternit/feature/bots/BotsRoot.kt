@@ -103,6 +103,10 @@ data class BotComposerSpec(
     val agent: com.allternit.feature.bots.runtimes.BotAgentState? = null,
     val sessionOpen: Boolean = false,
     val onNewThread: (() -> Unit)? = null,
+    /** The open bot session's top deck row (Main chat, Threads, Tasks, Bot), the tray's top half; null elsewhere. */
+    val topDeck: (@Composable () -> Unit)? = null,
+    /** The deck's Templates button; null opens the composer's own menu. */
+    val onTemplates: (() -> Unit)? = null,
 )
 
 /**
