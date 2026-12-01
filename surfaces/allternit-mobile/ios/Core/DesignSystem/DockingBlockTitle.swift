@@ -469,7 +469,7 @@ struct DockingTitleScrollView<Content: View>: View {
         // measured, with safeTop - 22 until the probe reports.
         let barCenter: CGFloat = {
             if case .overlay(let c, _) = chrome { return c }
-            if let top = barTopWindow { return top - layerTop + 22 }
+            if let top = barTopWindow, top.isFinite { return top - layerTop + 22 }
             return safeTop - 22
         }()
         let rtl = layoutDirection == .rightToLeft
@@ -883,12 +883,15 @@ private struct DockLeadProbe: UIViewRepresentable {
         private func measure() {
             guard window != nil, let bar = navBar() else { return }
             // The bar's top in window y: its controls sit in the 44 pt row there.
-            if !bar.isHidden, bar.window != nil {
-                let barTop = (bar.convert(bar.bounds, to: nil).minY * 2).rounded() / 2
-                if barTop != lastBarTop {
-                    lastBarTop = barTop
-                    onBarTop?(barTop)
-                }
+            // A hidden bar (a screen's top search hides it) has no top to
+            // measure: report -infinity so the title falls back to the safe
+            // area and starts at the content's top, not at a stale bar
+            // position (FEEDBACK 63, title over content with search open).
+            let barShown = !bar.isHidden && bar.window != nil && bar.alpha > 0.01
+            let barTop: CGFloat = barShown ? (bar.convert(bar.bounds, to: nil).minY * 2).rounded() / 2 : -.infinity
+            if barTop != lastBarTop {
+                lastBarTop = barTop
+                onBarTop?(barTop)
             }
             var edge: CGFloat = 0
             // Leftmost x of the trailing controls, in this view's x.
