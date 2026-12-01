@@ -51,7 +51,7 @@ struct AgentDetailView: View {
     }
 
     var body: some View {
-        DockingTitleList(title: agent.name, grouped: true) {
+        DockingTitleList(title: agent.name, grouped: true, centered: true) {
             heroSection
             identitySection
             workspaceSections

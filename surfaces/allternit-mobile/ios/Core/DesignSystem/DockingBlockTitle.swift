@@ -321,8 +321,9 @@ struct DockingTitleScrollView<Content: View>: View {
     }
 
     fileprivate init(listTitle title: String, description: String?, barSubtitle: String?, chrome: DockChrome,
-                     grouped: Bool = false, @ViewBuilder content: @escaping () -> Content) {
-        self.init(title: title, description: description, barSubtitle: barSubtitle, chrome: chrome, content: content)
+                     grouped: Bool = false, centered: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+        self.init(title: title, description: description, barSubtitle: barSubtitle, chrome: chrome,
+                  centered: centered, content: content)
         self.isList = true
         self.listGrouped = grouped
     }
@@ -682,11 +683,13 @@ struct DockingTitleList<Content: View>: View {
     var chrome: DockChrome = .navigationBar
     /// Form look (inset-grouped) for sheets that used a Form.
     var grouped = false
+    /// Centre the title, at rest and docked (default: leading edge).
+    var centered = false
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         DockingTitleScrollView(listTitle: title, description: description, barSubtitle: barSubtitle,
-                               chrome: chrome, grouped: grouped, content: content)
+                               chrome: chrome, grouped: grouped, centered: centered, content: content)
     }
 }
 
