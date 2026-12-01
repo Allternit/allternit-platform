@@ -457,7 +457,7 @@ struct DockingTitleScrollView<Content: View>: View {
                         .accessibilityHidden(true)
                 }
             }
-            .listStyle(listGrouped ? .insetGrouped : .plain)
+            .modifier(DockListStyle(grouped: listGrouped))
             .scrollContentBackground(.hidden)
         } else {
             ScrollView {
@@ -980,6 +980,20 @@ private struct DockLeadProbe: UIViewRepresentable {
             guard v != last else { return }
             last = v
             onChange?(v)
+        }
+    }
+}
+
+
+/// Inset-grouped (a former Form) or plain list style; a ternary can't mix the
+/// two ListStyle types.
+private struct DockListStyle: ViewModifier {
+    let grouped: Bool
+    func body(content: Content) -> some View {
+        if grouped {
+            content.listStyle(.insetGrouped)
+        } else {
+            content.listStyle(.plain)
         }
     }
 }
