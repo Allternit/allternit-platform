@@ -1,9 +1,9 @@
 ---
 title: 'Session panel'
-description: 'The panel beside a Code session: the agent plan (Progress), where it runs, how much context it uses, its connectors, the files it made and the pull requests it opened.'
+description: 'The Activity pane in a Code session: the agent plan (Progress), where it runs, how much context it uses, its connectors, the files it made and the pull requests it opened.'
 ---
 
-Every Code session has a session panel on the right side of the conversation. It collects what the session runs on and what it has done in one place.
+Every Code session has an **Activity** pane. It collects what the session runs on and what it has done in one place. On Desktop it is an ordinary pane in the same frame as Terminal and the others (title, close button), stacked above Terminal. There is no longer a docked side column.
 
 ## Canvas mode
 
@@ -11,28 +11,30 @@ Canvas is in the session menu: open **⋮**, then **Canvas mode**.
 
 ## The session bar
 
-Above the conversation, a 52 px bar shows **‹ Sessions**, which goes back to the Code sessions overview, then the session's name. Select the name to open a jump list of your other sessions. The **⋯** menu has **Rename**, **Pin**, **Fork** and **Delete**. Fork starts a copy of the conversation as a new session.
+Above the conversation, the bar shows the session's name with the harness logo and its status. There is no line under the bar, no TERMINAL strip and no **‹ Sessions** button.
+
+- **Click the name** to rename the session in place. Enter saves, Esc cancels, and leaving the field saves. An empty name keeps the old one. The name no longer opens a list of sessions.
+- **⌄** beside the name opens **More options**: Open in, Rename, Share, Copy link, Fork, View (Code or Terminal), Panes, Pin, Archive, Delete and the environment. Share opens the thread share dialog. Fork starts a copy of the conversation as a new session. Delete needs a hold, as everywhere else.
+
+At the top right there are three bare icons, with no capsule or background: **Sessions** (the Code sessions overview), **Activity** and **Panes**. The branch chip shows once.
 
 ## Open and close it
 
-Click the first icon in the session header (the panel icon). The panel is closed the first time you use Code. After that it remembers whether you left it open.
+Click **Activity** at the top right. The pane opens above Terminal with every card below. Click the icon again, or the pane's close button, to close it. The pane is closed the first time you use Code. After that it remembers whether you left it open.
 
-The rest of the header toolbar, from left to right:
+The other icons:
 
-| Button | What it does |
+| Icon | What it does |
 |---|---|
-| Panel | Opens or closes the session panel. |
-| Terminal | Opens or closes the Terminal pane. |
-| Changes | Opens or closes the diff of the session's file changes. |
-| Browser | Opens or closes the Browser pane. |
-| Files | Opens or closes the Files pane. |
-| Panes | Opens the other panes: Computer, Artifacts, Transcript and Tasks. |
-| Share | Shares or copies a link to the session. |
-| ⋮ | The session menu. See [Code session list](/guides/code-session-list) for every item and its shortcut. |
+| Sessions | Opens the Code sessions overview. |
+| Activity | Opens or closes this pane. |
+| Panes | Opens the other panes: Terminal, Changes, Browser, Files, Computer, Artifacts, Transcript and Tasks. |
+
+Share, Fork, Pin and the rest of the session actions are in **⌄ More options** next to the name. See [Code session list](/guides/code-session-list) for every item and its shortcut.
 
 When the agent keeps a plan, the header also shows the progress chip (**Step 2 of 3**, then **All 3 done**). Click it to open the session panel on its Progress card. See [Progress](/guides/progress-pane).
 
-Before the first message there is no header yet, so the same buttons float over the conversation (without the panel button).
+Before the first message there is no header yet, so the same icons float over the conversation.
 
 ## The cards
 
@@ -81,8 +83,8 @@ The pull requests the session opened, with their status colour (open, draft, mer
 - Hover a card to show the drag handle on its left, then drag the card up or down.
 - With the keyboard, focus the handle and press **Alt+↑** or **Alt+↓**.
 
-The order and the folded cards are saved in this browser.
+The order and the folded cards are saved in this browser. Switching the worktree on the Environment card works in the pane the same way as before.
 
 ## On a phone
 
-There is no side panel on a phone. Open the pane menu in the session header and choose **Session**: the same cards open full screen. You can fold cards there, but not reorder them.
+There is no Activity pane on a phone. Open the pane menu in the session header and choose **Session**: the same cards open full screen. You can fold cards there, but not reorder them.
