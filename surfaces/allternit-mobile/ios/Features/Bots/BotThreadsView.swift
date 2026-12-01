@@ -235,7 +235,8 @@ struct BotThreadsPanel: View {
                         HStack(spacing: 4) {
                             Button { onOpen(thread) } label: {
                                 BotThreadRow(thread: thread, showsBot: botId == nil,
-                                             blockedOn: ThreadApprovalLogic.blockedOnTitle(thread, in: threads))
+                                             blockedOn: ThreadApprovalLogic.blockedOnTitle(thread, in: threads),
+                                             waits: ThreadApprovalLogic.waitTitles(thread, in: threads))
                             }
                             .buttonStyle(.plain)
                             if group == .resolved, let onReopen {
@@ -247,7 +248,28 @@ struct BotThreadsPanel: View {
                                     .buttonStyle(.plain)
                             }
                         }
-                        if thread.awaitsApproval {
+                        if thread.awaitsApproval && thread.resultKind == "document" {
+                            // A document result is read first: Review opens the thread.
+                            HStack {
+                                Text("Waiting for your review")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(Theme.statusWarning)
+                                Spacer()
+                                Button { onOpen(thread) } label: {
+                                    Text("Review")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(Color("TextPrimary"))
+                                        .padding(.horizontal, 14)
+                                        .frame(minHeight: 44)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(Color("FillNeutral")))
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Review \(thread.displayTitle)")
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 6)
+                        } else if thread.awaitsApproval {
                             ThreadApprovalBar(thread: thread, siblings: threads) {
                                 if let onChanged { await onChanged() } else { await store.refreshThreads() }
                             }
@@ -294,18 +316,45 @@ struct BotThreadRow: View {
     var showsBot = true
     /// Title of the thread whose approval this one is waiting on, if any.
     var blockedOn: String? = nil
+    /// Titles of the other steps this one waits on (result edges).
+    var waits: [String] = []
 
     @ObservedObject private var store = BotModeStore.shared
+
+    /// The status badge on the avatar: a check when done, a hand when it needs
+    /// you, a dotted ring while it works. Nothing for idle.
+    private var badge: String? {
+        if thread.awaitsApproval || thread.group == "waiting" { return "hand.raised.fill" }
+        switch thread.status {
+        case "done": return "checkmark"
+        case "failed": return "exclamationmark"
+        case "working": return "circle.dotted"
+        default: return nil
+        }
+    }
 
     var body: some View {
         let bot = store.bot(thread.botId)
         let group = BotThreadGroup(rawValue: thread.group) ?? .idle
         HStack(spacing: 8) {
-            if showsBot, let bot {
-                BotAvatarView(bot: bot, size: 22)
-            } else {
-                Circle().fill(group.color).frame(width: 8, height: 8).frame(width: 22)
+            ZStack(alignment: .bottomTrailing) {
+                if showsBot, let bot {
+                    BotAvatarView(bot: bot, size: 22)
+                } else {
+                    Circle().fill(group.color).frame(width: 8, height: 8).frame(width: 22)
+                }
+                if let badge {
+                    Image(systemName: badge)
+                        .font(.system(size: 6, weight: .bold))
+                        .foregroundColor(Color("TextPrimary"))
+                        .frame(width: 11, height: 11)
+                        .background(Circle().fill(Color("BgPanel")))
+                        .overlay(Circle().stroke(Color("BorderSubtle"), lineWidth: 1))
+                        .offset(x: 3, y: 3)
+                        .accessibilityHidden(true)
+                }
             }
+            .frame(width: 22, height: 22)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     if thread.kind == "task" {
@@ -331,6 +380,12 @@ struct BotThreadRow: View {
                     Text("Waiting for approval of \(blockedOn)")
                         .font(.system(size: 11.5))
                         .foregroundColor(Theme.statusWarning)
+                        .lineLimit(1)
+                }
+                ForEach(waits, id: \.self) { title in
+                    Text("Waits for \(title)")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color("TextTertiary"))
                         .lineLimit(1)
                 }
             }
@@ -500,6 +555,17 @@ enum ThreadApprovalLogic {
     /// Steps that start after `thread` is approved.
     static func dependentCount(of thread: BotThread, in threads: [BotThread]) -> Int {
         threads.filter { $0.approvalDependencyIds.contains(thread.id) }.count
+    }
+
+    /// Titles of unfinished steps this one waits on, except the one a
+    /// "Waiting for approval of" line already names.
+    static func waitTitles(_ thread: BotThread, in threads: [BotThread]) -> [String] {
+        let named = blockedOnTitle(thread, in: threads)
+        return (thread.dependsOn ?? []).compactMap { id in
+            guard let dep = threads.first(where: { $0.id == id }), dep.status != "done", dep.group != "resolved",
+                  dep.displayTitle != named else { return nil }
+            return dep.displayTitle
+        }
     }
 
     /// Title of the first thread this one waits on through an approval edge
