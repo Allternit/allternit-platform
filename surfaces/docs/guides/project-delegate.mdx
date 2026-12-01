@@ -6,7 +6,7 @@ description: Keep a project's to-do list and hand tasks to any worker: a bot, a 
 **Delegate** is a project's to-do list that you hand to its workers. Tasks wait unassigned until you give one to a worker. That task then becomes a [project thread](/guides/bot-threads) and runs like any other project thread: it starts, reports back, and moves to review.
 
 <Warning>
-The work views below are part of the Projects work views change under implementation review. They are not yet available in a released app. Terminal agents can't take project tasks until the terminal step lands.
+The work views below are part of the Projects work views change under implementation review. They are not yet available in a released app.
 </Warning>
 
 Delegate is in every project: the bot project page and Projects-tab workspaces (Chat and Code). It looks and works the same on Desktop, ai.allternit.com (including the phone layout), the m.allternit.com PWA, iOS and Android. Gizzi Code has [commands](#in-gizzi-code).
@@ -25,7 +25,7 @@ A worker is anything that can take a task. There are four kinds. Each lane or ro
 | --- | --- | --- |
 | Bot | **Bot** | One of your bots, on this project's team or not. |
 | Subagent | **Subagent of Al** | A helper Al starts for this project. It works like a bot on the project thread path. |
-| Terminal agent | **Terminal agent · Codex** (or Claude Code, Gizzi) | An agent in a Factory pane. The Factory brings its result back to the thread, and the thread moves to review. |
+| Terminal agent | **Terminal agent · Codex** (or Claude Code, Gizzi) | An agent in a Factory pane. The task is typed into its pane; when the pane goes idle, the Factory reads the reply and posts it to the thread, which moves to review. It runs on your own Codex, Claude or Gizzi plan. Asking for changes types your message into the same pane. |
 | Vendor agent | **Vendor agent · Claude** | An agent that runs on your own vendor subscription. |
 
 Al's own project worker is labelled **Al · project worker**. Show the label as it is: it comes from the server.
@@ -53,7 +53,7 @@ The last item is **Let Al start a new subagent**. Al makes a new subagent for th
 
 ### Why a worker can be unavailable
 
-A worker that can't take a task is shown with the reason, and **Assign** is not offered for it. For example, terminal agents say "Terminal agents can't take project tasks yet." until terminal agents are supported. The reason is written by the server, so the app never guesses.
+A worker that can't take a task is shown with the reason, and **Assign** is not offered for it. For example, a terminal agent whose Factory pane isn't running says "This terminal agent's pane isn't running." The reason is written by the server, so the app never guesses.
 
 If a worker becomes unavailable between opening the menu and choosing it, the assign fails with the reason and the task stays in **Not handed out**.
 

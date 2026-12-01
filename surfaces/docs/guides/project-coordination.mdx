@@ -96,6 +96,10 @@ The response is the board plus `thread`, and `worker` (a full `workers[]` entry)
 
 Errors: 409 `{ "error", "code": "worker_unavailable", "reason" }`; the existing 409 for a task that is already assigned; 400 for a bad body.
 
+### Terminal agents
+
+A terminal worker is assignable when its binding names a Factory pane. On assign, the API sends the task to the running Factory engine (`POST /api/factory/terminal-tasks` with `threadId`, `projectId`, `agent`, `paneId`, `text`); it never runs the task on the native model. The engine types the task into the pane, waits until the pane is idle, reads the reply and posts it to `/api/v1/threads/:thread_id/terminal-result`. Pending tasks survive an engine restart.
+
 ### Thread view
 
 Each thread adds:
@@ -112,6 +116,7 @@ These are authenticated private data-plane routes, not a promise of public Cloud
 | GET / POST | `/api/v1/projects/:project_id/messages` | Read project chat or send a coordinator request. |
 | POST | `/api/v1/projects/:project_id/start` | Start existing project threads. |
 | POST | `/api/v1/threads/:thread_id/approve-result` | Approve a thread's current result (`{ resultRevision }`). Signed-in owner only; a stale revision returns 409. |
+| POST | `/api/v1/threads/:thread_id/terminal-result` | The Factory engine reports a terminal agent's reply (`{ status: "done" \| "failed", text, artifacts? }`). The thread owner or the internal service only; 409 `not_terminal` when the worker has no terminal binding, 409 `thread_closed` unless the thread is working, planning or blocked. Artifacts make the result a document. |
 | GET / PUT | `/api/v1/projects/:project_id/bots` | Read or set project team membership. |
 | GET / POST / PUT / DELETE | `/api/v1/projects/:project_id/delegate…` | The [Delegate](/guides/project-delegate) board: tasks, assignment and Auto. |
 | GET | `/api/v1/project-workspaces` | List registered workspaces with `projectId`, `key` and status page `status`. |
