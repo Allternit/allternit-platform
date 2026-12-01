@@ -1802,12 +1802,16 @@ enum MentionPickerTab: String, CaseIterable, Identifiable {
     case all = "All", connectors = "Connectors", skills = "Skills", plugins = "Plugins", artifacts = "Artifacts", bots = "Bots"
     var id: String { rawValue }
 
-    /// The Artifacts-tile picture (DeckIcons) for a tab's rows.
-    var tileAsset: String? {
-        switch self {
-        case .skills: return "deck-build"
-        case .plugins: return "deck-artifact"
-        case .bots: return "deck-swarms"
+    /// Web `atItemPicture`: only skill and plugin rows whose name is one of the
+    /// Make-something tiles get that tile picture; every other row keeps its icon.
+    static func tileAsset(forName name: String) -> String? {
+        switch name.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "image": return "deck-image"
+        case "video": return "deck-video"
+        case "slides": return "deck-slides"
+        case "website": return "deck-page"
+        case "research": return "deck-research"
+        case "data": return "deck-sheets"
         default: return nil
         }
     }
@@ -1934,7 +1938,7 @@ struct MentionPickerRow: View {
                     AppLogoView(id: item.key, name: item.title, url: item.connectorURL, size: 28)
                 } else if let kind = item.artifactKind {
                     Image(ArtifactV2Kind.iconAsset(for: kind)).resizable().scaledToFit().frame(width: 22, height: 22)
-                } else if let asset = item.tab.tileAsset {
+                } else if item.tab == .skills || item.tab == .plugins, let asset = MentionPickerTab.tileAsset(forName: item.title) {
                     // Same tile pictures as the Artifacts view (DeckIcons).
                     Image(asset).resizable().scaledToFit().frame(width: 22, height: 22)
                 } else {

@@ -250,6 +250,12 @@ struct AutomationTasksPhoneView: View {
                         if let error { errorBanner(error) }
                         if let actionError = store.actionError { errorBanner(actionError) }
                         mainContent
+                        // Web: the same panel shows under the list while search is empty.
+                        if activeTab != .templates, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Start from a template").font(.system(size: 13))
+                                .foregroundColor(Color("TextSecondary")).padding(.top, 14)
+                            templatesList
+                        }
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -1600,38 +1606,38 @@ struct AutomationStarter: Identifiable {
     let name: String
     let summary: String
     let icon: String
-    let kind: AutomationTaskItem.Kind
-    let frequency: AutomationFrequency
     let prompt: String
+    /// Web: picking one opens a routine pre-filled with name, description, prompt.
+    var kind: AutomationTaskItem.Kind { .routine }
 
     func draft() -> AutomationTaskDraft {
-        var d = AutomationTaskDraft(kind: kind)
+        var d = AutomationTaskDraft(kind: .routine)
         d.name = name
         d.description = summary
         d.prompt = prompt
-        d.frequency = frequency
-        if frequency != .manual { d.expression = frequency.defaultExpression }
         return d
     }
 
+    /// TASK_TEMPLATES from the web's CronJobWizard.tsx (custom-task left out, as
+    /// the web Templates panel does): name, description and prompt word for word.
     static let all: [AutomationStarter] = [
-        .init(id: "morning-brief", name: "Morning brief", summary: "Every weekday: what's on your calendar, inbox and open tasks.",
-              icon: "sun.max", kind: .routine, frequency: .weekdays,
-              prompt: "Summarize today's calendar, new important email and my open tasks in five lines."),
-        .init(id: "weekly-review", name: "Weekly review", summary: "Monday: what got done last week and what is next.",
-              icon: "calendar.badge.checkmark", kind: .routine, frequency: .weekly,
-              prompt: "Review last week's finished work and list the top priorities for this week."),
-        .init(id: "inbox-triage", name: "Inbox triage", summary: "Every hour: sort new email and draft replies for approval.",
-              icon: "tray", kind: .routine, frequency: .hourly,
-              prompt: "Sort new email by urgency and draft replies for anything that needs one. Do not send."),
-        .init(id: "site-check", name: "Site check", summary: "Daily: confirm your site and key pages are up.",
-              icon: "waveform.path.ecg", kind: .routine, frequency: .daily,
-              prompt: "Check that my site and key pages load, and tell me only if something is wrong."),
-        .init(id: "keep-going", name: "Keep going loop", summary: "A loop that keeps working on a task until it is done.",
-              icon: "repeat", kind: .loop, frequency: .continuous,
-              prompt: "Keep working on the task I describe, checking progress every few minutes, until it is done."),
-        .init(id: "launch-goal", name: "Launch goal", summary: "A goal with a target date and a progress bar.",
-              icon: "target", kind: .goal, frequency: .manual,
-              prompt: "Break the goal into steps and track progress toward it."),
+        .init(id: "code-review", name: "Review Recent Code", summary: "Review recent commits and provide feedback",
+              icon: "chevron.left.forwardslash.chevron.right", prompt: "Review the recent code changes and provide constructive feedback:"),
+        .init(id: "generate-docs", name: "Update Documentation", summary: "Generate or update docs from code changes",
+              icon: "doc.text", prompt: "Review recent code changes and update the documentation accordingly:"),
+        .init(id: "dependency-check", name: "Check Dependencies", summary: "Check for outdated or vulnerable dependencies",
+              icon: "gearshape", prompt: "Check the project dependencies and report on status:"),
+        .init(id: "summarize-activity", name: "Summarize Activity", summary: "Summarize recent project activity for stakeholders",
+              icon: "doc.text", prompt: "Summarize the recent project activity for stakeholders:"),
+        .init(id: "monitor-alerts", name: "Monitor & Alert", summary: "Monitor metrics/logs and alert on conditions",
+              icon: "terminal", prompt: "Monitor the specified metrics and report any issues:"),
+        .init(id: "organize-files", name: "Organize Files", summary: "Auto-organize files based on rules",
+              icon: "doc.text", prompt: "Organize files according to the specified rules:"),
+        .init(id: "content-curation", name: "Content Curation", summary: "Find and summarize relevant content",
+              icon: "globe", prompt: "Search for and summarize relevant content on the topic:"),
+        .init(id: "pr-prep", name: "Prepare PR Summary", summary: "Generate PR description from branch changes",
+              icon: "chevron.left.forwardslash.chevron.right", prompt: "Review the branch changes and prepare a comprehensive PR summary:"),
+        .init(id: "smart-backup", name: "Smart Project Backup", summary: "Intelligent backup of important project files",
+              icon: "externaldrive", prompt: "Create a backup of the project, prioritizing important files:"),
     ]
 }
