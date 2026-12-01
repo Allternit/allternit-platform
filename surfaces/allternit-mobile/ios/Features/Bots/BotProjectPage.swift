@@ -323,7 +323,8 @@ struct BotProjectPage: View {
                 isSendDisabled: sending,
                 hasActiveSession: false,
                 playGamesAnytime: true,
-                deck: .none,
+                // The launch deck, as on Home (item 64).
+                deck: .full,
                 onSend: { _ in attachments.clear(); send() },
                 onStop: {},
                 onVoiceMode: toggleDictation,

@@ -519,6 +519,8 @@ struct ProjectDetailView: View {
                 isStreaming: false,
                 isSendDisabled: isSending,
                 hasActiveSession: false,
+                // The thread deck, bottom row only (item 64).
+                deck: .compact,
                 onSend: { _ in composerAttachments.clear(); sendToCoordinator() },
                 onStop: {},
                 onVoiceMode: toggleDictation,
