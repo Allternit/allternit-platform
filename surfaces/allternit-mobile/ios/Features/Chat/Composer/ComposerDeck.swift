@@ -470,26 +470,68 @@ struct DeckTrayChrome: ViewModifier {
     /// chip's room above the card).
     var cardInset: CGFloat = 0
     var border: Color = Color("BorderSubtle")
+    /// The composer draws one DeckShell behind the trays and the card, so the
+    /// tray draws no fill or walls of its own (they were lost past the card's
+    /// corners, so the tray looked cut off from the card).
+    @Environment(\.deckShellDrawn) private var shellDrawn
 
     func body(content: Content) -> some View {
         let under = edge == .bottom
         let r = DeckGeometry.radius
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                UnevenRoundedRectangle(topLeadingRadius: under ? 0 : r, bottomLeadingRadius: under ? r : 0,
-                                       bottomTrailingRadius: under ? r : 0, topTrailingRadius: under ? 0 : r)
-                    .fill(Color("BgPanel"))
-            )
-            .overlay(
-                DeckOutline(radius: r)
-                    .rotation(.degrees(under ? 0 : 180))
-                    .stroke(border, lineWidth: 1)
-            )
+            .background {
+                if !shellDrawn {
+                    UnevenRoundedRectangle(topLeadingRadius: under ? 0 : r, bottomLeadingRadius: under ? r : 0,
+                                           bottomTrailingRadius: under ? r : 0, topTrailingRadius: under ? 0 : r)
+                        .fill(Color("BgPanel"))
+                }
+            }
+            .overlay {
+                if !shellDrawn {
+                    DeckOutline(radius: r)
+                        .rotation(.degrees(under ? 0 : 180))
+                        .stroke(border, lineWidth: 1)
+                }
+            }
             .anchorPreference(key: DeckJoinProbeKey.self, value: .bounds) {
                 [under ? .bottomTray : .topTray: DeckJoinProbe(bounds: $0)]
             }
             .padding(under ? .top : .bottom, -(DeckGeometry.tuck + cardInset))
+    }
+}
+
+/// The composer's one outer tray (Desktop DECK_TRAY_SURFACE + TOP_DECK_JOIN as
+/// one shape): card-width, the card's fill and border, 18 pt corners, drawn
+/// behind the top row, the card and the bottom row. The card's own full border
+/// sits on top of it, so the shell's walls run straight past the card's
+/// corners like Desktop screenshot 14.
+struct DeckShell: View {
+    /// Room in the frame above the drawn top (the chip's room over the card).
+    var topInset: CGFloat = 0
+    var border: Color = Color("BorderSubtle")
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: DeckGeometry.radius, style: .circular)
+            .fill(Color("BgPanel"))
+            .overlay(
+                RoundedRectangle(cornerRadius: DeckGeometry.radius, style: .circular)
+                    .stroke(border, lineWidth: 1)
+            )
+            .padding(.top, topInset)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct DeckShellDrawnKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True inside a composer that draws one DeckShell behind its trays.
+    var deckShellDrawn: Bool {
+        get { self[DeckShellDrawnKey.self] }
+        set { self[DeckShellDrawnKey.self] = newValue }
     }
 }
 

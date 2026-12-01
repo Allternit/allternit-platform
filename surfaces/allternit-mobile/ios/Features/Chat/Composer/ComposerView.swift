@@ -280,6 +280,10 @@ struct ComposerView: View {
 
             modeOrbRow
 
+            // One outer tray (Desktop screenshot 14): the top row, the card and
+            // the bottom row share one shell drawn behind them, so the tray's
+            // walls run straight past the card's corners and always meet it.
+            VStack(spacing: 0) {
             // The tray above the card sits right on it, tucked under its top
             // edge past the corners (the bottom deck mirrored).
             if let topDeck {
@@ -316,6 +320,13 @@ struct ComposerView: View {
                     .accessibilityAction(named: Text("Hide tools")) { setDeckFolded(true) }
                     .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
             }
+            }
+            .background {
+                if decked {
+                    DeckShell(topInset: hasTopTray ? 0 : cardTopInset, border: trayBorder)
+                }
+            }
+            .environment(\.deckShellDrawn, decked)
         }
         .animation(reduceMotion ? nil : Motion.deck, value: deckBandOpen || forcedDeckOpen)
         .animation(reduceMotion ? nil : DeckMotion.animation, value: deck)
@@ -590,6 +601,11 @@ struct ComposerView: View {
     private var launchModeTrayOpen: Bool {
         guard let launchMode, DeckLaunch.kind(for: launchMode.entry) != nil else { return false }
         return deckBandOpen || forcedDeckOpen
+    }
+
+    /// A tray shows above the card (bot session top row or the "It can" row).
+    private var hasTopTray: Bool {
+        !isTerminal && (topDeck != nil || launchModeTrayOpen)
     }
 
     /// A tray shows above or below the card right now.
