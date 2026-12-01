@@ -73,10 +73,37 @@ export namespace TerminalLive {
   /** What the engine sends down a terminal's inbox stream. */
   export type Inbox =
     | { type: "input"; id: string; text: string }
+    /** Switch the terminal's model (`provider/model`, the terminal's own model ref); `id` is the switch id. Sent only to terminals that attach with `caps=model`. */
+    | { type: "model"; id: string; model: string }
     | { type: "stop" }
     | { type: "permission"; requestID: string; allow: boolean; message?: string }
     /** Answers in question order (labels per question); absent when declined. */
     | { type: "question"; requestID: string; answers?: string[][] }
+
+  /** An engine model ref, as surfaces and the terminal both name models. */
+  export const ModelRef = z.object({ providerID: z.string(), modelID: z.string() })
+  export type ModelRef = z.infer<typeof ModelRef>
+
+  /**
+   * One model switch of a live terminal session (event `session.model_switch`):
+   * - pending: sent to the terminal (or changed there with its own /model); waiting for a reply;
+   * - confirmed: the next reply ran on the new model;
+   * - unsupported: this terminal can't switch models (it did not attach with `caps=model`);
+   * - failed: the terminal refused it, answered on another model, or left first (`error` says which).
+   */
+  export const ModelSwitchStatus = z.enum(["pending", "confirmed", "unsupported", "failed"])
+  export const ModelSwitch = z.object({
+    sessionID: z.string(),
+    switchID: z.string(),
+    from: ModelRef.nullable(),
+    to: ModelRef,
+    status: ModelSwitchStatus,
+    /** Who picked it: a surface (sheet or prompt model) or the terminal's own /model. */
+    origin: z.enum(["surface", "terminal"]),
+    error: z.string().optional(),
+    time: z.number(),
+  })
+  export type ModelSwitch = z.infer<typeof ModelSwitch>
 
   export const Event = {
     /** A terminal attached to or left a session (drives the live dot on surfaces). */
@@ -97,6 +124,8 @@ export namespace TerminalLive {
         rc: z.lazy(() => Rc),
       }),
     ),
+    /** A live terminal session's model switch moved (see `ModelSwitch`). */
+    ModelSwitch: BusEvent.define("session.model_switch", ModelSwitch),
   }
 
   /**
@@ -149,7 +178,8 @@ export namespace TerminalLive {
     pid?: number
     attachedAt: number
     send: (event: Inbox) => void
-    model?: { providerID: string; modelID: string }
+    /** What this terminal can do beyond the base inbox (`?caps=` on the inbox; "model" = applies `model` events). */
+    caps?: string[]
   }
 
   // Module-level, not Instance state: prompts and replies for the session can
@@ -181,6 +211,12 @@ export namespace TerminalLive {
     transcriptPath?: string
     model?: { providerID: string; modelID: string }
   }): Promise<Session.Info> {
+    const info = await adoptRow(input)
+    if (input.model) current.set(info.id, input.model)
+    return info
+  }
+
+  async function adoptRow(input: Parameters<typeof adopt>[0]): Promise<Session.Info> {
     const row = Database.use((db) =>
       db
         .select({ id: SessionTable.id })
@@ -235,7 +271,10 @@ export namespace TerminalLive {
         input.sessionID,
         setTimeout(() => {
           offlineTimers.delete(input.sessionID)
-          if (!live.has(input.sessionID)) setRc(input.sessionID, "offline")
+          if (live.has(input.sessionID)) return
+          setRc(input.sessionID, "offline")
+          const open = pending.get(input.sessionID)
+          if (open) settleSwitch(open, "failed", "The terminal disconnected before it answered on the new model.")
         }, RECONNECT_GRACE_MS),
       )
       Bus.publish(Event.Attached, {
@@ -327,6 +366,7 @@ export namespace TerminalLive {
               ...(m.completed ? { finish: "stop" } : {}),
             } as MessageV2.Assistant)
       if (m.role === "user") lastUser = id
+      if (m.role === "assistant" && m.modelID) noteReply(sessionID, m, model)
       const stored = Session.writeMessage(info, false)
       const parts = m.parts.map((p) => toPart(p, m, id, sessionID))
       for (const part of parts) await Session.updatePart(part)
@@ -369,6 +409,159 @@ export namespace TerminalLive {
     if (!entry || !text.trim()) return false
     entry.send({ type: "input", id: crypto.randomUUID(), text })
     return true
+  }
+
+  // ── model switch: a surface's pick (or the terminal's own /model) ────────
+
+  /** The terminal's model as it last reported it or last answered with. */
+  const current = new Map<string, ModelRef>()
+  /** The last model a surface asked for, so re-sending the same pick does not undo a /model typed in the terminal. */
+  const lastRequested = new Map<string, ModelRef>()
+  /** The switch waiting for a reply, per session. */
+  const pending = new Map<string, ModelSwitch>()
+
+  function modelKey(modelID: string) {
+    return (modelID.split("/").pop() ?? modelID).replace(/\[1m\]$/i, "").trim().toLowerCase()
+  }
+
+  /** Same model, by model id (a reply carries only the API's model id; it may add a dated suffix). */
+  export function sameModel(a: Pick<ModelRef, "modelID"> | undefined, b: Pick<ModelRef, "modelID"> | undefined): boolean {
+    if (!a || !b) return false
+    const x = modelKey(a.modelID)
+    const y = modelKey(b.modelID)
+    return x === y || x.startsWith(`${y}-`) || y.startsWith(`${x}-`)
+  }
+
+  /**
+   * Whether a requested model switches a terminal's model:
+   * - none: no request, no terminal, or the terminal already runs it (or a re-sent pick the terminal moved off with its own /model);
+   * - switch: send the terminal its model command;
+   * - unsupported: this terminal can't switch models.
+   * `explicit` (a pick in the sheet) switches even when the same pick was sent before.
+   */
+  export function switchDecision(input: {
+    attached: boolean
+    canSwitch: boolean
+    requested?: ModelRef
+    current?: ModelRef
+    lastRequested?: ModelRef
+    explicit?: boolean
+  }): "none" | "switch" | "unsupported" {
+    const { requested } = input
+    if (!input.attached || !requested || requested.providerID === HARNESS || !requested.modelID) return "none"
+    if (sameModel(requested, input.current)) return "none"
+    if (!input.explicit && sameModel(requested, input.lastRequested)) return "none"
+    return input.canSwitch ? "switch" : "unsupported"
+  }
+
+  /** The terminal's own model ref for an engine model (the TUI and the engine share provider ids). */
+  export function terminalModel(ref: ModelRef): string {
+    return `${ref.providerID}/${ref.modelID}`
+  }
+
+  function publishSwitch(entry: ModelSwitch) {
+    try {
+      Bus.publish(Event.ModelSwitch, entry)
+    } catch (error) {
+      log.warn("model switch publish failed", { sessionID: entry.sessionID, error: String(error) })
+    }
+  }
+
+  function settleSwitch(entry: ModelSwitch, status: "confirmed" | "failed", error?: string) {
+    if (pending.get(entry.sessionID) === entry) pending.delete(entry.sessionID)
+    // A failed pick can be sent again.
+    if (status === "failed") lastRequested.delete(entry.sessionID)
+    publishSwitch({ ...entry, status, ...(error ? { error } : {}), time: Date.now() })
+  }
+
+  /**
+   * A surface picked a model for a live terminal session: send the terminal its
+   * model command before the next prompt. Returns the switch (pending or
+   * unsupported), or null when nothing changes.
+   */
+  export function switchModel(sessionID: string, to: ModelRef, options: { explicit?: boolean } = {}): ModelSwitch | null {
+    const entry = live.get(sessionID)
+    const decision = switchDecision({
+      attached: !!entry,
+      canSwitch: !!entry?.caps?.includes("model"),
+      requested: to,
+      current: current.get(sessionID),
+      lastRequested: lastRequested.get(sessionID),
+      explicit: options.explicit,
+    })
+    if (decision === "none" || !entry) return null
+    lastRequested.set(sessionID, to)
+    const sw: ModelSwitch = {
+      sessionID,
+      switchID: crypto.randomUUID(),
+      from: current.get(sessionID) ?? null,
+      to,
+      status: decision === "switch" ? "pending" : "unsupported",
+      origin: "surface",
+      ...(decision === "unsupported" ? { error: "This terminal can't switch models. Update Gizzi, or change it with /model in the terminal." } : {}),
+      time: Date.now(),
+    }
+    if (decision === "switch") {
+      const previous = pending.get(sessionID)
+      if (previous) settleSwitch(previous, "failed", "Replaced by a newer pick.")
+      pending.set(sessionID, sw)
+      entry.send({ type: "model", id: sw.switchID, model: terminalModel(to) })
+    }
+    publishSwitch(sw)
+    log.info("model switch", { sessionID, to: terminalModel(to), status: sw.status })
+    return sw
+  }
+
+  /**
+   * The terminal reports its model: after applying a switch, after its own
+   * /model, or that it refused a switch (`error`).
+   */
+  export function reportModel(sessionID: string, input: { model: ModelRef; switchID?: string; error?: string }) {
+    const open = pending.get(sessionID)
+    if (input.error) {
+      if (open && (!input.switchID || open.switchID === input.switchID)) settleSwitch(open, "failed", input.error)
+      return
+    }
+    const before = current.get(sessionID)
+    current.set(sessionID, input.model)
+    // The switch we sent, now applied: the next reply confirms it.
+    if (open && sameModel(open.to, input.model)) return
+    if (!before || sameModel(before, input.model)) return
+    // The terminal's own /model: the same pending → confirmed path a surface pick takes.
+    if (open) settleSwitch(open, "failed", "Changed again in the terminal.")
+    const sw: ModelSwitch = {
+      sessionID,
+      switchID: crypto.randomUUID(),
+      from: before,
+      to: input.model,
+      status: "pending",
+      origin: "terminal",
+      time: Date.now(),
+    }
+    pending.set(sessionID, sw)
+    publishSwitch(sw)
+  }
+
+  /** A synced reply: track the terminal's model and confirm (or fail) a pending switch. */
+  function noteReply(sessionID: string, m: Message, model: ModelRef) {
+    const open = pending.get(sessionID)
+    // Only replies that began after the switch count (a turn already running keeps its model).
+    if (open && m.time >= open.time) {
+      if (sameModel(open.to, model)) settleSwitch(open, "confirmed")
+      else if (m.completed) settleSwitch(open, "failed", `The terminal answered on ${model.modelID}.`)
+    }
+    current.set(sessionID, model)
+  }
+
+  /** The terminal's model state for a session (for surfaces that open mid-switch). */
+  export function modelState(sessionID: string) {
+    const entry = live.get(sessionID)
+    return {
+      attached: !!entry,
+      canSwitch: !!entry?.caps?.includes("model"),
+      current: current.get(sessionID) ?? null,
+      pending: pending.get(sessionID) ?? null,
+    }
   }
 
   export function stop(sessionID: string): boolean {

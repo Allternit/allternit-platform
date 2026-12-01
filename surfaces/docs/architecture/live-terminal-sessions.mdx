@@ -17,7 +17,7 @@ The Gizzi TUI (`src/cli/ui/ink-app`) runs its own agent loop. It does not hand t
 | Prompt and Stop hand-off | `SessionPrompt.prompt` and `SessionPrompt.cancel` (`session/prompt.ts`) |
 | Relayed approvals | `PermissionNext.relay` and `PermissionNext.settle` (`tools/guard/permission/next.ts`) |
 
-Surfaces need **no new client contract**. They keep using the routes and event feeds they already use for engine sessions.
+Surfaces need **no new client contract** for transcript, prompts, Stop and approvals. They keep using the routes and event feeds they already use for engine sessions. The one addition is the [model switch](#model-switch).
 
 ## The session row
 
@@ -49,6 +49,7 @@ A terminal row's title is the first real prompt. Until one exists the engine sto
 | `POST /v1/terminal/permission/:requestID/settle` `{ allow }` | The terminal answered first: `permission.replied` closes the card everywhere |
 | `POST /v1/terminal/sessions/:id/question` `{ requestID: "que_…", questions: Question.Info[], callID? }` | `question.asked`: the agent's question (AskUserQuestion) on every surface |
 | `POST /v1/terminal/question/:requestID/settle` `{ answers?: string[][] }` | The terminal answered first: `question.replied`, or `question.rejected` without answers |
+| `POST /v1/terminal/sessions/:id/model` `{ model: { providerID, modelID }, switchID?, error? }` | The terminal's model changed (a `model` inbox event applied, or its own `/model`), or it refused a switch (`error`). See [Model switch](#model-switch). |
 
 `TerminalMessage` is the transcript already in engine terms. There is one user message per prompt and one assistant message per turn. Tool results are folded into their tool part:
 
@@ -69,13 +70,14 @@ Re-attach. When the inbox (re)connects, which includes the first connect and a r
 
 ## Engine → terminal: the inbox
 
-`GET /v1/terminal/sessions/:id/inbox?host=&pid=` is a server-sent event stream. While it is open the session is **live**: `TerminalLive.attached(id)` is true and `session.terminal` `{ sessionID, attached, host, cwd }` is published on attach and detach. `GET /v1/terminal/sessions` lists live terminals.
+`GET /v1/terminal/sessions/:id/inbox?host=&pid=&caps=` is a server-sent event stream. `caps` lists what the terminal can do beyond the base events, comma-separated; the TUI sends `caps=model`. While it is open the session is **live**: `TerminalLive.attached(id)` is true and `session.terminal` `{ sessionID, attached, host, cwd }` is published on attach and detach. `GET /v1/terminal/sessions` lists live terminals.
 
 **Remote Control state.** The engine keeps an `rc` value per session, `{ state, since }`, and publishes `session.rc` `{ sessionID, rc }` when it changes. `state` is `connected` while the inbox is open, `reconnecting` for 10 s after it drops (the terminal re-opens it after 2 s), `offline` for a terminal session with no terminal, and `off` for an ordinary engine session. `since` is when the state began (ms), or null when the engine never saw it change (after an engine restart, a terminal row reads `offline` since its last update). `GET /v1/remote-control/sessions` and `GET /v1/remote-control/sessions/:id` return it as `rc` beside `session` and `status`. The web maps `rc.state` to `metadata.rcState`.
 
 | Inbox event | Sent when | The terminal does |
 |---|---|---|
 | `{ type: "input", id, text }` | Any prompt route runs `SessionPrompt.prompt` on a live row: `/v1/session/:id/message`, `prompt_async`, `/api/v1/agent-sessions/:id/messages`, `/api/agent-chat`, `/v1/remote-control/sessions/:id/messages` | Queues it like typed input. During a turn it steers the turn. The echo comes back as the stored user message. |
+| `{ type: "model", id, model }` | A surface picked a model that differs from the terminal's (the prompt's `model`, or `POST /v1/session/:id/terminal/model`), and the terminal attached with `caps=model`. `model` is the `provider/model` ref; `id` is the switch id | Sets its model like `/model` does (`mainLoopModel`), before the next queued prompt runs, then reports it on `POST …/model`. A model its allowlist refuses is reported with `error`. |
 | `{ type: "stop" }` | `SessionPrompt.cancel`: every abort route | Like Esc: denies any open approval or question (their cards close everywhere), aborts the turn, then reports busy/idle itself. The engine does not mark a live row idle on Stop. |
 | `{ type: "permission", requestID, allow, message? }` | A surface replied through `/v1/permission/:id/reply` | Resolves the waiting tool through the same callbacks the interactive permission dialog races (`replBridgePermissionCallbacks`) |
 | `{ type: "question", requestID, answers? }` | A surface answered (`/v1/question/:id/reply`) or declined (`/reject`) | Answers AskUserQuestion with the labels (a decision tree joins them with " → ", multi-select with ", "); no answers declines it |
@@ -85,6 +87,44 @@ A prompt typed on a surface is only the person's text: for a terminal session th
 On a live row `SessionPrompt.prompt` never starts an engine turn. It returns an unsaved user message right away. A `noReply` note is not forwarded.
 
 When the inbox closes (the terminal exits or loses the engine), the row goes idle and becomes an ordinary engine session. A later prompt runs on the engine with `workdir` set to the terminal's folder.
+
+## Model switch
+
+A pick in the runtime sheet for a terminal-held session switches the model the terminal runs (`TerminalLive.switchModel`, `session/terminal-live.ts`).
+
+**When it switches.** On a live row, `SessionPrompt.prompt` compares the prompt's `model` with the terminal's current model before it delivers the text. The current model is the one the terminal adopted with, last reported, or last answered on. Models match by model id: the last path segment, ignoring `[1m]` and a dated suffix. A different model goes to the terminal first as a `model` inbox event, so the prompt that follows runs on it. If the same pick is sent again after the terminal changed its model with its own `/model`, it does not undo that change. A new pick, or an explicit `POST …/terminal/model`, does. A row with no terminal attached gets no switch: the engine runs the prompt on its `model` itself.
+
+**Routes (surfaces):**
+
+| Route | Returns |
+|---|---|
+| `POST /v1/session/:id/terminal/model` `{ providerID, modelID }` | `{ switch: ModelSwitch \| null, attached, canSwitch, current, pending }`. A sheet pick sends it at once, without waiting for a prompt. `switch` is null when the terminal already runs that model or no terminal is attached. |
+| `GET /v1/session/:id/terminal/model` | `{ attached, canSwitch, current: ModelRef \| null, pending: ModelSwitch \| null }`, for a surface that opens in the middle of a switch |
+
+**Event.** `session.model_switch` goes out on the engine event feed. The `/api/agent-chat` stream carries it as a `{ type: "model_switch", messageId, ...ModelSwitch }` frame.
+
+```ts
+type ModelRef = { providerID: string; modelID: string }
+type ModelSwitch = {
+  sessionID: string
+  switchID: string
+  from: ModelRef | null          // the terminal's model before; null when unknown
+  to: ModelRef
+  status: "pending" | "confirmed" | "unsupported" | "failed"
+  origin: "surface" | "terminal" // a sheet/prompt pick, or /model typed in the terminal
+  error?: string                 // unsupported / failed: a sentence to show
+  time: number                   // ms
+}
+```
+
+| Status | When |
+|---|---|
+| `pending` | The switch went to the terminal, or the terminal reported its own `/model`. Show "Switching…". |
+| `confirmed` | The first reply that started after the switch ran on the new model. |
+| `unsupported` | The terminal attached without `caps=model` (an older Gizzi). Nothing was sent. Show `error` and keep the current model. |
+| `failed` | The terminal refused the model (allowlist), the next completed reply ran on another model, a newer pick replaced it, or the terminal went offline first. Show `error`. |
+
+A reply already running when the switch arrives keeps its model and does not count. Only Gizzi TUI sessions attach as live terminals. Claude Code, Codex and the other CLIs open in Code's terminal panes do not attach, so this switch does not apply to them.
 
 ## Remote surfaces
 

@@ -660,6 +660,54 @@ export const SessionRoutes = lazy(() =>
         return c.json(SessionRevert.branches(sessionID))
       },
     )
+    /**
+     * A live terminal session's model (TerminalLive model switch). POST is a
+     * pick in the runtime sheet: it is sent to the terminal now as its own
+     * model command; `session.model_switch` reports pending → confirmed when
+     * the next reply runs on it (or unsupported / failed). With no terminal
+     * attached nothing is sent: the next prompt's model runs on the engine.
+     */
+    .get(
+      "/:sessionID/terminal/model",
+      describeRoute({
+        summary: "Terminal model state",
+        description: "The live terminal's current model, whether it can switch models, and the switch waiting for a reply.",
+        operationId: "session.terminalModel",
+        responses: {
+          200: { description: "Model state", content: { "application/json": { schema: resolver(z.any()) } } },
+          ...errors(404),
+        },
+      }),
+      validator("param", z.any()),
+      async (c) => {
+        const { sessionID } = c.req.valid("param") as any
+        await Session.get(sessionID)
+        const { TerminalLive } = await import("@/runtime/session/terminal-live")
+        return c.json(TerminalLive.modelState(sessionID))
+      },
+    )
+    .post(
+      "/:sessionID/terminal/model",
+      describeRoute({
+        summary: "Switch a terminal's model",
+        description:
+          "Pick a model for a live terminal session. Returns `switch` (status pending or unsupported; null when the terminal already runs it or no terminal is attached) and the model state.",
+        operationId: "session.terminalModelSwitch",
+        responses: {
+          200: { description: "Switch", content: { "application/json": { schema: resolver(z.any()) } } },
+          ...errors(400, 404),
+        },
+      }),
+      validator("param", z.any()),
+      validator("json", z.object({ providerID: z.string().min(1), modelID: z.string().min(1) })),
+      async (c) => {
+        const { sessionID } = c.req.valid("param") as any
+        await Session.get(sessionID)
+        const { TerminalLive } = await import("@/runtime/session/terminal-live")
+        const sw = TerminalLive.switchModel(sessionID, c.req.valid("json"), { explicit: true })
+        return c.json({ switch: sw, ...TerminalLive.modelState(sessionID) })
+      },
+    )
     .post(
       "/:sessionID/message",
       describeRoute({
