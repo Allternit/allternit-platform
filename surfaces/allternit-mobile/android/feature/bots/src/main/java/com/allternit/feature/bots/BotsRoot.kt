@@ -82,6 +82,7 @@ import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.ChatSendRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import com.allternit.core.design.R as DesignR
@@ -491,6 +492,8 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     var templatesOpen by remember { mutableStateOf(false) }
     var toPickerOpen by remember { mutableStateOf(false) }
     var templateError by remember { mutableStateOf<String?>(null) }
+    /** An account bot's page (no computer): what it is, and that it runs once a computer connects. */
+    var accountPage by remember { mutableStateOf<AccountBot?>(null) }
     var prefill by remember { mutableStateOf<String?>(null) }
     var collapsed by remember { mutableStateOf(setOf<String>()) }
     var templates by remember { mutableStateOf<List<AgentTemplate>>(emptyList()) }
@@ -512,6 +515,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         // iOS polls threads and projects every 20 s while the launchpad is up.
         while (true) {
             delay(20_000)
+            if (store.noComputer) continue // no computer: every call answers 428, so the poll stays quiet
             store.refreshThreads()
             store.refreshProjects()
         }
@@ -524,7 +528,13 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         scope.launch {
             when (val r = BotsApi.createFromTemplate(t.id)) {
                 is BotsResult.Ok -> store.refreshAgents()
-                is BotsResult.Failed -> templateError = r.message
+                is BotsResult.Failed -> if (r.status == 428 || isNoComputerMessage(r.message)) {
+                    // No computer: a template saves an account bot and shows its page.
+                    when (val a = BotsApi.saveAccountBot(t.name, t.description)) {
+                        is BotsResult.Ok -> { store.refreshAgents(); accountPage = a.value }
+                        is BotsResult.Failed -> templateError = a.message
+                    }
+                } else templateError = r.message
             }
         }
     }
@@ -619,6 +629,9 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                 EmptyRow(if (store.agentsLoading) "Loading your bots\u2026" else "No bot sessions yet")
                 if (showsEmpty) TemplatesSection(templates.take(3), onTemplate = ::createFromTemplate)
             }
+            if (store.noComputer) store.accountBots.forEach { b ->
+                SessionRow(b.title.let { t -> BotRecord(JsonObject(mapOf("id" to JsonPrimitive(b.id), "name" to JsonPrimitive(t)))) }, "Runs when a computer connects", null, RosterStatus.Idle) { accountPage = b }
+            }
             NewBotRow { newBotPicker = bots.isEmpty(); newBotOpen = true }
         }
         // One small chip above the composer, never a second full-width banner (the composer's own no-computer card is off on this page).
@@ -669,8 +682,12 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                 }
             }
         }
+        if (store.noComputer && store.accountBots.isNotEmpty()) {
+            SectionHeader("Run when a computer connects")
+            RowGroup { store.accountBots.forEachIndexed { i, b -> NavRow(b.title, null, null, "botsToAccount${b.id}", last = i == store.accountBots.lastIndex) { accountPage = b; toPickerOpen = false } } }
+        }
         RowGroup(Modifier.padding(vertical = 12.dp)) {
-            NavRow("Add a Connected bot…", DesignR.drawable.ph_plugs_connected, null, "botsToVendor") { toPickerOpen = false; newBotOpen = true }
+            NavRow("New bot…", DesignR.drawable.ph_plus, null, "botsToVendor") { toPickerOpen = false; newBotOpen = true }
         }
     }
     if (newBotOpen) NewBotSheet(
@@ -679,9 +696,23 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         onBrowseTemplates = { newBotOpen = false; templatesOpen = true },
         onDismiss = { newBotOpen = false; newBotPicker = false },
         openPicker = newBotPicker,
-        onCreated = { ids -> newBotOpen = false; newBotPicker = false; scope.launch { store.refreshAll(); ids.firstOrNull()?.let { nav.open(BotRoute.Chat(it, null)) } } },
+        onCreated = { ids -> newBotOpen = false; newBotPicker = false; scope.launch {
+            store.refreshAll()
+            val first = ids.firstOrNull()
+            if (first != null) nav.open(BotRoute.Chat(first, null))
+            else BotsApi.lastSavedAccountBotId?.let { id -> BotsApi.lastSavedAccountBotId = null; accountPage = store.accountBots.firstOrNull { it.id == id } }
+        } },
     )
     if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }) { t -> templatesOpen = false; createFromTemplate(t) }
+    accountPage?.let { b ->
+        LibrarySheet(title = b.title, testTag = "botsAccountPage", onDismiss = { accountPage = null }, trailing = LibrarySheetAction("Done", bold = true) { accountPage = null }) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("What it does", color = c.textTertiary, fontSize = 13.sp)
+                Text(b.brief.ifBlank { "No brief yet. Add one in its settings once a computer runs it." }, color = if (b.brief.isBlank()) c.textTertiary else c.textPrimary, fontSize = 15.sp)
+                if (store.noComputer) ConnectComputerRow() else Text("Your computer is picking this bot up. It shows in your bots in a moment.", color = c.textSecondary, fontSize = 13.sp)
+            }
+        }
+    }
     templateError?.let { msg ->
         LibrarySheet(title = "Couldn't create the bot", testTag = "botsTemplateError", onDismiss = { templateError = null }, trailing = LibrarySheetAction("OK", bold = true) { templateError = null }) {
             Text(msg, color = c.textSecondary, fontSize = 15.sp, modifier = Modifier.padding(20.dp))

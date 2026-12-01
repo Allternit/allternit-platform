@@ -258,6 +258,17 @@ sealed interface BotsResult<out T> {
 
 internal fun <T> BotsResult<T>.orNull(): T? = (this as? BotsResult.Ok)?.value
 
+/** A bot saved to the account while no computer is connected; a computer adopts it later (account_sync). */
+data class AccountBot(val id: String, val title: String, val brief: String) {
+    companion object {
+        fun from(o: JsonObject): AccountBot? {
+            if (o.str("deleted_at") != null) return null
+            val id = o.str("id") ?: return null
+            return AccountBot(id, o.str("title") ?: "Bot", (o.str("instructions") ?: o.str("description")).orEmpty())
+        }
+    }
+}
+
 /** The routes Bots mode calls (iOS BotModeClient + AgentClient + friends), relative to `/api/v1`. */
 object BotsApi {
     fun esc(s: String): String = LibraryNet.escape(s)
@@ -405,6 +416,28 @@ object BotsApi {
     }
 
     suspend fun createBotProject(title: String): BotsResult<String> = createProject(NewProjectKind.Bot, title)
+
+    /** The account bot the last no-computer create saved, for the caller to open (iOS BotFormModel.lastSavedAccountBotId). */
+    @Volatile var lastSavedAccountBotId: String? = null
+
+    /**
+     * No computer: `agents` answers 428 (no data-plane node), so the bot is saved to the account
+     * (`POST account-projects`, kind bot, the same record Projects > New bot makes) and runs once a computer connects.
+     */
+    suspend fun saveAccountBot(title: String, brief: String?): BotsResult<AccountBot> {
+        val body = buildJsonObject {
+            put("kind", "bot"); put("title", title)
+            brief?.trim()?.takeIf { it.isNotEmpty() }?.let { put("instructions", it) }
+        }
+        return when (val r = send("POST", "account-projects", body, "save the bot")) {
+            is BotsResult.Ok -> (r.value.obj?.child("project") ?: r.value.obj)?.let(AccountBot::from)?.let { lastSavedAccountBotId = it.id; BotsResult.Ok(it) } ?: BotsResult.Failed("The bot wasn't saved.")
+            is BotsResult.Failed -> r
+        }
+    }
+
+    suspend fun listAccountBots(): BotsResult<List<AccountBot>> = get("account-projects?kind=bot", "load your saved bots") { j ->
+        j.listUnder("projects").mapNotNull(AccountBot::from)
+    }
 
     suspend fun sendToCoordinator(projectId: String, text: String): BotsResult<JsonElement> =
         send("POST", "projects/${esc(projectId)}/messages", buildJsonObject { put("text", text) }, "send it")
@@ -650,6 +683,10 @@ class BotModeStore(private val context: Context) {
     var isLoadingThreads by mutableStateOf(false); private set
     var groups by mutableStateOf<List<BotGroupChat>>(emptyList()); private set
     var projects by mutableStateOf<List<BotProjectSummary>>(emptyList()); private set
+    /** Bots saved to the account with no computer yet (listed only while `agents` answers the no-computer 428). */
+    var accountBots by mutableStateOf<List<AccountBot>>(emptyList()); private set
+    /** The account has no computer: `agents` answered 428. */
+    val noComputer: Boolean get() = isNoComputerMessage(agentsError)
     var pinnedBotIds by mutableStateOf(prefs.getString(PINS, "").orEmpty().split(',').filter { it.isNotEmpty() }); private set
     private val canonical = mutableMapOf<String, String>().apply {
         prefs.getString(CANONICAL, "").orEmpty().split(';').forEach { kv -> kv.split('=').takeIf { it.size == 2 }?.let { put(it[0], it[1]) } }
@@ -702,6 +739,7 @@ class BotModeStore(private val context: Context) {
                 is BotsResult.Ok -> { agents = r.value; agentsError = null }
                 is BotsResult.Failed -> agentsError = r.message
             }
+            if (noComputer) BotsApi.listAccountBots().orNull()?.let { accountBots = it }
         } finally {
             agentsLoading = false
         }
