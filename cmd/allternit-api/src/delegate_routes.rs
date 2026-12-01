@@ -56,6 +56,8 @@ pub enum DelegateError {
     TaskNotFound,
     AlreadyAssigned,
     NotOnTeam,
+    /// The worker can't take project tasks; carries the reason the user reads.
+    WorkerUnavailable(String),
     NoBots,
     Invalid(String),
     Runtime(String),
@@ -73,7 +75,7 @@ impl DelegateError {
     fn status(&self) -> StatusCode {
         match self {
             DelegateError::ProjectNotFound | DelegateError::TaskNotFound => StatusCode::NOT_FOUND,
-            DelegateError::AlreadyAssigned | DelegateError::NoBots => StatusCode::CONFLICT,
+            DelegateError::AlreadyAssigned | DelegateError::NoBots | DelegateError::WorkerUnavailable(_) => StatusCode::CONFLICT,
             DelegateError::NotOnTeam | DelegateError::Invalid(_) => StatusCode::BAD_REQUEST,
             DelegateError::Runtime(_) => StatusCode::BAD_GATEWAY,
             DelegateError::Db => StatusCode::INTERNAL_SERVER_ERROR,
@@ -88,7 +90,7 @@ impl DelegateError {
             DelegateError::AlreadyAssigned => "That task is already handed out.".into(),
             DelegateError::NotOnTeam => "That bot isn't on this project's team.".into(),
             DelegateError::NoBots => "Add a bot to this project to hand tasks to.".into(),
-            DelegateError::Invalid(m) => m.clone(),
+            DelegateError::Invalid(m) | DelegateError::WorkerUnavailable(m) => m.clone(),
             DelegateError::Runtime(m) => format!("Couldn't start the bot's thread: {m}"),
             DelegateError::Db => "Something went wrong saving that. Try again.".into(),
         }
@@ -97,7 +99,12 @@ impl DelegateError {
 
 impl IntoResponse for DelegateError {
     fn into_response(self) -> Response {
-        (self.status(), Json(json!({ "error": self.message() }))).into_response()
+        let mut body = json!({ "error": self.message() });
+        if let DelegateError::WorkerUnavailable(reason) = &self {
+            body["code"] = json!("worker_unavailable");
+            body["reason"] = json!(reason);
+        }
+        (self.status(), Json(body)).into_response()
     }
 }
 
@@ -246,6 +253,140 @@ fn is_active(status: &str) -> bool {
     is_running(status) || status == "queued"
 }
 
+// ─── Workers ────────────────────────────────────────────────────────────────
+
+/// Why a worker of this kind can't take a project task, `None` when it can.
+/// Terminal agents wait for live delivery (a later step); their tasks must
+/// never fall through to the native brain.
+pub fn unavailable_reason(kind: &str) -> Option<&'static str> {
+    (kind == "terminal").then_some("Terminal agents can't take project tasks yet.")
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+pub fn kind_label(kind: &str, harness: Option<&str>) -> String {
+    let name = harness.map(str::trim).filter(|h| !h.is_empty()).map(capitalize);
+    match kind {
+        "subagent" => "Subagent of Al".into(),
+        "terminal" => format!("Terminal agent · {}", name.unwrap_or_else(|| "CLI".into())),
+        "vendor" => format!("Vendor agent · {}", name.unwrap_or_else(|| "Claude".into())),
+        _ => "Bot".into(),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct WorkerInfo {
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+    /// The vendor or harness behind a terminal or vendor worker (`codex`, `claude`).
+    pub harness: Option<String>,
+    pub on_team: bool,
+}
+
+/// The team (in team order) plus the owner's other bots, terminal bots and
+/// vendor bots, marked `on_team: false`.
+pub fn list_workers(db: &DbHandle, project_id: &str, user_id: &str, team: &[TeamBot]) -> Result<Vec<WorkerInfo>, DelegateError> {
+    let conn = db.connect()?;
+    let mut stmt = conn.prepare(
+        "SELECT a.id, COALESCE(json_extract(a.config, '$.botProfile.displayName'), a.name), a.type, b.type, COALESCE(b.vendor, b.adapter_id)
+         FROM agents a LEFT JOIN bot_execution_bindings b ON b.bot_id = a.id
+         WHERE a.user_id = ?1 AND (a.is_bot = 1 OR json_extract(a.config, '$.isBot') = 1 OR b.type IN ('terminal', 'vendor')
+               OR EXISTS (SELECT 1 FROM project_bots p WHERE p.project_id = ?2 AND p.bot_id = a.id))
+         ORDER BY a.created_at",
+    )?;
+    let rows: Vec<WorkerInfo> = stmt
+        .query_map(params![user_id, project_id], |r| {
+            let agent_type: Option<String> = r.get(2)?;
+            let binding: Option<String> = r.get(3)?;
+            let id: String = r.get(0)?;
+            Ok(WorkerInfo {
+                on_team: team.iter().any(|t| t.id == id),
+                id,
+                name: r.get(1)?,
+                kind: coordinator_routes::worker_kind(agent_type.as_deref(), binding.as_deref()),
+                harness: r.get(4)?,
+            })
+        })?
+        .filter_map(Result::ok)
+        .collect();
+    let mut out: Vec<WorkerInfo> = team.iter().filter_map(|t| rows.iter().find(|w| w.id == t.id).cloned()).collect();
+    out.extend(rows.into_iter().filter(|w| !w.on_team));
+    Ok(out)
+}
+
+/// Put a worker on the project's team. `load_team` falls back to "all the
+/// user's bots" only while `project_bots` is empty, so the first row added
+/// would hide them: when the team is still implicit, make it explicit first.
+fn join_team(db: &DbHandle, project_id: &str, user_id: &str, bot_id: &str) -> Result<(), DelegateError> {
+    let empty = db.connect()?.query_row("SELECT COUNT(*) FROM project_bots WHERE project_id = ?1", params![project_id], |r| r.get::<_, i64>(0))? == 0;
+    let mut ids: Vec<String> = if empty { coordinator_routes::load_team(db, project_id, user_id)?.into_iter().map(|b| b.id).collect() } else { vec![] };
+    ids.push(bot_id.to_string());
+    let conn = db.connect()?;
+    for id in ids {
+        conn.execute("INSERT OR IGNORE INTO project_bots (project_id, bot_id, added_at) VALUES (?1, ?2, ?3)", params![project_id, id, now()])?;
+    }
+    Ok(())
+}
+
+pub fn can_start_subagent(db: &DbHandle, project_id: &str, user_id: &str) -> bool {
+    db.connect()
+        .ok()
+        .and_then(|c| {
+            c.query_row(
+                "SELECT json_extract(config, '$.projectWorkspace') IS NOT NULL FROM agents WHERE id = ?1 AND user_id = ?2",
+                params![format!("project-worker-{project_id}"), user_id],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        })
+        .unwrap_or(false)
+}
+
+/// Start a subagent: an internal agent row made the way the project worker is
+/// (`coordinator_routes::save_workspace`), carrying its `projectWorkspace`
+/// config so `apply_worker_settings` pins its sessions to this project. It
+/// runs on the ordinary thread path and joins the team. Returns its id.
+fn start_subagent(db: &DbHandle, project_id: &str, user_id: &str, name: &str) -> Result<String, DelegateError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(DelegateError::Invalid("Give the subagent a name.".into()));
+    }
+    if name.chars().count() > 60 {
+        return Err(DelegateError::Invalid("Keep the subagent's name under 60 characters.".into()));
+    }
+    let worker_id = format!("project-worker-{project_id}");
+    let row: Option<(String, String, String, Option<String>)> = db
+        .connect()?
+        .query_row(
+            "SELECT provider, model, config, enabled_modes FROM agents WHERE id = ?1 AND user_id = ?2",
+            params![worker_id, user_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let no_worker = || DelegateError::Invalid("This project has no worker to start a subagent from.".into());
+    let (provider, model, config, modes) = row.ok_or_else(no_worker)?;
+    let mut config: Value = serde_json::from_str(&config).unwrap_or_default();
+    if config.get("projectWorkspace").is_none() {
+        return Err(no_worker());
+    }
+    config["internal"] = json!(true);
+    config["subagentOf"] = json!(worker_id);
+    let id = format!("project-subagent-{}", uuid::Uuid::new_v4());
+    db.connect()?.execute(
+        "INSERT INTO agents (id, user_id, name, type, parent_agent_id, provider, model, config, is_bot, enabled_modes)
+         VALUES (?1, ?2, ?3, 'project-subagent', ?4, ?5, ?6, ?7, 0, ?8)",
+        params![id, user_id, name, worker_id, provider, model, config.to_string(), modes.unwrap_or_else(|| "[\"chat\",\"cowork\",\"code\",\"design\"]".into())],
+    )?;
+    join_team(db, project_id, user_id, &id)?;
+    Ok(id)
+}
+
 // ─── Queue ──────────────────────────────────────────────────────────────────
 
 /// Start the bot's next delegated task when it has nothing running in the
@@ -317,6 +458,7 @@ pub fn pick_bot(db: &DbHandle, project_id: &str, team: &[TeamBot]) -> Option<Str
     team.iter()
         .enumerate()
         .filter_map(|(i, b)| {
+            unavailable_reason(b.kind).is_none().then_some(())?;
             let items: Vec<LaneItem> = lane(db, project_id, &b.id).ok()?.into_iter().filter(|it| is_active(&it.status)).collect();
             let minutes: i64 = items.iter().filter_map(|it| remaining_min(it, at)).sum();
             Some(((minutes, items.len(), i), b.id.clone()))
@@ -336,20 +478,67 @@ pub async fn assign<R: CoordinatorRuntime>(
     task_id: &str,
     bot_id: &str,
 ) -> Result<(ThreadView, Vec<(String, String)>), DelegateError> {
+    assign_to(db, rt, user_id, project_id, task_id, Target::Worker(bot_id)).await.map(|(t, s, _)| (t, s))
+}
+
+/// Who gets the task: an existing worker (team or the owner's other bots), or
+/// a subagent started for it.
+#[derive(Debug, Clone, Copy)]
+pub enum Target<'a> {
+    Worker(&'a str),
+    Subagent(&'a str),
+}
+
+/// [`assign`] with a [`Target`]. Also returns the id of the subagent it
+/// started, when it started one.
+pub async fn assign_to<R: CoordinatorRuntime>(
+    db: &DbHandle,
+    rt: &R,
+    user_id: &str,
+    project_id: &str,
+    task_id: &str,
+    target: Target<'_>,
+) -> Result<(ThreadView, Vec<(String, String)>, Option<String>), DelegateError> {
     project_title(db, project_id, user_id)?;
     let task = load_task(db, project_id, user_id, task_id)?;
     if task.assigned_bot_id.is_some() {
         return Err(DelegateError::AlreadyAssigned);
     }
-    let team = coordinator_routes::load_team(db, project_id, user_id)?;
-    if !team.iter().any(|b| b.id == bot_id) {
-        return Err(DelegateError::NotOnTeam);
-    }
+    let mut created = None;
+    let bot_id: String = match target {
+        Target::Worker(id) => {
+            let team = coordinator_routes::load_team(db, project_id, user_id)?;
+            let workers = list_workers(db, project_id, user_id, &team)?;
+            let w = workers.iter().find(|w| w.id == id).ok_or(DelegateError::NotOnTeam)?;
+            if let Some(reason) = unavailable_reason(w.kind) {
+                return Err(DelegateError::WorkerUnavailable(reason.into()));
+            }
+            if !w.on_team {
+                join_team(db, project_id, user_id, id)?;
+            }
+            id.to_string()
+        }
+        Target::Subagent(name) => {
+            let id = start_subagent(db, project_id, user_id, name)?;
+            created = Some(id.clone());
+            id
+        }
+    };
+    let bot_id = bot_id.as_str();
     let claimed = db.connect()?.execute(
         "UPDATE project_tasks SET assigned_bot_id = ?2, assigned_at = ?3 WHERE id = ?1 AND assigned_bot_id IS NULL",
         params![task.id, bot_id, now()],
     )?;
+    let drop_created = |db: &DbHandle| {
+        if let Some(id) = &created {
+            let _ = db.connect().map(|c| {
+                let _ = c.execute("DELETE FROM project_bots WHERE project_id = ?1 AND bot_id = ?2", params![project_id, id]);
+                c.execute("DELETE FROM agents WHERE id = ?1 AND type = 'project-subagent'", params![id])
+            });
+        }
+    };
     if claimed != 1 {
+        drop_created(db);
         return Err(DelegateError::AlreadyAssigned);
     }
     let body = CreateThreadBody {
@@ -376,13 +565,14 @@ pub async fn assign<R: CoordinatorRuntime>(
             let _ = db.connect().map(|c| {
                 c.execute("UPDATE project_tasks SET assigned_bot_id = NULL, assigned_at = NULL WHERE id = ?1", params![task.id])
             });
+            drop_created(db);
             return Err(DelegateError::Runtime(e));
         }
     };
     db.connect()?.execute("UPDATE project_tasks SET thread_id = ?2 WHERE id = ?1", params![task.id, thread.id])?;
     let start = pump(db, project_id, bot_id);
     let thread = thread_routes::load_view(db, &thread.id)?.unwrap_or(thread);
-    Ok((thread, start))
+    Ok((thread, start, created))
 }
 
 /// Auto: hand every unassigned task out, free bot first. Stops at the first
@@ -415,6 +605,28 @@ pub async fn auto_assign_all<R: CoordinatorRuntime>(
 
 // ─── Board ──────────────────────────────────────────────────────────────────
 
+/// One bot's lane as the board shows it.
+fn bot_json(id: &str, name: &str, items: &[LaneItem], cost: Option<(f64, i64)>, at: chrono::DateTime<chrono::Utc>) -> Value {
+    let busy: i64 = items.iter().filter(|i| is_active(&i.status)).filter_map(|i| remaining_min(i, at)).sum();
+    let unknown = items.iter().filter(|i| is_active(&i.status) && i.estimate_min.is_none()).count();
+    json!({
+        "id": id,
+        "name": name,
+        "running": items.iter().any(|i| is_running(&i.status)),
+        "costPerTaskCents": cost.map(|(c, _)| (c * 100.0).round() / 100.0),
+        "costSample": cost.map(|(_, n)| n).unwrap_or(0),
+        "busyMinutes": busy,
+        "unestimated": unknown,
+        "queue": items.iter().map(|i| json!({
+            "threadId": i.thread_id,
+            "taskId": i.task_id,
+            "title": i.title,
+            "status": i.status,
+            "estimateMin": i.estimate_min,
+        })).collect::<Vec<_>>(),
+    })
+}
+
 pub fn board(db: &DbHandle, project_id: &str, user_id: &str) -> Result<Value, DelegateError> {
     project_title(db, project_id, user_id)?;
     let at = chrono::Utc::now();
@@ -434,30 +646,39 @@ pub fn board(db: &DbHandle, project_id: &str, user_id: &str) -> Result<Value, De
             queued_cost += c * delegated as f64;
             cost_known = cost_known || delegated > 0;
         }
-        let busy: i64 = items.iter().filter(|i| is_active(&i.status)).filter_map(|i| remaining_min(i, at)).sum();
-        let unknown = items.iter().filter(|i| is_active(&i.status) && i.estimate_min.is_none()).count();
-        bots.push(json!({
-            "id": b.id,
-            "name": b.name,
-            "running": items.iter().any(|i| is_running(&i.status)),
-            "costPerTaskCents": cost.map(|(c, _)| (c * 100.0).round() / 100.0),
-            "costSample": cost.map(|(_, n)| n).unwrap_or(0),
-            "busyMinutes": busy,
-            "unestimated": unknown,
-            "queue": items.iter().map(|i| json!({
-                "threadId": i.thread_id,
-                "taskId": i.task_id,
-                "title": i.title,
-                "status": i.status,
-                "estimateMin": i.estimate_min,
-            })).collect::<Vec<_>>(),
-        }));
+        bots.push(bot_json(&b.id, &b.name, &items, cost, at));
+    }
+    // Everyone who can take work: the team plus the owner's other bots.
+    let mut workers = Vec::new();
+    for w in list_workers(db, project_id, user_id, &team)? {
+        let mut j = match bots.iter().find(|b| b["id"] == json!(w.id)) {
+            Some(b) => b.clone(),
+            None => bot_json(&w.id, &w.name, &lane(db, project_id, &w.id)?, cost_per_task_cents(db, user_id, &w.id), at),
+        };
+        let reason = unavailable_reason(w.kind);
+        let plan = matches!(w.kind, "terminal" | "vendor").then(|| w.harness.as_deref().map(capitalize)).flatten();
+        j["kind"] = json!(w.kind);
+        j["kindLabel"] = json!(kind_label(w.kind, w.harness.as_deref()));
+        j["onTeam"] = json!(w.on_team);
+        j["assignable"] = json!(reason.is_none());
+        j["unavailableReason"] = json!(reason);
+        j["costBasis"] = json!(if j["costSample"].as_i64().unwrap_or(0) > 0 {
+            "measured"
+        } else if plan.is_some() {
+            "plan"
+        } else {
+            "none"
+        });
+        j["planName"] = json!(plan);
+        workers.push(j);
     }
     Ok(json!({
         "projectId": project_id,
         "auto": auto_enabled(db, project_id, user_id),
         "tasks": tasks,
         "bots": bots,
+        "workers": workers,
+        "canStartSubagent": can_start_subagent(db, project_id, user_id),
         "queuedCostCents": cost_known.then(|| (queued_cost * 100.0).round() / 100.0),
         "now": at.to_rfc3339(),
     }))
@@ -581,7 +802,25 @@ async fn remove_task(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssignBody {
-    pub bot_id: String,
+    /// The worker to hand the task to. Released apps send `botId`.
+    #[serde(alias = "botId")]
+    pub worker_id: Option<String>,
+    pub start_subagent: Option<StartSubagentBody>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StartSubagentBody {
+    pub name: String,
+}
+
+impl AssignBody {
+    pub fn target(&self) -> Result<Target<'_>, DelegateError> {
+        match (self.worker_id.as_deref(), self.start_subagent.as_ref()) {
+            (Some(id), None) if !id.trim().is_empty() => Ok(Target::Worker(id)),
+            (None, Some(s)) => Ok(Target::Subagent(&s.name)),
+            _ => Err(DelegateError::Invalid("Pick a worker, or start a subagent.".into())),
+        }
+    }
 }
 
 async fn assign_task(
@@ -590,13 +829,20 @@ async fn assign_task(
     Path((project_id, task_id)): Path<(String, String)>,
     Json(body): Json<AssignBody>,
 ) -> Response {
+    let target = match body.target() {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
     let rt = GizziCoordinator { state: state.clone() };
-    match assign(&state.db, &rt, &user.user_id, &project_id, &task_id, &body.bot_id).await {
-        Ok((thread, start)) => {
+    match assign_to(&state.db, &rt, &user.user_id, &project_id, &task_id, target).await {
+        Ok((thread, start, created)) => {
             spawn_start(&state, &user.user_id, &project_id, start);
             match board(&state.db, &project_id, &user.user_id) {
                 Ok(mut b) => {
                     b["thread"] = json!(thread);
+                    if let Some(id) = created {
+                        b["worker"] = b["workers"].as_array().and_then(|ws| ws.iter().find(|w| w["id"] == json!(id)).cloned()).unwrap_or(Value::Null);
+                    }
                     Json(b).into_response()
                 }
                 Err(e) => e.into_response(),
@@ -824,5 +1070,114 @@ mod tests {
         assert!(matches!(insert_task(&state.db, "p1", "u", &body("  ", None)), Err(DelegateError::Invalid(_))));
         assert!(matches!(insert_task(&state.db, "p1", "u", &body("x", Some(0))), Err(DelegateError::Invalid(_))));
         assert_eq!(insert_task(&state.db, "nope", "u", &body("x", None)), Err(DelegateError::ProjectNotFound));
+    }
+    fn add_bound_bot(state: &AppState, id: &str, kind: &str, vendor: &str) {
+        let conn = state.db.connect().unwrap();
+        conn.execute(
+            "INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES (?1, 'u', ?1, 'm', 'p', 1, '{\"isBot\":true}')",
+            params![id],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO bot_execution_bindings (id, owner, bot_id, type, vendor) VALUES (?1, 'u', ?2, ?3, ?4)", params![format!("eb-{id}"), id, kind, vendor]).unwrap();
+    }
+
+    fn worker<'a>(b: &'a Value, id: &str) -> &'a Value {
+        b["workers"].as_array().unwrap().iter().find(|w| w["id"] == id).unwrap()
+    }
+
+    #[tokio::test]
+    async fn worker_kind_comes_from_the_binding_and_the_agent_type() {
+        assert_eq!(coordinator_routes::worker_kind(None, None), "bot");
+        assert_eq!(coordinator_routes::worker_kind(Some("agent"), Some("allternit")), "bot");
+        assert_eq!(coordinator_routes::worker_kind(Some("agent"), Some("terminal")), "terminal");
+        assert_eq!(coordinator_routes::worker_kind(Some("agent"), Some("vendor")), "vendor");
+        assert_eq!(coordinator_routes::worker_kind(Some("project-subagent"), None), "subagent");
+        assert_eq!(coordinator_routes::worker_kind(Some("project-worker"), None), "subagent");
+        let state = setup("kinds").await;
+        add_bound_bot(&state, "term", "terminal", "codex");
+        add_bound_bot(&state, "claude-bot", "vendor", "claude");
+        let b = board(&state.db, "p1", "u").unwrap();
+        assert_eq!(worker(&b, "scout")["kind"], "bot");
+        assert_eq!(worker(&b, "scout")["kindLabel"], "Bot");
+        assert_eq!(worker(&b, "scout")["onTeam"], true);
+        assert_eq!(worker(&b, "term")["kindLabel"], "Terminal agent · Codex");
+        assert_eq!(worker(&b, "term")["onTeam"], false, "the owner's other bots are listed off-team");
+        assert_eq!(worker(&b, "claude-bot")["kindLabel"], "Vendor agent · Claude");
+        assert_eq!(worker(&b, "claude-bot")["assignable"], true);
+        assert_eq!(worker(&b, "claude-bot")["costBasis"], "plan");
+        assert_eq!(worker(&b, "scout")["costBasis"], "none");
+        assert_eq!(b["bots"].as_array().unwrap().len(), 2, "bots[] stays the team only");
+    }
+
+    #[test]
+    fn the_legacy_bot_id_still_means_worker_id() {
+        let old: AssignBody = serde_json::from_value(json!({ "botId": "scout" })).unwrap();
+        assert!(matches!(old.target(), Ok(Target::Worker("scout"))));
+        let new: AssignBody = serde_json::from_value(json!({ "workerId": "forge" })).unwrap();
+        assert!(matches!(new.target(), Ok(Target::Worker("forge"))));
+        let sub: AssignBody = serde_json::from_value(json!({ "startSubagent": { "name": "Researcher" } })).unwrap();
+        assert!(matches!(sub.target(), Ok(Target::Subagent("Researcher"))));
+        let none: AssignBody = serde_json::from_value(json!({})).unwrap();
+        assert!(matches!(none.target(), Err(DelegateError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn a_terminal_worker_is_never_assignable_or_picked() {
+        let state = setup("terminal").await;
+        let rt = Fake::default();
+        add_bound_bot(&state, "term", "terminal", "codex");
+        state.db.connect().unwrap().execute("INSERT INTO project_bots (project_id, bot_id, added_at) VALUES ('p1', 'term', ?1)", params![now()]).unwrap();
+        let b = board(&state.db, "p1", "u").unwrap();
+        assert_eq!(worker(&b, "term")["assignable"], false);
+        assert_eq!(worker(&b, "term")["unavailableReason"], "Terminal agents can't take project tasks yet.");
+        let a = add(&state, "Run the migration", None);
+        let err = assign(&state.db, &rt, "u", "p1", &a, "term").await.unwrap_err();
+        assert!(matches!(err, DelegateError::WorkerUnavailable(_)));
+        assert_eq!(err.status(), StatusCode::CONFLICT);
+        assert!(rt.turns.lock().unwrap().is_empty(), "nothing ran");
+        assert_eq!(board(&state.db, "p1", "u").unwrap()["tasks"].as_array().unwrap().len(), 1, "the task stays unassigned");
+        let team = coordinator_routes::load_team(&state.db, "p1", "u").unwrap();
+        assert_eq!(team.iter().find(|t| t.id == "term").unwrap().kind, "terminal");
+        let only_term: Vec<TeamBot> = team.into_iter().filter(|t| t.id == "term").collect();
+        assert_eq!(pick_bot(&state.db, "p1", &only_term), None, "Auto skips a terminal worker");
+    }
+
+    #[tokio::test]
+    async fn starting_a_subagent_does_not_hide_the_users_bots() {
+        let state = setup("subagent").await;
+        let rt = Fake::default();
+        let conn = state.db.connect().unwrap();
+        // An implicit team: nothing in project_bots, so load_team falls back to every bot.
+        conn.execute("DELETE FROM project_bots", []).unwrap();
+        conn.execute(
+            "INSERT INTO agents (id, user_id, name, type, model, provider, config, is_bot) VALUES ('project-worker-p1', 'u', 'Project worker', 'project-worker', 'm', 'p', ?1, 0)",
+            params![json!({ "internal": true, "projectWorkspace": { "id": "p1", "mode": "cowork" } }).to_string()],
+        )
+        .unwrap();
+        drop(conn);
+        assert!(board(&state.db, "p1", "u").unwrap()["canStartSubagent"].as_bool().unwrap());
+        let a = add(&state, "Dig into churn", None);
+        let (thread, _, created) = assign_to(&state.db, &rt, "u", "p1", &a, Target::Subagent("Researcher")).await.unwrap();
+        let id = created.expect("a subagent was started");
+        assert_eq!(thread.bot_id, id);
+        assert_eq!(thread.worker_kind, "subagent");
+        let team: Vec<String> = coordinator_routes::load_team(&state.db, "p1", "u").unwrap().into_iter().map(|b| b.id).collect();
+        assert!(team.contains(&"scout".to_string()) && team.contains(&"forge".to_string()) && team.contains(&id), "bots are still on the team: {team:?}");
+        let b = board(&state.db, "p1", "u").unwrap();
+        assert_eq!(worker(&b, &id)["kindLabel"], "Subagent of Al");
+        assert_eq!(worker(&b, "scout")["onTeam"], true);
+        let (kind, parent): (String, String) = state.db.connect().unwrap().query_row("SELECT type, parent_agent_id FROM agents WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((kind.as_str(), parent.as_str()), ("project-subagent", "project-worker-p1"));
+    }
+
+    #[test]
+    fn a_result_is_short_or_a_document() {
+        assert_eq!(thread_routes::result_kind(None, None), None);
+        assert_eq!(thread_routes::result_kind(Some("  "), None), None);
+        assert_eq!(thread_routes::result_kind(Some("Fixed it."), None), Some("short"));
+        assert_eq!(thread_routes::result_kind(Some("One.\n\nTwo."), None), Some("document"));
+        assert_eq!(thread_routes::result_kind(Some(&"x".repeat(281)), None), Some("document"));
+        assert_eq!(thread_routes::result_kind(Some("Done."), Some(&json!({ "artifacts": ["a.xlsx"] }))), Some("document"));
+        assert_eq!(thread_routes::result_kind(Some("Done."), Some(&json!({ "artifacts": [] }))), Some("short"));
     }
 }

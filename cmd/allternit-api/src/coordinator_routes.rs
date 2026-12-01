@@ -216,6 +216,20 @@ pub struct TeamBot {
     pub id: String,
     pub name: String,
     pub about: String,
+    /// `bot` | `subagent` | `terminal` | `vendor` (see [`worker_kind`]).
+    pub kind: &'static str,
+}
+
+/// What kind of worker an agent row is, with no migration: the execution
+/// binding's type wins (`terminal`, `vendor`), then a project subagent row,
+/// otherwise a plain bot.
+pub fn worker_kind(agent_type: Option<&str>, binding_type: Option<&str>) -> &'static str {
+    match binding_type {
+        Some("terminal") => "terminal",
+        Some("vendor") => "vendor",
+        _ if matches!(agent_type, Some("project-worker" | "project-subagent")) => "subagent",
+        _ => "bot",
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -428,17 +442,19 @@ fn project_title(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Re
 pub fn load_team(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Result<Vec<TeamBot>> {
     let conn = db.connect()?;
     let sql_team = "SELECT a.id, COALESCE(json_extract(a.config, '$.botProfile.displayName'), a.name),
-                           TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, ''))
+                           TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, '')),
+                           a.type, (SELECT b.type FROM bot_execution_bindings b WHERE b.bot_id = a.id)
                     FROM project_bots p JOIN agents a ON a.id = p.bot_id
                     WHERE p.project_id = ?1 AND a.user_id = ?2 ORDER BY p.added_at";
-    let map = |r: &rusqlite::Row<'_>| Ok(TeamBot { id: r.get(0)?, name: r.get(1)?, about: r.get(2)? });
+    let map = |r: &rusqlite::Row<'_>| Ok(TeamBot { id: r.get(0)?, name: r.get(1)?, about: r.get(2)?, kind: worker_kind(r.get::<_, Option<String>>(3)?.as_deref(), r.get::<_, Option<String>>(4)?.as_deref()) });
     let team: Vec<TeamBot> = conn.prepare(sql_team)?.query_map(params![project_id, user_id], map)?.filter_map(Result::ok).collect();
     if !team.is_empty() {
         return Ok(team);
     }
     // No team yet: the user's bots are the pool; the ones Al uses join the team.
     let sql_all = "SELECT a.id, COALESCE(json_extract(a.config, '$.botProfile.displayName'), a.name),
-                          TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, ''))
+                          TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, '')),
+                          a.type, (SELECT b.type FROM bot_execution_bindings b WHERE b.bot_id = a.id)
                    FROM agents a
                    WHERE a.user_id = ?1 AND (a.is_bot = 1 OR json_extract(a.config, '$.isBot') = 1)
                    ORDER BY a.created_at";
@@ -1508,8 +1524,8 @@ mod tests {
 
     fn team() -> Vec<TeamBot> {
         vec![
-            TeamBot { id: "scout".into(), name: "Scout".into(), about: "Researcher".into() },
-            TeamBot { id: "ledger".into(), name: "Ledger".into(), about: "Finance analyst".into() },
+            TeamBot { id: "scout".into(), name: "Scout".into(), about: "Researcher".into(), kind: "bot" },
+            TeamBot { id: "ledger".into(), name: "Ledger".into(), about: "Finance analyst".into(), kind: "bot" },
         ]
     }
 

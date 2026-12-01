@@ -1648,6 +1648,11 @@ pub(crate) fn delete_project_rows(conn: &rusqlite::Connection, id: &str, user_id
             "UPDATE bot_threads SET project_id = NULL WHERE project_id = ?1 AND user_id = ?2",
             params![id, user_id],
         )?;
+        // Subagents started from the Delegate board live and die with the project.
+        tx.execute(
+            "DELETE FROM agents WHERE type = 'project-subagent' AND parent_agent_id = ?1 AND user_id = ?2",
+            params![format!("project-worker-{id}"), user_id],
+        )?;
         tx.execute("DELETE FROM project_bots WHERE project_id = ?1", params![id])?;
         tx.execute(
             "DELETE FROM project_messages WHERE project_id = ?1 AND user_id = ?2",

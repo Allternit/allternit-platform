@@ -171,7 +171,26 @@ pub struct ThreadView {
     /// `POST /bot-routing/suggest`): `{cron, tz}`, plus `routineId` once
     /// approving it made the routine. `null` for every other thread.
     pub schedule: Option<Value>,
+    /// `bot` | `subagent` | `terminal` | `vendor`: what kind of worker runs this thread.
+    pub worker_kind: &'static str,
+    /// `short` | `document` | `null`: how a client shows the result (inline or opened).
+    pub result_kind: Option<&'static str>,
     pub created_at: String,
+}
+
+/// `document` when the result has artifacts, runs past 280 characters or spans
+/// more than one paragraph; `short` for any other result; `None` without one.
+pub fn result_kind(summary: Option<&str>, checkpoint: Option<&Value>) -> Option<&'static str> {
+    let has_artifacts = checkpoint.and_then(|c| c.get("artifacts")).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let text = summary.map(str::trim).unwrap_or_default();
+    if has_artifacts {
+        return Some("document");
+    }
+    if text.is_empty() {
+        return None;
+    }
+    let paragraphs = text.split("\n\n").filter(|p| !p.trim().is_empty()).count();
+    Some(if text.chars().count() > 280 || paragraphs > 1 { "document" } else { "short" })
 }
 
 /// Icon keys a thread may wear (the app maps each to a Phosphor icon).
@@ -416,6 +435,8 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             icon: row.get(22)?,
             color: row.get(23)?,
             schedule: schedule_of_origin(row.get::<_, Option<String>>(24)?.as_deref()),
+            worker_kind: "bot",
+            result_kind: None,
             created_at: row.get(18)?,
         },
         user_id: row.get(19)?,
@@ -448,6 +469,17 @@ fn enrich(conn: &rusqlite::Connection, v: &mut ThreadView) -> rusqlite::Result<(
         |r| r.get(0),
     )?;
     let has_result = v.summary.as_deref().is_some_and(|s| !s.trim().is_empty());
+    v.result_kind = result_kind(v.summary.as_deref(), v.checkpoint.as_ref());
+    let kinds: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT a.type, (SELECT b.type FROM bot_execution_bindings b WHERE b.bot_id = a.id) FROM agents a WHERE a.id = ?1",
+            params![v.bot_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((agent_type, binding)) = kinds {
+        v.worker_kind = crate::coordinator_routes::worker_kind(agent_type.as_deref(), binding.as_deref());
+    }
     v.needs_approval = gated
         && v.project_id.is_some()
         && matches!(v.status.as_str(), "review" | "done")
