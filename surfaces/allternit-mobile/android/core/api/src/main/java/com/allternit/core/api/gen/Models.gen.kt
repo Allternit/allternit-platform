@@ -155,6 +155,15 @@ data class ModelThinking(
     @SerialName("source") val source: JsonElement? = null,
 )
 
+/** coordinator_routes.rs `PostMessageBody`. */
+@Serializable
+data class PostProjectMessageRequest(
+    @SerialName("text") val text: String,
+    @SerialName("workdir") val workdir: String? = null,
+    /** Files for this message, from POST /api/v1/uploads. Old clients may omit it. */
+    @SerialName("attachments") val attachments: List<AttachmentRef>? = null,
+)
+
 /** provider_routes.rs `ProviderInfo`. */
 @Serializable
 data class ProviderInfo(
@@ -235,6 +244,14 @@ enum class RuntimeModelTier(val wire: String) {
         override fun deserialize(decoder: Decoder): RuntimeModelTier = fromWire(decoder.decodeString())
     }
 }
+
+/** agent_session_routes.rs `SendMessageBody`. */
+@Serializable
+data class SendAgentSessionMessageRequest(
+    @SerialName("text") val text: String,
+    /** Files for this message, from POST /api/v1/uploads. Old clients may omit it. */
+    @SerialName("attachments") val attachments: List<AttachmentRef>? = null,
+)
 
 @Serializable
 data class SentBody(
