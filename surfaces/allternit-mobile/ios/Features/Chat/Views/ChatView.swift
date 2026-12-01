@@ -449,6 +449,8 @@ struct ChatContentView: View {
         .onAppear {
             viewModel.isChatVisible = true
             viewModel.sessionContext = sessionContext
+            // Files upload as they are attached; Send reuses them.
+            viewModel.bind(attachmentStore)
             if let sessionId = sessionId {
                 viewModel.loadSession(sessionId)
             }
@@ -520,6 +522,10 @@ struct ChatContentView: View {
             // retry without retyping.
             guard let draft else { return }
             inputText = draft
+            if let files = viewModel.attachmentsToRestore {
+                attachmentStore.restore(files)
+                viewModel.attachmentsToRestore = nil
+            }
             viewModel.draftToRestore = nil
         }
     }
