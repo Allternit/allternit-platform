@@ -71,7 +71,7 @@ struct BotLaunchpadView: View {
                 hint: hint,
                 onPick: { selectedBotId = $0; hint = nil },
                 onAddBot: { isNewBotPresented = true },
-                onSend: send
+                onSend: { staged, files in send(staged, files) }
             )
             }
         }
@@ -403,36 +403,58 @@ struct BotLaunchpadView: View {
 
     /// Send: one bot in To: starts a thread with it; otherwise the main bot
     /// takes it as a new project and plans the threads (startProjectWithAl).
-    private func send() {
+    /// Files upload first and ride the send; if anything fails they come back
+    /// into the strip (`files.restore`) with the text, and only a landed send
+    /// forgets their uploads.
+    private func send(_ staged: [StagedAttachment], _ files: AttachmentStore) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !busy else { return }
+        // The composer empties its strip right after this returns, so a send
+        // that does not start puts the files back on the next turn.
+        guard !busy else { Task { files.restore(staged) }; return }
+        guard !text.isEmpty else {
+            Task { files.restore(staged) }
+            if !staged.isEmpty { hint = "Add a few words about the files first." }
+            return
+        }
         hint = nil
         busy = true
         let bot = selectedBot
         let name = mainBotName
         Task {
             defer { busy = false }
+            let refs: [AttachmentRef]
+            do {
+                refs = try await BotAttachmentUpload.refs(for: staged, store: files)
+            } catch {
+                files.restore(staged)
+                hint = FriendlyErrorMessage.from(error.localizedDescription)
+                return
+            }
             if let bot {
                 do {
                     let sessionId = try await store.newThreadSession(for: bot, title: Self.projectTitle(from: text))
-                    try await BotModeClient.shared.sendUserMessage(sessionId: sessionId, text: text)
+                    try await BotModeClient.shared.sendUserMessage(sessionId: sessionId, text: text, attachments: refs)
+                    files.release(staged.map(\.id))
                     draft = ""
                     navigator.open(.chat(botId: bot.id, sessionId: sessionId))
                     await store.refreshThreads()
                 } catch {
+                    files.restore(staged)
                     hint = "\(bot.botDisplayName) couldn't start that. Try again."
                 }
                 return
             }
             do {
                 let projectId = try await BotModeClient.shared.createBotProject(title: Self.projectTitle(from: text))
-                try await BotModeClient.shared.sendToCoordinator(projectId: projectId, text: text)
+                try await BotModeClient.shared.sendToCoordinator(projectId: projectId, text: text, attachments: refs)
+                files.release(staged.map(\.id))
                 draft = ""
                 await store.refreshProjects()
                 if let project = store.projects.first(where: { $0.id == projectId }) {
                     navigator.open(.project(project))
                 }
             } catch {
+                files.restore(staged)
                 hint = "\(name) couldn't start that project. Try again."
             }
         }
@@ -624,7 +646,7 @@ struct BotLaunchComposer: View {
     let hint: String?
     let onPick: (String?) -> Void
     let onAddBot: () -> Void
-    let onSend: () -> Void
+    let onSend: ([StagedAttachment], AttachmentStore) -> Void
 
     @StateObject private var dictation = DictationController()
     @StateObject private var attachments = AttachmentStore()
@@ -647,6 +669,7 @@ struct BotLaunchComposer: View {
                     .accessibilityAddTraits(.updatesFrequently)
             }
         }
+        .onAppear { BotAttachmentUpload.bind(attachments) }
         .padding(.horizontal, 14)
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -750,7 +773,7 @@ struct BotLaunchComposer: View {
             hasActiveSession: false,
             playGamesAnytime: true,
             deck: .full,
-            onSend: { _ in attachments.clear(); onSend() },
+            onSend: { staged in onSend(staged, attachments) },
             onStop: {},
             onVoiceMode: toggleDictation,
             placeholderOverride: placeholder,
