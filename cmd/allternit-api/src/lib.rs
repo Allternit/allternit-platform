@@ -170,6 +170,7 @@ pub mod memory_consolidation;
 pub mod placement;
 pub mod teleport_routes;
 pub mod coordinator_routes;
+pub mod coordinator_queue;
 pub mod delegate_routes;
 pub mod morning_brief;
 pub mod main_bot_reach_out;

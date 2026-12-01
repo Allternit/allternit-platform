@@ -198,6 +198,9 @@ pub struct PlanStep {
     /// Capabilities the step needs from its bot (gateway placement filter).
     #[serde(default)]
     pub requires: Vec<String>,
+    /// 1-based numbers of the user messages this step comes from (a batch).
+    #[serde(default, rename = "fromMessages")]
+    pub from_messages: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -243,7 +246,8 @@ pub struct OpenThread {
 
 pub const PLANNER_SYSTEM: &str = "You are Al, the coordinator of a team of bots. You plan and delegate; you never do the work yourself. \
 Reply with ONE JSON object and nothing else. Choose one:\n\
-1. A new request: {\"action\":\"plan\",\"reply\":\"<one or two plain sentences to the user>\",\"steps\":[{\"key\":\"<short-id>\",\"title\":\"<3-6 words>\",\"objective\":\"<what done looks like>\",\"bot\":\"<exact bot name from the team>\",\"dependsOn\":[\"<key of a step that must finish first>\"],\"todo\":[\"<2-4 short steps>\"],\"budgetUsd\":<optional spend cap, only if the user gave one>}]}\n\
+1. A new request: {\"action\":\"plan\",\"reply\":\"<one or two plain sentences to the user>\",\"steps\":[{\"key\":\"<short-id>\",\"title\":\"<3-6 words>\",\"objective\":\"<what done looks like>\",\"bot\":\"<exact bot name from the team>\",\"dependsOn\":[\"<key of a step that must finish first>\"],\"todo\":[\"<2-4 short steps>\"],\"budgetUsd\":<optional spend cap, only if the user gave one>,\"fromMessages\":[<1-based numbers of the user messages this step comes from>]}]}\n\
+   When the user sent several numbered messages, merge related intents into ONE step and list every message number it covers in fromMessages. A follow-up you keep for yourself (for example drafting a changelog once other work is merged) is a step with bot \"Al\" and dependsOn the steps it waits for.\n\
    dependencyConditions may map a dependsOn key to result (default) or approval (explicit human approval of its current result). Review is never approval. Use the fewest steps that let independent work run in parallel (max 6). Only use bots from the team list.\n\
 2. A follow-up that belongs to one open thread: {\"action\":\"route\",\"reply\":\"<one sentence>\",\"threadId\":\"<id from the open threads>\"}\n\
 3. A question you can answer from what you already know about the project: {\"action\":\"answer\",\"reply\":\"<answer>\"}";
@@ -289,7 +293,8 @@ pub fn proposal_schema() -> Value {
                     "dependencyConditions": { "type": "object", "additionalProperties": { "type": "string", "enum": ["result", "approval"] } },
                     "todo": { "type": "array", "items": { "type": "string" } },
                     "budgetUsd": { "type": "number", "minimum": 0 },
-                    "requires": { "type": "array", "items": { "type": "string" } }
+                    "requires": { "type": "array", "items": { "type": "string" } },
+                    "fromMessages": { "type": "array", "items": { "type": "integer", "minimum": 1 } }
                 }
             } }
         }
@@ -309,6 +314,12 @@ fn norm(s: &str) -> String {
 
 fn resolve_bot<'a>(team: &'a [TeamBot], name_or_id: &str) -> Option<&'a TeamBot> {
     let n = norm(name_or_id);
+    // "Al" is the project's own worker (Al-kept follow-ups), never a prefix match.
+    if n == "al" {
+        if let Some(w) = team.iter().find(|b| b.kind == "subagent" && b.id.starts_with("project-worker-")) {
+            return Some(w);
+        }
+    }
     team.iter()
         .find(|b| b.id == name_or_id)
         .or_else(|| team.iter().find(|b| norm(&b.name) == n))
@@ -572,8 +583,25 @@ pub async fn coordinate<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &
 /// `coordinate`, with the sender's working folder for this project (a
 /// per-device choice, so it rides on the request, not in the stored message).
 pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, message: &str, workdir: Option<&str>) -> Result<Outcome, String> {
-    let title = project_title(db, project_id, user_id).map_err(|e| e.to_string())?.ok_or("project not found")?;
+    project_title(db, project_id, user_id).map_err(|e| e.to_string())?.ok_or("project not found")?;
     add_message(db, project_id, user_id, "user", message, json!({})).map_err(|e| e.to_string())?;
+    coordinate_batch(db, rt, user_id, project_id, &[message.to_string()], workdir, None).await
+}
+
+/// Plan one or more already-stored user messages (a batch) as ONE plan.
+/// `working` = (working message id, batch id) when a `working` message should
+/// follow the phases. Several messages reach the planner numbered, so a step
+/// can name the ones it covers (`fromMessages`).
+pub async fn coordinate_batch<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, messages: &[String], workdir: Option<&str>, working: Option<(&str, &str)>) -> Result<Outcome, String> {
+    let title = project_title(db, project_id, user_id).map_err(|e| e.to_string())?.ok_or("project not found")?;
+    let count = messages.len();
+    let message: String = if count == 1 {
+        messages[0].clone()
+    } else {
+        let list: Vec<String> = messages.iter().enumerate().map(|(i, m)| format!("{}. {}", i + 1, m)).collect();
+        format!("(the user sent {count} messages in a row)\n{}", list.join("\n"))
+    };
+    let message = message.as_str();
     let team = load_team(db, project_id, user_id).map_err(|e| e.to_string())?;
     if team.is_empty() {
         let reply = add_message(db, project_id, user_id, "coordinator", "This project has no bots yet. Create a bot or add one to the team, then send the request again.", json!({"kind": "no_team"}))
@@ -644,10 +672,27 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
         _ => (fallback_step(&team, message).into_iter().collect(), String::new(), false),
     };
 
+    // Which user messages each step covers, and which steps Al keeps.
+    let plan_steps: &[PlanStep] = match &proposal { Some(Proposal::Plan { steps, .. }) if planned => steps, _ => &[] };
+    let task_of = |step: &ValidStep, bot_name: &str| -> Value {
+        let src = plan_steps.iter().find(|p| p.key == step.key);
+        let mut from: Vec<u32> = src.map(|p| p.from_messages.iter().copied().filter(|n| *n >= 1 && (*n as usize) <= count).collect()).unwrap_or_default();
+        from.sort_unstable();
+        from.dedup();
+        if from.is_empty() { from = (1..=count as u32).collect(); }
+        let kept = src.map(|p| norm(&p.bot) == "al").unwrap_or(false);
+        json!({ "title": step.title, "fromMessages": from, "worker": bot_name, "kept": kept })
+    };
+    let bot_name = |id: &str| team.iter().find(|b| b.id == id).map(|b| b.name.clone()).unwrap_or_default();
+
     // Capability-aware placement (gateway): may move a step to a bot that can
     // host it, or serialize it behind the step holding a busy remote context.
     let placement = crate::gateway_placement::place_plan(&mut steps, &crate::gateway_placement::load_facts(db, user_id, &team));
 
+    let tasks: Vec<Value> = steps.iter().map(|s| task_of(s, &bot_name(&s.bot_id))).collect();
+    if let Some((wid, bid)) = working {
+        crate::coordinator_queue::set_working(db, wid, bid, "planned", count, json!(tasks));
+    }
     let graph = rt
         .mirror_plan(
             message,
@@ -656,6 +701,9 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
         )
         .await;
 
+    if let Some((wid, bid)) = working {
+        crate::coordinator_queue::set_working(db, wid, bid, "starting", count, json!(tasks));
+    }
     let mut created: std::collections::HashMap<String, ThreadView> = std::collections::HashMap::new();
     let mut start = Vec::new();
     for step in &steps {
@@ -698,6 +746,7 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
         .filter_map(|s| created.get(&s.key))
         .map(|t| json!({"id": t.id, "title": t.title, "botId": t.bot_id, "status": t.status}))
         .collect();
+    let kept_ids: Vec<String> = steps.iter().zip(tasks.iter()).filter(|(_, t)| t["kept"] == true).filter_map(|(s, _)| created.get(&s.key).map(|t| t.id.clone())).collect();
     let text = if planned && !reply_text.is_empty() {
         reply_text
     } else if ids.len() == 1 {
@@ -705,7 +754,7 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
     } else {
         format!("Split this into {} threads.", ids.len())
     };
-    let msg = add_message(db, project_id, user_id, "coordinator", &text, json!({"kind": "fanout", "threads": ids, "planned": planned, "placement": placement.iter().map(|n| n.to_json()).collect::<Vec<_>>(), "dagId": graph.as_ref().map(|g| g.0.clone())}))
+    let msg = add_message(db, project_id, user_id, "coordinator", &text, json!({"kind": "fanout", "threads": ids, "planned": planned, "tasks": tasks, "kept": kept_ids, "placement": placement.iter().map(|n| n.to_json()).collect::<Vec<_>>(), "dagId": graph.as_ref().map(|g| g.0.clone())}))
         .map_err(|e| e.to_string())?;
     Ok(Outcome { reply: msg, start })
 }
@@ -1338,6 +1387,9 @@ struct PostMessageBody {
     text: String,
     #[serde(default)]
     workdir: Option<String>,
+    /// Join the project's open batch and answer 202 at once.
+    #[serde(default)]
+    batch: bool,
 }
 
 async fn post_message(
@@ -1349,8 +1401,16 @@ async fn post_message(
     if body.text.trim().is_empty() {
         return err(StatusCode::BAD_REQUEST, "text is required");
     }
+    if body.batch {
+        let rt = Arc::new(GizziCoordinator { state: state.clone() });
+        return match crate::coordinator_queue::enqueue(&state.db, rt, &user.user_id, &project_id, body.text.trim(), body.workdir.clone(), crate::coordinator_queue::Window::DEFAULT).await {
+            Ok((user_message, batch_id)) => (StatusCode::ACCEPTED, Json(json!({ "userMessage": user_message, "batchId": batch_id }))).into_response(),
+            Err(e) if e.contains("not found") => err(StatusCode::NOT_FOUND, e),
+            Err(e) => err(StatusCode::BAD_GATEWAY, e),
+        };
+    }
     let rt = GizziCoordinator { state: state.clone() };
-    match coordinate_in_folder(&state.db, &rt, &user.user_id, &project_id, body.text.trim(), body.workdir.as_deref()).await {
+    match crate::coordinator_queue::coordinate_serialized(&state.db, &rt, &user.user_id, &project_id, body.text.trim(), body.workdir.as_deref()).await {
         Ok(outcome) => {
             if !outcome.start.is_empty() {
                 let state2 = state.clone();
@@ -1374,7 +1434,7 @@ async fn post_message(
 /// When the threads it started finish, a report lands in the asking chat.
 pub async fn send_from_bot(state: &Arc<AppState>, user_id: &str, project_id: &str, title: &str, text: &str, report_session: &str) -> Result<Value, String> {
     let rt = GizziCoordinator { state: state.clone() };
-    let outcome = coordinate(&state.db, &rt, user_id, project_id, text).await?;
+    let outcome = crate::coordinator_queue::coordinate_serialized(&state.db, &rt, user_id, project_id, text, None).await?;
     let reply = outcome.reply;
     // A fan-out lists every thread, queued ones too; a routed follow-up has only its start entry.
     let mut threads: Vec<String> = reply["payload"]["threads"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -1621,6 +1681,7 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         plan: Mutex<Option<String>>,
+        plan_calls: Mutex<usize>,
         turns: Mutex<Vec<(String, String)>>,
         fail_turns: bool,
         sessions: Mutex<usize>,
@@ -1649,6 +1710,7 @@ mod tests {
 
     impl CoordinatorRuntime for Fake {
         async fn plan(&self, _s: &str, _p: &str, _m: Option<(String, String)>) -> Option<String> {
+            *self.plan_calls.lock().unwrap() += 1;
             self.plan.lock().unwrap().clone()
         }
         async fn send_turn(&self, s: &str, _b: &str, t: &str) -> Result<String, String> {
@@ -1698,7 +1760,7 @@ mod tests {
     }
 
     fn step(key: &str, bot: &str, deps: &[&str]) -> PlanStep {
-        PlanStep { key: key.into(), title: format!("Step {key}"), objective: String::new(), bot: bot.into(), depends_on: deps.iter().map(|s| s.to_string()).collect(), dependency_conditions: Default::default(), todo: vec![], budget_usd: None, requires: vec![] }
+        PlanStep { key: key.into(), title: format!("Step {key}"), objective: String::new(), bot: bot.into(), depends_on: deps.iter().map(|s| s.to_string()).collect(), dependency_conditions: Default::default(), todo: vec![], budget_usd: None, requires: vec![], from_messages: vec![] }
     }
 
     #[test]
@@ -2186,5 +2248,62 @@ mod tests {
         assert_eq!(interrupt_orphaned_turns(&state.db), 1);
         assert_eq!(thread_routes::load_view(&state.db, &term.id).unwrap().unwrap().status, "working", "the pane still has it");
         assert_eq!(thread_routes::load_view(&state.db, &plain.id).unwrap().unwrap().status, "blocked");
+    }
+
+    fn project_rows(state: &Arc<AppState>) -> Vec<(String, Value)> {
+        let conn = state.db.connect().unwrap();
+        let mut stmt = conn.prepare("SELECT role, payload FROM project_messages WHERE project_id = 'p1' ORDER BY created_at").unwrap();
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, serde_json::from_str::<Value>(&r.get::<_, String>(1)?).unwrap()))).unwrap().filter_map(Result::ok).collect()
+    }
+
+    #[tokio::test]
+    async fn two_overlapping_batched_posts_make_one_plan() {
+        use crate::coordinator_queue::{enqueue, Window};
+        let state = setup("batch-one-plan").await;
+        let rt = Arc::new(Fake::default());
+        *rt.plan.lock().unwrap() = Some(json!({
+            "action": "plan", "reply": "One thread for both.",
+            "steps": [{"key": "a", "title": "Price the plans", "bot": "Scout", "fromMessages": [1, 2]}]
+        }).to_string());
+        let window = Window { quiet: std::time::Duration::from_millis(150), max: std::time::Duration::from_secs(2), max_messages: 8 };
+        let (m1, b1) = enqueue(&state.db, rt.clone(), "u", "p1", "price the plans", None, window).await.unwrap();
+        assert_eq!(m1["payload"]["batch"], "pending");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let (_, b2) = enqueue(&state.db, rt.clone(), "u", "p1", "and the annual discount", None, window).await.unwrap();
+        assert_eq!(b1, b2, "the second message joins the open batch");
+        let mut rows = vec![];
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            rows = project_rows(&state);
+            if rows.iter().any(|(_, p)| p["kind"] == "fanout") { break; }
+        }
+        assert_eq!(*rt.plan_calls.lock().unwrap(), 1, "one planner call for the batch");
+        let fanouts: Vec<_> = rows.iter().filter(|(_, p)| p["kind"] == "fanout").collect();
+        assert_eq!(fanouts.len(), 1);
+        assert_eq!(fanouts[0].1["tasks"][0]["fromMessages"], json!([1, 2]));
+        assert!(rows.iter().all(|(_, p)| p["kind"] != "working"), "the working message is replaced by the reply");
+        assert!(rows.iter().filter(|(r, _)| r == "user").all(|(_, p)| p["batch"] == "planned"));
+    }
+
+    #[tokio::test]
+    async fn a_restart_leaves_a_note_for_pending_batched_messages() {
+        let state = setup("batch-restart").await;
+        add_message(&state.db, "p1", "u", "user", "never planned", json!({"batch": "pending"})).unwrap();
+        assert_eq!(crate::coordinator_queue::note_stranded_pending(&state.db), 1);
+        let rows = project_rows(&state);
+        assert!(rows.iter().any(|(r, p)| r == "coordinator" && p["kind"] == "restart_note"));
+        assert!(rows.iter().any(|(r, p)| r == "user" && p["batch"] == "interrupted"));
+        assert_eq!(crate::coordinator_queue::note_stranded_pending(&state.db), 0);
+    }
+
+    #[test]
+    fn al_resolves_to_the_project_worker_and_is_kept() {
+        let mut t = team();
+        t.push(TeamBot { id: "project-worker-p1".into(), name: "Project worker".into(), about: String::new(), kind: "subagent" });
+        let mut a = step("log", "Al", &["a"]);
+        a.from_messages = vec![2];
+        let v = validate_plan(&[step("a", "Scout", &[]), a], &t).unwrap();
+        assert_eq!(v[1].bot_id, "project-worker-p1");
+        assert!(validate_plan(&[step("log", "Al", &[])], &team()).unwrap_err().contains("not on the team"));
     }
 }
