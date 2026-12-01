@@ -231,7 +231,7 @@ struct ComposerView: View {
             // The computer chip (C4): no computer, can't reach it, waking, or a
             // compute gate notice. ✕ folds it into the dot on +.
             if showsComputerChip {
-                ComputerChipSlot(dismissible: showsAttach)
+                ComputerChipSlot(dismissible: showsAttach, foldsOnTapOff: showsAttach)
                     .zIndex(1)
             }
 
@@ -488,9 +488,13 @@ struct ComposerView: View {
                 )
                 .accessibilityIdentifier("composerInput")
                 if !isExpanded {
-                    // Rest: + | text | mic | voice. Games stays mounted, hidden.
+                    // Rest: + | text | mic | voice. Games stays mounted, hidden,
+                    // and takes no width, so the text runs up to the mic
+                    // (item 57: it held ~44 pt and cut the placeholder short).
+                    // The Code composer keeps its row as it was.
                     gamesButton
                         .opacity(0)
+                        .frame(width: isTerminal ? nil : 0, height: isTerminal ? nil : 0)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                     sendSlot
@@ -593,9 +597,11 @@ struct ComposerView: View {
                 .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75), value: isPlusSheetPresented)
                 .frame(width: size, height: size)
                 .background(Color("FillNeutral"), in: Circle())
-                // The folded computer chip.
+                // The folded computer chip. Shown on every +, also where the
+                // chip sits outside this composer (the Bots launchpad), since a
+                // tap off folds it into this dot there too (item 57).
                 .overlay(alignment: .topTrailing) {
-                    if showsComputerChip { ComputerChipDot().offset(x: -3, y: 3) }
+                    ComputerChipDot().offset(x: -3, y: 3)
                 }
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
@@ -1095,11 +1101,20 @@ struct ComposerTextView: UIViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.placeholderLabel.numberOfLines = singleLineRest ? 1 : 0
         textView.isEditable = isEnabled
+        // The rest pill is one line: the placeholder ends in "…" before the
+        // mic instead of being cut mid-word (an attributed paragraph style
+        // overrides the label's own lineBreakMode, so it is set here), and
+        // typed text truncates the same way until the card opens (item 57).
+        let placeholderStyle = (paragraph.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        let truncates = singleLineRest && !terminal   // the Code composer is unchanged
+        placeholderStyle.lineBreakMode = truncates ? .byTruncatingTail : .byWordWrapping
         context.coordinator.placeholderLabel.attributedText = NSAttributedString(string: placeholder, attributes: [
             .font: uiFont,
             .foregroundColor: terminal ? UIColor(TerminalTheme.dim) : (UIColor(named: "TextTertiary") ?? .placeholderText),
-            .paragraphStyle: paragraph,
+            .paragraphStyle: placeholderStyle,
         ])
+        textView.textContainer.maximumNumberOfLines = truncates ? 1 : 0
+        textView.textContainer.lineBreakMode = truncates ? .byTruncatingTail : .byWordWrapping
         // Rebuild only for external fills (templates, edit-resend, voice) —
         // never mid-keystroke, so the cursor stays put. Mentions the editor
         // knows come back as pills.
