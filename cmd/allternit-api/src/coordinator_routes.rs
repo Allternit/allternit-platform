@@ -1213,11 +1213,15 @@ async fn post_message(
     Path(project_id): Path<String>,
     Json(body): Json<PostMessageBody>,
 ) -> Response {
-    if body.text.trim().is_empty() {
-        return err(StatusCode::BAD_REQUEST, "text is required");
-    }
+    // A send with files and no words is allowed: the files are the message.
+    let has_files = body.attachments.as_ref().and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let text = match body.text.trim() {
+        "" if has_files => "Here are the attached files.",
+        "" => return err(StatusCode::BAD_REQUEST, "text is required"),
+        t => t,
+    };
     let rt = GizziCoordinator { state: state.clone() };
-    match coordinate_in_folder(&state.db, &rt, &user.user_id, &project_id, body.text.trim(), body.workdir.as_deref(), body.attachments.as_ref()).await {
+    match coordinate_in_folder(&state.db, &rt, &user.user_id, &project_id, text, body.workdir.as_deref(), body.attachments.as_ref()).await {
         Ok(outcome) => {
             if !outcome.start.is_empty() {
                 let state2 = state.clone();
