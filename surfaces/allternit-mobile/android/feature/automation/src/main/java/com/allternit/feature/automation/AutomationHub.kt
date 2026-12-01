@@ -104,15 +104,18 @@ class AutomationHost(
 
 private enum class Top(val label: String) { Scheduled("Scheduled"), Board("Board"), Templates("Templates") }
 
-/** A starter for the New task sheet (the same real-world tasks as the web wizard's template step). */
+/** A starter for the New task sheet (Desktop's TASK_TEMPLATES, name, description and prompt word for word; custom-task left out as on web). */
 private class TaskTemplate(val name: String, val line: String, val type: TaskType, val icon: Int, val instruction: String)
 private val TEMPLATES = listOf(
-    TaskTemplate("Review recent code", "Review the latest commits and give feedback", TaskType.Routine, DesignR.drawable.ph_code, "Review the code changes from the last 24 hours and give constructive feedback on security, performance and tests."),
-    TaskTemplate("Update documentation", "Keep docs in sync with code changes", TaskType.Routine, DesignR.drawable.ph_file_text, "Review recent code changes and update the documentation to match. List what you changed."),
-    TaskTemplate("Check dependencies", "Report outdated or vulnerable packages", TaskType.Routine, DesignR.drawable.ph_shield, "Check the project dependencies and report anything outdated or vulnerable, with the safest upgrade for each."),
-    TaskTemplate("Daily summary", "A short digest of what happened", TaskType.Routine, DesignR.drawable.ph_chart_bar, "Write a short summary of what changed today across my projects and what needs my attention."),
-    TaskTemplate("Inbox triage", "Sort mail and draft replies for approval", TaskType.Loop, DesignR.drawable.ph_envelope, "Go through new email, group it by urgency and draft replies. Never send anything without my approval."),
-    TaskTemplate("Ship the next release", "A goal with a target date", TaskType.Goal, DesignR.drawable.ph_target, "Get the next release built, tested and ready to ship."),
+    TaskTemplate("Review Recent Code", "Review recent commits and provide feedback", TaskType.Routine, DesignR.drawable.ph_code, "Review the recent code changes and provide constructive feedback:"),
+    TaskTemplate("Update Documentation", "Generate or update docs from code changes", TaskType.Routine, DesignR.drawable.ph_file_text, "Review recent code changes and update the documentation accordingly:"),
+    TaskTemplate("Check Dependencies", "Check for outdated or vulnerable dependencies", TaskType.Routine, DesignR.drawable.ph_shield, "Check the project dependencies and report on status:"),
+    TaskTemplate("Summarize Activity", "Summarize recent project activity for stakeholders", TaskType.Routine, DesignR.drawable.ph_chart_bar, "Summarize the recent project activity for stakeholders:"),
+    TaskTemplate("Monitor & Alert", "Monitor metrics/logs and alert on conditions", TaskType.Routine, DesignR.drawable.ph_gear, "Monitor the specified metrics and report any issues:"),
+    TaskTemplate("Organize Files", "Auto-organize files based on rules", TaskType.Routine, DesignR.drawable.ph_file_text, "Organize files according to the specified rules:"),
+    TaskTemplate("Content Curation", "Find and summarize relevant content", TaskType.Routine, DesignR.drawable.ph_magnifying_glass, "Search for and summarize relevant content on the topic:"),
+    TaskTemplate("Prepare PR Summary", "Generate PR description from branch changes", TaskType.Routine, DesignR.drawable.ph_code, "Review the branch changes and prepare a comprehensive PR summary:"),
+    TaskTemplate("Smart Project Backup", "Intelligent backup of important project files", TaskType.Routine, DesignR.drawable.ph_archive, "Create a backup of the project, prioritizing important files:"),
 )
 /** SPEC batch 2 section 4: the one pill row, by state. */
 private enum class StatePill(val label: String) { All("All"), Scheduled("Scheduled"), Running("Running"), Paused("Paused") }

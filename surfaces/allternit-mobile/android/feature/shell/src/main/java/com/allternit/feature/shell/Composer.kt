@@ -1746,6 +1746,17 @@ internal data class AtItem(val tab: AtTab, val id: String, val name: String, val
     }
 }
 
+/** Web atItemPicture: the Artifacts tile for a make-kind name; null keeps the row's own icon. */
+private fun atItemPicture(kind: String): Int? = when (kind.trim().lowercase()) {
+    "image" -> DesignR.drawable.deck_image
+    "video" -> DesignR.drawable.deck_video
+    "slides" -> DesignR.drawable.deck_slides
+    "website" -> DesignR.drawable.deck_page
+    "research" -> DesignR.drawable.deck_research
+    "data" -> DesignR.drawable.deck_sheets
+    else -> null
+}
+
 /** The "@query" typed right before the caret (an @ at the start, or after a space or a pill, then no spaces), and its range. */
 internal fun mentionQuery(value: TextFieldValue): Pair<String, TextRange>? {
     val sel = value.selection
@@ -1908,9 +1919,10 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        // Artifact rows show the same coloured tile picture as the Artifacts view; other rows keep the quiet glyph.
-                        if (item.tab == AtTab.Artifacts) {
-                            androidx.compose.foundation.Image(painterResource(item.icon), contentDescription = null, modifier = Modifier.size(28.dp))
+                        // Web atItemPicture: only skill and plugin rows named image, video, slides, website, research or data get the Artifacts tile.
+                        val pic = if (item.tab == AtTab.Skills || item.tab == AtTab.Connectors) atItemPicture(item.name) else null
+                        if (pic != null) {
+                            androidx.compose.foundation.Image(painterResource(pic), contentDescription = null, modifier = Modifier.size(28.dp))
                         } else Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
                             Icon(painterResource(item.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
                         }
