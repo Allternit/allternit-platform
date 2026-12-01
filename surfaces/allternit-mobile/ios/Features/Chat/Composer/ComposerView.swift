@@ -844,30 +844,34 @@ struct ComposerView: View {
     }
 
     /// One staged attachment: image thumbnail or a file chip, X to unstage.
+    /// Uploads show as a dot field that wipes to the picture when saved;
+    /// a failed upload dims the picture and the whole tile retries.
     private func attachmentThumb(_ attachment: StagedAttachment) -> some View {
-        ZStack(alignment: .topTrailing) {
+        let failure: String? = { if case .failed(let message) = attachment.uploadState { return message }; return nil }()
+        return ZStack(alignment: .topTrailing) {
             Group {
                 if let thumbnail = attachment.thumbnail {
-                    Image(uiImage: thumbnail)
-                        .resizable()
-                        .scaledToFill()
+                    imageTile(thumbnail, attachment: attachment, failed: failure != nil)
                 } else {
-                    VStack(spacing: 2) {
-                        Image(systemName: attachment.fileIcon)
-                            .font(.system(size: 16, weight: .medium))
-                        Text(attachment.filename)
-                            .font(.system(size: 8))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .foregroundColor(Color("TextSecondary"))
-                    .padding(6)
+                    fileChip(attachment, failed: failure != nil)
                 }
             }
             .frame(width: 56, height: 56)
             .background(Color("FillNeutral"))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color("BorderSubtle"), lineWidth: 1))
+            .contentShape(Rectangle())
+            .padding(2)
+            .frame(minWidth: 44, minHeight: 44)
+            .onTapGesture {
+                guard failure != nil else { return }
+                Haptics.light()
+                attachmentStore.retry(id: attachment.id)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(failure != nil ? "Upload failed, \(attachment.filename). Double-tap to retry." : attachment.filename)
+            .accessibilityHint(failure ?? "")
+            .accessibilityAddTraits(failure != nil ? .isButton : [])
 
             Button(action: {
                 Haptics.light()
@@ -885,6 +889,59 @@ struct ComposerView: View {
         }
         .padding(.top, 4)
         .padding(.trailing, 4)
+    }
+
+    @ViewBuilder
+    private func imageTile(_ thumbnail: UIImage, attachment: StagedAttachment, failed: Bool) -> some View {
+        let plain = Image(uiImage: thumbnail).resizable().scaledToFill()
+        switch attachment.uploadState {
+        case .uploading, .uploaded:
+            // One view across both states, so uploaded wipes to the picture.
+            let saved: Bool = { if case .uploaded = attachment.uploadState { return true }; return false }()
+            DotFieldView(mode: .halftone(thumbnail, fraction: nil, stage: saved ? .saving : nil), pitch: 4)
+        case .failed:
+            ZStack {
+                plain.opacity(0.45)
+                retryCircle(size: 28)
+            }
+        case .pending:
+            plain
+        }
+    }
+
+    @ViewBuilder
+    private func fileChip(_ attachment: StagedAttachment, failed: Bool) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 2) {
+                Image(systemName: attachment.fileIcon)
+                    .font(.system(size: 16, weight: .medium))
+                Text(attachment.filename)
+                    .font(.system(size: 8))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .foregroundColor(Color("TextSecondary"))
+            .padding(6)
+            .frame(width: 56, height: 56)
+
+            switch attachment.uploadState {
+            case .uploading:
+                ProgressView().controlSize(.mini).padding(4)
+            case .failed:
+                retryCircle(size: 18).padding(3)
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    private func retryCircle(size: CGFloat) -> some View {
+        Image(systemName: "arrow.clockwise")
+            .font(.system(size: size * 0.46, weight: .bold))
+            .foregroundColor(.white)
+            .frame(width: size, height: size)
+            .background(Color.black.opacity(0.7))
+            .clipShape(Circle())
     }
 }
 
