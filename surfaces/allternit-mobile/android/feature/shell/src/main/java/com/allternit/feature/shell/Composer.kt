@@ -666,7 +666,7 @@ internal fun Composer(
                     when (st) {
                         com.allternit.feature.chat.AttachmentUploadState.Uploading -> com.allternit.core.design.ThumbState.Uploading
                         is com.allternit.feature.chat.AttachmentUploadState.Uploaded -> com.allternit.core.design.ThumbState.Uploaded
-                        is com.allternit.feature.chat.AttachmentUploadState.Failed -> com.allternit.core.design.ThumbState.Failed()
+                        is com.allternit.feature.chat.AttachmentUploadState.Failed -> com.allternit.core.design.ThumbState.Failed(st.message)
                         else -> null
                     }?.let { id to it }
                 }.toMap(),
