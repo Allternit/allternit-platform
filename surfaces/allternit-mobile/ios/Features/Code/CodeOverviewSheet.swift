@@ -218,7 +218,7 @@ struct CodeSessionsOverview: View {
         let items = q.isEmpty ? result.items : result.items.filter { ($0.name ?? "").lowercased().contains(q) }
         return ZStack(alignment: .top) {
             // The block title docks into the header, 12 pt after the back button, as the list scrolls (A1).
-            DockingTitleList(title: "Code sessions",
+            DockingTitleList(title: "Sessions",
                              chrome: .overlay(barCenter: windowSafeTop + 30, leading: CodeGlassRoundButton.dockLeading)) {
                 computersSection
                 if onOpenTerminal != nil {
@@ -712,31 +712,6 @@ struct CodeSessionStatusIcon: View {
     }
 }
 
-/// The floating glass action at the bottom ("+ New session", "+ New task").
-struct CodeFloatingAction: View {
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: {
-            Haptics.light()
-            action()
-        }) {
-            HStack(spacing: 6) {
-                Image(systemName: "plus").font(.system(size: 14, weight: .bold))
-                Text(label).font(.system(size: 15, weight: .semibold))
-            }
-            .foregroundColor(Color("TextPrimary"))
-            .padding(.horizontal, 20)
-            .frame(height: 48)
-            .glassSurface(cornerRadius: 24)
-            .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 /// Press and hold a row to delete it: a haptic, then one confirmation.
 private struct HoldToDelete: ViewModifier {
     let title: String
@@ -959,8 +934,7 @@ EmptyBox(icon: "clock", title: "No scheduled tasks",
             }
         }
         .overlay(alignment: .bottom) {
-            CodeFloatingAction(label: "New task") { creating = true }
-                .padding(.bottom, 12)
+            PhoneNewPill(title: "New task") { creating = true }
         }
         .task {
             await store.refresh()

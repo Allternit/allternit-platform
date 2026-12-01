@@ -57,7 +57,7 @@ struct BotSessionsScreen: View {
     var body: some View {
         // The block title BOT SESSIONS docks into the header, 12 pt after ‹, and stops
         // left of the capsule (same setup as Code sessions).
-        BotThreadsOverview(botId: nil, title: "Bot sessions", showsTitleRow: false,
+        BotThreadsOverview(botId: nil, title: "Sessions", showsTitleRow: false,
                            externalQuery: query, statusFilter: status,
                            dockChrome: .overlay(barCenter: windowSafeTop + PhoneHeaderMetrics.barHeight / 2,
                                                 leading: CodeGlassRoundButton.dockLeading))
