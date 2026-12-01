@@ -93,6 +93,9 @@ data class BotComposerSpec(
     val prefill: String? = null,
     val onPrefillConsumed: () -> Unit = {},
     val onSend: (ChatSendRequest) -> Unit,
+    /** A failed send's files, handed back so the composer shows them again beside the restored text; call [onAttachmentsRestored] once taken. */
+    val restoreAttachments: List<com.allternit.feature.chat.ChatAttachmentInput>? = null,
+    val onAttachmentsRestored: () -> Unit = {},
     val onStop: () -> Unit = {},
     /** Bumped to open the model picker (a `no_brain` send, "Choose a model"). */
     val pickerRequest: Int = 0,
@@ -531,32 +534,39 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         if (rest.isNotEmpty()) add(("unassigned" to "Unassigned") to recent(rest))
     }
 
+    val resolver = androidx.compose.ui.platform.LocalContext.current.contentResolver
+    var restore by remember { mutableStateOf<List<com.allternit.feature.chat.ChatAttachmentInput>?>(null) }
     fun send(req: ChatSendRequest) {
         val text = req.text.trim()
         if (text.isEmpty() || busy) return
         hint = null
         busy = true
         scope.launch {
+            // Upload first: a failed upload stops here before any thread or project exists, and the files go back to the composer.
+            val refs = when (val u = BotAttachments.upload(host.backend, resolver, req.attachments)) {
+                is BotsResult.Ok -> u.value
+                is BotsResult.Failed -> { hint = u.message; prefill = text; restore = req.attachments; busy = false; return@launch }
+            }
             val bot = selected
             if (bot != null) {
                 val sid = store.newThreadSession(bot, BotModeStore.projectTitle(text))
-                val sent = (sid as? BotsResult.Ok)?.let { BotsApi.sendUserMessage(it.value, text) }
+                val sent = (sid as? BotsResult.Ok)?.let { BotsApi.sendUserMessage(it.value, text, refs) }
                 if (sid is BotsResult.Ok && sent is BotsResult.Ok) {
                     nav.open(BotRoute.Chat(bot.id, sid.value))
                     store.refreshThreads()
                 } else {
                     hint = "${bot.displayName} couldn't start that. Try again."
-                    prefill = text
+                    prefill = text; restore = req.attachments
                 }
             } else {
                 val pid = BotsApi.createBotProject(BotModeStore.projectTitle(text))
-                val sent = (pid as? BotsResult.Ok)?.let { BotsApi.sendToCoordinator(it.value, text) }
+                val sent = (pid as? BotsResult.Ok)?.let { BotsApi.sendToCoordinator(it.value, text, refs) }
                 if (pid is BotsResult.Ok && sent is BotsResult.Ok) {
                     store.refreshProjects()
                     store.projects.firstOrNull { it.id == pid.value }?.let { nav.open(BotRoute.Project(it)) }
                 } else {
                     hint = "$mainName couldn't start that project. Try again."
-                    prefill = text
+                    prefill = text; restore = req.attachments
                 }
             }
             busy = false
@@ -614,6 +624,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                 BotComposerSpec(
                     placeholder = selected?.let { "Ask ${it.displayName} to…" } ?: "e.g. Get the pricing page ready for Monday and check we still beat Lambda on H100s…",
                     sendDisabled = busy, prefill = prefill, onPrefillConsumed = { prefill = null }, onSend = ::send,
+                    restoreAttachments = restore, onAttachmentsRestored = { restore = null },
                 ),
             )
             hint?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 18.dp).testTag("botsLaunchHint")) }

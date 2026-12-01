@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import com.allternit.core.api.ApiCall
 import com.allternit.core.api.ApiJson
 import com.allternit.core.api.ApiResult
+import com.allternit.core.api.gen.AttachmentRef
 import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.bool
 import com.allternit.feature.artifacts.child
@@ -17,6 +18,7 @@ import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.parseTime
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.chat.ChatAttachmentInput
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RelayPick
 import com.allternit.feature.chat.RuntimeCall
@@ -391,8 +393,8 @@ object BotsApi {
             is BotsResult.Failed -> r
         }
 
-    suspend fun sendToCoordinator(projectId: String, text: String): BotsResult<JsonElement> =
-        send("POST", "projects/${esc(projectId)}/messages", buildJsonObject { put("text", text) }, "send it")
+    suspend fun sendToCoordinator(projectId: String, text: String, attachments: List<AttachmentRef> = emptyList()): BotsResult<JsonElement> =
+        send("POST", "projects/${esc(projectId)}/messages", buildJsonObject { put("text", text); BotAttachments.addTo(this, attachments) }, "send it")
 
     suspend fun projectMessages(projectId: String): BotsResult<List<JsonObject>> =
         get("projects/${esc(projectId)}/messages", "load the project") { j -> j.listUnder("messages") }
@@ -472,9 +474,10 @@ object BotsApi {
         }, "store the greeting")
     }
 
-    suspend fun sendUserMessage(sessionId: String, text: String): BotsResult<JsonElement> =
+    suspend fun sendUserMessage(sessionId: String, text: String, attachments: List<AttachmentRef> = emptyList()): BotsResult<JsonElement> =
         send("POST", "agent-sessions/${esc(sessionId)}/messages", buildJsonObject {
             put("text", text)
+            BotAttachments.addTo(this, attachments)
             putJsonObject("metadata") { put("time_zone", java.util.TimeZone.getDefault().id) }
         }, "send it")
 
@@ -820,3 +823,49 @@ internal fun botTimeShort(iso: String?): String {
 internal fun botTimeRelative(iso: String?): String = com.allternit.feature.artifacts.relativeTime(parseTime(iso))
 
 internal fun JsonElement?.isNull(): Boolean = this == null || this is JsonNull
+
+/**
+ * Files on a Bots send (launchpad, project page, bot project page, group chat): upload each one through
+ * `POST /uploads` (the same call as ChatViewModel.uploadOne) and put the refs on the message body as `attachments`.
+ * A failed upload fails the whole send, so the caller keeps the text and hands the files back to the composer.
+ */
+internal object BotAttachments {
+    /** Mirrors MAX_MESSAGE_ATTACHMENTS in cmd/allternit-api gizzi_chat_stream.rs: the server drops files past this many, so the composer sends no more. */
+    const val MAX = 10
+
+    /** The refs for [inputs] (artifact lines are text, not files, and are skipped), or the first failure in plain words. */
+    suspend fun upload(backend: ChatBackend, resolver: android.content.ContentResolver, inputs: List<ChatAttachmentInput>): BotsResult<List<AttachmentRef>> {
+        val files = inputs.filter { it.kind != "artifact" }
+        if (files.size > MAX) return BotsResult.Failed("You can send up to $MAX files at a time.")
+        val refs = mutableListOf<AttachmentRef>()
+        for (a in files) {
+            val failed = BotsResult.Failed("Couldn't upload ${a.name}. Check the connection and try again.")
+            val (bytes, mediaType) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { read(resolver, a) } ?: return failed
+            val r = backend.upload(a.name, mediaType, bytes)
+            if (r !is ApiResult.Ok) return failed
+            refs += AttachmentRef(url = r.value, mediaType = mediaType, name = a.name)
+        }
+        return BotsResult.Ok(refs)
+    }
+
+    /** Adds `attachments` to a hand-built message body; nothing when there are no files. */
+    fun addTo(body: kotlinx.serialization.json.JsonObjectBuilder, refs: List<AttachmentRef>) {
+        if (refs.isEmpty()) return
+        body.put("attachments", JsonArray(refs.map { r ->
+            buildJsonObject { put("url", r.url); put("mediaType", r.mediaType); put("name", r.name) }
+        }))
+    }
+
+    private fun read(resolver: android.content.ContentResolver, a: ChatAttachmentInput): Pair<ByteArray, String>? {
+        a.bytes?.let { return it to (a.mediaType ?: "application/octet-stream") }
+        val uri = a.uri ?: return null
+        // A GitHub link has no bytes on the phone; the chat composer fetches it, this send path does not.
+        if (a.kind == "github") return null
+        val parsed = android.net.Uri.parse(uri)
+        val type = resolver.getType(parsed)
+            ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(a.name.substringAfterLast('.', "").lowercase())
+            ?: "application/octet-stream"
+        val bytes = runCatching { resolver.openInputStream(parsed)?.use { it.readBytes() } }.getOrNull() ?: return null
+        return bytes to type
+    }
+}

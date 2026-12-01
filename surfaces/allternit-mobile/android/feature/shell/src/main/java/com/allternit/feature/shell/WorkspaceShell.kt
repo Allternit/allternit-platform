@@ -526,6 +526,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 onStop = spec.onStop,
                 prefill = spec.prefill,
                 onPrefillConsumed = spec.onPrefillConsumed,
+                restoreAttachments = spec.restoreAttachments?.map { ComposerAttachment(it.name, it.uri, it.kind, it.bytes, it.mediaType, id = it.id) },
+                onAttachmentsRestored = spec.onAttachmentsRestored,
                 pickerRequest = spec.pickerRequest,
                 placeholderOverride = spec.placeholder,
                 deck = ComposerDeck.None,
