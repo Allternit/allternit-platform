@@ -194,6 +194,10 @@ fun AutomationRoot(host: AutomationHost) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Spacer(Modifier.fillMaxWidth().height(titleHeight).semantics { heading(); contentDescription = PAGE_TITLE })
                         if (host.signedIn && top == Top.Scheduled) {
+                            AutomationHybridHero(
+                                onCreate = { text -> slotCron = null; template = TaskTemplate("", "", TaskType.Routine, DesignR.drawable.ph_clock, text); creating = true },
+                                onTemplate = { h -> slotCron = null; template = TEMPLATES.firstOrNull { it.name == h.name }; creating = true },
+                            )
                             PillRow(StatePill.entries, pill, { it.label }, { "automationPill" + it.name }, Modifier.testTag("automationTabs")) { pill = it }
                             if (store.noComputer) NoComputerLine(store.tasks.size, onConnect = { scope.launch { store.load() } })
                         }
