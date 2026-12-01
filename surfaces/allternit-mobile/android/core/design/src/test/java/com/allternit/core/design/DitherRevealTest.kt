@@ -24,7 +24,8 @@ class DitherRevealTest {
     }
 
     @Test fun downloadingFollowsRealBytes() {
-        assertEquals(3, h1Level(0.9, DitherStage.Downloading, bytes = 40, totalBytes = 100))
+        assertEquals(2, h1Level(0.9, DitherStage.Downloading, bytes = 40, totalBytes = 100))
+        assertEquals(3, h1Level(0.9, DitherStage.Downloading, bytes = 55, totalBytes = 100))
         assertEquals(6, h1Level(0.1, DitherStage.Downloading, bytes = 40, totalBytes = null))
     }
 
