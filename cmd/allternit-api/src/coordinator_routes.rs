@@ -710,6 +710,9 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
     Ok(Outcome { reply: msg, start })
 }
 
+/// Native brains have the project_status tool; terminal panes don't, so delivery to a pane drops this line.
+pub const PROJECT_STATUS_LINE: &str = "\n\nRead the project status page in your instructions first. When you finish, update the section you changed with the project_status tool; a done state needs a proof link.";
+
 pub fn kickoff_text(project_title: &str, t: &ThreadView) -> String {
     let mut s = format!("[coordinator: {project_title}] {}\n\nObjective: {}", t.title, t.objective.as_deref().unwrap_or(&t.title));
     if !t.todo.is_empty() {
@@ -719,7 +722,7 @@ pub fn kickoff_text(project_title: &str, t: &ThreadView) -> String {
         }
     }
     s.push_str("\n\nStay within this objective; do not take on other threads' work or promise what another bot will do. Start your report with the outcome in one line, then the evidence, then what is left.");
-    s.push_str("\n\nRead the project status page in your instructions first. When you finish, update the section you changed with the project_status tool; a done state needs a proof link.");
+    s.push_str(PROJECT_STATUS_LINE);
     if !t.todo.is_empty() {
         s.push_str("\n\nEnd your report with this checklist, marking [x] only for steps you actually finished:\nChecklist:");
         for (n, i) in t.todo.iter().enumerate() {

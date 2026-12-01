@@ -895,6 +895,8 @@ fn engine_headers(owner: &str) -> Vec<(&'static str, String)> {
 /// engine. On success the thread is `working` and the task text is recorded in
 /// the thread's session (no turn). `Err` is a plain sentence for the user.
 pub async fn deliver_terminal_task(db: &DbHandle, thread_id: &str, text: &str) -> Result<Value, String> {
+    // A pane has no project_status tool: don't ask it to use one.
+    let text = &text.replace(crate::coordinator_routes::PROJECT_STATUS_LINE, "");
     type Row = (String, String, Option<String>, Option<String>);
     let row: Option<Row> = db.connect().ok().and_then(|c| {
         c.query_row(
