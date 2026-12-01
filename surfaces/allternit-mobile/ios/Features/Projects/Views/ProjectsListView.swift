@@ -54,6 +54,8 @@ struct ProjectsListView: View {
     /// Bot picked in New project with a computer: the bot form opens next.
     @State private var opensBotForm = false
     @State private var isNewBotPresented = false
+    /// The Start a project hero is creating (A-H): Start waits.
+    @State private var heroBusy = false
 
     /// The Show menu (ProjectView CATEGORY_CONFIG, the kinds iOS has).
     private enum Category: String, CaseIterable {
@@ -377,6 +379,13 @@ struct ProjectsListView: View {
     @ViewBuilder
     private var pageContent: some View {
         let projects = filteredProjects
+        // A-H: the hero sits at the top; everything below stays as it was.
+        if onRoot && searchText.isEmpty {
+            MakeAProjectHero(busy: heroBusy) { title in
+                createProject(mode: .chat, title: title, description: nil, fromHero: true)
+            }
+            .padding(.bottom, 8)
+        }
         errors
         if projectStore.isLoading && allProjects.isEmpty {
             ProgressView()
@@ -489,13 +498,15 @@ struct ProjectsListView: View {
     }
 
     /// New projects open straight into their project page (Claude parity).
-    private func createProject(mode: LibraryProject.Mode, title: String, description: String?, opensLook: Bool = false) {
+    private func createProject(mode: LibraryProject.Mode, title: String, description: String?, opensLook: Bool = false, fromHero: Bool = false) {
         // Bot with a computer: the bot form takes over once this sheet closes.
         if mode == .bot && !noComputer {
             opensBotForm = true
             return
         }
         Task {
+            if fromHero { heroBusy = true }
+            defer { if fromHero { heroBusy = false } }
             do {
                 createError = nil
                 let outcome = try await library.createProject(

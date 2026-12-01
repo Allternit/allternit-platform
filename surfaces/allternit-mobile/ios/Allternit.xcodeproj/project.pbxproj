@@ -464,6 +464,7 @@
 		6E6056765B2E45FA531C070B /* PhoneActionsCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3DA4B5D6C041E57C99EFA3 /* PhoneActionsCatalog.swift */; };
 		6E63F2F183FD7569675CEC73 /* VoiceSessionClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24F1FEA9FD4180E459C606F4 /* VoiceSessionClient.swift */; };
 		6E8262BDDCC40F9B71F5F4F4 /* WaitingGamesRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9AB58D0E21B85752E398114 /* WaitingGamesRulesTests.swift */; };
+		70F8304F4E9931B7EC9DE0F4 /* MakeAProjectHero.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9782C44D7A90597C81F8AA2E /* MakeAProjectHero.swift */; };
 		6E9AABE8B52396935A2AF03E /* ProjectsListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD4A6EAC43075AE58679AEF3 /* ProjectsListView.swift */; };
 		6EBCD38026960953E68E4CE4 /* AgentWorkspaceLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FF498E05254A11171F8A560 /* AgentWorkspaceLayout.swift */; };
 		6EF370BD301383E2F2E9E59C /* MotionKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72EA55CB4A396D7E9F587349 /* MotionKit.swift */; };
@@ -751,6 +752,7 @@
 		B1668E51EF1473E91A7FC405 /* AccountProjectViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A910FCAFD8A6276B70E9FAD2 /* AccountProjectViews.swift */; };
 		B1D31E8FC397552D384C72DB /* FilesBrowserViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67A380832992604525B875B8 /* FilesBrowserViews.swift */; };
 		B20A50D572EDA851CE205CB7 /* FilesPackageManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA8D6238568E2C2E8412B091 /* FilesPackageManifest.swift */; };
+		38D89A0F450CF1565E505C71 /* AutomateTaskHero.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11DB8A4685FEAF8859479749 /* AutomateTaskHero.swift */; };
 		B2229AB19EF6737D3991A237 /* AutomationTasksPhoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6835A1BA6B53B5D99908A86C /* AutomationTasksPhoneView.swift */; };
 		B25AD64F4606437898DFE834 /* DictationPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFAF8DAD050F9ACFB1BFB4C4 /* DictationPanel.swift */; };
 		B27578BF382B7826884887F2 /* WorkspaceFileEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92576416EF984EB91D9A016E /* WorkspaceFileEditorView.swift */; };
@@ -1585,6 +1587,7 @@
 		67A380832992604525B875B8 /* FilesBrowserViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesBrowserViews.swift; sourceTree = "<group>"; };
 		67AEB0A38036D18D7A00D9C7 /* CoworkWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoworkWorkspaceView.swift; sourceTree = "<group>"; };
 		67BFAE687DE917E83F07757A /* PhoneSurfacesGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSurfacesGallery.swift; sourceTree = "<group>"; };
+		11DB8A4685FEAF8859479749 /* AutomateTaskHero.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomateTaskHero.swift; sourceTree = "<group>"; };
 		6835A1BA6B53B5D99908A86C /* AutomationTasksPhoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationTasksPhoneView.swift; sourceTree = "<group>"; };
 		683D928817A8F0D03BBDAB8B /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		6873E8A44AEBA097FF065BFB /* FilesDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesDashboardView.swift; sourceTree = "<group>"; };
@@ -1853,6 +1856,7 @@
 		AD0D789C6CA1C4ACBACFA4B8 /* ArtifactAppsRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactAppsRow.swift; sourceTree = "<group>"; };
 		AD1B765D5577B43C497C52E8 /* DecisionsDeckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionsDeckView.swift; sourceTree = "<group>"; };
 		AD32C2411F5E0B0E4A902462 /* AutomationTaskDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationTaskDetailView.swift; sourceTree = "<group>"; };
+		9782C44D7A90597C81F8AA2E /* MakeAProjectHero.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MakeAProjectHero.swift; sourceTree = "<group>"; };
 		AD4A6EAC43075AE58679AEF3 /* ProjectsListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsListView.swift; sourceTree = "<group>"; };
 		AD5B74701E5EA206DE726F35 /* AllternitTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AllternitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		ADC22289020633B79A4877ED /* MemoryClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryClient.swift; sourceTree = "<group>"; };
@@ -2568,6 +2572,7 @@
 				FBCF58B80B9DDFD0F36F5ACD /* ProjectPadView.swift */,
 				8F5D18F72A6E220C606D382D /* ProjectsChrome.swift */,
 				AD4A6EAC43075AE58679AEF3 /* ProjectsListView.swift */,
+				9782C44D7A90597C81F8AA2E /* MakeAProjectHero.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -3455,6 +3460,7 @@
 				AD32C2411F5E0B0E4A902462 /* AutomationTaskDetailView.swift */,
 				A88A96EE967DEFAB910C51A6 /* AutomationTasksListView.swift */,
 				6835A1BA6B53B5D99908A86C /* AutomationTasksPhoneView.swift */,
+				11DB8A4685FEAF8859479749 /* AutomateTaskHero.swift */,
 				3027BC618CCC450CC684D885 /* AutomationWizardSheet.swift */,
 				F6D2C7796AA7864163BD882B /* CreateAutomationTaskSheet.swift */,
 				91DA83B808ADF24C16AA47C5 /* CreateLoopSheet.swift */,
@@ -5026,6 +5032,7 @@
 				4E591813BF737BB0D487E270 /* AutomationTaskDetailView.swift in Sources */,
 				52D2F4EE34EB386E78AE8546 /* AutomationTasksListView.swift in Sources */,
 				B2229AB19EF6737D3991A237 /* AutomationTasksPhoneView.swift in Sources */,
+				38D89A0F450CF1565E505C71 /* AutomateTaskHero.swift in Sources */,
 				54AA7A79701818779E9A7084 /* AutomationWizardSheet.swift in Sources */,
 				F6B88239FA3EFFB4163381A8 /* AutopilotSheet.swift in Sources */,
 				03642B41D6E2D24BD8EE4B18 /* BYOCClient.swift in Sources */,
@@ -5497,6 +5504,7 @@
 				6247F7EC99AC623F8DECFA5D /* ProjectsClient.swift in Sources */,
 				DC27814E2805863C567A86EC /* ProjectsLibraryStore.swift in Sources */,
 				6E9AABE8B52396935A2AF03E /* ProjectsListView.swift in Sources */,
+				70F8304F4E9931B7EC9DE0F4 /* MakeAProjectHero.swift in Sources */,
 				F1A225B56720D12EF63EA3F1 /* ProviderInfo.swift in Sources */,
 				CC628E49FE3E8F1ABF9AF820 /* ProviderManagementClient.swift in Sources */,
 				B0A62DBAD7045C1A2FE6E0E8 /* ProviderQuotaStore.swift in Sources */,
