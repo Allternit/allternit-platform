@@ -786,7 +786,7 @@ private struct ProjectOverviewCard<Menu: View>: View {
             Text(preview)
                 .font(deck ? .subheadline : .footnote)
                 .foregroundColor(Color("TextSecondary"))
-                .lineLimit(deck ? 3 : 2)
+                .lineLimit(deck ? 6 : 2)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.top, 4)
             HStack(spacing: 6) {
@@ -797,7 +797,7 @@ private struct ProjectOverviewCard<Menu: View>: View {
             .padding(.top, 4)
         }
         .padding(variant == .grid ? 12 : 16)
-        .frame(width: deck ? OverviewDeck.width : nil, height: deck ? OverviewDeck.height : nil)
+        .frame(width: deck ? OverviewDeck.sessionWidth : nil, height: deck ? OverviewDeck.sessionHeight : nil)
         .frame(minHeight: deck ? nil : 250, alignment: .top)
     }
 }
