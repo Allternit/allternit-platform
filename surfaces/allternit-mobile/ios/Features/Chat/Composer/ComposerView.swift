@@ -699,6 +699,9 @@ struct ComposerView: View {
         HStack(spacing: 6) {
             if showsAttach { plusButton(size: 44) }
             // Permission (Auto · Ask · Read-only) lives in the + sheet (C2).
+            if deck != .none, !isTerminal {
+                toolsButton
+            }
             // Play lives in the + sheet now; the button stays mounted, hidden.
             gamesButton
                 .opacity(0)
@@ -710,6 +713,20 @@ struct ComposerView: View {
 
             sendSlot
         }
+    }
+
+    /// Collapses or expands the bottom deck (item 88). Collapsed, the deck
+    /// leaves its thin handle, which also reopens it at rest.
+    private var toolsButton: some View {
+        Button { setDeckCollapsed(!deckCollapsed) } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(Color("TextSecondary"))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(deckCollapsed ? "Tools" : "Hide tools")
     }
 
     /// Play (the waiting games): beside Tools when expanded, hidden at rest.
