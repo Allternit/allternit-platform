@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1C0DE0100000000000000F2 /* UsageHybridViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0100000000000000F1 /* UsageHybridViews.swift */; };
 		003C9CE96A759EB1EC94861D /* BYOCStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E833C0D51467E65C4A3040EC /* BYOCStore.swift */; };
 		00798A3522A4D670733D87BA /* BrainGitClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EF8244489CC0664EF5D30B3 /* BrainGitClient.swift */; };
 		0079E98776F0118F9A4104B4 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 879AEECFFCCDD7AD3D79A2CA /* AppGroupStore.swift */; };
@@ -1194,6 +1195,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A1C0DE0100000000000000F1 /* UsageHybridViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageHybridViews.swift; sourceTree = "<group>"; };
 		0024821EF27E7A461509D10C /* MeetingActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingActivityAttributes.swift; sourceTree = "<group>"; };
 		016D2B4BBA74B1288077A913 /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
 		01952C2C099D7536A35E0A3D /* OnYourComputer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnYourComputer.swift; sourceTree = "<group>"; };
@@ -4136,6 +4138,7 @@
 				4F3231708C0334B13ACA2FC5 /* PhoneActionsSettingsSection.swift */,
 				41F892137D2ECA218AF0EF05 /* PlanCardViews.swift */,
 				1BBC678E465D3B17E1016460 /* PlanUsageViews.swift */,
+				A1C0DE0100000000000000F1 /* UsageHybridViews.swift */,
 				7F1CF8BF1B118A14501CAF25 /* PlatformSettingsView.swift */,
 				914FE83348400D7577B8EB07 /* PrewarmManagerView.swift */,
 				5F0B783316E0EAC2CEAE1883 /* PrivacySettingsView.swift */,
@@ -5476,6 +5479,7 @@
 				2346529B63A748FD42A5FE69 /* PlanSheetView.swift in Sources */,
 				EC861DF3232DC6396042B706 /* PlanThreadClient.swift in Sources */,
 				B87CA5FA8D5058713E8EAF49 /* PlanUsageViews.swift in Sources */,
+				A1C0DE0100000000000000F2 /* UsageHybridViews.swift in Sources */,
 				075CCBDF4F707DB924640E19 /* PlansListView.swift in Sources */,
 				9F807907EDD2ED5DC349DFA3 /* PlatformSettingsView.swift in Sources */,
 				403A0FBC6472ED035B06E385 /* PolishControls.swift in Sources */,
