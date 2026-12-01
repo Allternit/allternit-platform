@@ -652,9 +652,6 @@ struct MainBotSetupSheet: View {
                         BlockText("MAIN BOT", height: 26, isHeader: true)
                     }
                     stage
-                    Text("Your main bot sits at the top of the Bots rail and is your first stop for anything.")
-                        .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
                     VStack(spacing: 8) {
                         tile(id: "primary", title: "A://", subtitle: "Allternit's own main bot", bot: nil)
                         ForEach(bots) { bot in
@@ -695,6 +692,13 @@ struct MainBotSetupSheet: View {
                 .padding(.bottom, 16)
             }
             VStack(spacing: 8) {
+                // Pinned above the buttons so the whole line always shows.
+                Text("Your main bot sits at the top of the Bots rail and is your first stop for anything.")
+                    .font(.system(size: 14))
+                    .foregroundColor(Color("TextSecondary"))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
                 if done {
                     Label("Main bot set \u{00B7} Pinned to the top of the Bots rail.", systemImage: "checkmark.circle.fill")
                         .font(.system(size: 14, weight: .medium))
@@ -733,7 +737,7 @@ struct MainBotSetupSheet: View {
             RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color("FillNeutral"))
             Group {
                 if let bot = selectedBot {
-                    BotAvatarView(bot: bot, size: 132, live: true)
+                    BotAvatarView(bot: bot, size: 112, live: true)
                 } else {
                     AllternitOrbView(state: .idle, size: 96, label: "A://")
                 }
@@ -741,7 +745,7 @@ struct MainBotSetupSheet: View {
             .id(selectedId)
             .transition(.opacity)
         }
-        .frame(height: 190)
+        .frame(height: 150)
         .animation(.easeOut(duration: 0.18), value: selectedId)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Main bot look: \(selectedName)")
