@@ -82,6 +82,11 @@ struct CodeModeView: View {
 
     private var inThread: Bool { thread != nil }
 
+    /// FIX-1201 79: a new, empty session (Terminal from the chooser, or back
+    /// to Code from it) is the same Code screen as Code from Home: the GIZZI
+    /// CODE header and the home capsule, no "New session" title.
+    private var emptySession: Bool { thread != nil && activeSessionId == nil }
+
     /// Every Code-surface session, archived ones too (the sessions view's
     /// Archived filter), newest first.
     private var allCodeSessions: [AgentSession] {
@@ -268,12 +273,7 @@ struct CodeModeView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
-            } else if inThread && activeSessionId == nil {
-                // FEEDBACK 70: a new, empty session uses the standard header: the
-                // round ‹ (no inline "‹ Sessions" text) and the title beside it.
-                CodeGlassRoundButton(icon: "chevron.left", label: "Back to Sessions", action: backToSessions)
-                    .padding(.leading, 6)
-            } else if inThread {
+            } else if inThread && !emptySession {
                 // I21: "‹ Sessions" goes back to the sessions overview in one tap.
                 Button(action: backToSessions) {
                     HStack(spacing: 2) {
@@ -301,7 +301,7 @@ struct CodeModeView: View {
             // session ⋯ · Code⇄Terminal. The shell has none (Back instead).
             if !shellOpen {
                 PhoneHeaderCapsule(dark: darkChrome) {
-                    if inThread {
+                    if inThread && !emptySession {
                         // Panes belong to a session: only once the thread has one.
                         if activeSessionId != nil { panesMenu(ink: ink) }
                         // No ⋯ until the session exists (FEEDBACK 70).
@@ -313,7 +313,7 @@ struct CodeModeView: View {
                     }
                     // Code <-> Terminal, always visible (it left the composer).
                     CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)
-                    if !inThread {
+                    if !inThread || emptySession {
                         PhonePagesButton(mode: .code, tint: ink)
                     }
                 }
@@ -334,7 +334,7 @@ struct CodeModeView: View {
     private func headerTitle(ink: Color) -> some View {
         if shellOpen {
             ShellHeaderTitle(ink: ink)
-        } else if inThread {
+        } else if inThread && !emptySession {
             Menu {
                 // I21: jump to any session.
                 ForEach(codeSessions.prefix(15)) { session in
