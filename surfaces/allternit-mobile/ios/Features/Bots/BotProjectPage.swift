@@ -324,13 +324,14 @@ struct BotProjectPage: View {
                 hasActiveSession: false,
                 playGamesAnytime: true,
                 deck: .none,
-                onSend: { _ in attachments.clear(); send() },
+                onSend: { staged in send(staged) },
                 onStop: {},
                 onVoiceMode: toggleDictation,
                 placeholderOverride: "Ask Al or start a task…",
                 showsPermission: false,
-                showsAttach: false
+                showsAttach: true
             )
+            .onAppear { BotAttachmentUpload.bind(attachments) }
         }
     }
 
@@ -628,9 +629,11 @@ struct BotProjectPage: View {
         return "[Execute in \(mode.label) mode]\n\n\(text)"
     }
 
-    private func send() {
+    /// Files upload first and ride the send. The composer empties its strip as
+    /// this returns, so a send that fails (or never starts) puts them back.
+    private func send(_ staged: [StagedAttachment]) {
         let raw = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty, !sending else { return }
+        guard !raw.isEmpty, !sending else { Task { attachments.restore(staged) }; return }
         let text = decorated(raw)
         sending = true
         status = nil
@@ -641,14 +644,18 @@ struct BotProjectPage: View {
         Task {
             defer { sending = false }
             do {
+                let refs = try await BotAttachmentUpload.refs(for: staged, store: attachments)
                 // The folder goes on the request, never into the visible message.
                 try await BotModeClient.shared.sendToCoordinator(projectId: projectId, text: text,
-                                                                 workdir: ProjectFolderStore.shared.folder(for: projectId)?.path)
+                                                                 workdir: ProjectFolderStore.shared.folder(for: projectId)?.path,
+                                                                 attachments: refs)
+                attachments.release(staged.map(\.id))
                 await refresh()
             } catch {
                 messages.removeAll { $0.id == pending.id }
                 draft = raw
-                status = "Al didn't get that. Try sending it again."
+                attachments.restore(staged)
+                status = (error as? BotAttachmentUpload.Failure)?.errorDescription ?? "Al didn't get that. Try sending it again."
             }
         }
     }

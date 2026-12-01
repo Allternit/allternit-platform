@@ -519,12 +519,13 @@ struct ProjectDetailView: View {
                 isStreaming: false,
                 isSendDisabled: isSending,
                 hasActiveSession: false,
-                onSend: { _ in composerAttachments.clear(); sendToCoordinator() },
+                onSend: { staged in sendToCoordinator(staged) },
                 onStop: {},
                 onVoiceMode: toggleDictation,
                 placeholderOverride: "Ask your coordinator a question or start work…",
-                showsAttach: false
+                showsAttach: true
             )
+            .onAppear { BotAttachmentUpload.bind(composerAttachments) }
             HStack {
                 Spacer()
                 Button {
@@ -548,22 +549,28 @@ struct ProjectDetailView: View {
         .background(Color("BgPrimary"))
     }
 
-    private func sendToCoordinator() {
+    /// Files upload first and ride the send. The composer empties its strip as
+    /// this returns, so a send that fails (or never starts) puts them back.
+    private func sendToCoordinator(_ staged: [StagedAttachment]) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSending else { return }
+        guard !text.isEmpty, !isSending else { Task { composerAttachments.restore(staged) }; return }
         isSending = true
         composerError = nil
         draft = ""
         Task {
             defer { isSending = false }
             do {
+                let refs = try await BotAttachmentUpload.refs(for: staged, store: composerAttachments)
                 let id = try await ensureCoordinator()
-                try await BotModeClient.shared.sendToCoordinator(projectId: id, text: text)
+                try await BotModeClient.shared.sendToCoordinator(projectId: id, text: text, attachments: refs)
+                composerAttachments.release(staged.map(\.id))
                 section = .overview
                 await refreshCoordinator()
             } catch {
                 draft = text
-                composerError = "Your coordinator didn't get that. Try sending it again."
+                composerAttachments.restore(staged)
+                composerError = (error as? BotAttachmentUpload.Failure)?.errorDescription
+                    ?? "Your coordinator didn't get that. Try sending it again."
             }
         }
     }
