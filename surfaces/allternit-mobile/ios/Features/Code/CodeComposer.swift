@@ -249,6 +249,7 @@ private struct CodePromptEdge: View {
     @StateObject private var environmentStore = EnvironmentStore.shared
     @ObservedObject private var relay = RuntimeRelayStore.shared
     @ObservedObject private var terminalModel = TerminalModelStore.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showsRuntimeBrain = false
     @State private var showsComputer = false
 
@@ -335,6 +336,9 @@ private struct CodePromptEdge: View {
         .padding(.bottom, -18)
         .task { modelStore.fetchModelsIfNeeded() }
         .task(id: sessionId) { await terminalModel.load(sessionID: sessionId) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await terminalModel.load(sessionID: sessionId) } }
+        }
         .sheet(isPresented: $showsRuntimeBrain) {
             // The same Runtime and Brain sheet the main composer chip opens.
             RuntimeSheetView(botName: nil, terminalSessionId: sessionId, onSetUp: { showsRuntimeBrain = false; onPair() })

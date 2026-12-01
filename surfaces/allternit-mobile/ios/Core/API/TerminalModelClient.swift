@@ -110,6 +110,8 @@ final class TerminalModelStore: ObservableObject {
     @Published private(set) var error: String?
 
     private var switchID: String?
+    private var loading = false
+    private var lastLoad: Date?
     private var timeout: Task<Void, Never>?
     private let client = TerminalModelClient()
 
@@ -117,6 +119,10 @@ final class TerminalModelStore: ObservableObject {
     func load(sessionID id: String?) async {
         guard let id, !id.hasPrefix("temp-") else { reset(); return }
         if sessionID != id { reset(); sessionID = id }
+        // Screen appear, foreground and sheet open can land together: one GET.
+        if loading || (lastLoad.map { Date().timeIntervalSince($0) < 1 } ?? false) { return }
+        loading = true
+        defer { loading = false; lastLoad = Date() }
         if let state = try? await client.state(sessionID: id), sessionID == id { apply(state) }
         else if sessionID == id { isTerminal = false }
     }
