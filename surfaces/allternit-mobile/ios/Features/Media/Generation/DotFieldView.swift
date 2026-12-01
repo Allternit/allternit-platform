@@ -407,6 +407,7 @@ struct H1Setup {
 
 /// The H1 state for one view: which level shows, what shows under the wipe line, and each
 /// level painted once (D5). Never more than two bitmaps (the level above and below the line).
+@MainActor
 final class H1Engine {
     enum Prior: Equatable { case field, level(Int) }
 

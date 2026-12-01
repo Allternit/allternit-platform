@@ -219,10 +219,10 @@ struct GenerationProgressView: View {
 
 // MARK: - Pieces
 
-/// The 4 pt bar along the foot; nothing when no fraction is known. A pixel edge
+/// The 4 pt bar along the foot (shared with ByteLoadingView); nothing when no fraction is known. A pixel edge
 /// (12 x 2 cells of 2 pt, dithered by `DotFieldView.pixelEdge()`) rides the fill's
 /// leading edge; Reduce Motion drops the animation, not the edge.
-private struct ProgressBar: View {
+struct ProgressBar: View {
     let fraction: Double?
     let reduceMotion: Bool
     var rounded = false

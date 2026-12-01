@@ -80,6 +80,10 @@ struct ByteLoadingView: View {
             .overlay(Capsule().stroke(Color("BorderSubtle"), lineWidth: 1))
             .padding(.bottom, 14)
             }
+            if finished == nil, let fraction = progress?.fraction {
+                // H1: the same 4 pt pixel-edge bar as the generation card, along the foot.
+                VStack { Spacer(); ProgressBar(fraction: fraction, reduceMotion: reduceMotion) }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .ignore)
