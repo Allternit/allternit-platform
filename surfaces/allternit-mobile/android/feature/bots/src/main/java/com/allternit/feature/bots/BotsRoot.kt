@@ -20,6 +20,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -520,6 +521,11 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     var galleryPinned by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) }
     var galleryTab by remember { mutableStateOf(GalleryTab.BotTemplates) }
+    // 75: the gallery closes by the Templates chip again or the visible close button; typing reopens it.
+    var galleryHidden by remember { mutableStateOf(false) }
+    // 77: a tapped bot template opens its detail card; a tapped team opens the team sheet.
+    var detailTemplate by remember { mutableStateOf<AgentTemplate?>(null) }
+    var openTeam by remember { mutableStateOf<TeamTemplate?>(null) }
     // 68 drag: the dragged bot, its pointer position in root coordinates and each slot's bounds.
     var dragId by remember { mutableStateOf<String?>(null) }
     var dragPos by remember { mutableStateOf(Offset.Zero) }
@@ -567,7 +573,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     }
     // Bots home E always: with no session rows the page shows one calm row and the templates, never a whole-page empty state.
     val showsEmpty = bots.none { !it.isMainBot } && !store.agentsLoading && needle.isEmpty()
-    val galleryOpen = galleryPinned || typing
+    val galleryOpen = !galleryHidden && (galleryPinned || typing)
     LaunchedEffect(showsEmpty, galleryOpen) {
         if ((showsEmpty || galleryOpen) && templates.isEmpty()) {
             // Offline or an empty answer: the bundled template catalog, so the gallery never shows no rows.
@@ -647,8 +653,9 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                     tab = galleryTab, onTab = { galleryTab = it },
                     botTemplates = templates, teams = teams, routines = routines.filter { it.isEnabled },
                     botName = { id -> bots.firstOrNull { it.id == id }?.displayName },
-                    onBotTemplate = ::createFromTemplate,
-                    onTeam = { templatesOpen = true },
+                    onBotTemplate = { detailTemplate = it },
+                    onTeam = { openTeam = it },
+                    onClose = { galleryPinned = false; galleryHidden = true },
                     onRoutine = { r -> r.agentId?.let { nav.open(BotRoute.Chat(it, null)) } },
                 )
             }
@@ -719,7 +726,8 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                 BotComposerSpec(
                     placeholder = selected?.let { "Ask ${it.displayName} to…" } ?: "e.g. Get the pricing page ready for Monday and check we still beat Lambda on H100s…",
                     sendDisabled = busy, prefill = prefill, onPrefillConsumed = { prefill = null }, onSend = ::send,
-                    onTemplates = { galleryPinned = !galleryPinned }, onTyping = { typing = it },
+                    onTemplates = { if (galleryOpen) { galleryPinned = false; galleryHidden = true } else { galleryHidden = false; galleryPinned = true } },
+                    onTyping = { typing = it; if (it) galleryHidden = false },
                 ),
             )
             hint?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 18.dp).testTag("botsLaunchHint")) }
@@ -758,6 +766,10 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         openPicker = newBotPicker,
         onCreated = { ids -> newBotOpen = false; newBotPicker = false; scope.launch { store.refreshAll(); ids.firstOrNull()?.let { nav.open(BotRoute.Chat(it, null)) } } },
     )
+    detailTemplate?.let { t ->
+        BotTemplateDetailSheet(t, BundledTemplates.get(appContext).bots.firstOrNull { BundledTemplates.ID_PREFIX + it.id == t.id }, onDismiss = { detailTemplate = null }) { detailTemplate = null; createFromTemplate(t) }
+    }
+    openTeam?.let { t -> TeamTemplateSheet(t, BundledTemplates.get(appContext), remember(store) { TeamStarter { store.refreshAgents() } }, onDismiss = { openTeam = null }) }
     if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }) { t -> templatesOpen = false; createFromTemplate(t) }
     templateError?.let { msg ->
         LibrarySheet(title = "Couldn't create the bot", testTag = "botsTemplateError", onDismiss = { templateError = null }, trailing = LibrarySheetAction("OK", bold = true) { templateError = null }) {
@@ -925,16 +937,22 @@ private fun BotsHomeGallery(
     botName: (String) -> String?,
     onBotTemplate: (AgentTemplate) -> Unit, onTeam: (TeamTemplate) -> Unit, onRoutine: (AutomationRoutine) -> Unit,
     showTabs: Boolean = true,
+    onClose: (() -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
-    data class Card(val key: String, val title: String, val sub: String, val onClick: () -> Unit)
+    val bundled = BundledTemplates.cached()
+    data class Card(val key: String, val title: String, val sub: String, val chip: String?, val color: Color?, val team: Boolean, val onClick: () -> Unit)
     val cards = when (tab) {
-        GalleryTab.BotTemplates -> botTemplates.map { t -> Card("t${t.id}", t.name, t.description, { onBotTemplate(t) }) }
-        GalleryTab.Marketplace -> teams.map { t -> Card("m${t.id}", t.title, "${t.botIds.size} bot${if (t.botIds.size == 1) "" else "s"} \u00B7 ${t.tagline}", { onTeam(t) }) }
-        GalleryTab.Routines -> routines.map { r -> Card("r${r.id}", r.name, r.agentId?.let(botName) ?: "Routine", { onRoutine(r) }) }
+        GalleryTab.BotTemplates -> botTemplates.map { t ->
+            val b = bundled?.bots?.firstOrNull { BundledTemplates.ID_PREFIX + it.id == t.id }
+            Card("t${t.id}", t.name, t.description, t.category?.takeIf { it.isNotBlank() }, b?.color?.let(::parseHex), false, { onBotTemplate(t) })
+        }
+        GalleryTab.Marketplace -> teams.map { t -> Card("m${t.id}", t.title, "${t.botIds.size} bot${if (t.botIds.size == 1) "" else "s"} \u00B7 ${t.tagline}", null, null, true, { onTeam(t) }) }
+        GalleryTab.Routines -> routines.map { r -> Card("r${r.id}", r.name, r.agentId?.let(botName) ?: "Routine", null, null, false, { onRoutine(r) }) }
     }
     Column(Modifier.fillMaxWidth().testTag("botsGallery").padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (showTabs) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        if (showTabs) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
             GalleryTab.values().forEach { t ->
                 val on = t == tab
                 Text(
@@ -943,6 +961,11 @@ private fun BotsHomeGallery(
                         .clickable(role = Role.Tab, onClickLabel = t.label) { onTab(t) }.padding(horizontal = 14.dp).wrapContentHeight(Alignment.CenterVertically),
                 )
             }
+          }
+          if (onClose != null) Box(
+            Modifier.size(44.dp).testTag("botsGalleryClose").clickable(role = Role.Button, onClickLabel = "Close templates", onClick = onClose),
+            contentAlignment = Alignment.Center,
+          ) { Icon(painterResource(DesignR.drawable.ph_x), null, tint = c.textSecondary, modifier = Modifier.size(16.dp)) }
         } else Text("Start from a template", color = c.textTertiary, fontSize = 13.sp, modifier = Modifier.heightIn(min = 36.dp).wrapContentHeight(Alignment.CenterVertically))
         if (cards.isEmpty()) Text(
             when (tab) { GalleryTab.BotTemplates -> "No bot templates yet"; GalleryTab.Marketplace -> "No team templates yet"; GalleryTab.Routines -> "No routines are on yet" },
@@ -951,14 +974,21 @@ private fun BotsHomeGallery(
         cards.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { card ->
+                    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    val pressed by src.collectIsPressedAsState()
                     Column(
-                        Modifier.weight(1f).heightIn(min = 92.dp).clip(RoundedCornerShape(16.dp)).background(c.fillNeutral).testTag("botsGalleryCard${card.key}")
-                            .clickable(role = Role.Button, onClickLabel = card.title, onClick = card.onClick).padding(12.dp),
+                        Modifier.weight(1f).heightIn(min = 92.dp).clip(RoundedCornerShape(14.dp)).background(if (pressed) c.fillNeutral else c.bgPrimary)
+                            .border(1.dp, c.borderSubtle, RoundedCornerShape(14.dp)).testTag("botsGalleryCard${card.key}")
+                            .clickable(interactionSource = src, indication = null, role = Role.Button, onClickLabel = card.title, onClick = card.onClick).padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(painterResource(DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
-                        Text(card.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(card.color ?: c.fillNeutral), contentAlignment = Alignment.Center) {
+                            if (card.color != null) Text(card.title.take(1).uppercase(), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            else Icon(painterResource(if (card.team) DesignR.drawable.ph_users_three else DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
+                        }
+                        Text(card.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (card.sub.isNotEmpty()) Text(card.sub, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        card.chip?.let { Text(it, color = c.textSecondary, fontSize = 11.sp, modifier = Modifier.clip(CircleShape).background(c.fillNeutral).padding(horizontal = 8.dp, vertical = 2.dp)) }
                     }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -1104,4 +1134,39 @@ internal fun LibrarySpinnerBox() = com.allternit.feature.artifacts.LibrarySpinne
  */
 object BotRosterPositions {
     val faces: SnapshotStateMap<String, androidx.compose.ui.geometry.Rect> = androidx.compose.runtime.mutableStateMapOf()
+}
+
+private fun parseHex(h: String): Color? = runCatching { Color(android.graphics.Color.parseColor(h)) }.getOrNull()
+
+/** 77: the bot template's detail card (Desktop TemplateGallery detail): hero, what it does, tools, routines, example prompts, "Use template". */
+@Composable
+private fun BotTemplateDetailSheet(t: AgentTemplate, b: BundledBotTemplate?, onDismiss: () -> Unit, onUse: () -> Unit) {
+    val c = AllternitTheme.colors
+    LibrarySheet(title = t.name, testTag = "botTemplateDetail", onDismiss = onDismiss, leading = LibrarySheetAction("Close", onClick = onDismiss)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(72.dp).clip(RoundedCornerShape(22.dp)).background(b?.color?.let(::parseHex) ?: c.fillNeutral), contentAlignment = Alignment.Center) {
+                    Text(t.name.take(1).uppercase(), color = if (b?.color != null) Color.White else c.textPrimary, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text(t.name, color = c.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                if (t.description.isNotEmpty()) Text(t.description, color = c.textSecondary, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                t.category?.takeIf { it.isNotBlank() }?.let { Text(it, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.clip(CircleShape).background(c.fillNeutral).padding(horizontal = 10.dp, vertical = 3.dp)) }
+            }
+            val detailSections = mutableListOf<Pair<String, List<String>>>()
+            if (b != null) {
+                if (b.routineLabels.isNotEmpty()) detailSections += "Routines" to b.routineLabels
+                if (b.tools.isNotEmpty()) detailSections += "Tools" to b.tools.map { it.replace('_', ' ') }
+                if (b.starterPrompts.isNotEmpty()) detailSections += "Try asking" to b.starterPrompts
+            }
+            detailSections.forEach { (head, lines) ->
+                Text(head, color = c.textTertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                lines.forEach { Text(it, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 2.dp)) }
+            }
+            Box(
+                Modifier.padding(top = 16.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(c.textPrimary).testTag("botTemplateUse")
+                    .clickable(role = Role.Button, onClickLabel = "Use template", onClick = onUse),
+                contentAlignment = Alignment.Center,
+            ) { Text("Use template", color = c.bgPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+        }
+    }
 }

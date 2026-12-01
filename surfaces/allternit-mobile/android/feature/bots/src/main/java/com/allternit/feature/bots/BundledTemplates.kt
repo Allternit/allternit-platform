@@ -40,7 +40,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** A bot template from the bundled catalog (`meet-bot-catalog.json`, the same asset onboarding reads). */
-data class BundledBotTemplate(val id: String, val name: String, val tagline: String, val category: String, internal val createBody: JsonObject?)
+data class BundledBotTemplate(
+    val id: String, val name: String, val tagline: String, val category: String, internal val createBody: JsonObject?,
+    /** Avatar accent from the catalog (`#rrggbb`), null = neutral. */
+    val color: String? = null,
+    val starterPrompts: List<String> = emptyList(),
+    val routineLabels: List<String> = emptyList(),
+    val tools: List<String> = emptyList(),
+)
 
 data class BundledPlanStep(
     val id: String, val title: String, val botId: String, val approvalGate: Boolean,
@@ -105,7 +112,12 @@ object BundledTemplates {
         val root = text?.let { runCatching { ApiJson.default.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return Catalog(emptyList(), emptyList())
         val bots = root.list("templates").mapNotNull { o ->
             val id = o.str("id") ?: return@mapNotNull null
-            BundledBotTemplate(id, o.str("name") ?: id, o.str("tagline").orEmpty(), o.str("category") ?: "ops", o["createBody"] as? JsonObject)
+            BundledBotTemplate(
+                id, o.str("name") ?: id, o.str("tagline").orEmpty(), o.str("category") ?: "ops", o["createBody"] as? JsonObject,
+                color = o.str("color"), starterPrompts = strings(o["starterPrompts"]),
+                routineLabels = o.list("routines").mapNotNull { r -> (r.str("title") ?: r.str("label"))?.takeIf { it.isNotEmpty() } },
+                tools = strings((o["createBody"] as? JsonObject)?.get("tools")),
+            )
         }.filter { it.createBody != null }
         val teams = root.list("teams").mapNotNull { o ->
             val id = o.str("id") ?: return@mapNotNull null
