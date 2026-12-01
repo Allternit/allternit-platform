@@ -63,7 +63,7 @@ struct SessionOverviewView: View {
 
     private var title: String {
         switch mode {
-        case .code: return "Code"
+        case .code: return "Sessions"
         case .aci: return "Agent runs"
         case .home: return "Sessions"
         case .bots: return "Chats"

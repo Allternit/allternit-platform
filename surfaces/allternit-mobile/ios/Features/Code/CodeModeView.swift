@@ -268,6 +268,11 @@ struct CodeModeView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
+            } else if inThread && activeSessionId == nil {
+                // FEEDBACK 70: a new, empty session uses the standard header: the
+                // round ‹ (no inline "‹ Sessions" text) and the title beside it.
+                CodeGlassRoundButton(icon: "chevron.left", label: "Back to Sessions", action: backToSessions)
+                    .padding(.leading, 6)
             } else if inThread {
                 // I21: "‹ Sessions" goes back to the sessions overview in one tap.
                 Button(action: backToSessions) {
@@ -299,7 +304,8 @@ struct CodeModeView: View {
                     if inThread {
                         // Panes belong to a session: only once the thread has one.
                         if activeSessionId != nil { panesMenu(ink: ink) }
-                        sessionActionsMenu(ink: ink)
+                        // No ⋯ until the session exists (FEEDBACK 70).
+                        if activeSessionId != nil { sessionActionsMenu(ink: ink) }
                     } else {
                         // The Code sessions view, grown out of this icon.
                         CodeSessionsButton(tint: darkChrome ? .white : ink) { openSessionsView() }
@@ -346,7 +352,7 @@ struct CodeModeView: View {
                 HStack(spacing: 5) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(threadTitle)
-                            .font(.system(size: 15, weight: .semibold, design: terminalLook ? .monospaced : .default))
+                            .font(.system(size: 15, weight: .semibold, design: terminalLook && activeSessionId != nil ? .monospaced : .default))
                             .foregroundColor(ink)
                             .lineLimit(1)
                             .truncationMode(.tail)
