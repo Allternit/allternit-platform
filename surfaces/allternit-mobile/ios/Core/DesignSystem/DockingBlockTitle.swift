@@ -272,6 +272,11 @@ struct DockingTitleScrollView<Content: View>: View {
     @State private var leadEnd: CGFloat = 0
     /// Width of the nav bar's trailing items from its edge (measured), 0 = none.
     @State private var measuredTrail: CGFloat = 0
+    /// Top of the inline nav bar in window y (measured), nil until measured.
+    /// Its controls sit in the 44 pt row under it. On iOS 26 the bar is taller
+    /// than that row, so `safeTop - 22` put the docked title ~10 pt below the
+    /// back button and the capsule (FEEDBACK 53).
+    @State private var barTopWindow: CGFloat?
     @Environment(\.dockTrailingReserve) private var trailingReserveOverride
     @Environment(\.dockLeadingReserve) private var leadingReserveOverride
     @Environment(\.layoutDirection) private var layoutDirection
@@ -359,7 +364,8 @@ struct DockingTitleScrollView<Content: View>: View {
                         }
                     }
 
-                titleLayer(frame: f, width: geo.size.width, safeTop: safeTop)
+                titleLayer(frame: f, width: geo.size.width, safeTop: safeTop,
+                           layerTop: geo.frame(in: .global).minY - safeTop)
             }
             .background(Color("BgPrimary").ignoresSafeArea())
             .preference(key: ScrollOffsetKey.self, value: max(0, offset))
@@ -367,7 +373,8 @@ struct DockingTitleScrollView<Content: View>: View {
         .modifier(DockNavChrome(enabled: usesNavBar))
         .background {
             if usesNavBar {
-                DockLeadProbe(onChange: { leadEnd = $0 }, onTrailing: { measuredTrail = $0 })
+                DockLeadProbe(onChange: { leadEnd = $0 }, onTrailing: { measuredTrail = $0 },
+                              onBarTop: { barTopWindow = $0 })
             }
         }
         // One soft tap when the title lands in the bar. Nothing replays on
@@ -453,12 +460,16 @@ struct DockingTitleScrollView<Content: View>: View {
     }
 
     @ViewBuilder
-    private func titleLayer(frame f: DockMath.Frame, width: CGFloat, safeTop: CGFloat) -> some View {
-        // The layer starts at the top of the safe-area-extended frame. The
-        // inline nav bar ends where the safe area does (safeTop), so its centre
-        // is 22 above that.
+    private func titleLayer(frame f: DockMath.Frame, width: CGFloat, safeTop: CGFloat, layerTop: CGFloat) -> some View {
+        // The layer starts at the top of the safe-area-extended frame
+        // (`layerTop`, window y). The inline nav bar's controls sit in the
+        // 44 pt row at the bar's top, so their centre is the bar's top + 22.
+        // That equals safeTop - 22 only where the bar is exactly 44 pt tall
+        // (iOS 17/18); on iOS 26 the bar is taller (FEEDBACK 53), so it is
+        // measured, with safeTop - 22 until the probe reports.
         let barCenter: CGFloat = {
             if case .overlay(let c, _) = chrome { return c }
+            if let top = barTopWindow { return top - layerTop + 22 }
             return safeTop - 22
         }()
         let rtl = layoutDirection == .rightToLeft
@@ -472,16 +483,22 @@ struct DockingTitleScrollView<Content: View>: View {
         // the Canvas would clip them.
         let lift = max(0, 38 - barCenter)
         let hc = barCenter + lift
-        let top = hc + 22 + 8
+        // The bar's bottom edge: the nav bar ends where the safe area does,
+        // which can be below its 44 pt control row; an overlay bar is that row.
+        let barBottom = usesNavBar ? max(hc + 22, safeTop + lift) : hc + 22
+        let top = barBottom + 8
         let hairline = f.docked
         let titleH = layout.titleHeight
         let bigH = PolishTokens.bigHeight
         ZStack(alignment: .topLeading) {
-            if usesNavBar {
-                // The bar's fill: content scrolling under the (transparent) bar
-                // stays hidden behind the docked title.
-                Color("BgPrimary").frame(width: width, height: hc + 22)
-            }
+            // The bar's fill: content scrolling under the (transparent) bar
+            // stays hidden behind the docked title. An overlay header (‹ and
+            // the capsule, drawn above the page) gets the same fill over the
+            // part of the bar inside the page, so cards never scroll through
+            // the clock or under the title (FEEDBACK 47).
+            Color("BgPrimary")
+                .frame(width: width, height: max(0, barBottom - lift))
+                .offset(y: lift)
             // Band holds the waiting letters and collapses over t .82 to 1.
             let bandH = (titleH + PolishTokens.bandPad) * f.bandFactor
             LinearGradient(stops: [.init(color: Color("BgPrimary"), location: 0.8),
@@ -525,7 +542,7 @@ struct DockingTitleScrollView<Content: View>: View {
                     .accessibilityHidden(true)
             }
             Rectangle().fill(PolishTokens.glassBorder).frame(width: width, height: 0.5)
-                .offset(y: hc + 22).opacity(hairline ? 1 : 0)
+                .offset(y: barBottom).opacity(hairline ? 1 : 0)
         }
         .frame(width: width, alignment: .topLeading)
         .animation(.easeInOut(duration: 0.2), value: f.reducedDone)
@@ -802,6 +819,8 @@ private struct DockLeadProbe: UIViewRepresentable {
     var onChange: (CGFloat) -> Void
     /// Width of the trailing items from the bar's trailing edge (0 = none).
     var onTrailing: (CGFloat) -> Void = { _ in }
+    /// The bar's top edge in window y (FEEDBACK 53).
+    var onBarTop: (CGFloat) -> Void = { _ in }
 
     func makeUIView(context: Context) -> ProbeView {
         let v = ProbeView()
@@ -809,17 +828,21 @@ private struct DockLeadProbe: UIViewRepresentable {
         v.isAccessibilityElement = false
         v.onChange = onChange
         v.onTrailing = onTrailing
+        v.onBarTop = onBarTop
         return v
     }
     func updateUIView(_ uiView: ProbeView, context: Context) {
         uiView.onChange = onChange
         uiView.onTrailing = onTrailing
+        uiView.onBarTop = onBarTop
         uiView.schedule()
     }
 
     final class ProbeView: UIView {
         var onChange: ((CGFloat) -> Void)?
         var onTrailing: ((CGFloat) -> Void)?
+        var onBarTop: ((CGFloat) -> Void)?
+        private var lastBarTop: CGFloat = -1
         private var last: CGFloat = -1
         private var lastTrail: CGFloat = -1
         private var pending = 0
@@ -863,6 +886,14 @@ private struct DockLeadProbe: UIViewRepresentable {
 
         private func measure() {
             guard window != nil, let bar = navBar() else { return }
+            // The bar's top in window y: its controls sit in the 44 pt row there.
+            if !bar.isHidden, bar.window != nil {
+                let barTop = (bar.convert(bar.bounds, to: nil).minY * 2).rounded() / 2
+                if barTop != lastBarTop {
+                    lastBarTop = barTop
+                    onBarTop?(barTop)
+                }
+            }
             var edge: CGFloat = 0
             // Leftmost x of the trailing controls, in this view's x.
             var trailStart: CGFloat = .infinity
