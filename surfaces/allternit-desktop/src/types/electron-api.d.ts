@@ -56,6 +56,9 @@ export interface BackendAPI {
   onDownloadProgress(handler: (progress: { stage: string; percent: number }) => void): () => void;
 }
 
+/** Cloud (Clerk) sign-in state from `auth.getCloudState()` / `auth.onCloudStateChanged()`. */
+export type CloudSessionState = 'signed_in' | 'renewing' | 'reconnect' | 'signed_out';
+
 export type S1Backend = 'laya_bundled' | 'system_one_local' | 'auto';
 
 export interface LayaCheckpoint {
@@ -225,7 +228,10 @@ export interface AuthAPI {
   forgetAccount(userId: string): Promise<void>;
   signOut(): Promise<void>;
   hardSignOut(): Promise<void>;
-  getClerkToken(): Promise<string | null>;
+  getClerkToken(options?: { maxWaitMs?: number }): Promise<string | null>;
+  getCloudState?(): Promise<CloudSessionState>;
+  onCloudStateChanged?(handler: (state: CloudSessionState) => void): () => void;
+  reconnectCloud?(): Promise<{ ok: true } | { ok: false; error: string }>;
   onSessionUpdated?(handler: (session: { userId: string; userEmail: string }) => void): () => void;
 }
 

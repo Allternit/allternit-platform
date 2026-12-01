@@ -47,7 +47,12 @@ import {
   type PairingState,
 } from './pairing-state.js';
 import { renderPairingCard, type PairingComputerInfo } from './startup-page.js';
-import { ClerkTokenBroker } from './clerk-token-broker.js';
+import {
+  ClerkTokenBroker,
+  cloudSessionState,
+  RECONNECT_AFTER_FAILURES,
+  type CloudSessionState,
+} from './clerk-token-broker.js';
 import {
   clerkFrontendApiHost,
   clerkSessionFromJwtPayload,
@@ -70,6 +75,8 @@ const HEARTBEAT_INTERVAL_MS = 45 * 1000;
 // renderer's value is decorative on Desktop (main injects credentials).
 const REQUEST_CLERK_WAIT_MS = 4_000;
 const RENDERER_CLERK_WAIT_MS = 1_500;
+/** Pushed to every app window when the cloud (Clerk) sign-in state changes. */
+export const CLOUD_STATE_CHANNEL = 'auth:cloud-state-changed';
 // One-shot flows that need a real token wait out a full hidden refresh.
 export const FULL_CLERK_REFRESH_WAIT_MS = 25_000;
 const LOCAL_STORAGE_HEADER = 'allternit-local-aes-gcm-v1\n';
@@ -358,6 +365,14 @@ export class DesktopAuthManager {
   private readonly internalServiceTokenPath = path.join(app.getPath('userData'), 'auth', 'internal-service-token');
   private readonly legacySessionPath = path.join(app.getPath('userData'), 'auth', 'desktop-session.json');
   private readonly accountsPath = path.join(app.getPath('userData'), 'auth', 'desktop-accounts.json');
+  /**
+   * The Clerk session id (never the token) of the cloud sign-in, sealed like
+   * the runtime identity, so the windowless refresh works after a restart.
+   */
+  private readonly clerkSessionPath = path.join(app.getPath('userData'), 'auth', 'clerk-session.json');
+  private lastCloudState: CloudSessionState | null = null;
+  /** In-memory copy of the sealed file (undefined = not read yet). */
+  private storedClerkSession: { sessionId: string; organizationId: string | null; userId: string } | null | undefined;
   private signInResolver: ((session: DesktopAuthSession) => void) | null = null;
   private signInRejecter: ((error: Error) => void) | null = null;
   private startupGateResolver: ((session: DesktopAuthSession) => void) | null = null;
@@ -379,8 +394,16 @@ export class DesktopAuthManager {
     refresh: () => this.refreshClerkToken(),
     expiresAt: jwtExpiresAt,
     onFailure: (error, retryInMs) => {
-      log.warn(`[Auth] Could not refresh Clerk session token (next try in ${Math.round(retryInMs / 1000)}s):`, error);
+      const message = `[Auth] Could not refresh Clerk session token (next try in ${Math.round(retryInMs / 1000)}s):`;
+      // Past the reconnect point the renderer already shows Reconnect; keep
+      // the background retries out of the warning log.
+      if (this.clerkTokens.snapshot().failures <= RECONNECT_AFTER_FAILURES) log.warn(message, error);
+      else log.debug(message, error instanceof Error ? error.message : error);
     },
+    onToken: (token) => this.persistClerkSession(token),
+    onChange: () => this.broadcastCloudState(),
+    // Retry on its own only while paired and not mid-pairing.
+    retryInBackground: () => Boolean(this.session) && !this.pendingPairing,
   });
 
   constructor() {
@@ -429,7 +452,13 @@ export class DesktopAuthManager {
 
     // The renderer asks on every runtime API call; Electron main injects the
     // real credentials, so this must never hold a request up.
-    ipcMain.handle('auth:get-clerk-token', () => this.getClerkToken(RENDERER_CLERK_WAIT_MS));
+    // An optional { maxWaitMs } (capped at a full refresh) lets a renderer that
+    // needs a real token wait out one refresh instead of failing at 1.5 s.
+    ipcMain.handle('auth:get-clerk-token', (_event, options?: { maxWaitMs?: unknown }) => {
+      const asked = typeof options?.maxWaitMs === 'number' && Number.isFinite(options.maxWaitMs) ? options.maxWaitMs : RENDERER_CLERK_WAIT_MS;
+      return this.getClerkToken(Math.min(Math.max(asked, 0), FULL_CLERK_REFRESH_WAIT_MS));
+    });
+    ipcMain.handle('auth:get-cloud-state', () => this.getCloudState());
     ipcMain.handle('auth:reconnect-cloud', () => this.reconnectCloud());
 
     ipcMain.handle('auth:clerk-error', (_event, message: string) => {
@@ -466,6 +495,9 @@ export class DesktopAuthManager {
     }
     this.scheduleHeartbeat();
     this.connectRuntimeRelay();
+    // Warm the cloud sign-in now (one Frontend API call with the saved
+    // session id) so the first view after launch does not see "signed out".
+    void this.clerkTokens.get(0);
     void this.refreshSessionIfNeeded()
       .then(() => this.sendHeartbeat())
       .catch((error) => {
@@ -1179,6 +1211,76 @@ export class DesktopAuthManager {
   }
 
   /**
+   * The cloud (Clerk) sign-in state for the renderer: signed_in, renewing (a
+   * refresh is pending or in flight for a paired device), reconnect (refresh
+   * keeps failing; reconnectCloud() is needed) or signed_out (not paired).
+   * Asking starts a refresh when none is running and no backoff holds it.
+   */
+  getCloudState(): CloudSessionState {
+    if (this.session) void this.clerkTokens.get(0);
+    return cloudSessionState({ paired: Boolean(this.session), ...this.clerkTokens.snapshot() });
+  }
+
+  private broadcastCloudState(): void {
+    const state = cloudSessionState({ paired: Boolean(this.session), ...this.clerkTokens.snapshot() });
+    if (state === this.lastCloudState) return;
+    const previous = this.lastCloudState;
+    this.lastCloudState = state;
+    if (previous !== null) log.info(`[Auth] Cloud sign-in state: ${previous} -> ${state}`);
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed() || window === this.authWindow) continue;
+      window.webContents.send(CLOUD_STATE_CHANNEL, state);
+    }
+  }
+
+  /** Seal the token's session id (not the token) when it changes. Never logs it. */
+  private persistClerkSession(token: string): void {
+    const payload = decodeJwtPayload(token);
+    const info = clerkSessionFromJwtPayload(payload);
+    const userId = typeof payload?.sub === 'string' ? payload.sub : null;
+    if (!info || !userId) return;
+    const stored = this.readStoredClerkSession();
+    if (stored && stored.sessionId === info.sessionId && stored.organizationId === info.organizationId && stored.userId === userId) return;
+    const next = { sessionId: info.sessionId, organizationId: info.organizationId, userId };
+    try {
+      fs.mkdirSync(path.dirname(this.clerkSessionPath), { recursive: true });
+      fs.writeFileSync(this.clerkSessionPath, this.encodeSecret(JSON.stringify(next), this.clerkSessionPath), { mode: 0o600 });
+      this.storedClerkSession = next;
+    } catch (error) {
+      log.warn('[Auth] Could not save the cloud sign-in for the next launch:', error instanceof Error ? error.name : 'error');
+    }
+  }
+
+  private readStoredClerkSession(): { sessionId: string; organizationId: string | null; userId: string } | null {
+    if (this.storedClerkSession !== undefined) return this.storedClerkSession;
+    if (!fs.existsSync(this.clerkSessionPath)) return (this.storedClerkSession = null);
+    try {
+      const parsed = JSON.parse(this.decodeSecret(fs.readFileSync(this.clerkSessionPath))) as Record<string, unknown>;
+      const sessionId = typeof parsed.sessionId === 'string' && /^sess_[A-Za-z0-9]+$/.test(parsed.sessionId) ? parsed.sessionId : null;
+      const userId = typeof parsed.userId === 'string' ? parsed.userId : null;
+      if (!sessionId || !userId) throw new Error('Saved cloud sign-in is incomplete');
+      return (this.storedClerkSession = {
+        sessionId,
+        userId,
+        organizationId: typeof parsed.organizationId === 'string' ? parsed.organizationId : null,
+      });
+    } catch (error) {
+      // A locked Keychain: try again on the next refresh, keep the file.
+      if (error instanceof KeychainUnavailableError) return null;
+      log.warn('[Auth] Saved cloud sign-in is unreadable; removing it');
+      fs.rmSync(this.clerkSessionPath, { force: true });
+      return (this.storedClerkSession = null);
+    }
+  }
+
+  /** The saved session id, only for the account this device is paired to. */
+  private storedClerkSessionForPairedUser(): { sessionId: string; organizationId: string | null } | null {
+    const stored = this.readStoredClerkSession();
+    if (!stored || !this.session || stored.userId !== this.session.userId) return null;
+    return { sessionId: stored.sessionId, organizationId: stored.organizationId };
+  }
+
+  /**
    * Renews the cloud (Clerk) sign-in of the paired device without re-pairing.
    * Once Clerk's session has ended the hidden refresh can only time out, so
    * the user signs in again in the visible auth window. Only the account this
@@ -1249,9 +1351,11 @@ export class DesktopAuthManager {
    * same path forwardThroughAuthSession uses), keeping any rotated cookie.
    */
   private async refreshClerkTokenDirect(): Promise<string> {
+    // The cached token's session, or after a restart the sealed session id.
     const cached = this.clerkTokens.cachedToken();
-    const sessionInfo = clerkSessionFromJwtPayload(cached ? decodeJwtPayload(cached) : null);
-    if (!sessionInfo) throw new Error('no cached Clerk session token to refresh');
+    const sessionInfo = clerkSessionFromJwtPayload(cached ? decodeJwtPayload(cached) : null)
+      ?? this.storedClerkSessionForPairedUser();
+    if (!sessionInfo) throw new Error('no saved Clerk session to refresh');
     const frontendApiHost = this.clerkFrontendApiHost();
     if (!frontendApiHost) throw new Error('Clerk Frontend API host unknown');
     const request = clerkTokenRequest({
@@ -1463,6 +1567,7 @@ export class DesktopAuthManager {
       pending.resolve(this.toSession(identity));
       this.scheduleHeartbeat();
       this.connectRuntimeRelay();
+      this.broadcastCloudState();
       log.info('[Auth] Pairing exchange completed; identity saved for user', identity.userId);
       return true;
     } catch (error) {
@@ -1622,7 +1727,10 @@ export class DesktopAuthManager {
     }
     this.releaseRelayLock();
     fs.rmSync(this.identityPath, { force: true });
+    fs.rmSync(this.clerkSessionPath, { force: true });
+    this.storedClerkSession = null;
     this.removeDaemonIdentity();
+    this.clerkTokens.reset();
   }
 
   private connectRuntimeRelay(): void {
