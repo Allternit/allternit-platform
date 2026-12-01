@@ -341,7 +341,7 @@ private struct CodePromptEdge: View {
         }
         .sheet(isPresented: $showsRuntimeBrain) {
             // The same Runtime and Brain sheet the main composer chip opens.
-            RuntimeSheetView(botName: nil, terminalSessionId: sessionId, onSetUp: { showsRuntimeBrain = false; onPair() })
+            RuntimeSheetView(botName: nil, onSetUp: { showsRuntimeBrain = false; onPair() }, terminalSessionId: sessionId)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.hidden)
                 .presentationBackground(Color("BgPrimary"))
