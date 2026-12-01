@@ -3,6 +3,12 @@ import { Text } from '../../ink'
 import type { LocalJSXCommandCall } from '../../types/command.js'
 import {
   getProjectPad,
+  listProjectSessions,
+  attachProjectSession,
+  detachProjectSession,
+  listProjectThreads,
+  approvalLines,
+  approveThreadCurrent,
   listProjects,
   projectPadScope,
   PROJECT_STATE_LABELS,
@@ -72,7 +78,25 @@ function ProjectPadDetail({ project }: { project: Project }): React.ReactNode {
   const { data, error } = useLoaded(() => getProjectPad(projectPadScope(project.id)))
   if (error) return <Text dimColor>Couldn't load pad: {error}</Text>
   if (!data) return <Text dimColor>Loading pad…</Text>
-  return <PadText result={data} />
+  return (
+    <>
+      <ApprovalDetail project={project} />
+      <PadText result={data} />
+    </>
+  )
+}
+
+function ApprovalDetail({ project }: { project: Project }): React.ReactNode {
+  const { data } = useLoaded(async () => approvalLines(await listProjectThreads(project.id)))
+  return (
+    <>
+      {(data ?? []).map((l, i) => (
+        <Text key={i} color="suggestion">
+          {l.replace('PROJECT', project.id)}
+        </Text>
+      ))}
+    </>
+  )
 }
 
 async function load(): Promise<Project[]> {
@@ -84,7 +108,32 @@ async function load(): Promise<Project[]> {
   )
 }
 
-export const call: LocalJSXCommandCall = async (onDone, context) => {
+export const call: LocalJSXCommandCall = async (onDone, context, args) => {
+  const words = args.trim().split(/\s+/).filter(Boolean)
+  if (words.length) {
+    const [action, project, session, expected] = words
+    try {
+      let message: string
+      if (action === 'sessions' && project && words.length === 2) {
+        const sessions = await listProjectSessions(project)
+        message = sessions.map(s => `${s.sessionId} · thread ${s.threadId} · ${s.originSurface ?? 'unknown origin'} · ${s.name ?? ''}`).join('\n') || 'No sessions in this project.'
+      } else if (action === 'attach' && project && session && expected && words.length === 4) {
+        const r = await attachProjectSession(project, session, expected === 'null' ? null : expected)
+        message = `Attached ${r.sessionId} to ${r.projectId} · thread ${r.threadId}`
+      } else if (action === 'detach' && project && session && words.length === 3) {
+        const r = await detachProjectSession(project, session)
+        message = `Detached ${r.sessionId} · thread ${r.threadId}`
+      } else if (action === 'approve' && project && session && words.length === 3) {
+        message = await approveThreadCurrent(project, session)
+      } else {
+        message = 'Usage: /projects | /projects approve PROJECT THREAD | /projects sessions PROJECT | /projects attach PROJECT SESSION EXPECTED_PROJECT_OR_null | /projects detach PROJECT SESSION'
+      }
+      onDone(message, { display: 'system' })
+    } catch (error) {
+      onDone(`Project membership failed: ${error instanceof Error ? error.message : String(error)}. Refresh membership before retrying a conflict.`, { display: 'system' })
+    }
+    return null
+  }
   if (context.options?.isNonInteractiveSession) {
     const list = await load().catch((e: Error) => e)
     onDone(
@@ -94,8 +143,9 @@ export const call: LocalJSXCommandCall = async (onDone, context) => {
             await Promise.all(
               list.map(async p => {
                 const pad = await getProjectPad(projectPadScope(p.id)).catch(() => undefined)
+                const waiting = await listProjectThreads(p.id).then(approvalLines, () => [] as string[])
                 const head = `[${chip(p).text}] ${p.title}${p.nextAction ? ` — next: ${p.nextAction}` : ''}`
-                return pad ? [head, ...padLines(pad).map(l => `  ${l}`)].join('\n') : head
+                return [head, ...waiting.map(l => `  ${l.replace('PROJECT', p.id)}`), ...(pad ? padLines(pad).map(l => `  ${l}`) : [])].join('\n')
               }),
             )
           ).join('\n') || 'No projects yet.',

@@ -854,3 +854,78 @@ export const runSleepNow = () => gateway<{ accepted?: boolean; error?: string }>
 export const setSleepEnabled = (enabled: boolean) =>
   gateway<unknown>("/api/v1/memory/sleep/settings", { method: "PUT", body: JSON.stringify({ enabled }) })
 export const getSleepReport = (id: string) => gateway<{ cycle: unknown; report: unknown }>(`/api/v1/memory/sleep/cycles/${encodeURIComponent(id)}`)
+
+// Canonical project membership does not change an engine workspace/workdir.
+export type ProjectSessionMembership = {
+  sessionId: string
+  threadId: string
+  projectId: string | null
+  originSurface?: string
+  name?: string
+  status?: string
+  metadata?: Record<string, unknown>
+}
+export async function listProjectSessions(projectId: string): Promise<ProjectSessionMembership[]> {
+  const result = await gateway<{ sessions: ProjectSessionMembership[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/sessions`)
+  return result.sessions
+}
+export function attachProjectSession(projectId: string, sessionId: string, expectedProjectId: string | null): Promise<ProjectSessionMembership> {
+  return gateway(`/api/v1/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/attach`, {
+    method: "POST", body: JSON.stringify({ expectedProjectId }),
+  })
+}
+export function detachProjectSession(projectId: string, sessionId: string): Promise<ProjectSessionMembership> {
+  return gateway(`/api/v1/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" })
+}
+
+// Project threads and result approval (allternit-api thread_routes + project_session_routes).
+export type ProjectThread = {
+  id: string
+  title: string
+  status?: string
+  projectId?: string | null
+  resultRevision: number
+  approvedRevision: number | null
+  needsApproval: boolean
+  dependsOn: string[]
+  dependencyConditions: Record<string, "result" | "approval">
+}
+export async function listProjectThreads(projectId: string): Promise<ProjectThread[]> {
+  const r = await gateway<{ threads?: Partial<ProjectThread>[] }>(`/api/v1/threads?projectId=${encodeURIComponent(projectId)}`)
+  return (r.threads ?? []).map((t) => ({
+    ...(t as ProjectThread),
+    title: t.title ?? "Untitled thread",
+    resultRevision: t.resultRevision ?? 0,
+    approvedRevision: t.approvedRevision ?? null,
+    needsApproval: t.needsApproval === true,
+    dependsOn: t.dependsOn ?? [],
+    dependencyConditions: t.dependencyConditions ?? {},
+  }))
+}
+export function threadsNeedingApproval(threads: ProjectThread[]): ProjectThread[] {
+  return threads.filter((t) => t.needsApproval)
+}
+export function approveResult(threadId: string, resultRevision: number): Promise<{ threadId: string; approved: true }> {
+  return gateway(`/api/v1/threads/${encodeURIComponent(threadId)}/approve-result`, {
+    method: "POST", body: JSON.stringify({ resultRevision }),
+  })
+}
+/** Approve the thread's current result, re-reading it first so a stale revision is never sent. */
+export async function approveThreadCurrent(projectId: string, threadId: string): Promise<string> {
+  const t = (await listProjectThreads(projectId)).find((x) => x.id === threadId)
+  if (!t) return `No thread ${threadId} in project ${projectId}.`
+  if (!t.needsApproval) return `Thread "${t.title}" is not waiting for approval.`
+  try {
+    await approveResult(t.id, t.resultRevision)
+  } catch (e) {
+    const m = String((e as Error)?.message)
+    if (/ failed: 403\b/.test(m)) return "Sign in to Allternit to approve (gizzi login). A bot or API key cannot approve."
+    if (/ failed: 409\b/.test(m)) return `The result of "${t.title}" changed or is missing. Review the latest result and run approve again.`
+    throw e
+  }
+  const left = threadsNeedingApproval(await listProjectThreads(projectId))
+  return `Approved "${t.title}" (revision ${t.resultRevision}). ${left.length ? `Still waiting: ${left.map((x) => x.title).join(", ")}` : "Nothing else is waiting for approval."}`
+}
+export function approvalLines(threads: ProjectThread[]): string[] {
+  return threadsNeedingApproval(threads).map((t) => `Needs your approval: ${t.title} (${t.id}) — /projects approve PROJECT ${t.id}`)
+}

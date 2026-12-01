@@ -100,14 +100,16 @@ If two devices edit the same pad within a second, the last save wins.
 
 ## Phone and iPhone
 
-On ai.allternit.com and the m.allternit.com app the pad has two columns, and controls are at least 44 pixels tall. **Customize** opens as a bottom sheet. There is no preview pane in **List**. Edit buttons stay on each tile.
+On ai.allternit.com and the m.allternit.com app the pad has two columns, and controls are at least 44 pixels tall. **Customize** opens as a full-screen workspace pane with Back and a section picker. There is no preview pane in **List**. Edit buttons stay on each tile.
 
 The iPhone app shows the same covers and pad inside a project. **Edit** opens a sheet with a list: move, delete and a size picker for each tile. It does not use free drag. The iPhone app adds no new tab. Project folder looks are set from the project's menu.
 
-The Android app is the m.allternit.com app, so it matches the phone layout.
+The Android app is native Jetpack Compose. It uses its native project and customization screens; the separate m.allternit.com PWA uses the shared web phone layout.
 
 ## Gizzi Code
 
 A terminal has no tiles. `/projects` in Gizzi Code opens a project and prints its notes, checklist, links and latest thread titles as text. A project with no pad prints "No pad yet". Covers do not apply.
 
 See [Customize project and folder icons](/guides/project-appearance) for covers and [Project appearance contracts](/architecture/project-appearance) for the API.
+
+For the grouped controls and pane behavior, see [Customize a project](/guides/project-customize).

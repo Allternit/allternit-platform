@@ -151,6 +151,10 @@ pub struct AuthUser {
     pub organization_slug: Option<String>,
 }
 
+/// Verified interactive Clerk session; never inserted for machine credentials.
+#[derive(Clone, Debug)]
+pub(crate) struct InteractiveOwner;
+
 /// Build a default local user for dev/test mode.
 fn local_dev_user(tenant_id: Option<String>) -> AuthUser {
     AuthUser {
@@ -1198,8 +1202,9 @@ pub async fn auth_middleware(
                 Err(e) => return AuthError::DbError(e.to_string()).into_response(),
             }
         }
-        match verify_token(&state.jwks, &token, &state.auth_config).await {
-            Ok(mut user) => {
+        match verify_token_claims(&state.jwks, &token, &state.auth_config).await {
+            Ok(claims) => {
+                let mut user = match user_from_claims(&claims) { Ok(user) => user, Err(e) => return e.into_response() };
                 // Sync only the signed active Clerk organization into the
                 // request and local membership tables.
                 match ensure_user_in_db(&state.db, &user) {
@@ -1212,6 +1217,11 @@ pub async fn auth_middleware(
                 let headers = request.headers_mut();
                 insert_user_headers(headers, &user);
 
+                // A Clerk session has a signed session id. OAuth access tokens
+                // and worker credentials must never count as human approval.
+                if claims.get("sid").and_then(|v| v.as_str()).is_some_and(|sid| !sid.is_empty()) {
+                    request.extensions_mut().insert(InteractiveOwner);
+                }
                 // Also attach to extensions for any middleware that needs it
                 request.extensions_mut().insert(user);
                 return next.run(request).await;

@@ -19,7 +19,7 @@ export const pr = {
 export const projects = {
   type: 'local-jsx',
   name: 'projects',
-  description: 'Your projects with their status (on track, at risk, blocked, needs decision) and next action',
+  description: 'Your projects, status and text pad; sessions PROJECT | attach PROJECT SESSION EXPECTED_PROJECT_OR_null | detach PROJECT SESSION | approve PROJECT THREAD',
   load: () => import('./projects.js'),
 } satisfies Command
 

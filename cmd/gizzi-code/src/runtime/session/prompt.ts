@@ -67,6 +67,7 @@ import { TurnLocations, resolveTurnLocation, type TurnLocation } from "@/runtime
 import { Tool } from "@/runtime/tools/builtins/tool"
 import { PermissionNext } from "@/runtime/tools/guard/permission/next"
 import { SessionStatus } from "@/runtime/session/status"
+import { MembershipGate } from "@/runtime/session/membership-gate"
 import { SecretRedactor } from "@/runtime/session/environment/redactor"
 import { EnvironmentRuntime } from "@/runtime/session/environment/runtime-state"
 import { GoalEngine } from "@/runtime/automation/goal-engine"
@@ -285,7 +286,11 @@ export namespace SessionPrompt {
         .map((part) => part.text)
         .join("\n")
       // The terminal echoes the prompt into its transcript, which syncs back as the stored user message.
-      if (input.noReply !== true) TerminalLive.deliver(input.sessionID, text)
+      // A project attach/detach in progress holds the turn until it lands (MembershipGate).
+      if (input.noReply !== true) {
+        await MembershipGate.whenOpen(input.sessionID)
+        TerminalLive.deliver(input.sessionID, text)
+      }
       const info: MessageV2.User = {
         id: input.messageID ?? Identifier.ascending("message"),
         sessionID: input.sessionID,
@@ -675,6 +680,10 @@ const message = await createUserMessage(input)
   function start(sessionID: string) {
     const s = state()
     if (s[sessionID]) return
+    // Callers await MembershipGate.whenOpen first; a live hold here means one
+    // was skipped, and the turn must not start under an attach/detach.
+    if (MembershipGate.held(sessionID)) throw new Session.BusyError(sessionID)
+    MembershipGate.begin(sessionID)
     const controller = new AbortController()
     s[sessionID] = {
       abort: controller,
@@ -697,6 +706,8 @@ const message = await createUserMessage(input)
 
   export function cancel(sessionID: string) {
     log.info("cancel", { sessionID })
+    // Every turn exit (finish, error, abort, Stop) comes through here.
+    MembershipGate.end(sessionID)
     // A live terminal session's turn runs in the terminal: Stop goes there,
     // and the terminal reports idle itself once its turn has really stopped.
     if (terminalLive?.stop(sessionID)) return
@@ -771,6 +782,9 @@ const message = await createUserMessage(input)
   async function runLoop(input: z.infer<typeof LoopInput>) {
     const { sessionID, resume_existing } = input
 
+    // No await between this and start(): a project attach/detach cannot take
+    // its hold after the gate opens and before the turn is marked running.
+    if (!resume_existing) await MembershipGate.whenOpen(sessionID)
     const abort = resume_existing ? resume(sessionID) : start(sessionID)
     if (!abort) {
       return new Promise<MessageV2.WithParts>((resolve, reject) => {
@@ -2988,6 +3002,7 @@ Build the plan incrementally in this file. It is the only file you may edit.
   })
   export type ShellInput = z.infer<typeof ShellInput>
   export async function shell(input: ShellInput) {
+    await MembershipGate.whenOpen(input.sessionID)
     const abort = start(input.sessionID)
     if (!abort) {
       throw new Session.BusyError(input.sessionID)

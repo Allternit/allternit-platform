@@ -23,7 +23,23 @@ For example: “Research these three competitors, draft a comparison brief, then
 
 The coordinator validates a proposed plan against the available team, rejects dependency cycles, and limits model-generated plans to six steps. Independent threads start in parallel. Dependent threads remain queued until their prerequisites reach review or done. A completed kickoff turn moves to review and posts a short report to project chat.
 
-Review is a work status. If your process requires explicit approval before the next task starts, include an approval gate in the template or task instructions; dependency readiness alone does not prove human approval.
+Review is a work status, not an approval. A step that must wait for your sign-off uses an approval step (below).
+
+## Steps that wait for your approval
+
+<Warning>
+Approval steps are part of the Unified Projects changes under implementation review. They are not yet available in a released app.
+</Warning>
+
+Al can make a step wait for your approval of an earlier step. For example: "draft the launch copy, and publish it only after I approve the draft." The publish step waits until you approve the draft's current result.
+
+When a result needs your approval, its thread shows **Approve** and the line **Waiting for your approval**. The step that waits shows **Waiting for approval of** and the earlier step's title. The project's **Needs you** count includes these steps.
+
+- Choose **Approve** on the thread card or in the open thread. On iPhone and Android, the button is on the thread row and the thread screen.
+- In Gizzi Code, `/projects` lists the threads that need your approval, and you approve them there.
+- The steps that wait start as soon as you approve. You do not start them yourself.
+
+An approval covers one result. If the bot changes the result after you approve it, the approval is cleared and the thread asks again. Only you can approve, signed in to your account: a bot, an agent or an API key cannot. Signed out, the thread shows **Sign in to approve**.
 
 If planning is unavailable or returns an invalid plan, the coordinator falls back to one thread for the best-matching bot. A project with no available team can return a no-team response. Follow-up routing is restricted to open threads in that project.
 
@@ -41,6 +57,7 @@ These are authenticated private data-plane routes, not a promise of public Cloud
 | --- | --- | --- |
 | GET / POST | `/api/v1/projects/:project_id/messages` | Read project chat or send a coordinator request. |
 | POST | `/api/v1/projects/:project_id/start` | Start existing project threads. |
+| POST | `/api/v1/threads/:thread_id/approve-result` | Approve a thread's current result (`{ resultRevision }`). Signed-in owner only; a stale revision returns 409. |
 | GET / PUT | `/api/v1/projects/:project_id/bots` | Read or set project team membership. |
 | GET / POST / PUT / DELETE | `/api/v1/projects/:project_id/delegate…` | The [Delegate](/guides/project-delegate) board: tasks, assignment and Auto. |
 | GET | `/api/v1/project-workspaces` | List registered workspaces with `projectId`, `key` and status page `status`. |

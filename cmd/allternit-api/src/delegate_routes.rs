@@ -367,6 +367,7 @@ pub async fn assign<R: CoordinatorRuntime>(
         origin: Some(json!({ "delegateTaskId": task.id })),
         session_id: None,
         depends_on: vec![],
+        dependency_conditions: Default::default(),
     };
     let thread = match thread_routes::create(db, rt, user_id, body).await {
         Ok(t) => t,

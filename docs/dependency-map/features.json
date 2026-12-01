@@ -4048,11 +4048,37 @@
       ]
     },
     {
+      "id": "feature:unified-projects",
+      "label": "Unified project identity and sessions",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "One project groups sessions across work types. Canonical server IDs preserve legacy aliases. Owner-checked attachment preserves history and environment, rejects active or stale changes and does not start work. The coordinator releases eligible dependents independently and separates result edges from human approval edges. Implementation is under review, not released.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/project_session_routes.rs",
+        "allternit/cmd/allternit-api/src/coordinator_routes.rs",
+        "allternit/cmd/gizzi-code/src",
+        "allternit-ai/src/lib/projects/project-sessions-api.ts",
+        "allternit-ai/src/views/project",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Eoj authorized implementation across all implied surfaces while preserving the folder, dashboard, pad and customization. Do not merge projects by name or turn attachment into execution access."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/architecture/project-sessions.mdx",
+        "allternit/surfaces/docs/guides/project-customize.mdx"
+      ]
+    },
+    {
       "id": "feature:project-layouts",
       "label": "Project dashboards and layouts",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "A project opens as a dashboard of real data in one of ten layouts (Pulse by default), on the project's full-page background. One Customize button holds layout, colors, background, tiles, details and manage. Per project.",
+      "description": "Project folders, dashboards and pads retain their saved appearance. Customize uses standard workspace panes with grouped Dashboard, Appearance and Project sections; full Style, palette, template, cover, background and tile registries remain available.",
       "touches": [
         "allternit-ai/src/components/projects/board",
         "allternit-ai/src/lib/projects/project-look.ts",
@@ -4064,10 +4090,15 @@
         {
           "on": "2026-10-30",
           "note": "Eoj rejected two flat columns, the long status pane and three settings buttons. Picked a Customize gallery over a tab list, quiet colors, Pulse as the default, and the background filling the page."
+        },
+        {
+          "on": "2026-12-01",
+          "note": "Eoj approved preserving folder covers, dashboard/pad, customization and all existing selections. Customize uses the platform pane system, grouped side navigation and full-screen phone presentation. Implementation is in progress; not verified or deployed."
         }
       ],
       "evidence": [
-        "allternit/surfaces/docs/guides/project-layouts.mdx"
+        "allternit/surfaces/docs/guides/project-layouts.mdx",
+        "allternit/surfaces/docs/guides/project-customize.mdx"
       ]
     },
     {
