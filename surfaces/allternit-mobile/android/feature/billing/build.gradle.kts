@@ -41,6 +41,8 @@ dependencies {
     // AllternitAuth: the token and the signed-in state.
     implementation(project(":core:auth"))
     implementation(libs.play.billing.ktx)
+    // Custom Tab for the hosted checkout on allternit.com (CloudCreditsSheet).
+    implementation(libs.androidx.browser)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)

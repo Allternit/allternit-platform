@@ -122,8 +122,8 @@ fun <T> LayoutCycleButton(options: List<T>, selected: T, label: (T) -> String, o
     val next = options[(i + 1) % options.size]
     val icon = when (label(next).lowercase()) {
         "grid" -> DesignR.drawable.ph_squares_four
-        "deck" -> DesignR.drawable.ph_columns
-        else -> DesignR.drawable.ph_list
+        "deck" -> DesignR.drawable.ph_square_split_horizontal
+        else -> DesignR.drawable.ph_list_bullets
     }
     Box(
         modifier.size(44.dp).testTag(tag)
