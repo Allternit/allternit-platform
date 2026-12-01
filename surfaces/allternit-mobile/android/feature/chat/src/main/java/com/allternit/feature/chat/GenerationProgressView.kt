@@ -71,10 +71,12 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.DitherStage
 import com.allternit.core.design.DotField
 import com.allternit.core.design.DotFieldMode
 import com.allternit.core.design.DotPattern
 import com.allternit.core.design.DotRevealStyle
+import com.allternit.core.design.pixelEdge
 import com.allternit.core.design.R as DesignR
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -254,19 +256,31 @@ private fun FullFrame(detail: GenerationProgressDetail?, lane: GenerationLane, m
 private fun Art(detail: GenerationProgressDetail?, thumb: String?, lane: GenerationLane, modifier: Modifier) {
     val source = thumb ?: detail?.takeIf { it.hasPreview }?.preview
     val bmp = source?.let { PreviewCache.bitmap(it) }
-    if (bmp == null) {
-        DotField(DotFieldMode.Field(DotPattern.Band, if (detail?.stage == GenerationStage.Queued) 0.45f else 1f), modifier)
+    // One DotField call for the field and the picture preview, so the field -> first preview handover wipes (H1, D6).
+    val picture = bmp != null && lane == GenerationLane.Picture && thumb == null
+    if (bmp != null && !picture) {
+        Image(bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
         return
     }
-    if (lane == GenerationLane.Picture && thumb == null) {
-        val saving = detail?.stage == GenerationStage.Saving || detail?.stage == GenerationStage.Downloading
-        val fraction = if (saving) 1f else detail?.fraction?.toFloat()?.coerceIn(0f, 1f)
-        DotField(DotFieldMode.Halftone(bmp, fraction), modifier)
-        return
+    val mode = if (bmp == null) {
+        DotFieldMode.Field(DotPattern.Band, if (detail?.stage == GenerationStage.Queued) 0.45f else 1f)
+    } else {
+        DotFieldMode.Halftone(
+            bmp,
+            detail?.fraction?.toFloat()?.coerceIn(0f, 1f),
+            when (detail?.stage) {
+                GenerationStage.Saving -> DitherStage.Saving
+                GenerationStage.Downloading -> DitherStage.Downloading
+                else -> DitherStage.Other
+            },
+            detail?.bytes,
+            detail?.totalBytes,
+        )
     }
-    Image(bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+    DotField(mode, modifier)
 }
 
+/** 4 dp bar; the fill's leading edge is a 12 x 2 pixel dither of 2 dp cells (H1 [pixelEdge]). */
 @Composable
 private fun Bar(fraction: Double?, rounded: Boolean) {
     if (fraction == null) return
@@ -274,8 +288,16 @@ private fun Bar(fraction: Double?, rounded: Boolean) {
     val reduce = rememberReducedMotion()
     val f by animateFloatAsState(fraction.toFloat(), if (reduce) tween(0) else tween(300), label = "bar")
     val shape = RoundedCornerShape(if (rounded) 2.dp else 0.dp)
-    Box(Modifier.fillMaxWidth().height(3.dp).clip(shape).background(c.fillNeutral)) {
-        Box(Modifier.fillMaxWidth(f).height(3.dp).background(c.textPrimary))
+    val ink = c.textPrimary
+    Box(Modifier.fillMaxWidth().height(4.dp).clip(shape).background(c.fillNeutral)) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+            val edge = (size.width * f.coerceIn(0f, 1f))
+            drawRect(ink, androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Size(edge, size.height))
+            val cell = 2.dp.toPx()
+            for (i in 0 until 12) for (j in 0 until 2) {
+                if (pixelEdge(i, j)) drawRect(ink, androidx.compose.ui.geometry.Offset(edge + i * cell, j * cell), androidx.compose.ui.geometry.Size(cell, cell))
+            }
+        }
     }
 }
 
@@ -604,7 +626,7 @@ private fun RevealedImageResult(call: ToolCallRecord, store: GenerationProgressS
     Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(shape)) {
         DotField(
             if (decoded == null) DotFieldMode.Field(DotPattern.Band)
-            else DotFieldMode.Reveal(decoded, if (wasHalftone) DotRevealStyle.Crossfade else DotRevealStyle.Cells, 0.8f),
+            else DotFieldMode.Reveal(decoded, if (wasHalftone) DotRevealStyle.Crossfade else DotRevealStyle.Cells),
             Modifier.fillMaxSize(),
             onRevealed = { revealing = false },
         )

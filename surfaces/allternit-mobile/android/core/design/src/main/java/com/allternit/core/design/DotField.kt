@@ -8,6 +8,9 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -21,6 +24,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,17 +67,26 @@ sealed interface DotFieldMode {
     data class Field(val pattern: DotPattern = DotPattern.Band, val amplitude: Float = 1f) : DotFieldMode
 
     /**
-     * The [bitmap] drawn as halftone dots, finer as [fraction] (the REAL progress, 0..1) rises: pitch 2.2x to 0.3x the
-     * base, solid image at 0.85 and up. A null fraction holds the coarse pitch. Reduced motion draws a fixed medium pitch.
+     * H1 "blocks then dots" (handoffs/dither-reveal-2026-12-01): the [bitmap] preview drawn as one of seven levels chosen
+     * from the REAL progress, see [h1Level]. [fraction] is the real 0..1 progress; while [stage] is Downloading the
+     * level follows [bytes] / [totalBytes] and while Saving it is the sharp picture. A level change wipes top to bottom
+     * over 600 ms (never down, straight to the newest level); level 0 pops in over 900 ms. Switching from [Field] to this
+     * mode wipes too, with the live field below the line. No paper is painted. Reduced motion draws one static level.
      */
-    data class Halftone(val bitmap: Bitmap, val fraction: Float?) : DotFieldMode
+    data class Halftone(
+        val bitmap: Bitmap,
+        val fraction: Float?,
+        val stage: DitherStage = DitherStage.Other,
+        val bytes: Long? = null,
+        val totalBytes: Long? = null,
+    ) : DotFieldMode
 
     /**
-     * The real [bitmap] arrives. [DotRevealStyle.Cells] blooms it over the field; [DotRevealStyle.Crossfade] fades it over
-     * the halftone ([fraction] = where the halftone was). Runs for 0.8 s, then calls `onRevealed` once. Reduced motion
-     * shows the image at once.
+     * The real [bitmap] arrives. [DotRevealStyle.Cells] blooms it over the field; [DotRevealStyle.Crossfade] fades it in over
+     * [from], the sharp preview that was showing (never dots, D8). Runs for 0.8 s, then calls `onRevealed` once. Reduced
+     * motion shows the image at once.
      */
-    data class Reveal(val bitmap: Bitmap, val style: DotRevealStyle = DotRevealStyle.Cells, val fraction: Float? = null) : DotFieldMode
+    data class Reveal(val bitmap: Bitmap, val style: DotRevealStyle = DotRevealStyle.Cells, val from: Bitmap? = null) : DotFieldMode
 
     /**
      * The real result (a player, a page) is ready: the moving [pattern] settles flat, then the dots fade out over 0.8 s
@@ -120,6 +141,98 @@ private fun sample(bmp: Bitmap, cols: Int, rows: Int): Sampled {
     return Sampled(c, r, px)
 }
 
+private const val WIPE_MS = 600
+private const val POP_MS = 900
+private const val POP_STEP_MS = 150
+
+private class Rendered(val level: Int, val bitmap: Bitmap) {
+    val image: ImageBitmap = bitmap.asImageBitmap()
+}
+
+@Stable
+private class HalftoneState {
+    var shown by mutableStateOf<Rendered?>(null)
+    var from by mutableStateOf<Rendered?>(null)
+    var wipeMs by mutableFloatStateOf(-1f)
+    var target by mutableIntStateOf(-1)
+    var popStartNs = 0L
+    val wiping: Boolean get() = wipeMs >= 0f
+}
+
+private fun Rendered.release() { if (!bitmap.isRecycled) bitmap.recycle() }
+
+/** Renders the H1 levels for [mode] (null = not in this mode): at most the wipe's from and to are alive. */
+@Composable
+private fun rememberHalftone(mode: DotFieldMode.Halftone?, size: IntSize, ink: Color, reduce: Boolean): HalftoneState {
+    val st = remember { HalftoneState() }
+    val density = LocalDensity.current.density
+    DisposableEffect(Unit) { onDispose { st.shown?.release(); st.from?.release() } }
+    if (mode == null) return st
+    val level = nextLevel(st.target, h1Level(mode.fraction?.toDouble(), mode.stage, mode.bytes, mode.totalBytes))
+    LaunchedEffect(mode.bitmap, level, size, ink, reduce) {
+        if (size.width <= 0 || size.height <= 0) return@LaunchedEffect
+        st.target = level
+        val inkArgb = ink.toArgb()
+        val light = ink.luminance() > 0.5f
+        suspend fun render(pop: Double) = Rendered(
+            level,
+            withContext(Dispatchers.Default) { renderLevel(mode.bitmap, size.width, size.height, level, inkArgb, light, density, pop) },
+        )
+        suspend fun swap(next: Rendered) {
+            val old = st.shown
+            st.shown = next
+            if (old != null && old !== st.from) { withFrameNanos { }; old.release() }
+        }
+        suspend fun pop() {
+            var k = ((System.nanoTime() - st.popStartNs) / 1e6 / POP_STEP_MS).toInt() + 1
+            while (k * POP_STEP_MS <= POP_MS) {
+                val at = k * POP_STEP_MS
+                while ((System.nanoTime() - st.popStartNs) / 1e6 < at) delay(16)
+                swap(render(popShare(at.toDouble())))
+                k++
+            }
+        }
+        val prev = st.shown
+        if (prev != null && prev.level == level && !st.wiping) {
+            // Same level, a newer source: swap in place, no wipe; a level-0 pop-in carries on.
+            val ms = if (level == 0 && !reduce && st.popStartNs != 0L) (System.nanoTime() - st.popStartNs) / 1e6 else Double.MAX_VALUE
+            swap(render(if (level == 0) popShare(ms) else 1.0))
+            if (ms < POP_MS) pop()
+            return@LaunchedEffect
+        }
+        val first = render(if (level == 0 && !reduce) popShare(0.0) else 1.0)
+        if (reduce) { swap(first); return@LaunchedEffect }
+        // D6: the arriving level becomes "from" and the wipe restarts at the top.
+        if (prev != null && prev.level == level) {
+            // The wipe to this level was interrupted by a newer source: restart it over the same "from".
+            st.shown = first
+            prev.release()
+        } else {
+            val older = st.from
+            st.from = prev
+            st.shown = first
+            older?.release()
+        }
+        val t0 = withFrameNanos { it }
+        while (true) {
+            val ms = (withFrameNanos { it } - t0) / 1e6
+            if (ms >= WIPE_MS) break
+            st.wipeMs = ms.toFloat()
+        }
+        st.wipeMs = -1f
+        val gone = st.from
+        st.from = null
+        withFrameNanos { }
+        gone?.release()
+        if (level == 0) {
+            // D7: 15% of the cells to all of them over 900 ms from the first paint.
+            st.popStartNs = System.nanoTime()
+            pop()
+        }
+    }
+    return st
+}
+
 /**
  * One canvas of dots that says "working". Reusable by every waiting state (generation card, downloads, previews,
  * Files thumbnails, audio). Fills its parent: give it a size. Ink comes from the theme (primary text colour), so it
@@ -145,7 +258,9 @@ fun DotField(
     val settleMode = mode as? DotFieldMode.Settle
     val onDone by rememberUpdatedState(onRevealed)
 
-    val animating = !reduce && (mode is DotFieldMode.Field || mode is DotFieldMode.Reveal || mode is DotFieldMode.Settle)
+    val hs = rememberHalftone(mode as? DotFieldMode.Halftone, size, ink, reduce)
+    val animating = !reduce && (mode is DotFieldMode.Field || mode is DotFieldMode.Reveal || mode is DotFieldMode.Settle ||
+        (mode is DotFieldMode.Halftone && (hs.shown == null || (hs.wiping && hs.from == null))))
     if (animating) {
         LaunchedEffect(Unit) {
             var last = 0L
@@ -176,7 +291,7 @@ fun DotField(
         val base = BASE_PITCH_DP.dp.toPx()
         when (mode) {
             is DotFieldMode.Field -> drawField(mode.pattern, mode.amplitude, base, ink, if (reduce) 3.2f else t, reduce)
-            is DotFieldMode.Halftone -> drawHalftone(mode.bitmap, mode.fraction, base, ink, reduce)
+            is DotFieldMode.Halftone -> drawH1(hs, base, ink, if (reduce) 3.2f else t, reduce)
             is DotFieldMode.Reveal -> drawReveal(mode, base, ink, if (reduce) 3.2f else t, reveal.value, reduce)
             is DotFieldMode.Settle -> drawSettle(mode.pattern, base, ink, t, reveal.value, reduce)
         }
@@ -221,35 +336,33 @@ private fun DrawScope.drawSolid(bmp: Bitmap, alpha: Float = 1f) {
     drawImage(bmp.asImageBitmap(), dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()), alpha = alpha)
 }
 
-private fun DrawScope.drawHalftone(bmp: Bitmap, fraction: Float?, base: Float, ink: Color, still: Boolean, alpha: Float = 1f) {
-    val f = if (still) 0.5f else fraction
-    if (f != null && f >= 0.85f) { drawSolid(bmp, alpha); return }
-    val pitch = base * (if (f == null) 2.2f else 2.2f - 1.9f * (f / 0.85f).coerceIn(0f, 1f))
-    drawHalftoneAt(bmp, pitch.coerceAtLeast(base * 0.3f), alpha)
+private fun DrawScope.drawLevel(r: Rendered) {
+    drawImage(
+        r.image,
+        dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+        filterQuality = if (r.level <= 2) FilterQuality.None else FilterQuality.Low,
+    )
 }
 
-private fun DrawScope.drawHalftoneAt(bmp: Bitmap, pitch: Float, alpha: Float) {
-    val w = size.width
-    val h = size.height
-    val cols = (w / pitch).toInt() + 1
-    val rows = (h / pitch).toInt() + 1
-    val s = sample(bmp, cols, rows)
-    for (gy in 0 until rows) for (gx in 0 until cols) {
-        val argb = s.argb[gy * s.cols + gx]
-        val r = (argb shr 16 and 0xFF) / 255f
-        val g = (argb shr 8 and 0xFF) / 255f
-        val b = (argb and 0xFF) / 255f
-        val l = r * 0.3f + g * 0.59f + b * 0.11f
-        val radius = pitch * 0.5f * (0.35f + 0.65f * (1f - l * 0.6f))
-        drawCircle(Color(r, g, b, alpha), radius, Offset(gx * pitch + pitch / 2, gy * pitch + pitch / 2))
+/** H1: the shown level, with the 600 ms wipe line; below the line the previous level, or the live field on the first handover. */
+private fun DrawScope.drawH1(hs: HalftoneState, base: Float, ink: Color, t: Float, still: Boolean) {
+    val shown = hs.shown
+    if (shown == null) { drawField(DotPattern.Band, 1f, base, ink, t, still); return }
+    if (!hs.wiping) { drawLevel(shown); return }
+    val y = wipeY(hs.wipeMs.toDouble(), size.height.toInt()).toFloat()
+    clipRect(0f, 0f, size.width, y) { drawLevel(shown) }
+    clipRect(0f, y, size.width, size.height) {
+        val old = hs.from
+        if (old != null) drawLevel(old) else drawField(DotPattern.Band, 1f, base, ink, t, still)
     }
+    drawLine(Color.White.copy(alpha = 0.85f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
 }
 
 private fun DrawScope.drawReveal(m: DotFieldMode.Reveal, base: Float, ink: Color, t: Float, q: Float, still: Boolean) {
     if (still || q >= 1f) { drawSolid(m.bitmap); return }
     when (m.style) {
         DotRevealStyle.Crossfade -> {
-            drawHalftone(m.bitmap, m.fraction, base, ink, false)
+            m.from?.let { drawSolid(it) }
             drawSolid(m.bitmap, q)
         }
         DotRevealStyle.Cells -> {

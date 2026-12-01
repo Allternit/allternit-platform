@@ -604,7 +604,7 @@ private fun ByteLoadedImage(a: ArtifactV2) {
                 com.allternit.core.design.DotFieldMode.Reveal(
                     l.bitmap,
                     if (poster != null) com.allternit.core.design.DotRevealStyle.Crossfade else com.allternit.core.design.DotRevealStyle.Cells,
-                    progress?.fraction?.toFloat()?.coerceIn(0f, 0.8f) ?: 0.8f,
+                    poster,
                 ),
                 Modifier.fillMaxSize().testTag("v2ImageReveal"),
                 onRevealed = { revealed = true },
