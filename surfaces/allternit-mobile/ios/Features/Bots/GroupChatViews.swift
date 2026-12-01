@@ -63,27 +63,48 @@ struct GroupsListView: View {
     private var layout: OverviewLayout { OverviewLayout(stored: layoutRaw) ?? .list }
     @State private var searching = false
     @State private var query = ""
+    @State private var filterOpen = false
+    @State private var sortByName = false
+    @State private var activeOnly = false
+    @State private var barHidden = false
 
     private var shownGroups: [BotGroupChat] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return needle.isEmpty ? store.groups : store.groups.filter { $0.name.lowercased().contains(needle) }
+        var list = needle.isEmpty ? store.groups : store.groups.filter { $0.name.lowercased().contains(needle) }
+        if activeOnly { list = list.filter { !$0.log.isEmpty } }
+        if sortByName { list.sort { $0.name.localizedCompare($1.name) == .orderedAscending } }
+        return list
     }
 
     var body: some View {
+        ZStack(alignment: .bottom) {
+            listPage
+            PhoneNewPill(title: "New group chat", hidden: barHidden) { isCreating = true }
+            if !(searching || !query.isEmpty) {
+                PhoneFilterMenu(open: $filterOpen, dot: sortByName || activeOnly,
+                                accessibilityLabelText: "Filter group chats", inHeader: true) {
+                    PhoneFilterGroupTitle(title: "Sort")
+                    PhoneFilterRow(title: "Recent", icon: "clock", selected: !sortByName) { sortByName = false; filterOpen = false }
+                    PhoneFilterRow(title: "Name", icon: "textformat", selected: sortByName) { sortByName = true; filterOpen = false }
+                    PhoneFilterGroupTitle(title: "Show")
+                    PhoneFilterRow(title: "With messages", icon: "text.bubble", selected: activeOnly) { activeOnly.toggle(); filterOpen = false }
+                }
+            }
+        }
+        .background(Color("BgPrimary").ignoresSafeArea())
+        .tracksScrollForHide($barHidden)
+        .sheet(isPresented: $isCreating) {
+            NewGroupChatSheet { group in
+                navigator.open(.group(group.id))
+            }
+        }
+    }
+
+    private var listPage: some View {
         DockingTitleList(title: "Group chats") {
             if !store.groups.isEmpty {
-                VStack(spacing: 0) {
-                    SectionLabel("\(store.groups.count) OPEN") {
-                        ProjectsPill(searching: $searching, filtersActive: false, searchLabel: "Search group chats",
-                                     filterLabel: "Layout") {
-                            OverviewLayoutSwitch(raw: $layoutRaw, fallback: .list).padding(12)
-                        }
-                    }
-                    if searching || !query.isEmpty {
-                        ProjectsSearchField(query: $query, placeholder: "Search group chats")
-                    }
-                }
-                .plainGroupRow(top: 4, bottom: 4)
+                SectionLabel("\(store.groups.count) OPEN")
+                    .plainGroupRow(top: 4, bottom: 4)
             }
             if layout != .list && !store.groups.isEmpty {
                 OverviewCards(items: cards, layout: layout) { item in
@@ -101,19 +122,33 @@ struct GroupsListView: View {
         }
         .refreshable { await store.refreshGroups() }
         .background(Color("BgPrimary"))
+        .phoneTopSearch(active: $searching, query: $query, placeholder: "Search group chats")
+        .phoneToolbarDock(icons: 3)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                GlassPill(title: "New group", systemImage: "plus", accessibilityLabelText: "New group chat") {
-                    isCreating = true
+                // The standard capsule: Search, Filter, then View (the New pill sits on the orb line).
+                HStack(spacing: 8) {
+                    Button {
+                        Haptics.light()
+                        filterOpen = false
+                        searching = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 17))
+                            .foregroundColor(Color("TextPrimary"))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Search group chats")
+                    PhoneFilterSlotButton(open: $filterOpen, dot: sortByName || activeOnly,
+                                          accessibilityLabelText: "Filter group chats")
+                    PhoneViewButton(raw: $layoutRaw, fallback: .list)
+                        .frame(width: 44, height: 44)
                 }
             }
         }
         .task { await store.refreshGroups() }
-        .sheet(isPresented: $isCreating) {
-            NewGroupChatSheet { group in
-                navigator.open(.group(group.id))
-            }
-        }
     }
 
     private var cards: [OverviewCardItem] {
@@ -137,7 +172,6 @@ struct GroupsListView: View {
         } else if store.groups.isEmpty {
             VStack(spacing: 12) {
                 EmptyBox(icon: "person.3", title: "Group chats", line: "No group chats yet.", art: .envelope)
-                GlassPill(title: "New group chat", systemImage: "plus") { isCreating = true }
             }
             .plainGroupRow(top: 8, bottom: 8)
         } else {
@@ -201,84 +235,270 @@ private extension View {
     }
 }
 
+/// NEW GROUP (GroupChatChannelDialog.tsx, line by line): dot-word title, name,
+/// members with search + radio rows, default responder, topic chips, working
+/// folder, Cancel / Create group.
 struct NewGroupChatSheet: View {
     var onCreated: (BotGroupChat) -> Void
+
+    /// GroupChatChannelDialog BULLETIN_SUGGESTIONS.
+    static let topicSuggestions = ["Daily standup", "Research and findings", "Content and social",
+                                   "Client delivery", "Engineering", "Ops and finance", "Planning"]
 
     @ObservedObject private var store = BotModeStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var query = ""
     @State private var selected: Set<String> = []
+    @State private var responderId = ""
+    @State private var topic = ""
+    @State private var folder = ""
     @State private var isSaving = false
     @State private var error: String? = nil
     @State private var vendors: [String: String] = [:]
 
-    private var canCreate: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && (2...6).contains(selected.count) && !isSaving
+    private var visibleBots: [AgentRecord] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return q.isEmpty ? store.bots : store.bots.filter {
+            "\($0.botDisplayName) @\(BotModeStore.slugify($0.botDisplayName))".lowercased().contains(q)
+        }
+    }
+    private var selectedBots: [AgentRecord] { store.bots.filter { selected.contains($0.id) } }
+    private var responderLabel: String {
+        selectedBots.first { $0.id == responderId }?.botDisplayName ?? "First available"
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Name") {
-                    TextField("Launch crew", text: $name)
-                }
-                Section {
-                    ForEach(store.bots) { bot in
-                        Button {
-                            if selected.contains(bot.id) { selected.remove(bot.id) } else if selected.count < 6 { selected.insert(bot.id) }
-                        } label: {
-                            HStack(spacing: 10) {
-                                BotAvatarView(bot: bot, size: 30)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(bot.botDisplayName).foregroundColor(Color("TextPrimary"))
-                                    if let vendor = vendors[bot.id] {
-                                        Text("Runs on \(vendor)")
-                                            .font(.caption)
-                                            .foregroundColor(Color("TextSecondary"))
-                                    }
-                                }
-                                Spacer()
-                                if selected.contains(bot.id) {
-                                    Image(systemName: "checkmark.circle.fill").foregroundColor(Color("AccentPrimary"))
-                                }
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        BlockText("NEW GROUP", height: 24, isHeader: true)
+                        Text("A channel where bots collaborate in bounded rounds.")
+                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    }
+                    field("Channel name") {
+                        TextField("e.g. Engineering standup", text: $name)
+                            .textFieldStyle(GroupFieldStyle())
+                    }
+                    membersSection
+                    HStack {
+                        Text("Default responder").font(.system(size: 12, weight: .medium))
+                            .foregroundColor(Color("TextSecondary"))
+                        Spacer()
+                        Menu {
+                            Picker("Default responder", selection: $responderId) {
+                                Text("First available").tag("")
+                                ForEach(selectedBots) { bot in Text(bot.botDisplayName).tag(bot.id) }
                             }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(responderLabel).lineLimit(1)
+                                Image(systemName: "chevron.down").font(.system(size: 11))
+                                    .foregroundColor(Color("TextTertiary"))
+                            }
+                            .font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
+                            .padding(.horizontal, 12).frame(height: 36)
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(Color("BorderSubtle"), lineWidth: 1))
                         }
                     }
-                } header: {
-                    Text("Members")
-                } footer: {
-                    Text("Pick 2 to 6 bots. Bots on another service (Grok, Poke…) answer through their own connection.")
+                    field("Topic") {
+                        TextField("What is this group for?", text: $topic).textFieldStyle(GroupFieldStyle())
+                        TopicChips(items: Self.topicSuggestions, selected: topic) { t in topic = topic == t ? "" : t }
+                    }
+                    field("Working folder") {
+                        TextField("Paste a path (optional)", text: $folder)
+                            .textFieldStyle(GroupFieldStyle())
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
+                    if let error {
+                        Text(error).font(.system(size: 12)).foregroundColor(Theme.statusError)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Color("FillNeutral")))
+                    }
                 }
-                if let error {
-                    Text(error).foregroundColor(Theme.statusError)
-                }
+                .padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 16)
             }
-            .navigationTitle("New group chat")
-            .navigationBarTitleDisplayMode(.inline)
-            .task { vendors = await GroupVendorLabels.load(store.bots.map(\.id)) }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Creating…" : "Create") { create() }.disabled(!canCreate)
+            .scrollDismissesKeyboard(.interactively)
+            Divider()
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .font(.system(size: 15)).foregroundColor(Color("TextSecondary"))
+                    .padding(.horizontal, 16).frame(height: 40)
+                Button { create() } label: {
+                    Text(isSaving ? "Creating\u{2026}" : "Create group")
+                        .font(.system(size: 15, weight: .medium)).foregroundColor(Color("BgPrimary"))
+                        .padding(.horizontal, 20).frame(height: 40)
+                        .background(Capsule().fill(Color("TextPrimary")))
+                        .opacity(isSaving ? 0.5 : 1)
                 }
+                .buttonStyle(.plain).disabled(isSaving)
             }
+            .padding(.horizontal, 20).padding(.vertical, 12)
+        }
+        .background(Color("BgPrimary").ignoresSafeArea())
+        .presentationDetents([.large])
+        .task { vendors = await GroupVendorLabels.load(store.bots.map(\.id)) }
+    }
+
+    private var membersSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Members").font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextSecondary"))
+                Spacer()
+                Text(selected.isEmpty ? "Pick at least two" : "\(selected.count) selected")
+                    .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(Color("TextTertiary"))
+                TextField("Search bots", text: $query).font(.system(size: 15))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            .padding(.horizontal, 12).frame(height: 40)
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(visibleBots) { bot in memberRow(bot) }
+                    if visibleBots.isEmpty {
+                        Text(query.isEmpty ? "No bots available. Create a bot first." : "No bots match your search.")
+                            .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            .frame(maxWidth: .infinity).padding(.vertical, 24)
+                    }
+                }
+                .padding(4)
+            }
+            .frame(maxHeight: 248)
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+        }
+    }
+
+    private func memberRow(_ bot: AgentRecord) -> some View {
+        let on = selected.contains(bot.id)
+        return Button {
+            Haptics.light()
+            if on {
+                selected.remove(bot.id)
+                if responderId == bot.id { responderId = "" }
+            } else if selected.count < 6 { selected.insert(bot.id) }
+        } label: {
+            HStack(spacing: 12) {
+                BotAvatarView(bot: bot, size: 32)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(bot.botDisplayName).font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Color("TextPrimary")).lineLimit(1)
+                    Text("@\(BotModeStore.slugify(bot.botDisplayName))").font(.system(size: 12))
+                        .foregroundColor(Color("TextTertiary")).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if let vendor = vendors[bot.id] {
+                    Text("via \(vendor)").font(.system(size: 10)).foregroundColor(Color("TextSecondary"))
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Capsule().fill(Color("FillNeutral")))
+                }
+                ZStack {
+                    Circle().stroke(on ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: 1)
+                    if on {
+                        Circle().fill(Color("TextPrimary"))
+                        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+                            .foregroundColor(Color("BgPrimary"))
+                    }
+                }
+                .frame(width: 20, height: 20)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func field<C: View>(_ label: String, @ViewBuilder content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextSecondary"))
+            content()
         }
     }
 
     private func create() {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { error = "Channel name is required."; return }
+        if selected.count < 2 { error = "Pick at least two members."; return }
+        error = nil
         isSaving = true
         let members = store.bots.filter { selected.contains($0.id) }
         Task {
             defer { isSaving = false }
             do {
-                let group = try await store.createGroup(name: name.trimmingCharacters(in: .whitespaces), members: members,
-                                                        vendorIds: Set(vendors.keys))
+                let group = try await store.createGroup(name: trimmed, members: members, vendorIds: Set(vendors.keys))
                 dismiss()
                 onCreated(group)
             } catch {
                 self.error = FriendlyErrorMessage.from(error.localizedDescription)
             }
         }
+    }
+}
+
+private struct GroupFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration
+            .font(.system(size: 15))
+            .padding(.horizontal, 12).frame(height: 40)
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+    }
+}
+
+/// Wrapping topic chips (BULLETIN_SUGGESTIONS).
+private struct TopicChips: View {
+    let items: [String]
+    let selected: String
+    let onTap: (String) -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 6) {
+            ForEach(items, id: \.self) { t in
+                let on = selected == t
+                Button { Haptics.light(); onTap(t) } label: {
+                    Text(t).font(.system(size: 12))
+                        .foregroundColor(on ? Color("BgPrimary") : Color("TextSecondary"))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(on ? Color("TextPrimary") : Color.clear))
+                        .overlay(Capsule().stroke(on ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+}
+
+private struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(width: proposal.width ?? 300, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let r = arrange(width: bounds.width, subviews: subviews)
+        for (i, p) in r.points.enumerated() {
+            subviews[i].place(at: CGPoint(x: bounds.minX + p.x, y: bounds.minY + p.y), proposal: .unspecified)
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> (size: CGSize, points: [CGPoint]) {
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxW: CGFloat = 0
+        var pts: [CGPoint] = []
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > width { x = 0; y += rowH + spacing; rowH = 0 }
+            pts.append(CGPoint(x: x, y: y))
+            x += s.width + spacing; rowH = max(rowH, s.height); maxW = max(maxW, x - spacing)
+        }
+        return (CGSize(width: maxW, height: y + rowH), pts)
     }
 }
 
