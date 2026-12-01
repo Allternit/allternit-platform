@@ -99,6 +99,7 @@ struct CodeSessionsOverview: View {
     @State private var searching = false
     @State private var filterOpen = false
     @State private var previews: [String: [MessageRecordPreview]] = [:]
+    @State private var chatPhaseTick = 0
     @State private var sheet: Sheet? = nil
     @State private var didApplyOpening = false
 
@@ -248,7 +249,7 @@ struct CodeSessionsOverview: View {
                         case .deck:
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(spacing: 12) {
-                                    ForEach(items) { sessionCell($0, tall: true).frame(width: OverviewDeck.width, height: 366) }
+                                    ForEach(items) { sessionCell($0, tall: true).frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight) }
                                 }
                                 .padding(.vertical, 8)
                                 .scrollTargetLayout()
@@ -456,7 +457,7 @@ struct CodeSessionsOverview: View {
                     Text(title)
                         .font(.system(size: tall ? 15.5 : 13, weight: .semibold))
                         .foregroundColor(Color("TextPrimary"))
-                        .lineLimit(1)
+                        .lineLimit(2)
                     Spacer(minLength: 4)
                     if s != .archived {
                         Menu {
@@ -491,35 +492,21 @@ struct CodeSessionsOverview: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .task(id: session.id) { await loadPreview(session) }
+        .task(id: "\(session.id)@\(session.updatedAt ?? "")") {
+            await SessionHoldPreviewStore.shared.load(session.id, version: session.updatedAt)
+            chatPhaseTick += 1
+            await loadPreview(session)
+        }
     }
 
+    /// FEEDBACK 45 (based on #3446): the session's latest lines as a mini
+    /// chat, never blank ("No messages yet" when it has none). Code sessions
+    /// carry no terminal output on the card, so the chat is the preview.
     @ViewBuilder
     private func cardPreview(for session: AgentSession, tall: Bool) -> some View {
-        let lines = previews[session.id] ?? []
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(lines) { line in
-                if line.isUser {
-                    HStack {
-                        Spacer(minLength: 16)
-                        Text(line.text)
-                            .font(.system(size: tall ? 12 : 10))
-                            .foregroundColor(Color("TextPrimary"))
-                            .lineLimit(2)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color("BgTertiary"))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
-                } else {
-                    Text(line.text)
-                        .font(.system(size: tall ? 13 : 10))
-                        .foregroundColor(Color("TextSecondary"))
-                        .lineLimit(tall ? nil : 5)
-                }
-            }
-        }
-        .mask(LinearGradient(colors: [.black, .black, .black.opacity(0.2)], startPoint: .top, endPoint: .bottom))
+        SessionMiniChat(phase: SessionHoldPreviewStore.shared.phase(session.id),
+                        maxLines: tall ? 6 : 3, assistantLines: tall ? 4 : 2)
+            .id(chatPhaseTick)
     }
 
     /// The card's last exchange: the newest user message and the reply after it.
