@@ -20,7 +20,8 @@ enum ComposerDeckVariant: Equatable {
 
 /// UserDefaults key: the person folded the launch composers' strip (Home,
 /// Bots) with the sliders button or a swipe down. Unset = open (item 61).
-private let launchDeckFoldedKey = "allternit.composer.launchDeckFolded"
+/// v2 (item 64): resets folds saved by earlier builds (see deckFoldedDefaultsKey).
+private let launchDeckFoldedKey = "allternit.composer.launchDeckFolded.v2"
 
 /// The phone composer (web ChatComposer, phone branch): one quiet card — the
 /// text line on top, then the controls row (+ · tools · voice/send) — with
@@ -295,8 +296,12 @@ struct ComposerView: View {
                         .onEnded { value in
                             guard deck != .none, !isTerminal else { return }
                             let next = nextSwipedOpen(current: deckBandOpen, startY: value.startLocation.y, endY: value.location.y)
-                            guard next != deckBandOpen else { return }
-                            setDeckFolded(!next)
+                            // A swipe only opens the deck. A swipe down (often
+                            // just dismissing the keyboard) never folds it: the
+                            // rest pill has no tools button to bring it back.
+                            // Folding is the tools button's job (item 64).
+                            guard next, !deckBandOpen else { return }
+                            setDeckFolded(false)
                         }
                 )
 
