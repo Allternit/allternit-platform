@@ -493,7 +493,26 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     val openArtifactId: (String) -> Unit = { id -> libraryStudio = null; libraryOpenId = id; libraryNonce++; page = ShellPage.Section(libraryRow) }
     // The studio's Chat pane: the shell's one chat, on the studio's session (iOS ArtifactStudioView).
     val studioChat: @Composable (String) -> Unit = { sid ->
-        LaunchedEffect(sid) { chat.loadSession(sid) }
+        LaunchedEffect(sid) {
+            chat.loadSession(sid)
+            // Make an app: the idea saved on the session (`artifactSession.brief`) goes out once as the first message, then is cleared.
+            val got = (com.allternit.feature.artifacts.LibraryNet.get("agent-sessions/${com.allternit.feature.artifacts.LibraryNet.escape(sid)}") as? com.allternit.core.api.ApiResult.Ok)?.value as? kotlinx.serialization.json.JsonObject
+            val sess = got?.get("session") as? kotlinx.serialization.json.JsonObject ?: got
+            val art = (sess?.get("metadata") as? kotlinx.serialization.json.JsonObject)?.get("artifactSession") as? kotlinx.serialization.json.JsonObject
+            val brief = (art?.get("brief") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.trim().orEmpty()
+            if (brief.isNotEmpty()) {
+                androidx.compose.runtime.snapshotFlow { chat.isLoadingHistory }.first { !it }
+                chat.send(com.allternit.feature.chat.ChatSendRequest(text = brief, agentModeId = "app"))
+                com.allternit.feature.artifacts.LibraryNet.send("PATCH", "agent-sessions/${com.allternit.feature.artifacts.LibraryNet.escape(sid)}", kotlinx.serialization.json.buildJsonObject {
+                    put("metadata", kotlinx.serialization.json.buildJsonObject {
+                        put("artifactSession", kotlinx.serialization.json.buildJsonObject {
+                            put("kind", kotlinx.serialization.json.JsonPrimitive("app"))
+                            art?.get("title")?.let { put("title", it) }
+                        })
+                    })
+                })
+            }
+        }
         ChatPage(
             chat = chat,
             backend = chatBackend,
