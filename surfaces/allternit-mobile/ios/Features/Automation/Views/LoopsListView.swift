@@ -318,6 +318,8 @@ struct LoopsListView: View {
         Text(Self.stateLabel(state))
             .font(.caption2)
             .fontWeight(.semibold)
+            .lineLimit(1)
+            .fixedSize()
             .foregroundColor(statusColor(state))
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
