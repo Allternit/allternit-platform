@@ -292,10 +292,12 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                                 onSend = { text -> vm.send(ChatSendRequest(text)) }, onStop = vm::stopStreaming, botName = bot.displayName,
                             )
                             sid != null -> Column(Modifier.fillMaxSize()) {
+                                val stageNeeds = store.threads(bot.id).filter { it.group == "waiting" && it.currentSessionId != sid }
+                                val stageSuggestions = store.threads(bot.id).filter { it.status == "proposed" }
                                 if (onStage) BotChatStage(
                                     bot, live.first.takeIf { live.third }, working = live.third && !live.second,
-                                    needs = store.threads(bot.id).filter { it.group == "waiting" && it.currentSessionId != sid },
-                                    suggestions = store.threads(bot.id).filter { it.status == "proposed" },
+                                    needs = stageNeeds,
+                                    suggestions = stageSuggestions,
                                     onOpen = ::open, onApprove = { act(it, "approve") }, onDecline = { act(it, "decline") },
                                     onDock = { docked = true },
                                 )
@@ -303,7 +305,8 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                                     viewModel = vm, backend = host.backend,
                                     callbacks = botCallbacks(host, vm, onPickModel = { pickerRequest += 1 }, onEdit = { t -> editingId = vm.lastUserMessageId; prefill = t }),
                                     editing = editingId != null, onCancelEdit = { editingId = null; prefill = "" },
-                                    greeting = { BotGreeting(bot) { prefill = it } },
+                                    // The hint only when nothing else fills the stage, never under the Needs you / suggestion cards.
+                                    greeting = { if (!onStage || (stageNeeds.isEmpty() && stageSuggestions.isEmpty())) BotGreeting(bot) { prefill = it } },
                                     composer = {
                                         composer(true) { req ->
                                             val e = editingId
@@ -428,7 +431,7 @@ private fun BotChatStage(
     onOpen: (BotThread) -> Unit, onApprove: (BotThread) -> Unit, onDecline: (BotThread) -> Unit, onDock: () -> Unit,
 ) {
     val c = AllternitTheme.colors
-    Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).padding(horizontal = 16.dp, vertical = 8.dp).testTag("botChatStage"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).testTag("botChatStage"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.clip(CircleShape).clickable(onClickLabel = "Dock ${bot.displayName}", onClick = onDock)) { BotAvatar(bot, 96.dp, live = true, working = working) }
         statusLine?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, maxLines = 2, textAlign = TextAlign.Center) }
         needs.take(2).forEach { t ->
