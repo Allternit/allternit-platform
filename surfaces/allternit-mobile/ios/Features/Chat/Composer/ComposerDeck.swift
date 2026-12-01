@@ -108,14 +108,32 @@ struct ChatDeckMode: Identifiable, Equatable {
     }
 }
 
+// MARK: - Deck geometry
+
+/// The Desktop deck's numbers (allternit-ai src/design/theme.css:204-205 and
+/// components/composer-deck/ComposerDeck.tsx, item 64): the card and both
+/// trays share one radius, and each tray runs in under the card by 1.5 radii
+/// so the card's rounded corners sit on the tray's straight walls.
+enum DeckGeometry {
+    /// --composer-card-radius: the card's corners wherever a deck shows, and
+    /// the trays' open corners.
+    static let radius: CGFloat = 18
+    /// --composer-deck-tuck: how far a tray runs in under the card.
+    static let tuck: CGFloat = radius * 1.5
+    /// Bottom tray (DECK_TRAY_SURFACE): the part showing under the card,
+    /// 34 on a thread composer, 42 on a launch composer (Home, Bots).
+    static func bottomVisible(_ variant: ComposerDeckVariant) -> CGFloat { variant == .full ? 42 : 34 }
+    /// Top tray (TOP_DECK_JOIN): the part showing above the card.
+    static let topVisible: CGFloat = 38
+}
+
 // MARK: - Deck band
 
-/// The composer's bottom deck (web ComposerDeck + DeckSelectors), drawn like
-/// the Desktop dock (item 61): one strip tucked under the card in the card's
-/// fill with a 1 pt border and no top line, 18 pt bottom corners, about 34 pt
-/// showing. One line: "◆ Agent mode ⌃" (opens the mode menu upward), 12 pt,
-/// the mode's description, then the tag for what it makes. Plugins and
-/// Artifacts live in the + sheet (F2, 11-29).
+/// The composer's bottom deck (Desktop ComposerDeck + DeckSelectors): the
+/// tray hanging under the card, card-width, in the card's fill and border with
+/// no top line and 18 pt bottom corners, tucked 27 pt in under the card. One
+/// line: "◆ Agent mode ⌃" (opens the mode menu upward), the mode's
+/// description, its artifact tag, "|", then "⊞ Templates ⌃".
 struct ComposerDeckBand: View {
     let variant: ComposerDeckVariant
     @Binding var inputText: String
@@ -128,18 +146,16 @@ struct ComposerDeckBand: View {
     /// True while one of the band's sheets is up, so the folded band does not
     /// close under it when the keyboard focus moves (contract C1).
     var onSheetActive: ((Bool) -> Void)? = nil
-    /// The card's live corner radius (open 22, rest 26): the tray tucks
-    /// under it far enough to pass its continuous corner (DeckTuck).
-    var cardRadius: CGFloat = 22
-    /// The card's drawn height: under the short rest pill the strip tucks
-    /// only to its middle, where its side is widest (DeckTuck).
-    var cardHeight: CGFloat = .infinity
+    /// Templates ⌃ on a host with its own gallery (Bots home). Nil = the
+    /// mode's templates in a sheet.
+    var onTemplates: (() -> Void)? = nil
     /// The card's border colour, so the tray's walls continue the card's.
     var border: Color = Color("BorderSubtle")
 
     @EnvironmentObject private var modeStore: AppModeStore
     @EnvironmentObject private var agentModeStore: AgentModeStore
     @Environment(\.chatBot) private var chatBot
+    @State private var templatesOpen = false
 
     private var surface: AppMode { modeStore.mode }
     /// The chat's deck shows what a send will use: a mode only once agent
@@ -151,24 +167,34 @@ struct ComposerDeckBand: View {
     }
 
     var body: some View {
-        // Just the row: the current mode, its one-line detail and the tag for
-        // what it makes. Plugins and Artifacts live in + and @.
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             if let sessionKind {
                 sessionKindLabel(sessionKind)
             } else {
-                modeMenu
+                modeLine
             }
+            Text("|")
+                .font(.system(size: 11))
+                .foregroundColor(Color("TextSecondary"))
+                .opacity(0.4)
+                .accessibilityHidden(true)
+            templatesButton
             Spacer(minLength: 0)
         }
+        .frame(minHeight: DeckGeometry.bottomVisible(variant) - 8 - bottomPadding)
         .padding(.horizontal, variant == .full ? 16 : 12)
-        // Full width and tucked under the card past its round bottom
-        // corners, so the strip fills them and its side walls run on from the
-        // card's sides. Only the part below the card shows (~34 pt).
-        .deckTray(.bottom, cardRadius: cardRadius, cardHeight: cardHeight, border: border,
-                  innerPadding: 3, outerPadding: 5,
-                  minVisibleHeight: 34, radius: 18)
+        .padding(.top, DeckGeometry.tuck + 8)
+        .padding(.bottom, bottomPadding)
+        .deckTray(.bottom, border: border)
+        .sheet(isPresented: $templatesOpen) {
+            DeckTemplatesSheet(preferredMode: current?.tile) { template in
+                pickTemplate(template)
+            }
+        }
+        .onChange(of: templatesOpen) { _, open in onSheetActive?(open) }
     }
+
+    private var bottomPadding: CGFloat { variant == .full ? 10 : 8 }
 
     private func sessionKindLabel(_ kind: ArtifactStudioKind) -> some View {
         HStack(spacing: 6) {
@@ -176,20 +202,46 @@ struct ComposerDeckBand: View {
                 .resizable()
                 .frame(width: 14, height: 14)
             Text(kind.label)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13, weight: .semibold))
         }
         .foregroundColor(Color("TextSecondary"))
-        .frame(minHeight: 26)
+        .fixedSize()
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: Agent mode ▾
+    // MARK: Agent mode ⌃ · details · tag
 
-    private var modeMenu: some View {
+    private var modeLine: some View {
         let list = chatBot == nil ? ChatDeckMode.chat : ChatDeckMode.bot
         // With no mode picked the deck shows Agent (auto), what a send uses.
         let shown = current ?? list.first { $0.id == "agent" } ?? list.first
-        return Menu {
+        let line = shown?.deckLine
+        return HStack(spacing: 10) {
+            modeMenu(list: list, shown: shown)
+            if let line {
+                // The details truncate first, so the tag is never clipped.
+                Text(line.detail)
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextSecondary"))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(-1)
+                if let tag = line.tag {
+                    Text(tag)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color("TextSecondary"))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+        }
+    }
+
+    private func modeMenu(list: [ChatDeckMode], shown: ChatDeckMode?) -> some View {
+        Menu {
             ForEach(list) { mode in
                 Button(action: { select(mode) }) {
                     Label {
@@ -208,53 +260,73 @@ struct ComposerDeckBand: View {
             }
         } label: {
             if let shown {
-                let line = shown.deckLine
                 let isAgent = shown.id == "agent"
-                HStack(spacing: 12) {
-                    // "◆ Agent mode ⌃", or the picked mode's icon and name.
-                    HStack(spacing: 6) {
-                        if isAgent {
-                            Image(systemName: "diamond.fill")
-                                .font(.system(size: 10))
-                        } else {
-                            Image(shown.icon)
-                                .resizable()
-                                .frame(width: 14, height: 14)
-                        }
-                        Text(isAgent ? "Agent mode" : shown.label)
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 8, weight: .bold))
-                            .opacity(0.6)
+                // "◆ Agent mode ⌃", or the picked mode's icon and name.
+                HStack(spacing: 6) {
+                    if isAgent {
+                        Image(systemName: "diamond.fill")
+                            .font(.system(size: 10))
+                    } else {
+                        Image(shown.icon)
+                            .resizable()
+                            .frame(width: 14, height: 14)
                     }
-                    .foregroundColor(current == nil || isAgent ? Color("TextSecondary") : shown.color)
-                    .fixedSize()
-                    HStack(spacing: 8) {
-                        Text(line.detail)
-                            .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        if let tag = line.tag {
-                            Text(tag)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(Color("TextSecondary"))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    }
+                    Text(isAgent ? "Agent mode" : shown.label)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 8, weight: .bold))
+                        .opacity(0.6)
                 }
-                .frame(minHeight: 26)
+                .foregroundColor(current == nil || isAgent ? Color("TextPrimary") : shown.color)
+                .fixedSize()
+                .frame(minHeight: 28)
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Agent mode: \(shown.label), \(line.detail)\(line.tag.map { ", makes \($0)" } ?? ""). Change mode")
+                .accessibilityLabel("Agent mode: \(shown.label), \(shown.deckLine.detail)\(shown.deckLine.tag.map { ", makes \($0)" } ?? ""). Change mode")
             }
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: Templates ⌃
+
+    private var templatesButton: some View {
+        Button {
+            Haptics.light()
+            if let onTemplates { onTemplates() } else { templatesOpen = true }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 10.5, weight: .medium))
+                Text("Templates")
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 8, weight: .bold))
+                    .opacity(0.6)
+            }
+            .foregroundColor(Color("TextPrimary"))
+            .fixedSize()
+            .frame(minHeight: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Templates")
+    }
+
+    /// A template fills the composer; in the chat it also arms its mode, as
+    /// the Home gallery does (ChatView).
+    private func pickTemplate(_ template: ArtifactTemplate) {
+        if sessionKind == nil, chatBot == nil {
+            DeckModePick.set(nil, for: surface)
+            agentModeStore.selectTile(template.mode, for: surface)
+            if !agentModeStore.isAgentEnabled(for: surface) {
+                agentModeStore.setAgentEnabled(true, for: surface)
+            }
+        }
+        inputText = template.prompt
+        templatesOpen = false
     }
 
     private func select(_ mode: ChatDeckMode) {
@@ -280,48 +352,33 @@ struct ComposerDeckBand: View {
     }
 }
 
-// MARK: - Card and tray join
+/// Templates ⌃ off Bots home: the mode's templates (Docs · Slides · Sites ·
+/// Sheets), on the tab of the picked mode.
+private struct DeckTemplatesSheet: View {
+    let preferredMode: AgentModeTile?
+    let onSelect: (ArtifactTemplate) -> Void
 
-/// The card's edges a tray is joined to.
-struct DeckJoin: OptionSet, Hashable {
-    let rawValue: Int
-    static let top = DeckJoin(rawValue: 1)
-    static let bottom = DeckJoin(rawValue: 2)
-}
-
-/// How far a tray runs in under the composer card, worked out from the card's
-/// live corner radius so it holds for the open card (22) and the rest pill
-/// (26) alike. A continuous (squircle) corner of radius r leaves the straight
-/// side about 1.528 r from the edge; the tray tucks past that point so its
-/// walls start behind the card's straight sides and meet them with no notch.
-/// A card too short for two full corners (the rest pill) is all curve, so the
-/// reach stops at half its height, where its side is widest.
-enum DeckTuck {
-    /// Where a continuous corner leaves the straight side, in radii.
-    static let continuousReach: CGFloat = 1.528
-    /// Past the curve's start, so the tray's walls begin on a straight side.
-    static let margin: CGFloat = 2
-
-    /// Distance from the card's edge to where its corner curve ends, rounded
-    /// up to a whole point.
-    static func cornerReach(cardRadius: CGFloat, cardHeight: CGFloat = .infinity) -> CGFloat {
-        guard cardRadius > 0 else { return 0 }
-        return min((cardRadius * continuousReach).rounded(.up), halfHeight(cardHeight))
-    }
-
-    /// How far the tray runs in under the card: the corner's reach plus the
-    /// margin, never past the middle of a short card.
-    static func underCard(cardRadius: CGFloat, cardHeight: CGFloat = .infinity) -> CGFloat {
-        guard cardRadius > 0 else { return 0 }
-        return min(cornerReach(cardRadius: cardRadius) + margin, halfHeight(cardHeight))
-    }
-
-    private static func halfHeight(_ height: CGFloat) -> CGFloat {
-        height.isFinite && height > 0 ? height / 2 : .infinity
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Templates")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                ArtifactModeGallery(preferredMode: preferredMode, onSelectTemplate: onSelect)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 20)
+            .padding(.bottom, 24)
+        }
+        .background(Color("BgPrimary"))
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 
-/// Which part of the join a probe rect belongs to (ComposerDeckJoinTests).
+// MARK: - Card and trays
+
+/// Which part of the deck a probe rect belongs to (ComposerDeckJoinTests).
 enum DeckJoinPart: Hashable { case card, topTray, bottomTray }
 
 /// The drawn rect of the card and its trays, plus the card's radius and
@@ -339,16 +396,13 @@ struct DeckJoinProbeKey: PreferenceKey {
     }
 }
 
-/// The composer card's chrome: fill, continuous corners, border and shadow.
-/// On an edge a tray is joined to, the border has no line (the corner and
-/// the edge are cut from it) and runs straight down the corner's reach,
-/// where the tray's walls take over; the shadow is off while any tray shows
-/// so it never falls across the join.
+/// The composer card's chrome: fill, continuous corners, a full border on
+/// every side (screenshot 14) and a shadow. While a deck shows the card keeps
+/// its whole border and drops the shadow, so nothing falls across the trays.
 struct ComposerCardChrome: ViewModifier {
     var radius: CGFloat
-    var join: DeckJoin = []
-    /// The card's height, for the rest pill's shorter reach (nil = tall).
-    var height: CGFloat = .infinity
+    /// A tray shows above or below the card.
+    var decked: Bool = false
     var border: Color = Color("BorderSubtle")
     var lineWidth: CGFloat = 1
     var dash: [CGFloat] = []
@@ -356,32 +410,30 @@ struct ComposerCardChrome: ViewModifier {
     var gapWidth: CGFloat = 0
     var gapTrailingInset: CGFloat = 0
 
-    private var reach: CGFloat {
-        join.isEmpty ? 0 : DeckTuck.cornerReach(cardRadius: radius, cardHeight: height)
-    }
-    private var shadowOpacity: Double { join.isEmpty ? 0.04 : 0 }
+    private var shadowOpacity: Double { decked ? 0 : 0.04 }
 
     func body(content: Content) -> some View {
         let style = StrokeStyle(lineWidth: lineWidth, dash: dash)
+        // Decked: Desktop's plain round corner, so it meets the trays' walls
+        // exactly; otherwise the iOS continuous corner.
+        let corner: RoundedCornerStyle = decked ? .circular : .continuous
         content
             .background(Color("BgPanel"))
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: corner))
             .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: corner)
                     .stroke(border, style: style)
-                    .mask { borderMask }
+                    .mask { chipGapMask }
             )
-            .overlay(DeckJoinSides(reach: reach, join: join).stroke(border, style: style))
-            .shadow(color: .black.opacity(shadowOpacity), radius: join.isEmpty ? 1 : 0, y: join.isEmpty ? 1 : 0)
-            .shadow(color: .black.opacity(join.isEmpty ? 0.03 : 0), radius: join.isEmpty ? 4 : 0, y: join.isEmpty ? 2 : 0)
+            .shadow(color: .black.opacity(shadowOpacity), radius: decked ? 0 : 1, y: decked ? 0 : 1)
+            .shadow(color: .black.opacity(decked ? 0 : 0.03), radius: decked ? 0 : 4, y: decked ? 0 : 2)
             .anchorPreference(key: DeckJoinProbeKey.self, value: .bounds) {
                 [.card: DeckJoinProbe(bounds: $0, radius: radius, shadowOpacity: shadowOpacity)]
             }
     }
 
-    /// Everything but the chip gap and the joined edges. Padded out so the
-    /// stroke's outer half stays.
-    private var borderMask: some View {
+    /// Everything but the chip's gap. Padded out so the stroke's outer half stays.
+    private var chipGapMask: some View {
         Rectangle()
             .padding(-2)
             .overlay(alignment: .topTrailing) {
@@ -391,101 +443,56 @@ struct ComposerCardChrome: ViewModifier {
                     .padding(.trailing, gapTrailingInset)
                     .blendMode(.destinationOut)
             }
-            .overlay(alignment: .top) {
-                if join.contains(.top) {
-                    Rectangle().frame(height: reach + 2).blendMode(.destinationOut)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if join.contains(.bottom) {
-                    Rectangle().frame(height: reach + 2).blendMode(.destinationOut)
-                }
-            }
             .compositingGroup()
     }
 }
 
-/// The card's straight sides through the cut corners of a joined edge.
-private struct DeckJoinSides: Shape {
-    var reach: CGFloat
-    var join: DeckJoin
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        guard reach > 0 else { return path }
-        for x in [rect.minX, rect.maxX] {
-            if join.contains(.top) {
-                path.move(to: CGPoint(x: x, y: rect.minY))
-                path.addLine(to: CGPoint(x: x, y: rect.minY + reach))
-            }
-            if join.contains(.bottom) {
-                path.move(to: CGPoint(x: x, y: rect.maxY - reach))
-                path.addLine(to: CGPoint(x: x, y: rect.maxY))
-            }
-        }
-        return path
-    }
-}
-
-/// A tray joined to one edge of the card: the card's fill and border, round
-/// corners on its open side, and its card side running `DeckTuck.underCard`
-/// in under the card (drawn below it) so its walls continue the card's.
+/// A tray on one edge of the card: card-width, the card's fill and border,
+/// 18 pt corners on its open side and no line on its card side, pulled
+/// `DeckGeometry.tuck` in under the card (drawn below it). The caller's
+/// padding on the card side includes the tuck.
 struct DeckTrayChrome: ViewModifier {
     /// The card edge the tray hangs from: .bottom = under the card.
     let edge: VerticalEdge
-    let cardRadius: CGFloat
-    var cardHeight: CGFloat = .infinity
     /// Room inside the card's frame before its drawn edge on this side (the
     /// chip's room above the card).
     var cardInset: CGFloat = 0
     var border: Color = Color("BorderSubtle")
-    /// Visible padding between the card's edge and the content.
-    var innerPadding: CGFloat
-    /// Padding on the open side.
-    var outerPadding: CGFloat
-    /// Visible height at least (the part outside the card).
-    var minVisibleHeight: CGFloat
-    /// The tray's own corners on its open side.
-    var radius: CGFloat = 16
 
     func body(content: Content) -> some View {
-        let tuck = DeckTuck.underCard(cardRadius: cardRadius, cardHeight: cardHeight)
         let under = edge == .bottom
+        let r = DeckGeometry.radius
         content
-            .padding(under ? .top : .bottom, innerPadding + tuck)
-            .padding(under ? .bottom : .top, outerPadding)
-            .frame(minHeight: minVisibleHeight + tuck)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                UnevenRoundedRectangle(topLeadingRadius: under ? 0 : radius, bottomLeadingRadius: under ? radius : 0,
-                                       bottomTrailingRadius: under ? radius : 0, topTrailingRadius: under ? 0 : radius)
+                UnevenRoundedRectangle(topLeadingRadius: under ? 0 : r, bottomLeadingRadius: under ? r : 0,
+                                       bottomTrailingRadius: under ? r : 0, topTrailingRadius: under ? 0 : r)
                     .fill(Color("BgPanel"))
             )
             .overlay(
-                DeckOutline(radius: radius)
+                DeckOutline(radius: r)
                     .rotation(.degrees(under ? 0 : 180))
                     .stroke(border, lineWidth: 1)
             )
             .anchorPreference(key: DeckJoinProbeKey.self, value: .bounds) {
                 [under ? .bottomTray : .topTray: DeckJoinProbe(bounds: $0)]
             }
-            .padding(under ? .top : .bottom, -(tuck + cardInset))
+            .padding(under ? .top : .bottom, -(DeckGeometry.tuck + cardInset))
     }
 }
 
 extension View {
-    func deckTray(_ edge: VerticalEdge, cardRadius: CGFloat, cardHeight: CGFloat = .infinity, cardInset: CGFloat = 0,
-                  border: Color = Color("BorderSubtle"), innerPadding: CGFloat, outerPadding: CGFloat,
-                  minVisibleHeight: CGFloat, radius: CGFloat = 16) -> some View {
-        modifier(DeckTrayChrome(edge: edge, cardRadius: cardRadius, cardHeight: cardHeight, cardInset: cardInset,
-                                border: border, innerPadding: innerPadding, outerPadding: outerPadding,
-                                minVisibleHeight: minVisibleHeight, radius: radius))
+    func deckTray(_ edge: VerticalEdge, cardInset: CGFloat = 0, border: Color = Color("BorderSubtle")) -> some View {
+        modifier(DeckTrayChrome(edge: edge, cardInset: cardInset, border: border))
     }
 }
 
-/// Sides and bottom of the deck tray — its top edge hides under the card.
+/// A tray's two walls and its rounded open edge (drawn for a tray under the
+/// card, rotated for one above); the card side has no line.
 private struct DeckOutline: Shape {
-    var radius: CGFloat = 16
+    var radius: CGFloat
     func path(in rect: CGRect) -> Path {
-        let r: CGFloat = radius
+        let r = min(radius, rect.width / 2, rect.height)
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - r))
@@ -501,17 +508,15 @@ private struct DeckOutline: Shape {
 
 // MARK: - Top deck tray
 
-/// The tray above the composer card (ThreadComposer `thread-top-deck`): the
-/// bottom deck mirrored, sitting right on the card and tucked under its top
-/// edge past the corners; one line that scrolls sideways.
+/// The tray above the composer card (Desktop TOP_DECK_JOIN, ChatComposer
+/// `composer-top-deck`): the bottom deck mirrored. Card-width, rounded on top,
+/// no bottom line, tucked 27 pt in behind the card's top edge. Padding 6 top,
+/// 8 sides and 6 under the row (plus the chip's rise, so the row clears the
+/// chip on the card's top border); one line that scrolls sideways.
 struct ComposerTopDeckTray<Content: View>: View {
-    /// The card's live corner radius and height (DeckTuck).
-    var cardRadius: CGFloat = 22
-    var cardHeight: CGFloat = .infinity
     /// Room inside the card's frame above its drawn top edge (chip room).
     var cardInset: CGFloat = 0
-    /// Extra visible room under the row so it clears the chip on the card's
-    /// top border.
+    /// How far the chip on the card's top border rises above it.
     var chipClearance: CGFloat = 0
     var border: Color = Color("BorderSubtle")
     @ViewBuilder let content: () -> Content
@@ -520,11 +525,13 @@ struct ComposerTopDeckTray<Content: View>: View {
         ScrollView(.horizontal, showsIndicators: false) {
             content().padding(.horizontal, 8)
         }
-        .deckTray(.top, cardRadius: cardRadius, cardHeight: cardHeight, cardInset: cardInset, border: border,
-                  innerPadding: max(6, chipClearance), outerPadding: 6,
-                  minVisibleHeight: 46 + max(0, chipClearance - 6))
+        .frame(minHeight: DeckGeometry.topVisible - 12)
+        .padding(.top, 6)
+        .padding(.bottom, DeckGeometry.tuck + 6 + chipClearance)
+        .deckTray(.top, cardInset: cardInset, border: border)
     }
 }
+
 
 // MARK: - Artifacts ▾
 
