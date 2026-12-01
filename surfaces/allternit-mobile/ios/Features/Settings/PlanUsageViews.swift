@@ -365,6 +365,17 @@ struct UsagePageView: View {
             // Unmetered, metering off on this server, or a read the server
             // refused: one plain line, never the server's status.
             UsageNote(text: "No plan limits to show. Allternit Cloud reports them once your plan has an allowance.")
+        } else if windows.isEmpty, (hours ?? 0) == 0, rows.allSatisfy({ $0.usedUsd == 0 }) {
+            // The wiring is real (`GET /me/usage` sums `inference_usage.cost_usd`);
+            // an account with no Cloud usage reads $0 everywhere, so say so once.
+            VStack(alignment: .leading, spacing: 4) {
+                Text("No usage yet this month")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                UsageNote(text: "Allternit Cloud model use counts here, in the current session, this week and this month. Your own API keys and Cloud computer time do not.")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
         } else {
             ForEach(rows) { w in
                 if let fraction = w.barFraction {

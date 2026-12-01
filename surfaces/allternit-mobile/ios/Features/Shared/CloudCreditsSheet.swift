@@ -31,6 +31,19 @@ enum CloudCreditsCopy {
     static let notNow = "Not now"
     static let ok = "OK"
 
+    static let titleAddCredits = "Add credits"
+    static let titleChangePlan = "Change plan"
+    static let bodyAddCredits = "$1 buys $1 of Allternit Cloud credit. Credits work on all your devices."
+    static let bodyChangePlan = "Pick a plan. Checkout finishes on allternit.com, then you come back here."
+
+    static func title(_ request: CloudCreditsRequest) -> String {
+        switch request.focus {
+        case .packs: return titleAddCredits
+        case .plans: return titleChangePlan
+        case .any: return title(request.reason)
+        }
+    }
+
     static func title(_ reason: String?) -> String {
         if OpenModelsCopy.isOpenReason(reason) { return "Open models need credits" }
         return reason == "credits_exhausted" ? titleExhausted : titleRequired
@@ -59,9 +72,14 @@ struct CloudCreditsRequest: Identifiable, Equatable {
     let modelName: String?
     let inputPer1mUsd: Double?
     let outputPer1mUsd: Double?
+    /// Which part of the checkout opens: everything (the Cloud-credits gate),
+    /// or only the packs / only the plans (Settings -> Billing, item 81).
+    enum Focus: Equatable { case any, packs, plans }
+    let focus: Focus
 
     init(reason: String?, modelId: String? = nil, modelName: String? = nil,
-         inputPer1mUsd: Double? = nil, outputPer1mUsd: Double? = nil) {
+         inputPer1mUsd: Double? = nil, outputPer1mUsd: Double? = nil, focus: Focus = .any) {
+        self.focus = focus
         self.reason = reason
         self.modelId = modelId
         self.modelName = modelName
@@ -321,7 +339,7 @@ struct CloudCreditsSheet: View {
                     }
                     .buttonStyle(SetupPrimaryButtonStyle())
                 } else {
-                    Text(CloudCreditsCopy.title(request.reason))
+                    Text(CloudCreditsCopy.title(request))
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(SetupPalette.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -366,6 +384,12 @@ struct CloudCreditsSheet: View {
 
     @ViewBuilder
     private var intro: some View {
+        if request.focus != .any {
+            Text(request.focus == .packs ? CloudCreditsCopy.bodyAddCredits : CloudCreditsCopy.bodyChangePlan)
+                .font(.subheadline)
+                .foregroundStyle(SetupPalette.sub)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
         Text(OpenModelsCopy.isOpenReason(request.reason) ? OpenModelsCopy.message(forReason: request.reason) ?? "" : webCheckout ? CloudCreditsCopy.body : CloudCreditsCopy.bodyStore)
             .font(.subheadline)
             .foregroundStyle(SetupPalette.sub)
@@ -375,6 +399,7 @@ struct CloudCreditsSheet: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(SetupPalette.ink)
                 .fixedSize(horizontal: false, vertical: true)
+        }
         }
     }
 
@@ -388,6 +413,7 @@ struct CloudCreditsSheet: View {
     @ViewBuilder
     private var webContent: some View {
         let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+        if request.focus != .plans {
         LazyVGrid(columns: columns, spacing: 8) {
             ForEach(web.packs) { pack in
                 let selected = web.selectedPackId == pack.id
@@ -422,7 +448,8 @@ struct CloudCreditsSheet: View {
             .buttonStyle(SetupPrimaryButtonStyle())
             .disabled(web.busyId != nil)
         }
-        if account.subscription?.isPaid != true, !web.plans.isEmpty {
+        }
+        if showsPlans, !web.plans.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text(CloudCreditsCopy.plan)
                     .font(.footnote.weight(.semibold))
@@ -451,12 +478,20 @@ struct CloudCreditsSheet: View {
         .buttonStyle(SetupGhostButtonStyle())
     }
 
+    private var showsPlans: Bool {
+        switch request.focus {
+        case .packs: return false
+        case .plans: return true
+        case .any: return account.subscription?.isPaid != true
+        }
+    }
+
     private func planTicket(_ plan: WebCheckoutModel.Plan) -> some View {
         var lines = [String(format: "$%.0f in Allternit Cloud credits each month", plan.credits)]
         if let cap = plan.rollover { lines.append(String(format: "Unused credits roll over, up to $%.0f", cap)) }
         return PlanTicketView(
             planId: plan.id, label: plan.label, price: String(format: "$%.0f", plan.price),
-            lines: lines, current: false,
+            lines: lines, current: account.subscription?.isPaid == true && account.subscription?.planId == plan.id,
             actionTitle: web.busyId == plan.id ? CloudCreditsCopy.preparing : "Subscribe",
             action: { Task { await web.start(.plan(plan)) } }
         )
