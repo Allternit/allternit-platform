@@ -147,6 +147,12 @@ private suspend fun loadHostedOffers(): List<HostedOffer> {
     return packItems + planItems
 }
 
+/** A plan's price and monthly credits as the API lists them (billing/plans), for the Billing member card's back. */
+data class HostedPlanInfo(val priceUsd: Double, val monthlyCreditsUsd: Double)
+
+suspend fun hostedPlanInfo(planId: String): HostedPlanInfo? =
+    loadHostedOffers().firstOrNull { it.kind == StoreKind.Plan && it.id == planId }?.let { HostedPlanInfo(it.priceUsd, it.creditsUsd) }
+
 /** POST the hosted checkout (packs) or subscribe (plans) as the signed-in user; the URL to open, or null. */
 private suspend fun hostedCheckoutUrl(offer: HostedOffer): String? {
     val body = buildJsonObject {

@@ -1,6 +1,17 @@
 package com.allternit.feature.settings
 
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import com.allternit.feature.billing.CloudCreditsRequest
+import com.allternit.feature.billing.CloudCreditsSheet
+import com.allternit.feature.billing.HostedPlanInfo
+import com.allternit.feature.billing.hostedPlanInfo
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,11 +103,14 @@ internal fun BillingPage(host: SettingsHost, back: () -> Unit) {
         PlayPurchases.loadCatalog()
     }
     val sub = AccountPlan.subscription
+    var creditsRequest by remember { mutableStateOf<CloudCreditsRequest?>(null) }
+    creditsRequest?.let { CloudCreditsSheet(it) { creditsRequest = null; if (host.account != null) AccountPlan.refresh() } }
     SPage("Billing", tag = "settingsBilling", onBack = back) {
         MemberCard(
             plan = AccountPlan.planName ?: "Free",
             member = host.account?.firstName?.trim()?.takeIf { it.isNotEmpty() } ?: "Member",
             renews = if (sub?.isPaid == true) sub.renewsAt else null,
+            onCheckout = { creditsRequest = CloudCreditsRequest(reason = null) },
         )
         // Plan row: "<Plan> plan", what it includes, the renewal or status line, who bills it.
         Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp).testTag("billing_currentPlan"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -179,22 +193,89 @@ private fun statusCopy(status: String): String = when (status) {
     else -> status.replaceFirstChar { it.uppercase() }
 }
 
-/** iOS MemberCardView: the plan as a card with the member's name and the renewal date. */
+/**
+ * iOS MemberCardView, D2 flip card: tap the card (or "Plan") and it turns over to the plan: price, what is included,
+ * credits left as a meter, and Add credits / Change plan, which open the in-app checkout sheet. Reduce Motion crossfades.
+ */
 @Composable
-private fun MemberCard(plan: String, member: String, renews: String?) {
+private fun MemberCard(plan: String, member: String, renews: String?, onCheckout: () -> Unit) {
     val c = AllternitTheme.colors
-    Column(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(18.dp)).background(c.textPrimary).padding(20.dp).testTag("billing_memberCard"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    val context = LocalContext.current
+    val reduce = remember(context) { SettingsPrefs.reduceMotion(context) || android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    var flipped by remember { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (flipped) 180f else 0f, if (reduce) snap() else spring(dampingRatio = 0.75f, stiffness = 180f), label = "memberFlip")
+    val fade by animateFloatAsState(if (flipped) 1f else 0f, if (reduce) tween(200) else snap(), label = "memberFade")
+    val showBack = if (reduce) fade > 0.5f else turn > 90f
+    val sub = AccountPlan.subscription
+    var info by remember { mutableStateOf<HostedPlanInfo?>(null) }
+    LaunchedEffect(sub?.planId) {
+        info = sub?.planId?.takeIf { it != "free" }?.let { hostedPlanInfo(it) }
+    }
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp)
+            .graphicsLayer { if (!reduce) { rotationY = turn; cameraDistance = 14f * density } else alpha = 1f }
+            .clip(shape).background(c.textPrimary)
+            .clickable(role = Role.Button, onClickLabel = if (flipped) "Show card" else "Show plan") { flipped = !flipped }
+            .testTag("billing_memberCard"),
     ) {
-        Text("ALLTERNIT", color = c.bgPrimary.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
-        Text(plan, color = c.bgPrimary, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-            Text(member, color = c.bgPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            renews?.let { shortDate(it) }?.let { Text("Renews $it", color = c.bgPrimary.copy(alpha = 0.8f), fontSize = 13.sp) }
+        if (!showBack) {
+            Column(Modifier.fillMaxWidth().padding(20.dp).graphicsLayer { if (reduce) alpha = 1f - fade }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("ALLTERNIT", color = c.bgPrimary.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp, modifier = Modifier.weight(1f))
+                    Text("Plan", color = c.bgPrimary.copy(alpha = 0.85f), fontSize = 12.sp, modifier = Modifier.testTag("billing_memberCardFlip"))
+                }
+                Text(plan, color = c.bgPrimary, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp)) {
+                    Text(member, color = c.bgPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    renews?.let { shortDate(it) }?.let { Text("Renews $it", color = c.bgPrimary.copy(alpha = 0.8f), fontSize = 13.sp) }
+                }
+            }
+        } else {
+            val balance = AccountPlan.credits?.balanceUsd ?: AccountPlan.usage?.credits
+            val monthly = info?.monthlyCreditsUsd?.takeIf { it > 0 }
+            val hours = AccountPlan.entitlement?.maxHoursMonthly?.takeIf { it > 0 }
+            val paid = sub?.isPaid == true
+            Column(
+                Modifier.fillMaxWidth().padding(20.dp).graphicsLayer { if (reduce) alpha = fade else rotationY = 180f }.testTag("billing_memberCardBack"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Text(plan, color = c.bgPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    info?.let { Text(usdPerMonth(it.priceUsd), color = c.bgPrimary.copy(alpha = 0.85f), fontSize = 14.sp) }
+                }
+                val lines = if (paid) listOfNotNull(
+                    monthly?.let { "${usdWhole(it)} in Allternit Cloud credits each month" } ?: "Monthly Allternit Cloud credits",
+                    hours?.let { "A cloud computer, $it hours a month" } ?: "A cloud computer",
+                    "Your own models and keys, as always",
+                ) else listOf("Chat with your own models and keys", "Upgrade for Allternit Cloud credits and a cloud computer")
+                for (l in lines) Text("•  $l", color = c.bgPrimary.copy(alpha = 0.85f), fontSize = 13.sp, lineHeight = 18.sp)
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(balance?.let { String.format(Locale.US, "$%.2f credits left", it) } ?: if (AccountPlan.isLoading) "Loading your credits…" else "No credit balance yet", color = c.bgPrimary, fontSize = 13.sp)
+                    val fraction = if (balance != null) (balance / (monthly ?: maxOf(balance, 1.0))).toFloat().coerceIn(0f, 1f) else 0f
+                    Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(c.bgPrimary.copy(alpha = 0.25f)).testTag("billing_memberCardMeter")) {
+                        Box(Modifier.fillMaxWidth(fraction).height(6.dp).background(c.bgPrimary))
+                    }
+                }
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CardButton("Add credits", "billing_memberCardAddCredits", onCheckout)
+                    CardButton("Change plan", "billing_memberCardChangePlan", onCheckout)
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun CardButton(title: String, tag: String, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    Box(
+        Modifier.clip(RoundedCornerShape(20.dp)).background(c.bgPrimary).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp).testTag(tag),
+    ) { Text(title, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+private fun usdWhole(v: Double): String = if (v % 1.0 == 0.0) "$" + v.toInt() else String.format(Locale.US, "$%.2f", v)
+private fun usdPerMonth(v: Double): String = usdWhole(v) + " / month"
 
 private fun parseInstant(raw: String?): Instant? {
     if (raw.isNullOrBlank()) return null
