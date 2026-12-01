@@ -18,6 +18,10 @@ enum ComposerDeckVariant: Equatable {
     case none, compact, full
 }
 
+/// UserDefaults key: the person folded the launch composers' strip (Home,
+/// Bots) with the sliders button or a swipe down. Unset = open (item 61).
+private let launchDeckFoldedKey = "allternit.composer.launchDeckFolded"
+
 /// The phone composer (web ChatComposer, phone branch): one quiet card — the
 /// text line on top, then a hairline and the controls row (+ · permissions ·
 /// model · voice/send) — with the Agent mode ▾ | Plugins ▾ | Artifacts ▾
@@ -121,8 +125,15 @@ struct ComposerView: View {
     @Environment(\.openURL) private var openURL
     /// The In-App Purchase sheet, where the App Store sells plans.
     @State private var isStoreSheetPresented = false
-    /// Tools start folded; the sliders button opens the band.
+    /// A chat thread's (compact) tools start folded; the sliders button
+    /// opens the band.
     @State private var deckFolded = true
+    /// The launch composers (Home, Bots: `.full`) show the strip at rest, like
+    /// Desktop's ComposerDeck (deck-open.ts: open at rest, folded only by the
+    /// person's choice). Item 61: since 8492ecc1c every deck started folded,
+    /// so Home and Bots never showed "◆ Agent mode ⌃". Its own key: the old
+    /// one was written while the band started folded and is never read.
+    @State private var launchDeckFolded = UserDefaults.standard.bool(forKey: launchDeckFoldedKey)
     /// The Runtime·Brain chip's width: the gap it leaves in the top border.
     @State private var chipWidth: CGFloat = 0
     /// The card's drawn height, for the rest pill's shorter corner reach
@@ -161,7 +172,7 @@ struct ComposerView: View {
 
     /// The deck band shows (it is folded at rest). Hosts with no deck never.
     private var deckBandOpen: Bool {
-        deckOpen(folded: deckFolded)
+        deckOpen(folded: deck == .full ? launchDeckFolded : deckFolded)
     }
 
     private var forcedDeckOpen: Bool {
@@ -282,8 +293,8 @@ struct ComposerView: View {
                     DragGesture(minimumDistance: 12)
                         .onEnded { value in
                             guard deck != .none, !isTerminal else { return }
-                            let next = nextSwipedOpen(current: !deckFolded, startY: value.startLocation.y, endY: value.location.y)
-                            guard next == deckFolded else { return }
+                            let next = nextSwipedOpen(current: deckBandOpen, startY: value.startLocation.y, endY: value.location.y)
+                            guard next != deckBandOpen else { return }
                             setDeckFolded(!next)
                         }
                 )
@@ -292,7 +303,7 @@ struct ComposerView: View {
                 ComposerDeckBand(
                     variant: deck, inputText: $inputText, sessionKind: artifactKind,
                     onAllArtifacts: onAllArtifacts, onSheetActive: { deckSheetActive = $0 },
-                    cardRadius: cardRadius, border: trayBorder
+                    cardRadius: cardRadius, cardHeight: cardHeight, border: trayBorder
                 )
                     .zIndex(0)
                     // With no tab while open, VoiceOver folds it from here.
@@ -395,7 +406,9 @@ struct ComposerView: View {
     /// Rest = one pill; focused, drafting, attached or recording = the open
     /// card (chips line, text, then the controls row).
     private var isExpanded: Bool {
-        isFocused || hasDraft || attachedStore.attached != nil || dictation.isRecording || isStreaming || dictation.errorMessage != nil || ((deckBandOpen || forcedDeckOpen) && deck != .none && !isTerminal)
+        // A thread's band opens the card; the launch strip (open at rest)
+        // sits under the rest pill instead, so the calm pill stays.
+        isFocused || hasDraft || attachedStore.attached != nil || dictation.isRecording || isStreaming || dictation.errorMessage != nil || ((deckBandOpen || forcedDeckOpen) && deck == .compact && !isTerminal)
     }
 
     /// Tokens that sit at the start of the text (I17): the Turn on toggles
@@ -872,8 +885,11 @@ struct ComposerView: View {
     /// Fold or unfold the deck and remember it on this device.
     private func setDeckFolded(_ folded: Bool) {
         Haptics.selection()
-        UserDefaults.standard.set(folded, forKey: deckFoldedDefaultsKey)
-        withAnimation(reduceMotion ? nil : Motion.deck) { deckFolded = folded }
+        let launch = deck == .full
+        UserDefaults.standard.set(folded, forKey: launch ? launchDeckFoldedKey : deckFoldedDefaultsKey)
+        withAnimation(reduceMotion ? nil : Motion.deck) {
+            if launch { launchDeckFolded = folded } else { deckFolded = folded }
+        }
     }
 
     /// One staged attachment: image thumbnail or a file chip, X to unstage.

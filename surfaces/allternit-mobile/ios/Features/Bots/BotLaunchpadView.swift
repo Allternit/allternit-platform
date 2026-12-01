@@ -60,7 +60,8 @@ struct BotLaunchpadView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
             // "Can't reach your computer" is a small chip above the composer.
-            ComputerChipSlot(dismissible: false).padding(.horizontal, 14)
+            // ✕ and a tap off fold it into the dot on the composer's +, as on Home (item 57).
+            ComputerChipSlot().padding(.horizontal, 14)
             BotLaunchComposer(
                 draft: $draft,
                 selectedBot: selectedBot,

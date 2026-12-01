@@ -131,6 +131,9 @@ struct ComposerDeckBand: View {
     /// The card's live corner radius (open 22, rest 26): the tray tucks
     /// under it far enough to pass its continuous corner (DeckTuck).
     var cardRadius: CGFloat = 22
+    /// The card's drawn height: under the short rest pill the strip tucks
+    /// only to its middle, where its side is widest (DeckTuck).
+    var cardHeight: CGFloat = .infinity
     /// The card's border colour, so the tray's walls continue the card's.
     var border: Color = Color("BorderSubtle")
 
@@ -162,7 +165,7 @@ struct ComposerDeckBand: View {
         // Full width and tucked under the card past its round bottom
         // corners, so the strip fills them and its side walls run on from the
         // card's sides. Only the part below the card shows (~34 pt).
-        .deckTray(.bottom, cardRadius: cardRadius, border: border,
+        .deckTray(.bottom, cardRadius: cardRadius, cardHeight: cardHeight, border: border,
                   innerPadding: 3, outerPadding: 5,
                   minVisibleHeight: 34, radius: 18)
     }
