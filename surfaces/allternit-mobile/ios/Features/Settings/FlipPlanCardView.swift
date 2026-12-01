@@ -13,13 +13,23 @@ struct FlipPlanCardView: View {
     var onCheckout: (CloudCreditsRequest.Focus) -> Void
 
     @ObservedObject private var plan = AccountPlanStore.shared
-    @ObservedObject private var store = StorePurchaseManager.shared
     @ReducedMotion private var reduceMotion
     @State private var flipped = false
+    @State private var rows: [PlanRow] = []
+
+    /// `GET billing/plans`: the same list J6's CloudCreditsSheet shows.
+    private struct PlanList: Decodable { let plans: [PlanRow] }
+    private struct PlanRow: Decodable, Equatable {
+        let id: String, priceUsd: Double, monthlyCreditsUsd: Double, rolloverCapUsd: Double?
+        enum CodingKeys: String, CodingKey {
+            case id
+            case priceUsd = "price_usd", monthlyCreditsUsd = "monthly_credits_usd", rolloverCapUsd = "rollover_cap_usd"
+        }
+    }
 
     private var planId: String { plan.subscription?.planId ?? "free" }
     private var tier: PlanTier { PlanTier(planId: planId) }
-    private var item: StoreCatalogItem? { store.plans.first { $0.id == planId } }
+    private var item: PlanRow? { rows.first { $0.id == planId } }
     private var height: CGFloat { width / 1.586 }
 
     var body: some View {
@@ -48,6 +58,9 @@ struct FlipPlanCardView: View {
             .accessibilityLabel(flipped ? "Show card" : "Show plan details")
         }
         .frame(width: width, height: height)
+        .task {
+            if let list: PlanList = try? await APIClient.shared.get(path: "billing/plans") { rows = list.plans }
+        }
     }
 
     private func toggle() {
@@ -66,12 +79,12 @@ struct FlipPlanCardView: View {
     }
 
     private var creditsLeft: Double? { plan.credits?.balanceUsd }
-    private var allowance: Double? { item.map(\.creditsUsd).flatMap { $0 > 0 ? $0 : nil } }
+    private var allowance: Double? { item.map(\.monthlyCreditsUsd).flatMap { $0 > 0 ? $0 : nil } }
 
     private var includedLines: [String] {
         var out: [String] = []
         if let item {
-            out.append(String(format: "$%.0f in Allternit Cloud credits each month", item.creditsUsd))
+            out.append(String(format: "$%.0f in Allternit Cloud credits each month", item.monthlyCreditsUsd))
             if let cap = item.rolloverCapUsd { out.append(String(format: "Unused credits roll over, up to $%.0f", cap)) }
         }
         out.append(OpenModelsCopy.planLine(forPlan: planId))
@@ -89,8 +102,8 @@ struct FlipPlanCardView: View {
                     Text((plan.planName ?? tier.rawValue.capitalized).uppercased())
                         .font(.system(size: width * 0.04, weight: .bold, design: .monospaced))
                     Spacer(minLength: 40)
-                    if let item, let price = store.displayPrice(item) {
-                        Text("\(price)/mo").font(.system(size: width * 0.04, design: .monospaced))
+                    if let item, item.priceUsd > 0 {
+                        Text(String(format: "$%.0f/mo", item.priceUsd)).font(.system(size: width * 0.04, design: .monospaced))
                     }
                 }
                 ForEach(includedLines, id: \.self) {

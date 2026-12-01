@@ -165,9 +165,14 @@ struct ProfileSettingsPage: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
             SettingsCardBox {
-                Text(planDetail)
-                    .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Allternit Cloud")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Color("TextPrimary"))
+                    Text(planDetail)
+                        .font(.system(size: 13))
+                        .foregroundColor(Color("TextSecondary"))
+                }
                 HStack(spacing: 8) {
                     NavigationLink("Usage", value: SettingsPageID.usage)
                         .buttonStyle(SettingsQuietButtonStyle())
