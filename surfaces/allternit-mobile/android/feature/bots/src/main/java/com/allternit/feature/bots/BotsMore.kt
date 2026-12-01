@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
@@ -458,6 +459,7 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
     var sendError by remember { mutableStateOf<String?>(null) }
     var prefill by remember { mutableStateOf<String?>(null) }
     var actionsOpen by remember { mutableStateOf(false) }
+    var stepsOpen by remember { mutableStateOf(false) }
     var editOpen by remember { mutableStateOf(false) }
     var deleteOpen by remember { mutableStateOf(false) }
     var favorite by remember { mutableStateOf(project.favorite) }
@@ -549,8 +551,19 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
                     Text("What each bot may do in each app, and who approves what.", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
                 }
             }
-            SectionHeader("Threads")
-            BotThreadsPanel(store, threads, null, null, onOpen = { nav.openThread(it) }, onReopen = { t ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SectionHeader("Threads", Modifier.weight(1f))
+                // The Steps list: the plan in dependency order (iOS opens its graph sheet from the same spot).
+                Row(
+                    Modifier.heightIn(min = 44.dp).clickable(enabled = threads.isNotEmpty(), role = androidx.compose.ui.semantics.Role.Button) { stepsOpen = true }
+                        .padding(horizontal = 16.dp).testTag("botProjectSteps"),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(DesignR.drawable.ph_tree_structure), null, tint = if (threads.isEmpty()) c.textTertiary else c.textPrimary, modifier = Modifier.size(14.dp))
+                    Text("Steps", color = if (threads.isEmpty()) c.textTertiary else c.textPrimary, fontSize = 12.5.sp)
+                }
+            }
+            BotThreadsPanel(store, threads, null, null, onChanged = { scope.launch { load() } }, onOpen = { nav.openThread(it) }, onReopen = { t ->
                 scope.launch {
                     LibraryNet.send("POST", "threads/${BotsApi.esc(t.id)}/unarchive")
                     LibraryNet.send("PATCH", "threads/${BotsApi.esc(t.id)}", buildJsonObject { put("status", "idle") })
@@ -575,6 +588,11 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
             },
         ))
     }
+    if (stepsOpen) ProjectStepsSheet(
+        threads = threads, loading = loading, error = error, store = store,
+        onRetry = { scope.launch { load() } }, onChanged = { scope.launch { load() } },
+        onOpen = { t -> stepsOpen = false; nav.openThread(t) }, onDismiss = { stepsOpen = false },
+    )
     if (actionsOpen) LibrarySheet(title = title, testTag = "botProjectActionsSheet", onDismiss = { actionsOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { actionsOpen = false }) {
         RowGroup(Modifier.padding(vertical = 8.dp)) {
             NavRow("Edit details", com.allternit.core.design.R.drawable.ph_pencil_simple, null, "botProjectEdit", last = false) { actionsOpen = false; editOpen = true }
@@ -653,6 +671,116 @@ internal fun BotProjectThreadPage(thread: BotThread, store: BotModeStore, nav: B
             }
             Text(current.statusLine ?: "Waiting to start. The chat opens here as soon as the bot picks it up.", color = c.textSecondary, fontSize = 14.sp)
             current.todo.forEach { (text, state) -> Text((if (state == "done") "✓ " else "○ ") + text, color = c.textPrimary, fontSize = 13.5.sp) }
+        }
+    }
+}
+
+// MARK: - Steps list (iOS ProjectThreadGraphSheet, as a list)
+
+/** Each task step with its dependency depth (0 = waits on nothing); cycles stop at the first repeat. */
+internal fun stepsInDepthOrder(threads: List<BotThread>): List<Pair<BotThread, Int>> {
+    val tasks = threads.filter { it.kind == "task" && !it.incognito }
+    val byId = tasks.associateBy { it.id }
+    val depth = HashMap<String, Int>()
+    fun visit(t: BotThread, seen: MutableSet<String>): Int {
+        depth[t.id]?.let { return it }
+        if (!seen.add(t.id)) return 0
+        var deepest = 0
+        t.dependsOn.forEach { id -> byId[id]?.let { deepest = maxOf(deepest, visit(it, seen) + 1) } }
+        depth[t.id] = deepest
+        return deepest
+    }
+    tasks.forEach { visit(it, mutableSetOf()) }
+    return tasks.map { it to (depth[it.id] ?: 0) }.sortedBy { it.second }
+}
+
+private fun stepStatusIcon(t: BotThread): Int = when {
+    t.needsApproval || t.group == "waiting" -> DesignR.drawable.ph_hourglass
+    t.group == "working" -> DesignR.drawable.ph_arrows_clockwise
+    t.group == "resolved" -> DesignR.drawable.ph_check_circle
+    t.group == "queued" -> DesignR.drawable.ph_clock
+    else -> DesignR.drawable.ph_circle_dashed
+}
+
+/** The grey status icon; the working step pulses softly (still when animations are off). */
+@Composable
+private fun StepStatusIcon(t: BotThread, still: Boolean) {
+    val c = AllternitTheme.colors
+    val working = t.group == "working" && !t.needsApproval
+    val alpha = if (working && !still) {
+        val tr = androidx.compose.animation.core.rememberInfiniteTransition(label = "stepPulse")
+        val a by tr.animateFloat(
+            initialValue = 0.45f, targetValue = 1f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100), androidx.compose.animation.core.RepeatMode.Reverse),
+            label = "stepPulseAlpha",
+        )
+        a
+    } else 1f
+    androidx.compose.material3.Icon(
+        androidx.compose.ui.res.painterResource(stepStatusIcon(t)), BotThreadGroup.of(t.group).title,
+        tint = c.textTertiary, modifier = Modifier.size(18.dp).alpha(alpha),
+    )
+}
+
+/**
+ * The plan as a list: steps in dependency-depth order, "Waits for" lines indented under each, a
+ * lock on approval edges that turns into a check, Approve (short result) or Review (document
+ * result, opens the thread) on steps waiting on you. Rows enter with a stagger; reduced motion
+ * keeps fades only.
+ */
+@Composable
+internal fun ProjectStepsSheet(
+    threads: List<BotThread>, loading: Boolean, error: String?, store: BotModeStore,
+    onRetry: () -> Unit, onChanged: () -> Unit, onOpen: (BotThread) -> Unit, onDismiss: () -> Unit,
+) {
+    val c = AllternitTheme.colors
+    val still = com.allternit.core.design.rememberReducedMotion()
+    val steps = stepsInDepthOrder(threads)
+    LibrarySheet("Steps", "botProjectStepsSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when {
+                loading && steps.isEmpty() -> com.allternit.core.design.SkeletonRows(3)
+                error != null && steps.isEmpty() -> com.allternit.core.design.ErrorRetry("Couldn't load the steps. $error", onRetry = onRetry)
+                steps.isEmpty() -> Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.allternit.core.design.EmptyArt(com.allternit.core.design.EmptyArtKind.Flow)
+                    Text("No plan yet. Ask Al for something and the steps show here.", color = c.textSecondary, fontSize = 14.sp)
+                }
+                else -> steps.forEachIndexed { index, (t, depth) ->
+                    var shown by remember(t.id) { mutableStateOf(false) }
+                    LaunchedEffect(t.id) { delay(if (still) 0L else minOf(index, 8) * 40L); shown = true }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = shown,
+                        enter = if (still) androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160))
+                        else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 5 },
+                    ) { StepRow(t, depth, threads, store, onOpen, onChanged) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepRow(t: BotThread, depth: Int, all: List<BotThread>, store: BotModeStore, onOpen: (BotThread) -> Unit, onChanged: () -> Unit) {
+    val c = AllternitTheme.colors
+    val still = com.allternit.core.design.rememberReducedMotion()
+    val bot = store.bot(t.botId)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.fillNeutral).testTag("botStep${t.id}")
+            .clickable(role = androidx.compose.ui.semantics.Role.Button) { onOpen(t) }.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StepStatusIcon(t, still)
+            Column(Modifier.weight(1f)) {
+                Text(t.displayTitle, color = c.textPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                t.statusLine?.takeIf { it.isNotEmpty() }?.let { Text(it, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            }
+            if (bot != null) BotAvatar(bot, 24.dp, working = t.group == "working")
+        }
+        // Waits-for lines hang under the title, one step further in for each level of depth (at most three).
+        Column(Modifier.padding(start = (28 + minOf(depth, 3) * 8).dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            WaitsLines(t, all)
+            StepInlineActions(t, onReview = { onOpen(t) }, onChanged = onChanged, tagPrefix = "botStep")
         }
     }
 }
