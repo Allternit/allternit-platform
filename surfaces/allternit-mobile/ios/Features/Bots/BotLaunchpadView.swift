@@ -332,6 +332,8 @@ struct BotLaunchpadView: View {
     /// The deck's mode, when it has its own templates (web isGalleryMode):
     /// the gallery then shows "<Mode> templates" instead of the three tabs.
     private var galleryModeTile: AgentModeTile? {
+        // Only a mode the deck actually shows (agent mode on) counts, as on web.
+        guard agentModeStore.isAgentEnabled(for: modeStore.mode) else { return nil }
         let tile = agentModeStore.selectedTile(for: modeStore.mode)
         return ArtifactTemplate.templates(for: tile).isEmpty ? nil : tile
     }
