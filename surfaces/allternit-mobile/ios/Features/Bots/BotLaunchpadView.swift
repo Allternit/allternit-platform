@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The Bots home on a phone (allternit-ai src/views/bots/BotLaunchpadView.tsx
 /// as the phone shell lays it out), kept calm on purpose (Eoj, 2026-10-29):
@@ -447,10 +446,10 @@ struct BotLaunchpadView: View {
             .offset(x: 4, y: -6)
             .accessibilityLabel("More for \(bot.botDisplayName)")
         }
-        .draggable(BotDragItem(botId: bot.id)) { dragPreview(bot) }
-        .dropDestination(for: BotDragItem.self) { items, _ in
+        .draggable(bot.id) { dragPreview(bot) }
+        .dropDestination(for: String.self) { items, _ in
             dropTargetId = nil
-            guard let id = items.first?.botId, id != bot.id else { return false }
+            guard let id = items.first, id != bot.id else { return false }
             Haptics.selection()
             store.placeBot(id, onto: bot.id)
             return true
@@ -496,9 +495,9 @@ struct BotLaunchpadView: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel("Promote a bot")
-        .dropDestination(for: BotDragItem.self) { items, _ in
+        .dropDestination(for: String.self) { items, _ in
             dropTargetId = nil
-            guard let id = items.first?.botId else { return false }
+            guard let id = items.first else { return false }
             Haptics.selection()
             return store.promote(id)
         } isTargeted: { over in
@@ -630,7 +629,7 @@ struct BotLaunchpadView: View {
             .accessibilityAction(named: "Promote") { store.promote(bot.id) }
         }
         // Hold and drag onto a promoted slot (web: drag a rail row onto a slot).
-        .draggable(BotDragItem(botId: bot.id)) { dragPreview(bot) }
+        .draggable(bot.id) { dragPreview(bot) }
     }
 
     /// Bots saved to the account while no computer is connected.
@@ -1126,6 +1125,8 @@ struct BotLaunchComposer: View {
             accentBorder: colors.hex(for: selectedBot).map { Color(hex: $0).opacity(0.6) },
             orbRowTrailing: AnyView(toRow),
             showsPermission: false,
+            // Templates ⌃ opens the Bots home gallery (web galleryOpen), not a sheet.
+            onTemplates: { BotModeStore.shared.templatesGalleryOpen = true },
             showsComputerChip: false   // the one chip sits above the composer (ComputerChipSlot)
         )
     }
@@ -1150,23 +1151,6 @@ extension AgentRecord {
         if case .object(let profile)? = config?["botProfile"], case .bool(true)? = profile["chiefOfStaff"] { return true }
         if case .object(let profile)? = config?["bot_profile"], case .bool(true)? = profile["chiefOfStaff"] { return true }
         return false
-    }
-}
-
-// MARK: - Promote drag
-
-extension UTType {
-    /// A bot being dragged onto a promoted slot. App-internal: a text field
-    /// never takes it, unlike a plain-text payload.
-    static let allternitBotDrag = UTType(exportedAs: "com.allternit.bot-drag")
-}
-
-/// The payload of a bot dragged on the Bots home (web `application/x-allternit-bot`).
-struct BotDragItem: Codable, Transferable {
-    let botId: String
-
-    static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: .allternitBotDrag)
     }
 }
 
