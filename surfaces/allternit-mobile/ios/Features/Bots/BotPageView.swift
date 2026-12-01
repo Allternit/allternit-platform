@@ -27,15 +27,13 @@ struct BotPageView: View {
     }
 
     var body: some View {
-        DockingTitleScrollView(title: bot.botDisplayName) {
-            VStack(spacing: 16) {
-                banner
-                BotSummaryTiles(bot: bot, model: summary)
-                rows
-                BotReportCardSection(bot: bot)
-                recentActivity
+        Group {
+            if embedded {
+                // Inside a bot chat the deck owns the header: plain scroll, the name in the banner.
+                ScrollView { pageColumn }
+            } else {
+                DockingTitleScrollView(title: bot.botDisplayName) { pageColumn }
             }
-            .padding(.bottom, 32)
         }
         // The page wears the bot's wash (the phone bot page's tint); the
         // drawer follows while it is open.
@@ -53,11 +51,32 @@ struct BotPageView: View {
         }
     }
 
+    /// In a bot thread (the deck's Bot tab) rather than pushed as its own screen.
+    private var embedded: Bool { onOpenThreads != nil }
+
+    private var pageColumn: some View {
+        VStack(spacing: 16) {
+            banner
+            BotSummaryTiles(bot: bot, model: summary)
+            rows
+            BotReportCardSection(bot: bot)
+            recentActivity
+        }
+        .padding(.bottom, 32)
+    }
+
     private var banner: some View {
         VStack(spacing: 0) {
             BotAvatarView(bot: bot, size: 92, live: true)
                 .padding(4)
                 .background(Circle().fill((accent ?? .clear).opacity(0.16)))
+            if embedded {
+                BotNameText(bot.botDisplayName, size: 22)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                    .lineLimit(1)
+                    .padding(.top, 8)
+            }
             if let lastActive {
                 Text(lastActive)
                     .font(.system(size: 12))
@@ -173,17 +192,17 @@ struct BotPageView: View {
         return VStack(spacing: 0) {
             BotRuntimeBrainRow(bot: bot, inCard: true)
             pageRow("Threads", icon: "bubble.left.and.bubble.right", value: "\(store.openThreadCount(for: bot.id)) open") {
-                if let onOpenThreads { onOpenThreads() } else { navigator.open(.botHome(bot.id, .threads)) }
+                if let onOpenThreads { onOpenThreads() } else { navigator.open(.threads(botId: bot.id)) }
             }
             pageRow("Tasks", icon: "checklist",
                     value: waiting > 0 ? "\(working) working · \(waiting) need you" : "\(working) working") {
                 if let onOpenTasks { onOpenTasks() } else { navigator.open(.tasks(bot.id)) }
             }
             pageRow("Routines", icon: "clock.arrow.circlepath", value: routinesOn.map { "\($0) on" }) {
-                navigator.open(.botHome(bot.id, .routines))
+                navigator.open(.routines(bot.id))
             }
             pageRow("Artifacts", icon: "square.grid.2x2", value: nil) {
-                navigator.open(.botHome(bot.id, .artifacts))
+                navigator.open(.artifacts(bot.id))
             }
             pageRow("Computer", icon: "desktopcomputer", value: computerLabel) {
                 navigator.open(.botComputer(bot.id))
@@ -273,9 +292,19 @@ struct BotRoutinesView: View {
     @State private var eventRoutines: [AutomationRoutine] = []
     @StateObject private var webhooks = WebhookTriggersStore.shared
     @State private var setup: WebhookSetupPrefill?
+    @State private var isAddingRoutine = false
+    @StateObject private var automation = AutomationStore()
 
     var body: some View {
         BotDockList(title: "Routines") {
+            Section {
+                Button { isAddingRoutine = true } label: {
+                    HStack(spacing: 12) {
+                        BotGlyphTile(systemImage: "plus", size: 28)
+                        Text("Add routine").foregroundColor(Color("TextPrimary"))
+                    }
+                }
+            }
             if !eventRoutines.isEmpty {
                 Section {
                     ForEach(eventRoutines) { r in
@@ -328,7 +357,7 @@ struct BotRoutinesView: View {
                 FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load routines",
                                   message: error, actionTitle: "Retry", action: { Task { await load() } })
             } else if routines.isEmpty && scheduled.isEmpty && eventRoutines.isEmpty {
-                Text("\(bot.botDisplayName) has no routines yet. Add one from Automation.")
+                Text("\(bot.botDisplayName) has no routines yet.")
                     .font(.footnote)
                     .foregroundColor(Color("TextSecondary"))
             } else {
@@ -349,6 +378,9 @@ struct BotRoutinesView: View {
         .refreshable { await load() }
         .task { await load() }
         .task { webhooks.fetchTriggersIfNeeded() }
+        .sheet(isPresented: $isAddingRoutine, onDismiss: { Task { await load() } }) {
+            AutomationWizardSheet(store: automation, draft: newRoutineDraft)
+        }
         .sheet(item: $setup) { prefill in
             WebhookTriggerEditorSheet(trigger: nil, bots: AgentHubStore.shared.agents.filter(\.isBot), prefill: prefill)
         }
@@ -360,6 +392,13 @@ struct BotRoutinesView: View {
                 onSave: { edit in save(r, rule: edit.rule) },
                 onCancel: { editing = nil })
         }
+    }
+
+    /// A new routine, scoped to this bot.
+    private var newRoutineDraft: AutomationTaskDraft {
+        var draft = AutomationTaskDraft(kind: .routine)
+        draft.agentId = bot.id
+        return draft
     }
 
     /// "[bot:Name] Morning note" → "Morning note".
@@ -399,7 +438,8 @@ struct BotRoutinesView: View {
             error = nil
         } catch is CancellationError {
         } catch {
-            self.error = FriendlyErrorMessage.from(error.localizedDescription)
+            if botPageIsMissing(error) { routines = []; self.error = nil }
+            else { self.error = FriendlyErrorMessage.from(error.localizedDescription) }
         }
     }
 }
@@ -484,7 +524,8 @@ struct BotMemoryView: View {
             error = nil
         } catch is CancellationError {
         } catch {
-            self.error = FriendlyErrorMessage.from(error.localizedDescription)
+            if botPageIsMissing(error) { memories = []; self.error = nil }
+            else { self.error = FriendlyErrorMessage.from(error.localizedDescription) }
         }
     }
 

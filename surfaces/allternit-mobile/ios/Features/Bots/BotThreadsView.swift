@@ -120,8 +120,6 @@ struct BotThreadsOverview: View {
     /// Bot sessions: the big block title that docks into the header row as the
     /// list scrolls (same setup as Code sessions). nil = a plain ScrollView.
     var dockChrome: DockChrome? = nil
-    /// The bot screen's tab picker, when this is one of its tabs.
-    @Environment(\.botTabHeader) private var tabHeader
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var colors = BotColorStore.shared
@@ -185,10 +183,7 @@ struct BotThreadsOverview: View {
         Group {
             if let dockChrome {
                 DockingTitleScrollView(title: title, description: waitingLine, chrome: dockChrome) {
-                    VStack(spacing: 0) {
-                        if let tabHeader { tabHeader }
-                        content
-                    }
+                    VStack(spacing: 0) { content }
                 }
             } else {
                 ScrollView { content }

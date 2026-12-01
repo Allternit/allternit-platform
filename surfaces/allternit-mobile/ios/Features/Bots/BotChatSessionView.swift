@@ -608,7 +608,7 @@ struct BotChatSessionView: View {
             Button { isEditFormPresented = true } label: {
                 Label("Edit bot", systemImage: "pencil")
             }
-            Button { navigator.open(.botHome(bot.id, .config)) } label: {
+            Button { navigator.open(.page(bot.id)) } label: {
                 Label("Bot settings", systemImage: "gearshape")
             }
             // The main bot can't be deleted here (web BotActionsMenu).

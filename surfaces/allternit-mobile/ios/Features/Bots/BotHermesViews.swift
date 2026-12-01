@@ -198,7 +198,7 @@ enum BotMapOpen {
             return { navigator.open(.chat(botId: bot.id, sessionId: ref)) }
         case "routine": return { navigator.open(.routines(bot.id)) }
         case "skill": return { navigator.open(.skills(bot.id)) }
-        case "artifact": return { navigator.open(.botHome(bot.id, .artifacts)) }
+        case "artifact": return { navigator.open(.artifacts(bot.id)) }
         case "soul": return { navigator.open(.soul(bot.id)) }
         default: return nil
         }
@@ -312,17 +312,11 @@ struct BotRuntimeBrainRow: View {
 
 // MARK: - Bot page docking titles (FEEDBACK 95)
 
-/// A bot screen's tab picker (and main-chat card), handed down by BotHomeTabsView
-/// so each tab's own docking list can show it as its first row. nil outside the tabs.
-private struct BotTabHeaderKey: EnvironmentKey {
-    static let defaultValue: AnyView? = nil
-}
-
-extension EnvironmentValues {
-    var botTabHeader: AnyView? {
-        get { self[BotTabHeaderKey.self] }
-        set { self[BotTabHeaderKey.self] = newValue }
-    }
+/// A 404 on a bot's memory, workspace or desktop status means "nothing there
+/// yet": the page shows its empty state, never an error card.
+func botPageIsMissing(_ error: Error) -> Bool {
+    if case APIError.httpError(let status, _) = error { return status == 404 }
+    return false
 }
 
 /// A bot sub-page's list with the shared dot-word title (letter-scroll + shimmer dock).
@@ -330,17 +324,9 @@ struct BotDockList<Content: View>: View {
     let title: String
     var grouped = true
     @ViewBuilder var content: () -> Content
-    @Environment(\.botTabHeader) private var header
 
     var body: some View {
-        DockingTitleList(title: title, grouped: grouped) {
-            if let header {
-                Section { header }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-            }
-            content()
-        }
+        DockingTitleList(title: title, grouped: grouped) { content() }
     }
 }
 

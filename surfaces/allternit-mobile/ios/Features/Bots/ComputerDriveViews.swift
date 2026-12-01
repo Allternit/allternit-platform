@@ -470,7 +470,10 @@ struct BotComputerView: View {
             }
             Section {
                 NavigationLink(value: BotRoute.computers) {
-                    Label("All computers", systemImage: "desktopcomputer")
+                    HStack(spacing: 12) {
+                        BotGlyphTile(systemImage: "desktopcomputer", size: 28)
+                        Text("All computers")
+                    }
                 }
             }
         }

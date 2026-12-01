@@ -31,8 +31,8 @@ enum BotRoute: Hashable {
     case home(String)
     /// The existing agent editor (Features/Agents/AgentDetailView).
     case settings(String)
-    /// The bot screen on one of its tabs (bot-home-tabs.ts).
-    case botHome(String, BotHomeTab)
+    /// What the bot made in its chats.
+    case artifacts(String)
     /// A project's pane, full screen (openPhonePane on the web).
     case projectPane(ProjectPaneContext, ProjectPaneKind)
     /// A project thread with no chat yet (ProjectSidePanel's waiting state);
@@ -52,7 +52,7 @@ extension BotRoute {
         case .chat(let id, _), .page(let id), .botComputer(let id), .tasks(let id), .routines(let id),
              .memory(let id), .channels(let id), .soul(let id), .skills(let id), .usage(let id),
              .model(let id), .phone(let id), .stage(let id), .home(let id), .settings(let id),
-             .botHome(let id, _):
+             .artifacts(let id):
             return id
         case .threads(let id):
             return id
@@ -319,8 +319,8 @@ struct BotRouteDestination: View {
             withBot(botId) { BotHomeView(initialAgent: $0) }
         case .settings(let botId):
             withBot(botId) { AgentDetailView(initialAgent: $0) }
-        case .botHome(let botId, let tab):
-            withBot(botId) { BotHomeTabsView(bot: $0, initialTab: tab) }
+        case .artifacts(let botId):
+            withBot(botId) { BotArtifactsList(bot: $0) }
         case .projectPane(let context, let kind):
             ProjectPaneScreen(context: context, initialKind: kind)
         case .projectThread(let thread):

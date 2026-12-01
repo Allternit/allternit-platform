@@ -50,15 +50,8 @@ struct AgentDetailView: View {
         hubStore.agent(withId: initialAgent.id) ?? initialAgent
     }
 
-    @Environment(\.botTabHeader) private var tabHeader
-
     var body: some View {
-        DockingTitleList(title: tabHeader == nil ? agent.name : "Settings", grouped: true) {
-            if let tabHeader {
-                Section { tabHeader }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-            }
+        DockingTitleList(title: agent.name, grouped: true) {
             heroSection
             identitySection
             workspaceSections
