@@ -261,4 +261,67 @@ final class ACILocalImageHistoryTests: XCTestCase {
         XCTAssertLessThan(png.count, ACIBrowserImageJob.sourceLimit)
         XCTAssertThrowsError(try ACIBrowserImageJob.normalize(png, mime: "image/png"))
     }
+
+    // MARK: H1 dither reveal (shared vectors, handoffs/dither-reveal-2026-12-01/H1-SPEC.md)
+
+    func testH1LevelFollowsTheRealFractionOnly() {
+        let cases: [(Double?, Int)] = [(nil, 0), (.nan, 0), (0, 0), (0.1499, 0), (0.15, 1), (0.32, 2), (0.5, 3), (0.66, 4), (0.8, 5), (0.9299, 5), (0.93, 6), (1.4, 6)]
+        for (fraction, level) in cases {
+            XCTAssertEqual(DotFieldView.h1Level(fraction: fraction), level, "fraction \(String(describing: fraction))")
+        }
+        XCTAssertEqual(DotFieldView.h1Level(fraction: 0.1, stage: .saving), 6)
+    }
+
+    func testH1LevelWhileDownloadingFollowsRealBytes() {
+        // Gate B: the real byte fraction picks the level; no byte total means the sharp picture.
+        // The shared vector lists 40/100 as level 3, but 0.4 is level 2 in the level table; 55/100 is level 3.
+        XCTAssertEqual(DotFieldView.h1Level(fraction: nil, stage: .downloading, bytes: (done: 40, total: 100)), 2)
+        XCTAssertEqual(DotFieldView.h1Level(fraction: nil, stage: .downloading, bytes: (done: 55, total: 100)), 3)
+        XCTAssertEqual(DotFieldView.h1Level(fraction: 0.1, stage: .downloading, bytes: (done: 40, total: nil)), 6)
+        XCTAssertEqual(DotFieldView.h1Level(fraction: 0.1, stage: .downloading), 6)
+    }
+
+    func testH1LevelsNeverGoDown() {
+        XCTAssertEqual(DotFieldView.nextLevel(shown: 3, target: 1), 3)
+        XCTAssertEqual(DotFieldView.nextLevel(shown: 3, target: 5), 5)
+    }
+
+    func testBayerThresholds() {
+        XCTAssertEqual(DotFieldView.bayer(0, 0), 0.03125, accuracy: 1e-9)
+        XCTAssertEqual(DotFieldView.bayer(1, 0), 0.53125, accuracy: 1e-9)
+        XCTAssertEqual(DotFieldView.bayer(0, 1), 0.78125, accuracy: 1e-9)
+        XCTAssertEqual(DotFieldView.bayer(3, 3), 0.34375, accuracy: 1e-9)
+    }
+
+    func testOneBitInkFollowsThePolarityOfTheInk() {
+        XCTAssertFalse(DotFieldView.bitOn(lum: 0.5, bayer: 0.03125, inkIsLight: false))
+        XCTAssertTrue(DotFieldView.bitOn(lum: 0.5, bayer: 0.78125, inkIsLight: false))
+        XCTAssertFalse(DotFieldView.bitOn(lum: 0.9, bayer: 0.78125, inkIsLight: false))
+        XCTAssertTrue(DotFieldView.bitOn(lum: 0.9, bayer: 0.78125, inkIsLight: true))
+    }
+
+    func testGrayLevelsAreAbsolute() {
+        XCTAssertEqual(DotFieldView.grayValue(lum: 0, bayer: 0.5), 20, accuracy: 1e-9)
+        XCTAssertEqual(DotFieldView.grayValue(lum: 1, bayer: 0.5), 245, accuracy: 1e-9)
+        XCTAssertEqual(DotFieldView.grayValue(lum: 0.5, bayer: 0.53125), 170, accuracy: 1e-9)
+        XCTAssertEqual(DotFieldView.grayValue(lum: 0.5, bayer: 0.03125), 95, accuracy: 1e-9)
+    }
+
+    func testDotRadiusShrinksWithTone() {
+        XCTAssertEqual(DotFieldView.dotRadius(tone: 0, pitch: 10), 6.2, accuracy: 1e-9)
+        XCTAssertEqual(DotFieldView.dotRadius(tone: 1, pitch: 10), 1.55, accuracy: 1e-9)
+        XCTAssertEqual(DotFieldView.dotRadius(tone: 1, pitch: 3.5), 0.5425, accuracy: 1e-9)
+    }
+
+    func testWipeAndPopInAreTimeBased() {
+        XCTAssertEqual([0, 300, 600, 900].map { DotFieldView.wipeY(ms: $0, height: 400) }, [0, 200, 400, 400])
+        XCTAssertEqual(DotFieldView.popShare(ms: 0), 0.15, accuracy: 1e-9)
+        XCTAssertEqual(DotFieldView.popShare(ms: 450), 0.575, accuracy: 1e-9)
+        XCTAssertEqual(DotFieldView.popShare(ms: 900), 1, accuracy: 1e-9)
+    }
+
+    func testPixelEdgeRows() {
+        let rows = DotFieldView.pixelEdge().map { $0.map { $0 ? "1" : "0" }.joined() }
+        XCTAssertEqual(rows, ["110101010000", "111110101010"])
+    }
 }
