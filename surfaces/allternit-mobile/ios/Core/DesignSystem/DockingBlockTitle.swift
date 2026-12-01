@@ -473,7 +473,6 @@ struct DockingTitleScrollView<Content: View>: View {
         let lift = max(0, 38 - barCenter)
         let hc = barCenter + lift
         let top = hc + 22 + 8
-        let hairline = f.docked
         let titleH = layout.titleHeight
         let bigH = PolishTokens.bigHeight
         ZStack(alignment: .topLeading) {
@@ -524,12 +523,9 @@ struct DockingTitleScrollView<Content: View>: View {
                     .animation(.easeInOut(duration: 0.2), value: f.reducedDone)
                     .accessibilityHidden(true)
             }
-            Rectangle().fill(PolishTokens.glassBorder).frame(width: width, height: 0.5)
-                .offset(y: hc + 22).opacity(hairline ? 1 : 0)
         }
         .frame(width: width, alignment: .topLeading)
         .animation(.easeInOut(duration: 0.2), value: f.reducedDone)
-        .animation(.easeInOut(duration: 0.2), value: hairline)
         .ignoresSafeArea()
         .offset(y: -lift)
         .allowsHitTesting(false)
