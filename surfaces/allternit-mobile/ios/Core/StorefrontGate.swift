@@ -51,7 +51,22 @@ final class StorefrontGate: ObservableObject {
 
     private var updatesTask: Task<Void, Never>? = nil
 
+    #if DEBUG
+    /// Debug only: `-store-local` shows the App Store buttons with the seven
+    /// products of Config/Allternit.storekit (StorePurchaseManager reads the
+    /// same flag), on a US storefront, so the sheet can be checked in the
+    /// Simulator with no server switch and no App Store account.
+    static let storeLocal = ProcessInfo.processInfo.arguments.contains("-store-local")
+    #endif
+
     private init() {
+        #if DEBUG
+        if Self.storeLocal {
+            countryCode = "USA"
+            storeKinds = [.plan, .pack]
+            return
+        }
+        #endif
         refresh()
         // The storefront can change while the app runs (account switch in
         // the App Store); follow it.
@@ -64,6 +79,9 @@ final class StorefrontGate: ObservableObject {
     }
 
     func refresh() {
+        #if DEBUG
+        if Self.storeLocal { return }
+        #endif
         Task { [weak self] in
             let code = await Storefront.current?.countryCode
             self?.countryCode = code
