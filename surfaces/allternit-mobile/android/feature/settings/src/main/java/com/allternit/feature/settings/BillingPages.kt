@@ -318,27 +318,33 @@ private fun openInAppTab(context: android.content.Context, url: String) {
 // ---- Usage ----
 
 /** One `windows[]` entry of `GET /api/v1/me/usage` (snake_case). */
-private data class UsageWindow(val id: String, val label: String, val usedUsd: Double, val limitUsd: Double?, val usedRatio: Double?, val resetsAt: String?)
+internal data class UsageWindow(
+    val id: String, val label: String, val usedUsd: Double, val limitUsd: Double?, val usedRatio: Double?, val resetsAt: String?,
+    /** Billed Cloud requests in the window (`runs`), absent on an older backend. */
+    val runs: Long? = null,
+    /** Average latency in ms (`avgLatencyMs`), absent when nothing was recorded. */
+    val avgLatencyMs: Double? = null,
+)
 
 /** `pace` on `GET /api/v1/me/usage`. */
-private data class UsagePace(val windowId: String, val runsOutAt: String?, val status: String)
+internal data class UsagePace(val windowId: String, val runsOutAt: String?, val status: String)
 
-private data class UsageReply(val windows: List<UsageWindow>, val pace: UsagePace?)
+internal data class UsageReply(val windows: List<UsageWindow>, val pace: UsagePace?)
 
-private fun parseUsage(v: JsonElement): UsageReply {
+internal fun parseUsage(v: JsonElement): UsageReply {
     val o = v as? JsonObject ?: return UsageReply(emptyList(), null)
     fun JsonObject.s(k: String) = (this[k]?.takeIf { it !is JsonNull } as? JsonPrimitive)?.contentOrNull
     fun JsonObject.d(k: String) = (this[k]?.takeIf { it !is JsonNull } as? JsonPrimitive)?.doubleOrNull
     val windows = (o["windows"] as? JsonArray).orEmpty().mapNotNull { e ->
         val w = e as? JsonObject ?: return@mapNotNull null
         val id = w.s("id") ?: return@mapNotNull null
-        UsageWindow(id, w.s("label") ?: id, w.d("used_usd") ?: 0.0, w.d("limit_usd"), w.d("used_ratio"), w.s("resets_at"))
+        UsageWindow(id, w.s("label") ?: id, w.d("used_usd") ?: 0.0, w.d("limit_usd"), w.d("used_ratio"), w.s("resets_at"), w.d("runs")?.toLong(), w.d("avgLatencyMs") ?: w.d("avg_latency_ms"))
     }.sortedBy { when (it.id) { "5h" -> 0; "7d" -> 1; "month" -> 2; else -> 3 } }
     val pace = (o["pace"] as? JsonObject)?.let { p -> UsagePace(p.s("window_id") ?: "", p.s("runs_out_at"), p.s("status") ?: "ok") }
     return UsageReply(windows, pace)
 }
 
-private fun windowName(w: UsageWindow): String = when (w.id) {
+internal fun windowName(w: UsageWindow): String = when (w.id) {
     "5h" -> "Current session"
     "7d" -> "This week"
     "month" -> "This month"
@@ -348,7 +354,7 @@ private fun windowName(w: UsageWindow): String = when (w.id) {
 private fun windowNoun(id: String): String = when (id) { "5h" -> "session"; "7d" -> "week"; else -> "month" }
 
 /** "in 2h 12m" under a day away, "Sun 7:19 PM" within a week, else "Dec 1". */
-private fun resetPhrase(raw: String?, now: Instant = Instant.now()): String? {
+internal fun resetPhrase(raw: String?, now: Instant = Instant.now()): String? {
     val at = parseInstant(raw) ?: return null
     val left = Duration.between(now, at)
     if (left.isNegative) return "soon"
@@ -375,7 +381,7 @@ private fun runOutPhrase(at: Instant): String {
 }
 
 /** The one pace line, or null: shown only when the server gives `pace.runs_out_at`. */
-private fun paceLine(reply: UsageReply): String? {
+internal fun paceLine(reply: UsageReply): String? {
     val pace = reply.pace ?: return null
     val runsOut = parseInstant(pace.runsOutAt) ?: return null
     val window = reply.windows.firstOrNull { it.id == pace.windowId }
@@ -447,22 +453,22 @@ internal fun UsagePage(host: SettingsHost, back: () -> Unit) {
         if (host.account == null) {
             SNote("Sign in to see your plan usage.")
         } else {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Your usage", color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                AccountPlan.planName?.let { Text(it, color = c.textSecondary, fontSize = 15.sp) }
-            }
             val r = reply
-            r?.let(::paceLine)?.let {
-                Text(it, color = c.textPrimary, fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp).testTag("usage_pace"))
+            var addCredits by remember { mutableStateOf(false) }
+            val hybrid = r != null && r.windows.isNotEmpty()
+            if (r != null && hybrid) {
+                // C-H: the meters-first card is the page; Details opens the rings.
+                UsageHybridCard(r, onAddCredits = if (PlayPurchases.showsStoreButtons(StoreKind.Pack)) ({ addCredits = !addCredits }) else null)
+                if (addCredits) { SLabel("Buy credits"); StorePackGrid() }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Your usage", color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    AccountPlan.planName?.let { Text(it, color = c.textSecondary, fontSize = 15.sp) }
+                }
             }
             SDivider()
             when {
-                r != null && r.windows.isNotEmpty() -> r.windows.forEachIndexed { index, w ->
-                    if (index > 0) SDivider()
-                    val right = w.usedRatio?.let { "${(it * 100).toInt()}% used" } ?: String.format(Locale.US, "$%.2f used", w.usedUsd)
-                    val fraction = if (w.limitUsd != null) (w.usedRatio ?: if (w.limitUsd > 0) w.usedUsd / w.limitUsd else 0.0) else null
-                    WindowRow(windowName(w), resetPhrase(w.resetsAt)?.let { "Resets $it" }, right, fraction, "usage_window_${w.id}")
-                }
+                r != null && r.windows.isNotEmpty() -> Unit
                 // Older backend (no `windows`): the monthly allowance from `weeklyUsed` / `weeklyLimit`.
                 AccountPlan.usage?.let { it.weeklyLimit > 0 && it.weeklyUsed.isFinite() } == true -> {
                     val u = AccountPlan.usage!!
@@ -491,8 +497,8 @@ internal fun UsagePage(host: SettingsHost, back: () -> Unit) {
                 WindowRow("Cloud computer", "Resets $next", detail, fraction.coerceIn(0.0, 1.0), "usage_cloudHours")
             }
 
-            // Usage credits.
-            Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 28.dp, bottom = 8.dp).testTag("usage_credits"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Usage credits (the hybrid card already shows the balance).
+            if (!hybrid) Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 28.dp, bottom = 8.dp).testTag("usage_credits"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val credits = AccountPlan.credits
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Usage credits", color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -509,7 +515,7 @@ internal fun UsagePage(host: SettingsHost, back: () -> Unit) {
                     color = c.textSecondary, fontSize = 14.sp,
                 )
             }
-            if (PlayPurchases.showsStoreButtons(StoreKind.Pack)) { SLabel("Buy credits"); StorePackGrid() }
+            if (!hybrid && PlayPurchases.showsStoreButtons(StoreKind.Pack)) { SLabel("Buy credits"); StorePackGrid() }
         }
         SLabel("Connected accounts")
         ConnectedAccounts(signedIn = host.account != null, cloudWindows = reply?.windows.orEmpty())
