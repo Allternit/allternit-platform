@@ -192,6 +192,20 @@ struct CodeModeView: View {
             guard modeStore.shellMode == .code else { return }
             newThread()
         }
+        // Item 60: picking Code on the mode switcher while Code is on screen
+        // lands on Code's home (the launchpad): no thread, shell, pane or
+        // sessions view. A drawer/hub pick of a session sets the selection
+        // right after, and `onChange(of: selectedSessionId)` opens it.
+        .onReceive(NotificationCenter.default.publisher(for: .shellModeReset)) { _ in
+            guard modeStore.shellMode == .code else { return }
+            pane = nil
+            shellOpen = false
+            if sessionsView != nil { closeSessionsView() }
+            if thread != nil {
+                thread = nil
+                activeSessionId = nil
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .codePickView)) { note in
             if let kind = note.object as? CodeViewKind { selectView(kind) }
         }
@@ -538,7 +552,8 @@ struct CodeModeView: View {
                     CodeWhatsNewButton()
                 }
                 .padding(.horizontal, 10)
-                .padding(.top, 2)
+                // Clear of the capsule above it (item 59: 2 sat it on the capsule).
+                .padding(.top, 12)
             }
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await loadSessions() }
