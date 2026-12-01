@@ -57,22 +57,46 @@ When the answer links to something in one of your apps, such as a Slack message,
 
 ## When the agent makes an image or a video
 
-While the agent is making an image or a video, the chat shows a frame the same shape as the picture you asked for. If you asked for a size, the frame matches it. If you didn't, it's square for an image and 16:9 for a video. The frame opens on the Allternit block pulse (small squares that rise out of the middle) and then follows the real work:
+While the agent is making an image or a video, the chat shows a frame the same shape as the picture you asked for. If you asked for a size, the frame matches it. If you didn't, it's square for an image and 16:9 for a video. The frame opens on a field of small dots (see [The dot field while you wait](#the-dot-field-while-you-wait)) and then follows the real work:
 
 - **A picture:** when the picture maker sends a preview, it appears in the same frame and sharpens as the picture is drawn. The foot says what is happening now ("Drawing", then "Saving") with how long it has been working.
-- **A video:** the frame shows the latest frame drawn, **Frame N of M**, a progress bar and three steps, **Render**, **Encode** and **Save**. The video steps only appear once real frames arrive. Until then you see the pulse, never a made-up percentage.
+- **A video:** the frame shows the latest frame drawn, **Frame N of M**, a progress bar and three steps, **Render**, **Encode** and **Save**. The video steps only appear once real frames arrive. Until then you see the dot field, never a made-up percentage.
 
 The newest reply shows the full frame. An older reply keeps a smaller card; a video keeps its last four thumbnails there. Your message stays in view while the answer grows below it, so the chat does not jump. Nothing about the wait is added to the chat as a bubble.
 
 ### The dot field while you wait
 
-On iPhone the waiting frame is a field of small dots instead of the block pulse. While the picture is queued a soft band of light sweeps slowly across the dots; once it is drawing, the band is stronger. When the picture maker sends a preview, the preview appears as halftone dots that get finer as the real progress grows, and turn solid when it is saving. If the maker reports no progress, the dots stay coarse; Allternit never makes up a percentage. The words, the seconds and the bar along the foot are unchanged, and a video's frames still show as pictures.
+This is the same on every surface: Desktop, ai.allternit.com, the phone layout, the m.allternit.com app, the iPhone app and the Android app.
 
-A stored picture or clip you open from a chat uses the same dots while the file downloads: the poster appears as halftone dots that get finer with the real bytes received, next to the line "Loading 41% · 3.0 of 7.4 MB · ETA 3 s".
+Before the first preview, the frame is a field of small dots. While the picture is queued, a soft band of light sweeps across the dots. Once it is drawing, the band is stronger.
 
-When the finished picture arrives, the dots hand over to it: if you saw a halftone preview, it crossfades into the picture in under a second; if not, the dots bloom into the picture cell by cell. A stored picture you open does the same crossfade once it has fully downloaded.
+When the picture maker sends a preview, the preview replaces the field. How sharp it looks follows the real progress. The look has seven levels:
 
-With Reduce Motion on, the dots stand still, a preview shows as a fixed medium halftone and the finished picture simply appears. The dots pause when the card is off screen or the app is in the background.
+- **Blocks:** at the start, and while progress is unknown, the preview is big black-and-white squares. The squares appear a few at a time.
+- **Finer blocks:** the squares get smaller.
+- **Grays:** the preview is four shades of gray.
+- **Colour dots:** the preview is dots in the picture's colours. The dots get smaller and closer as progress grows.
+- **The picture:** at the end, or when it is saving, the sharp preview shows.
+
+Each time the look changes, a thin white line wipes down the frame in 600 ms. The new look appears behind the line. If progress jumps over a level, the frame goes straight to the newest look. The look never goes back to a coarser one.
+
+The progress bar along the foot has a pixel edge. Small squares show after the filled part and thin out toward the unfilled part. The words, the seconds and the bar are otherwise the same. A video's frames still show as pictures.
+
+If the picture maker reports no progress, the preview stays on the first look. Allternit never makes up a percentage and never moves the look with a timer. See [How clients draw fraction and preview](/api/generation-progress#how-clients-draw-fraction-and-preview) for the exact thresholds.
+
+When the finished picture arrives, the sharp preview crossfades into it in under a second. The picture never goes back to dots. If you saw no preview, the dots bloom into the picture cell by cell.
+
+In Image mode, the finished picture can take a while to download. While it downloads, the look follows the real bytes received. If the size is not known, the frame shows the sharp preview.
+
+### Uploads and downloads
+
+A picture you attach in the composer shows the same reveal on its thumbnail while it uploads. The look follows the real upload progress. If the upload progress is not known, the thumbnail holds the first look until the upload ends. File download bars get the same pixel edge as the progress bar.
+
+A stored picture or clip you open from a chat also uses the dots while the file downloads: the poster appears as dots that get finer with the real bytes received, next to the line "Loading 41% · 3.0 of 7.4 MB · ETA 3 s". A stored picture you open does the same crossfade once it has fully downloaded.
+
+### Reduce Motion
+
+With Reduce Motion on, the frame shows one still look. There is no wipe and no squares appearing. The finished picture appears at once when it is saving. The dots pause when the card is off screen or the app is in the background.
 
 ### Peek and the running strip
 
@@ -107,7 +131,7 @@ When the image or video is ready, it appears in the chat itself and comes into f
 
 You can also click an image to open it. A video plays in place with its own controls. The chat's **Artifacts** pane lists every generated picture in a gallery; see [The chat's Artifacts pane](/guides/artifacts#the-chats-artifacts-pane).
 
-If your device is set to reduce motion, the pulse is one still frame, previews and downloads step instead of blurring in, and the image appears without the fade.
+If your device is set to reduce motion, the dot field is one still frame, previews and downloads step instead of blurring in, and the image appears without the fade.
 
 Images and videos the agent draws from code are made on the device that shows the chat: Allternit Desktop, ai.allternit.com, the m.allternit.com app or the iPhone app. Keep the chat open until the render finishes. On the iPhone app, the phone encodes the video itself (H.264 with AAC sound) and saves it to your computer's media storage.
 

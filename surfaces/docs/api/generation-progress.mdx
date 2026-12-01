@@ -38,6 +38,30 @@ While `media_generate` runs, its tool metadata carries two fields: `progress`, a
 
 When the call finishes, the final metadata may carry `poster`, the last preview, so a client can show a still while the file loads.
 
+## How clients draw fraction and preview
+
+A client picks a look from the real `fraction` only. It never uses a timer. The look is the same on every surface.
+
+| Level | Real `fraction` | Look |
+| --- | --- | --- |
+| 0 | unknown, not a number, or below 0.15 | 1-bit blocks, 12 px cell, appearing a few at a time |
+| 1 | 0.15 up to 0.32 | 1-bit blocks, 8 px cell |
+| 2 | 0.32 up to 0.5 | four grays, 6 px cell |
+| 3 | 0.5 up to 0.66 | colour dots, pitch 10 |
+| 4 | 0.66 up to 0.8 | colour dots, pitch 6 |
+| 5 | 0.8 up to 0.93 | colour dots, pitch 3.5 |
+| 6 | 0.93 or more, stage `saving`, or stage `downloading` with no `total_bytes` | the sharp preview |
+
+Rules for clients:
+
+- **Byte rule.** When the stage is `downloading` and `total_bytes` is known, use `bytes / total_bytes` as the fraction. When `total_bytes` is absent, use level 6. Do not invent progress.
+- **Wipe.** When the level changes, wipe from the top in 600 ms with a 1 px line. Go straight to the newest level. Never go to a lower level within one job. A change during a wipe restarts the wipe from the top.
+- **Before the first preview,** draw the dot field. The first preview arrives with a wipe.
+- **Handoff.** When the finished picture arrives, crossfade from the sharp preview in 0.8 s.
+- **Reduce Motion.** Draw one static level. No wipe, no appearing squares. Show the picture at once on `saving`.
+- **Colours.** Paint no paper. The card behind the preview shows through. With light ink on a dark theme, flip the tone so the preview is not a negative.
+- **Uploads.** An upload thumbnail uses the same levels from the real upload fraction. If the upload fraction is not known, hold level 0.
+
 ## Reporting progress from an app: `POST /pane-render/:requestID/progress`
 
 An app that renders a picture or video for the agent (the Allternit apps do this on the phone and in the browser) reports how far it has got to the Gizzi runtime. The body is a `progress_detail` object.
