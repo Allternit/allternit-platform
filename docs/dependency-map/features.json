@@ -6423,12 +6423,19 @@
       "description": "Desktop list pages share ViewHeader with a block title, tabs and one toolbar capsule: Search (widens in place), the shared FilterMenu, one Layout button cycling List, Grid, Deck (remembered per view), and New. Items draw through ViewItem. Rolled out to Recents, Artifacts, Projects, Automation, Meetings, Catalog, Files, MCP Apps, Extensions, Connectors and Plugins; Computers and Teach get Search and New. Phones keep their own headers and pass renderNew.",
       "touches": [
         "allternit-ai/src/components/ui/polish",
-        "allternit-ai/src/views"
+        "allternit-ai/src/views",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotThreadsView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Core/DesignSystem/DockingBlockTitle.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotThreads.kt"
       ],
       "decisions": [
         {
           "on": "2026-11-29",
           "note": "Desktop UI feedback 11-29 lane D (train-ready, not built, not live). Eoj picked search capsule A. Files in the train-ready PRs (not on main yet): src/components/ui/polish/ViewToolbar.tsx, FilterMenu.tsx, view-layout.ts."
+        },
+        {
+          "on": "2026-12-01",
+          "note": "Phone 12-01 night: a bot chat's Threads and Tasks tabs use this frame on iOS, Android and the web phone layout: bar of back, bot pill and more at rest, a dot-word THREADS or TASKS row with the Search, Filter, Layout and New capsule, docking to back, small avatar, title and capsule on scroll. No line under the bot chat header. Docs: bot-threads.mdx, iphone-app.mdx, android-app.mdx. Desktop unchanged."
         }
       ],
       "evidence": [
@@ -6446,12 +6453,19 @@
         "allternit-ai/src/components/composer-deck",
         "allternit-ai/src/views/chat",
         "allternit-ai/src/views/code",
-        "allternit-ai/src/shell/mode-hub"
+        "allternit-ai/src/shell/mode-hub",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Composer/ComposerDeck.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Composer/ComposerView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/Composer.kt"
       ],
       "decisions": [
         {
           "on": "2026-11-29",
           "note": "Desktop UI feedback 11-29 lanes A and L (train-ready, not built, not live); the composer guide is owned by the phone program (guides/chat-composer.mdx)."
+        },
+        {
+          "on": "2026-12-01",
+          "note": "Phone 12-01 night: the deck starts folded with no handle, opens from the sliders icon next to + or a swipe up on the card, is remembered per place (bot chat, launch, chat), and the bottom deck opens to the same 40 pt as the tabs tray. Bot chat tabs Session, Threads, Tasks, Bot always fit. Desktop keeps 38 top and 34/42 bottom. Docs: chat-composer.mdx, bot-threads.mdx, iphone-app.mdx, android-app.mdx."
         }
       ],
       "evidence": [
