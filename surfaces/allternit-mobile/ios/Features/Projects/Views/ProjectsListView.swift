@@ -481,7 +481,10 @@ struct ProjectsListView: View {
             projectStore.fetchProjectsIfNeeded(force: true)
             await library.load()
         case .computer(let summary):
-            _ = try await projectStore.createProject(title: "\(summary.title) (copy)", description: summary.description)
+            // Same as the web copy: the create path has no instructions field,
+            // so the instructions follow the description.
+            let parts = [summary.description, summary.instructions].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            _ = try await projectStore.createProject(title: "\(summary.title) (copy)", description: parts.isEmpty ? nil : parts.joined(separator: "\n\n"))
         }
     }
 
