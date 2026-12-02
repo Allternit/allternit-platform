@@ -183,6 +183,42 @@ enum DockChrome: Equatable {
     case overlay(barCenter: CGFloat, leading: CGFloat = PolishTokens.dockLeadRoot)
 }
 
+/// Opt-in extras for a docking page whose header row the screen draws itself
+/// over its own backdrop (a bot chat's Threads and Tasks tabs, FEEDBACK
+/// 101-102). The defaults change nothing, so every other page stays as it is.
+struct DockPageOptions {
+    /// A control at the trailing end of the title's rest row (the Search ·
+    /// Filter · Layout · New capsule), centred on the big title. It scrolls
+    /// with the page and fades out as the title starts to dock; once faded it
+    /// takes no touches. The screen pads it from the edge. The big title then
+    /// keeps clear of `dockTrailingReserve` too (shrinking, never under half
+    /// size), so on a narrow phone it never runs under the control.
+    var restTrailing: AnyView? = nil
+    /// Called with true once the title starts leaving its rest spot (the
+    /// header should make room: show its docked controls), false when it is
+    /// back. Fires on change only; the screen starts from false.
+    var onDocking: ((Bool) -> Void)? = nil
+    /// No page colour: the screen's backdrop shows through. The bar's fill
+    /// and the band under the waiting letters become a fade on the page's
+    /// content instead, so cards still never run under the docked title and
+    /// no hard edge shows at the bar's bottom.
+    var showsBackdrop = false
+
+    init(restTrailing: AnyView? = nil, onDocking: ((Bool) -> Void)? = nil, showsBackdrop: Bool = false) {
+        self.restTrailing = restTrailing
+        self.onDocking = onDocking
+        self.showsBackdrop = showsBackdrop
+    }
+
+    /// The rest-row control is gone after this much scroll.
+    static let restFade: CGFloat = 24
+    /// The header swaps to its docked controls past this dock progress
+    /// (about 5 pt), before the first letter reaches the bar.
+    static let dockingStart: Double = 0.03
+    /// Softest fade at the bar's bottom once the band has collapsed.
+    static let backdropEdgeFade: CGFloat = 12
+}
+
 private struct DockTrailingReserveKey: EnvironmentKey {
     static let defaultValue: CGFloat? = nil
 }
@@ -190,7 +226,9 @@ private struct DockTrailingReserveKey: EnvironmentKey {
 extension EnvironmentValues {
     /// Width at the bar's trailing edge the docked title keeps clear of (the
     /// header capsule plus its inset). nil: measured from the nav bar's
-    /// trailing items (`.navigationBar` chrome), else none.
+    /// trailing items (`.navigationBar` chrome), else none. A page with a
+    /// rest-row control (`DockPageOptions.restTrailing`) keeps its big title
+    /// clear of the same width.
     var dockTrailingReserve: CGFloat? {
         get { self[DockTrailingReserveKey.self] }
         set { self[DockTrailingReserveKey.self] = newValue }
@@ -266,6 +304,8 @@ struct DockingTitleScrollView<Content: View>: View {
     var chrome: DockChrome = .navigationBar
     /// Centre the title, at rest and docked (default: leading edge).
     var centered = false
+    /// Rest-row control, docking callback, backdrop (default: none).
+    var options = DockPageOptions()
     /// True when `content` is List rows (see `DockingTitleList`).
     fileprivate var isList = false
     /// Inset-grouped List (Form look) instead of plain rows.
@@ -309,8 +349,10 @@ struct DockingTitleScrollView<Content: View>: View {
 
     init(title: String, description: String? = nil, barSubtitle: String? = nil, taller: Bool = false,
          chrome: DockChrome = .navigationBar, centered: Bool = false,
+         options: DockPageOptions = DockPageOptions(),
          @ViewBuilder content: @escaping () -> Content) {
         self.centered = centered
+        self.options = options
         self.title = title
         self.description = description
         self.barSubtitle = barSubtitle
@@ -333,6 +375,41 @@ struct DockingTitleScrollView<Content: View>: View {
     }
 
     private var usesNavBar: Bool { chrome == .navigationBar }
+
+    /// The title has started leaving its rest spot (`DockPageOptions.onDocking`).
+    /// Reduced motion crossfades at DOCK / 2, so the header swaps with it.
+    private var dockingStarted: Bool {
+        let f = frame
+        return reduceMotion ? f.reducedDone : f.t > DockPageOptions.dockingStart
+    }
+
+    /// Backdrop pages: the page is fully clear down to this y (the title
+    /// layer's space, unlifted): the bar, then the band's solid part.
+    private func backdropClearEnd(f: DockMath.Frame, safeTop: CGFloat, layerTop: CGFloat) -> CGFloat {
+        let g = barGeometry(safeTop: safeTop, layerTop: layerTop)
+        let bandH = (layout.titleHeight + PolishTokens.bandPad) * f.bandFactor
+        return g.barBottom - g.lift + bandH * 0.8
+    }
+
+    /// Smallest scale of the big title beside a rest-row control.
+    private static var restTitleMinScale: CGFloat { 0.5 }
+
+    /// The big title's scale beside a rest-row control: it ends 12 pt before
+    /// the trailing reserve. 1 without a control or a reserve, or when it fits.
+    private func restTitleScale(width: CGFloat) -> CGFloat {
+        guard options.restTrailing != nil, trailReserve > 0, !centered,
+              let cols = layout.lineCols.max(), cols > 0 else { return 1 }
+        let natural = CGFloat(cols) * PolishTokens.bigHeight / 5
+        let available = width - 14 - trailReserve - PolishTokens.dockLeadGap
+        guard natural > available else { return 1 }
+        return max(Self.restTitleMinScale, available / natural)
+    }
+
+    /// The fade under the clear part: the band's own fade, never under 12 pt.
+    private func backdropFadeHeight(f: DockMath.Frame) -> CGFloat {
+        let bandH = (layout.titleHeight + PolishTokens.bandPad) * f.bandFactor
+        return max(bandH * 0.2, DockPageOptions.backdropEdgeFade)
+    }
 
     /// Height the room actually adds to the scroll range: the ScrollView pads
     /// its content by `room`; the List adds a row at least `dockListRoomMinimum` tall.
@@ -379,13 +456,20 @@ struct DockingTitleScrollView<Content: View>: View {
                             setRoom(forMaxScroll: maxScroll)
                         }
                     }
+                    .modifier(DockBackdropFade(
+                        enabled: options.showsBackdrop,
+                        clearEnd: backdropClearEnd(f: f, safeTop: safeTop, layerTop: geo.frame(in: .global).minY - safeTop),
+                        fade: backdropFadeHeight(f: f)))
 
                 titleLayer(frame: f, width: geo.size.width, safeTop: safeTop,
                            layerTop: geo.frame(in: .global).minY - safeTop)
+                restRow(width: geo.size.width, safeTop: safeTop,
+                        layerTop: geo.frame(in: .global).minY - safeTop)
             }
-            .background(Color("BgPrimary").ignoresSafeArea())
+            .background((options.showsBackdrop ? Color.clear : Color("BgPrimary")).ignoresSafeArea())
             .preference(key: ScrollOffsetKey.self, value: max(0, offset))
         }
+        .onChange(of: dockingStarted) { _, started in options.onDocking?(started) }
         .modifier(DockNavChrome(enabled: usesNavBar))
         .background {
             if usesNavBar {
@@ -485,8 +569,19 @@ struct DockingTitleScrollView<Content: View>: View {
         }
     }
 
-    @ViewBuilder
-    private func titleLayer(frame f: DockMath.Frame, width: CGFloat, safeTop: CGFloat, layerTop: CGFloat) -> some View {
+    /// Where the bar sits, in the title layer's space (before its `-lift`).
+    private struct BarGeometry {
+        /// Room above the layer for docked letters over a bar above the page.
+        let lift: CGFloat
+        /// The bar's centre, lifted.
+        let hc: CGFloat
+        /// The bar's bottom edge, lifted.
+        let barBottom: CGFloat
+        /// Top of the big title at rest, lifted.
+        var titleTop: CGFloat { barBottom + 8 }
+    }
+
+    private func barGeometry(safeTop: CGFloat, layerTop: CGFloat) -> BarGeometry {
         // The layer starts at the top of the safe-area-extended frame
         // (`layerTop`, window y). The inline nav bar's controls sit in the
         // 44 pt row at the bar's top, so their centre is the bar's top + 22.
@@ -498,12 +593,6 @@ struct DockingTitleScrollView<Content: View>: View {
             if let top = barTopWindow, top.isFinite { return top - layerTop + 22 }
             return safeTop - 22
         }()
-        let rtl = layoutDirection == .rightToLeft
-        // dockX(leadEnd:) is max(16, leadEnd + 12); an overlay's `leading` is already dockX.
-        let leadEndForMath: CGFloat = {
-            if case .overlay(_, let l) = chrome { return l - PolishTokens.dockLeadGap }
-            return max(leadEnd, leadingReserveOverride ?? 0)
-        }()
         // A bar above the page's frame (ACI and Library headers, a sheet bar)
         // needs room above the layer for the docked letters and their hop, or
         // the Canvas would clip them.
@@ -512,25 +601,64 @@ struct DockingTitleScrollView<Content: View>: View {
         // The bar's bottom edge: the nav bar ends where the safe area does,
         // which can be below its 44 pt control row; an overlay bar is that row.
         let barBottom = usesNavBar ? max(hc + 22, safeTop + lift) : hc + 22
-        let top = barBottom + 8
+        return BarGeometry(lift: lift, hc: hc, barBottom: barBottom)
+    }
+
+    /// `DockPageOptions.restTrailing`, centred on the big title's rest row
+    /// (same space as the title layer), scrolling with the page and fading out
+    /// as the title starts to dock.
+    @ViewBuilder
+    private func restRow(width: CGFloat, safeTop: CGFloat, layerTop: CGFloat) -> some View {
+        if let accessory = options.restTrailing {
+            let g = barGeometry(safeTop: safeTop, layerTop: layerTop)
+            let fade = 1 - DockMath.clamp(Double(offset / DockPageOptions.restFade))
+            accessory
+                .frame(width: width, height: layout.titleHeight * restTitleScale(width: width), alignment: .trailing)
+                .offset(y: g.titleTop - g.lift - offset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .ignoresSafeArea()
+                .opacity(fade)
+                .allowsHitTesting(fade > 0.5)
+                .accessibilityHidden(fade < 0.5)
+        }
+    }
+
+    @ViewBuilder
+    private func titleLayer(frame f: DockMath.Frame, width: CGFloat, safeTop: CGFloat, layerTop: CGFloat) -> some View {
+        let g = barGeometry(safeTop: safeTop, layerTop: layerTop)
+        let rtl = layoutDirection == .rightToLeft
+        // dockX(leadEnd:) is max(16, leadEnd + 12); an overlay's `leading` is already dockX.
+        let leadEndForMath: CGFloat = {
+            if case .overlay(_, let l) = chrome { return l - PolishTokens.dockLeadGap }
+            return max(leadEnd, leadingReserveOverride ?? 0)
+        }()
+        let lift = g.lift
+        let hc = g.hc
+        let barBottom = g.barBottom
+        let top = g.titleTop
         let titleH = layout.titleHeight
-        let bigH = PolishTokens.bigHeight
+        // Beside a rest-row control the big title may shrink (restTitleScale).
+        let bigH = PolishTokens.bigHeight * restTitleScale(width: width)
         ZStack(alignment: .topLeading) {
-            // The bar's fill: content scrolling under the (transparent) bar
-            // stays hidden behind the docked title. An overlay header (‹ and
-            // the capsule, drawn above the page) gets the same fill over the
-            // part of the bar inside the page, so cards never scroll through
-            // the clock or under the title (FEEDBACK 47).
-            Color("BgPrimary")
-                .frame(width: width, height: max(0, barBottom - lift))
-                .offset(y: lift)
-            // Band holds the waiting letters and collapses over t .82 to 1.
-            let bandH = (titleH + PolishTokens.bandPad) * f.bandFactor
-            LinearGradient(stops: [.init(color: Color("BgPrimary"), location: 0.8),
-                                   .init(color: Color("BgPrimary").opacity(0), location: 1)],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(width: width, height: max(0, bandH))
-                .offset(y: top - 8)
+            // Over a backdrop (`DockPageOptions.showsBackdrop`) the page is
+            // faded under the bar and the band instead (DockBackdropFade).
+            if !options.showsBackdrop {
+                // The bar's fill: content scrolling under the (transparent) bar
+                // stays hidden behind the docked title. An overlay header (‹ and
+                // the capsule, drawn above the page) gets the same fill over the
+                // part of the bar inside the page, so cards never scroll through
+                // the clock or under the title (FEEDBACK 47).
+                Color("BgPrimary")
+                    .frame(width: width, height: max(0, barBottom - lift))
+                    .offset(y: lift)
+                // Band holds the waiting letters and collapses over t .82 to 1.
+                let bandH = (titleH + PolishTokens.bandPad) * f.bandFactor
+                LinearGradient(stops: [.init(color: Color("BgPrimary"), location: 0.8),
+                                       .init(color: Color("BgPrimary").opacity(0), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(width: width, height: max(0, bandH))
+                    .offset(y: top - 8)
+            }
             if reduceMotion {
                 DockRaiseHost(raise: hasSub ? PolishTokens.dockSubRaise : 0) { raise in
                     letters(fixed: 0, f: f, width: width, top: top, hc: hc, bigH: bigH, flash: nil,
@@ -729,6 +857,33 @@ private struct DockHardTopEdge: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content.scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            content
+        }
+    }
+}
+
+/// `DockPageOptions.showsBackdrop`: the page's content is clear down to
+/// `clearEnd` (the bar, then the band behind the waiting letters) and fades
+/// in over `fade` below it, so it never runs under the docked title or the
+/// header, and the backdrop runs on under the bar with no edge. Measured from
+/// the top of the safe-area-extended frame, like the title layer.
+private struct DockBackdropFade: ViewModifier {
+    let enabled: Bool
+    let clearEnd: CGFloat
+    let fade: CGFloat
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.mask {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: max(0, clearEnd))
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: max(1, fade))
+                    Color.black
+                }
+                .ignoresSafeArea()
+            }
         } else {
             content
         }
