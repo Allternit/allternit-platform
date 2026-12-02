@@ -655,6 +655,10 @@ final class BotFormModel: ObservableObject {
 
     /// Create bot: the bot, a template's routines (paused), the avatar asset. The caller opens its chat.
     func create() async -> BotSetupOutcome? {
+        // No computer on the account: `/agents` answers 428 (no data-plane
+        // node), so the bot is saved to the account instead and runs once a
+        // computer connects (the Projects "New bot" path does the same).
+        if Self.savesToAccount { return await createOnAccount() }
         // N16: Create stays tappable with no brain; the tap is what shows the red line.
         if brainMissing { error = "Pick a brain first."; brainErrorShown = true; return nil }
         guard canSave, !uhpMissing else {
@@ -684,6 +688,37 @@ final class BotFormModel: ObservableObject {
             return BotSetupOutcome(botIds: [botId], mainBotId: makeMain ? botId : nil, summary: "\(name) created")
         } catch {
             self.error = "Couldn’t create the bot: \(FriendlyErrorMessage.from(error.localizedDescription))"
+            return nil
+        }
+    }
+
+    /// The account has no computer: Create saves an account bot (no brain needed yet).
+    static var savesToAccount: Bool { ProjectsLibraryStore.shared.noComputer }
+    /// The account bot the last no-computer Create saved, for the caller to open.
+    static var lastSavedAccountBotId: String?
+
+    /// Saves the bot to the account (`account_projects`, kind bot). Its brief is
+    /// the description, else the drafted instructions; the computer adopts it later.
+    private func createOnAccount() async -> BotSetupOutcome? {
+        guard nameValid, !saving else {
+            if !nameValid { error = "Add a display name (at least 2 characters) to continue." }
+            return nil
+        }
+        saving = true
+        error = nil
+        defer { saving = false }
+        let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let about = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let saved = try await ProjectsLibraryStore.shared.createAccountProject(
+                kind: .bot, title: name, description: nil, brief: about.isEmpty ? (prompt.isEmpty ? nil : prompt) : about
+            )
+            Self.lastSavedAccountBotId = saved.id
+            // No computer bot ids: callers open nothing by id; the Bots home opens the saved bot.
+            return BotSetupOutcome(botIds: [], mainBotId: nil, summary: "\(name) saved. It runs when a computer connects.")
+        } catch {
+            self.error = "Couldn’t save the bot: \(FriendlyErrorMessage.from(error.localizedDescription))"
             return nil
         }
     }

@@ -27,6 +27,8 @@ struct BotLaunchpadView: View {
     @State private var isNewBotPresented = false
     @State private var isTemplatesPresented = false
     @State private var templateError: String?
+    /// An account bot's page (no computer): what it is and that it runs once one connects.
+    @State private var accountDetail: AccountProject?
     // Arrivals (I13): a picked bot rises into place.
     @Namespace private var arrivalSpace
     @State private var arrivingBotId: String?
@@ -68,6 +70,7 @@ struct BotLaunchpadView: View {
                 mainBot: mainBot,
                 mainBotName: mainBotName,
                 ownBots: ownBots,
+                accountBots: library.accountBots,
                 busy: busy,
                 hint: hint,
                 onPick: { selectedBotId = $0; hint = nil },
@@ -82,6 +85,7 @@ struct BotLaunchpadView: View {
             // The web refreshes threads + projects every 20 s while the hub is up.
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
+                if library.noComputer { continue }
                 await store.refreshThreads()
                 await store.refreshProjects()
             }
@@ -91,13 +95,22 @@ struct BotLaunchpadView: View {
                 // A new bot opens straight into its first thread (useCreateBotSubmit).
                 Task {
                     await refresh()
-                    if let botId = outcome.botIds.first { store.pendingOpenBotId = botId }
+                    if let botId = outcome.botIds.first {
+                        store.pendingOpenBotId = botId
+                    } else if let id = BotFormModel.lastSavedAccountBotId {
+                        // No computer: the bot was saved to the account; show its page
+                        // once the form sheet is gone.
+                        BotFormModel.lastSavedAccountBotId = nil
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        accountDetail = library.accountBots.first { $0.id == id }
+                    }
                 }
             }
         }
         .sheet(isPresented: $isTemplatesPresented) {
             AgentTemplateSheet(onConfirm: createFromTemplate)
         }
+        .sheet(item: $accountDetail) { AccountBotPage(bot: $0) }
         .alert("Couldn't create the bot", isPresented: Binding(
             get: { templateError != nil }, set: { if !$0 { templateError = nil } }
         )) {
@@ -219,11 +232,23 @@ struct BotLaunchpadView: View {
             if hub.templates.isEmpty {
                 // Offline or still loading: the templates the app ships.
                 ForEach(MeetBotCatalog.shared.templates.prefix(3)) { template in
-                    templateRow(name: template.name, detail: template.tagline) { createFromBundled(template) }
+                    templateRow(name: template.name, detail: template.tagline) {
+                        if library.noComputer {
+                            saveToAccount(name: template.name, brief: template.tagline)
+                        } else {
+                            createFromBundled(template)
+                        }
+                    }
                 }
             } else {
                 ForEach(hub.templates.prefix(3)) { template in
-                    templateRow(name: template.name, detail: template.description) { createFromTemplate(template) }
+                    templateRow(name: template.name, detail: template.description) {
+                        if library.noComputer {
+                            saveToAccount(name: template.name, brief: template.description)
+                        } else {
+                            createFromTemplate(template)
+                        }
+                    }
                 }
             }
         }
@@ -294,9 +319,13 @@ struct BotLaunchpadView: View {
         let latest = latestThread(bot)
         let st = statusOf(bot)
         let line = latest.map { $0.statusLine ?? $0.displayTitle } ?? bot.botTagline
-        return Button { navigator.open(.chat(botId: bot.id, sessionId: nil)) } label: {
+        return HStack(spacing: 12) {
+            // The face opens the bot's page (its detail); the rest of the row opens its chat.
+            Button { navigator.open(.page(bot.id)) } label: { BotAvatarView(bot: bot, size: 44) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(bot.botDisplayName) bot page")
+            Button { navigator.open(.chat(botId: bot.id, sessionId: nil)) } label: {
             HStack(spacing: 12) {
-                BotAvatarView(bot: bot, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         BotNameText(bot.botDisplayName, size: 16)
@@ -329,10 +358,11 @@ struct BotLaunchpadView: View {
             }
             .frame(minHeight: 60)
             .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open \(bot.botDisplayName), \(runtimeTag(bot)), \(st.word)")
+            .accessibilityValue(st == .waiting ? "Unread" : "")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open \(bot.botDisplayName), \(runtimeTag(bot)), \(st.word)")
-        .accessibilityValue(st == .waiting ? "Unread" : "")
     }
 
     /// Bots saved to the account while no computer is connected.
@@ -340,7 +370,7 @@ struct BotLaunchpadView: View {
         ForEach(library.accountBots) { bot in
             Button {
                 Haptics.light()
-                ComputeStatusStore.shared.noteComputeRequired()
+                accountDetail = bot
             } label: {
                 HStack(spacing: 12) {
                     Text(String(bot.title.prefix(1)).uppercased())
@@ -360,6 +390,7 @@ struct BotLaunchpadView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(bot.title), runs when a computer connects")
         }
     }
 
@@ -419,6 +450,19 @@ struct BotLaunchpadView: View {
         }
     }
 
+    /// No computer: a template row saves an account bot (`/agents` answers 428)
+    /// and shows its page. It runs once a computer connects.
+    private func saveToAccount(name: String, brief: String?) {
+        Task {
+            do {
+                let saved = try await library.createAccountProject(kind: .bot, title: name, description: nil, brief: brief)
+                accountDetail = saved
+            } catch {
+                templateError = FriendlyErrorMessage.from(error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: - Actions
 
     private var ownBots: [AgentRecord] {
@@ -458,8 +502,11 @@ struct BotLaunchpadView: View {
     private func createFromTemplate(_ template: AgentTemplate) {
         Task {
             do {
-                _ = try await hub.createFromTemplate(templateId: template.id)
+                let agent = try await hub.createFromTemplate(templateId: template.id)
                 hub.fetchAgentsIfNeeded(force: true)
+                await refresh()
+                // A new bot opens straight into its chat, like New bot does.
+                store.pendingOpenBotId = agent.id
             } catch {
                 templateError = FriendlyErrorMessage.from(error.localizedDescription)
             }
@@ -687,6 +734,8 @@ struct BotLaunchComposer: View {
     let mainBot: AgentRecord?
     let mainBotName: String
     let ownBots: [AgentRecord]
+    /// Bots saved to the account with no computer yet: listed in To:, not pickable.
+    var accountBots: [AccountProject] = []
     let busy: Bool
     let hint: String?
     let onPick: (String?) -> Void
@@ -783,8 +832,15 @@ struct BotLaunchComposer: View {
                         }
                     }
                 }
+                if !accountBots.isEmpty {
+                    Section("Run when a computer connects") {
+                        ForEach(accountBots) { bot in
+                            Button {} label: { Text(bot.title) }.disabled(true)
+                        }
+                    }
+                }
                 Section {
-                    Button(action: onAddBot) { Label("Add a Connected bot…", systemImage: "powerplug") }
+                    Button(action: onAddBot) { Label("New bot…", systemImage: "plus") }
                 }
             } label: {
                 Image(systemName: "chevron.down")
@@ -848,5 +904,76 @@ extension AgentRecord {
         if case .object(let profile)? = config?["botProfile"], case .bool(true)? = profile["chiefOfStaff"] { return true }
         if case .object(let profile)? = config?["bot_profile"], case .bool(true)? = profile["chiefOfStaff"] { return true }
         return false
+    }
+}
+
+// MARK: - Account bot page
+
+/// The page of a bot saved to the account (no computer yet): its face,
+/// name, brief and the one way forward, Connect. Account bots have no
+/// threads, brain or tools until a computer adopts them (account_sync), so
+/// this is the whole detail; once adopted it opens as a full bot page.
+struct AccountBotPage: View {
+    let bot: AccountProject
+
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var library = ProjectsLibraryStore.shared
+
+    private var brief: String {
+        (bot.brief ?? bot.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(spacing: 6) {
+                        Text(String(bot.title.prefix(1)).uppercased())
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundColor(Color("TextSecondary"))
+                            .frame(width: 64, height: 64)
+                            .background(Circle().fill(Color("FillNeutral")))
+                            .accessibilityHidden(true)
+                        Text(bot.title)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundColor(Color("TextPrimary"))
+                            .multilineTextAlignment(.center)
+                        Text(ProjectsLibraryStore.accountCountLine(bot))
+                            .font(.system(size: 13))
+                            .foregroundColor(Color("TextSecondary"))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("What it does")
+                            .font(.system(size: 13))
+                            .foregroundColor(Color("TextTertiary"))
+                        Text(brief.isEmpty ? "No brief yet. Add one in its settings once a computer runs it." : brief)
+                            .font(.system(size: 15))
+                            .foregroundColor(Color(brief.isEmpty ? "TextTertiary" : "TextPrimary"))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if library.noComputer {
+                        NeedsComputerLine(text: "Bots run when a computer connects", style: .card)
+                    } else {
+                        Text("Your computer is picking this bot up. It shows in your bots in a moment.")
+                            .font(.system(size: 13))
+                            .foregroundColor(Color("TextSecondary"))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
+            .background(Color("BgPrimary").ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    GlassCircleButton(systemImage: "xmark", label: "Close", size: 34) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
