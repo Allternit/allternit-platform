@@ -179,7 +179,7 @@ async function chatLines(project: string, text: string): Promise<string[]> {
     if (i === 59) out.push('Still working. Run /projects chat ' + project + ' to see the reply.')
   }
   const after = sent.userMessage.createdAt
-  for (const m of msgs) if (m.role === 'al' && m.kind !== 'working' && m.createdAt > after) out.push(...messageLines(m))
+  for (const m of msgs) if (m.role !== 'user' && m.kind !== 'working' && m.createdAt > after) out.push(...messageLines(m))
   return out
 }
 

@@ -1065,7 +1065,9 @@ export function errorCode(e: unknown): string | undefined {
 const projectPath = (id: string) => `/api/v1/projects/${encodeURIComponent(id)}`
 
 export async function listCoordinatorMessages(projectId: string): Promise<CoordinatorMessage[]> {
-  return (await gateway<{ messages?: CoordinatorMessage[] }>(`${projectPath(projectId)}/messages`)).messages ?? []
+  const messages = (await gateway<{ messages?: CoordinatorMessage[] }>(`${projectPath(projectId)}/messages`)).messages ?? []
+  // The API writes the kind inside the payload; lift it so callers can read m.kind.
+  return messages.map((m) => ({ ...m, kind: m.kind ?? (m.payload as { kind?: string } | undefined)?.kind }))
 }
 
 export function sendCoordinatorBatch(projectId: string, text: string): Promise<{ userMessage: CoordinatorMessage; batchId: string }> {
