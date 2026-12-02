@@ -90,6 +90,7 @@ pub mod me_usage;
 pub mod setup_checks;
 pub mod a2a_edge;
 pub mod mcp_edge;
+pub mod mcp_edge_answer_cards;
 pub mod mcp_edge_apps;
 pub mod mcp_edge_cards;
 pub mod mcp_edge_skills;
