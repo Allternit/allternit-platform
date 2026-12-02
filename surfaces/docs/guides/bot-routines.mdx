@@ -158,6 +158,17 @@ This applies to routines that run on your computer. A routine on your cloud comp
 
 After **3 failed runs in a row**, the routine pauses itself so it stops failing on every run. The notice says it was paused and shows the last error. Fix the cause (for example a missing key or an exhausted quota), then choose **Resume**. Resuming gives the routine another 3 tries. A run that works resets the count.
 
+## Project watches
+
+A project watch is a routine that checks a project on a timer. You do not create one by hand. Al, the project's coordinator, proposes it as a watch card in the project chat, and the watch exists only after you approve that card.
+
+- A watch can run at most every 15 minutes. Al cannot propose a shorter gap.
+- A quiet run posts nothing. You see no message when there is nothing to report.
+- A run with something to report posts into Al's chat for that project.
+- Every watch is listed in the project's Routines tab, where you can pause, resume or delete it.
+- After 3 failed runs in a row a watch pauses itself, the same as any routine.
+- A watch cannot approve anything. Merges and other cards still wait for you.
+
 ## Routines that need a bot
 
 Routines made before bots were required may have no bot. They never run. They are listed under **Needs a bot** on the Routines tab, and your main bot shows "routines need a bot" in the rail and Inbox. Each one also sends a "Something needs fixing" message once, and stays in the Inbox (as **Needs fixing** items) until you assign a bot or dismiss it.

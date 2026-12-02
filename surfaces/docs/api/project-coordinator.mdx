@@ -1,0 +1,55 @@
+---
+title: Project coordinator API
+description: Routes on the bot's runtime for project chat messages, action cards, merge requests, thread pull requests, thread environment and project activity.
+---
+
+Served by `allternit-api` under `/api/v1`, for the signed-in owner. All routes are owner-scoped.
+
+## Messages
+
+`POST /projects/:project_id/messages` queues a message for Al, the project coordinator. Messages sent close together are batched into one turn. The reply is `202` with `{ "userMessage": ..., "batchId": "..." }`.
+
+`GET /projects/:project_id/messages` lists the chat.
+
+Each message has a `kind`:
+
+| Kind | Meaning |
+| --- | --- |
+| `working` | Al is busy. Carries `batchId`, `phase`, `messageCount` and `tasks`. |
+| `greeting` | The first message in a new project chat. |
+| `action` | An action card that waits for a decision. |
+| `watch` | A watch card. Approving it creates a project watch. |
+| `fanout` | Al split the work across threads. |
+| `synthesis` | Al's summary of the results from a fanout. |
+
+Other kinds you may see are `answer`, `task`, `completed`, `error`, `routed`, `plan_only`, `no_team`, `heartbeat`, `restart_note` and `text`.
+
+## Actions
+
+| Route | Use |
+| --- | --- |
+| `GET /projects/:project_id/actions/:action_id` | Read one action card. |
+| `POST /projects/:project_id/actions/:action_id/approve` | Approve it and run it. |
+| `POST /projects/:project_id/actions/:action_id/deny` | Deny it. |
+| `POST /projects/:project_id/merge-requests` | Ask for merge cards for open pull requests. |
+
+Approving needs a signed-in person. Cards expire after 24 hours. A merge request returns `202` with `{ "accepted": [...], "skipped": [...] }`.
+
+## Threads and activity
+
+| Route | Use |
+| --- | --- |
+| `POST /threads/:id/pull-request` | Open a pull request from the thread's branch. |
+| `GET /threads/:id/environment` | Where the thread runs and which tools its bot has. A field the server cannot confirm is left out. |
+| `GET /projects/:project_id/activity?days=N` | Per-day counts of coordinator messages and thread activity, oldest first. |
+
+## Error codes
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 403 | `person_required` | Only a signed-in person can decide this. Agents and API tokens cannot. |
+| 409 | `stale` | The card was already decided, changed or expired. |
+| 409 | `github_not_connected` | GitHub is not connected, so the merge cannot run. |
+| 409 | `no_branch` | The thread has no branch to open a pull request from. |
+| 409 | `turn_running` | The thread is still answering. Try again when it finishes. |
+| 409 | `decide_in_project` | `POST /cowork/approvals` refuses project cards. Decide them with the action routes above. |

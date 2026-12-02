@@ -84,6 +84,9 @@ pub const ERASE: &[(&str, &str)] = &[
     ("plan_threads", USER),
     // Projects and bots made with no computer (migration 149).
     ("account_projects", USER),
+    // Computer projects listed to an organization (migration 172); copies
+    // other members made are their own account_projects rows and stay.
+    ("project_listings", USER),
     // Copilot grants (migration 142). Revoked at GitHub in release_computers first.
     ("copilot_grants", USER),
     // Linked Claude organization (migration 151). REVOKE disconnects it first.

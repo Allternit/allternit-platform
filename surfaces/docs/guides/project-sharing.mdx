@@ -1,0 +1,42 @@
+---
+title: "Share a project with your organization"
+description: "Choose Only you or Your organization for a project. Organization members see a read-only card and can make their own copy."
+---
+
+Each project is either **Only you** or **Your organization**. New projects are Only you.
+
+## Who sees what
+
+When a project is shared with your organization, every member of the organization sees it as a card. The card is a read-only summary:
+
+- the title
+- the description
+- the instructions
+- the owner's name
+
+Members can press **Make a copy**. The copy is a new private project that belongs to them. It is titled with "(copy)" added.
+
+Members never see your threads, files, runs, or bots. Only the summary is shared. Changes you make to the title, description, or instructions show on the card without sharing again.
+
+## If you have no organization
+
+The Organization tab does not appear. Every card reads **Only you**. Choosing Your organization is refused with a message that you are not in an organization.
+
+## Where the control is
+
+- **Desktop and ai.allternit.com**: open the project and use the Share control. The Projects list has an Organization tab beside Mine.
+- **Phone layout and m.allternit.com**: the same Share control in the project menu, and the Organization tab at the top of the Projects list.
+- **iOS**: Share in the project menu. The Organization tab is in the Projects list.
+- **Android**: Share in the project menu. The Organization tab is in the Projects list.
+- **Gizzi**: `/projects list --org` lists what your organization shares. `/projects share P private` or `/projects share P org` changes one project, where P is the project name or id.
+
+## If the cloud is unreachable
+
+A project that lives on your computer is listed through the cloud. If the cloud cannot be reached, the choice is saved on your computer, but the app says the project is not shared yet. It is not shown as shared. The next sync tries again.
+
+## Known limits
+
+- Organization cards have no cover image yet.
+- Sharing is a read-only summary and a copy. There are no shared threads and no invites.
+
+See the [Account projects API](/api/account-projects) for the routes.

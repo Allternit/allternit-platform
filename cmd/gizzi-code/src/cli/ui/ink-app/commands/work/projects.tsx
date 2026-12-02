@@ -13,6 +13,17 @@ import {
   getDelegateBoard,
   assignTaskLine,
   stepsLines,
+  listCoordinatorMessages,
+  sendCoordinatorBatch,
+  decideProjectAction,
+  getThreadEnvironment,
+  setProjectVisibility,
+  listOrgProjects,
+  listRoutines,
+  setRoutinePaused,
+  errorCode,
+  type CoordinatorMessage,
+  type PrRef,
   listProjects,
   projectPadScope,
   PROJECT_STATE_LABELS,
@@ -112,6 +123,136 @@ async function load(): Promise<Project[]> {
   )
 }
 
+
+/** One coordinator message as plain readable lines. */
+export function messageLines(m: CoordinatorMessage): string[] {
+  const p = m.payload ?? {}
+  const who = m.role === 'user' ? 'You' : 'Al'
+  switch (m.kind) {
+    case 'greeting':
+      return [`${who}: ${m.text ?? 'Hello'}`, ...(p.starters ?? []).map((s: any) => `  - ${s.title}${s.hint ? ` (${s.hint})` : ''}`)]
+    case 'working':
+      return [`${who} is ${p.phase ?? 'working'}…${p.tasks?.length ? ` ${p.tasks.length} task(s)` : ''}`]
+    case 'action':
+      return [`Action ${p.actionId ?? m.id} · ${p.type ?? 'action'} · ${p.state ?? 'pending'}`, ...actionDetail(p)]
+    case 'watch':
+      return [`Watch run ${p.runId ?? ''} (routine ${p.routineId ?? ''})`]
+    case 'fanout':
+      return [`${who}: ${m.text ?? 'Started threads'}`, ...(p.tasks ?? []).map((t: any) => `  - ${t.title}${t.worker ? ` → ${t.worker}` : ''}${t.kept ? ' (kept)' : ''}`)]
+    case 'synthesis':
+      return [`${who}: ${m.text ?? ''}`, ...(p.threadRefs ?? []).map((t: any) => `  thread ${t.title} (${t.id}) · ${t.status}${prText(t.prs)}`)]
+    default:
+      return [`${who}: ${m.text ?? ''}`]
+  }
+}
+
+function prText(prs?: PrRef[]): string {
+  return prs?.length ? ` · ${prs.map(r => `${r.repo}#${r.number}`).join(', ')}` : ''
+}
+
+function actionDetail(p: any): string[] {
+  if (p.merge?.prs) return p.merge.prs.map((r: any) => `  ${r.repo}#${r.number} ${r.title ?? ''} · ${r.state}`)
+  if (p.watch) return [`  ${p.watch.name} · every ${p.watch.every}`]
+  return []
+}
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+async function chatLines(project: string, text: string): Promise<string[]> {
+  if (!text) {
+    const msgs = (await listCoordinatorMessages(project)).slice(-20)
+    return msgs.flatMap(messageLines).length ? msgs.flatMap(messageLines) : ['No messages yet.']
+  }
+  const sent = await sendCoordinatorBatch(project, text)
+  const out = [`Sent (batch ${sent.batchId})`]
+  let phase: string | undefined
+  let msgs: CoordinatorMessage[] = []
+  for (let i = 0; i < 60; i++) {
+    await sleep(2000)
+    msgs = await listCoordinatorMessages(project)
+    const working = msgs.find(m => m.kind === 'working' && m.payload?.batchId === sent.batchId)
+    if (!working) break
+    if (working.payload?.phase !== phase) {
+      phase = working.payload?.phase
+      out.push(...messageLines(working))
+    }
+    if (i === 59) out.push('Still working. Run /projects chat ' + project + ' to see the reply.')
+  }
+  const after = sent.userMessage.createdAt
+  for (const m of msgs) if (m.role !== 'user' && m.kind !== 'working' && m.createdAt > after) out.push(...messageLines(m))
+  return out
+}
+
+async function actionsLines(project: string): Promise<string[]> {
+  const latest = new Map<string, CoordinatorMessage>()
+  for (const m of await listCoordinatorMessages(project)) if (m.kind === 'action' && m.payload?.actionId) latest.set(m.payload.actionId, m)
+  const pending = [...latest.values()].filter(m => m.payload.state === 'pending')
+  return pending.length
+    ? pending.map(m => {
+        const p = m.payload
+        const prs = (p.merge?.prs ?? []).map((r: any) => `${r.repo}#${r.number}`).join(', ')
+        return `${p.actionId} · ${p.type} · ${prs || p.watch?.name || '—'} · ${p.state}`
+      })
+    : ['No pending actions.']
+}
+
+async function prsLines(project: string): Promise<string[]> {
+  const out: string[] = []
+  for (const t of await listProjectThreads(project))
+    for (const r of t.prs ?? []) out.push(`${r.repo}#${r.number} · ${r.state} · checks ${r.checks} · ${t.title}`)
+  return out.length ? out : ['No pull requests linked to this project.']
+}
+
+async function decideLine(project: string, id: string, approve: boolean): Promise<string> {
+  try {
+    const r = await decideProjectAction(project, id, approve)
+    return `${approve ? 'Approved' : 'Denied'} ${id} · ${r?.state ?? ''}`.trim()
+  } catch (e) {
+    if (errorCode(e) === 'person_required' || / failed: 403\b/.test(String((e as Error)?.message)))
+      return 'Approve in the app: Gizzi cannot approve merges.'
+    throw e
+  }
+}
+
+async function watchLines(project: string, verb?: string, id?: string): Promise<string[]> {
+  if (verb && id) {
+    const r = await setRoutinePaused(id, verb === 'pause')
+    return [`${verb === 'pause' ? 'Paused' : 'Resumed'} ${r.name ?? id}`]
+  }
+  const list = (await listRoutines()).filter(r => r.workspace_id === project)
+  return list.length ? list.map(r => `${r.id} · ${r.status} · ${r.name}`) : ['No watches deliver to this project.']
+}
+
+async function envLines(thread: string): Promise<string[]> {
+  const e = await getThreadEnvironment(thread)
+  const out: string[] = []
+  if (e.runsOn) out.push(`Runs on: ${e.runsOn.label ?? e.runsOn.kind}${e.runsOn.online === undefined ? '' : e.runsOn.online ? ' (online)' : ' (offline)'}`)
+  const t = e.tools ?? {}
+  if (t.skills?.length) out.push(`Skills: ${t.skills.map((s: any) => s.name).join(', ')}`)
+  if (t.memory) out.push(`Memory: ${t.memory.scope}${t.memory.count === undefined ? '' : ` (${t.memory.count})`}`)
+  if (t.connectors?.length) out.push(`Connectors: ${t.connectors.map((c: any) => `${c.name}${c.connected ? '' : ' (not connected)'}`).join(', ')}`)
+  if (t.sandbox) out.push(`Sandbox: ${t.sandbox.mode}`)
+  return out.length ? out : ['No environment details.']
+}
+
+async function orgLines(): Promise<string[]> {
+  const r = await listOrgProjects()
+  if (r.noOrg) return ['No organization']
+  return r.projects.length ? r.projects.map(p => `${p.source} · ${p.ownerName ?? ''} · ${p.title}`) : ['No shared projects.']
+}
+
+async function shareLine(project: string, v: 'private' | 'org'): Promise<string> {
+  try {
+    const r = await setProjectVisibility(project, v)
+    return r.listed === false ? 'Saved here; the cloud did not answer' : `Visibility ${r.visibility}`
+  } catch (e) {
+    const c = errorCode(e)
+    if (c === 'no_org') return 'Join or create an organization to share'
+    if (c === 'cloud_unreachable') return 'Saved here; the cloud did not answer'
+    throw e
+  }
+}
+
 export const call: LocalJSXCommandCall = async (onDone, context, args) => {
   const words = args.trim().split(/\s+/).filter(Boolean)
   if (words.length) {
@@ -137,8 +278,24 @@ export const call: LocalJSXCommandCall = async (onDone, context, args) => {
         message = await assignTaskLine(project, session, null, words.slice(4).join(' ') || undefined)
       } else if (action === 'steps' && project && words.length === 2) {
         message = stepsLines(await listProjectThreads(project)).join('\n')
+      } else if (action === 'chat' && project) {
+        message = (await chatLines(project, words.slice(2).join(' '))).join('\n')
+      } else if (action === 'prs' && project && words.length === 2) {
+        message = (await prsLines(project)).join('\n')
+      } else if (action === 'actions' && project && words.length === 2) {
+        message = (await actionsLines(project)).join('\n')
+      } else if ((action === 'approve-action' || action === 'deny-action') && project && session && words.length === 3) {
+        message = await decideLine(project, session, action === 'approve-action')
+      } else if (action === 'watch' && project && (words.length === 2 || ((session === 'pause' || session === 'resume') && expected && words.length === 4))) {
+        message = (await watchLines(project, session, expected)).join('\n')
+      } else if (action === 'env' && project && words.length === 2) {
+        message = (await envLines(project)).join('\n')
+      } else if (action === 'list' && project === '--org' && words.length === 2) {
+        message = (await orgLines()).join('\n')
+      } else if (action === 'share' && project && (session === 'private' || session === 'org') && words.length === 3) {
+        message = await shareLine(project, session)
       } else {
-        message = 'Usage: /projects | /projects delegate PROJECT | /projects assign PROJECT TASK WORKER|--subagent [NAME] | /projects steps PROJECT | /projects approve PROJECT THREAD | /projects sessions PROJECT | /projects attach PROJECT SESSION EXPECTED_PROJECT_OR_null | /projects detach PROJECT SESSION'
+        message = 'Usage: /projects | /projects delegate PROJECT | /projects assign PROJECT TASK WORKER|--subagent [NAME] | /projects steps PROJECT | /projects approve PROJECT THREAD | /projects sessions PROJECT | /projects attach PROJECT SESSION EXPECTED_PROJECT_OR_null | /projects detach PROJECT SESSION | /projects chat PROJECT [TEXT] | /projects prs PROJECT | /projects actions PROJECT | /projects approve-action PROJECT ID | /projects deny-action PROJECT ID | /projects watch PROJECT [pause|resume ROUTINE] | /projects env THREAD | /projects list --org | /projects share PROJECT private|org'
       }
       onDone(message, { display: 'system' })
     } catch (error) {

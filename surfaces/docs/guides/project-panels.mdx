@@ -3,6 +3,27 @@ title: Project panels
 description: "Keep live panels with a project: JSON files in .allternit/panels that open as ops sheets or MCP Apps beside the Code chat, with optional agent rules that apply only after you approve them."
 ---
 
+
+<Warning>
+This part of Projects is under implementation review. It is not yet available in a released app.
+</Warning>
+
+## The project Overview pane
+
+A project has one **Overview** pane beside Al's chat. It has three tabs and an **Add view** button.
+
+- **Threads.** Threads grouped by what you need to do: **Waiting on you**, **Ready for review** and **Working**. Each group shows a count. A row shows the status line, the pull request mark, the artifact count and the time.
+- **Library.** The project's files and artifacts.
+- **Routines.** The project's routines, including any watches Al created.
+- **Add view.** Adds **Delegate**, **Board** or **Flow** as another view in the pane.
+
+Next to Al's greeting, a small **activity sparkline** shows how busy the project was over the last 14 days, one point per day.
+
+**Where:** the pane beside the chat on Desktop, web and the PWA. On the phone layout, iOS and Android, Overview is a screen reached from the project header, with the same tabs and groups.
+
+**Gizzi Code:** `/projects chat PROJECT` shows Al's chat. `/projects` lists the threads that need you.
+
+
 ## What a project panel is
 
 A project can carry its own panels. Each one is a JSON file in the project's

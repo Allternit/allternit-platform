@@ -105,7 +105,8 @@ const MIN_GRACE_SECS: i64 = 300;
 /// scheduled task posts into itself (`config.delivery.sessionId`, made by the
 /// `automation` tool). Rows with neither are "Needs a bot".
 const RUNNABLE: &str = "((agent_id IS NOT NULL AND TRIM(agent_id) != '')
-    OR COALESCE(TRIM(json_extract(CASE WHEN json_valid(config) THEN config ELSE '{}' END, '$.delivery.sessionId')), '') != '')";
+    OR COALESCE(TRIM(json_extract(CASE WHEN json_valid(config) THEN config ELSE '{}' END, '$.delivery.sessionId')), '') != ''
+    OR COALESCE(TRIM(json_extract(CASE WHEN json_valid(config) THEN config ELSE '{}' END, '$.delivery.projectId')), '') != '')";
 /// A one-shot due longer ago than this is not run late: it is logged as missed.
 pub const ONE_SHOT_LATE_LIMIT_SECS: i64 = 12 * 60 * 60;
 /// The text appended to a heartbeat run's prompt (shared with gizzi's `Heartbeat.heartbeatInstructions()`).
@@ -226,6 +227,14 @@ impl LocalRoutine {
         crate::automation_routes::delivery_session(&self.config)
     }
 
+    /// The project an approved watch reports into (`config.delivery.projectId`).
+    pub fn delivery_project(&self) -> Option<&str> {
+        if self.kind != TaskKind::Routine {
+            return None;
+        }
+        crate::automation_routes::delivery_project(&self.config)
+    }
+
     /// `message` (a turn at the scheduled time) or `heartbeat` (a quiet check).
     pub fn automation_kind(&self) -> &str {
         self.config.get("kind").and_then(Value::as_str).filter(|k| *k == "heartbeat").unwrap_or("message")
@@ -233,7 +242,7 @@ impl LocalRoutine {
 
     /// Something can run it: a bot, or the session it posts into.
     pub fn runnable(&self) -> bool {
-        self.agent_id.as_deref().is_some_and(|a| !a.trim().is_empty()) || self.delivery_session().is_some()
+        self.agent_id.as_deref().is_some_and(|a| !a.trim().is_empty()) || self.delivery_session().is_some() || self.delivery_project().is_some()
     }
 
     /// Made by the `automation` tool (`metadata.origin = "agent"`).
@@ -1684,6 +1693,59 @@ async fn run_delivery<D: RoutineDriver>(
     Ok((reply, "succeeded", None))
 }
 
+/// Run a project watch (`config.delivery.projectId`): a quiet heartbeat in a
+/// scratch session as the project's worker. A NOTIFY line becomes a coordinator
+/// message `kind:"watch"` in the project; DONT_NOTIFY posts nothing. The turn
+/// carries `automation_run`, so it can never approve anything.
+async fn run_project_watch<D: RoutineDriver>(
+    db: &DbHandle,
+    driver: &D,
+    r: &LocalRoutine,
+    project: &str,
+    bot: Option<&BotInfo>,
+    marker: &Value,
+    note_session: &(dyn Fn(&str) + Sync),
+) -> Result<(String, &'static str, Option<&'static str>), String> {
+    let agent_id = r.agent_id.as_deref().ok_or("this watch has no worker bot")?;
+    let bot = bot.ok_or("the watch's worker no longer exists")?;
+    let thread = resolve_thread(db, driver, agent_id, bot).await?;
+    let side = driver.create_run_session(r, &format!("Watch: {}", r.name), &thread).await?;
+    note_session(&side);
+    let run_id = marker.pointer("/automation_run/runId").and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut body = heartbeat_prompt(&instruction_of(r));
+    if let Some(prev) = previous_heartbeat_output(db, r) {
+        body = format!("Previous check's reply:\n{}\n\n{body}", truncate(&prev, PREVIOUS_OUTPUT_CAP));
+    }
+    let reply = delivery_turn(driver, r, Some(bot), &side, &routine_turn(&r.name, &body), marker).await?;
+    let post = |line: &str| {
+        crate::coordinator_routes::add_message(
+            db,
+            project,
+            &r.user_id,
+            "al",
+            line,
+            json!({ "kind": "watch", "routineId": r.id, "runId": run_id, "name": r.name }),
+        )
+        .map(|_| ())
+        .map_err(|e| format!("could not post the watch note into the project: {e}"))
+    };
+    match parse_verdict(&reply) {
+        Verdict::Notify { line } => {
+            post(&line)?;
+            Ok((reply, "succeeded", None))
+        }
+        Verdict::DontNotify => Ok((reply, "skipped", Some("quiet"))),
+        Verdict::Done { line } => {
+            let line = if line.is_empty() { format!("\"{}\" is done, so this watch stopped.", r.name) } else { line };
+            post(&line)?;
+            Ok((reply, "succeeded", Some("done")))
+        }
+        Verdict::Missing => Err(format!(
+            "{NO_VERDICT}the check's reply didn't end with NOTIFY: <line>, DONT_NOTIFY or DONE: <line>"
+        )),
+    }
+}
+
 /// Run one routine end to end and record it. Never panics on a bad run —
 /// the failure is the recorded result. The `routine_runs` row is written
 /// `running` when the run starts (so the UI can show it live and stop it)
@@ -1755,6 +1817,10 @@ pub async fn execute<D: RoutineDriver>(db: &DbHandle, driver: &D, r: &LocalRouti
                 .ok_or("a measured loop needs a change command (config.changeCommand)")?;
             let out = driver.run_measured(r, change, timeout_secs as u64).await?;
             return Ok((out, "succeeded", None));
+        }
+        // An approved project watch reports into its project's coordinator chat.
+        if let Some(project) = r.delivery_project() {
+            return run_project_watch(db, driver, r, project, bot.as_ref(), &marker, &note_session).await;
         }
         // A scheduled task made in a conversation posts into that session itself.
         if let Some(target) = r.delivery_session() {
@@ -1828,7 +1894,8 @@ pub async fn execute<D: RoutineDriver>(db: &DbHandle, driver: &D, r: &LocalRouti
         None => None,
     };
     // A heartbeat's side session is scratch: gone once its digest is read.
-    if let (Some(target), Some(session)) = (r.delivery_session(), session_used.as_deref()) {
+    let scratch_target = r.delivery_session().or_else(|| r.delivery_project().map(|_| ""));
+    if let (Some(target), Some(session)) = (scratch_target, session_used.as_deref()) {
         if r.automation_kind() == "heartbeat" && session != target {
             driver.delete_session(session).await;
         }

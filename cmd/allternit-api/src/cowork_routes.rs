@@ -1404,6 +1404,8 @@ async fn update_project(
 ) -> impl IntoResponse {
     let db = state.db.clone();
     let user_id = user.user_id;
+    let touches_listing = body.title.is_some() || body.description.is_some() || body.instructions.is_some() || body.metadata.is_some();
+    let (follow_db, follow_user, follow_id) = (state.db.clone(), user_id.clone(), id.clone());
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
@@ -1461,7 +1463,12 @@ async fn update_project(
     .await;
 
     match result {
-        Ok(Ok(())) => Json(json!({"success": true})).into_response(),
+        Ok(Ok(())) => {
+            if touches_listing {
+                crate::project_share::follow_edit(follow_db, follow_user, follow_id);
+            }
+            Json(json!({"success": true})).into_response()
+        }
         Ok(Err(e)) => {
             warn!("DB error updating project: {}", e);
             (
@@ -2788,6 +2795,31 @@ async fn decide_approval(
                 .into_response()
         }
     };
+    // Project actions (Projects G1, `source` = `project:*`) run only through their own
+    // person-gated routes or the kernel inbox; a plain close here would skip the merge path.
+    let project_action = state
+        .db
+        .connect()
+        .ok()
+        .and_then(|c| {
+            c.query_row(
+                "SELECT source FROM cowork_approvals WHERE id = ?1",
+                params![approval_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .flatten()
+        })
+        .is_some_and(|s| s.starts_with("project:"));
+    if project_action {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "decide_in_project", "message": "Approve or deny this in the project chat."})),
+        )
+            .into_response();
+    }
 
     let decision_label = match outcome {
         ApprovalOutcome::Approved => "approved",

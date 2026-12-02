@@ -647,6 +647,7 @@ export type Routine = {
   timezone?: string
   next_run_at?: string | null
   last_run_at?: string | null
+  workspace_id?: string | null
 }
 
 export async function listRoutines(): Promise<Routine[]> {
@@ -889,6 +890,7 @@ export type ProjectThread = {
   needsApproval: boolean
   dependsOn: string[]
   dependencyConditions: Record<string, "result" | "approval">
+  prs?: PrRef[]
 }
 export async function listProjectThreads(projectId: string): Promise<ProjectThread[]> {
   const r = await gateway<{ threads?: Partial<ProjectThread>[] }>(`/api/v1/threads?projectId=${encodeURIComponent(projectId)}`)
@@ -1039,4 +1041,65 @@ export function stepsLines(threads: ProjectThread[]): string[] {
     }
   }
   return out
+}
+
+// ── projects gaps: coordinator chat, actions, PRs, environment, sharing (CONTRACT.md G1-G8) ──
+
+export type PrRef = { repo: string; number: number; url?: string; state: string; checks: string; headSha?: string }
+export type CoordinatorMessage = {
+  id: string
+  projectId?: string
+  role: "user" | "coordinator" | "al"
+  kind: "text" | "fanout" | "synthesis" | "working" | "greeting" | "action" | "watch" | string
+  text?: string
+  payload?: any
+  createdAt: string
+}
+
+/** The error code in a gateway error body (`{"error":"person_required"}`), when there is one. */
+export function errorCode(e: unknown): string | undefined {
+  const m = String((e as Error)?.message ?? e)
+  return /"error"\s*:\s*"([a-z_]+)"/.exec(m)?.[1] ?? /\b(person_required|no_org|cloud_unreachable|stale|expired|github_not_connected|action_not_found)\b/.exec(m)?.[1]
+}
+
+const projectPath = (id: string) => `/api/v1/projects/${encodeURIComponent(id)}`
+
+export async function listCoordinatorMessages(projectId: string): Promise<CoordinatorMessage[]> {
+  const messages = (await gateway<{ messages?: CoordinatorMessage[] }>(`${projectPath(projectId)}/messages`)).messages ?? []
+  // The API writes the kind inside the payload; lift it so callers can read m.kind.
+  return messages.map((m) => ({ ...m, kind: m.kind ?? (m.payload as { kind?: string } | undefined)?.kind }))
+}
+
+export function sendCoordinatorBatch(projectId: string, text: string): Promise<{ userMessage: CoordinatorMessage; batchId: string }> {
+  return gateway(`${projectPath(projectId)}/messages`, { method: "POST", body: JSON.stringify({ text, batch: true }) })
+}
+
+export function decideProjectAction(projectId: string, actionId: string, approve: boolean): Promise<any> {
+  return gateway(`${projectPath(projectId)}/actions/${encodeURIComponent(actionId)}/${approve ? "approve" : "deny"}`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  })
+}
+
+export function getThreadEnvironment(threadId: string): Promise<any> {
+  return gateway(`/api/v1/threads/${encodeURIComponent(threadId)}/environment`)
+}
+
+export function setProjectVisibility(projectId: string, visibility: "private" | "org"): Promise<{ visibility: string; listed?: boolean }> {
+  return gateway(`${projectPath(projectId)}/visibility`, { method: "PUT", body: JSON.stringify({ visibility }) })
+}
+
+export type SharedProjectSummary = { id: string; source: string; title: string; ownerName?: string }
+
+/** The organization's shared projects (cloud-api, this machine's token, like listRuntimes). */
+export async function listOrgProjects(): Promise<{ noOrg: boolean; projects: SharedProjectSummary[] }> {
+  const cfg = await config()
+  const res = await fetch(`${cloudBase()}/api/v1/account-projects?scope=org`, {
+    headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {},
+    signal: AbortSignal.timeout(10_000),
+  })
+  if (res.status === 403) return { noOrg: true, projects: [] }
+  if (!res.ok) throw new Error(`account-projects: ${res.status}`)
+  const body = (await res.json()) as { projects?: SharedProjectSummary[]; noOrg?: boolean }
+  return { noOrg: body.noOrg === true, projects: body.projects ?? [] }
 }

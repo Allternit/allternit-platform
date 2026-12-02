@@ -1403,7 +1403,12 @@ pub async fn intercept_message(session_id: &str, text: &str, metadata: Option<&V
     let runtime = crate::thread_routes::GizziRuntime { db: rt.db.clone() };
     match run_turn(&rt.db, rt.tx.as_ref(), &runtime, session_id, text, opts).await {
         Ok(None) => None,
-        Ok(Some(r)) => Some(
+        Ok(Some(r)) => {
+            // Vendor-session turn done: link any `Opened PR:` receipt to the thread.
+            if let Some(reply) = r.reply.as_deref() {
+                crate::thread_prs::capture_session_reply(&rt.db, session_id, reply);
+            }
+            Some(
             Json(json!({
                 "id": format!("gw-{}", r.correlation_id),
                 "role": "assistant",
@@ -1412,7 +1417,8 @@ pub async fn intercept_message(session_id: &str, text: &str, metadata: Option<&V
                 "metadata": { "gateway": true, "events": r.events, "remoteBindingId": r.remote_binding_id, "pending": r.reply.is_none() },
             }))
             .into_response(),
-        ),
+            )
+        }
         Err(e) => Some(e.into_response()),
     }
 }

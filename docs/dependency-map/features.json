@@ -1152,6 +1152,10 @@
         {
           "on": "2026-10-01",
           "note": "Project threads match bot threads, extending the existing page instead of redesigning it (ai #358)."
+        },
+        {
+          "on": "2026-12-01",
+          "note": "Projects gaps program (G1-G6, G8) adds merge and watch, PR layer, batched planning, greeting, Overview views, org sharing and thread environment as separate building features."
         }
       ],
       "evidence": [
@@ -1647,7 +1651,7 @@
         "allternit-ai/src/views/code",
         "allternit-ai/src/views/design",
         "allternit-ai/src/views/nodes",
-        "allternit/cmd/allternit-api/src/runtime_*"
+        "allternit/cmd/allternit-api/src"
       ],
       "decisions": [
         {
@@ -6740,6 +6744,184 @@
         "allternit-ai/src/fabric-session/phone/screens/BotsScreen.tsx",
         "allternit-ai/src/views/bots/BotLaunchpadView.tsx",
         "allternit-ai/src/fabric-session/phone/screens/PhoneBotsOverview.tsx"
+      ]
+    },
+    {
+      "id": "feature:project-merge-watch",
+      "label": "Merge and watch from Al's chat",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Al merges ready PRs after an approval card and sets up a keep-watch routine that reports into the project chat (gap G1).",
+      "touches": [
+        "allternit/cmd/allternit-api/src/project_actions.rs",
+        "allternit/cmd/allternit-api/src/coordinator_routes.rs",
+        "allternit/cmd/allternit-api/src/webhook_trigger_routes.rs",
+        "allternit-ai/src/views/project/workspace/CoordinatorActionCards.tsx",
+        "allternit-ai/src/lib/bots/project-gaps.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectSections.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/projects/src/main/java/com/allternit/feature/projects",
+        "allternit/cmd/gizzi-code/src/cli/work/api.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/work/projects.tsx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G1: merge needs an approval card; Gizzi cannot approve merges."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/project-coordination.mdx"
+      ]
+    },
+    {
+      "id": "feature:thread-pr-layer",
+      "label": "Thread PR layer",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Branch bar with Create PR, PR mark and state on thread rows, landed updates with thread chips (gap G2).",
+      "touches": [
+        "allternit/cmd/allternit-api/src/thread_prs.rs",
+        "allternit/cmd/allternit-api/src/thread_routes.rs",
+        "allternit/cmd/allternit-api/src/github_ci.rs",
+        "allternit/cmd/allternit-api/src/webhook_trigger_routes.rs",
+        "allternit-ai/src/components/threads/PrMark.tsx",
+        "allternit-ai/src/components/threads/ThreadBranchBar.tsx",
+        "allternit-ai/src/views/project/workspace/CoordinatorThreadChips.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectPanes.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G2: PR row updated_at acts as the 60 s cache; webhooks release merged dependents."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/bot-threads.mdx"
+      ]
+    },
+    {
+      "id": "feature:coordinator-batch-planning",
+      "label": "Batched coordinator planning",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Quick messages in a row become one plan with a visible checklist and inline thread chips (gap G3).",
+      "touches": [
+        "allternit/cmd/allternit-api/src/coordinator_queue.rs",
+        "allternit/cmd/allternit-api/src/coordinator_routes.rs",
+        "allternit-ai/src/views/project/workspace/CoordinatorWorking.tsx",
+        "allternit-ai/src/views/project/workspace/ProjectCoordinatorConversation.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectSections.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/projects/src/main/java/com/allternit/feature/projects"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G3: messages queue per project so overlapping posts cannot double-plan."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/project-coordination.mdx"
+      ]
+    },
+    {
+      "id": "feature:coordinator-greeting",
+      "label": "Coordinator greeting",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "A new project opens with Al explaining its role and three starters (gap G4).",
+      "touches": [
+        "allternit-ai/src/views/project/workspace/CoordinatorGreeting.tsx",
+        "allternit-ai/src/views/project/workspace/ProjectCoordinatorWorkspace.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectSections.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/projects/src/main/java/com/allternit/feature/projects"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G4: role stays coordinator on the server; Add repo opens Connections."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/project-coordination.mdx"
+      ]
+    },
+    {
+      "id": "feature:project-overview-views",
+      "label": "Project Overview views and activity",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Overview panel with Threads, Library, Routines and Add view, threads grouped by status, activity sparkline (gap G5).",
+      "touches": [
+        "allternit-ai/src/components/threads/ThreadsPanel.tsx",
+        "allternit-ai/src/views/project/workspace/ActivitySparkline.tsx",
+        "allternit-ai/src/views/project/workspace/ProjectCoordinatorWorkspace.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectPanes.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectPage.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G5: views behind Add view; Android default hidden."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/project-panels.mdx"
+      ]
+    },
+    {
+      "id": "feature:project-org-sharing",
+      "label": "Project org sharing",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Projects index with Your projects and Organization tabs, visibility line and read-only listing copy (gap G6).",
+      "touches": [
+        "allternit/cmd/allternit-api/src/project_share.rs",
+        "allternit/cmd/allternit-api/src/cowork_routes.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_projects.rs",
+        "allternit-ai/src/views/project/ProjectVisibility.tsx",
+        "allternit-ai/src/lib/account-projects.ts",
+        "allternit-ai/src/components/projects/ProjectsOverview.tsx",
+        "allternit-ai/src/lib/projects-new-badge.ts",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/AccountProjectsClient.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Projects/Views/ProjectsListView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/projects/src/main/java/com/allternit/feature/projects",
+        "allternit/cmd/gizzi-code/src/cli/work/api.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/work/projects.tsx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G6: private or org on account projects, no live shared threads."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/project-sharing.mdx",
+        "allternit/surfaces/docs/api/account-projects.mdx"
+      ]
+    },
+    {
+      "id": "feature:thread-environment",
+      "label": "Thread environment readout",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Header readout of where a thread runs and the tools it has (gap G8).",
+      "touches": [
+        "allternit/cmd/allternit-api/src/thread_environment.rs",
+        "allternit/cmd/allternit-api/src/bot_hub_routes.rs",
+        "allternit-ai/src/components/threads/ThreadEnvironment.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectPage.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G8: sandbox omitted until a record exists."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/bot-threads.mdx"
       ]
     }
   ],
