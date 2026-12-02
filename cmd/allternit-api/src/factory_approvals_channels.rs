@@ -9,6 +9,9 @@
 //!   - Slack, SMS: a `verify` pairing: the app issues a code
 //!     (`POST /api/factory/approvals/identities`) and the owner sends
 //!     `verify <code>` to the bot from their own Slack user / phone.
+//!   - Discord, Teams, WhatsApp: the same `verify` pairing ([`PAIRING_CHANNELS`]).
+//!     Approval requests don't go there yet; the pairing is the owner check for
+//!     channel card presses (`channel_actions`, Allow on a card's write).
 //!   - Email: the owner's account email (`users.email`), sent from one of the
 //!     owner's bots that has an email address; DMARC and loop guards apply.
 //! * **Telegram** gets Approve / Reject buttons; **Slack, SMS, email** get the
@@ -44,6 +47,10 @@ use crate::AppState;
 
 /// Channel accounts that can carry approvals (email is not an account binding).
 pub const ACCOUNT_CHANNELS: [&str; 3] = ["telegram", "slack", "sms"];
+/// Channel accounts the owner can pair with `verify <code>`: the approval channels plus
+/// the card channels whose presses need an owner check (OpenUI channels step 7).
+pub const PAIRING_CHANNELS: [&str; 6] =
+    ["telegram", "slack", "sms", "discord", "teams", "whatsapp"];
 const VERIFY_TTL_MINUTES: i64 = 15;
 
 // ---------------------------------------------------------------- http seam
@@ -348,6 +355,18 @@ pub fn is_answer(text: &str) -> bool {
     parse_reply(text).is_some() || parse_verify(text).is_some()
 }
 
+/// Whether this module owns an inbound text message on `provider`: approval answers and
+/// verifies on the approval channels; only `verify <code>` on the pairing-only channels
+/// (Discord, Teams, WhatsApp get no approval requests, so "approve …" there stays a message).
+/// Telegram answers are read from the raw update instead (`telegram_is_factory`).
+pub fn owns_text(provider: &str, text: &str) -> bool {
+    match provider {
+        "slack" | "sms" => is_answer(text),
+        "discord" | "teams" | "whatsapp" => parse_verify(text).is_some(),
+        _ => false,
+    }
+}
+
 /// Handle an answer. `None` = not ours (route normally). `Some(reply)` =
 /// consumed; post `reply` back when non-empty. Wrong senders get no reply.
 pub async fn handle_answer(state: &Arc<AppState>, ans: Answer<'_>) -> Option<String> {
@@ -369,7 +388,11 @@ pub async fn handle_answer(state: &Arc<AppState>, ans: Answer<'_>) -> Option<Str
                     "INSERT OR REPLACE INTO factory_owner_identities (account_id, channel, owner, identity, verified_at) VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![acct.id, ans.channel, acct.owner, sender, now().to_rfc3339()],
                 );
-                Some("Verified. Allternit Factory approvals will come to you here.".into())
+                Some(if ACCOUNT_CHANNELS.contains(&ans.channel) {
+                    "Verified. Allternit Factory approvals will come to you here.".into()
+                } else {
+                    "Verified. You can now approve card actions here.".into()
+                })
             }
             Ok(c) => {
                 refuse(&conn, None, ans.channel, Some(&acct.id), Some(sender), Some(ans.message_id), &format!("verify: {}", c.reason()));
@@ -528,7 +551,7 @@ pub fn identity_router() -> Router<Arc<AppState>> {
 async fn list_identities_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>) -> Response {
     let Ok(conn) = state.db.connect() else { return api_err(StatusCode::INTERNAL_SERVER_ERROR, "transport", "database unavailable", "Try again") };
     let mut out = Vec::new();
-    for channel in ACCOUNT_CHANNELS {
+    for channel in PAIRING_CHANNELS {
         for acct in accounts(&state.db, channel, None).into_iter().filter(|a| a.owner == user.user_id) {
             let identity = owner_identity(&conn, &acct.id, channel, &user.user_id);
             out.push(json!({ "accountId": acct.id, "channel": channel, "verified": identity.is_some(), "identity": identity }));
@@ -548,11 +571,11 @@ struct VerifyBody {
 
 /// Issue a `verify` code for one of the session owner's accounts. The owner
 /// sends `verify <code>` to the bot from their own Slack user / phone /
-/// Telegram account within 15 minutes.
+/// Telegram / Discord / Teams / WhatsApp account within 15 minutes.
 async fn start_verify_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(b): Json<VerifyBody>) -> Response {
-    let found = ACCOUNT_CHANNELS.iter().find_map(|ch| accounts(&state.db, ch, Some(&b.account_id)).into_iter().find(|a| a.owner == user.user_id).map(|a| (*ch, a)));
+    let found = PAIRING_CHANNELS.iter().find_map(|ch| accounts(&state.db, ch, Some(&b.account_id)).into_iter().find(|a| a.owner == user.user_id).map(|a| (*ch, a)));
     let Some((channel, acct)) = found else {
-        return api_err(StatusCode::NOT_FOUND, "not_found", "no Telegram, Slack or SMS connection with that id on your account", "Connect the channel first");
+        return api_err(StatusCode::NOT_FOUND, "not_found", "no Telegram, Slack, SMS, Discord, Teams or WhatsApp connection with that id on your account", "Connect the channel first");
     };
     let Ok(conn) = state.db.connect() else { return api_err(StatusCode::INTERNAL_SERVER_ERROR, "transport", "database unavailable", "Try again") };
     let vid = format!("verify:{}", acct.id);

@@ -140,6 +140,24 @@ pub fn account_rule(conn: &Connection, account_id: &str, provider: &str) -> Rule
     rule
 }
 
+/// Whether a channel card press came from the account owner's verified identity
+/// (`isOwner` in `ChannelAction`, OpenUI channels CONTRACT.md §4). Only the `verify <code>`
+/// pairing (or Telegram's managed-bot owner) counts: the allowlist's extra senders may talk
+/// to the bot but never approve its writes.
+pub fn is_card_owner(
+    conn: &Connection,
+    account_id: &str,
+    provider: &str,
+    owner: &str,
+    sender: Option<&str>,
+) -> bool {
+    let Some(sender) = sender.map(normalize).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    crate::factory_approvals_channels::owner_identity(conn, account_id, provider, owner)
+        .is_some_and(|id| normalize(&id) == sender)
+}
+
 /// A bot's email channel. `None` when the bot has no email channel.
 pub fn email_rule(conn: &Connection, agent_id: &str) -> Option<(Rule, String)> {
     let (policy, allowed, owner): (String, String, String) = conn
