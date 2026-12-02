@@ -82,7 +82,8 @@ pub struct SlackInteraction {
 pub fn slack_interaction_envelope(body: &[u8]) -> Option<SlackInteraction> {
     let text = std::str::from_utf8(body).ok()?;
     let raw = text.split('&').find_map(|kv| kv.strip_prefix("payload="))?;
-    let decoded = urlencoding::decode(&raw.replace('+', " ")).ok()?;
+    let plus_decoded = raw.replace('+', " ");
+    let decoded = urlencoding::decode(&plus_decoded).ok()?;
     let payload: serde_json::Value = serde_json::from_str(&decoded).ok()?;
     let team_id = ["/team/id", "/user/team_id", "/enterprise/id"]
         .iter()
