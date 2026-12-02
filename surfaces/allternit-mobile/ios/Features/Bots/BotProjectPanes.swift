@@ -31,10 +31,30 @@ enum ProjectPaneKind: String, CaseIterable, Hashable {
 struct ProjectPaneScreen: View {
     let context: ProjectPaneContext
     @State private var kind: ProjectPaneKind
+    /// Optional views added with "+ Add view", saved per project.
+    @State private var added: [ProjectPaneKind]
+
+    private static let addable: [ProjectPaneKind] = [.delegate, .board, .flow]
+    private static func defaultsKey(_ id: String) -> String { "project.views.\(id)" }
 
     init(context: ProjectPaneContext, initialKind: ProjectPaneKind) {
         self.context = context
         _kind = State(initialValue: initialKind)
+        let saved = (UserDefaults.standard.stringArray(forKey: Self.defaultsKey(context.id)) ?? [])
+            .compactMap(ProjectPaneKind.init(rawValue:)).filter { Self.addable.contains($0) }
+        _added = State(initialValue: saved)
+    }
+
+    private var shownKinds: [ProjectPaneKind] {
+        var base: [ProjectPaneKind] = [.threads, .library, .routines]
+        base += added
+        // A pane opened directly (e.g. team graph) stays reachable.
+        if !base.contains(kind) { base.append(kind) }
+        return base
+    }
+
+    private func saveAdded() {
+        UserDefaults.standard.set(added.map(\.rawValue), forKey: Self.defaultsKey(context.id))
     }
 
     var body: some View {
@@ -55,7 +75,7 @@ struct ProjectPaneScreen: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Menu {
-                    ForEach(ProjectPaneKind.allCases, id: \.self) { option in
+                    ForEach(shownKinds, id: \.self) { option in
                         Button {
                             kind = option
                         } label: {
@@ -63,6 +83,28 @@ struct ProjectPaneScreen: View {
                                 Label(option.label, systemImage: "checkmark")
                             } else {
                                 Text(option.label)
+                            }
+                        }
+                    }
+                    Divider()
+                    Menu("+ Add view") {
+                        ForEach(Self.addable.filter { !added.contains($0) }, id: \.self) { option in
+                            Button(option.label) {
+                                added.append(option)
+                                saveAdded()
+                                kind = option
+                            }
+                        }
+                    }
+                    .disabled(Self.addable.allSatisfy { added.contains($0) })
+                    if !added.isEmpty {
+                        Menu("Remove view") {
+                            ForEach(added, id: \.self) { option in
+                                Button(option.label, role: .destructive) {
+                                    added.removeAll { $0 == option }
+                                    saveAdded()
+                                    if kind == option { kind = .threads }
+                                }
                             }
                         }
                     }
@@ -93,11 +135,15 @@ struct ProjectThreadsPane: View {
     @State private var isLoading = true
     @State private var error: String?
     @State private var graphOpen = false
+    @State private var activity: [Int] = []
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
+                    if activity.count > 1, activity.contains(where: { $0 > 0 }), error == nil {
+                        ProjectActivitySparkline(counts: activity)
+                    }
                     Spacer()
                     Button { graphOpen = true } label: {
                         HStack(spacing: 4) {
@@ -155,10 +201,36 @@ struct ProjectThreadsPane: View {
         do {
             threads = try await BotModeClient.shared.listProjectThreads(projectId: projectId)
             error = nil
+            if let a = try? await BotProjectClient.shared.activity(projectId: projectId) {
+                activity = a.days.map(\.count)
+            }
         } catch is CancellationError {
         } catch {
             self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }
+    }
+}
+
+/// 14-day activity line (web ActivitySparkline). Hidden by the caller on error/empty.
+struct ProjectActivitySparkline: View {
+    let counts: [Int]
+
+    var body: some View {
+        let total = counts.reduce(0, +)
+        GeometryReader { geo in
+            let peak = CGFloat(max(counts.max() ?? 1, 1))
+            Path { path in
+                for (i, c) in counts.enumerated() {
+                    let x = geo.size.width * CGFloat(i) / CGFloat(max(counts.count - 1, 1))
+                    let y = geo.size.height * (1 - CGFloat(c) / peak)
+                    if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+                }
+            }
+            .stroke(Color("TextTertiary"), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 72, height: 20)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(total) updates in the last 14 days")
     }
 }
 
