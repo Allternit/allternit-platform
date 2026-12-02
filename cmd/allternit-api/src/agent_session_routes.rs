@@ -14,7 +14,7 @@ use axum::{
 };
 use futures::Stream;
 use reqwest::Client;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::HashMap, sync::Arc, time::Duration};
