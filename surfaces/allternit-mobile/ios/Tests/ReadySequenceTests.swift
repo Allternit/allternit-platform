@@ -50,7 +50,7 @@ final class ReadySequenceTests: XCTestCase {
         let model = ReadySequenceModel(
             fetch: { self.inbox(["a", "b"], newest: 7) },
             markSeen: { posted.append($0) },
-            approve: { _, _ in }
+            approve: { _, _ in nil }
         )
         await model.load()
         await model.answer()
