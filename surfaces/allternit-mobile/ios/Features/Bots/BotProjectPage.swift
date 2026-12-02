@@ -43,6 +43,7 @@ struct BotProjectPage: View {
     @State private var confirmDelete = false
     @State private var statusRecord: ProjectStatusRecord?
     @State private var showMore = false
+    @State private var connectionsOpen = false
     @StateObject private var looks: ProjectLookStore
     // The project pad (tab card, Pad | List, edit sheet). `looks` stays for
     // projects that still draw an old Style.
@@ -481,14 +482,54 @@ struct BotProjectPage: View {
     }
 
     private var conversation: some View {
-        ProjectConversationView(
-            messages: messages,
-            threads: threads,
-            artifacts: artifacts,
-            welcomeTeam: team.map(\.botDisplayName),
-            onOpenThread: { navigator.openThread($0) },
-            onOpenArtifact: { sheet = .artifact($0) }
-        )
+        let hasGreeting = messages.contains { $0.kind == "greeting" }
+        let segments = ProjectAlSegment.build(messages)
+        let lastPlain = segments.lastIndex { if case .plain = $0 { return true } else { return false } }
+        let firstPlain = segments.firstIndex { if case .plain = $0 { return true } else { return false } }
+        let welcome = hasGreeting ? nil : team.map(\.botDisplayName)
+        return VStack(alignment: .leading, spacing: 14) {
+            if segments.isEmpty {
+                ProjectConversationView(messages: [], threads: threads, artifacts: artifacts, welcomeTeam: welcome,
+                                        onOpenThread: { navigator.openThread($0) }, onOpenArtifact: { sheet = .artifact($0) })
+            }
+            ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
+                switch segment {
+                case .plain(let list):
+                    ProjectConversationView(
+                        messages: list,
+                        threads: index == lastPlain ? threads : threads.filter { $0.group != "waiting" },
+                        artifacts: artifacts,
+                        welcomeTeam: index == firstPlain ? welcome : nil,
+                        onOpenThread: { navigator.openThread($0) },
+                        onOpenArtifact: { sheet = .artifact($0) })
+                case .greeting(let message):
+                    if let payload = message.greeting {
+                        ProjectAlGreeting(payload: payload) { starter in
+                            switch starter {
+                            case "weekly_update": navigator.open(.projectPane(context, .routines))
+                            default: withAnimation(.easeOut(duration: 0.2)) { showMore = true }
+                            }
+                        }
+                    }
+                case .working(let message):
+                    if let payload = message.working { ProjectAlWorking(payload: payload) }
+                case .action(let message):
+                    if let payload = message.action {
+                        ProjectAlActionCard(projectId: projectId, payload: payload,
+                                            onChanged: { Task { await refresh() } },
+                                            onConnectGithub: { connectionsOpen = true },
+                                            onOpenRoutines: { navigator.open(.projectPane(context, .routines)) })
+                    }
+                case .chips(let message):
+                    ProjectAlThreadChips(refs: message.payload?.threadRefs ?? [],
+                                         ready: Set(message.payload?.readyForReview ?? []),
+                                         onOpen: { id in
+                                             if let thread = threads.first(where: { $0.id == id }) { navigator.openThread(thread) }
+                                         })
+                }
+            }
+        }
+        .sheet(isPresented: $connectionsOpen) { NavigationStack { ConnectionsSettingsView() } }
     }
 
     // MARK: - Sheets
@@ -564,7 +605,9 @@ struct BotProjectPage: View {
         await loadSummary()
         await refresh()
         while !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            // Quicker while Al's working checklist is on screen.
+            let working = messages.contains { $0.kind == "working" }
+            try? await Task.sleep(nanoseconds: working ? 2_000_000_000 : 5_000_000_000)
             if Task.isCancelled { break }
             await refresh()
         }
@@ -648,8 +691,9 @@ struct BotProjectPage: View {
             defer { sending = false }
             do {
                 // The folder goes on the request, never into the visible message.
-                try await BotModeClient.shared.sendToCoordinator(projectId: projectId, text: text,
-                                                                 workdir: ProjectFolderStore.shared.folder(for: projectId)?.path)
+                // Batched: Al may still be working on an earlier message; the composer stays open.
+                _ = try await BotModeClient.shared.sendToCoordinatorBatched(projectId: projectId, text: text,
+                                                                            workdir: ProjectFolderStore.shared.folder(for: projectId)?.path)
                 await refresh()
             } catch {
                 messages.removeAll { $0.id == pending.id }
@@ -756,4 +800,404 @@ struct BotProjectPage: View {
 extension BackdropScope {
     /// A project's own look (web appearanceKey), kept apart from the Settings default.
     static func project(_ id: String) -> BackdropScope { BackdropScope(raw: "project:\(id)") }
+}
+
+
+// MARK: - Al's coordinator cards (projects gaps G1, G3, G4)
+
+/// The conversation split into runs of old-style messages and the new kinds.
+private enum ProjectAlSegment: Identifiable {
+    case plain([ProjectMessage])
+    case greeting(ProjectMessage)
+    case working(ProjectMessage)
+    case action(ProjectMessage)
+    case chips(ProjectMessage)
+
+    var id: String {
+        switch self {
+        case .plain(let list): return "plain-\(list.first?.id ?? "")"
+        case .greeting(let m): return "greeting-\(m.id)"
+        case .working(let m): return "working-\(m.id)"
+        case .action(let m): return "action-\(m.id)"
+        case .chips(let m): return "chips-\(m.id)"
+        }
+    }
+
+    static func build(_ messages: [ProjectMessage]) -> [ProjectAlSegment] {
+        var out: [ProjectAlSegment] = []
+        var run: [ProjectMessage] = []
+        func flush() { if !run.isEmpty { out.append(.plain(run)); run = [] } }
+        for m in messages {
+            if m.kind == "greeting", m.greeting != nil { flush(); out.append(.greeting(m)) }
+            else if m.kind == "working", m.working != nil { flush(); out.append(.working(m)) }
+            else if m.kind == "action", m.action != nil { flush(); out.append(.action(m)) }
+            else if m.kind == "watch" { continue }   // the run's own thread shows it
+            else {
+                run.append(m)
+                // Synthesis / fanout keep their text; thread chips follow them.
+                if (m.kind == "synthesis" || m.kind == "fanout"),
+                   !(m.payload?.threadRefs ?? []).isEmpty {
+                    flush(); out.append(.chips(m))
+                }
+            }
+        }
+        flush()
+        return out
+    }
+}
+
+private struct ProjectAlGreeting: View {
+    let payload: ProjectGreetingPayload
+    let onStarter: (String) -> Void
+
+    private func icon(_ id: String) -> String {
+        switch id {
+        case "add_repo": return "arrow.triangle.branch"
+        case "start_thread": return "bubble.left"
+        default: return "bell"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                AProtocolMark(height: 8, label: "Al")
+                Text("Al").font(.system(size: 12, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                Text("· coordinator").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+            }
+            Text("Ask me anything and I answer here. For bigger work I start threads and hand them to a bot or an agent. When a thread finishes I post an update in this chat. You can change my instructions, add repos, or ask me for scheduled updates.")
+                .font(.system(size: 13.5))
+                .foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 0) {
+                ForEach(Array(payload.starters.enumerated()), id: \.element.id) { index, starter in
+                    if index > 0 { Divider() }
+                    Button { onStarter(starter.id) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: icon(starter.id)).font(.system(size: 14))
+                                .foregroundColor(Color("TextSecondary")).frame(width: 20)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(starter.title).font(.system(size: 13.5, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                                if let hint = starter.hint {
+                                    Text(hint).font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").font(.system(size: 11)).foregroundColor(Color("TextTertiary"))
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color("BgPanel")))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color("BorderSubtle"), lineWidth: 1))
+        }
+    }
+}
+
+private struct ProjectAlWorking: View {
+    let payload: ProjectWorkingPayload
+    @ReducedMotion private var reduceMotion
+
+    private static let order = ["reading", "planned", "starting"]
+    private func plural(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+
+    var body: some View {
+        let at = max(0, Self.order.firstIndex(of: payload.phase ?? "reading") ?? 0)
+        let tasks = payload.tasks ?? []
+        let threadCount = tasks.filter { !$0.kept }.count
+        let steps = [
+            "Reading \(plural(payload.messageCount ?? 0, "message", "messages"))",
+            "Planned \(plural(tasks.count, "task", "tasks"))",
+            "Starting \(plural(threadCount, "thread", "threads"))",
+        ]
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkle").font(.system(size: 11))
+                Text(steps[at])
+            }
+            .font(.system(size: 12.5))
+            .foregroundColor(Color("TextSecondary"))
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { i, text in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: i < at ? "checkmark.circle.fill" : (i == at ? "circle.lefthalf.filled" : "circle"))
+                            .font(.system(size: 14))
+                            .foregroundColor(i == at ? Color("TextPrimary") : Color("TextTertiary"))
+                        Text(text).font(.system(size: 13))
+                            .foregroundColor(i > at ? Color("TextTertiary") : Color("TextPrimary"))
+                    }
+                }
+            }
+            if at >= 1, !tasks.isEmpty {
+                Divider()
+                ForEach(Array(tasks.enumerated()), id: \.offset) { _, task in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(task.title).font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                        HStack(spacing: 8) {
+                            Text("from message\(task.fromMessages.count == 1 ? "" : "s") \(task.fromMessages.map(String.init).joined(separator: ", "))")
+                            if let worker = task.worker { Text(worker) }
+                            if task.kept {
+                                Text("Al keeps this")
+                                    .padding(.horizontal, 7).padding(.vertical, 1)
+                                    .background(Capsule().fill(Color("FillNeutral")))
+                            }
+                        }
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color("TextTertiary"))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 360, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color("BgPanel")))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color("BorderSubtle"), lineWidth: 1))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: at)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Al is working. \(steps[at])")
+    }
+}
+
+private struct ProjectAlActionCard: View {
+    let projectId: String
+    let payload: ProjectActionPayload
+    let onChanged: () -> Void
+    let onConnectGithub: () -> Void
+    let onOpenRoutines: () -> Void
+
+    @State private var current: ProjectActionPayload
+    @State private var busy = false
+    @State private var note: String?
+    @State private var needsGithub = false
+    private let paused = false
+
+    init(projectId: String, payload: ProjectActionPayload, onChanged: @escaping () -> Void, onConnectGithub: @escaping () -> Void,
+         onOpenRoutines: @escaping () -> Void) {
+        self.onOpenRoutines = onOpenRoutines
+        self.projectId = projectId
+        self.payload = payload
+        self.onChanged = onChanged
+        self.onConnectGithub = onConnectGithub
+        _current = State(initialValue: payload)
+    }
+
+    private var isMerge: Bool { current.type == "merge" }
+    private var prs: [ProjectMergePr] { current.merge?.prs ?? [] }
+    private var pending: Bool { current.state == "pending" }
+
+    /// Why a PR cannot merge now, or nil when it is open, green and mergeable.
+    private func blocker(_ pr: ProjectMergePr) -> String? {
+        let state = pr.state ?? "open"
+        if state != "open" { return state == "draft" ? "is a draft" : "is \(state)" }
+        let failed = pr.checks?.failed ?? 0
+        let running = pr.checks?.running ?? 0
+        if failed > 0 { return "\(failed) check\(failed == 1 ? "" : "s") failed" }
+        if running > 0 { return "\(running) of \(pr.checks?.total ?? running) checks still running" }
+        if pr.mergeable == false { return "has a merge conflict" }
+        return nil
+    }
+
+    private var hasBlocker: Bool { prs.contains { blocker($0) != nil } }
+    private var canApprove: Bool { pending && !busy && (isMerge ? !prs.isEmpty && !hasBlocker : true) }
+
+    private func everyText(_ every: String) -> String {
+        let t = every.trimmingCharacters(in: .whitespaces)
+        guard let unit = t.last, let n = Int(t.dropLast()) else { return "every \(every)" }
+        switch unit {
+        case "m": return n >= 60 && n % 60 == 0 ? "every \(n / 60) h" : "every \(n) min"
+        case "h": return "every \(n) h"
+        case "d": return "every \(n) day\(n == 1 ? "" : "s")"
+        default: return "every \(every)"
+        }
+    }
+
+    private var stateText: String {
+        switch current.state {
+        case "approved": return "Approved. Working on it…"
+        case "denied": return "Denied. Nothing was changed."
+        case "done": return "Done" + (paused ? " · paused" : "")
+        case "failed": return current.result?.error.map { "Failed: \($0)" } ?? "Failed"
+        case "expired": return "This request expired. Ask Al again."
+        default: return "Waiting for your OK"
+        }
+    }
+
+    private func skipText(_ reason: String?) -> String {
+        switch reason {
+        case "stale": return "moved since you saw it"
+        case "checks": return "checks not green"
+        default: return "closed"
+        }
+    }
+
+    private func run(_ call: @escaping () async throws -> ProjectActionPayload) {
+        busy = true; note = nil; needsGithub = false
+        Task {
+            defer { busy = false }
+            do {
+                current = try await call()
+                onChanged()
+            } catch let gap as ProjectsGapError {
+                switch gap {
+                case .stale:
+                    note = "This changed while you were looking. Showing the latest."
+                    if let latest = try? await BotProjectClient.shared.action(projectId: projectId, actionId: current.actionId) {
+                        current = latest
+                    } else { note = "This changed and I could not reload it. Try again." }
+                case .personRequired: note = "Approve this from a signed-in app."
+                case .githubNotConnected: needsGithub = true; note = "GitHub is not connected."
+                case .expired: note = "This request expired. Ask Al again."
+                default: note = gap.errorDescription ?? "That did not go through. Try again."
+                }
+            } catch {
+                note = "That did not go through. Try again."
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: isMerge ? "arrow.triangle.merge" : "binoculars").font(.system(size: 13))
+                Text(isMerge ? "Merge pull requests" : "Keep watch: \(current.watch?.name ?? "")")
+                    .font(.system(size: 13.5, weight: .medium))
+            }
+            .foregroundColor(Color("TextPrimary"))
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            Divider()
+            if isMerge {
+                ForEach(Array(prs.enumerated()), id: \.offset) { _, pr in
+                    prRow(pr)
+                    Divider()
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let prompt = current.watch?.prompt {
+                        Text(prompt).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    }
+                    if let every = current.watch?.every {
+                        Text(everyText(every)).font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+            }
+            footer
+        }
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color("BgPanel")))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color("BorderSubtle"), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .onChange(of: payload) { _, next in current = next }
+    }
+
+    private func prRow(_ pr: ProjectMergePr) -> some View {
+        let why = blocker(pr)
+        let merged = current.result?.merged?.contains { $0.repo == pr.repo && $0.number == pr.number } ?? false
+        let skipped = current.result?.skipped?.first { $0.repo == pr.repo && $0.number == pr.number }
+        let c = pr.checks
+        return VStack(alignment: .leading, spacing: 3) {
+            (Text("\(pr.repo)#\(pr.number) ").font(.system(size: 12, design: .monospaced)).foregroundColor(Color("TextSecondary"))
+                + Text(pr.title ?? "").font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary")))
+            Text("\(c?.passed ?? 0) passed · \(c?.failed ?? 0) failed · \(c?.running ?? 0) running · \(c?.total ?? 0) total · \(pr.mergeable == false ? "conflict" : (pr.mergeable == true ? "mergeable" : "mergeable unknown"))")
+                .font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
+            if merged { Text("merged").font(.system(size: 11.5)).foregroundColor(Color("TextTertiary")) }
+            if let skipped { Text("skipped: \(skipText(skipped.reason))").font(.system(size: 11.5)).foregroundColor(Color("TextTertiary")) }
+            if pending, let why { Text(why).font(.system(size: 11.5)).foregroundColor(Theme.statusWarning) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if pending {
+                    Button(isMerge ? "Merge \(prs.count)" : "Start watching") {
+                        run {
+                            let approvals: [BotProjectClient.ActionApproval]? = isMerge
+                                ? prs.map { .init(repo: $0.repo, number: $0.number, headSha: $0.headSha ?? "") } : nil
+                            return try await BotProjectClient.shared.approveAction(projectId: projectId, actionId: current.actionId, prs: approvals)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent).tint(Color("TextPrimary"))
+                    .disabled(!canApprove)
+                    Button("Deny") {
+                        run { try await BotProjectClient.shared.denyAction(projectId: projectId, actionId: current.actionId) }
+                    }
+                    .buttonStyle(.bordered).tint(Color("TextPrimary"))
+                    .disabled(busy)
+                    if busy { ProgressView().controlSize(.small) }
+                } else {
+                    Text(stateText).font(.system(size: 12.5)).foregroundColor(Color("TextSecondary"))
+                }
+                if !isMerge, current.state == "done", current.result?.routineId != nil, !paused {
+                    // No pause call on iOS yet: the Routines pane pauses it.
+                    Button("Pause in Routines", action: onOpenRoutines).buttonStyle(.bordered).tint(Color("TextPrimary"))
+                }
+                if needsGithub {
+                    Button("Connect GitHub", action: onConnectGithub).buttonStyle(.borderedProminent).tint(Color("TextPrimary"))
+                }
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            if pending, isMerge, hasBlocker {
+                Text("Approve is off until every listed PR is green and mergeable. Ask Al to check again.")
+                    .font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
+            }
+            if let note {
+                Text(note).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Color("FillNeutral"))
+    }
+}
+
+private struct ProjectAlThreadChips: View {
+    let refs: [ProjectThreadRef]
+    let ready: Set<String>
+    let onOpen: (String) -> Void
+
+    var body: some View {
+        FlowLayoutChips {
+            ForEach(refs, id: \.id) { ref in
+                Button { onOpen(ref.id) } label: {
+                    HStack(spacing: 6) {
+                        Text(ref.title ?? "Thread").font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                        if let pr = ref.prs?.first {
+                            Label("#\(pr.number)", systemImage: "arrow.triangle.pull").font(.system(size: 11))
+                                .foregroundColor(Color("TextSecondary"))
+                        }
+                        if let status = ref.status {
+                            Text(status).font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
+                        }
+                        if ready.contains(ref.id) {
+                            Text("Ready for your review").font(.system(size: 11, weight: .medium))
+                                .padding(.horizontal, 7).padding(.vertical, 1)
+                                .background(Capsule().fill(Color("FillNeutral")))
+                        }
+                    }
+                    .foregroundColor(Color("TextPrimary"))
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(Color("BgPanel")))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color("BorderSubtle"), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+/// Plain vertical stack of chips (a wrapping layout is not worth a new type).
+private struct FlowLayoutChips<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) { content }
+    }
 }
