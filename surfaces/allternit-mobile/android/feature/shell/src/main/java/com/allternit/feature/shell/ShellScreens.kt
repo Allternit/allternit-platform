@@ -79,6 +79,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import com.allternit.core.design.DockLeadState
 import com.allternit.core.design.LocalDockLeadState
 import com.allternit.core.design.dockLeadAnchor
+import com.allternit.core.design.dockTrailAnchor
 
 /**
  * The shell's sans face: Roboto, bundled by :feature:onboarding so the app reads the same on
@@ -94,10 +95,11 @@ internal val ShellSans = FontFamily(
 // MARK: - Header
 
 /**
- * Phone top bar (iOS PhoneHeader, G1): one 52 dp row. The menu leads, the title or wordmark is left-aligned beside it, and
- * the view's own plain icons sit right in the text colour (no glass capsule, no New or +). [wideSides] is kept for callers
- * and ignored. [wordmarkMenu] makes [titleContent] open the mode's pages menu; [titleMenu] makes a plain [title] open a
- * menu of its own (an open chat's actions).
+ * Phone top bar (iOS PhoneHeader, SPEC batch 2): one 52 dp row. The menu (or back) leads in its round glass button, the
+ * title or wordmark is left-aligned beside it, and the view's icons (at most 3) sit in one white capsule on the right
+ * ([com.allternit.feature.artifacts.HeaderCapsule]). [wideSides] is kept for callers and ignored. [titleMenu] makes a
+ * plain [title] open a menu of its own (an open chat's actions). The mode's pages live behind the capsule's Pages button
+ * ([com.allternit.feature.artifacts.ModePagesButton]), never behind the wordmark.
  */
 @Composable
 internal fun PhoneHeader(
@@ -108,23 +110,19 @@ internal fun PhoneHeader(
     trailing: @Composable () -> Unit = {},
     /** Drawn in place of the title text (Code's gizzi code lockup); [title] stays the heading. */
     titleContent: (@Composable () -> Unit)? = null,
-    /** The wordmark opens the mode's pages menu ([com.allternit.feature.artifacts.LocalModePages]). */
-    wordmarkMenu: Boolean = false,
-    wordmarkExtra: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
     /** An open chat: the title (with a small chevron) opens this menu; [dismiss] closes it. */
     titleMenu: (@Composable (expanded: Boolean, dismiss: () -> Unit) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     Row(
-        modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading()
-        Column(Modifier.weight(1f).padding(start = 4.dp), horizontalAlignment = Alignment.Start) {
+        // 10dp after the 44dp menu button (gap 8-12dp): the wordmark never touches it in any mode header.
+        Column(Modifier.weight(1f).padding(start = 10.dp), horizontalAlignment = Alignment.Start) {
             // A blank title draws nothing (iOS PhoneHeader `if let title, !title.isEmpty`).
-            if (titleContent != null) Box(Modifier.semantics { heading(); contentDescription = title }) {
-                if (wordmarkMenu) com.allternit.feature.artifacts.ModeWordmarkMenu(wordmarkExtra) { titleContent() } else titleContent()
-            } else if (title.isNotBlank()) {
+            if (titleContent != null) Box(Modifier.semantics { heading(); contentDescription = title }) { titleContent() } else if (title.isNotBlank()) {
                 val text: @Composable () -> Unit = {
                     Text(
                         text = title,
@@ -156,27 +154,35 @@ internal fun PhoneHeader(
                 Text(subtitle, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) { trailing() }
+        com.allternit.feature.artifacts.HeaderCapsule(Modifier.dockTrailAnchor()) { trailing() }
     }
 }
 
+/** The id of a mode's home in its Pages menu ([pagesMenuOf]). */
+internal const val MODE_HOME_PAGE = "home"
+
 /**
- * The pages menu of a main mode (iOS PhoneWordmarkPages), with the drawer rail rows' destinations. Home: Projects,
- * Artifacts, Automation Tasks, Catalog (the Customize page), Meetings, Phones; Bots: Projects, Artifacts; Code: Projects, Artifacts,
- * Automation Tasks; ACI: MCP Apps, ACI Extensions, Computers, Teach.
+ * The Pages button's list for a main mode (SPEC batch 2 section 2), with the drawer rail rows' destinations. Home: Chat,
+ * Projects, Artifacts, Automation Tasks, Catalog (the Customize page), Phones, Meetings; Bots: Bots home, Projects,
+ * Artifacts; Code: Code home, Projects, Artifacts, Automation Tasks; ACI: ACI home, MCP Apps, ACI Extensions, Computers,
+ * Teach. [onHome] goes to the mode's home (clearing a pushed page or an open session); [onOpen] opens a rail page.
  */
-internal fun modePages(mode: ShellMode, meetings: Boolean = false, onOpen: (RailRow) -> Unit): List<com.allternit.feature.artifacts.ModePage> {
+internal fun pagesMenuOf(mode: ShellMode, meetings: Boolean, onHome: () -> Unit, onOpen: (RailRow) -> Unit): List<com.allternit.feature.artifacts.ModePage> {
     val rows = when (mode) {
-        // Home also carries the pages the drawer footer buttons used to open: Meetings (with the account's flag) and Phones.
+        // Home also carries the pages the drawer footer buttons used to open: Phones and Meetings (with the account's flag).
         ShellMode.Home -> railRows(mode).map { if (it.id == "customize") it.copy(label = "Catalog") else it } +
             listOfNotNull(
-                if (meetings) RailRow("meetings", "Meetings", com.allternit.core.design.R.drawable.ph_video_camera) else null,
                 RailRow("phones", "Phones", com.allternit.core.design.R.drawable.ph_device_mobile),
+                if (meetings) RailRow("meetings", "Meetings", com.allternit.core.design.R.drawable.ph_video_camera) else null,
             )
         ShellMode.Bots -> railRows(ShellMode.Home).take(2)
         else -> railRows(mode)
     }
-    return rows.map { row -> com.allternit.feature.artifacts.ModePage(row.label, row.icon) { onOpen(row) } }
+    val home = when (mode) {
+        ShellMode.Home -> com.allternit.feature.artifacts.ModePage(MODE_HOME_PAGE, "Chat", com.allternit.core.design.R.drawable.ph_chat_circle, onHome)
+        else -> com.allternit.feature.artifacts.ModePage(MODE_HOME_PAGE, "${mode.label} home", com.allternit.core.design.R.drawable.ph_house, onHome)
+    }
+    return listOf(home) + rows.map { row -> com.allternit.feature.artifacts.ModePage(row.id, row.label, row.icon) { onOpen(row) } }
 }
 
 /** A 44dp header button (iOS PhoneIconButton). */
@@ -219,6 +225,8 @@ internal fun ShellHome(
     codeHome: (@Composable () -> Unit)? = null,
     /** Code mode's header button: the Code sessions view (iOS CodeSessionsButton → CodeOverview). */
     onCodeSessions: (() -> Unit)? = null,
+    /** Home's Sessions button (SPEC batch 2): the Sessions view, every session (the rail's View all target). */
+    onSessions: (() -> Unit)? = null,
     /** Code mode's composer deck row (iOS CodeDeckRow): environment, folder, branch, worktree, permission, usage, view menu. */
     codeActions: CodeComposerActions? = null,
     /** The home composer's voice button (iOS ComposerView onVoiceMode on the home chat): a new chat in voice mode. */
@@ -227,26 +235,31 @@ internal fun ShellHome(
     onStartArtifact: ((DeckMode, ComposerDraft, Map<String, Boolean>) -> Unit)? = null,
     onPickPdf: (() -> Unit)? = null,
     onOpenArtifactId: ((String) -> Unit)? = null,
+    /** The shell chat's upload states and callbacks: attachments on the home composer upload on attach. */
+    attachmentUploads: Map<String, com.allternit.feature.chat.AttachmentUploadState> = emptyMap(),
+    onStageAttachment: (ComposerAttachment, String?) -> Unit = { _, _ -> },
+    onRemoveAttachment: (String) -> Unit = {},
+    onRetryAttachment: (String) -> Unit = {},
 ) {
-    // "Run on my phone" (the old Home ⋯ item) lives in Home's wordmark menu while no chat is open.
+    // "Run on my phone" (the old Home ⋯ item) lives under Home's Pages menu while no chat is open.
     var phoneArmed by remember { mutableStateOf(false) }
     // A1: Code's home title docks into this bar 12 dp after the ☰. The header and the Code home sit in different
     // subtrees, so both get this one lead state: the ☰ reports its edge, CodeHome's DockingBlockTitle reads it.
     val codeDockLead = remember { DockLeadState() }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        // The ☰ and the capsule both report to Code's dock lead state, so Code's docked title fits between them.
+        CompositionLocalProvider(LocalDockLeadState provides codeDockLead) {
         PhoneHeader(
-            // Home's title is the A://TERNIT wordmark, left-aligned, with the pages menu (titleContent).
+            // Home's title is the A://TERNIT wordmark, left-aligned (no pages menu behind it: the Pages button is in the capsule).
             title = if (mode == ShellMode.Home) "" else mode.label,
-            leading = {
-                CompositionLocalProvider(LocalDockLeadState provides codeDockLead) {
-                    Box(Modifier.dockLeadAnchor()) { menuButton() }
-                }
-            },
-            // G1: no ⋯ here (a chat's actions live in its open title menu) and no New; Code keeps its sessions icon, plain.
+            leading = { Box(Modifier.dockLeadAnchor()) { menuButton() } },
+            // SPEC batch 2 table 2. Home: Sessions · Pages. Code: Sessions · Code⇄Terminal · Pages. No Search, no Filter.
             trailing = {
-                if (mode == ShellMode.Code && codeActions != null) {
-                    // B1: the Code <-> Terminal switch sits in the header icons, always visible.
-                    com.allternit.feature.code.CodeTerminalSwitch(codeActions.onTerminal)
+                if (mode == ShellMode.Home && onSessions != null) {
+                    PhoneIconButton(
+                        com.allternit.core.design.R.drawable.ph_list_checks, "Sessions",
+                        testTag = "homeSessionsButton", iconSize = 20, onClick = onSessions,
+                    )
                 }
                 if (mode == ShellMode.Code && onCodeSessions != null) {
                     PhoneIconButton(
@@ -254,27 +267,33 @@ internal fun ShellHome(
                         testTag = "codeSessionsButton", iconSize = 20, onClick = onCodeSessions,
                     )
                 }
+                if (mode == ShellMode.Code && codeActions != null) {
+                    // B1: the Code <-> Terminal switch sits in the header icons, always visible.
+                    com.allternit.feature.code.CodeTerminalSwitch(codeActions.onTerminal)
+                }
+                com.allternit.feature.artifacts.ModePagesButton(
+                    extra = if (mode == ShellMode.Home) ({ dismiss ->
+                        MenuRow(
+                            icon = com.allternit.core.design.R.drawable.ph_device_mobile, title = "Run on my phone", checked = phoneArmed,
+                            testTag = "chatMenurunOnPhone",
+                        ) { phoneArmed = !phoneArmed; dismiss() }
+                    }) else null,
+                )
             },
             // The mode wordmark (iOS ShellWordmark): A://TERNIT on Home, the gizzi code lockup on the Code launchpad.
-            wordmarkMenu = true,
-            wordmarkExtra = if (mode == ShellMode.Home) ({ dismiss ->
-                MenuRow(
-                    icon = com.allternit.core.design.R.drawable.ph_device_mobile, title = "Run on my phone", checked = phoneArmed,
-                    testTag = "chatMenurunOnPhone",
-                ) { phoneArmed = !phoneArmed; dismiss() }
-            }) else null,
             titleContent = when {
                 mode == ShellMode.Home -> ({ PixelWordmark(height = 16.dp, modifier = Modifier.testTag("homeMark")) })
                 mode == ShellMode.Code && onCodeSessions != null -> ({ GizziCodeWordmark(height = 15.dp) })
                 else -> null
             },
         )
+        }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (mode == ShellMode.Home) LaunchGreeting(showMark = false)
             else if (codeHome != null && mode == ShellMode.Code) {
                 Column(Modifier.fillMaxSize()) {
-                    // iOS CodeModeView: What's new sits right under the sessions button.
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
+                    // iOS CodeModeView: What's new sits under the sessions capsule with a 12dp gap (item 59, 11-30: 2dp was too tight).
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
                         com.allternit.feature.code.CodeWhatsNewButton()
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -297,6 +316,10 @@ internal fun ShellHome(
                 onStartArtifact = if (mode == ShellMode.Home) onStartArtifact else null,
                 onPickPdf = if (mode == ShellMode.Home) onPickPdf else null,
                 onOpenArtifactId = onOpenArtifactId,
+                attachmentUploads = attachmentUploads,
+                onStageAttachment = onStageAttachment,
+                onRemoveAttachment = onRemoveAttachment,
+                onRetryAttachment = onRetryAttachment,
             )
         } else {
             Spacer(Modifier.navigationBarsPadding())

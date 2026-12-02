@@ -14,7 +14,7 @@ use axum::{
 };
 use futures::Stream;
 use reqwest::Client;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -306,6 +306,11 @@ struct SendMessageBody {
     /// which owns the per-turn past-chats block; absent means gizzi's default (on).
     #[serde(default)]
     memory_search: Option<bool>,
+    /// Composer files: `[{ url?, dataBase64?, mediaType, name? }]` (the
+    /// `/api/agent-chat` AttachmentRef shape). Each becomes a file part on the
+    /// turn; absent on older clients.
+    #[serde(default)]
+    attachments: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -582,6 +587,8 @@ fn transform_session(info: GizziSessionInfo, db: &DbHandle) -> serde_json::Value
     for (key, value) in stored_metadata {
         metadata.insert(key, value);
     }
+
+    crate::project_session_routes::overlay(db, &info.id, &mut metadata);
 
     json!({
         "id": info.id,
@@ -1279,6 +1286,7 @@ async fn resolve_agent_harness(db: &DbHandle, agent_id: &str) -> Option<serde_js
 
 async fn create_session(
     State(state): State<Arc<AppState>>,
+    user: Option<axum::extract::Extension<AuthUser>>,
     headers: HeaderMap,
     Json(body): Json<CreateSessionBody>,
 ) -> impl IntoResponse {
@@ -1444,6 +1452,11 @@ async fn create_session(
         Err(response) => return response,
     };
 
+    if let Some(user) = user {
+        if crate::project_session_routes::register_owner(&state.db, &session.id, &user.user_id).is_err() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "could not record session ownership"}))).into_response();
+        }
+    }
     // Remember the original surface so list/get responses can restore it.
     if let Some(ref s) = surface {
         let _ = state.db.set_session_origin_surface(&session.id, s);
@@ -1573,6 +1586,9 @@ async fn update_session(
                 if let Some(object) = metadata.as_object() {
                     let mut object = object.clone();
                     crate::code_session_status::strip_server_owned(&mut object);
+                    // Membership moves require explicit attach/detach, never
+                    // an incidental full metadata-bag PATCH from an old client.
+                    for key in ["projectId", "project_id", "backendProjectId", "threadId"] { object.remove(key); }
                     let had_brain = object.contains_key("botBrain");
                     crate::code_session_status::update_bag(&state.db, &session.id, |bag| {
                         for (key, value) in object {
@@ -1719,14 +1735,24 @@ async fn send_message(
         .into_response();
     }
 
+    let _membership_lease = crate::project_session_routes::turn_lease(&state.db, &session_id).await;
+
     label_owner_turn(&state.db, user.as_ref().map(|u| u.0.user_id.as_str()), credential.is_some(), &session_id, &body);
 
-    if let Some(resp) = crate::gateway_runner::intercept_message(&session_id, &body.text, body.metadata.as_ref()).await {
+    // A vendor runtime or a terminal pane takes text only: it gets the file names, never a silent drop.
+    let vendor_text = with_attached_files_line(&body.text, body.attachments.as_ref());
+    // A person's message in a terminal worker's thread goes to its pane.
+    if let Some(resp) = crate::bot_routing::intercept_terminal_message(&state.db, &session_id, &vendor_text).await {
+        return resp;
+    }
+    if let Some(resp) = crate::gateway_runner::intercept_message(&session_id, &vendor_text, body.metadata.as_ref()).await {
         return resp;
     }
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}/message", urlencoding::encode(&session_id));
     let mut payload = send_message_payload(&body);
+    let passive = passive_project_session(&state.db, &session_id);
+    if passive && body.metadata.as_ref().and_then(|m| m.get("model")).is_none() { payload.as_object_mut().map(|p| p.remove("model")); }
     // An incognito chat never searches past chats.
     if state.db.is_session_ephemeral(&session_id).unwrap_or(false) {
         payload["memory_search"] = json!(false);
@@ -1751,7 +1777,7 @@ async fn send_message(
     // No model named and no platform default: a bot thread runs on what the
     // thread/bot saved; otherwise the user has to pick a brain first. A
     // no-reply note starts no turn, so it needs no brain.
-    if payload.get("model").is_none() && body.no_reply != Some(true) {
+    if !passive && payload.get("model").is_none() && body.no_reply != Some(true) {
         match session_bot_id(&state.db, &session_id).and_then(|bot| stored_turn_model(&state.db, &session_id, &bot)) {
             Some(model) => payload["model"] = model,
             None => return crate::config::no_brain_error().into_response(),
@@ -1766,8 +1792,17 @@ async fn send_message(
         }
     }
 
+    apply_membership_context(&state.db, &session_id, &mut payload);
     match gizzi_json::<GizziMessage>(&client, reqwest::Method::POST, &path, Some(payload)).await {
-        Ok(message) => Json(transform_message(message)).into_response(),
+        Ok(message) => {
+            let message = transform_message(message);
+            // End of a person's turn: a bot thread's `Opened PR:` receipts
+            // link the PR to the thread (`bot_thread_prs`).
+            if let Some(reply) = message.get("content").and_then(serde_json::Value::as_str) {
+                crate::thread_prs::capture_session_reply(&state.db, &session_id, reply);
+            }
+            Json(message).into_response()
+        }
         Err(response) => response,
     }
 }
@@ -2341,6 +2376,7 @@ fn send_message_payload(body: &SendMessageBody) -> serde_json::Value {
         part["metadata"] = json!({ "source": source });
     }
     let mut payload = json!({ "parts": [part] });
+    append_file_parts(&mut payload, body.attachments.as_ref());
     if let Some(model) = select_model(body.metadata.as_ref()) {
         payload["model"] = model;
     }
@@ -2375,6 +2411,92 @@ fn send_message_payload(body: &SendMessageBody) -> serde_json::Value {
         }
     }
     payload
+}
+
+/// Composer files → gizzi file parts after the turn's text part (the same
+/// mapping and caps as `/api/agent-chat`).
+fn append_file_parts(payload: &mut serde_json::Value, attachments: Option<&serde_json::Value>) {
+    let files = crate::gizzi_chat_stream::attachment_file_parts(attachments);
+    if files.is_empty() {
+        return;
+    }
+    if let Some(parts) = payload.get_mut("parts").and_then(serde_json::Value::as_array_mut) {
+        parts.extend(files);
+    }
+}
+
+/// "Attached files: a.png, b.pdf" for the files a message carries (the same
+/// set `attachment_file_parts` keeps; a file with no name shows its media
+/// type). `None` without files.
+pub(crate) fn attached_files_line(attachments: Option<&serde_json::Value>) -> Option<String> {
+    let names: Vec<String> = crate::gizzi_chat_stream::attachment_file_parts(attachments)
+        .iter()
+        .map(|part| {
+            part["filename"]
+                .as_str()
+                .filter(|n| !n.trim().is_empty())
+                .or_else(|| part["mime"].as_str())
+                .unwrap_or("file")
+                .to_string()
+        })
+        .collect();
+    (!names.is_empty()).then(|| format!("Attached files: {}", names.join(", ")))
+}
+
+/// `text` for a runtime that takes text only (an Agent Gateway vendor): the
+/// files can't go with it, so the turn names them instead of dropping them
+/// silently.
+pub(crate) fn with_attached_files_line(text: &str, attachments: Option<&serde_json::Value>) -> String {
+    match attached_files_line(attachments) {
+        Some(line) => format!("{text}\n\n[{line}. This runtime takes text only, so the files were not passed on.]"),
+        None => text.to_string(),
+    }
+}
+
+/// Files bound for a session placed on another computer. An upload path
+/// (`/api/v1/uploads/:id`) is stored on THIS server; the other computer's
+/// gizzi resolves such paths against its own API (`upload-part.ts`
+/// `platformFetch`), which doesn't have the file. So each one travels inline
+/// as `dataBase64` (with its stored name and media type), up to the same
+/// inline budget `attachment_file_parts` allows. Other refs (data:, http(s))
+/// pass unchanged; an upload this server can't read stays a path.
+pub(crate) fn inline_upload_refs(attachments: &serde_json::Value) -> serde_json::Value {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let Some(items) = attachments.as_array() else { return attachments.clone() };
+    let mut inline_chars = 0usize;
+    serde_json::Value::Array(
+        items
+            .iter()
+            .map(|item| {
+                let id = item.get("url").and_then(|v| v.as_str()).and_then(|u| u.strip_prefix("/api/v1/uploads/"));
+                let Some((bytes, stored_name, stored_type)) = id.and_then(crate::upload_routes::read_upload) else {
+                    return item.clone();
+                };
+                let data = STANDARD.encode(&bytes);
+                inline_chars += data.len();
+                if inline_chars > crate::gizzi_chat_stream::MAX_INLINE_ATTACHMENT_CHARS {
+                    return item.clone();
+                }
+                let media_type = item.get("mediaType").and_then(|v| v.as_str()).unwrap_or(&stored_type);
+                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or(&stored_name);
+                json!({ "dataBase64": data, "mediaType": media_type, "name": name })
+            })
+            .collect(),
+    )
+}
+
+/// A `POST /agent-sessions/:id/messages` body on its way to the computer a
+/// session is placed on (`placement::passthrough`): upload paths inlined per
+/// [`inline_upload_refs`]. `None` = forward the body unchanged.
+pub(crate) fn inline_forwarded_message_body(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut body: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let refs = body.get("attachments").filter(|a| a.as_array().is_some_and(|a| !a.is_empty()))?;
+    let inlined = inline_upload_refs(refs);
+    if &inlined == refs {
+        return None;
+    }
+    body["attachments"] = inlined;
+    serde_json::to_vec(&body).ok()
 }
 
 async fn abort_session(
@@ -2426,6 +2548,28 @@ fn session_status_kind(all: &serde_json::Value, session_id: &str) -> String {
         .and_then(serde_json::Value::as_str)
         .unwrap_or("idle")
         .to_string()
+}
+
+/// Whether gizzi runs a turn in this session now; `None` when gizzi did not
+/// answer. Used by `POST /threads/:id/pull-request` (409 `turn_running`).
+pub(crate) async fn session_busy(session_id: &str) -> Option<bool> {
+    let client = gizzi_client(&HeaderMap::new());
+    let all = gizzi_json::<serde_json::Value>(&client, reqwest::Method::GET, "/v1/session/status", None).await.ok()?;
+    Some(session_status_kind(&all, session_id) != "idle")
+}
+
+/// The git branch of the worktree the session entered (session metadata
+/// `worktree.branch`), if any.
+pub(crate) async fn session_branch(session_id: &str) -> Option<String> {
+    let client = gizzi_client(&HeaderMap::new());
+    let path = format!("/v1/session/{}", urlencoding::encode(session_id));
+    let info = gizzi_json::<GizziSessionInfo>(&client, reqwest::Method::GET, &path, None).await.ok()?;
+    info.worktree?
+        .get("branch")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(str::to_string)
 }
 
 #[derive(Debug, Deserialize)]
@@ -2484,7 +2628,8 @@ async fn unrevert_session(
 /// rather than a standalone REST primitive — wiring that would mean
 /// synthesizing a compaction task into the session's turn loop, not just
 /// proxying a request.
-async fn compact_session(headers: HeaderMap, Path(session_id): Path<String>) -> impl IntoResponse {
+async fn compact_session(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(session_id): Path<String>) -> impl IntoResponse {
+    let _membership_lease = crate::project_session_routes::turn_lease(&state.db, &session_id).await;
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}/summarize", urlencoding::encode(&session_id));
     match gizzi_json::<serde_json::Value>(&client, reqwest::Method::POST, &path, None).await {
@@ -2579,10 +2724,12 @@ async fn list_permissions(
 /// Hand a session off to a fresh window (gizzi, P3.16) — also how a thread
 /// placed on another Allternit hands off there (P4.2).
 async fn handoff_session(
+    State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(session_id): Path<String>,
     body: Option<Json<serde_json::Value>>,
 ) -> impl IntoResponse {
+    let _membership_lease = crate::project_session_routes::turn_lease(&state.db, &session_id).await;
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}/handoff", urlencoding::encode(&session_id));
     let payload = body.map(|Json(v)| v).unwrap_or_else(|| json!({}));
@@ -2773,10 +2920,12 @@ async fn interrupt_background_task(
 }
 
 async fn resume_background_task(
+    State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((session_id, task_id)): Path<(String, String)>,
     body: Option<Json<serde_json::Value>>,
 ) -> impl IntoResponse {
+    let _membership_lease = crate::project_session_routes::turn_lease(&state.db, &session_id).await;
     let client = gizzi_client(&headers);
     let path = format!(
         "/v1/session/{}/background-tasks/{}/resume",
@@ -2793,10 +2942,12 @@ async fn resume_background_task(
 /// Resume a session paused before a usage limit (P3.17). With `{model}` it
 /// is the explicit "Resume now on …"; without, it continues on its own model.
 async fn resume_session(
+    State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(session_id): Path<String>,
     body: Option<Json<serde_json::Value>>,
 ) -> impl IntoResponse {
+    let _membership_lease = crate::project_session_routes::turn_lease(&state.db, &session_id).await;
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}/resume", urlencoding::encode(&session_id));
     let payload = body.map(|Json(v)| v).unwrap_or_else(|| json!({}));
@@ -3747,6 +3898,47 @@ mod send_message_payload_tests {
         assert!(payload.get("noReply").is_none());
         assert!(payload["parts"][0].get("metadata").is_none());
         assert_eq!(payload["parts"][0]["text"], "hi");
+        assert_eq!(payload["parts"].as_array().unwrap().len(), 1, "no attachments, no file parts");
+    }
+
+    #[test]
+    fn attached_files_land_as_file_parts_after_the_text() {
+        let payload = send_message_payload(&body(serde_json::json!({
+            "text": "What is in this?",
+            "attachments": [
+                { "url": "/api/v1/uploads/abc123", "mediaType": "image/png", "name": "menu.png" },
+                { "dataBase64": "JVBERi0=", "mediaType": "application/pdf", "name": "costs.pdf" }
+            ]
+        })));
+        assert_eq!(
+            payload["parts"],
+            serde_json::json!([
+                { "type": "text", "text": "What is in this?" },
+                { "type": "file", "url": "/api/v1/uploads/abc123", "mime": "image/png", "filename": "menu.png" },
+                { "type": "file", "url": "data:application/pdf;base64,JVBERi0=", "mime": "application/pdf", "filename": "costs.pdf" }
+            ])
+        );
+    }
+
+    #[test]
+    fn a_text_only_runtime_gets_the_file_names_not_a_silent_drop() {
+        let files = serde_json::json!([
+            { "url": "/api/v1/uploads/abc123", "mediaType": "image/png", "name": "menu.png" },
+            { "url": "data:image/jpeg;base64,AAAA", "mediaType": "image/jpeg" }
+        ]);
+        let text = super::with_attached_files_line("Read this", Some(&files));
+        assert!(text.starts_with("Read this\n\n[Attached files: menu.png, image/jpeg."), "{text}");
+        assert_eq!(super::with_attached_files_line("Read this", None), "Read this");
+    }
+
+    #[test]
+    fn a_forwarded_body_keeps_non_upload_refs_and_no_files_means_unchanged() {
+        // No attachments, or none that are uploads on this server: forwarded as is.
+        assert!(super::inline_forwarded_message_body(br#"{"text":"hi"}"#).is_none());
+        assert!(super::inline_forwarded_message_body(
+            br#"{"text":"hi","attachments":[{"url":"data:image/png;base64,AAAA","mediaType":"image/png"}]}"#
+        )
+        .is_none());
     }
 
     #[test]
@@ -4223,6 +4415,7 @@ pub(crate) async fn create_bot_thread_session(
     canonical: bool,
     thread_id: Option<&str>,
 ) -> Result<String, String> {
+    let owner: String = db.connect().map_err(|e| e.to_string())?.query_row("SELECT user_id FROM agents WHERE id = ?1", params![bot_id], |r| r.get(0)).map_err(|e| e.to_string())?;
     let mut bag = json!({
         "isBot": true,
         "sessionMode": "agent",
@@ -4247,6 +4440,7 @@ pub(crate) async fn create_bot_thread_session(
         crate::placement::record(db, &id, &target.id);
         let _ = db.set_session_origin_surface(&id, "chat");
         let _ = db.set_session_metadata(&id, &bag);
+        crate::project_session_routes::register_owner(db, &id, &owner).map_err(|e| e.to_string())?;
         return Ok(id);
     }
     let mut headers = HeaderMap::new();
@@ -4277,6 +4471,7 @@ pub(crate) async fn create_bot_thread_session(
     .map_err(|_| "gizzi runtime refused session create".to_string())?;
     let _ = db.set_session_origin_surface(&session.id, "chat");
     let _ = db.set_session_metadata(&session.id, &bag);
+    crate::project_session_routes::register_owner(db, &session.id, &owner).map_err(|e| e.to_string())?;
     Ok(session.id)
 }
 
@@ -4313,6 +4508,25 @@ fn apply_project_role_hint(payload: &mut serde_json::Value, bag: Option<&serde_j
 }
 
 async fn native_turn_request_on(db: &DbHandle, session_id: &str, bot_id: &str, text: &str, model: Option<serde_json::Value>) -> Result<(Client, String, serde_json::Value), String> {
+    // Never a native brain for a terminal-bound worker (the streaming voice turn
+    // comes here without passing `bot_turn_with_brain`'s pane guard).
+    if crate::bot_routing::terminal_binding(db, bot_id).is_some() {
+        return Err("This is a terminal agent: it works in its own terminal pane, not on a model here.".to_string());
+    }
+    if passive_project_session(db, session_id) {
+        let client = gizzi_client(&session_directory_headers(db, session_id));
+        let path = format!("/v1/session/{}/message", urlencoding::encode(session_id));
+        let mut payload = json!({ "parts": [{ "type": "text", "text": text }] });
+        if let Some(model) = model { payload["model"] = model; }
+        // An original bot remains itself; the passive association never
+        // supplies a replacement persona, model, permissions or memory.
+        if let Some(original) = session_bot_id(db, session_id) {
+            if let Some(bot) = bot_turn_marker(db, &original, Some(session_id)) { payload["bot"] = bot; }
+            if let Some(system) = bot_turn_system(db, session_id, &original) { payload["system"] = json!(format!("+{system}")); }
+        }
+        apply_membership_context(db, session_id, &mut payload);
+        return Ok((client, path, payload));
+    }
     let model = model
         .or_else(|| bot_turn_model(db, session_id, bot_id))
         .ok_or_else(|| no_brain_turn_error(db, bot_id))?;
@@ -4340,6 +4554,7 @@ async fn native_turn_request_on(db: &DbHandle, session_id: &str, bot_id: &str, t
         payload["bot"] = bot;
     }
     apply_project_role_hint(&mut payload, db.get_session_metadata(session_id).ok().flatten().as_ref());
+    apply_membership_context(db, session_id, &mut payload);
     Ok((client, path, payload))
 }
 
@@ -4361,7 +4576,14 @@ pub(crate) fn gizzi_message_error(body: &[u8]) -> Option<String> {
 
 /// Run one user turn in a session and return the assistant's text.
 pub(crate) async fn send_bot_turn(db: &DbHandle, session_id: &str, bot_id: &str, text: &str) -> Result<String, String> {
-    bot_turn_with_brain(db, session_id, bot_id, text, None, false, None).await
+    bot_turn_with_brain(db, session_id, bot_id, text, None, false, None, None).await
+}
+
+/// [`send_bot_turn`] with the sender's files (`[{ url?, dataBase64?,
+/// mediaType, name? }]`): file parts on a native turn, inlined uploads on a
+/// placed one, and a line naming them on a vendor (text-only) turn.
+pub(crate) async fn send_bot_turn_with_files(db: &DbHandle, session_id: &str, bot_id: &str, text: &str, files: Option<&serde_json::Value>) -> Result<String, String> {
+    bot_turn_with_brain(db, session_id, bot_id, text, None, false, None, files).await
 }
 
 /// [`send_bot_turn`] with extra user-message metadata (a scheduled run's
@@ -4375,20 +4597,21 @@ pub(crate) async fn send_bot_turn_marked(
     model: Option<&str>,
     metadata: &serde_json::Value,
 ) -> Result<String, String> {
-    bot_turn_with_brain(db, session_id, bot_id, text, model, false, Some(metadata)).await
+    bot_turn_with_brain(db, session_id, bot_id, text, model, false, Some(metadata), None).await
 }
 
 /// [`send_bot_turn`] for a spoken reply: the runtime adds its voice prompt block
 /// (`metadata.reply_mode: "voice"`). Used by the phone-call channel fallback.
 pub(crate) async fn send_voice_bot_turn(db: &DbHandle, session_id: &str, bot_id: &str, text: &str) -> Result<String, String> {
-    bot_turn_with_brain(db, session_id, bot_id, text, None, true, None).await
+    bot_turn_with_brain(db, session_id, bot_id, text, None, true, None, None).await
 }
 
 /// [`send_bot_turn`] on `"provider/model"` instead of the bot's own model.
 pub(crate) async fn send_bot_turn_on_model(db: &DbHandle, session_id: &str, bot_id: &str, text: &str, model: &str) -> Result<String, String> {
-    bot_turn_with_brain(db, session_id, bot_id, text, Some(model), false, None).await
+    bot_turn_with_brain(db, session_id, bot_id, text, Some(model), false, None, None).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn bot_turn_with_brain(
     db: &DbHandle,
     session_id: &str,
@@ -4397,18 +4620,28 @@ async fn bot_turn_with_brain(
     brain: Option<&str>,
     voice: bool,
     extra: Option<&serde_json::Value>,
+    files: Option<&serde_json::Value>,
 ) -> Result<String, String> {
+    let _membership_lease = crate::project_session_routes::turn_lease(db, session_id).await;
+    // Terminal-bound workers work in their pane, never on a native brain (or a
+    // fallback brain): in their thread the text goes to the pane, elsewhere the
+    // turn is refused.
+    // A pane or a vendor takes text only, so it gets the file names (never a silent drop).
+    let vendor_text = with_attached_files_line(text, files);
+    if let Some(terminal) = crate::bot_routing::terminal_turn(db, session_id, bot_id, &vendor_text).await {
+        return terminal;
+    }
     // Vendor-bound bots run through the Agent Gateway; never a native brain,
     // unless the owner opted in to a fallback brain (disclosed in the reply).
-    if let Some(vendor) = crate::gateway_runner::intercept_turn_with_fallback(session_id, text, Default::default(), |brain| {
+    if let Some(vendor) = crate::gateway_runner::intercept_turn_with_fallback(session_id, &vendor_text, Default::default(), |brain| {
         let db = db.clone();
-        async move { native_turn_on(&db, session_id, bot_id, text, Some(&brain), voice, extra).await }
+        async move { native_turn_on(&db, session_id, bot_id, text, Some(&brain), voice, extra, files).await }
     })
     .await
     {
         return vendor;
     }
-    native_turn_on(db, session_id, bot_id, text, brain, voice, extra).await
+    native_turn_on(db, session_id, bot_id, text, brain, voice, extra, files).await
 }
 
 /// Copy `extra`'s keys into `payload.metadata` (a scheduled run's marker).
@@ -4422,6 +4655,7 @@ fn merge_payload_metadata(payload: &mut serde_json::Value, extra: Option<&serde_
 
 /// The native (placed or local gizzi) half of [`send_bot_turn`]. `brain` =
 /// `"provider/model"` overrides the bot's model for a fallback turn.
+#[allow(clippy::too_many_arguments)]
 async fn native_turn_on(
     db: &DbHandle,
     session_id: &str,
@@ -4430,6 +4664,7 @@ async fn native_turn_on(
     brain: Option<&str>,
     voice: bool,
     extra: Option<&serde_json::Value>,
+    files: Option<&serde_json::Value>,
 ) -> Result<String, String> {
     let brain_ref = brain.and_then(|b| b.split_once('/')).map(|(p, m)| json!(GizziModelRef::new(p.to_string(), m.to_string(), None)));
     if let Some(target) = crate::placement::session_target(db, session_id) {
@@ -4442,11 +4677,17 @@ async fn native_turn_on(
         if let Some(system) = bot_turn_system(db, session_id, bot_id) {
             body["system"] = json!(format!("+{system}"));
         }
+        // The placed server builds the file parts; uploads go inline since
+        // they live here, not there.
+        if let Some(files) = files.filter(|f| f.as_array().is_some_and(|a| !a.is_empty())) {
+            body["attachments"] = inline_upload_refs(files);
+        }
         let path = format!("/agent-sessions/{}/messages", urlencoding::encode(session_id));
         let reply = crate::placement::call(&target, reqwest::Method::POST, &path, Some(body)).await?;
         return placed_turn_report(&reply);
     }
     let (client, path, mut payload) = native_turn_request_on(db, session_id, bot_id, text, brain_ref).await?;
+    append_file_parts(&mut payload, files);
     if voice {
         set_payload_metadata(&mut payload, "reply_mode", json!("voice"));
     }
@@ -4574,6 +4815,7 @@ pub(crate) async fn gizzi_handoff(
     context: &str,
     baton: Option<serde_json::Value>,
 ) -> Result<(String, serde_json::Value), String> {
+    let _membership_lease = crate::project_session_routes::turn_lease(db, session_id).await;
     if let Some(target) = crate::placement::session_target(db, session_id) {
         let mut payload = json!({ "reason": reason });
         if !context.trim().is_empty() {
@@ -5790,6 +6032,7 @@ pub(crate) async fn send_session_turn(
     metadata: &serde_json::Value,
     model: Option<serde_json::Value>,
 ) -> Result<String, String> {
+    let _membership_lease = crate::project_session_routes::turn_lease(db, session_id).await;
     if let Some(target) = crate::placement::session_target(db, session_id) {
         let mut body = json!({ "text": text, "metadata": metadata });
         if let Some(model) = model {
@@ -5806,6 +6049,7 @@ pub(crate) async fn send_session_turn(
     if let Some(model) = model {
         payload["model"] = model;
     }
+    apply_membership_context(db, session_id, &mut payload);
     match gizzi_json::<GizziMessage>(&client, reqwest::Method::POST, &path, Some(payload)).await {
         Ok(message) => {
             if let Some(error) = message.info.error.as_ref().and_then(|e| e.message.clone()) {
@@ -5899,4 +6143,188 @@ pub(crate) async fn deny_all_tools(db: &DbHandle, session_id: &str) -> Result<()
         return Ok(());
     }
     restrict_session(session_id, rules).await
+}
+
+/// Engine side of the project membership exclusion (Gizzi `MembershipGate`).
+/// Released on drop, so every exit path (error, panic, a dropped request
+/// future) gives it back; the engine also expires it after its TTL.
+pub(crate) struct EngineMembershipHold {
+    release: Option<(Client, String)>,
+}
+impl EngineMembershipHold {
+    pub(crate) async fn release(mut self) {
+        if let Some((client, path)) = self.release.take() {
+            let _ = client.delete(format!("{}{}", gizzi_base(), path)).send().await;
+        }
+    }
+}
+impl Drop for EngineMembershipHold {
+    fn drop(&mut self) {
+        let Some((client, path)) = self.release.take() else { return };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = client.delete(format!("{}{}", gizzi_base(), path)).send().await;
+            });
+        }
+    }
+}
+
+/// How long the engine keeps a membership hold if allternit-api never releases
+/// it (crash, lost connection). Attach itself takes milliseconds.
+const MEMBERSHIP_HOLD_TTL_MS: u64 = 15_000;
+
+/// Establish runtime idle while the caller holds its membership write lease:
+/// take the engine's membership hold for the session. The engine refuses it
+/// while any turn runs there (including turns started in the engine without
+/// allternit-api), and turns that arrive while it is held wait for release.
+/// Vendor and remote sessions cannot supply a local idle proof.
+pub(crate) async fn membership_idle(db: &DbHandle, session: &str) -> Result<EngineMembershipHold, (StatusCode, &'static str)> {
+    if crate::placement::session_target(db, session).is_some() || crate::gateway_runner::is_vendor_session(db, session) {
+        return Err((StatusCode::CONFLICT, "membership requires idle proof from the owning runtime"));
+    }
+    let client = gizzi_client(&session_directory_headers(db, session));
+    let path = format!("/v1/session/{}", urlencoding::encode(session));
+    let record = gizzi_json::<GizziSessionInfo>(&client, reqwest::Method::GET, &path, None).await
+        .map_err(|_| (StatusCode::CONFLICT, "session is unavailable on the owning runtime"))?;
+    if record.id != session { return Err((StatusCode::CONFLICT, "runtime session identity mismatch")); }
+    let hold_path = format!("{path}/membership-hold");
+    let response = client.post(format!("{}{}", gizzi_base(), hold_path))
+        .json(&json!({ "ttlMs": MEMBERSHIP_HOLD_TTL_MS }))
+        .send().await
+        .map_err(|_| (StatusCode::CONFLICT, "runtime idle state unavailable"))?;
+    match response.status() {
+        s if s.is_success() => {},
+        reqwest::StatusCode::CONFLICT => return Err((StatusCode::CONFLICT, "session has an active turn")),
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED => {
+            return Err((StatusCode::CONFLICT, "this Gizzi runtime cannot hold sessions for project changes; update Gizzi"));
+        },
+        _ => return Err((StatusCode::CONFLICT, "runtime idle state unavailable")),
+    }
+    let body: serde_json::Value = response.json().await.map_err(|_| (StatusCode::CONFLICT, "runtime idle state unavailable"))?;
+    let token = body["token"].as_str().filter(|t| !t.is_empty()).ok_or((StatusCode::CONFLICT, "runtime idle state unavailable"))?;
+    Ok(EngineMembershipHold { release: Some((client, format!("{hold_path}/{}", urlencoding::encode(token)))) })
+}
+
+/// Project context is read for the next turn, not copied to memory or used to
+/// pick a model. The engine's projectID/workdir remains its execution binding.
+fn apply_membership_context(db: &DbHandle, session: &str, payload: &mut serde_json::Value) {
+    let Ok(c) = db.connect() else { return };
+    let Some((project, _, owner)) = crate::project_session_routes::membership(db, session) else { return };
+    let context = match project {
+        Some(id) => {
+            let row: Option<(Option<String>, Option<String>)> = c.query_row("SELECT instructions, metadata FROM cowork_projects WHERE id = ?1 AND user_id = ?2", params![id, owner], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten();
+            let Some((instructions, metadata)) = row else { return };
+            let metadata: serde_json::Value = metadata.as_deref().and_then(|m| serde_json::from_str(m).ok()).unwrap_or_else(|| json!({}));
+            format!("Current project membership: {id}. Use this project's current context for this turn; earlier project snapshots are historical.\n{}\n{}\n{}\n{}", instructions.unwrap_or_default(), metadata["workspace"]["instructions"].as_str().unwrap_or_default(), metadata["workspace"]["context"].as_str().unwrap_or_default(), crate::project_status::prompt_context(&c, &id))
+        },
+        None => "This session is now unattached. Earlier project snapshots are historical; do not use their private context for new work.".to_string(),
+    };
+    let prior = payload["system"].as_str().unwrap_or_default().to_owned();
+    payload["system"] = json!(if prior.is_empty() { format!("+{context}") } else { format!("{prior}\n\n{context}") });
+}
+
+fn passive_project_session(db: &DbHandle, session: &str) -> bool {
+    db.connect().ok().and_then(|c| c.query_row("SELECT json_extract(a.config, '$.passiveProjectSession') = 1 FROM bot_thread_sessions s JOIN bot_threads t ON t.id = s.thread_id JOIN agents a ON a.id = t.bot_id WHERE s.session_id = ?1", params![session], |r| r.get::<_, bool>(0)).optional().ok().flatten()).unwrap_or(false)
+}
+
+/// Enrich only the already-authorized project result set. Engine projectID is
+/// an execution resource; it never decides membership or ownership here.
+pub(crate) async fn enrich_project_sessions(db: &DbHandle, sessions: &mut [serde_json::Value]) {
+    let client = gizzi_client(&HeaderMap::new());
+    let Ok(engine) = gizzi_json::<Vec<GizziSessionInfo>>(&client, reqwest::Method::GET, "/v1/session/list", None).await else { return };
+    let mut fields: std::collections::HashMap<String, serde_json::Value> = engine.into_iter().map(|s| (s.id.clone(), transform_session(s, db))).collect();
+    for session in sessions {
+        let id = session["sessionId"].as_str().unwrap_or_default();
+        if let Some(mut value) = fields.remove(id) {
+            if let (Some(into), Some(canonical)) = (value.as_object_mut(), session.as_object()) {
+                for (key, value) in canonical { if key != "metadata" { into.insert(key.clone(), value.clone()); } }
+            }
+            *session = value;
+        }
+    }
+}
+
+#[cfg(test)]
+mod project_membership_regressions {
+    use super::*;
+
+    /// Attaching a plain session creates a passive thread, not a new bot
+    /// brain. A routed follow-up must let the engine keep its saved model.
+    #[tokio::test]
+    async fn passive_project_thread_never_sends_placeholder_model_or_bot_persona() {
+        let db = DbHandle::new_memory().unwrap();
+        db.connect().unwrap().execute("INSERT INTO cowork_projects (id,user_id,title,instructions) VALUES ('p','u','Goal','Use the current project brief')", []).unwrap();
+        crate::project_session_routes::register_owner(&db, "existing", "u").unwrap();
+        let before = json!({"directory":"/device/code", "environmentId":"env", "model":{"providerID":"original-provider","modelID":"original-model"}});
+        db.set_session_metadata("existing", &before).unwrap();
+        crate::project_session_routes::change_membership(&db, "u", "p", "existing", Some(None), false).unwrap();
+        let (_, _, payload) = native_turn_request_on(&db, "existing", "project-session-owner-u", "Continue", None).await.unwrap();
+        assert!(payload.get("model").is_none(), "reuse the existing engine session model");
+        assert!(payload.get("bot").is_none(), "passive association does not add a persona");
+        assert!(payload["system"].as_str().unwrap().contains("Use the current project brief"));
+        let after = db.get_session_metadata("existing").unwrap().unwrap();
+        for key in ["directory", "environmentId", "model"] { assert_eq!(before[key], after[key]); }
+    }
+
+    async fn serve(engine: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, engine).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    /// Turns started in the Gizzi engine never pass through allternit-api's
+    /// turn lease. The engine's membership hold is the shared exclusion: a
+    /// running engine turn refuses attach with 409, a taken hold is released
+    /// on every exit path (explicit release and drop), and an engine that
+    /// cannot hold fails closed instead of trusting a status snapshot.
+    #[tokio::test]
+    async fn engine_turns_and_attach_exclude_each_other_through_the_engine_hold() {
+        use axum::{extract::Path as P, response::IntoResponse, routing::{delete, get, post}};
+        use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
+        let _guard = crate::test_helpers::terminal_url_env_lock();
+        let db = DbHandle::new_memory().unwrap();
+        let busy = Arc::new(AtomicBool::new(true));
+        let released = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (b, r) = (busy.clone(), released.clone());
+        let engine = axum::Router::new()
+            .route("/v1/session/:id", get(|P(id): P<String>| async move { Json(json!({ "id": id })) }))
+            .route("/v1/session/:id/membership-hold", post(move |P(_id): P<String>| {
+                let b = b.clone();
+                async move {
+                    if b.load(Ordering::SeqCst) {
+                        (StatusCode::CONFLICT, Json(json!({ "error": "session has an active turn" }))).into_response()
+                    } else {
+                        Json(json!({ "token": "tok-1", "expiresAt": 0 })).into_response()
+                    }
+                }
+            }))
+            .route("/v1/session/:id/membership-hold/:token", delete(move |P((_id, token)): P<(String, String)>| {
+                let r = r.clone();
+                async move { r.lock().unwrap().push(token); Json(json!(true)) }
+            }));
+        std::env::set_var("TERMINAL_SERVER_URL", serve(engine).await);
+
+        let refused = membership_idle(&db, "ses_engine").await.err().expect("a running engine turn refuses the hold");
+        assert_eq!(refused.0, StatusCode::CONFLICT);
+        assert!(refused.1.contains("active turn"));
+
+        busy.store(false, Ordering::SeqCst);
+        membership_idle(&db, "ses_engine").await.unwrap().release().await;
+        assert_eq!(released.lock().unwrap().as_slice(), ["tok-1"]);
+        // A dropped hold (error, panic, client disconnect) is still released.
+        drop(membership_idle(&db, "ses_engine").await.unwrap());
+        for _ in 0..100 {
+            if released.lock().unwrap().len() == 2 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(released.lock().unwrap().len(), 2);
+
+        let old_engine = axum::Router::new()
+            .route("/v1/session/:id", get(|P(id): P<String>| async move { Json(json!({ "id": id })) }));
+        std::env::set_var("TERMINAL_SERVER_URL", serve(old_engine).await);
+        let refused = membership_idle(&db, "ses_engine").await.err().expect("no hold route means no idle proof");
+        assert_eq!(refused.0, StatusCode::CONFLICT);
+        assert!(refused.1.contains("update Gizzi"));
+    }
 }

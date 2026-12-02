@@ -21,6 +21,7 @@ struct ChatView: View {
     @State private var isChatMenuOpen = false
     @State private var isBrainCapturePresented = false
     @State private var isSaveTestCasePresented = false
+    @State private var isRunOnPhonePresented = false
     @State private var menuError: String?
 
     private var menuItems: [ChatMenuItem] {
@@ -44,16 +45,24 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // G1: no ⋯ and no New here. The open chat's title opens its own
-            // menu (Share link, Pin, Save as test case, Archive).
+            // Batch 2 standard header: ☰ left, the capsule right with
+            // Sessions · Pages. No Search or Filter on a mode home. The open
+            // chat's title opens its own menu (Share link, Pin, Save as test
+            // case, Archive), so chat actions stay one tap away.
             PhoneHeader(
                 title: title,
-                // Home's launch: the A://TERNIT pixel wordmark, left, with the pages menu.
-                wordmark: viewModel.messages.isEmpty ? .home : nil,
                 onTitleTap: viewModel.currentSessionId != nil ? { isChatMenuOpen = true } : nil,
                 onMenu: { isSidebarOpen = true }
             ) {
-                EmptyView()
+                PhoneHeaderCapsule {
+                    // Home's Sessions view: every session, the same screen
+                    // the rail's Recents › View all opens (.shellOpenOverview).
+                    CodeSessionsButton(label: "Sessions") {
+                        NotificationCenter.default.post(name: .shellOpenOverview, object: nil)
+                    }
+                    PhonePagesButton(mode: .home)
+                }
+                .padding(.trailing, 10)
             }
             .popover(isPresented: $isChatMenuOpen, attachmentAnchor: .point(.leading), arrowEdge: .top) {
                 ChatMenuPopover(items: menuItems, onSelect: selectMenuItem, onClose: { isChatMenuOpen = false })
@@ -80,6 +89,21 @@ struct ChatView: View {
         }
         .sheet(isPresented: $isBrainCapturePresented) {
             BrainCaptureSheet()
+        }
+        // "Run on my phone" from the chat menu: the menu closes, then the
+        // row's states (no phone, offline, pick a phone) show here and the
+        // sheet closes once a phone is armed.
+        .sheet(isPresented: $isRunOnPhonePresented) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Run on my phone")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                RunOnPhoneRow(onArmed: { isRunOnPhonePresented = false })
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
         }
         .alert("Couldn't archive this chat", isPresented: Binding(
             get: { menuError != nil },
@@ -130,10 +154,7 @@ struct ChatView: View {
 
     private func selectMenuItem(_ item: ChatMenuItem) {
         switch item {
-        case .runOnPhone:
-            // RunOnPhoneRow draws and runs itself inside the menu.
-            break
-        case .captureToBrain, .shareLink, .saveTestCase:
+        case .runOnPhone, .captureToBrain, .shareLink, .saveTestCase:
             isChatMenuOpen = false
             Task { @MainActor in
                 // Let the popover finish closing before a sheet comes up.
@@ -141,6 +162,7 @@ struct ChatView: View {
                 switch item {
                 case .shareLink: isShareLinkPresented = true
                 case .captureToBrain: isBrainCapturePresented = true
+                case .runOnPhone: isRunOnPhonePresented = true
                 default: isSaveTestCasePresented = true
                 }
             }
@@ -176,10 +198,10 @@ private struct ChatMenuPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            // Every row closes the menu (selectMenuItem); Run on my phone
+            // opens its own sheet after the menu is gone.
             ForEach(items, id: \.self) { item in
-                if item == .runOnPhone {
-                    RunOnPhoneRow(onArmed: onClose)
-                } else {
+                Group {
                     Button(action: { onSelect(item) }) {
                         HStack(spacing: 12) {
                             Image(systemName: icon(item))
@@ -267,6 +289,11 @@ struct ChatContentView: View {
     var composerTopDeck: AnyView? = nil
     /// The composer's hint in place of "Reply…" ("Message Goldie…").
     var composerPlaceholder: String? = nil
+    /// A bot thread's stage (face, status, Needs you, Plan): the first rows of
+    /// the one transcript scroll, so it scrolls with the page.
+    var transcriptHeader: AnyView? = nil
+    /// The stage already shows cards: no empty-chat hint under them.
+    var hidesStageHint: Bool = false
     /// The artifact session this chat belongs to. Its context and composer come
     /// from the session, never from what's picked on the home screen.
     var artifactStudio: ArtifactStudioSession? = nil
@@ -293,6 +320,8 @@ struct ChatContentView: View {
     /// Selected project — stamped into the next session's create metadata
     /// (`metadata.projectId`) so the Projects feature can group it.
     @StateObject private var projectStore = ProjectStore.shared
+    /// Ready for you: the new-chat sequence (OpenUI channels step 21).
+    @StateObject private var readyModel = ReadySequenceModel()
     @ObservedObject private var permissionStore = ChatPermissionStore.shared
     @ObservedObject private var startStore = SessionStartStore.shared
     /// Staged composer attachments — owned here (next to the view model that
@@ -449,6 +478,8 @@ struct ChatContentView: View {
         .onAppear {
             viewModel.isChatVisible = true
             viewModel.sessionContext = sessionContext
+            // Files upload as they are attached; Send reuses them.
+            viewModel.bind(attachmentStore)
             if let sessionId = sessionId {
                 viewModel.loadSession(sessionId)
             }
@@ -520,6 +551,10 @@ struct ChatContentView: View {
             // retry without retyping.
             guard let draft else { return }
             inputText = draft
+            if let files = viewModel.attachmentsToRestore {
+                attachmentStore.restore(files)
+                viewModel.attachmentsToRestore = nil
+            }
             viewModel.draftToRestore = nil
         }
     }
@@ -543,6 +578,7 @@ struct ChatContentView: View {
                         })
                     }
                     Spacer(minLength: 16)
+                    ReadySequenceHost(model: readyModel)
                     ChatLaunchGreeting(showsMark: false)
                     Spacer(minLength: 16)
                     composer(deck: .full)
@@ -570,6 +606,7 @@ struct ChatContentView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 8)
                 .frame(minHeight: proxy.size.height)
+                .background { KeyboardTapOffLayer() }
                 // The greeting stays centered in the free area when the
                 // keyboard rises: the spacers recenter on a spring.
                 .animation(reducedMotion ? nil : .spring(response: 0.4, dampingFraction: 0.86), value: launchKeyboardUp)
@@ -655,18 +692,28 @@ struct ChatContentView: View {
             ScrollViewReader { scrollProxy in
                 ScrollView {
                     LazyVStack(spacing: 20) {
+                        if let transcriptHeader { transcriptHeader }
                         let runHosts = isTerminal ? [:] : phoneRunHosts
                         if viewModel.messages.isEmpty {
                             if isTerminal {
                                 // Code thread empty state: terminal boot header.
                                 TerminalEmptyState(folder: codeFolder)
                                     .padding(.top, 24)
+                            } else if isCodeThread {
+                                // The Code look keeps Code's own empty state (the
+                                // same lockup and hint), never Home's greeting.
+                                TerminalEmptyState(folder: codeFolder, terminal: false)
+                                    .padding(.top, 24)
                             } else if let artifactStudio {
                                 ArtifactSessionEmptyState(kind: artifactStudio.kind)
                                     .padding(.top, 60)
+                            } else if transcriptHeader != nil && hidesStageHint {
+                                EmptyView()
                             } else {
+                                ReadySequenceHost(model: readyModel)
+                                    .padding(.top, 24)
                                 ChatLaunchGreeting()
-                                    .padding(.top, 60)
+                                    .padding(.top, transcriptHeader != nil ? 0 : 60)
                             }
                         } else {
                             if !isTerminal, let parts = AnswerRoom.split(viewModel.messages, anchor: answerAnchorId) {
@@ -706,8 +753,13 @@ struct ChatContentView: View {
                             .onAppear { tail.reachedBottom() }
                     }
                     .padding(.vertical, 16)
+                    .keyboardTapOffPage()
                 }
-                .scrollDismissesKeyboard(.interactively)
+                // A thread with a stage above it scrolls from the start, and the
+                // keyboard rising moves that offset: .interactively read it as a
+                // drag and put the keyboard away at once. .immediately waits for
+                // the reader's own drag.
+                .scrollDismissesKeyboard(.immediately)
                 .background(GeometryReader { Color.clear.preference(key: AnswerRoomViewportKey.self, value: $0.size.height) })
                 .onPreferenceChange(AnswerRoomViewportKey.self) { answerViewport = $0 }
                 .onPreferenceChange(AnswerRoomTurnHeightKey.self) { answerTurnHeight = $0 }
@@ -798,7 +850,8 @@ struct ChatContentView: View {
                 // home: `❯` line, dashed rules, the full status row).
                 codeComposer(terminal: false)
             } else {
-                composer(deck: launchStyle || composerTopDeck != nil || artifactStudio != nil ? .compact : .none)
+                // Every non-Code thread gets the Desktop deck (item 64).
+                composer(deck: .compact)
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
                     .padding(.bottom, 8)
@@ -1180,8 +1233,10 @@ struct ChatLaunchGreeting: View {
                     .font(.system(size: 12))
                     .foregroundColor(Color("TextSecondary"))
             }
+            // No pull-up: the stage ends with its "Hand <bot> a file" chip
+            // (or the "Before I start" card), and a -44 pt pull-up drew this
+            // line on top of it.
             .frame(maxWidth: .infinity)
-            .padding(.top, -44)
         } else {
             greeting
         }
@@ -1616,24 +1671,33 @@ private struct TerminalWorkingLine: View {
     }
 }
 
-/// The terminal view of a thread with no turns yet: the GIZZI CODE mark, the
-/// working folder and branch, and a hint, like the gizzi TUI's boot screen.
+/// A code thread with no turns yet: the GIZZI CODE mark, the working folder
+/// and branch, and a hint, like the gizzi TUI's boot screen. `terminal`
+/// draws it on the dark terminal surface; off, it is the Code look's page.
 private struct TerminalEmptyState: View {
     let folder: CodeFolderInfo?
+    var terminal: Bool = true
+
+    private var dim: Color { terminal ? TerminalInk.dim : Color("TextSecondary") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            GizziCodeWordmark(height: 15)
-                .environment(\.colorScheme, .dark)
-                .accessibilityLabel("Gizzi Code")
+            if terminal {
+                GizziCodeWordmark(height: 15)
+                    .environment(\.colorScheme, .dark)
+                    .accessibilityLabel("Gizzi Code")
+            } else {
+                GizziCodeWordmark(height: 15)
+                    .accessibilityLabel("Gizzi Code")
+            }
             if let folder {
                 Text(folder.branch.map { "\(folder.directory) · \($0)" } ?? folder.directory)
-                    .foregroundColor(TerminalInk.dim)
+                    .foregroundColor(dim)
                     .lineLimit(2)
                     .truncationMode(.head)
             }
             Text("Describe a task or ask about the code. The agent works in this thread.")
-                .foregroundColor(TerminalInk.dim)
+                .foregroundColor(dim)
         }
         .font(TerminalInk.small)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1729,6 +1793,33 @@ private struct TailFollowTracker18: ViewModifier {
             } action: { _, atBottom in
                 if atBottom { tail.reachedBottom() }
             }
+    }
+}
+
+/// Tap-off: a tap on empty page space puts the keyboard away. The layer
+/// sits BEHIND the page's content, so buttons and text fields keep their own
+/// taps and the field keeps focus when it is the one tapped.
+struct KeyboardTapOffLayer: View {
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// A scroll view's content with the tap-off layer behind it. A short page
+    /// still reaches the bottom of the visible area, so the empty space under
+    /// it takes the tap too (the content itself stays at the top).
+    func keyboardTapOffPage() -> some View {
+        ZStack(alignment: .top) {
+            Color.clear.containerRelativeFrame(.vertical)
+            self
+        }
+        .background { KeyboardTapOffLayer() }
     }
 }
 

@@ -1,0 +1,49 @@
+{
+  "actionMap": {
+    "a0": {
+      "kind": "action",
+      "plan": {
+        "steps": [
+          {
+            "type": "set",
+            "target": "$ca_pending",
+            "valueAST": {
+              "k": "Str",
+              "v": "apply"
+            }
+          }
+        ]
+      }
+    },
+    "a2": {
+      "kind": "action",
+      "plan": {
+        "steps": [
+          {
+            "type": "set",
+            "target": "$ca_pressed",
+            "valueAST": {
+              "k": "Str",
+              "v": "later"
+            }
+          }
+        ]
+      }
+    },
+    "a3": {
+      "kind": "action",
+      "plan": {
+        "steps": [
+          {
+            "type": "set",
+            "target": "$ca_pressed",
+            "valueAST": {
+              "k": "Str",
+              "v": "drop"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -109,15 +109,17 @@ struct MediaGenerateCard: View {
 
     @ObservedObject private var store = GenerationProgressStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The preview the card last drew as halftone (picture lane). Non-nil means
-    /// a halftone preview was showing, so the finish crossfades instead of blooming.
+    /// The preview the card last drew as blocks/dots (picture lane). Non-nil means
+    /// a preview was showing, so the finish crossfades instead of blooming.
     @State private var halftoneShown: UIImage?
     @State private var reveal: Reveal?
 
     struct Reveal: Equatable {
         let image: UIImage
         let style: DotFieldView.RevealStyle
-        static func == (a: Reveal, b: Reveal) -> Bool { a.image === b.image && a.style == b.style }
+        /// The sharp preview the crossfade starts from (H1: preview to final, not halftone to final).
+        var from: UIImage? = nil
+        static func == (a: Reveal, b: Reveal) -> Bool { a.image === b.image && a.style == b.style && a.from === b.from }
     }
 
     var body: some View {
@@ -140,7 +142,7 @@ struct MediaGenerateCard: View {
                 Color("FillNeutral")
                     .aspectRatio(Self.aspect(of: call) ?? 1, contentMode: .fit)
                     .frame(maxWidth: .infinity)
-                    .overlay { DotFieldView(mode: .reveal(reveal.image, reveal.style, duration: Self.revealSeconds)) }
+                    .overlay { DotFieldView(mode: .reveal(reveal.image, reveal.style, duration: Self.revealSeconds, from: reveal.from)) }
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
                     .accessibilityHidden(true)
@@ -192,7 +194,7 @@ struct MediaGenerateCard: View {
         if let url = call.attachedImageURL ?? Self.imageURL(in: call.output), let data = try? await ArtifactMediaLoader.data(for: url) { final = UIImage(data: data) }
         let style: DotFieldView.RevealStyle = halftoneShown != nil ? .crossfade : .cells
         guard let image = final ?? halftoneShown else { return }
-        reveal = Reveal(image: image, style: style)
+        reveal = Reveal(image: image, style: style, from: style == .crossfade ? halftoneShown : nil)
         onRevealing(true)
         // Runs on every exit, including a cancelled sleep, so the hold always lets go.
         defer {

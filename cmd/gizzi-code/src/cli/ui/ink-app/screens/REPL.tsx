@@ -369,6 +369,9 @@ import { useRateLimitWarningNotification } from './../hooks/notifs/useRateLimitW
 import { useDeprecationWarningNotification } from './../hooks/notifs/useDeprecationWarningNotification.tsx';
 import { useNpmDeprecationNotification } from './../hooks/notifs/useNpmDeprecationNotification.tsx';
 import { useSkillGrowthNotification } from '../hooks/notifs/useSkillGrowthNotification.js';
+import { TranscriptCardKeys, TranscriptCardHint } from '../components/TranscriptCardKeys.js';
+import type { AnswerAction as TranscriptCardAction } from '@/runtime/integrations/artifacts/answer-contract';
+import { useReadyInboxNotification } from '../hooks/notifs/useReadyInboxNotification.js';
 import { useIDEStatusIndicator } from './../hooks/notifs/useIDEStatusIndicator.tsx';
 import { useModelMigrationNotifications } from './../hooks/notifs/useModelMigrationNotifications.tsx';
 import { useCanSwitchToExistingSubscription } from './../hooks/notifs/useCanSwitchToExistingSubscription.tsx';
@@ -900,6 +903,8 @@ export function REPL({
   useDeprecationWarningNotification(mainLoopModel);
   useNpmDeprecationNotification();
   useSkillGrowthNotification();
+  useReadyInboxNotification();
+  const [cardPending, setCardPending] = useState<TranscriptCardAction | undefined>(undefined);
   useAntOrgWarningNotification();
   useInstallMessages();
   useChromeExtensionNotification();
@@ -5126,7 +5131,9 @@ export function REPL({
         jumpToNew(scrollRef.current);
       }} scrollable={<>
               <TeammateViewHeader />
+              <TranscriptCardKeys messages={displayedMessages} getPrompt={() => inputValueRef.current} submit={text => void onSubmit(text, { setCursorOffset: () => {}, clearBuffer: () => {}, resetHistory: () => {} })} active={!isLoading && !toolJSX && toolUseConfirmQueue.length === 0 && !isMessageSelectorVisible && !viewedAgentTask} pending={cardPending} setPending={setCardPending} />
               <Messages messages={displayedMessages} tools={tools} commands={commands} verbose={verbose} toolJSX={toolJSX} toolUseConfirmQueue={toolUseConfirmQueue} inProgressToolUseIDs={viewedTeammateTask ? viewedTeammateTask.inProgressToolUseIDs ?? new Set() : inProgressToolUseIDs} isMessageSelectorVisible={isMessageSelectorVisible} conversationId={conversationId} screen={screen} streamingToolUses={streamingToolUses} showAllInTranscript={showAllInTranscript} agentDefinitions={agentDefinitions} isLoading={isLoading} streamingText={isLoading && !viewedAgentTask ? visibleStreamingText : null} streamingTail={isLoading && !viewedAgentTask ? streamingTailText : null} isBriefOnly={viewedAgentTask ? false : isBriefOnly} unseenDivider={viewedAgentTask ? undefined : unseenDivider} scrollRef={isFullscreenEnvEnabled() ? scrollRef : undefined} trackStickyPrompt={isFullscreenEnvEnabled() ? true : undefined} cursor={cursor} setCursor={setCursor} cursorNavRef={cursorNavRef} />
+              <TranscriptCardHint messages={displayedMessages} pending={cardPending} />
               <AwsAuthStatusBox />
               {/* Hide the processing placeholder while a modal is showing —
                   it would sit at the last visible transcript row right above

@@ -58,6 +58,8 @@ enum SessionSyncEvent: Sendable {
     case paneRender(PaneRenderRequest)
     /// The conversation moved to a fresh session (context handoff).
     case handedOff(from: String, to: String)
+    /// A Code session's terminal changed model (`session.model_switch`).
+    case modelSwitch(TerminalModelSwitch)
 }
 
 private struct SessionSyncFrame: Decodable {
@@ -550,10 +552,14 @@ final class AgentChatClient: ObservableObject, @unchecked Sendable {
                         // Most of this stream is every session's reply text;
                         // only these frames get decoded.
                         guard line.hasPrefix("data:"),
-                              line.contains("pane_artifact_requested") || line.contains("pane_render_requested") || line.contains("handed_off")
+                              line.contains("pane_artifact_requested") || line.contains("pane_render_requested") || line.contains("handed_off") || line.contains("model_switch")
                                 || ScreenContextRequest.mayMatch(line) else { continue }
                         let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
                         guard let frame = try? decoder.decode(SessionSyncFrame.self, from: Data(payload.utf8)) else { continue }
+                        if frame.type == "model_switch" {
+                            if let event = TerminalModelSwitch.decode(frameJSON: Data(payload.utf8)) { continuation.yield(.modelSwitch(event)) }
+                            continue
+                        }
                         // capture_screen_context: answered here from the app's own
                         // view (ScreenContextResponder), on any chat screen running
                         // this stream; the responder takes each request once.

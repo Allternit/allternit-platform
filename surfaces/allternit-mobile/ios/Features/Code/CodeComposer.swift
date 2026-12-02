@@ -56,6 +56,7 @@ struct CodeLaunchComposer: View {
             CodePromptEdge(strong: isFocused, terminal: terminal, isRunning: isRunning, usage: lastRunUsage,
                            context: contextState,
                            showsMeter: contextBarRaw != CodeContextBarPosition.above.rawValue,
+                           sessionId: sessionId,
                            onPair: { showsPairing = true })
                 .zIndex(1)
             HStack(alignment: .bottom, spacing: 4) {
@@ -108,7 +109,12 @@ struct CodeLaunchComposer: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(dictation.isRecording ? "Stop voice input" : "Start voice mode")
                     // Play shows before typing starts and while a turn runs, never over a draft.
+                    // Play lives in the + sheet now; the button stays mounted, hidden.
                     WaitingGamesPlayButton(busy: isRunning, anytime: true, hidden: !trimmed.isEmpty)
+                        .opacity(0)
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     if isRunning, trimmed.isEmpty, let onStop {
                         Button(action: onStop) {
                             Image(systemName: "stop.fill")
@@ -164,14 +170,9 @@ struct CodeLaunchComposer: View {
             NavigationStack {
                 List {
                     if let context = contextState.breakdown { CodeContextRows(breakdown: context) }
-                    PlanUsageRows()
-                    Section("Context bar") {
-                        Picker("Position", selection: $contextBarRaw) {
-                            Text("Bottom").tag(CodeContextBarPosition.bottom.rawValue)
-                            Text("Above").tag(CodeContextBarPosition.above.rawValue)
-                        }
-                        .pickerStyle(.segmented)
-                    }
+                    UsageHybridSheetContent()
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowBackground(Color.clear)
                 }
                 .navigationTitle(contextState.breakdown == nil ? "Usage" : "Context and usage")
                 .navigationBarTitleDisplayMode(.inline)
@@ -236,26 +237,46 @@ private struct CodePromptEdge: View {
     @ObservedObject var context: CodeContextState
     /// False while the context bar sits above the prompt.
     var showsMeter: Bool = true
+    /// The thread's session: its runtime picks the chip's name and logo.
+    var sessionId: String? = nil
     var onPair: () -> Void = {}
 
     @StateObject private var modelStore = ModelStore.shared
     @StateObject private var environmentStore = EnvironmentStore.shared
     @ObservedObject private var relay = RuntimeRelayStore.shared
+    @ObservedObject private var registry = RuntimeRegistryStore.shared
+    @ObservedObject private var sessionsStore = ShellSessionsStore.shared
+    @ObservedObject private var terminalModel = TerminalModelStore.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showsRuntimeBrain = false
+    @State private var showsComputer = false
 
-    /// Cloud shows the runtime it runs on; local is "This computer".
+    /// Cloud shows the runtime it runs on; local is "This computer". Long
+    /// names are shortened ("Mac", "Cloud", "Mac 2") so the brain never clips.
     private var computerName: String {
         if environmentStore.environment == .cloud {
             guard let device = relay.activeDevice else { return "Cloud" }
-            return device.name.isEmpty ? "Allternit runtime" : device.name
+            return CodeComputerName.short(device, among: CodeComputers.list(relay.devices))
         }
         return "This computer"
     }
 
+    /// The session's runtime (FIX-1201 85): its registry entry, else Gizzi
+    /// (a terminal session, or one with no recorded runtime).
+    private var sessionRuntime: (id: String, name: String) {
+        let harness = sessionsStore.session(id: sessionId)?.sourceHarness
+        if let harness, harness != "gizzi-tui" {
+            let entry = registry.runtimes.first { $0.legacy?.harness == harness } ?? registry.runtime(harness)
+            if let entry { return (entry.id, entry.name) }
+            return (harness, harness)
+        }
+        return ("gizzi", "gizzi")
+    }
+
     /// This computer, on the top rule's right beside the model; opens the
-    /// environment sheet.
+    /// environment sheet. It gives up room first (priority below the chip).
     private var computerButton: some View {
-        Button { showsRuntimeBrain = true } label: {
+        Button { showsComputer = true } label: {
             HStack(spacing: 3) {
                 Image(systemName: environmentStore.environment == .cloud ? "cloud" : "desktopcomputer")
                     .font(.system(size: 12))
@@ -263,13 +284,14 @@ private struct CodePromptEdge: View {
                     .font(.system(size: 11, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 84, alignment: .leading)
+                    .frame(maxWidth: 64, alignment: .leading)
             }
             .foregroundColor(ink.secondary)
             .frame(minHeight: 36)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .layoutPriority(-1)
         .accessibilityLabel("Computer: \(computerName)")
     }
 
@@ -284,6 +306,10 @@ private struct CodePromptEdge: View {
 
     /// ChatComposer `modelPillLabel`: "Allternit Cloud · Kimi K3".
     private var modelLabel: String {
+        if terminalModel.isTerminal, terminalModel.sessionID == sessionId {
+            if terminalModel.switching { return "Switching…" }
+            if let current = terminalModel.current { return current.label }
+        }
         let name = ComposerModelLabel.label(modelStore)
         guard let provider = modelStore.selectedModel?.provider, !provider.isEmpty else { return name }
         let providerName = CodeProviderName.name(provider)
@@ -309,20 +335,32 @@ private struct CodePromptEdge: View {
             DashedHairline(strong: strong, terminal: terminal).frame(minWidth: 8)
             computerButton
             RuntimeBrainChip(
-                runtimeId: "gizzi",
-                runtimeName: "gizzi",
+                runtimeId: sessionRuntime.id,
+                runtimeName: sessionRuntime.name,
                 brainName: modelLabel,
                 state: chipState,
                 warning: chipState == .needsStep ? "Pair a computer" : nil,
                 action: { showsRuntimeBrain = true }
             )
+            .layoutPriority(1)
             DashedHairline(strong: strong, terminal: terminal).frame(width: 10)
         }
         .frame(height: 36)
         .padding(.bottom, -18)
         .task { modelStore.fetchModelsIfNeeded() }
+        .task(id: sessionId) { await terminalModel.load(sessionID: sessionId) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await terminalModel.load(sessionID: sessionId) } }
+        }
         .sheet(isPresented: $showsRuntimeBrain) {
-            CodeEnvironmentSheet(onPair: onPair, modelStore: modelStore)
+            // The same Runtime and Brain sheet the main composer chip opens.
+            RuntimeSheetView(botName: nil, onSetUp: { showsRuntimeBrain = false; onPair() }, terminalSessionId: sessionId)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(Color("BgPrimary"))
+        }
+        .sheet(isPresented: $showsComputer) {
+            CodeEnvironmentSheet(onPair: onPair)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -689,10 +727,6 @@ enum CodeWorktree {
 /// on, and "Pair or configure runtime…".
 private struct CodeEnvironmentSheet: View {
     let onPair: () -> Void
-    /// Set when opened from the prompt chip: adds the brain row and the
-    /// "Runtime and brain" title. Code's own stores only, never chat's.
-    var modelStore: ModelStore? = nil
-    @State private var showsModels = false
     @StateObject private var environmentStore = EnvironmentStore.shared
     @ObservedObject private var relay = RuntimeRelayStore.shared
     @ObservedObject private var startStore = SessionStartStore.shared
@@ -701,22 +735,6 @@ private struct CodeEnvironmentSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                if let modelStore {
-                    Text("Runtime and brain")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(Color("TextPrimary"))
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 8)
-                        .accessibilityAddTraits(.isHeader)
-                    section("Brain")
-                    row(
-                        icon: "sparkles",
-                        title: ComposerModelLabel.label(modelStore),
-                        subtitle: "The model Code runs with",
-                        selected: false
-                    ) { showsModels = true }
-                    Divider().padding(.vertical, 6)
-                }
                 section("This computer")
                 row(
                     icon: "desktopcomputer",
@@ -734,7 +752,7 @@ private struct CodeEnvironmentSheet: View {
                 } else {
                     // The shared device list's rows (Start anywhere D1): same icon and
                     // "Online now" / "Asleep · last seen …" / "Wakes when you send" words.
-                    ForEach(relay.devices) { device in
+                    ForEach(CodeComputers.list(relay.devices)) { device in
                         let shared = StartDeviceRows.row(for: device, presence: startStore.presence[device.id])
                         row(
                             icon: shared.icon,
@@ -769,7 +787,7 @@ private struct CodeEnvironmentSheet: View {
                 row(
                     icon: "plus",
                     title: "Pair or configure runtime…",
-                    subtitle: relay.devices.isEmpty ? (relay.lastError ?? "Cloud environments need a cloud computer or a paired runtime") : nil,
+                    subtitle: CodeComputers.list(relay.devices).isEmpty ? (relay.lastError ?? "Cloud environments need a cloud computer or a paired runtime") : nil,
                     selected: false
                 ) {
                     dismiss()
@@ -781,9 +799,6 @@ private struct CodeEnvironmentSheet: View {
         }
         .background(Color("BgPanel"))
         .task { await startStore.refresh() }
-        .sheet(isPresented: $showsModels) {
-            if let modelStore { ModelPickerSheet(modelStore: modelStore) }
-        }
     }
 
     private func section(_ title: String) -> some View {
@@ -933,5 +948,30 @@ private struct CodePermissionSheet: View {
         .padding(.horizontal, 10)
         .padding(.top, 24)
         .background(Color("BgPanel"))
+    }
+}
+
+/// A short computer name for tight lines: "Mac", "iPhone", "PC", "Cloud",
+/// else the first word; a number follows when two computers share the short
+/// name ("Mac 2"). The full name stays in the accessibility label and sheets.
+enum CodeComputerName {
+    static func short(_ device: RelayRuntimeDevice, among devices: [RelayRuntimeDevice]) -> String {
+        let base = baseName(device)
+        let same = devices.filter { baseName($0) == base }
+        guard same.count > 1, let index = same.firstIndex(where: { $0.id == device.id }) else { return base }
+        return "\(base) \(index + 1)"
+    }
+
+    private static func baseName(_ device: RelayRuntimeDevice) -> String {
+        let full = device.displayName
+        let label = "\(full) \(device.platform ?? "") \(device.runtimeType)".lowercased()
+        if label.contains("cloud") { return "Cloud" }
+        if label.contains("iphone") { return "iPhone" }
+        if label.contains("ipad") { return "iPad" }
+        if label.contains("mac") || label.contains("darwin") { return "Mac" }
+        if label.contains("windows") || label.contains("win32") { return "PC" }
+        if label.contains("linux") { return "Linux" }
+        let first = full.split(separator: " ").first.map(String.init) ?? full
+        return String(first.prefix(10))
     }
 }

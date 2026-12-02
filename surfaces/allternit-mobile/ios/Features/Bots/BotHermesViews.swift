@@ -71,10 +71,7 @@ struct BotSummaryTiles: View {
     private func tile(_ title: String, icon: String, value: String?, route: BotRoute) -> some View {
         Button { navigator.open(route) } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 17))
-                    .foregroundColor(Color("TextSecondary"))
-                    .accessibilityHidden(true)
+                BotGlyphTile(systemImage: icon, size: 30)
                 Text(title)
                     .font(.body.weight(.semibold))
                     .foregroundColor(Color("TextPrimary"))
@@ -136,7 +133,7 @@ struct BotUsagePage: View {
     @StateObject private var model = BotSummaryModel()
 
     var body: some View {
-        List {
+        BotDockList(title: "Usage") {
             switch model.phase {
             case .loading:
                 HStack(spacing: 10) {
@@ -176,11 +173,6 @@ struct BotUsagePage: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Color("BgPrimary"))
-        .navigationTitle("Usage")
-        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load(botId: bot.id) }
         .task { await model.load(botId: bot.id) }
     }
@@ -206,7 +198,7 @@ enum BotMapOpen {
             return { navigator.open(.chat(botId: bot.id, sessionId: ref)) }
         case "routine": return { navigator.open(.routines(bot.id)) }
         case "skill": return { navigator.open(.skills(bot.id)) }
-        case "artifact": return { navigator.open(.botHome(bot.id, .artifacts)) }
+        case "artifact": return { navigator.open(.artifacts(bot.id)) }
         case "soul": return { navigator.open(.soul(bot.id)) }
         default: return nil
         }
@@ -236,4 +228,111 @@ struct StoredMemorySizes: View {
         if let s = summary?.skills, let on = s.on, let total = s.total { rows.append(("Skills", "\(on) of \(total) on")) }
         return rows
     }
+}
+
+// MARK: - Runtime · brain row (FEEDBACK 94)
+
+/// The bot's runtime · brain, as the composer chip shows it (runtime logo, name,
+/// brain). Tapping opens the same RuntimeSheetView the composer chip opens,
+/// scoped to this bot, so the old plain "Model" row is gone from the bot page
+/// and the bot's settings.
+struct BotRuntimeBrainRow: View {
+    let bot: AgentRecord
+    /// The bot page's rows draw their own hairline and padding; a List row does not.
+    var inCard = false
+    var last = false
+
+    @ObservedObject private var registry = RuntimeRegistryStore.shared
+    @ObservedObject private var hubStore = AgentHubStore.shared
+    @State private var isPresented = false
+    @State private var isSetUpPresented = false
+
+    private var agent: AgentRecord { hubStore.agent(withId: bot.id) ?? bot }
+    private var vendor: String? { BotBrainPickerSheet.connectedVendor(agent) }
+
+    private var brain: [String: JSONValue] {
+        var initial = agent.config?["botBrain"]?.jObject ?? [:]
+        if initial["modelRef"] == nil, !agent.model.isEmpty, !agent.provider.isEmpty {
+            initial["modelRef"] = .object(["providerID": .string(agent.provider), "modelID": .string(agent.model)])
+        }
+        return RuntimeRegistry.resolveRuntime(initial, in: registry.runtimes)
+    }
+
+    private var runtimeId: String { brain["runtime"]?.jString ?? "allternit" }
+    private var runtimeName: String { RuntimeRegistry.get(runtimeId, in: registry.runtimes)?.name ?? "Allternit" }
+    private var brainName: String {
+        if let vendor { return "Run by \(vendor)" }
+        let id = brain["modelRef"]?.jObject?["modelID"]?.jString ?? agent.model
+        let short = id.split(separator: "/").last.map(String.init) ?? id
+        return short.isEmpty ? "Default" : short
+    }
+
+    var body: some View {
+        Button { Haptics.selection(); isPresented = true } label: {
+            HStack(spacing: 12) {
+                ModelProviderMark(providerId: runtimeId, size: 24)
+                Text(runtimeName)
+                    .font(.system(size: 16))
+                    .foregroundColor(Color("TextPrimary"))
+                    .lineLimit(1)
+                Rectangle().fill(Color("BorderSubtle")).frame(width: 1, height: 14)
+                Text(brainName)
+                    .font(.system(size: 14))
+                    .foregroundColor(Color("TextTertiary"))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextTertiary"))
+            }
+            .padding(.horizontal, inCard ? 14 : 0)
+            .frame(minHeight: inCard ? 50 : 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) {
+            if inCard && !last { Rectangle().fill(Color("BorderSubtle")).frame(height: 1) }
+        }
+        .accessibilityLabel("Runtime and brain: \(runtimeName), \(brainName)")
+        .accessibilityHint("Opens runtime, brain and bot")
+        .task { registry.refreshIfNeeded() }
+        .sheet(isPresented: $isPresented) {
+            RuntimeSheetView(target: .agent(agent), botName: agent.botDisplayName,
+                             lockedVendor: vendor, onSetUp: { isSetUpPresented = true })
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(Color("BgPrimary"))
+        }
+        .sheet(isPresented: $isSetUpPresented) {
+            NavigationStack { ConnectionsSettingsView() }
+        }
+    }
+}
+
+// MARK: - Bot page docking titles (FEEDBACK 95)
+
+/// A 404 on a bot's memory, workspace or desktop status means "nothing there
+/// yet": the page shows its empty state, never an error card.
+func botPageIsMissing(_ error: Error) -> Bool {
+    if case APIError.httpError(let status, _) = error { return status == 404 }
+    return false
+}
+
+/// A bot sub-page's list with the shared dot-word title (letter-scroll + shimmer dock).
+struct BotDockList<Content: View>: View {
+    let title: String
+    var grouped = true
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        DockingTitleList(title: title, grouped: grouped) { content() }
+    }
+}
+
+/// The animated Settings icon tile (FEEDBACK 96) for bot rows and tiles.
+struct BotGlyphTile: View {
+    let systemImage: String
+    var size: CGFloat = 30
+    var body: some View { SettingsIconTile(systemImage: systemImage, size: size) }
 }

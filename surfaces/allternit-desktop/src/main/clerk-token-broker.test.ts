@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { ClerkTokenBroker } from './clerk-token-broker.js';
+import { ClerkTokenBroker, cloudSessionState, RECONNECT_AFTER_FAILURES } from './clerk-token-broker.js';
 
 const expiryOf = (token: string) => Number(token.split(':')[1]);
 
@@ -53,26 +53,89 @@ describe('ClerkTokenBroker', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('backs off exponentially after failures and resets on success', async () => {
+  it('backs off exponentially from 30s after failures and resets on success', async () => {
     let t = 0;
     const onFailure = vi.fn();
     const refresh = vi.fn((): Promise<string> => Promise.reject(new Error('Clerk session timed out')));
     const broker = new ClerkTokenBroker({ refresh, expiresAt: expiryOf, now: () => t, onFailure });
 
     await expect(broker.get(100)).resolves.toBeNull();
-    expect(onFailure).toHaveBeenLastCalledWith(expect.any(Error), 60_000);
+    expect(onFailure).toHaveBeenLastCalledWith(expect.any(Error), 30_000);
     // Inside the backoff: no new attempt, answers immediately.
-    t = 30_000;
+    t = 15_000;
     await expect(broker.get(100)).resolves.toBeNull();
     expect(refresh).toHaveBeenCalledTimes(1);
+    expect(broker.snapshot()).toMatchObject({ usable: false, failures: 1, retryAt: 30_000 });
 
-    t = 61_000;
+    t = 31_000;
     await broker.get(100);
-    expect(onFailure).toHaveBeenLastCalledWith(expect.any(Error), 120_000);
+    expect(onFailure).toHaveBeenLastCalledWith(expect.any(Error), 60_000);
 
-    t = 61_000 + 120_001;
+    t = 31_000 + 60_001;
     refresh.mockImplementationOnce(() => Promise.resolve('ok:99999999'));
     await expect(broker.get(100)).resolves.toBe('ok:99999999');
+    expect(broker.snapshot()).toMatchObject({ usable: true, failures: 0, retryAt: null });
+  });
+
+  it('caps the default backoff at 5 minutes (was a 15-minute null window)', async () => {
+    let t = 0;
+    const onFailure = vi.fn();
+    const broker = new ClerkTokenBroker({
+      refresh: () => Promise.reject(new Error('down')),
+      expiresAt: expiryOf,
+      now: () => t,
+      onFailure,
+    });
+    for (let i = 0; i < 6; i++) {
+      await broker.get(0);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      t += 60 * 60_000;
+    }
+    expect(onFailure.mock.calls.map((c) => c[1])).toEqual([30_000, 60_000, 120_000, 240_000, 300_000, 300_000]);
+  });
+
+  it('retries on its own after the backoff and recovers without a caller asking', async () => {
+    vi.useFakeTimers();
+    const fresh = `ok:${Date.now() + 10 * 60_000}`;
+    let calls = 0;
+    const refresh = vi.fn((): Promise<string> => (calls++ === 0 ? Promise.reject(new Error('Clerk session timed out')) : Promise.resolve(fresh)));
+    const onChange = vi.fn();
+    const broker = new ClerkTokenBroker({ refresh, expiresAt: expiryOf, retryInBackground: () => true, onChange });
+    await broker.get(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(broker.snapshot().failures).toBe(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(broker.snapshot()).toMatchObject({ usable: true, failures: 0 });
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  it('does not retry in the background when not allowed (signed out)', async () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn((): Promise<string> => Promise.reject(new Error('down')));
+    const broker = new ClerkTokenBroker({ refresh, expiresAt: expiryOf, retryInBackground: () => false });
+    await broker.get(0);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('reset forgets the token, failures and the scheduled retry', async () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn((): Promise<string> => Promise.reject(new Error('down')));
+    const broker = new ClerkTokenBroker({ refresh, expiresAt: expiryOf, retryInBackground: () => true });
+    await broker.get(0);
+    await vi.advanceTimersByTimeAsync(0);
+    broker.reset();
+    expect(broker.snapshot()).toEqual({ usable: false, refreshing: false, failures: 0, retryAt: null });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands every stored token to onToken (to keep its session id)', () => {
+    const onToken = vi.fn();
+    const broker = new ClerkTokenBroker({ refresh: never, expiresAt: expiryOf, now: () => 0, onToken });
+    broker.remember('a:100000');
+    expect(onToken).toHaveBeenCalledWith('a:100000');
   });
 
   it('caps the backoff', async () => {
@@ -92,5 +155,24 @@ describe('ClerkTokenBroker', () => {
     }
     const waits = onFailure.mock.calls.map((c) => c[1]);
     expect(Math.max(...waits)).toBe(15 * 60_000);
+  });
+});
+
+describe('cloudSessionState', () => {
+  it('is signed_out without a paired device, whatever the token says', () => {
+    expect(cloudSessionState({ paired: false, usable: true, failures: 0 })).toBe('signed_out');
+  });
+
+  it('is signed_in with a usable token', () => {
+    expect(cloudSessionState({ paired: true, usable: true, failures: 5 })).toBe('signed_in');
+  });
+
+  it('is renewing (never signed_out) while a paired device has no token yet', () => {
+    expect(cloudSessionState({ paired: true, usable: false, failures: 0 })).toBe('renewing');
+    expect(cloudSessionState({ paired: true, usable: false, failures: RECONNECT_AFTER_FAILURES - 1 })).toBe('renewing');
+  });
+
+  it('asks for a reconnect once refresh has failed repeatedly', () => {
+    expect(cloudSessionState({ paired: true, usable: false, failures: RECONNECT_AFTER_FAILURES })).toBe('reconnect');
   });
 });

@@ -163,7 +163,7 @@ final class AppModeStore: ObservableObject {
             shell = .code
         } else if launchArgumentEnabled("browser") || launchArgumentEnabled("open-aci") {
             shell = .aci
-        } else if launchArgumentEnabled("bots") || launchArgumentEnabled("open-bots") {
+        } else if launchArgumentEnabled("bots") || launchArgumentEnabled("open-bots") || launchArgumentEnabled("open-bot-detail") {
             shell = .bots
         } else if let saved = defaults.string(forKey: Self.shellStorageKey).flatMap(ShellMode.init(rawValue:)) {
             shell = saved
@@ -187,10 +187,13 @@ final class AppModeStore: ObservableObject {
     }
 
     /// Mode dial: switch modes and open the mode's root section.
+    /// Picking any mode, the current one included, lands on that mode's root:
+    /// the shell clears its open session, artifact and overview on `.shellModeReset`.
     func setShellMode(_ next: ShellMode) {
         shellMode = next
         activeTab = next.rootTab
         if mode != next.appMode { mode = next.appMode }
+        NotificationCenter.default.post(name: .shellModeReset, object: nil)
     }
 
     /// Open a section. A mode's own section (Chats, Bots, Code, ACI) moves
@@ -259,4 +262,9 @@ enum AutomationKind: String, CaseIterable {
     case cron = "Cron"
     case routines = "Routines"
     case loops = "Loops"
+}
+
+extension Notification.Name {
+    /// Posted by `AppModeStore.setShellMode`; WorkspaceShell clears pushed pages.
+    static let shellModeReset = Notification.Name("com.allternit.shellModeReset")
 }

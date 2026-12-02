@@ -7,7 +7,13 @@ Code has two kinds of session. A **Code session** is a conversation with an agen
 
 ## Terminal mode
 
-Terminal mode is the regular Code view with a terminal session where the thread was. Turn it on with **Terminal** in the status row under the prompt. While it is on, that button reads **Thread**: press it to go back to the thread. The icon at the top right of the session does the same: it switches between the thread and Terminal, like the bottom-right control. A terminal session's card in the Code overview, and the session panel's **Terminal** row, turn it on too.
+Terminal mode is the regular Code view with a terminal session where the thread was. Turn it on with the **Code / Terminal** icon at the top right. It switches between the thread and Terminal. The old **›_ Terminal** switch under the prompt is gone. **View** in the session's **⌄ More options** menu does the same, and so does a terminal session's card in the Code overview.
+
+## The top right of Code
+
+On the Code home, the top right has three bare icons, with no capsule: **Sessions** (the Code sessions overview), **Code / Terminal** (a menu to switch) and **Pages** (Projects, Library and Automation, the same views as the rail rows). **What's new** sits right-aligned under them. On a phone these icons are not shown.
+
+In a session, the top right is **Sessions · Activity · Panes**, and the left is the session name: click it to rename, or open **⌄ More options** for Open in, Share, Fork, View and the rest. There is no line under the header. See [Session panel](/code/session-panel).
 
 - **The session line** at the top shows the session's name, then `zsh` and the repo and branch for a shell, or the bot's address for a Terminal bot. With the left rail collapsed, it starts after the window's back, forward and sidebar buttons.
 - **The session** fills the rest of the view. On Desktop it is always dark, in light and dark mode, like the terminal cards in the Code overview. The prompt and status row sit on the same dark surface, and the prompt's dashed frame stays visible on it.
@@ -19,7 +25,7 @@ Terminal mode is the regular Code view with a terminal session where the thread 
 
 ## Switching sessions
 
-The session switcher sits at the top right of the Code view, in the session header (or, before the first message, in the tools at the top right). It follows the mode:
+The **Sessions** icon sits at the top right of the Code view, in the session header (or, before the first message, in the tools at the top right). In a thread it opens the Code sessions overview. In Terminal mode the session switcher lists terminals:
 
 | Mode | Button | Lists |
 | --- | --- | --- |
@@ -29,6 +35,8 @@ The session switcher sits at the top right of the Code view, in the session head
 **See all** at the bottom opens the Code overview on that kind, in **List**, **Grid** or **Deck**. See [Session overview](/guides/session-overview).
 
 On a phone, the count button in the header does the same: in the terminal it opens the overview on **Terminal sessions**.
+
+The chip next to the prompt shows the model the terminal really ran (the model on the last reply), or **Terminal's model** before the first run. It opens the same runtime sheet as Home.
 
 On a phone, the terminal is always one shell at a time with a strip of tabs. See [Code on a phone](/code/on-a-phone#terminal).
 
@@ -91,7 +99,7 @@ Directly under the line is the status row:
 
 Under the status row, a usage line shows the last run: tokens in and out, the cached share and the cost, such as `52.8k in · 152 out · 88% cached · $0.03`. A phone leaves out tokens out. It shows only what the provider reported, and it hides when there is no run yet.
 
-**Context bar position.** Click the context meter to open the usage panel, then set **Context bar** to **Bottom** (the blocks in the status row, the default) or **Above** (a thin bar on its own line just above the prompt, with the percent at its end). The bar turns amber at 75% and red at 90%, and a plan limit near its end also colors it. Click the bar to open the same panel. The choice is kept on this device.
+The usage sheet is the same card as the Usage page. It no longer has a **Context bar** setting. See [Usage and billing](/guides/usage-and-billing#the-usage-card).
 
 Before a session starts, the computer and repo open pickers. In a running session the repo and branch are plain text, because the session's folder is fixed. Chat and other modes keep the rounded composer.
 
@@ -106,7 +114,8 @@ Code mode can show the same moving background as bot chats. Each workspace can h
 ## For developers
 
 - Terminal mode: `src/views/code/CodeTerminalCanvas.tsx` and `code-terminal.css` (`.code-terminal-dark`, `.code-terminal-session-line`). On Desktop it renders the session line, then one `TerminalSurface` (dark scheme), or `BotSession` (the bot's `PaneMirrorView`) after a `factory-attach-pane` request. CodeCanvas renders it in place of the thread and keeps the session header, prompt and status row; the prompt dock gets `.code-terminal-dark` while it is open. With no runtime (`useRuntimeAvailable`) it shows **Not connected**.
-- Open state and input: `useCodeTerminalStore` in `src/views/code/code-terminal.store.ts` (`open`, `toggle`, `openCodeTerminal()`, `sendInput`). The open session sets `sendInput`; `handleSend` in `CodeCanvas.tsx` hands the prompt to it (shell: `sendTerminalInput(id, text + "\r")`; bot: `sendPaneInput` via `terminalDataToPaneInput`). The status row's `code-bottom-status-terminal` button (`CodeTerminalButton`) toggles it and reads **Thread** while open. Factory bot attach (`src/components/factory/pane/attach.ts`) and `MultiTabTerminal` call `openCodeTerminal()`.
+- Open state and input: `useCodeTerminalStore` in `src/views/code/code-terminal.store.ts` (`open`, `toggle`, `openCodeTerminal()`, `sendInput`). The open session sets `sendInput`; `handleSend` in `CodeCanvas.tsx` hands the prompt to it (shell: `sendTerminalInput(id, text + "\r")`; bot: `sendPaneInput` via `terminalDataToPaneInput`). The Code / Terminal icon in `CodeTopIcons` toggles it. `CodeTerminalButton` is no longer in the status row. Factory bot attach (`src/components/factory/pane/attach.ts`) and `MultiTabTerminal` call `openCodeTerminal()`.
+- Top icons: `src/views/code/CodeTopIcons.tsx` is the one shared cluster for the Code home and the session (38 px hit areas, aria-labels, the Pages menu and the Code / Terminal toggle). The session title and **More options** are `CodeSessionTitle` in `CodeSessionSwitcher.tsx`.
 - Session switcher: `src/views/code/CodeSessionSwitcher.tsx` (`code-session-switcher`). It reads `useCodeTerminalStore.open` for the kind, lists `useModeOverview("code")` rows, sets `useCodeTerminalStore.botId` for a Terminal bot with a live pane (else `openOverviewItem`), and **See all** calls `rememberOverviewLayout("desktop:code", layout)`, sets `useCodeOverviewKind` and opens `code-threads`. It sits in `CodeSessionHeader` and, before the header shows, in `CodeTopRightTools` (`code-top-right-tools`, `CodeThreadView.tsx`) with the session toolbar (`CodeSessionLauncher placement="inline"`) or the canvas toggle. `CodeTopRightTools` publishes its width as `--code-floating-tools-w`, which the session line uses as right padding. Phone: `PhoneOverviewButton kind`.
 - Terminal hygiene: `UnifiedTerminal.tsx` drops xterm report replies (CPR, DA, OSC colour) unless the view is the focused interactive one and not replaying scrollback. `UnifiedTerminal.tsx` and `CodeTerminalCanvas.tsx` reuse an existing idle shell for the place before starting one. Names come from `src/lib/sessions/session-display-title.ts`. Delete and Close use the shared hold-to-confirm button.
 - Collapsed rail: `.code-terminal-session-line[data-at-top]` (launchpad) and `CodeSessionHeader` pad by `--titlebar-controls-w` under `[data-rail-collapsed=true]`.
@@ -115,6 +124,6 @@ Code mode can show the same moving background as bot chats. Each workspace can h
 - The `<ConsoleDrawer />` mount in `src/shell/ShellApp.tsx` is commented out, not deleted.
 - Mounts: `src/views/code/CodeCanvas.tsx` (launchpad and conversation). Both drop their padding while `terminalCanvasOpen` is true; the docked `CodeSessionPanel` stays available.
 - iPhone app: `surfaces/allternit-mobile/ios/Features/Code/CodeComposer.swift` (`CodePromptEdge`, `CodeContextBar`, `CodeRunUsage`). Usage comes from the chat stream's finish frame, so the app shows it only for runs in the open session, not for threads loaded from history. The preference is `allternit-code-composer-context-bar`.
-- Prompt: `src/views/chat/ChatComposer.tsx`, `codeTerminal` branch. `composer-terminal-line` stacks `composer-terminal-edge` (the frame's top edge, drawn in segments so a background shows through: `composer-terminal-cache`, then `model-picker-trigger`), `composer-terminal-input` (attach, text, voice, run), `composer-compact-controls` (the status row) and `composer-terminal-usage`. The last run's numbers come from the newest `metadata.telemetry` in the session (`src/views/code/code-composer-status.tsx`), and the position preference is `useCodeComposerPrefs` (`allternit-code-composer-v1`). `ComposerContextBar` in `src/components/usage/ContextUsage.tsx` replaces `ComposerUsageMeter` when it is **Above**, and both take `panelFooter` for `ContextBarPlacement`. `bottomDockContent` fills its left side (`CodeBottomStatusBar` with `CodeWorkspaceBar` as `leading`), and `bottomDockTrailing` its right end (`CodeTerminalButton`). The textarea auto-grows from 24 to 200 px.
+- Prompt: `src/views/chat/ChatComposer.tsx`, `codeTerminal` branch. `composer-terminal-line` stacks `composer-terminal-edge` (the frame's top edge, drawn in segments so a background shows through: `composer-terminal-cache`, then `model-picker-trigger`), `composer-terminal-input` (attach, text, voice, run), `composer-compact-controls` (the status row) and `composer-terminal-usage`. The last run's numbers come from the newest `metadata.telemetry` in the session (`src/views/code/code-composer-status.tsx`), and the position preference is `useCodeComposerPrefs` (`allternit-code-composer-v1`). `ComposerContextBar` in `src/components/usage/ContextUsage.tsx` replaces `ComposerUsageMeter` when it is **Above**, and both take `panelFooter` for `ContextBarPlacement`. `bottomDockContent` fills its left side (`CodeBottomStatusBar` with `CodeWorkspaceBar` as `leading`), and `bottomDockTrailing` its right end. The textarea auto-grows from 24 to 200 px.
 - Agent composer: `src/lib/terminal/agent-frame.ts` reads the visible rows of the terminal and returns an `AgentFrame` (`agent`, `hideFrom`, `status`, `dialog`, `mode`) or `null` for an unrecognised screen; `agentNameFrom` names the agent from the screen or terminal title. `src/views/code/agent-composer.tsx` draws the status chip, Stop, the dialog buttons and the mode button, and the composer placeholder. The Swift and Kotlin ports (`Features/Code/AgentFrame.swift`, `feature/code/.../AgentFrame.kt`) are checked against the shared fixture corpus in `surfaces/allternit-mobile/agent-frame-fixtures/`; the TypeScript fixtures are `src/lib/terminal/__fixtures__/agent-frame/`.
 - Terminals menu, cards and On this Mac: `src/views/code/terminal-sessions.store.ts` (`useTerminalSessions`, `useTerminalSessionsPolling`, `selectAgentFor`, `selectExternalSessions`), `src/lib/agents/live-sessions-api.ts` (`listLiveSessions`, `adopt`, `getAdoptJob`), `src/components/session-overview/TerminalPreview.tsx` and `src/views/code/OnThisComputerRows.tsx`. Terminals are paired with Terminal bot panes by `pane_id` on `/terminal/list`.

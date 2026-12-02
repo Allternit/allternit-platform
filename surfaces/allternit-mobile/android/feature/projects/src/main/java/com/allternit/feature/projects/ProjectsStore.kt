@@ -55,12 +55,13 @@ data class LibraryProject(
     val nextAction: String? = null,
     val closed: Boolean = false,
 ) {
+    val canonicalProjectId: String get() = workspaceRowId ?: nativeId
     val id: String get() = "${mode.raw}:$nativeId"
     val workspaceKey: String get() = "${mode.raw}-$nativeId"
 }
 
 /** A session linked to a project (iOS LinkedSessionList row). */
-data class ProjectSession(val id: String, val name: String, val updatedAt: Long, val projectId: String?, val workspaceId: String?)
+data class ProjectSession(val id: String, val name: String, val updatedAt: Long, val projectId: String?, val workspaceId: String?, val originSurface: String = "chat", val threadId: String? = null)
 
 private fun plural(n: Int, one: String) = "$n $one${if (n == 1) "" else "s"}"
 
@@ -100,7 +101,7 @@ class ProjectsLibraryStore(private val context: Context) {
             if (meta.str("projectRole") == "coordinator") return@mapNotNull null
             ProjectSession(
                 id, o.str("name")?.takeIf { it.isNotBlank() } ?: "", parseTime(o.str("updated_at") ?: o.str("updatedAt")),
-                o.str("project_id") ?: meta.str("project_id") ?: meta.str("projectId"), meta.str("workspaceId"),
+                o.str("projectId") ?: o.str("project_id") ?: meta.str("project_id") ?: meta.str("projectId"), meta.str("workspaceId"), o.str("originSurface") ?: meta.str("originSurface") ?: "chat", o.str("threadId") ?: meta.str("threadId"),
             )
         }
         sessions = sessionRows
@@ -150,11 +151,47 @@ class ProjectsLibraryStore(private val context: Context) {
                 state = status.str("state"), nextAction = status.str("next_action"), closed = status.str("lifecycle") == "closed",
             )
         }
+        // No computer: the projects on the account still list (and a new one lands there), so Create always works.
+        val known = (chats + ws + botItems).map { it.id }.toSet()
+        val onAccount = if (noComputer) accountProjects().filter { it.id !in known } else emptyList()
         // iOS order: chats + code + design + bots.
-        projects = chats + ws.filter { it.mode == ProjectMode.Code } + ws.filter { it.mode == ProjectMode.Design } + botItems
+        val workspaceIds = ws.map { it.canonicalProjectId }.toSet()
+        projects = (chats.filter { it.canonicalProjectId !in workspaceIds } + ws.filter { it.mode == ProjectMode.Code } + ws.filter { it.mode == ProjectMode.Design } + botItems + onAccount)
+            .distinctBy { it.canonicalProjectId }
         failures = errors
         loading = false
         loaded = true
+    }
+
+    /** Live account projects (kind chat / code / design / bot), by the cloud-api `account-projects` rows. */
+    private suspend fun accountProjects(): List<LibraryProject> =
+        (LibraryNet.account("GET") as? ApiResult.Ok)?.value.listUnder("projects").mapNotNull { o ->
+            if (o.str("deleted_at") != null) return@mapNotNull null
+            val id = o.str("id") ?: return@mapNotNull null
+            val mode = when (o.str("kind")) { "code" -> ProjectMode.Code; "design" -> ProjectMode.Design; "bot", "bots" -> ProjectMode.Bot; else -> ProjectMode.Chat }
+            LibraryProject(
+                mode, id, o.str("title") ?: "Untitled project", o.str("description"), isFavorite = false, isArchived = false,
+                updatedAt = parseTime(o.str("updated_at")), createdAt = parseTime(o.str("created_at")),
+                countLine = if (mode == ProjectMode.Bot) "Runs when a computer connects" else "Files and runs need a computer", instructions = o.str("instructions"),
+            )
+        }
+
+    private fun noComputerGate(r: ApiResult<*>) = r is ApiResult.HttpError && (r.status == 503 || com.allternit.core.api.NoComputerRule.isGate(r))
+
+    /** A plan chat with no computer is first-class: the project goes on the account and moves onto a computer when one connects. */
+    private suspend fun createOnAccount(mode: ProjectMode, title: String, description: String?): Result<LibraryProject>? {
+        val kind = when (mode) { ProjectMode.Code -> "code"; ProjectMode.Design -> "design"; ProjectMode.Bot -> "bot"; else -> "chat" }
+        val r = LibraryNet.account("POST", "", buildJsonObject {
+            put("kind", kind); put("title", title); description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
+            if (mode == ProjectMode.Bot) description?.takeIf { it.isNotBlank() }?.let { put("instructions", it) }
+            putJsonObject("metadata") {}
+        })
+        val body = (r as? ApiResult.Ok)?.value.obj
+        val id = body.child("project").str("id") ?: body.str("id") ?: return null
+        load()
+        val now = System.currentTimeMillis()
+        return Result.success(projects.firstOrNull { it.mode == mode && it.nativeId == id }
+            ?: LibraryProject(mode, id, title, description, false, false, now, now, "Files and runs need a computer"))
     }
 
     // MARK: Create (iOS createProject per mode)
@@ -162,7 +199,8 @@ class ProjectsLibraryStore(private val context: Context) {
     suspend fun createChat(title: String, description: String?): Result<LibraryProject> {
         val r = LibraryNet.send("POST", "cowork/projects", buildJsonObject { put("title", title); description?.let { put("description", it) } })
         val id = (r as? ApiResult.Ok)?.value.obj.child("project").str("id") ?: (r as? ApiResult.Ok)?.value.obj.str("id")
-            ?: return Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
+            ?: return (if (noComputerGate(r)) createOnAccount(ProjectMode.Chat, title, description) else null)
+                ?: Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
         load()
         return Result.success(projects.firstOrNull { it.mode == ProjectMode.Chat && it.nativeId == id }
             ?: LibraryProject(ProjectMode.Chat, id, title, description, false, false, System.currentTimeMillis(), System.currentTimeMillis(), "0 threads"))
@@ -178,21 +216,28 @@ class ProjectsLibraryStore(private val context: Context) {
             putJsonObject("settings") { put("context", "") }
         })
         val rowId = (r as? ApiResult.Ok)?.value.obj.str("projectId")
-            ?: return Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
+            ?: return (if (noComputerGate(r)) createOnAccount(mode, title, description) else null) ?: Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
         load()
         return Result.success(projects.firstOrNull { it.mode == mode && it.nativeId == nativeId }
             ?: LibraryProject(mode, nativeId, title, description, false, false, now, now, if (mode == ProjectMode.Code) "0 sessions" else "0 threads", workspaceRowId = rowId))
     }
 
-    /** Bots without a computer go to the account store (cloud-api `account-projects`, kind bot). */
-    suspend fun createAccountBot(title: String, brief: String?): Result<Unit> {
-        val r = com.allternit.core.api.ApiCall.execute(
-            LibraryNet.okHttp, com.allternit.core.api.ApiJson.default,
-            com.allternit.core.api.ApiCall.request("POST", LibraryNet.config.cloudBaseUrl.newBuilder().addPathSegments("api/v1/account-projects").build(),
-                buildJsonObject { put("kind", "bot"); put("title", title); brief?.let { put("instructions", it) } }.toString()),
-            JsonElement.serializer(),
-        )
-        return if (r is ApiResult.Ok || r is ApiResult.Decode) { load(); Result.success(Unit) } else Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
+    /**
+     * Bot mode: the same create as Bots > New project (BotsApi.createProject(kind = bot), iOS createProject(kind: .bot)):
+     * `POST cowork/projects` with `{"kind":"bots"}` in metadata, so both entry points make the same bot project.
+     */
+    suspend fun createBotProject(title: String, description: String?): Result<LibraryProject> {
+        val r = LibraryNet.send("POST", "cowork/projects", buildJsonObject {
+            put("title", title)
+            description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
+            put("metadata", "{\"kind\":\"bots\"}")
+        })
+        val id = (r as? ApiResult.Ok)?.value.obj.child("project").str("id") ?: (r as? ApiResult.Ok)?.value.obj.str("id")
+            ?: return (if (noComputerGate(r)) createOnAccount(ProjectMode.Bot, title, description) else null)
+                ?: Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
+        load()
+        return Result.success(projects.firstOrNull { it.mode == ProjectMode.Bot && it.nativeId == id }
+            ?: LibraryProject(ProjectMode.Bot, id, title, description, false, false, System.currentTimeMillis(), System.currentTimeMillis(), "0 threads"))
     }
 
     // MARK: Flags, edit, delete
@@ -226,7 +271,7 @@ class ProjectsLibraryStore(private val context: Context) {
     }
 
     suspend fun saveInstructions(p: LibraryProject, instructions: String): Result<Unit> {
-        val r = LibraryNet.send("PUT", "cowork/projects/${LibraryNet.escape(p.nativeId)}", buildJsonObject { put("instructions", instructions) })
+        val r = LibraryNet.send("PUT", "cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}", buildJsonObject { put("instructions", instructions) })
         if (r !is ApiResult.Ok) return Result.failure(IllegalStateException("Couldn't save instructions: ${r.friendly("save instructions")}"))
         projects = projects.map { if (it.id == p.id) it.copy(instructions = instructions) else it }
         return Result.success(Unit)

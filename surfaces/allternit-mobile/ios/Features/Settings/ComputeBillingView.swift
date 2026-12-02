@@ -28,6 +28,8 @@ struct ComputeBillingView: View {
     @State private var invoiceCursor: String?
     @State private var invoiceState: InvoiceLoadState = .loading
     @State private var openPDF: IdentifiableURL?
+    /// Add credits / Change plan: J6's native web checkout (item 81).
+    @State private var creditsRequest: CloudCreditsRequest?
 
     /// One invoice from `GET /api/v1/billing/invoices` (snake_case).
     struct BillingInvoice: Decodable, Identifiable, Equatable {
@@ -84,13 +86,13 @@ struct ComputeBillingView: View {
         DockingTitleList(title: title) {
             if title != "Usage" {
                 Section {
-                    MemberCardView(
-                        planId: plan.subscription?.planId ?? "free",
+                    FlipPlanCardView(
                         member: memberName,
-                        renewsAt: plan.subscription?.isPaid == true ? plan.subscription?.renewsAt : nil,
-                        status: plan.subscription?.status,
-                        width: 320
-                    )
+                        width: 320,
+                        canBuy: AuthManager.shared.isSignedIn && storefront.allowsPurchaseLinks
+                    ) { focus in
+                        creditsRequest = CloudCreditsRequest(reason: nil, focus: focus)
+                    }
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
@@ -162,6 +164,15 @@ struct ComputeBillingView: View {
                 Text("Usage")
             }
 
+            if title != "Usage", AuthManager.shared.isSignedIn, storefront.allowsPurchaseLinks {
+                Section {
+                    checkoutRow("Add credits", hint: "Opens the credit packs", focus: .packs)
+                    checkoutRow("Change plan", hint: "Opens the plans", focus: .plans)
+                } header: {
+                    Text("Buy")
+                }
+            }
+
             // Allternit Open: the allowance meter, once the server reports it.
             if title != "Usage", storefront.allowsPurchaseLinks, let open = plan.openModels, open.plan != nil || open.termsAccepted {
                 Section { OpenModelsStatusRows(entitlement: open) } header: { Text("Status") }
@@ -216,6 +227,14 @@ struct ComputeBillingView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .manageSubscriptionsSheet(isPresented: $showManageSubscription)
+        .sheet(item: $creditsRequest, onDismiss: {
+            // Balance and plan move after a purchase: read them again.
+            UsageStore.shared.fetchUsageIfNeeded(force: true)
+            AccountPlanStore.shared.load(force: true)
+            Task { await loadInvoices(reset: true) }
+        }) { request in
+            CloudCreditsSheet(request: request)
+        }
         .sheet(item: $openPDF) { item in
             SafariView(url: item.url).ignoresSafeArea()
         }
@@ -234,6 +253,28 @@ struct ComputeBillingView: View {
             AccountPlanStore.shared.load(force: true)
             await loadInvoices(reset: true)
         }
+    }
+
+    private func checkoutRow(_ label: String, hint: String, focus: CloudCreditsRequest.Focus) -> some View {
+        Button {
+            Haptics.light()
+            creditsRequest = CloudCreditsRequest(reason: nil, focus: focus)
+        } label: {
+            HStack {
+                Text(label)
+                    .font(.subheadline)
+                    .foregroundColor(Color("TextPrimary"))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextTertiary"))
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(hint)
     }
 
     // MARK: Invoices (read-only)

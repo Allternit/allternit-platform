@@ -150,9 +150,9 @@ struct ProjectDetailView: View {
                             }
                             chatsSection
                             if !serverThreads.isEmpty {
-                                BotThreadsPanel(botId: nil, greeting: nil, threadsOverride: serverThreads) {
+                                BotThreadsPanel(botId: nil, greeting: nil, threadsOverride: serverThreads, onOpen: {
                                     navigator.openThread($0)
-                                }
+                                }, onChanged: { await refreshCoordinator() })
                                 .padding(.horizontal, -8)
                             }
                         } else {
@@ -186,7 +186,10 @@ struct ProjectDetailView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(item: $sheet) { which in
+        .fullScreenCover(isPresented: Binding(get: { sheet?.id == DetailSheet.customize.id }, set: { if !$0 { sheet = nil } })) {
+            sheetContent(.customize)
+        }
+        .sheet(item: Binding(get: { sheet?.id == DetailSheet.customize.id ? nil : sheet }, set: { sheet = $0 })) { which in
             sheetContent(which)
         }
         .onChange(of: dictation.transcript) { _, transcript in
@@ -251,15 +254,15 @@ struct ProjectDetailView: View {
     private func sheetContent(_ which: DetailSheet) -> some View {
         switch which {
         case .customize:
-            FolderLookSheet(
+            ProjectCustomizeView(
                 title: liveProject.title, mode: "chat",
                 key: AppearanceClient.projectKey(mode: "cowork", id: project.id),
                 initial: folderAppearance,
+                scope: scope, pad: padStore,
                 onSaved: { folderAppearance = $0 }
             ) {
-                Button("Project settings") { sheet = .settings }.frame(minHeight: 44)
-                Button("Edit pad") { sheet = .padEdit }.frame(minHeight: 44)
-                Button("Edit details") { sheet = .edit }.frame(minHeight: 44)
+                NativeProjectDetailsView(projectId: project.id, title: liveProject.title, description: liveProject.description ?? "") { projectStore.fetchProjectsIfNeeded(force: true) }
+            } manage: {
                 if let libraryRow {
                     Button(libraryRow.isArchived ? "Unarchive" : "Archive") { library.toggleArchive(libraryRow) }.frame(minHeight: 44)
                 }
@@ -519,12 +522,15 @@ struct ProjectDetailView: View {
                 isStreaming: false,
                 isSendDisabled: isSending,
                 hasActiveSession: false,
-                onSend: { _ in composerAttachments.clear(); sendToCoordinator() },
+                // The thread deck, bottom row only (item 64).
+                deck: .compact,
+                onSend: { staged in sendToCoordinator(staged) },
                 onStop: {},
                 onVoiceMode: toggleDictation,
                 placeholderOverride: "Ask your coordinator a question or start work…",
-                showsAttach: false
+                showsAttach: true
             )
+            .onAppear { BotAttachmentUpload.bind(composerAttachments) }
             HStack {
                 Spacer()
                 Button {
@@ -548,22 +554,28 @@ struct ProjectDetailView: View {
         .background(Color("BgPrimary"))
     }
 
-    private func sendToCoordinator() {
+    /// Files upload first and ride the send. The composer empties its strip as
+    /// this returns, so a send that fails (or never starts) puts them back.
+    private func sendToCoordinator(_ staged: [StagedAttachment]) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSending else { return }
+        guard !text.isEmpty, !isSending else { Task { composerAttachments.restore(staged) }; return }
         isSending = true
         composerError = nil
         draft = ""
         Task {
             defer { isSending = false }
             do {
+                let refs = try await BotAttachmentUpload.refs(for: staged, store: composerAttachments)
                 let id = try await ensureCoordinator()
-                try await BotModeClient.shared.sendToCoordinator(projectId: id, text: text)
+                try await BotModeClient.shared.sendToCoordinator(projectId: id, text: text, attachments: refs)
+                composerAttachments.release(staged.map(\.id))
                 section = .overview
                 await refreshCoordinator()
             } catch {
                 draft = text
-                composerError = "Your coordinator didn't get that. Try sending it again."
+                composerAttachments.restore(staged)
+                composerError = (error as? BotAttachmentUpload.Failure)?.errorDescription
+                    ?? "Your coordinator didn't get that. Try sending it again."
             }
         }
     }
@@ -824,6 +836,8 @@ struct ProjectDetailView: View {
                 }
             }
 
+            ProjectMembershipView(projectId: project.id, onOpen: onOpenChat)
+
             if chats.isEmpty {
                 FriendlyInlineStateView(
                     style: .empty,
@@ -1006,7 +1020,7 @@ private struct ProjectDetailSettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            DockingTitleList(title: "Project settings", grouped: true) {
                 Section {
                     HStack {
                         Spacer()
@@ -1045,6 +1059,7 @@ private struct ProjectDetailSettingsSheet: View {
             }
             .navigationTitle("Project settings")
             .navigationBarTitleDisplayMode(.inline)
+            .dockSheetBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Image(systemName: "xmark") }

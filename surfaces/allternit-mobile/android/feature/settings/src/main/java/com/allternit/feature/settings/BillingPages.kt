@@ -1,6 +1,17 @@
 package com.allternit.feature.settings
 
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import com.allternit.feature.billing.CloudCreditsRequest
+import com.allternit.feature.billing.CloudCreditsSheet
+import com.allternit.feature.billing.HostedPlanInfo
+import com.allternit.feature.billing.hostedPlanInfo
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,11 +103,14 @@ internal fun BillingPage(host: SettingsHost, back: () -> Unit) {
         PlayPurchases.loadCatalog()
     }
     val sub = AccountPlan.subscription
+    var creditsRequest by remember { mutableStateOf<CloudCreditsRequest?>(null) }
+    creditsRequest?.let { CloudCreditsSheet(it) { creditsRequest = null; if (host.account != null) AccountPlan.refresh() } }
     SPage("Billing", tag = "settingsBilling", onBack = back) {
         MemberCard(
             plan = AccountPlan.planName ?: "Free",
             member = host.account?.firstName?.trim()?.takeIf { it.isNotEmpty() } ?: "Member",
             renews = if (sub?.isPaid == true) sub.renewsAt else null,
+            onCheckout = { creditsRequest = CloudCreditsRequest(reason = null) },
         )
         // Plan row: "<Plan> plan", what it includes, the renewal or status line, who bills it.
         Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp).testTag("billing_currentPlan"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -179,22 +193,89 @@ private fun statusCopy(status: String): String = when (status) {
     else -> status.replaceFirstChar { it.uppercase() }
 }
 
-/** iOS MemberCardView: the plan as a card with the member's name and the renewal date. */
+/**
+ * iOS MemberCardView, D2 flip card: tap the card (or "Plan") and it turns over to the plan: price, what is included,
+ * credits left as a meter, and Add credits / Change plan, which open the in-app checkout sheet. Reduce Motion crossfades.
+ */
 @Composable
-private fun MemberCard(plan: String, member: String, renews: String?) {
+private fun MemberCard(plan: String, member: String, renews: String?, onCheckout: () -> Unit) {
     val c = AllternitTheme.colors
-    Column(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(18.dp)).background(c.textPrimary).padding(20.dp).testTag("billing_memberCard"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    val context = LocalContext.current
+    val reduce = remember(context) { SettingsPrefs.reduceMotion(context) || android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    var flipped by remember { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (flipped) 180f else 0f, if (reduce) snap() else spring(dampingRatio = 0.75f, stiffness = 180f), label = "memberFlip")
+    val fade by animateFloatAsState(if (flipped) 1f else 0f, if (reduce) tween(200) else snap(), label = "memberFade")
+    val showBack = if (reduce) fade > 0.5f else turn > 90f
+    val sub = AccountPlan.subscription
+    var info by remember { mutableStateOf<HostedPlanInfo?>(null) }
+    LaunchedEffect(sub?.planId) {
+        info = sub?.planId?.takeIf { it != "free" }?.let { hostedPlanInfo(it) }
+    }
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp)
+            .graphicsLayer { if (!reduce) { rotationY = turn; cameraDistance = 14f * density } else alpha = 1f }
+            .clip(shape).background(c.textPrimary)
+            .clickable(role = Role.Button, onClickLabel = if (flipped) "Show card" else "Show plan") { flipped = !flipped }
+            .testTag("billing_memberCard"),
     ) {
-        Text("ALLTERNIT", color = c.bgPrimary.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
-        Text(plan, color = c.bgPrimary, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-            Text(member, color = c.bgPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            renews?.let { shortDate(it) }?.let { Text("Renews $it", color = c.bgPrimary.copy(alpha = 0.8f), fontSize = 13.sp) }
+        if (!showBack) {
+            Column(Modifier.fillMaxWidth().padding(20.dp).graphicsLayer { if (reduce) alpha = 1f - fade }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("ALLTERNIT", color = c.bgPrimary.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp, modifier = Modifier.weight(1f))
+                    Text("Plan", color = c.bgPrimary.copy(alpha = 0.85f), fontSize = 12.sp, modifier = Modifier.testTag("billing_memberCardFlip"))
+                }
+                Text(plan, color = c.bgPrimary, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp)) {
+                    Text(member, color = c.bgPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    renews?.let { shortDate(it) }?.let { Text("Renews $it", color = c.bgPrimary.copy(alpha = 0.8f), fontSize = 13.sp) }
+                }
+            }
+        } else {
+            val balance = AccountPlan.credits?.balanceUsd ?: AccountPlan.usage?.credits
+            val monthly = info?.monthlyCreditsUsd?.takeIf { it > 0 }
+            val hours = AccountPlan.entitlement?.maxHoursMonthly?.takeIf { it > 0 }
+            val paid = sub?.isPaid == true
+            Column(
+                Modifier.fillMaxWidth().padding(20.dp).graphicsLayer { if (reduce) alpha = fade else rotationY = 180f }.testTag("billing_memberCardBack"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Text(plan, color = c.bgPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    info?.let { Text(usdPerMonth(it.priceUsd), color = c.bgPrimary.copy(alpha = 0.85f), fontSize = 14.sp) }
+                }
+                val lines = if (paid) listOfNotNull(
+                    monthly?.let { "${usdWhole(it)} in Allternit Cloud credits each month" } ?: "Monthly Allternit Cloud credits",
+                    hours?.let { "A cloud computer, $it hours a month" } ?: "A cloud computer",
+                    "Your own models and keys, as always",
+                ) else listOf("Chat with your own models and keys", "Upgrade for Allternit Cloud credits and a cloud computer")
+                for (l in lines) Text("•  $l", color = c.bgPrimary.copy(alpha = 0.85f), fontSize = 13.sp, lineHeight = 18.sp)
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(balance?.let { String.format(Locale.US, "$%.2f credits left", it) } ?: if (AccountPlan.isLoading) "Loading your credits…" else "No credit balance yet", color = c.bgPrimary, fontSize = 13.sp)
+                    val fraction = if (balance != null) (balance / (monthly ?: maxOf(balance, 1.0))).toFloat().coerceIn(0f, 1f) else 0f
+                    Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(c.bgPrimary.copy(alpha = 0.25f)).testTag("billing_memberCardMeter")) {
+                        Box(Modifier.fillMaxWidth(fraction).height(6.dp).background(c.bgPrimary))
+                    }
+                }
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CardButton("Add credits", "billing_memberCardAddCredits", onCheckout)
+                    CardButton("Change plan", "billing_memberCardChangePlan", onCheckout)
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun CardButton(title: String, tag: String, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    Box(
+        Modifier.clip(RoundedCornerShape(20.dp)).background(c.bgPrimary).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp).testTag(tag),
+    ) { Text(title, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+private fun usdWhole(v: Double): String = if (v % 1.0 == 0.0) "$" + v.toInt() else String.format(Locale.US, "$%.2f", v)
+private fun usdPerMonth(v: Double): String = usdWhole(v) + " / month"
 
 private fun parseInstant(raw: String?): Instant? {
     if (raw.isNullOrBlank()) return null
@@ -318,27 +399,33 @@ private fun openInAppTab(context: android.content.Context, url: String) {
 // ---- Usage ----
 
 /** One `windows[]` entry of `GET /api/v1/me/usage` (snake_case). */
-private data class UsageWindow(val id: String, val label: String, val usedUsd: Double, val limitUsd: Double?, val usedRatio: Double?, val resetsAt: String?)
+internal data class UsageWindow(
+    val id: String, val label: String, val usedUsd: Double, val limitUsd: Double?, val usedRatio: Double?, val resetsAt: String?,
+    /** Billed Cloud requests in the window (`runs`), absent on an older backend. */
+    val runs: Long? = null,
+    /** Average latency in ms (`avgLatencyMs`), absent when nothing was recorded. */
+    val avgLatencyMs: Double? = null,
+)
 
 /** `pace` on `GET /api/v1/me/usage`. */
-private data class UsagePace(val windowId: String, val runsOutAt: String?, val status: String)
+internal data class UsagePace(val windowId: String, val runsOutAt: String?, val status: String)
 
-private data class UsageReply(val windows: List<UsageWindow>, val pace: UsagePace?)
+internal data class UsageReply(val windows: List<UsageWindow>, val pace: UsagePace?)
 
-private fun parseUsage(v: JsonElement): UsageReply {
+internal fun parseUsage(v: JsonElement): UsageReply {
     val o = v as? JsonObject ?: return UsageReply(emptyList(), null)
     fun JsonObject.s(k: String) = (this[k]?.takeIf { it !is JsonNull } as? JsonPrimitive)?.contentOrNull
     fun JsonObject.d(k: String) = (this[k]?.takeIf { it !is JsonNull } as? JsonPrimitive)?.doubleOrNull
     val windows = (o["windows"] as? JsonArray).orEmpty().mapNotNull { e ->
         val w = e as? JsonObject ?: return@mapNotNull null
         val id = w.s("id") ?: return@mapNotNull null
-        UsageWindow(id, w.s("label") ?: id, w.d("used_usd") ?: 0.0, w.d("limit_usd"), w.d("used_ratio"), w.s("resets_at"))
+        UsageWindow(id, w.s("label") ?: id, w.d("used_usd") ?: 0.0, w.d("limit_usd"), w.d("used_ratio"), w.s("resets_at"), w.d("runs")?.toLong(), w.d("avgLatencyMs") ?: w.d("avg_latency_ms"))
     }.sortedBy { when (it.id) { "5h" -> 0; "7d" -> 1; "month" -> 2; else -> 3 } }
     val pace = (o["pace"] as? JsonObject)?.let { p -> UsagePace(p.s("window_id") ?: "", p.s("runs_out_at"), p.s("status") ?: "ok") }
     return UsageReply(windows, pace)
 }
 
-private fun windowName(w: UsageWindow): String = when (w.id) {
+internal fun windowName(w: UsageWindow): String = when (w.id) {
     "5h" -> "Current session"
     "7d" -> "This week"
     "month" -> "This month"
@@ -348,7 +435,7 @@ private fun windowName(w: UsageWindow): String = when (w.id) {
 private fun windowNoun(id: String): String = when (id) { "5h" -> "session"; "7d" -> "week"; else -> "month" }
 
 /** "in 2h 12m" under a day away, "Sun 7:19 PM" within a week, else "Dec 1". */
-private fun resetPhrase(raw: String?, now: Instant = Instant.now()): String? {
+internal fun resetPhrase(raw: String?, now: Instant = Instant.now()): String? {
     val at = parseInstant(raw) ?: return null
     val left = Duration.between(now, at)
     if (left.isNegative) return "soon"
@@ -375,7 +462,7 @@ private fun runOutPhrase(at: Instant): String {
 }
 
 /** The one pace line, or null: shown only when the server gives `pace.runs_out_at`. */
-private fun paceLine(reply: UsageReply): String? {
+internal fun paceLine(reply: UsageReply): String? {
     val pace = reply.pace ?: return null
     val runsOut = parseInstant(pace.runsOutAt) ?: return null
     val window = reply.windows.firstOrNull { it.id == pace.windowId }
@@ -447,22 +534,22 @@ internal fun UsagePage(host: SettingsHost, back: () -> Unit) {
         if (host.account == null) {
             SNote("Sign in to see your plan usage.")
         } else {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Your usage", color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                AccountPlan.planName?.let { Text(it, color = c.textSecondary, fontSize = 15.sp) }
-            }
             val r = reply
-            r?.let(::paceLine)?.let {
-                Text(it, color = c.textPrimary, fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp).testTag("usage_pace"))
+            var addCredits by remember { mutableStateOf(false) }
+            val hybrid = r != null && r.windows.isNotEmpty()
+            if (r != null && hybrid) {
+                // C-H: the meters-first card is the page; Details opens the rings.
+                UsageHybridCard(r, onAddCredits = if (PlayPurchases.showsStoreButtons(StoreKind.Pack)) ({ addCredits = !addCredits }) else null)
+                if (addCredits) { SLabel("Buy credits"); StorePackGrid() }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Your usage", color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    AccountPlan.planName?.let { Text(it, color = c.textSecondary, fontSize = 15.sp) }
+                }
             }
             SDivider()
             when {
-                r != null && r.windows.isNotEmpty() -> r.windows.forEachIndexed { index, w ->
-                    if (index > 0) SDivider()
-                    val right = w.usedRatio?.let { "${(it * 100).toInt()}% used" } ?: String.format(Locale.US, "$%.2f used", w.usedUsd)
-                    val fraction = if (w.limitUsd != null) (w.usedRatio ?: if (w.limitUsd > 0) w.usedUsd / w.limitUsd else 0.0) else null
-                    WindowRow(windowName(w), resetPhrase(w.resetsAt)?.let { "Resets $it" }, right, fraction, "usage_window_${w.id}")
-                }
+                r != null && r.windows.isNotEmpty() -> Unit
                 // Older backend (no `windows`): the monthly allowance from `weeklyUsed` / `weeklyLimit`.
                 AccountPlan.usage?.let { it.weeklyLimit > 0 && it.weeklyUsed.isFinite() } == true -> {
                     val u = AccountPlan.usage!!
@@ -491,8 +578,8 @@ internal fun UsagePage(host: SettingsHost, back: () -> Unit) {
                 WindowRow("Cloud computer", "Resets $next", detail, fraction.coerceIn(0.0, 1.0), "usage_cloudHours")
             }
 
-            // Usage credits.
-            Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 28.dp, bottom = 8.dp).testTag("usage_credits"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Usage credits (the hybrid card already shows the balance).
+            if (!hybrid) Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 28.dp, bottom = 8.dp).testTag("usage_credits"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val credits = AccountPlan.credits
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Usage credits", color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -509,7 +596,7 @@ internal fun UsagePage(host: SettingsHost, back: () -> Unit) {
                     color = c.textSecondary, fontSize = 14.sp,
                 )
             }
-            if (PlayPurchases.showsStoreButtons(StoreKind.Pack)) { SLabel("Buy credits"); StorePackGrid() }
+            if (!hybrid && PlayPurchases.showsStoreButtons(StoreKind.Pack)) { SLabel("Buy credits"); StorePackGrid() }
         }
         SLabel("Connected accounts")
         ConnectedAccounts(signedIn = host.account != null, cloudWindows = reply?.windows.orEmpty())

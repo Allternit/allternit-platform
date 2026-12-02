@@ -23,15 +23,141 @@ For example: “Research these three competitors, draft a comparison brief, then
 
 The coordinator validates a proposed plan against the available team, rejects dependency cycles, and limits model-generated plans to six steps. Independent threads start in parallel. Dependent threads remain queued until their prerequisites reach review or done. A completed kickoff turn moves to review and posts a short report to project chat.
 
-Review is a work status. If your process requires explicit approval before the next task starts, include an approval gate in the template or task instructions; dependency readiness alone does not prove human approval.
+Review is a work status, not an approval. A step that must wait for your sign-off uses an approval step (below).
+
+## Steps that wait for your approval
+
+<Warning>
+Approval steps are part of the Unified Projects changes under implementation review. They are not yet available in a released app.
+</Warning>
+
+Al can make a step wait for your approval of an earlier step. For example: "draft the launch copy, and publish it only after I approve the draft." The publish step waits until you approve the draft's current result.
+
+When a result needs your approval, its thread shows **Approve** and the line **Waiting for your approval**. The step that waits shows **Waiting for approval of** and the earlier step's title. The project's **Needs you** count includes these steps.
+
+- Choose **Approve** on the thread card or in the open thread. On iPhone and Android, the button is on the thread row and the thread screen.
+- In Gizzi Code, `/projects` lists the threads that need your approval, and you approve them there.
+- The steps that wait start as soon as you approve. You do not start them yourself.
+
+An approval covers one result. If the bot changes the result after you approve it, the approval is cleared and the thread asks again. Only you can approve, signed in to your account: a bot, an agent or an API key cannot. Signed out, the thread shows **Sign in to approve**.
 
 If planning is unavailable or returns an invalid plan, the coordinator falls back to one thread for the best-matching bot. A project with no available team can return a no-team response. Follow-up routing is restricted to open threads in that project.
+
+<Warning>
+This part of Projects is under implementation review. It is not yet available in a released app.
+</Warning>
+
+## Al's greeting and starters
+
+The first time you open a new project's chat, Al writes a short greeting. It says what Al does: answers you directly or starts threads, posts updates, and keeps the project's instructions. Under the greeting are three starters: **Add a repo**, **Start a thread** and **Weekly update**. Choose one to fill the composer, then edit it before you send.
+
+The greeting is one message. It is not repeated on later visits.
+
+- **Where:** the project chat on Desktop, web, the phone layout and the PWA, iOS and Android.
+- **Gizzi Code:** `/projects chat PROJECT` prints the greeting and starters as text.
+
+## Several quick messages become one plan
+
+Send a few messages in a row without waiting. Al reads them together and writes one plan. Related messages become one thread. Messages that need different work become separate threads.
+
+While Al works, the chat shows a checklist: **Reading**, **Planned**, **Starting**. Each task shows which of your messages it came from, such as "from message 1, 3". When the threads start, they appear in the chat as chips with a live status line.
+
+Al also keeps follow-ups you mention. If you write "draft the changelog once merged", Al saves that task and starts it when the earlier work is ready. Kept follow-ups are marked in the plan.
+
+- **Where:** the project chat on every app.
+- **Gizzi Code:** `/projects chat PROJECT MESSAGE` sends your message as part of a batch and prints the checklist text.
+
+## Merge approval cards
+
+You can ask Al to merge pull requests from chat. Al does not merge on your word alone. It posts a card that lists each pull request, and the merge waits for you.
+
+These rules always hold:
+
+- Al only merges pull requests that belong to this project's threads. It does not search the repo for others.
+- Each pull request is merged at the exact version (commit) you saw on the card. If the branch moved, Al skips that pull request and asks again.
+- A pull request merges only when its checks are green. Failed or running checks skip it.
+- You approve in a signed-in app. A bot, an agent or an API key cannot approve.
+
+The card shows the state: pending, approved, denied, done, failed or expired. After the merge, it lists what merged and what was skipped, with the reason (changed, checks, closed). "Merge when checks pass" posts a card. It never merges later by itself.
+
+- **Where:** **Approve** and **Deny** on the card in the project chat on Desktop, web, the phone layout, the PWA, iOS and Android.
+- **Gizzi Code:** `/projects prs PROJECT` lists the project's pull requests. `/projects actions PROJECT` lists pending cards. `/projects approve-action PROJECT ACTION` and `/projects deny-action PROJECT ACTION` send your choice, but Gizzi Code cannot approve a merge. It prints "Approve in the app". Open the app and approve there.
+
+## Keep watch
+
+Ask Al to keep an eye on something: "keep me updated on new pings from support". Al posts a card with the name, the prompt and how often it runs. After you approve, Al creates a routine for the project.
+
+Each run reports into Al's chat as a short message. A watch cannot approve or merge anything.
+
+- The shortest interval is 15 minutes. Each run costs one model call, even when nothing changed.
+- Pause or resume the watch from the project's **Routines** list.
+- A watch pauses itself after 3 failed runs.
+- **Where:** the card in the project chat and the **Routines** list on every app.
+- **Gizzi Code:** `/projects watch PROJECT` lists the project's watches.
+
+## The steps graph
+
+<Warning>
+The steps graph is part of the Projects work views change under implementation review. It is not yet available in a released app.
+</Warning>
+
+Open a project's graph to see its plan as steps.
+
+- **Columns by depth.** A step with no dependencies is in the first column. A step that waits on others sits one column right of the deepest one it waits on.
+- **Edges.** A line joins a step to the steps it waits on. A dot travels along the line into a step that is working.
+- **Approval steps.** A step that waits for your approval is joined by a dashed line with a lock. The lock turns into a check when you approve.
+- **Hover.** Hover a step to light its chain, up and down. The rest dims.
+- **Actions on the step.** A short result shows **Approve** on the step. A document or file result shows **Review**, which opens the detail view.
+
+On a phone the graph is a vertical list, in the same order, with the same marks. It works the same on Desktop, the phone layout, the PWA, iOS and Android. In Gizzi Code, `/projects steps <project>` lists the steps.
 
 ## Steer and inspect
 
 Project messages carry receipts for fan-out, routing, completion, blockers, and synthesis. Follow-up messages can go to an existing thread rather than starting a fresh plan. The thread list shows server status and checklist progress, so reopening Project home exposes work that started elsewhere.
 
 For Chat and Code project workspaces, the registered project settings include context and directory. The project folder is supplied as the session work directory; choosing a project should give the agent the project context it will actually use.
+
+## API
+
+These shapes are for developers. Routes are authenticated and private. The Delegate board and thread view gained fields. Everything that was there before is unchanged.
+
+### GET `/api/v1/projects/:project_id/delegate`
+
+Added to the board:
+
+- `canStartSubagent`: true when the project has Al's project worker with a workspace.
+- `workers[]`: every field a `bots[]` row has (`id`, `name`, `running`, `costPerTaskCents`, `busyMinutes`, `queue[]` and so on), plus:
+  - `kind`: `"bot"`, `"subagent"`, `"terminal"` or `"vendor"`.
+  - `kindLabel`: for example "Subagent of Al" or "Terminal agent · Codex". Show it as it is.
+  - `onTeam`: false for your other bots and agents that aren't on this project yet.
+  - `assignable` and `unavailableReason`: when `assignable` is false, show the reason and don't offer Assign.
+  - `costBasis`: `"measured"`, `"plan"` or `"none"`, and `planName`. When it is `"plan"`, show "your plan name plan" instead of a cost per task.
+  - Order: the team first, then off-team workers.
+
+### POST `/api/v1/projects/:project_id/delegate/tasks/:task_id/assign`
+
+The body is exactly one of:
+
+| Body | Meaning |
+| --- | --- |
+| `{ "workerId": "<agent id>" }` | Hand the task to this worker. Use this. |
+| `{ "botId": "<agent id>" }` | The old name for `workerId`. Still accepted. |
+| `{ "startSubagent": { "name": "Researcher" } }` | Al makes a new subagent for the project and hands it the task. |
+
+The response is the board plus `thread`, and `worker` (a full `workers[]` entry) when a subagent was made. Assigning an off-team worker adds it to the team.
+
+Errors: 409 `{ "error", "code": "worker_unavailable", "reason" }`; the existing 409 for a task that is already assigned; 400 for a bad body.
+
+### Terminal agents
+
+A terminal worker is assignable when its binding names a Factory pane. On assign, the API sends the task to the running Factory engine (`POST /api/factory/terminal-tasks` with `threadId`, `projectId`, `agent`, `paneId`, `text`); it never runs the task on the native model. The engine types the task into the pane, waits until the pane is idle, reads the reply and posts it to `/api/v1/threads/:thread_id/terminal-result`. Pending tasks survive an engine restart.
+
+### Thread view
+
+Each thread adds:
+
+- `workerKind`: the same values as `kind`.
+- `resultKind`: `"short"`, `"document"` or null. `"short"` means show **Approve** on the card or row. `"document"` means show **Review**, which opens the detail view. Null means no result yet. The server decides this. Clients never measure text length.
 
 ## Runtime API
 
@@ -41,11 +167,15 @@ These are authenticated private data-plane routes, not a promise of public Cloud
 | --- | --- | --- |
 | GET / POST | `/api/v1/projects/:project_id/messages` | Read project chat or send a coordinator request. |
 | POST | `/api/v1/projects/:project_id/start` | Start existing project threads. |
+| POST | `/api/v1/threads/:thread_id/approve-result` | Approve a thread's current result (`{ resultRevision }`). Signed-in owner only; a stale revision returns 409. |
+| POST | `/api/v1/threads/:thread_id/terminal-result` | The Factory engine reports a terminal agent's reply (`{ status: "done" \| "failed", text, artifacts? }`). The thread owner or the internal service only; 409 `not_terminal` when the worker has no terminal binding, 409 `thread_closed` unless the thread is working, planning or blocked. Artifacts make the result a document. |
 | GET / PUT | `/api/v1/projects/:project_id/bots` | Read or set project team membership. |
 | GET / POST / PUT / DELETE | `/api/v1/projects/:project_id/delegate…` | The [Delegate](/guides/project-delegate) board: tasks, assignment and Auto. |
 | GET | `/api/v1/project-workspaces` | List registered workspaces with `projectId`, `key` and status page `status`. |
 | GET / PUT | `/api/v1/project-workspaces/:project_key` | Read or register a project workspace. |
 | POST | `/api/v1/project-workspaces/:project_key/threads` | Create a workspace thread. |
+
+The message POST takes `text` and an optional `attachments` array of `{url, dataBase64?, mediaType, name}`. Upload each file first with `POST /api/v1/uploads` (JSON `{name, mediaType, dataBase64}`, up to 20 MB) and pass the returned `url`. Old clients can leave `attachments` out.
 
 The start request takes `threads`, each with `threadId` and `text`. It returns `accepted` and `skipped` thread ids after accepting background execution; an accepted request is not a finished deliverable.
 

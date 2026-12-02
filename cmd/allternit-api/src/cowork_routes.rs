@@ -1404,6 +1404,8 @@ async fn update_project(
 ) -> impl IntoResponse {
     let db = state.db.clone();
     let user_id = user.user_id;
+    let touches_listing = body.title.is_some() || body.description.is_some() || body.instructions.is_some() || body.metadata.is_some();
+    let (follow_db, follow_user, follow_id) = (state.db.clone(), user_id.clone(), id.clone());
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
@@ -1461,7 +1463,12 @@ async fn update_project(
     .await;
 
     match result {
-        Ok(Ok(())) => Json(json!({"success": true})).into_response(),
+        Ok(Ok(())) => {
+            if touches_listing {
+                crate::project_share::follow_edit(follow_db, follow_user, follow_id);
+            }
+            Json(json!({"success": true})).into_response()
+        }
         Ok(Err(e)) => {
             warn!("DB error updating project: {}", e);
             (
@@ -1647,6 +1654,11 @@ pub(crate) fn delete_project_rows(conn: &rusqlite::Connection, id: &str, user_id
         tx.execute(
             "UPDATE bot_threads SET project_id = NULL WHERE project_id = ?1 AND user_id = ?2",
             params![id, user_id],
+        )?;
+        // Subagents started from the Delegate board live and die with the project.
+        tx.execute(
+            "DELETE FROM agents WHERE type = 'project-subagent' AND parent_agent_id = ?1 AND user_id = ?2",
+            params![format!("project-worker-{id}"), user_id],
         )?;
         tx.execute("DELETE FROM project_bots WHERE project_id = ?1", params![id])?;
         tx.execute(
@@ -2783,6 +2795,31 @@ async fn decide_approval(
                 .into_response()
         }
     };
+    // Project actions (Projects G1, `source` = `project:*`) run only through their own
+    // person-gated routes or the kernel inbox; a plain close here would skip the merge path.
+    let project_action = state
+        .db
+        .connect()
+        .ok()
+        .and_then(|c| {
+            c.query_row(
+                "SELECT source FROM cowork_approvals WHERE id = ?1",
+                params![approval_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .flatten()
+        })
+        .is_some_and(|s| s.starts_with("project:"));
+    if project_action {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "decide_in_project", "message": "Approve or deny this in the project chat."})),
+        )
+            .into_response();
+    }
 
     let decision_label = match outcome {
         ApprovalOutcome::Approved => "approved",
@@ -3566,6 +3603,7 @@ mod tests {
              CREATE TABLE bot_threads (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, project_id TEXT);
              CREATE TABLE project_bots (project_id TEXT NOT NULL, bot_id TEXT NOT NULL);
              CREATE TABLE project_messages (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id TEXT NOT NULL);
+             CREATE TABLE agents (id TEXT PRIMARY KEY, user_id TEXT, type TEXT, parent_agent_id TEXT);
              INSERT INTO cowork_projects (id, user_id, title, metadata) VALUES ('w1','u1','Site','{\"workspace\":{\"key\":\"code-a\",\"directory\":\"/secret\"}}');",
         )
         .unwrap();
@@ -3588,6 +3626,8 @@ mod tests {
              CREATE TABLE bot_threads (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, project_id TEXT);
              CREATE TABLE project_bots (project_id TEXT NOT NULL, bot_id TEXT NOT NULL);
              CREATE TABLE project_messages (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id TEXT NOT NULL);
+             CREATE TABLE agents (id TEXT PRIMARY KEY, user_id TEXT, type TEXT, parent_agent_id TEXT);
+             INSERT INTO agents VALUES ('w1','u1','project-subagent','project-worker-p1'), ('w2','u1','project-subagent','project-worker-p2');
              INSERT INTO cowork_projects (id, user_id) VALUES ('p1','u1'), ('p2','u1');
              INSERT INTO bot_threads VALUES ('t1','u1','p1'), ('t2','u1','p2');
              INSERT INTO project_bots VALUES ('p1','b1'), ('p2','b1');
@@ -3602,6 +3642,8 @@ mod tests {
         assert_eq!(one("SELECT COUNT(*) FROM bot_threads WHERE project_id='p2'"), 1, "other project untouched");
         assert_eq!(one("SELECT COUNT(*) FROM project_bots"), 1);
         assert_eq!(one("SELECT COUNT(*) FROM project_messages"), 1);
+        assert_eq!(one("SELECT COUNT(*) FROM agents WHERE id = 'w2'"), 1, "only the deleted project's workers go");
+        assert_eq!(one("SELECT COUNT(*) FROM agents"), 1);
     }
 
     fn normalize(s: &str) -> Option<ApprovalOutcome> {

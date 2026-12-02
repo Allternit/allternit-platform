@@ -320,6 +320,8 @@ struct AutomationTasksListView: View {
         Text(status.capitalized)
             .font(.caption2)
             .fontWeight(.semibold)
+            .lineLimit(1)
+            .fixedSize()
             .foregroundColor(Self.statusColor(status))
             .padding(.horizontal, 8)
             .padding(.vertical, 3)

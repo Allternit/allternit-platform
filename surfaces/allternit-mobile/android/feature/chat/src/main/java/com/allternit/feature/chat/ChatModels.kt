@@ -2,6 +2,7 @@ package com.allternit.feature.chat
 
 import com.allternit.core.api.gen.AgentSessionMessage
 import java.time.OffsetDateTime
+import java.util.UUID
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -24,6 +25,12 @@ data class ChatAttachmentInput(
     val kind: String,
     val bytes: ByteArray? = null,
     val mediaType: String? = null,
+    /**
+     * The composer attachment's id, the key of its upload in [AttachmentUploads]: the composer passes its own
+     * so Send reuses the upload started on attach. Callers that never stage (bots, office) get a fresh one,
+     * and Send uploads the file then, as before.
+     */
+    val id: String = UUID.randomUUID().toString(),
 )
 
 /** One composer send (iOS ChatView onSend → ChatViewModel.sendMessage). */

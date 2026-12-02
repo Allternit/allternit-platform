@@ -1,0 +1,75 @@
+{
+  "blocks": [
+    {
+      "type": "heading",
+      "text": "ALT-218 needs an owner",
+      "size": 3
+    },
+    {
+      "type": "table",
+      "cells": [
+        [
+          {
+            "text": {
+              "type": "bold",
+              "text": "Done"
+            },
+            "align": "left",
+            "valign": "middle"
+          },
+          {
+            "text": "• Triaged",
+            "align": "left",
+            "valign": "middle"
+          }
+        ],
+        [
+          {
+            "text": {
+              "type": "bold",
+              "text": "Blocked"
+            },
+            "align": "left",
+            "valign": "middle"
+          },
+          {
+            "text": "• Owner missing",
+            "align": "left",
+            "valign": "middle"
+          }
+        ],
+        [
+          {
+            "text": {
+              "type": "bold",
+              "text": "Next"
+            },
+            "align": "left",
+            "valign": "middle"
+          },
+          {
+            "text": "• Apply",
+            "align": "left",
+            "valign": "middle"
+          }
+        ]
+      ]
+    },
+    {
+      "type": "paragraph",
+      "text": "Apply the new owner?\nAllow this change?"
+    }
+  ],
+  "keyboard": [
+    [
+      {
+        "text": "Allow",
+        "callback_data": "allow"
+      },
+      {
+        "text": "Cancel",
+        "callback_data": "cancel"
+      }
+    ]
+  ]
+}

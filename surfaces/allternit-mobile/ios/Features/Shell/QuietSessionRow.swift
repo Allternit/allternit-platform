@@ -133,35 +133,13 @@ enum SessionCardChips {
     }
 }
 
-/// The runtime's logo, or its initial on a soft tile.
+/// The runtime's official logo on a white tile, or a neutral glyph.
 struct SessionRuntimeMark: View {
     let runtime: String?
     var size: CGFloat = 24
 
-    private var asset: String? {
-        switch (runtime ?? "").lowercased() {
-        case "claude": return "SetupLogoClaude"
-        case "kimi": return "SetupLogoKimi"
-        case "codex": return "SetupLogoChatGPT"
-        case "gizzi": return "GizziMascot"
-        case "grok": return "MeetVendorGrok"
-        default: return nil
-        }
-    }
-
     var body: some View {
-        Group {
-            if let asset, UIImage(named: asset) != nil {
-                Image(asset).resizable().scaledToFit().padding(size * 0.12)
-            } else {
-                Text(String((runtime ?? "chat").prefix(1)).uppercased())
-                    .font(.system(size: size * 0.5, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
-            }
-        }
-        .frame(width: size, height: size)
-        .background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(Color("BgTertiary")))
-        .accessibilityHidden(true)
+        ModelProviderMark(providerId: runtime ?? "", size: size)
     }
 }
 
@@ -278,13 +256,21 @@ extension SessionCardView where Footer == EmptyView {
 
 // MARK: - Hold preview (long-press a session: lifted preview + menu)
 
-/// The last few message lines of a session, loaded once for the hold preview
-/// (`GET agent-sessions/:id/messages`) and kept for the app's run.
+/// The last message lines of a session (`GET agent-sessions/:id/messages`),
+/// kept for the app's run and saved to the Caches folder. The hold preview
+/// shows the last 3; the overview's Grid and Deck cards show up to 3 and 6
+/// as a mini chat (FEEDBACK 45).
+///
+/// When the computer that holds the messages is unreachable, the card still
+/// shows a real preview, in this order: the lines saved from the last load,
+/// the phone's own local thread (`ACILocalImageStore`), then the session's
+/// own text (its name as the ask, its glance / description / waiting state as
+/// the reply). "No messages yet" only shows when none of these has anything.
 @MainActor
 final class SessionHoldPreviewStore: ObservableObject {
     static let shared = SessionHoldPreviewStore()
 
-    struct Line: Identifiable, Equatable {
+    struct Line: Identifiable, Equatable, Codable {
         let id: String
         let isUser: Bool
         let text: String
@@ -294,22 +280,287 @@ final class SessionHoldPreviewStore: ObservableObject {
 
     @Published private(set) var phases: [String: Phase] = [:]
     private let client = AgentChatClient()
+    /// The session version each ready phase was loaded at (its updatedAt).
+    private var loadedVersion: [String: String] = [:]
+    private var inFlight: Set<String> = []
+    /// Lines from the last successful load per session, saved across launches.
+    private var saved: [String: [Line]] = [:]
+    private var savedLoaded = false
+    /// Saved sessions kept; the oldest written drop off first.
+    private static let savedLimit = 300
+    private var savedOrder: [String] = []
 
-    func phase(_ id: String) -> Phase { phases[id] ?? .loading }
+    private static var savedURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("session-preview-lines.json")
+    }
 
-    /// Loads once per session; a failed load shows the empty note, not a spinner.
-    func load(_ id: String) async {
-        if case .ready = phase(id) { return }
+    private struct SavedFile: Codable {
+        var order: [String]
+        var lines: [String: [Line]]
+    }
+
+    private func loadSavedIfNeeded() {
+        guard !savedLoaded else { return }
+        savedLoaded = true
+        guard let url = Self.savedURL, let data = try? Data(contentsOf: url),
+              let file = try? JSONDecoder().decode(SavedFile.self, from: data) else { return }
+        saved = file.lines
+        savedOrder = file.order.filter { file.lines[$0] != nil }
+    }
+
+    private func save(_ id: String, _ lines: [Line]) {
+        loadSavedIfNeeded()
+        guard saved[id] != lines else { return }
+        saved[id] = lines
+        savedOrder.removeAll { $0 == id }
+        savedOrder.append(id)
+        while savedOrder.count > Self.savedLimit {
+            saved[savedOrder.removeFirst()] = nil
+        }
+        let file = SavedFile(order: savedOrder, lines: saved)
+        guard let url = Self.savedURL, let data = try? JSONEncoder().encode(file) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// What the phone already has for a session without the computer.
+    private func offlineLines(_ id: String) -> [Line] {
+        loadSavedIfNeeded()
+        if let lines = saved[id], !lines.isEmpty { return lines }
+        let local = ACILocalImageStore.shared.messages(sessionId: id).compactMap { m -> Line? in
+            let text = m.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : Line(id: m.id, isUser: m.role == "user", text: text)
+        }
+        if !local.isEmpty { return Array(local.suffix(6)) }
+        return sessionTextLines(id)
+    }
+
+    /// The session's own last known text: its name is the ask (the backend
+    /// names a chat from its first prompt), the reply is its glance, its
+    /// description, a waiting note or its mission label.
+    private func sessionTextLines(_ id: String) -> [Line] {
+        guard let session = ShellSessionsStore.shared.session(id: id) else { return [] }
+        func clean(_ s: String?) -> String? {
+            let t = (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        var lines: [Line] = []
+        if !AgentSession.isRawDefaultName(session.name), let ask = clean(session.name) {
+            lines.append(Line(id: "\(id)-ask", isUser: true, text: ask))
+        }
+        let waiting: String? = session.needsInput
+            ? (session.needsInputKind == "permission" ? "Waiting for you to approve a step." : "Waiting for your answer.")
+            : nil
+        let reply = clean(session.glanceText) ?? clean(session.description) ?? waiting ?? clean(session.missionLabel)
+        if let reply, reply != lines.first?.text {
+            lines.append(Line(id: "\(id)-reply", isUser: false, text: reply))
+        }
+        return lines
+    }
+
+    /// Loading shows the saved lines at once, while the new ones load.
+    func phase(_ id: String) -> Phase {
+        if let p = phases[id] { return p }
+        loadSavedIfNeeded()
+        if let lines = saved[id], !lines.isEmpty { return .ready(lines) }
+        return .loading
+    }
+
+    /// Loads once per session version: a card whose session changed since
+    /// (a new reply) loads again and keeps its old lines while it does. A
+    /// failed load (the computer asleep or unreachable) falls back to what the
+    /// phone already has, and shows the empty note only when that is nothing.
+    func load(_ id: String, version: String? = nil) async {
+        if case .ready = phases[id], version == nil || loadedVersion[id] == version { return }
+        guard !inFlight.contains(id) else { return }
+        inFlight.insert(id)
+        defer { inFlight.remove(id) }
         do {
             let all = try await client.listMessages(sessionId: id)
-            let lines = all.suffix(8).compactMap { m -> Line? in
+            let lines = Array(all.suffix(10).compactMap { m -> Line? in
                 let text = m.content.trimmingCharacters(in: .whitespacesAndNewlines)
                 return text.isEmpty ? nil : Line(id: m.id, isUser: m.role == "user", text: text)
-            }.suffix(3)
-            phases[id] = lines.isEmpty ? .empty : .ready(Array(lines))
+            }.suffix(6))
+            if lines.isEmpty {
+                let offline = offlineLines(id)
+                phases[id] = offline.isEmpty ? .empty : .ready(offline)
+            } else {
+                phases[id] = .ready(lines)
+                save(id, lines)
+            }
+            if let version { loadedVersion[id] = version }
         } catch {
-            phases[id] = .empty
+            if case .ready = phases[id] { return }
+            let offline = offlineLines(id)
+            phases[id] = offline.isEmpty ? .empty : .ready(offline)
         }
+    }
+}
+
+/// A session's latest lines as a mini chat (FEEDBACK 45, PLAN-1130 decision
+/// 1): the user's line is a right bubble, the assistant's a left text line.
+/// Loading is two still bars; a session with nothing yet says so.
+///
+/// `fills` (Deck): replies are not cut to a line count, so the lines grow to
+/// fill the card instead of leaving a white block under them. When they run
+/// past the card, the newest stay in view and the oldest fade out at the top.
+struct SessionMiniChat: View {
+    let phase: SessionHoldPreviewStore.Phase
+    /// Grid 3, Deck 8.
+    let maxLines: Int
+    /// How many lines an assistant reply may wrap to (Grid 2); nil = no cut.
+    let assistantLines: Int?
+    var fills: Bool = false
+    var fontSize: CGFloat = 12
+
+    @State private var contentH: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let overflow = fills ? contentH > geo.size.height + 0.5 : true
+            ZStack(alignment: fills && overflow ? .top : .bottom) {
+                content(width: geo.size.width, height: geo.size.height)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: MiniChatHeightKey.self, value: g.size.height)
+                    })
+                    .frame(width: geo.size.width, height: geo.size.height,
+                           alignment: fills && overflow ? .bottomLeading : .topLeading)
+                // 20 pt fade where the lines run past the card's edge.
+                if overflow {
+                    LinearGradient(colors: [Color("BgPanel").opacity(0), Color("BgPanel")],
+                                   startPoint: fills ? .bottom : .top, endPoint: fills ? .top : .bottom)
+                        .frame(height: 20)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .onPreferenceChange(MiniChatHeightKey.self) { contentH = $0 }
+        .clipped()
+    }
+
+    @ViewBuilder
+    private func content(width: CGFloat, height: CGFloat) -> some View {
+        switch phase {
+        case .loading:
+            VStack(alignment: .leading, spacing: 8) {
+                Capsule().fill(Color("FillNeutral")).frame(width: width * 0.6, height: 8)
+                Capsule().fill(Color("FillNeutral")).frame(width: width * 0.4, height: 8)
+            }
+            .padding(.top, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Loading messages")
+        case .empty:
+            if fills {
+                // Deck: the note sits in the middle of the card, not on top of a white block.
+                VStack(spacing: 8) {
+                    Image(systemName: "bubble.left")
+                        .font(.system(size: 22, weight: .regular))
+                    Text("No messages yet")
+                        .font(.system(size: 13))
+                }
+                .foregroundColor(Color("TextTertiary"))
+                .frame(maxWidth: .infinity)
+                .frame(height: max(0, height))
+            } else {
+                Text("No messages yet")
+                    .font(.system(size: fontSize))
+                    .foregroundColor(Color("TextTertiary"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case .ready(let lines):
+            VStack(alignment: .leading, spacing: fills ? 8 : 6) {
+                ForEach(Array(lines.suffix(maxLines))) { line in
+                    if line.isUser {
+                        Text(line.text)
+                            .font(.system(size: fontSize))
+                            .foregroundColor(Color("TextPrimary"))
+                            .lineLimit(fills ? 3 : 1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))
+                            .frame(maxWidth: width * 0.8, alignment: .trailing)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    } else {
+                        Text(line.text)
+                            .font(.system(size: fontSize))
+                            .foregroundColor(Color("TextSecondary"))
+                            .lineLimit(assistantLines)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct MiniChatHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// A Grid or Deck card on the Sessions overview (PLAN-1130 decision 1): a
+/// 2-line title, a meta row (mode glyph · time ago · status dot), then the
+/// session's latest lines as a mini chat. List rows stay `SessionCardView`.
+struct SessionChatCard<Title: View, Menu: View>: View {
+    let sessionId: String
+    /// Reloads the lines when it changes (the session's updatedAt).
+    var version: String? = nil
+    let mode: ShellMode
+    var time: String? = nil
+    /// Working pulses in the accent; a new reply is a still dot.
+    var dot: Color? = nil
+    var working: Bool = false
+    let deck: Bool
+    var accent: Color = Theme.accentChat
+    @ViewBuilder var title: () -> Title
+    @ViewBuilder var menu: () -> Menu
+
+    @ObservedObject private var store = SessionHoldPreviewStore.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
+                title()
+                menu()
+            }
+            HStack(spacing: 5) {
+                ModeGlyphView(kind: mode.glyph, size: 12)
+                if let time, !time.isEmpty {
+                    Text("·")
+                    Text(time).monospacedDigit()
+                }
+                if let dot {
+                    if working {
+                        Circle().fill(dot).frame(width: 6, height: 6)
+                            .phaseAnimator([1.0, 0.35]) { d, phase in d.opacity(phase) } animation: { _ in .easeInOut(duration: 0.9) }
+                    } else {
+                        Circle().fill(dot).frame(width: 6, height: 6)
+                    }
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Color("TextSecondary"))
+            .lineLimit(1)
+            .padding(.bottom, 2)
+            SessionMiniChat(phase: store.phase(sessionId), maxLines: deck ? 8 : 3, assistantLines: deck ? nil : 2,
+                            fills: deck, fontSize: deck ? 14 : 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: deck ? nil : 200)
+        .frame(maxHeight: deck ? .infinity : nil)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(working ? accent : Color("BorderSubtle"), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(deck ? 0.10 : 0), radius: 15, y: 10)
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // Inside the lazy grid / deck, so only cards on screen load.
+        .task(id: "\(sessionId)@\(version ?? "")") { await store.load(sessionId, version: version) }
     }
 }
 
@@ -339,7 +590,7 @@ struct SessionHoldPreview: View {
                     .font(.system(size: 14))
                     .foregroundColor(Color("TextTertiary"))
             case .ready(let lines):
-                ForEach(lines) { line in
+                ForEach(Array(lines.suffix(3))) { line in
                     Text(line.text)
                         .font(.system(size: 14))
                         .foregroundColor(Color(line.isUser ? "TextSecondary" : "TextPrimary"))

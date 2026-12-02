@@ -1,5 +1,6 @@
 package com.allternit.feature.shell
 
+import com.allternit.core.design.reportTapOff
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawWithContent
@@ -28,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +70,7 @@ import com.allternit.feature.projects.ProjectsNav
 import com.allternit.feature.shell.backdrop.BackdropScope
 import com.allternit.feature.shell.backdrop.BackdropSurface
 import com.allternit.feature.shell.backdrop.StageBackdrop
+import com.allternit.feature.shell.backdrop.StageBackdrops
 import com.allternit.feature.shell.backdrop.StageBackdropStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -162,6 +167,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // to the home and back. It shares the shell's OkHttp client and API.
     val chatBackend = remember { ChatBackends.create(context, ShellApi.okHttp, ShellApi.api).also { com.allternit.feature.chat.ServerSkillsRepository.attach(it) } }
     val chat = remember(account?.userId) { ChatViewModel(chatBackend, context.contentResolver).also { it.attachBrowserImages(context, account?.userId ?: "signed-out") } }
+    val homeUploads by chat.attachmentUploads.collectAsState()
     // An Allternit Cloud model the computer's catalog doesn't list goes straight to cloud-api (iOS routesDirect).
     chat.computerListsModel = { id -> models.models.any { it.id == id } }
     DisposableEffect(chat) { onDispose { chat.dispose() } }
@@ -205,6 +211,13 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         if (session == null) chat.startNewSession() else chat.loadSession(session.id)
         page = ShellPage.Chat(session = session, draft = ComposerDraft())
     }
+    // A Ready sequence glided home: refresh the Inbox, then pulse its badge once if something was skipped.
+    LaunchedEffect(ReadySignals.refreshTick) {
+        if (ReadySignals.refreshTick > 0 && account != null) {
+            inbox.refresh()
+            ReadySignals.refreshed()
+        }
+    }
     LaunchedEffect(account?.userId) {
         if (account != null) {
             store.load()
@@ -235,15 +248,6 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             PolishHaptic.perform(view, PolishHaptic.Kind.Soft)
         }
         lastDrawerTarget = drawer.targetValue
-    }
-
-    /** Mode changes return to that mode’s home. */
-    fun pickMode(m: ShellMode) {
-        if (m != mode) {
-            mode = m
-            ShellModePrefs.save(context, m)
-        }
-        page = ShellPage.Home
     }
 
     fun openPage(p: ShellPage) {
@@ -312,6 +316,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // the Code home, the tools and the terminal come from :feature:code.
     val codeStore = remember { com.allternit.feature.code.CodeStore(chatBackend) }
     var codeRoute by remember { mutableStateOf<com.allternit.feature.code.CodeRoute?>(null) }
+    // C-H: the composer's usage meter opens the usage card as a sheet (it replaces the Code usage page entry).
+    var codeUsageSheet by remember { mutableStateOf(false) }
     // A blocked Factory pane's push (data.openUrl): the terminal opens in Code; a Factory address opens
     // "On your computer" (the threads overview) with that row (iOS CodeModeView.openLiveTarget).
     LaunchedEffect(launch.nonce) {
@@ -358,6 +364,23 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected))
         },
     )
+
+    /**
+     * Mode changes (the orb, the mode hub and the hub's sections) return to that mode's home, even for the current mode
+     * (SPEC batch 2 section 3): the open session closes, a pushed page (a rail page, Code's sessions or terminal, a bot's
+     * screen, an ACI page) is cleared, and the mode's home shows.
+     */
+    fun pickMode(m: ShellMode) {
+        if (m != mode) {
+            mode = m
+            ShellModePrefs.save(context, m)
+        }
+        if (page is ShellPage.Chat) chat.startNewSession()
+        codeRoute = null
+        if (m == ShellMode.Bots) botsLaunch = com.allternit.feature.bots.BotsLaunch(resetRoot = true)
+        if (m == ShellMode.Aci) com.allternit.feature.computer.AciNav.goHome()
+        page = ShellPage.Home
+    }
 
     // Wave D: what the Projects and Artifacts screens need from the shell.
     val shellMenuButton: @Composable () -> Unit = {
@@ -430,8 +453,11 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 openSessionId(id)
             },
             backdrop = { scopeId -> ProjectBackdrop(scopeId) },
+            backgroundEditor = { scopeId -> ProjectBackgroundEditor(scopeId) },
             // The no-computer card's Connect opens Computers, the same place ChatRuntime.onPair and Meetings go.
             onConnect = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
+            openConnections = { settingsStart = "subscriptions"; page = ShellPage.Settings },
+            openRoutines = { page = ShellPage.Section(RailRow("automation-tasks", "Automation Tasks", DesignR.drawable.ph_clock)) },
             openBotProject = { id ->
                 mode = ShellMode.Bots
                 ShellModePrefs.save(context, ShellMode.Bots)
@@ -485,7 +511,26 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     val openArtifactId: (String) -> Unit = { id -> libraryStudio = null; libraryOpenId = id; libraryNonce++; page = ShellPage.Section(libraryRow) }
     // The studio's Chat pane: the shell's one chat, on the studio's session (iOS ArtifactStudioView).
     val studioChat: @Composable (String) -> Unit = { sid ->
-        LaunchedEffect(sid) { chat.loadSession(sid) }
+        LaunchedEffect(sid) {
+            chat.loadSession(sid)
+            // Make an app: the idea saved on the session (`artifactSession.brief`) goes out once as the first message, then is cleared.
+            val got = (com.allternit.feature.artifacts.LibraryNet.get("agent-sessions/${com.allternit.feature.artifacts.LibraryNet.escape(sid)}") as? com.allternit.core.api.ApiResult.Ok)?.value as? kotlinx.serialization.json.JsonObject
+            val sess = got?.get("session") as? kotlinx.serialization.json.JsonObject ?: got
+            val art = (sess?.get("metadata") as? kotlinx.serialization.json.JsonObject)?.get("artifactSession") as? kotlinx.serialization.json.JsonObject
+            val brief = (art?.get("brief") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.trim().orEmpty()
+            if (brief.isNotEmpty()) {
+                androidx.compose.runtime.snapshotFlow { chat.isLoadingHistory }.first { !it }
+                chat.send(com.allternit.feature.chat.ChatSendRequest(text = brief, agentModeId = "app"))
+                com.allternit.feature.artifacts.LibraryNet.send("PATCH", "agent-sessions/${com.allternit.feature.artifacts.LibraryNet.escape(sid)}", kotlinx.serialization.json.buildJsonObject {
+                    put("metadata", kotlinx.serialization.json.buildJsonObject {
+                        put("artifactSession", kotlinx.serialization.json.buildJsonObject {
+                            put("kind", kotlinx.serialization.json.JsonPrimitive("app"))
+                            art?.get("title")?.let { put("title", it) }
+                        })
+                    })
+                })
+            }
+        }
         ChatPage(
             chat = chat,
             backend = chatBackend,
@@ -514,7 +559,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         composer = { spec ->
             Composer(
                 models = models,
-                noComputer = store.noComputer,
+                // The Bots home shows one small chip above the composer instead (BotsHost.noComputer); a bot chat keeps the card.
+                noComputer = store.noComputer && spec.agent != null,
                 phoneArmed = false,
                 onClearPhone = {},
                 onSend = { draft -> spec.onSend(draft.toChatRequest()) },
@@ -524,9 +570,14 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 onStop = spec.onStop,
                 prefill = spec.prefill,
                 onPrefillConsumed = spec.onPrefillConsumed,
+                restoreAttachments = spec.restoreAttachments?.map { ComposerAttachment(it.name, it.uri, it.kind, it.bytes, it.mediaType, id = it.id) },
+                onAttachmentsRestored = spec.onAttachmentsRestored,
                 pickerRequest = spec.pickerRequest,
                 placeholderOverride = spec.placeholder,
-                deck = ComposerDeck.None,
+                deck = ComposerDeck.Compact,
+                topDeck = spec.topDeck,
+                onTemplates = spec.onTemplates,
+                onTyping = spec.onTyping,
                 onVoiceMode = spec.onVoiceMode,
                 // iOS bot composers pass playGamesAnytime: true.
                 playGamesAnytime = true,
@@ -538,6 +589,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             )
         },
         currentModel = { models.selectedId to models.selected?.let { models.level(it) } },
+        noComputer = { store.noComputer },
         backdrop = { botId, hex -> BotBackdrop(botId, hex) },
         openConnections = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
         openSignIn = { page = ShellPage.Settings },
@@ -578,23 +630,27 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         }
     }
 
+    // Item 57: every touch-down is reported (never consumed) so the no-computer card can close on a tap outside it.
+    val tapOff = remember { com.allternit.core.design.TapOffSignal() }
     // Every Text in the shell uses the bundled sans (iOS SF Pro sizes); the headline sets Serif itself.
     CompositionLocalProvider(
+        com.allternit.core.design.LocalTapOffSignal provides tapOff,
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = ShellSans),
         LocalComposerOrbs provides composerChrome,
         LocalIntroSeenStore provides introStore,
+        com.allternit.core.design.LocalBannerAccountId provides account?.userId,
     ) {
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(c.bgPrimary)
+            .reportTapOff(tapOff)
             // Children (buttons, fields) handle their own taps first; a tap on empty space
             // reaches here and clears focus, which hides the keyboard.
             .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) },
     ) {
         val widthDp = drawerWidth(maxWidth)
         val widthPx = with(density) { widthDp.toPx() }
-        val gapPx = with(density) { 24.dp.toPx() }
         LaunchedEffect(widthPx) {
             drawer.updateAnchors(
                 DraggableAnchors {
@@ -646,10 +702,18 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         }
                     },
             ) {
-                // G1: the wordmark's pages menu in the 4 main modes uses the drawer rows' destinations.
+                // SPEC batch 2: the Pages button in the 4 main modes' capsules lists the mode's home and the drawer rows'
+                // destinations, with the page on screen highlighted.
                 val meetingsOn = com.allternit.feature.meetings.MeetingsStore.isEnabled
-                val pagesOfMode = remember(mode, meetingsOn) { modePages(mode, meetingsOn) { row -> page = ShellPage.Section(row) } }
-                CompositionLocalProvider(com.allternit.feature.artifacts.LocalModePages provides pagesOfMode) {
+                val pagesOfMode = remember(mode, meetingsOn) {
+                    pagesMenuOf(mode, meetingsOn, onHome = { pickMode(mode) }) { row -> page = ShellPage.Section(row) }
+                }
+                val currentPageId = when (val p = page) {
+                    ShellPage.Home -> MODE_HOME_PAGE
+                    is ShellPage.Section -> p.row.id
+                    else -> null
+                }
+                CompositionLocalProvider(com.allternit.feature.artifacts.LocalModePageMenu provides com.allternit.feature.artifacts.ModePageMenu(pagesOfMode, currentPageId)) {
                 Box(Modifier.fillMaxSize().then(if (drawerOpen || hubOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
                     when (val current = page) {
                         ShellPage.Home -> if (mode == ShellMode.Bots) {
@@ -683,6 +747,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onStartArtifact = startArtifact,
                             onPickPdf = onPickPdf,
                             onOpenArtifactId = openArtifactId,
+                            attachmentUploads = homeUploads,
+                            onStageAttachment = { a, modelId -> stageComposerAttachment(chat, a, modelId) },
+                            onRemoveAttachment = chat::removeAttachment,
+                            onRetryAttachment = chat::retryAttachment,
                             onOpenSection = { row -> page = ShellPage.Section(row) },
                             // The microphone permission was asked on the home composer; the chat starts voice mode.
                             onVoiceMode = {
@@ -694,9 +762,11 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 com.allternit.feature.code.CodeHome(codeHost, codeStore, onRoute = { codeRoute = it }, onNewSession = { chat.startNewSession() })
                             }) else null,
                             onCodeSessions = if (mode == ShellMode.Code) ({ codeRoute = com.allternit.feature.code.CodeRoute.Overview }) else null,
+                            // SPEC batch 2: Home's Sessions button opens the Sessions view (the rail's View all target).
+                            onSessions = if (mode == ShellMode.Home) ({ page = ShellPage.AllChats }) else null,
                             codeActions = if (mode == ShellMode.Code) CodeComposerActions(
                                 host = codeHost,
-                                onUsage = { codeRoute = com.allternit.feature.code.CodeRoute.Usage },
+                                onUsage = { codeUsageSheet = true },
                                 onTerminal = { codeRoute = com.allternit.feature.code.CodeRoute.Terminal },
                                 onFiles = { codeRoute = com.allternit.feature.code.CodeRoute.Files },
                                 onComputer = { codeRoute = com.allternit.feature.code.CodeRoute.Computer },
@@ -731,10 +801,28 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onOpenArtifact = { a ->
                                 page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = current)
                             },
-                            codeSessionBar = if (mode == ShellMode.Code) ({ barTitle: String ->
+                            codeSessionBar = if (mode == ShellMode.Code) (codeSessionBar@{ barTitle: String ->
                                 val sid = chat.currentSessionId
                                 var pins by remember(sid) { mutableStateOf(RailPinPrefs.pinned(context)) }
                                 val barScope = androidx.compose.runtime.rememberCoroutineScope()
+                                // 79: one Code header. With no session yet it is the regular Code header (the GIZZI CODE title, the same
+                                // top-right capsules, the round menu button), never a separate "New session" bar, so Terminal and back stay in it.
+                                if (sid == null) {
+                                    PhoneHeader(
+                                        title = "Code",
+                                        leading = shellMenuButton,
+                                        trailing = {
+                                            PhoneIconButton(
+                                                com.allternit.core.design.R.drawable.ph_list_checks, "Code sessions",
+                                                testTag = "codeSessionsButton", iconSize = 20,
+                                            ) { codeRoute = com.allternit.feature.code.CodeRoute.Overview }
+                                            com.allternit.feature.code.CodeTerminalSwitch { codeRoute = com.allternit.feature.code.CodeRoute.Terminal }
+                                            com.allternit.feature.artifacts.ModePagesButton()
+                                        },
+                                        titleContent = { com.allternit.core.design.GizziCodeWordmark(height = 15.dp) },
+                                    )
+                                    return@codeSessionBar
+                                }
                                 com.allternit.feature.code.CodeSessionBar(
                                     title = barTitle,
                                     sessionId = sid,
@@ -975,6 +1063,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 52.dp),
                         )
                     }
+                    if (codeUsageSheet) com.allternit.feature.settings.UsageHybridSheet(onDismiss = { codeUsageSheet = false })
                     codeRoute?.let { r ->
                         Box(Modifier.fillMaxSize().testTag("codeRoute")) {
                             com.allternit.feature.code.CodeRouteScreen(
@@ -1007,7 +1096,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF1F1E1D).copy(alpha = 0.06f * p))
+                            // Transparent: the one light dim is drawn on the page itself (no stacked scrim).
                             .testTag("drawerScrim")
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -1044,10 +1133,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     .width(widthDp)
                     .fillMaxHeight()
                     .graphicsLayer {
-                        translationX = (p - 1f) * (widthPx + gapPx)
-                        shadowElevation = if (p > 0f) 16.dp.toPx() else 0f
-                        shape = RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp)
-                        clip = true
+                        // The rail's edge meets the page's edge exactly, so no gap opens while dragging.
+                        translationX = (p - 1f) * widthPx
                     }
                     .background(c.bgPrimary)
                     .testTag("shellDrawer")
@@ -1075,7 +1162,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     onSearch = { openPage(ShellPage.Search) },
                     onViewAll = { openPage(ShellPage.AllChats) },
                     onInbox = { inboxOpen = true },
-                    inboxCount = inbox.items.size,
+                    inboxCount = inbox.badgeCount,
                     newOptions = newOptions(),
                 )
             }
@@ -1244,5 +1331,38 @@ private suspend fun runtimeCheck(backend: com.allternit.feature.chat.ChatBackend
             if (h.value.any { it.present && it.id.lowercase() in ids }) com.allternit.feature.bots.runtimes.RuntimeCheck.Ready
             else com.allternit.feature.bots.runtimes.RuntimeCheck.NotInstalled("your computer")
         else -> com.allternit.feature.bots.runtimes.RuntimeCheck.Failed(NativeSessionsClient.friendly(h))
+    }
+}
+
+
+/** The same scope and production registry used by ProjectBackdrop. */
+@Composable
+private fun ProjectBackgroundEditor(scopeId: String) {
+    val context = LocalContext.current
+    val store = remember(context) { StageBackdropStore.get(context) }
+    val scope = BackdropScope.project(scopeId)
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            androidx.compose.material3.TextButton(onClick = { store.setOwn(scope, null) }) {
+                androidx.compose.material3.Text("Same as Settings" + if (store.own(scope) == null) " ✓" else "")
+            }
+        }
+        listOf("ASCII" to StageBackdrops.ascii, "Classic" to StageBackdrops.classic).forEach { (family, rows) ->
+            item { androidx.compose.material3.Text(family) }
+            rows.forEach { option ->
+                item(key = option.id) {
+                    androidx.compose.material3.TextButton(onClick = { store.setOwn(scope, option.id) }) {
+                        androidx.compose.foundation.layout.Column {
+                            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(64.dp)) {
+                                StageBackdrop(variant = option.id, modifier = Modifier.fillMaxSize(),
+                                    size = com.allternit.feature.shell.backdrop.BackdropSize.Tile, still = true, veil = false)
+                            }
+                            androidx.compose.material3.Text(option.name + if (store.own(scope) == option.id) " ✓" else "")
+                            androidx.compose.material3.Text(option.note)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

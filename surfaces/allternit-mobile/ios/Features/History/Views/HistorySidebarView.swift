@@ -19,9 +19,175 @@ enum RecentsDateFilter: String, CaseIterable {
     case month = "Last 30 days"
 }
 
-private struct RailPullKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+// MARK: - Pull to search (every rail)
+
+/// Pull-to-search state for a rail list (Claude iOS: pull the rail down and
+/// the search button grows into the blue Search pill; release opens search).
+/// The distance comes from the list's real scroll position (RailPullProbe),
+/// not from a marker row, so it works on an empty list and on any rail.
+@MainActor
+final class RailPullModel: ObservableObject {
+    static let threshold: CGFloat = 60
+
+    /// Points the list is pulled past its top while the finger is down.
+    @Published private(set) var distance: CGFloat = 0
+    /// Past the threshold: the button is the blue Search pill.
+    @Published private(set) var armed = false
+    /// Bumped on each release past the threshold; the rail opens search.
+    @Published private(set) var opens = 0
+
+    func update(_ pull: CGFloat) {
+        let pull = max(0, pull)
+        if abs(pull - distance) >= 0.5 || (pull == 0 && distance != 0) { distance = pull }
+        if pull >= Self.threshold, !armed {
+            armed = true
+            Haptics.light()
+        } else if pull < Self.threshold, armed {
+            armed = false
+        }
+    }
+
+    /// The finger lifted: past the threshold opens search, earlier does nothing.
+    func release() {
+        let open = armed
+        reset()
+        if open { opens += 1 }
+    }
+
+    func reset() {
+        if distance != 0 { distance = 0 }
+        if armed { armed = false }
+    }
+}
+
+/// Put inside a rail's scroll content (List row or ScrollView content). It
+/// finds the enclosing UIScrollView and reads the real pull from its offset
+/// while the finger drags, and the release from its pan gesture. iOS 17 has
+/// no onScrollGeometryChange, and a SwiftUI DragGesture on a List never sees
+/// the end of a scroll, so this reads UIKit directly.
+struct RailPullProbe: UIViewRepresentable {
+    let model: RailPullModel
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.isUserInteractionEnabled = false
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        context.coordinator.model = model
+    }
+
+    static func dismantleUIView(_ uiView: ProbeView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class ProbeView: UIView {
+        weak var coordinator: Coordinator?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { coordinator?.detach(); return }
+            var ancestor = superview
+            while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+            coordinator?.attach(ancestor as? UIScrollView)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var model: RailPullModel
+        private weak var scrollView: UIScrollView?
+
+        init(model: RailPullModel) { self.model = model }
+
+        func attach(_ view: UIScrollView?) {
+            guard let view, view !== scrollView else { return }
+            detach()
+            scrollView = view
+            // A short or empty list can still be pulled.
+            view.alwaysBounceVertical = true
+            view.panGestureRecognizer.addTarget(self, action: #selector(handlePan(_:)))
+            model.reset()
+        }
+
+        func detach() {
+            scrollView?.panGestureRecognizer.removeTarget(self, action: #selector(handlePan(_:)))
+            scrollView = nil
+            model.reset()
+        }
+
+        @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
+            guard let view = scrollView else { return }
+            switch pan.state {
+            case .began, .changed:
+                model.update(-(view.contentOffset.y + view.adjustedContentInset.top))
+            case .ended:
+                model.release()
+            default:
+                model.reset()
+            }
+        }
+    }
+}
+
+extension View {
+    /// Pull-to-search on a rail list: place on the list's first row or the
+    /// scroll content. One model per rail host; the button reads it.
+    func railPullToSearch(_ model: RailPullModel?) -> some View {
+        background {
+            if let model {
+                RailPullProbe(model: model)
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .onAppear { model.reset() }
+            }
+        }
+    }
+}
+
+/// The rail's search button. At rest it is the round glass button; pulled,
+/// it widens with the finger, and past the threshold it is the blue Search
+/// pill (one haptic, from the model). A tap always opens search.
+struct RailPullSearchButton: View {
+    @ObservedObject var pull: RailPullModel
+    let action: () -> Void
+    @ReducedMotion private var reduceMotion
+
+    private static let label = "Search chats, projects and bots"
+
+    var body: some View {
+        Group {
+            if pull.distance < 2 && !pull.armed {
+                GlassCircleButton(systemImage: "magnifyingglass", label: Self.label, size: 40, action: action)
+            } else {
+                // Reduced motion: no widening with the finger, only the pill.
+                let progress = reduceMotion ? (pull.armed ? 1 : 0) : min(1, pull.distance / RailPullModel.threshold)
+                Button(action: action) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .semibold))
+                        if progress >= 0.7 {
+                            Text("Search").font(.system(size: 15, weight: .semibold)).lineLimit(1).fixedSize()
+                        }
+                    }
+                    .foregroundColor(pull.armed ? .white : Color("TextPrimary"))
+                    .frame(width: 40 + 56 * progress, height: 40)
+                    .background(Capsule().fill(pull.armed ? Color.blue : Color("BgPrimary")))
+                    .overlay(Capsule().strokeBorder(Color("BorderSubtle"), lineWidth: pull.armed ? 0 : 1))
+                    .clipShape(Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Self.label)
+            }
+        }
+        .accessibilityIdentifier("drawerSearch")
+        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: pull.armed)
+    }
 }
 
 /// The phone drawer (allternit-ai src/fabric-session/phone/PhoneDrawer.tsx):
@@ -29,8 +195,8 @@ private struct RailPullKey: PreferenceKey {
 /// (tap opens the four-mode pill over the line; Shelves is the composer
 /// orb's hold only), the mode's wordmark, Inbox and a round search button. Then
 /// sessions only (page rows live in the mode wordmark's pages menu), Pinned, and Recents with See all + a filter — swipe a recent left to
-/// delete it, long-press to drag it into your own order. The list fades
-/// under a floating footer: the account avatar in its usage ring (opens
+/// delete it, long-press to drag it into your own order. Pull the list down
+/// for search. The list scrolls under a solid footer: the account avatar in its usage ring (opens
 /// Settings), Phones, and the New pill (tap for the mode's new item, press
 /// and hold for more ways to start).
 ///
@@ -76,12 +242,10 @@ struct HistorySidebarView: View {
 
     @State private var isSettingsPresented = false
     @State private var isSearchPresented = false
-    /// Pull-to-search: how far the rail list is pulled past its top, the rest
-    /// position of the top marker, and whether the threshold has been crossed.
-    @State private var pullDistance: CGFloat = 0
-    @State private var pullRest: CGFloat? = nil
-    @State private var pullArmed = false
-    private static let pullThreshold: CGFloat = 60
+    /// Pull-to-search, shared by the Home/Code/ACI list and the Bots rail.
+    /// Held in @State, not @StateObject, so a drag redraws only the search
+    /// button (RailPullSearchButton observes it), never the whole rail.
+    @State private var pull = RailPullModel()
     @State private var isQuickTaskPresented = false
     @State private var isScheduledTaskPresented = false
     @State private var isMiniAppsPresented = false
@@ -262,7 +426,11 @@ struct HistorySidebarView: View {
             if launchArgumentEnabled("open-quick-task") { isQuickTaskPresented = true }
             #endif
         }
+        // Released past the threshold on either rail: the same full-screen
+        // search the button opens.
+        .onReceive(pull.$opens.dropFirst()) { _ in isSearchPresented = true }
         .onChange(of: isSidebarOpen) { _, isOpen in
+            pull.reset()
             // Refresh each time the drawer is revealed so new chats show up.
             if isOpen {
                 Task { await store.load() }
@@ -297,6 +465,7 @@ struct HistorySidebarView: View {
                 ) {
                     isInboxPresented = true
                 }
+                .readyBadgePulse(inbox.badgePulse)
                 pullSearchButton
             }
         }
@@ -312,51 +481,7 @@ struct HistorySidebarView: View {
     /// The search button. While the list is pulled down it grows; past the
     /// threshold it is the blue "Search" pill, and releasing opens search.
     private var pullSearchButton: some View {
-        let progress = min(1, pullDistance / Self.pullThreshold)
-        return Group {
-            if pullArmed {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .semibold))
-                    Text("Search").font(.system(size: 15, weight: .medium))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 14)
-                .frame(height: 40)
-                .background(Capsule().fill(Color.blue))
-                .transition(.scale(scale: 0.9).combined(with: .opacity))
-                .onTapGesture { isSearchPresented = true }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel("Search chats, projects and bots")
-                .accessibilityIdentifier("drawerSearch")
-            } else {
-                roundButton(systemName: "magnifyingglass", label: "Search chats, projects and bots", id: "drawerSearch") {
-                    isSearchPresented = true
-                }
-                .scaleEffect(1 + 0.25 * progress)
-            }
-        }
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: pullArmed)
-    }
-
-    /// Reports how far the list is pulled below its resting top.
-    private func updatePull(_ minY: CGFloat) {
-        guard let rest = pullRest else { pullRest = minY; return }
-        let pull = max(0, minY - rest)
-        pullDistance = pull
-        if pull >= Self.pullThreshold, !pullArmed {
-            pullArmed = true
-            Haptics.light()
-        } else if pull < Self.pullThreshold, pullArmed {
-            pullArmed = false
-        }
-    }
-
-    /// Releasing past the threshold opens search; releasing earlier does nothing.
-    private func endPull() {
-        let open = pullArmed
-        pullArmed = false
-        pullDistance = 0
-        if open { isSearchPresented = true }
+        RailPullSearchButton(pull: pull) { isSearchPresented = true }
     }
 
     /// 40pt glass circle (GlassCircleButton), red count top-right.
@@ -383,12 +508,12 @@ struct HistorySidebarView: View {
 
     private var railList: some View {
         List {
-            // Top marker: its position tells how far the list is pulled down.
-            GeometryReader { proxy in
-                Color.clear.preference(key: RailPullKey.self, value: proxy.frame(in: .named("railList")).minY)
-            }
-            .frame(height: 0)
-            .listRowInsets(EdgeInsets())
+            // Top row: carries the pull probe (it reads the list's real
+            // scroll position, so an empty list pulls too).
+            Color.clear
+                .frame(height: 1)
+                .railPullToSearch(pull)
+                .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .accessibilityHidden(true)
@@ -418,9 +543,7 @@ struct HistorySidebarView: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollDismissesKeyboard(.interactively)
-        .coordinateSpace(name: "railList")
-        .onPreferenceChange(RailPullKey.self) { updatePull($0) }
-        .simultaneousGesture(DragGesture(minimumDistance: 8).onEnded { _ in endPull() })
+        .scrollBounceBehavior(.always)
     }
 
     /// Recents (a tap opens every Home session as List · Grid · Deck) · filter.
@@ -472,7 +595,7 @@ struct HistorySidebarView: View {
                 style: .offline,
                 icon: "wifi.slash",
                 title: "Couldn't load conversations",
-                message: FriendlyErrorMessage.from(loadError),
+                message: signedInUnauthorized(loadError) ? "" : FriendlyErrorMessage.from(loadError),
                 actionTitle: "Retry",
                 action: { Task { await store.load() } }
             )
@@ -723,14 +846,18 @@ struct HistorySidebarView: View {
                 go(.agents)
             },
             onOpenBot: { openBotChat($0) },
-            onOpenProjects: { go(.projects) }
+            onOpenProjects: { go(.projects) },
+            pull: pull
         )
     }
 
     // MARK: - Footer
 
-    /// `phone-rail-foot`: avatar with the usage ring, Phones, and the New
-    /// pill, floating over the list as it fades out underneath.
+    /// `phone-rail-foot`: avatar bottom-left, the New pill bottom-right, on
+    /// the rail's own solid colour. No gradient: the sidebar is clipped to
+    /// the safe area, so a gradient stopped at the home indicator and left a
+    /// second colour under it. The rail (MainWorkspaceView) paints the same
+    /// BgPrimary edge to edge, so the footer has no seam.
     private var footer: some View {
         HStack(spacing: 10) {
             accountAvatar
@@ -740,18 +867,7 @@ struct HistorySidebarView: View {
         .padding(.horizontal, 14)
         .padding(.top, 28)
         .padding(.bottom, 14)
-        .background(
-            LinearGradient(
-                stops: [
-                    .init(color: Color("BgPrimary").opacity(0), location: 0),
-                    .init(color: Color("BgPrimary"), location: 0.42),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea(edges: .bottom)
-            .allowsHitTesting(false)
-        )
+        .background(Color("BgPrimary").allowsHitTesting(false))
     }
 
     /// The account avatar inside the usage ring (PhoneAccountAvatar): 40pt
@@ -800,8 +916,8 @@ struct HistorySidebarView: View {
     private var newLabel: String {
         switch modeStore.shellMode {
         case .home: return "New chat"
-        case .bots, .code: return "New thread"
-        case .aci: return "New session"
+        case .code, .aci: return "New session"
+        case .bots: return "New thread"
         }
     }
 
@@ -820,7 +936,7 @@ struct HistorySidebarView: View {
             return [NewOption(id: "chat", label: "New chat", icon: "bubble.left.and.text.bubble.right") { newItem() },
                     continueCLI("chat"), scheduled, quickTask]
         case .code:
-            return [NewOption(id: "thread", label: "New thread", icon: "chevron.left.forwardslash.chevron.right") { newItem() },
+            return [NewOption(id: "thread", label: "New session", icon: "chevron.left.forwardslash.chevron.right") { newItem() },
                     continueCLI("code"), scheduled, quickTask]
         case .aci:
             return [NewOption(id: "session", label: "New session", icon: "globe") { newItem() }, quickTask]
@@ -1001,6 +1117,13 @@ struct HistorySidebarView: View {
 
     private var manualOrder: [String] {
         manualOrderRaw.split(separator: ",").map(String.init)
+    }
+
+    /// A 401 while signed in is a load failure, not a sign-in prompt.
+    private func signedInUnauthorized(_ raw: String) -> Bool {
+        guard AuthManager.shared.isSignedIn else { return false }
+        let t = raw.lowercased()
+        return t.contains("401") || t.contains("unauthorized") || FriendlyErrorMessage.from(raw) == statusSentence(401)
     }
 
     private var recentSessions: [AgentSession] {

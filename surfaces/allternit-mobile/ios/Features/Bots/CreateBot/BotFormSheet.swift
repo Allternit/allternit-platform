@@ -81,6 +81,8 @@ private struct BotFormSheet: View {
     @State private var advancedOpen = false
     @State private var vendorOpen = false
     @State private var layersOpen = false
+    /// Scroll offset of the form, for the header fill and hairline (N15).
+    @State private var scrollY: CGFloat = 0
     @State private var openedLayers = false
     @State private var starterDraft = ""
     @State private var ownDraft = ""
@@ -111,6 +113,12 @@ private struct BotFormSheet: View {
                                 .font(.system(size: 13))
                                 .foregroundColor(Color("TextSecondary"))
                         }
+                        if !model.isEditing, auth.isSignedIn, BotFormModel.savesToAccount {
+                            // No computer: Create saves the bot to the account (BotFormModel.createOnAccount).
+                            Text("No computer yet. The bot is saved to your account and runs when a computer connects.")
+                                .font(.system(size: 13))
+                                .foregroundColor(Color("TextSecondary"))
+                        }
                         if let bannerError { errorBanner(bannerError) }
                         if model.loading {
                             ProgressView().frame(maxWidth: .infinity, minHeight: 200)
@@ -125,7 +133,16 @@ private struct BotFormSheet: View {
                     }
                     .padding(.horizontal, 2)
                     .padding(.bottom, 16)
+                    // N15: content scrolls under the header, not through it. The header strip is
+                    // 60 pt and the content starts 64 pt down, so rows above scrollY - 4 are cut.
+                    .mask(alignment: .top) {
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: max(0, scrollY - (Self.barCenter + 30 - Self.headerHeight)))
+                            Color.black
+                        }
+                    }
                 }
+                .onPreferenceChange(ScrollOffsetKey.self) { scrollY = $0 }
                 .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: Self.barCenter + 30) }
                 .scrollDismissesKeyboard(.interactively)
                 header
@@ -136,7 +153,9 @@ private struct BotFormSheet: View {
         .interactiveDismissDisabled(busy)
         .task {
             if model.isEditing { await model.loadBot() } else { await model.loadRuntimeOptions() }
+            model.applyDefaultBrainIfNeeded()
         }
+        .onReceive(models.$models) { _ in model.applyDefaultBrainIfNeeded() }
         .onAppear {
             guard opensLayers, !model.isEditing, !openedLayers else { return }
             openedLayers = true
@@ -165,6 +184,8 @@ private struct BotFormSheet: View {
 
     /// The header bar: 12 pt top padding + a 44 pt row, so its centre is 34 pt down.
     private static let barCenter: CGFloat = 34
+    /// 12 top + 44 row + 4 bottom.
+    private static let headerHeight: CGFloat = 60
 
     /// Docked title x (A1, D2): 14 pt padding + the 44 pt Close frame + 12.
     private static let dockLeading: CGFloat = 14 + 44 + PolishTokens.dockLeadGap
@@ -180,6 +201,9 @@ private struct BotFormSheet: View {
         .padding(.horizontal, 14)
         .padding(.top, 12)
         .padding(.bottom, 4)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color("BorderSubtle")).frame(height: 0.5).opacity(scrollY > 4 ? 1 : 0)
+        }
     }
 
     private var footer: some View {
@@ -217,7 +241,11 @@ private struct BotFormSheet: View {
         return model.saving ? "Creating…" : "Create"
     }
 
-    private var primaryEnabled: Bool { auth.isSignedIn && model.canSave }
+    /// No catalog and no brain: Create stays disabled (neutral caption); otherwise a tap with no brain shows the red line.
+    private var primaryEnabled: Bool {
+        auth.isSignedIn && model.canSave
+            && (model.isEditing || !model.brainMissing || !models.automationModels.isEmpty || BotFormModel.savesToAccount)
+    }
 
     private func errorBanner(_ message: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
@@ -498,9 +526,10 @@ private struct BotFormSheet: View {
             sectionTitle("Intelligence", "Pick where this bot runs and the brain it thinks with.")
             layersRow
             if !model.isEditing && model.brainMissing {
+                // N16: neutral until Create is tapped with nothing picked.
                 Text(model.brainMode.isEmpty ? "Pick a runtime and brain to create this bot" : "Pick a brain to create this bot")
                     .font(.system(size: 12))
-                    .foregroundColor(Theme.statusError)
+                    .foregroundColor(model.brainErrorShown ? Theme.statusError : Color("TextSecondary"))
             }
             if model.brainMode == "native_harness" {
                 label("Native session id")
@@ -519,7 +548,12 @@ private struct BotFormSheet: View {
             if model.brainsLoading {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 40)
             } else if model.knowledgeBrains.isEmpty {
-                FriendlyInlineStateView(title: "No Gizzi knowledge brains found. The bot uses the brain picked above.", art: .search)
+                // N17: a secondary one-line caption, not a state view.
+                Text("No Gizzi knowledge brains found. The bot uses the brain picked above.")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color("TextSecondary"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             } else {
                 menuRow(value: model.knowledgeBrains.first { $0.id == model.knowledgeBrainId }?.label ?? "Platform model") {
                     Button("Platform model") { model.knowledgeBrainId = "" }

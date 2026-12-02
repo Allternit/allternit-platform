@@ -1,5 +1,6 @@
 package com.allternit.feature.shell
 
+import com.allternit.core.design.dismissOnTapOff
 import com.allternit.core.api.gen.AgentModeEntry
 import com.allternit.core.api.gen.AgentModeLaunchType
 import com.allternit.core.api.gen.AgentModes
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -68,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
@@ -90,6 +93,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -131,7 +135,13 @@ internal data class ComposerAttachment(
     /** Kind "artifact" only: the artifact's id and kind. The chat sends it as a text line, not an upload (web attachedArtifactLine). */
     val artifactId: String? = null,
     val artifactKind: String? = null,
+    /** The key of this attachment's upload in the chat's AttachmentUploads (the composer's own id, passed on to Send). */
+    val id: String = java.util.UUID.randomUUID().toString(),
 )
+
+/** Photos, camera shots and sketches show as thumbnails; files and GitHub links stay text pills. */
+internal val ComposerAttachment.isImage: Boolean
+    get() = kind == "photo" || kind == "camera" || (kind != "artifact" && mediaType?.startsWith("image/") == true)
 
 /** The line that carries an attached artifact in the message text (web `attachedArtifactLine`, same text so the agent can tell two same-titled artifacts apart). */
 internal fun attachedArtifactLine(id: String, title: String, kind: String?): String =
@@ -202,7 +212,7 @@ internal data class DeckMode(
     /** The deck's one-line detail and the tag for the artifact the mode makes (iOS ChatDeckMode.deckLine). */
     val deckLine: Pair<String, String>
         get() = when (id) {
-            "agent" -> "picks the format" to "Any"
+            "agent" -> "Picks the right tools for the job" to "Any"
             "swarms" -> "many agents, one job" to "Report"
             "docs" -> "a written document" to "Doc"
             "sheets" -> "a spreadsheet" to "Sheet"
@@ -299,6 +309,24 @@ internal fun Composer(
     onOpenArtifactId: ((String) -> Unit)? = null,
     /** The open chat's session id: shows its MCP watch rows above the composer and the "Watch an app event" entry. */
     watchSessionId: String? = null,
+    /** A Code thread running a terminal: the runtime chip's brain pick switches the terminal's model. */
+    terminalSwitch: com.allternit.feature.chat.TerminalBrainSwitch? = null,
+    /** The bot-session top deck row (Main chat, Threads, Tasks, Bot): the top half of the tray, tucked behind the card. Null = no top half. */
+    topDeck: (@Composable () -> Unit)? = null,
+    /** The deck's Templates button (Bots home opens the templates gallery); null opens the in-place menu. */
+    onTemplates: (() -> Unit)? = null,
+    /** Fires when the field goes empty to non-empty and back (the Bots home gallery opens when typing starts). */
+    onTyping: ((Boolean) -> Unit)? = null,
+    /** Attachment id to upload state (missing = pending). Callers without a ChatViewModel leave the defaults: plain thumbnails. */
+    attachmentUploads: Map<String, com.allternit.feature.chat.AttachmentUploadState> = emptyMap(),
+    /** A picture or file was attached: start its upload now (ChatViewModel.stageAttachment). */
+    onStageAttachment: (ComposerAttachment, String?) -> Unit = { _, _ -> },
+    /** The thumbnail's x or a pill's x: cancel its upload. Never called to clear the composer after Send. */
+    onRemoveAttachment: (String) -> Unit = {},
+    onRetryAttachment: (String) -> Unit = {},
+    /** A failed send's attachments, with their ids, to put back next to the restored draft. */
+    restoreAttachments: List<ComposerAttachment>? = null,
+    onAttachmentsRestored: () -> Unit = {},
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -306,8 +334,15 @@ internal fun Composer(
     val prefs = remember { context.getSharedPreferences("allternit_shell", Context.MODE_PRIVATE) }
 
     var text by rememberSaveable { mutableStateOf("") }
+    if (onTyping != null) LaunchedEffect(text.isNotEmpty()) { onTyping(text.isNotEmpty()) }
     var watchSheet by remember { mutableStateOf(false) }
     val attachments = remember { mutableStateListOf<ComposerAttachment>() }
+    LaunchedEffect(restoreAttachments) {
+        restoreAttachments?.let { back ->
+            back.filter { r -> attachments.none { it.id == r.id } }.forEach { attachments += it }
+            onAttachmentsRestored()
+        }
+    }
     var focused by remember { mutableStateOf(false) }
     // Plan Revise / Ask a question (feature/chat ComposerFocusRequests): focus the field and show the
     // web's prompt until focus leaves.
@@ -319,8 +354,11 @@ internal fun Composer(
             runCatching { inputFocus.requestFocus() }
         }
     }
-    var deckFolded by remember { mutableStateOf(true) }
-    var chipDismissed by rememberSaveable { mutableStateOf(false) }
+    // The deck starts folded and the choice is remembered per host (bot / launch / chat); v2 drops stale open values.
+    val deckHost = if (topDeck != null) "bot" else if (deck == ComposerDeck.Full) "launch" else "chat"
+    var deckFolded by remember(deckHost) { mutableStateOf(prefs.getBoolean("composer.deckFolded.v2.$deckHost", true)) }
+    val bannerDismissal = com.allternit.core.design.rememberComputerBannerDismissed(noComputer)
+    val chipDismissed = bannerDismissal.dismissed
     var agentMode by rememberSaveable { mutableStateOf<String?>(null) }
     // The picked kind's "It can" choices (registry defaults); a new pick resets them.
     var itCan by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -349,12 +387,14 @@ internal fun Composer(
     val armedMode = DeckModes.firstOrNull { it.id == agentMode }
     // Tools opens only from the sliders button, regardless of typing/focus.
     val deckOpen = deck != ComposerDeck.None && !deckFolded
-    val chipVisible = noComputer && !chipDismissed
+    // N14: the card sits in the layout above the field and steps aside while the field is focused.
+    val chipVisible = noComputer && !chipDismissed && !focused
     val canSend = hasDraft && !sendDisabled
 
     fun setDeckFolded(folded: Boolean) {
         Haptics.perform(view, Haptics.Kind.Tap)
         deckFolded = folded
+        prefs.edit().putBoolean("composer.deckFolded.v2.$deckHost", folded).apply()
     }
 
     val placeholders = when {
@@ -401,7 +441,7 @@ internal fun Composer(
             if (research) add(ComposerToken.Toggle(ComposerToggle.Research))
             if (memory) add(ComposerToken.Toggle(ComposerToggle.Memory))
         }
-        attachments.forEach { add(ComposerToken.Attached(it)) }
+        attachments.filter { !it.isImage }.forEach { add(ComposerToken.Attached(it)) }
     }
     // `text` stays the plain string the composer always sent; the editor value is rebuilt from it after an outside
     // fill (prefill, dictation, the / list, a send) and carries the pills otherwise.
@@ -420,7 +460,10 @@ internal fun Composer(
                 ComposerToggle.Research -> { research = false; prefs.edit().putBoolean("composer-research", false).apply() }
                 ComposerToggle.Memory -> { memory = false; com.allternit.feature.settings.SettingsPrefs.setFlag(context, "generateMemory", false) }
             }
-            is ComposerToken.Attached -> attachments.indexOfFirst { it === token.attachment }.takeIf { it >= 0 }?.let { attachments.removeAt(it) }
+            is ComposerToken.Attached -> attachments.indexOfFirst { it === token.attachment }.takeIf { it >= 0 }?.let {
+                onRemoveAttachment(attachments[it].id)
+                attachments.removeAt(it)
+            }
             is ComposerToken.Mention -> Unit
         }
     }
@@ -587,13 +630,16 @@ internal fun Composer(
             // Panel A: the card leaves on a spring (slides down and fades), not a bare fade.
             exit = androidx.compose.animation.slideOutVertically(com.allternit.core.design.Motion.standardSpring()) { it / 2 } + fadeOut(),
         ) {
+            // Item 57 (11-30): a full hairline outline, 8dp to the row under it, and a tap anywhere outside closes it.
             NoticeCard(
                 icon = com.allternit.core.design.R.drawable.ph_desktop,
                 title = NoComputerCopy.TITLE,
                 detail = NoComputerCopy.DETAIL,
                 testTag = "composerComputerChip",
                 dismissLabel = "Dismiss",
-                onDismiss = { chipDismissed = true },
+                onDismiss = { bannerDismissal.dismiss() },
+                outlined = true,
+                modifier = Modifier.dismissOnTapOff(chipVisible) { bannerDismissal.dismiss() },
             )
         }
         WatchingRows(watchSessionId)
@@ -610,29 +656,64 @@ internal fun Composer(
         )
 
         // Rest is one line. Focus or a draft opens the field without a pointer-focus ring.
-        val cardShape = RoundedCornerShape(if (rest) 28.dp else 18.dp)
+        val cardCorner = composerCardCornerDp(rest)
+        val cardBorderColor = if (focused && inputMode.inputMode == InputMode.Keyboard) c.borderStrong else c.borderSubtle
+        // The card is a full rounded card with a full border; the tray halves sit behind it (Desktop ComposerDeck).
+        val cardShape = RoundedCornerShape(cardCorner.dp)
+        if (deck != ComposerDeck.None && topDeck != null) DeckTopTray(cardCorner = cardCorner, content = topDeck)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(if (deckOpen) 0.dp else 2.dp, cardShape, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
-                .clip(cardShape)
-                .background(c.bgPanel)
-                .border(BorderStroke(1.dp, if (focused && inputMode.inputMode == InputMode.Keyboard) c.borderStrong else c.borderSubtle), cardShape)
+                .shadow(if (deckOpen || topDeck != null) 0.dp else 2.dp, cardShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
+                .background(c.bgPanel, cardShape)
+                .border(BorderStroke(1.dp, cardBorderColor), cardShape)
                 .zIndex(1f)
                 .testTag("composerCard"),
         ) {
-            // Expanded chips stay at the top right; scrolling keeps long model/bot names reachable.
+            // The model chip sits on the card's top border at the right (zero layout height, centred on the border).
             if (!rest) Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), reverseScrolling = true)
-                    .padding(start = 12.dp, end = 8.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                Modifier.fillMaxWidth()
+                    .layout { m, cs ->
+                        val p = m.measure(cs.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
+                        layout(p.width, 0) { p.place(0, -p.height / 2) }
+                    }
+                    .padding(end = 16.dp),
+                horizontalArrangement = Arrangement.End,
             ) {
-                if (agentChips != null) agentChips(false) else {
-                    PlainChatRuntimeChip(models, iconOnly = false)
-                    ModelChip(models = models, open = pickerOpen, iconOnly = false) { pickerOpen = true }
+                Row(
+                    Modifier.height(24.dp).background(c.bgPanel, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(Modifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (agentChips != null) agentChips(false) else {
+                                PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
+                                ModelChip(models = models, open = pickerOpen, iconOnly = false) { pickerOpen = true }
+                            }
+                        }
+                    }
                 }
             }
+            // Pictures are a thumbnail strip (upload on attach, H1 while it runs); files and links stay pills in the text.
+            val pictures = attachments.filter { it.isImage }
+            if (pictures.isNotEmpty()) com.allternit.core.design.AttachmentThumbStrip(
+                items = pictures.map { com.allternit.core.design.ThumbItem(it.id, it.name, it.uri, it.bytes) },
+                uploads = attachmentUploads.mapNotNull { (id, st) ->
+                    when (st) {
+                        com.allternit.feature.chat.AttachmentUploadState.Uploading -> com.allternit.core.design.ThumbState.Uploading
+                        is com.allternit.feature.chat.AttachmentUploadState.Uploaded -> com.allternit.core.design.ThumbState.Uploaded
+                        is com.allternit.feature.chat.AttachmentUploadState.Failed -> com.allternit.core.design.ThumbState.Failed(st.message)
+                        else -> null
+                    }?.let { id to it }
+                }.toMap(),
+                onRemove = { a ->
+                    Haptics.perform(view, Haptics.Kind.Tap)
+                    onRemoveAttachment(a.id)
+                    attachments.removeAll { it.id == a.id }
+                },
+                onRetry = onRetryAttachment,
+            )
             // No chip row: toggles, attachments and mentions are pills inside the text (A16).
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (rest) ComposerPlusButton(open = plusOpen) { plusOpen = true }
@@ -712,7 +793,7 @@ internal fun Composer(
                 // Rest has no hanging controls: icon chips and Tools share the input line.
                 if (rest) {
                     if (agentChips != null) agentChips(true) else {
-                        PlainChatRuntimeChip(models, iconOnly = true)
+                        PlainChatRuntimeChip(models, iconOnly = true, terminalSwitch = terminalSwitch)
                         ModelChip(models = models, open = pickerOpen, iconOnly = true) { pickerOpen = true }
                     }
                     if (deck != ComposerDeck.None) ControlGlyph(DesignR.drawable.ph_sliders_horizontal,
@@ -748,8 +829,8 @@ internal fun Composer(
                     Haptics.perform(view, Haptics.Kind.Tap)
                     startVoice()
                 }
-                // Play (the waiting games) sits beside Stop; it stays composed so it can tell an open game the reply is ready.
-                com.allternit.feature.chat.games.WaitingGamesPlayButton(busy = isStreaming, anytime = playGamesAnytime, hidden = hasDraft)
+                // The waiting games' Play button is never drawn (N20); it stays composed so it can tell an open game the reply is ready.
+                com.allternit.feature.chat.games.WaitingGamesPlayButton(busy = isStreaming, anytime = false, hidden = true) // N20: no gamepad button on any composer (Home's composer is the standard)
                 if (isStreaming) {
                     StreamingBars()
                     // Stop while a reply runs (iOS: square.fill on the neutral circle, label "Stop").
@@ -793,7 +874,9 @@ internal fun Composer(
         if (deckOpen) {
             DeckBand(
                 onHide = { setDeckFolded(true) },
-                compact = deck == ComposerDeck.Compact,
+                full = deck == ComposerDeck.Full,
+                cardCorner = cardCorner,
+                onTemplates = onTemplates,
                 armed = armedMode,
                 showPdf = onPickPdf != null,
                 onPickMode = { m ->
@@ -832,7 +915,10 @@ internal fun Composer(
                 research = it
                 prefs.edit().putBoolean("composer-research", it).apply()
             },
-            onAttach = { attachments += it },
+            onAttach = { a ->
+                attachments += a
+                onStageAttachment(a, models.selectedId)
+            },
             // + > Use rows go into the message as @ (A17): Skills, Connectors and Artifacts open the @ picker on
             // that tab. Plugins still opens its page (no plugin source for the picker yet).
             onServerSkills = if (skillsOn && skills.isNotEmpty()) ({
@@ -913,15 +999,21 @@ private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = fal
 
 /** The grey card above the composer: the swipe tip, or the no-computer chip (one at a time). */
 @Composable
-private fun NoticeCard(icon: Int, title: String, detail: String?, testTag: String, dismissLabel: String, onDismiss: () -> Unit) {
+private fun NoticeCard(
+    icon: Int, title: String, detail: String?, testTag: String, dismissLabel: String, onDismiss: () -> Unit,
+    /** The main composer's card (item 57): a full 1dp BorderSubtle outline and 8dp to the row below. The Code composer keeps the plain card. */
+    outlined: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     val c = AllternitTheme.colors
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 6.dp)
+            .padding(bottom = if (outlined) 8.dp else 6.dp)
             .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(c.fillNeutral)
+            .then(if (outlined) Modifier.border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(12.dp)) else Modifier)
             .testTag(testTag)
             .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -969,69 +1061,143 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
 }
 
 /**
- * The deck band under the card (iOS ComposerDeckBand): just the current mode, its one-line detail and the tag
- * for the artifact it makes, tucked 8dp under the card (its top padding clears it). Same fill and border as the
- * card, outlined on the sides and bottom. Plugins and Artifacts live in + and @. Full: 16 side padding; Compact: 12.
+ * The bottom half of the deck tray (Desktop ComposerDeck DECK_TRAY_SURFACE): card width, the card's fill and
+ * border, rounded bottom 18, no top border, tucked 1.5 radii (27) under the card with DeckVisible (40 dp) showing (the same on the
+ * full Home composer). Row: "Agent mode" + its description | "Templates", both opening upward.
  */
 @Composable
 private fun DeckBand(
     /** With no tab while open, TalkBack folds the band from here (iOS accessibilityAction "Hide tools"). */
     onHide: () -> Unit,
-    compact: Boolean,
+    /** The Home full composer: a 16 inset (else 12). Both decks show the same DeckVisible. */
+    full: Boolean,
+    /** The live card corner in dp; the band's tuck derives from it. */
+    cardCorner: Int,
     armed: DeckMode?,
     onPickMode: (DeckMode?) -> Unit,
+    onTemplates: (() -> Unit)?,
     /** PDF opens a file picker; hidden when the host cannot provide one. */
     showPdf: Boolean,
 ) {
     val c = AllternitTheme.colors
     var menu by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+    var templates by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
     val border = c.borderSubtle
+    val tuck = deckTuckDp(cardCorner)
     // With no mode armed the deck shows Agent (auto), what a send uses.
     val shown = armed ?: DeckModes.firstOrNull { it.id == "agent" } ?: DeckModes.firstOrNull()
+    val inset = if (full) 16.dp else 12.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .offset(y = (-8).dp)
+            .layout { m, cs ->
+                val t = tuck.dp.roundToPx()
+                val p = m.measure(cs)
+                layout(p.width, (p.height - t).coerceAtLeast(0)) { p.place(0, -t) }
+            }
             .zIndex(0f)
             .clip(shape)
             .background(c.bgPanel)
-            .drawBehindOutline(border)
-            .heightIn(min = if (compact) 42.dp else 48.dp)
-            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 12.dp else 16.dp, top = if (compact) 14.dp else 16.dp, bottom = if (compact) 4.dp else 6.dp)
+            .drawBehindOutline(border, 18.dp)
+            .height(tuck.dp + DeckVisible)
+            .padding(start = inset, end = inset, top = tuck.dp)
             .semantics { customActions = listOf(CustomAccessibilityAction("Hide tools") { onHide(); true }) }
             .testTag("composerDeck"),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (shown != null) {
             val (detail, tag) = shown.deckLine
             Box(Modifier.weight(1f, fill = false)) {
                 Row(
                     modifier = Modifier
-                        .heightIn(min = 28.dp)
+                        .heightIn(min = 26.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .testTag("deckMode")
                         .clickable(role = Role.Button, onClickLabel = "Change mode") { menu = true }
                         .semantics(mergeDescendants = true) { contentDescription = "Agent mode: ${shown.label}, $detail, makes $tag. Change mode" }
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    androidx.compose.foundation.Image(painterResource(shown.icon), contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text(if (shown.id == "agent") "Agent mode" else shown.label, color = if (armed == null) c.textSecondary else (armed.color ?: c.textSecondary), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    if (shown.id == "agent") Icon(painterResource(DesignR.drawable.ph_diamond_fill), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(12.dp))
+                    else androidx.compose.foundation.Image(painterResource(shown.icon), contentDescription = null, modifier = Modifier.size(14.dp))
+                    Text(if (shown.id == "agent") "Agent mode" else shown.label, color = if (armed == null) c.textPrimary else (armed.color ?: c.textPrimary), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Icon(painterResource(DesignR.drawable.ph_caret_up), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.6f), modifier = Modifier.size(8.dp))
-                    Text("\u00B7 $detail", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    // The artifact tag sits right after the detail; the detail shrinks first so the tag is never clipped.
-                    Text(
-                        tag, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
-                        modifier = Modifier.border(1.dp, border, RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
+                    Text(detail, color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 }
                 if (menu) DeckModeMenu(armed, showPdf, onDismiss = { menu = false }, onPickMode = onPickMode)
+            }
+            Text("|", color = c.textSecondary.copy(alpha = 0.4f), fontSize = 11.sp, modifier = Modifier.heightIn(min = 26.dp).wrapContentHeight(Alignment.CenterVertically))
+            Box {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 26.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .testTag("deckTemplates")
+                        .clickable(role = Role.Button, onClickLabel = "Templates") { if (onTemplates != null) onTemplates() else templates = true }
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(painterResource(DesignR.drawable.ph_squares_four), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(12.dp))
+                    Text("Templates", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    Icon(painterResource(DesignR.drawable.ph_caret_up), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.6f), modifier = Modifier.size(8.dp))
+                }
+                if (templates) androidx.compose.ui.window.Popup(
+                    popupPositionProvider = DeckMenuUp,
+                    onDismissRequest = { templates = false },
+                    properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+                ) {
+                    val menuShape = RoundedCornerShape(16.dp)
+                    Column(
+                        Modifier.padding(bottom = 6.dp).width(240.dp).shadow(8.dp, menuShape).clip(menuShape)
+                            .background(c.bgPrimary).border(1.dp, c.borderSubtle, menuShape).padding(16.dp).testTag("deckTemplatesMenu"),
+                    ) {
+                        Text("No templates for ${shown.label} yet", color = c.textSecondary, fontSize = 13.sp)
+                    }
+                }
             }
         }
     }
 }
+
+/**
+ * The top half of the tray (Desktop TOP_DECK_JOIN), only in an open bot session: card width, the card's fill and
+ * border, rounded top 18, no bottom border, tucked 27 behind the card's top with DeckVisible (40 dp) showing.
+ * Padding 6 bottom, 8 sides, 6 top.
+ */
+@Composable
+private fun DeckTopTray(cardCorner: Int, content: @Composable () -> Unit) {
+    val c = AllternitTheme.colors
+    val tuck = deckTuckDp(cardCorner)
+    val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .layout { m, cs ->
+                val t = tuck.dp.roundToPx()
+                val p = m.measure(cs)
+                layout(p.width, (p.height - t).coerceAtLeast(0)) { p.place(0, 0) }
+            }
+            .zIndex(0f)
+            .clip(shape)
+            .background(c.bgPanel)
+            .drawBehindTopOutline(c.borderSubtle, 18.dp)
+            .height(tuck.dp + DeckVisible)
+            // The tab row sits above the model chip, which rises 12 dp over the card's top edge.
+            .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = tuck.dp + DeckChipRise)
+            .testTag("composerTopDeck"),
+        contentAlignment = Alignment.CenterStart,
+    ) { content() }
+}
+
+/** The one visible height of both tray halves (iOS DeckGeometry.visible); the tuck sits behind the card on top of it. */
+internal val DeckVisible = 40.dp
+
+/** How far the model chip rises over the card's top edge; the top tabs clear it. */
+private val DeckChipRise = 14.dp
 
 /** Opens the popup above its anchor (the chip), kept inside the window. */
 private object DeckMenuUp : androidx.compose.ui.window.PopupPositionProvider {
@@ -1061,7 +1227,7 @@ private fun DeckModeMenu(armed: DeckMode?, showPdf: Boolean, onDismiss: () -> Un
             Modifier
                 .padding(bottom = 6.dp)
                 .width(300.dp)
-                .heightIn(max = 420.dp)
+                .heightIn(max = 320.dp)
                 .shadow(8.dp, menuShape)
                 .clip(menuShape)
                 .background(c.bgPrimary)
@@ -1086,7 +1252,7 @@ private fun DeckModeMenu(armed: DeckMode?, showPdf: Boolean, onDismiss: () -> Un
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(painterResource(m.icon), contentDescription = null, tint = m.color ?: c.textPrimary, modifier = Modifier.size(18.dp))
+                    androidx.compose.foundation.Image(painterResource(m.icon), contentDescription = null, modifier = Modifier.size(24.dp))
                     Column(Modifier.weight(1f)) {
                         Text(m.label, color = c.textPrimary, fontSize = 15.sp, maxLines = 1)
                         Text("$detail \u00B7 $tag", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1098,10 +1264,36 @@ private fun DeckModeMenu(armed: DeckMode?, showPdf: Boolean, onDismiss: () -> Un
     }
 }
 
-/** The band's outline: both sides and the rounded bottom, no top edge (iOS DeckOutline). */
-private fun Modifier.drawBehindOutline(color: Color): Modifier = this.then(
+/** The composer card's corner radius in dp: pill-like at rest, 18 once expanded. The one source for the card and the deck tuck. */
+internal fun composerCardCornerDp(rest: Boolean): Int = if (rest) 28 else 18
+
+/** How far the deck band tucks under the card: 1.5 card radii, rounded up, so no corner notch shows. */
+internal fun deckTuckDp(cardCorner: Int): Int = kotlin.math.ceil(cardCorner * 1.5).toInt()
+
+/** The band is as wide as the card: no side inset (the old mockup's 6dp inset was the gap). */
+internal const val deckBandHorizontalInsetDp: Int = 0
+
+/** The card outline with no bottom edge (the deck band continues it): sides and rounded top. */
+private fun Modifier.drawBehindTopOutline(color: Color, corner: androidx.compose.ui.unit.Dp): Modifier = this.then(
     Modifier.drawBehind {
-        val r = 16.dp.toPx()
+        val r = corner.toPx()
+        val w = 1.dp.toPx()
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w / 2, size.height)
+            lineTo(w / 2, r)
+            arcTo(androidx.compose.ui.geometry.Rect(w / 2, w / 2, 2 * r, 2 * r), 180f, 90f, false)
+            lineTo(size.width - r, w / 2)
+            arcTo(androidx.compose.ui.geometry.Rect(size.width - 2 * r, w / 2, size.width - w / 2, 2 * r), 270f, 90f, false)
+            lineTo(size.width - w / 2, size.height)
+        }
+        drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width = w))
+    },
+)
+
+/** The band's outline: both sides and the rounded bottom, no top edge (iOS DeckOutline). */
+private fun Modifier.drawBehindOutline(color: Color, radius: androidx.compose.ui.unit.Dp): Modifier = this.then(
+    Modifier.drawBehind {
+        val r = radius.toPx()
         val w = 1.dp.toPx()
         val path = androidx.compose.ui.graphics.Path().apply {
             moveTo(w / 2, 0f)
@@ -1175,7 +1367,8 @@ internal fun CodeLaunchComposer(
     var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     var pickerOpen by remember { mutableStateOf(false) }
-    var chipDismissed by rememberSaveable { mutableStateOf(false) }
+    val bannerDismissal = com.allternit.core.design.rememberComputerBannerDismissed(noComputer)
+    val chipDismissed = bannerDismissal.dismissed
     val trimmed = text.trim()
     val deck = com.allternit.feature.code.rememberCodeDeck(actions.host)
     LaunchedEffect(Unit) { models.load() }
@@ -1225,14 +1418,14 @@ internal fun CodeLaunchComposer(
             .padding(horizontal = 10.dp)
             .testTag("codeComposer"),
     ) {
-        AnimatedVisibility(visible = noComputer && !chipDismissed, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = noComputer && !chipDismissed && !focused, enter = fadeIn(), exit = fadeOut()) {
             NoticeCard(
                 icon = DesignR.drawable.ph_desktop,
                 title = NoComputerCopy.TITLE,
                 detail = NoComputerCopy.DETAIL,
                 testTag = "composerComputerChip",
                 dismissLabel = "Dismiss",
-                onDismiss = { chipDismissed = true },
+                onDismiss = { bannerDismissal.dismiss() },
             )
         }
         LocalComposerOrbs.current(false, false, null)
@@ -1241,18 +1434,21 @@ internal fun CodeLaunchComposer(
             // B1: the context meter on the rule, left; the model and This computer on the right.
             com.allternit.feature.code.CodeUsageMeter(planFraction, actions.onUsage)
             DashedRule(border, Modifier.weight(1f))
-            Row(
-                Modifier
-                    .heightIn(min = 36.dp)
-                    .testTag("codeModelChip")
-                    .clickable(role = Role.Button, onClickLabel = "Model: ${models.chipLabel}") { pickerOpen = true },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                MatrixLogo(size = 14.dp)
-                Text(models.chipLabel, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
-                Icon(painterResource(DesignR.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(9.dp))
-            }
+            // The same Runtime·Brain sheet as the main chat chip; this look is only its trigger.
+            PlainChatRuntimeChip(models, codeTarget = true, trigger = { onClick ->
+                Row(
+                    Modifier
+                        .heightIn(min = 36.dp)
+                        .testTag("codeModelChip")
+                        .clickable(role = Role.Button, onClickLabel = "Model: ${models.chipLabel}") { onClick() },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    MatrixLogo(size = 14.dp)
+                    Text(models.chipLabel, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+                    Icon(painterResource(DesignR.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(9.dp))
+                }
+            })
             com.allternit.feature.code.CodeComputerChip(deck)
             DashedRule(border, Modifier.width(10.dp))
         }
@@ -1622,6 +1818,17 @@ internal data class AtItem(val tab: AtTab, val id: String, val name: String, val
     }
 }
 
+/** Web atItemPicture: the Artifacts tile for a make-kind name; null keeps the row's own icon. */
+private fun atItemPicture(kind: String): Int? = when (kind.trim().lowercase()) {
+    "image" -> DesignR.drawable.deck_image
+    "video" -> DesignR.drawable.deck_video
+    "slides" -> DesignR.drawable.deck_slides
+    "website" -> DesignR.drawable.deck_page
+    "research" -> DesignR.drawable.deck_research
+    "data" -> DesignR.drawable.deck_sheets
+    else -> null
+}
+
 /** The "@query" typed right before the caret (an @ at the start, or after a space or a pill, then no spaces), and its range. */
 internal fun mentionQuery(value: TextFieldValue): Pair<String, TextRange>? {
     val sel = value.selection
@@ -1759,16 +1966,23 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(DesignR.drawable.ph_x), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(12.dp)) }
         }
-        Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
+        Column(Modifier.fillMaxWidth().height(240.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
             when {
                 rows == null -> Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
                     Text("Loading…", color = c.textSecondary, fontSize = 13.sp)
                 }
-                rows.isEmpty() -> Text(
-                    if (query.isNotBlank() && !all.isNullOrEmpty()) "Nothing matches “$query”." else sources.notes[tab] ?: "Nothing here yet.",
-                    color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                )
+                rows.isEmpty() -> Column(
+                    Modifier.fillMaxWidth().height(228.dp).padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    // Animated magnifier (EmptyArt stills itself under reduce motion).
+                    com.allternit.core.design.EmptyArt(com.allternit.core.design.EmptyArtKind.Search, size = 64.dp, paper = c.bgPanel)
+                    Text(
+                        if (query.isNotBlank() && !all.isNullOrEmpty()) "Nothing matches “$query”." else sources.notes[tab] ?: "Nothing here yet.",
+                        color = c.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 else -> rows.forEach { item ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -1777,7 +1991,11 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+                        // Web atItemPicture: only skill and plugin rows named image, video, slides, website, research or data get the Artifacts tile.
+                        val pic = if (item.tab == AtTab.Skills || item.tab == AtTab.Connectors) atItemPicture(item.name) else null
+                        if (pic != null) {
+                            androidx.compose.foundation.Image(painterResource(pic), contentDescription = null, modifier = Modifier.size(28.dp))
+                        } else Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
                             Icon(painterResource(item.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
                         }
                         Column(Modifier.weight(1f)) {

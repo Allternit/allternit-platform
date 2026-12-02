@@ -8,26 +8,36 @@ import SwiftUI
 // MARK: - Header
 
 /// PhoneHeader on ACI: ☰, and on the landing the ACI wordmark left in the
-/// bar. The other ACI views name themselves below and dock into its centre.
+/// bar with the capsule (Computers · Pages, batch 2). The other ACI views
+/// name themselves below and keep their own Search · Filter · View.
 struct ACIPhoneHeader: View {
     /// The landing: "ACI" in pixel type, the word alone (as the drawer shows it).
     var showsWordmark = false
     var onMenu: () -> Void
 
     var body: some View {
-        // G1: ☰ left, the ACI wordmark left-aligned (tap = ACI pages), no capsule.
         HStack(spacing: 0) {
             // Tap opens the drawer; hold fans the modes out (C8).
             PhoneMenuButton(onOpen: onMenu)
             if showsWordmark {
-                PhoneWordmarkPages(mode: .aci)
+                ShellWordmark(mode: .aci).padding(.leading, 10)
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 0)
+            if showsWordmark {
+                PhoneHeaderCapsule {
+                    PhoneCapsuleIcon(systemName: "desktopcomputer", label: "Computers") {
+                        ACINavStore.shared.open(.computers)
+                    }
+                    PhonePagesButton(mode: .aci)
+                }
+                .padding(.trailing, 10)
+            }
         }
         .padding(.horizontal, 6)
         .frame(height: PhoneHeaderMetrics.barHeight)
         .background(Color("BgPrimary"))
+        .zIndex(1)
     }
 }
 

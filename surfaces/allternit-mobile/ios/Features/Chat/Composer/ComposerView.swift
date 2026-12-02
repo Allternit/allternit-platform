@@ -19,9 +19,9 @@ enum ComposerDeckVariant: Equatable {
 }
 
 /// The phone composer (web ChatComposer, phone branch): one quiet card — the
-/// text line on top, then a hairline and the controls row (+ · permissions ·
-/// model · voice/send) — with the Agent mode ▾ | Plugins ▾ | Artifacts ▾
-/// band tucked behind its bottom edge.
+/// text line on top, then the controls row (+ · tools · voice/send) — with
+/// the Desktop deck: "◆ Agent mode ⌃ · details | ⊞ Templates ⌃" in the tray
+/// under the card and, in a bot session, the tabs tray above it (item 64).
 struct ComposerView: View {
     @Binding var inputText: String
     /// The text after a typed "@" (nil = no @ at the caret): drives the @ picker.
@@ -83,6 +83,9 @@ struct ComposerView: View {
     var artifactKind: ArtifactStudioKind? = nil
     /// Artifacts ▾ → All artifacts, in an artifact session.
     var onAllArtifacts: (() -> Void)? = nil
+    /// The deck's Templates ⌃ on a host with its own gallery (Bots home: the
+    /// bot templates marketplace). Nil = the mode's templates in a sheet.
+    var onTemplates: (() -> Void)? = nil
     /// "Run on my phone" (chat ⋯ menu, or the + sheet when the host has no
     /// ⋯ menu), and the "On <phone>" chip while armed.
     var allowsPhoneRun: Bool = false
@@ -121,8 +124,15 @@ struct ComposerView: View {
     @Environment(\.openURL) private var openURL
     /// The In-App Purchase sheet, where the App Store sells plans.
     @State private var isStoreSheetPresented = false
-    /// Tools start folded; the sliders button opens the band.
-    @State private var deckFolded = true
+    /// The bottom deck is folded: fully gone, no handle (12-01). Remembered
+    /// per host (a bot chat, a launch composer, a chat thread); unset means
+    /// folded, so every view starts folded. v2 drops the v1 choices, which
+    /// opened the deck at rest. @AppStorage (not @State + onAppear), so the
+    /// stored choice is there on the first frame and nothing flashes open.
+    /// The tools button beside + and a swipe up on the card open it.
+    @AppStorage("allternit.composer.deckCollapsed.v2.bot") private var botDeckCollapsed = true
+    @AppStorage("allternit.composer.deckCollapsed.v2.launch") private var launchDeckCollapsed = true
+    @AppStorage("allternit.composer.deckCollapsed.v2.chat") private var chatDeckCollapsed = true
     /// The Runtime·Brain chip's width: the gap it leaves in the top border.
     @State private var chipWidth: CGFloat = 0
     /// One of the deck's sheets is up: keeps the band open under it.
@@ -156,9 +166,41 @@ struct ComposerView: View {
         !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachmentStore.attachments.isEmpty
     }
 
-    /// The deck band shows (it is folded at rest). Hosts with no deck never.
+    /// The deck band shows on a host with a deck unless it is folded. Folded
+    /// is the default; the tools button and a swipe up bring it back, so it
+    /// is never unreachable.
     private var deckBandOpen: Bool {
-        deckOpen(folded: deckFolded)
+        deck != .none && !deckCollapsed
+    }
+
+    /// Whose fold choice this composer reads: one per host.
+    private enum DeckHost { case bot, launch, chat }
+
+    /// A bot chat, or any composer carrying the bot thread's tabs tray (the
+    /// Threads and Tasks tab composers), even if a host drops the chatBot
+    /// environment.
+    private var deckHost: DeckHost {
+        chatBot != nil || topDeck != nil ? .bot : (deck == .full ? .launch : .chat)
+    }
+
+    /// This host's fold choice (unset = folded).
+    private var deckCollapsed: Bool {
+        switch deckHost {
+        case .bot: return botDeckCollapsed
+        case .launch: return launchDeckCollapsed
+        case .chat: return chatDeckCollapsed
+        }
+    }
+
+    private func setDeckCollapsed(_ collapsed: Bool) {
+        Haptics.selection()
+        withAnimation(reduceMotion ? nil : Motion.deck) {
+            switch deckHost {
+            case .bot: botDeckCollapsed = collapsed
+            case .launch: launchDeckCollapsed = collapsed
+            case .chat: chatDeckCollapsed = collapsed
+            }
+        }
     }
 
     private var forcedDeckOpen: Bool {
@@ -213,15 +255,6 @@ struct ComposerView: View {
             }
             limitStrip
 
-            if let topDeck {
-                ComposerTopDeckTray { topDeck }
-                    .zIndex(0)
-            } else if let launchMode, DeckLaunch.kind(for: launchMode.entry) != nil, deckBandOpen || forcedDeckOpen {
-                // The "It can" row: only the toggles this kind can honour.
-                ComposerTopDeckTray { ItCanRow(entry: launchMode.entry) }
-                    .zIndex(0)
-            }
-
             // Watching rows (live / webhook / poll) for this chat, when it has any.
             McpWatchStrip(sessionId: sessionId)
 
@@ -237,7 +270,7 @@ struct ComposerView: View {
             // The computer chip (C4): no computer, can't reach it, waking, or a
             // compute gate notice. ✕ folds it into the dot on +.
             if showsComputerChip {
-                ComputerChipSlot(dismissible: showsAttach)
+                ComputerChipSlot(dismissible: showsAttach, foldsOnTapOff: showsAttach)
                     .zIndex(1)
             }
 
@@ -273,30 +306,55 @@ struct ComposerView: View {
 
             modeOrbRow
 
+            // One outer tray (Desktop screenshot 14): the top row, the card and
+            // the bottom row share one shell drawn behind them, so the tray's
+            // walls run straight past the card's corners and always meet it.
+            VStack(spacing: 0) {
+            // The tray above the card sits right on it, tucked under its top
+            // edge past the corners (the bottom deck mirrored).
+            if let topDeck {
+                // A bot thread's tabs: they always fit, so no sideways scroll.
+                topTray(scrolls: false) { topDeck }
+            } else if let launchMode, launchModeTrayOpen {
+                // The "It can" row: only the toggles this kind can honour.
+                topTray(scrolls: true) { ItCanRow(entry: launchMode.entry) }
+            }
+
             card
                 .zIndex(1)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 12)
                         .onEnded { value in
                             guard deck != .none, !isTerminal else { return }
-                            let next = nextSwipedOpen(current: !deckFolded, startY: value.startLocation.y, endY: value.location.y)
-                            guard next == deckFolded else { return }
-                            setDeckFolded(!next)
+                            let next = nextSwipedOpen(current: !deckCollapsed, startY: value.startLocation.y, endY: value.location.y)
+                            // A swipe only opens the deck. A swipe down (often
+                            // just dismissing the keyboard) never folds it: the
+                            // rest pill has no tools button to bring it back.
+                            // Folding is the tools button's job (item 64).
+                            guard next, deckCollapsed else { return }
+                            setDeckCollapsed(false)
                         }
                 )
 
             if deck != .none, !isTerminal, deckBandOpen || forcedDeckOpen {
                 ComposerDeckBand(
                     variant: deck, inputText: $inputText, sessionKind: artifactKind,
-                    onAllArtifacts: onAllArtifacts, onSheetActive: { deckSheetActive = $0 }
+                    onAllArtifacts: onAllArtifacts, onSheetActive: { deckSheetActive = $0 },
+                    onTemplates: onTemplates, border: trayBorder
                 )
                     .zIndex(0)
-                    // With no tab while open, VoiceOver folds it from here.
-                    .accessibilityAction(named: Text("Hide tools")) { setDeckFolded(true) }
                     .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
             }
+            }
+            .background {
+                if decked {
+                    DeckShell(topInset: hasTopTray ? 0 : cardTopInset, border: trayBorder)
+                }
+            }
+            .environment(\.deckShellDrawn, decked)
         }
         .animation(reduceMotion ? nil : Motion.deck, value: deckBandOpen || forcedDeckOpen)
+        .animation(reduceMotion ? nil : Motion.deck, value: deckCollapsed)
         .animation(reduceMotion ? nil : DeckMotion.animation, value: deck)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: dictation.isRecording)
         .onChange(of: dictation.isRecording) { _, recording in
@@ -391,7 +449,9 @@ struct ComposerView: View {
     /// Rest = one pill; focused, drafting, attached or recording = the open
     /// card (chips line, text, then the controls row).
     private var isExpanded: Bool {
-        isFocused || hasDraft || attachedStore.attached != nil || dictation.isRecording || isStreaming || dictation.errorMessage != nil || ((deckBandOpen || forcedDeckOpen) && deck != .none && !isTerminal)
+        // The deck (open at rest on every composer) sits under the rest pill,
+        // so the calm pill stays until focus or a draft opens the card.
+        isFocused || hasDraft || attachedStore.attached != nil || dictation.isRecording || isStreaming || dictation.errorMessage != nil
     }
 
     /// Tokens that sit at the start of the text (I17): the Turn on toggles
@@ -484,9 +544,13 @@ struct ComposerView: View {
                 )
                 .accessibilityIdentifier("composerInput")
                 if !isExpanded {
-                    // Rest: + | text | mic | voice. Games stays mounted, hidden.
+                    // Rest: + | text | mic | voice. Games stays mounted, hidden,
+                    // and takes no width, so the text runs up to the mic
+                    // (item 57: it held ~44 pt and cut the placeholder short).
+                    // The Code composer keeps its row as it was.
                     gamesButton
                         .opacity(0)
+                        .frame(width: isTerminal ? nil : 0, height: isTerminal ? nil : 0)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                     sendSlot
@@ -502,21 +566,18 @@ struct ComposerView: View {
                     .padding(.horizontal, 8)
             }
         }
-        .background(Color("BgPanel"))
-        .clipShape(RoundedRectangle(cornerRadius: isTerminal ? 0 : (isExpanded ? 22 : 26), style: .continuous))
-        .overlay(
-            // Touch keeps the quiet border. Hardware focus gets a visible cue.
-            RoundedRectangle(cornerRadius: isTerminal ? 0 : (isExpanded ? 22 : 26), style: .continuous)
-                .stroke(keyboardFocused ? Color("TextPrimary") : (accentBorder ?? Color("BorderSubtle")),
-                        style: StrokeStyle(lineWidth: keyboardFocused ? 2 : 1, dash: isTerminal ? [4, 4] : []))
-                .mask { borderGapMask }
-        )
-        // No shadow while the deck tray is open: it would fall across the join.
-        .shadow(color: .black.opacity(trayOpen ? 0 : 0.04), radius: trayOpen ? 0 : 1, y: trayOpen ? 0 : 1)
-        .shadow(color: .black.opacity(trayOpen ? 0 : 0.03), radius: trayOpen ? 0 : 4, y: trayOpen ? 0 : 2)
+        // Fill, corners, a full border (touch keeps the quiet border,
+        // hardware focus gets a visible cue) and shadow. With a deck showing
+        // the card keeps its whole border and drops the shadow (item 64).
+        .modifier(ComposerCardChrome(
+            radius: cardRadius, decked: decked,
+            border: keyboardFocused ? Color("TextPrimary") : trayBorder,
+            lineWidth: keyboardFocused ? 2 : 1, dash: isTerminal ? [4, 4] : [],
+            gapWidth: isTerminal ? 0 : chipWidth, gapTrailingInset: chipInset
+        ))
         // The chip sits on the top border, centred on the line, drawn after
         // the clip so it is not cut. No box behind it: the border leaves a gap
-        // the chip's width (borderGapMask), like a fieldset legend and like
+        // the chip's width (ComposerCardChrome), like a fieldset legend and like
         // Code's prompt rule, so it reads the same over any page or backdrop.
         // The alignment guide sits outside the `if`: an overlay ignores a
         // guide set inside a conditional, which hung the chip's 44pt frame
@@ -532,31 +593,61 @@ struct ComposerView: View {
             .padding(.trailing, chipInset)
         }
         // Room above the card so the chip clears the orb row.
-        .padding(.top, isTerminal ? 0 : 10)
+        .padding(.top, cardTopInset)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isExpanded)
     }
 
     /// The chip's distance from the card's right edge.
     private let chipInset: CGFloat = 18
-
-    /// Cuts the chip's width out of the card's top border so the line stops
-    /// either side of the chip. Padded out so the stroke's outer half stays.
-    private var borderGapMask: some View {
-        Rectangle()
-            .padding(-2)
-            .overlay(alignment: .topTrailing) {
-                Rectangle()
-                    .frame(width: isTerminal ? 0 : chipWidth, height: 6)
-                    .alignmentGuide(VerticalAlignment.top) { d in d[VerticalAlignment.center] }
-                    .padding(.trailing, chipInset)
-                    .blendMode(.destinationOut)
-            }
-            .compositingGroup()
-    }
+    /// How far the chip (drawn 24pt tall, centred on the top border) rises
+    /// above the card. A tray joined above keeps its row clear of it: of the
+    /// tray's 40 visible points, the bottom 12 are the chip's.
+    private let chipRise: CGFloat = 12
 
     /// The Tools tray is open under the card.
     private var trayOpen: Bool {
         deck != .none && !isTerminal && (deckBandOpen || forcedDeckOpen)
+    }
+
+    /// The card's corner radius: 18 wherever a deck shows (Desktop
+    /// --composer-card-radius, item 64), else open 22 / rest pill 26; square
+    /// on the terminal.
+    private var cardRadius: CGFloat {
+        if isTerminal { return 0 }
+        if decked { return DeckGeometry.radius }
+        return isExpanded ? 22 : 26
+    }
+
+    /// Room in the card's frame above its drawn top edge, for the chip.
+    private var cardTopInset: CGFloat { isTerminal ? 0 : 10 }
+
+    /// The card's border colour at rest; the trays' walls use it too.
+    private var trayBorder: Color { accentBorder ?? Color("BorderSubtle") }
+
+    /// A picked artifact mode's "It can" row shows above the card.
+    private var launchModeTrayOpen: Bool {
+        guard let launchMode, DeckLaunch.kind(for: launchMode.entry) != nil else { return false }
+        return deckBandOpen || forcedDeckOpen
+    }
+
+    /// A tray shows above the card (bot session top row or the "It can" row).
+    private var hasTopTray: Bool {
+        !isTerminal && (topDeck != nil || launchModeTrayOpen)
+    }
+
+    /// A tray shows above or below the card right now.
+    private var decked: Bool {
+        !isTerminal && (topDeck != nil || launchModeTrayOpen || trayOpen)
+    }
+
+    /// The tray above the card, tucked behind its top edge. `scrolls`: the
+    /// row may scroll sideways (the "It can" row); off, it fits the card.
+    private func topTray<Content: View>(scrolls: Bool, @ViewBuilder _ content: @escaping () -> Content) -> some View {
+        ComposerTopDeckTray(cardInset: cardTopInset,
+                            chipClearance: isTerminal ? 0 : chipRise,
+                            scrolls: scrolls,
+                            border: trayBorder, content: content)
+            .zIndex(0)
     }
 
     /// The bare filled "+" (Add to chat).
@@ -571,9 +662,11 @@ struct ComposerView: View {
                 .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75), value: isPlusSheetPresented)
                 .frame(width: size, height: size)
                 .background(Color("FillNeutral"), in: Circle())
-                // The folded computer chip.
+                // The folded computer chip. Shown on every +, also where the
+                // chip sits outside this composer (the Bots launchpad), since a
+                // tap off folds it into this dot there too (item 57).
                 .overlay(alignment: .topTrailing) {
-                    if showsComputerChip { ComputerChipDot().offset(x: -3, y: 3) }
+                    ComputerChipDot().offset(x: -3, y: 3)
                 }
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
@@ -617,7 +710,12 @@ struct ComposerView: View {
             if deck != .none, !isTerminal {
                 toolsButton
             }
+            // Play lives in the + sheet now; the button stays mounted, hidden.
             gamesButton
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
             Spacer(minLength: 0)
 
@@ -625,8 +723,10 @@ struct ComposerView: View {
         }
     }
 
+    /// Folds or opens the bottom deck. Folded, the deck is fully gone (no
+    /// handle); this button and a swipe up on the card bring it back.
     private var toolsButton: some View {
-        Button { setDeckFolded(deckBandOpen) } label: {
+        Button { setDeckCollapsed(!deckCollapsed) } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundColor(Color("TextSecondary"))
@@ -634,7 +734,7 @@ struct ComposerView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(deckBandOpen ? "Hide tools" : "Tools")
+        .accessibilityLabel(deckCollapsed ? "Tools" : "Hide tools")
     }
 
     /// Play (the waiting games): beside Tools when expanded, hidden at rest.
@@ -836,38 +936,35 @@ struct ComposerView: View {
         }
     }
 
-    /// Fold or unfold the deck and remember it on this device.
-    private func setDeckFolded(_ folded: Bool) {
-        Haptics.selection()
-        UserDefaults.standard.set(folded, forKey: deckFoldedDefaultsKey)
-        withAnimation(reduceMotion ? nil : Motion.deck) { deckFolded = folded }
-    }
-
     /// One staged attachment: image thumbnail or a file chip, X to unstage.
+    /// Uploads show as a dot field that wipes to the picture when saved;
+    /// a failed upload dims the picture and the whole tile retries.
     private func attachmentThumb(_ attachment: StagedAttachment) -> some View {
-        ZStack(alignment: .topTrailing) {
+        let failure: String? = { if case .failed(let message) = attachment.uploadState { return message }; return nil }()
+        return ZStack(alignment: .topTrailing) {
             Group {
                 if let thumbnail = attachment.thumbnail {
-                    Image(uiImage: thumbnail)
-                        .resizable()
-                        .scaledToFill()
+                    imageTile(thumbnail, attachment: attachment, failed: failure != nil)
                 } else {
-                    VStack(spacing: 2) {
-                        Image(systemName: attachment.fileIcon)
-                            .font(.system(size: 16, weight: .medium))
-                        Text(attachment.filename)
-                            .font(.system(size: 8))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .foregroundColor(Color("TextSecondary"))
-                    .padding(6)
+                    fileChip(attachment, failed: failure != nil)
                 }
             }
             .frame(width: 56, height: 56)
             .background(Color("FillNeutral"))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color("BorderSubtle"), lineWidth: 1))
+            .contentShape(Rectangle())
+            .padding(2)
+            .frame(minWidth: 44, minHeight: 44)
+            .onTapGesture {
+                guard failure != nil else { return }
+                Haptics.light()
+                attachmentStore.retry(id: attachment.id)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(failure != nil ? "Upload failed, \(attachment.filename). Double-tap to retry." : attachment.filename)
+            .accessibilityHint(failure ?? "")
+            .accessibilityAddTraits(failure != nil ? .isButton : [])
 
             Button(action: {
                 Haptics.light()
@@ -885,6 +982,59 @@ struct ComposerView: View {
         }
         .padding(.top, 4)
         .padding(.trailing, 4)
+    }
+
+    @ViewBuilder
+    private func imageTile(_ thumbnail: UIImage, attachment: StagedAttachment, failed: Bool) -> some View {
+        let plain = Image(uiImage: thumbnail).resizable().scaledToFill()
+        switch attachment.uploadState {
+        case .uploading, .uploaded:
+            // One view across both states, so uploaded wipes to the picture.
+            let saved: Bool = { if case .uploaded = attachment.uploadState { return true }; return false }()
+            DotFieldView(mode: .halftone(thumbnail, fraction: nil, stage: saved ? .saving : nil), pitch: 4)
+        case .failed:
+            ZStack {
+                plain.opacity(0.45)
+                retryCircle(size: 28)
+            }
+        case .pending:
+            plain
+        }
+    }
+
+    @ViewBuilder
+    private func fileChip(_ attachment: StagedAttachment, failed: Bool) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 2) {
+                Image(systemName: attachment.fileIcon)
+                    .font(.system(size: 16, weight: .medium))
+                Text(attachment.filename)
+                    .font(.system(size: 8))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .foregroundColor(Color("TextSecondary"))
+            .padding(6)
+            .frame(width: 56, height: 56)
+
+            switch attachment.uploadState {
+            case .uploading:
+                ProgressView().controlSize(.mini).padding(4)
+            case .failed:
+                retryCircle(size: 18).padding(3)
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    private func retryCircle(size: CGFloat) -> some View {
+        Image(systemName: "arrow.clockwise")
+            .font(.system(size: size * 0.46, weight: .bold))
+            .foregroundColor(.white)
+            .frame(width: size, height: size)
+            .background(Color.black.opacity(0.7))
+            .clipShape(Circle())
     }
 }
 
@@ -1068,11 +1218,20 @@ struct ComposerTextView: UIViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.placeholderLabel.numberOfLines = singleLineRest ? 1 : 0
         textView.isEditable = isEnabled
+        // The rest pill is one line: the placeholder ends in "…" before the
+        // mic instead of being cut mid-word (an attributed paragraph style
+        // overrides the label's own lineBreakMode, so it is set here), and
+        // typed text truncates the same way until the card opens (item 57).
+        let placeholderStyle = (paragraph.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        let truncates = singleLineRest && !terminal   // the Code composer is unchanged
+        placeholderStyle.lineBreakMode = truncates ? .byTruncatingTail : .byWordWrapping
         context.coordinator.placeholderLabel.attributedText = NSAttributedString(string: placeholder, attributes: [
             .font: uiFont,
             .foregroundColor: terminal ? UIColor(TerminalTheme.dim) : (UIColor(named: "TextTertiary") ?? .placeholderText),
-            .paragraphStyle: paragraph,
+            .paragraphStyle: placeholderStyle,
         ])
+        textView.textContainer.maximumNumberOfLines = truncates ? 1 : 0
+        textView.textContainer.lineBreakMode = truncates ? .byTruncatingTail : .byWordWrapping
         // Rebuild only for external fills (templates, edit-resend, voice) —
         // never mid-keystroke, so the cursor stays put. Mentions the editor
         // knows come back as pills.
@@ -1084,8 +1243,11 @@ struct ComposerTextView: UIViewRepresentable {
         context.coordinator.reconcilePinned(pinnedTokens, in: textView)
         context.coordinator.updatePlaceholder(textView)
         #if DEBUG
-        // `-focus-composer` (DEBUG only): focus the editor on launch.
-        if launchArgumentEnabled("focus-composer"), !textView.isFirstResponder {
+        // `-focus-composer` (DEBUG only): focus the editor once when it
+        // appears. Once only: refocusing on every update kept the keyboard up
+        // after a tap off, so the screen looked stuck.
+        if launchArgumentEnabled("focus-composer"), !context.coordinator.focusedForLaunch {
+            context.coordinator.focusedForLaunch = true
             DispatchQueue.main.async { textView.becomeFirstResponder() }
         }
         #endif
@@ -1111,6 +1273,8 @@ struct ComposerTextView: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: ComposerTextView
+        /// `-focus-composer` already focused this editor (DEBUG only).
+        var focusedForLaunch = false
         let placeholderLabel = UILabel()
         var placeholderLeading: NSLayoutConstraint?
         var placeholderWidth: NSLayoutConstraint?
@@ -1774,6 +1938,20 @@ extension Notification.Name {
 enum MentionPickerTab: String, CaseIterable, Identifiable {
     case all = "All", connectors = "Connectors", skills = "Skills", plugins = "Plugins", artifacts = "Artifacts", bots = "Bots"
     var id: String { rawValue }
+
+    /// Web `atItemPicture`: only skill and plugin rows whose name is one of the
+    /// Make-something tiles get that tile picture; every other row keeps its icon.
+    static func tileAsset(forName name: String) -> String? {
+        switch name.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "image": return "deck-image"
+        case "video": return "deck-video"
+        case "slides": return "deck-slides"
+        case "website": return "deck-page"
+        case "research": return "deck-research"
+        case "data": return "deck-sheets"
+        default: return nil
+        }
+    }
 }
 
 struct MentionPickerItem: Identifiable {
@@ -1896,7 +2074,10 @@ struct MentionPickerRow: View {
                 if item.tab == .connectors {
                     AppLogoView(id: item.key, name: item.title, url: item.connectorURL, size: 28)
                 } else if let kind = item.artifactKind {
-                    Image(ArtifactV2Kind.iconAsset(for: kind)).resizable().scaledToFit().frame(width: 20, height: 20)
+                    Image(ArtifactV2Kind.iconAsset(for: kind)).resizable().scaledToFit().frame(width: 22, height: 22)
+                } else if item.tab == .skills || item.tab == .plugins, let asset = MentionPickerTab.tileAsset(forName: item.title) {
+                    // Same tile pictures as the Artifacts view (DeckIcons).
+                    Image(asset).resizable().scaledToFit().frame(width: 22, height: 22)
                 } else {
                     Image(systemName: item.symbol).font(.system(size: 15))
                         .foregroundColor(Color("TextSecondary"))
@@ -1917,6 +2098,31 @@ struct MentionPickerRow: View {
     }
 }
 
+/// Animated empty state: a magnifier that sweeps side to side (still under
+/// Reduce Motion).
+private struct MentionEmptyArt: View {
+    let message: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var swing = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image("ph-magnifying-glass").renderingMode(.template).resizable().scaledToFit()
+                .frame(width: 34, height: 34)
+                .foregroundColor(Color("TextTertiary"))
+                .rotationEffect(.degrees(swing ? 14 : -14), anchor: .bottomTrailing)
+                .offset(x: swing ? 5 : -5)
+            Text(message).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { swing = true }
+        }
+    }
+}
+
 /// The card above the composer while an "@" is typed. It grows up from the
 /// composer and stops at 280pt (the list scrolls past that).
 struct AtMentionPicker: View {
@@ -1930,6 +2136,8 @@ struct AtMentionPicker: View {
     @State private var tab: MentionPickerTab = .all
 
     private var tabs: [MentionPickerTab] { MentionPickerTab.allCases }
+    /// Fixed list height: the card does not jump while the query filters.
+    private static let listHeight: CGFloat = 220
 
     var body: some View {
         let rows = source.filtered(tab, query: query)
@@ -1952,10 +2160,8 @@ struct AtMentionPicker: View {
             }
             Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
             if rows.isEmpty {
-                Text(query.isEmpty ? "Nothing here yet" : "No match for “\(query)”")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                MentionEmptyArt(message: query.isEmpty ? "Nothing here yet" : "No match for “\(query)”")
+                    .frame(height: Self.listHeight)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -1966,7 +2172,7 @@ struct AtMentionPicker: View {
                         }
                     }
                 }
-                .frame(height: min(220, CGFloat(rows.count) * 46))
+                .frame(height: Self.listHeight)
             }
         }
         .background(Color("BgPanel"), in: RoundedRectangle(cornerRadius: 18, style: .continuous))

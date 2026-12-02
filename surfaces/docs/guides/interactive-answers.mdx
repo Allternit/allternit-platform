@@ -88,6 +88,44 @@ Task boards let you move tasks between supplied stages and mark them complete in
 
 Flight cards start without a selection. Choose a flight, then use **Discuss selected flight** to send its supplied details into the conversation. This does not book a flight. The selected option survives reload. A failed send keeps the choice and offers a retry; a pending send blocks duplicate actions.
 
+## Cards with an app, an answer line and buttons
+
+A card can carry three optional parts on top of its template: an **app** (an MCP App from one of your connected apps, shown inside the card), an **answer line** (one sentence that says what the card suggests) and up to four **buttons**. Cards without these parts look and work as before. The model writes the fields; it never writes layout. The fields and their limits are in the [Answer template contract](/reference/answer-template-contract#app-answer-line-and-actions).
+
+| Part | What you see |
+| --- | --- |
+| **App** | The app sits inside the card, under the body, at the height the card asks for (160 to 480 px, 280 by default). Choose the expand button to grow the same app into a panel (Desktop and web) or a bottom sheet (phone). The app does not reload and keeps its state. Esc, the backdrop or the close button shrinks it back into the card. |
+| **Answer line** | One sentence at the foot of the card, for example "Give ALT-218 to Dana." After an action finishes, the line becomes the result. |
+| **Buttons** | Up to four, with at most one main button, drawn on the right. |
+
+### What a button does
+
+| Kind | Press |
+| --- | --- |
+| **Write** (changes something in a connected app) | Shows **Allow ... ?** with **Not now** and **Allow**. Nothing runs until you press **Allow**. The write is pinned to the exact content you saw: if it changed in the meantime, Allow is refused and the card says so. |
+| **Reply** | Sends the button's label as your next message. |
+| **Inbox** | **Later** snoozes the card's item for an hour. **Dismiss** closes it. |
+
+A card can also have an **Open** button, which expands its app.
+
+### On each surface
+
+| Surface | How it works |
+| --- | --- |
+| **Desktop, ai.allternit.com and the m.allternit.com PWA** | The app expands into the app panel with a spring. When the app is open, the Allow step shows in the panel's foot, not in the card. After **Allow** the result holds for about 0.7 s, the app shrinks back into the card, and the buttons close. With reduced motion on, there is no flight and parts change by opacity only. |
+| **Phone layout** | The same card at full width. Expand opens a bottom sheet; swipe the handle down or choose the close button. Buttons are 44 px tall. |
+| **iPhone** | The card hosts the app in one web view. Expand moves that same view into a sheet over the chat, with a light haptic. Drag the sheet header down or tap the backdrop to close. Allow is a strip at the foot. A write that waits on the exact approval says "Approve it in your Inbox". Reduce Motion fades instead of springing. |
+| **Android** | The same card and sheet. Back collapses the sheet. A drag that starts on a collapsed app scrolls the chat. With animations off it snaps. Apps that ask for embedded frames get none on Android. |
+| **Gizzi Code (terminal)** | The card is a box with its buttons listed as `[1]` to `[4]` (main button first) and `[o]` for **Open in Allternit** when the card has an app. The app itself never draws in a terminal. Press a number to choose. A write asks `Allow? y/n` and shows the tool and its arguments first. In `/inbox` the keys are live; in the transcript they work only while the prompt is empty. |
+
+An app can send context back with `ui/update-model-context`. It is added to your next message, capped at 4,000 characters per app and 12,000 in total. On iPhone and Android this works the same as on the web.
+
+### Cards in channels and other hosts
+
+The same card goes to Slack, Teams, Discord, Telegram and WhatsApp as a native card. See [Messaging channels](/guides/messaging-channels). An app never draws inside a channel; it becomes an **Open in Allternit** button.
+
+Your connected apps can also show these cards in other AI apps that host MCP Apps, through the Allternit connector at mcp.allternit.com. The connector serves a card as a `ui://` resource, and the server re-checks your sign-in on every write, so a button there is as strict as one in Allternit. The tools are `list_answer_cards`, `show_answer_card` and an app-only `run_card_action`. A button that changes something asks Allow or Cancel first and needs the `connectors:use` scope. See [Let your connected bots use your bot's phone](/guides/connected-bots-use-your-phone).
+
 ## How long answers are laid out
 
 Long prose stays in the fixed answer view, with Markdown headings, source links and tables. Length does not make a reply an artifact. Interactive template layouts do not change with model verbosity.

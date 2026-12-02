@@ -2,10 +2,28 @@ import SwiftUI
 
 /// Draws one answer envelope under a reply: a lookup fact card or a writing
 /// draft. A template this app has no view for shows its title, summary and,
-/// for lookup, the tool's own text.
+/// for lookup, the tool's own text. An envelope with an `app`, `answerLine` or
+/// `actions` (envelope v1 extras) also gets the app region and the card foot
+/// (McpAppHostView.swift); one without them draws exactly as before.
 struct AnswerCardView: View {
     let card: AnswerCardEnvelope
     /// The tool's text, shown when the template has no view here.
+    var fallbackText: String? = nil
+
+    @Environment(\.answerCardHost) private var host
+
+    var body: some View {
+        if card.hasExtras {
+            AnswerCardWithExtras(card: card, fallbackText: fallbackText, host: host)
+        } else {
+            AnswerTemplateView(card: card, fallbackText: fallbackText)
+        }
+    }
+}
+
+/// The template's own view (weather, places, a writing draft, or text).
+struct AnswerTemplateView: View {
+    let card: AnswerCardEnvelope
     var fallbackText: String? = nil
 
     var body: some View {
@@ -19,6 +37,69 @@ struct AnswerCardView: View {
         case .writing(let draft): WritingDraftCard(title: card.title, draft: draft)
         case .other: TextAnswerCard(title: card.title, summary: card.summary, text: fallbackText)
         }
+    }
+}
+
+// MARK: - Card with an app, answer line or buttons
+
+/// One card: a text template's title and summary share the chrome with the app
+/// region and the foot; a drawn template keeps its own card and the extras sit
+/// in a second one right under it.
+private struct AnswerCardWithExtras: View {
+    let card: AnswerCardEnvelope
+    let fallbackText: String?
+    let host: AnswerCardHost
+
+    @StateObject private var state: AnswerCardState
+
+    init(card: AnswerCardEnvelope, fallbackText: String?, host: AnswerCardHost) {
+        self.card = card
+        self.fallbackText = fallbackText
+        self.host = host
+        _state = StateObject(wrappedValue: AnswerCardState(card: card, host: host))
+    }
+
+    var body: some View {
+        Group {
+            if case .other = card.payload {
+                AnswerCardChrome {
+                    if !card.title.isEmpty {
+                        Text(card.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Color("TextPrimary"))
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    if let summary = card.summary {
+                        Text(summary)
+                            .font(.subheadline)
+                            .foregroundColor(Color("TextPrimary"))
+                            .textSelection(.enabled)
+                    }
+                    if let text = fallbackText, !text.isEmpty, text != card.summary {
+                        Text(text)
+                            .font(.footnote)
+                            .foregroundColor(Color("TextSecondary"))
+                            .textSelection(.enabled)
+                    }
+                    extras
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    AnswerTemplateView(card: card, fallbackText: fallbackText)
+                    AnswerCardChrome { extras }
+                }
+            }
+        }
+        // The row may hand a new send closure later; the newest one wins.
+        .onAppear { state.host = host }
+    }
+
+    @ViewBuilder
+    private var extras: some View {
+        if let app = state.app {
+            McpAppRegionView(controller: app)
+        }
+        AnswerCardFoot(state: state)
     }
 }
 

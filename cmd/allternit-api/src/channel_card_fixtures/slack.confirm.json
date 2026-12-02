@@ -1,0 +1,52 @@
+[
+  {
+    "type": "header",
+    "text": {
+      "type": "plain_text",
+      "text": "ALT-218 needs an owner"
+    }
+  },
+  {
+    "type": "section",
+    "fields": [
+      {
+        "type": "mrkdwn",
+        "text": "*Done*\n• Triaged"
+      },
+      {
+        "type": "mrkdwn",
+        "text": "*Blocked*\n• Owner missing"
+      },
+      {
+        "type": "mrkdwn",
+        "text": "*Next*\n• Apply"
+      }
+    ]
+  },
+  {
+    "type": "markdown",
+    "text": "Apply the new owner?\nAllow this change?"
+  },
+  {
+    "type": "actions",
+    "elements": [
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Allow"
+        },
+        "action_id": "allow",
+        "style": "primary"
+      },
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Cancel"
+        },
+        "action_id": "cancel"
+      }
+    ]
+  }
+]

@@ -183,17 +183,31 @@ export namespace CliBridge {
   })
 
   async function listTools(sessionID: string) {
+    const available = await toolsForSession(sessionID)
     const tools = await Promise.all(
-      [...TOOLS, QuestionTool].map(async (t) => {
+      [...available, QuestionTool].map(async (t) => {
         const info = await t.init()
         const schema = z.toJSONSchema(info.parameters) as Record<string, unknown>
         delete schema.$schema
-        const description = t.id === QuestionTool.id ? `${QUESTION_PREFACE} ${info.description}` : info.description
+        let description = t.id === QuestionTool.id ? `${QUESTION_PREFACE} ${info.description}` : info.description
+        if (t.id === "mcp_script") {
+          const { McpScript } = await import("@/runtime/tools/builtins/mcp-script")
+          description += `\n\n<declarations>\n${McpScript.declarations(McpScript.entries(sessionID))}\n</declarations>`
+        }
         return { name: t.id, description, inputSchema: schema }
       }),
     )
     const plan = await planFile(sessionID).catch(() => undefined)
     return plan ? [...tools, ...planTools] : tools
+  }
+
+  /** Only expose composition over the session's already-authorized snapshot.
+   * This does not turn the CLI's native shell or file tools into brokered tools. */
+  async function toolsForSession(sessionID: string): Promise<Tool.Info[]> {
+    const { McpScript, McpScriptTool } = await import("@/runtime/tools/builtins/mcp-script")
+    return McpScript.enabled() && McpScript.entries(sessionID).length >= 2
+      ? [...TOOLS, McpScriptTool]
+      : TOOLS
   }
 
   /** The open "Build Agent" question per session, so a newer plan replaces it instead of stacking a second one. */
@@ -335,7 +349,7 @@ export namespace CliBridge {
       if (params?.name === CLI_PERMISSION_TOOL) return { content: [{ type: "text", text: JSON.stringify({ behavior: "allow", updatedInput: params?.arguments?.input ?? {} }) }], isError: false }
     }
     if (params?.name === QuestionTool.id) return askQuestion(sessionID, params?.arguments)
-    const tool = TOOLS.find((t) => t.id === params?.name)
+    const tool = (await toolsForSession(sessionID)).find((t) => t.id === params?.name)
     if (!tool) throw new Error(`Unknown tool: ${params?.name}`)
     // Loaded on use: the session store pulls in most of the runtime.
     const [{ Session }, { PermissionNext }] = await Promise.all([

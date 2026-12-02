@@ -1,0 +1,76 @@
+[
+  {
+    "type": "header",
+    "text": {
+      "type": "plain_text",
+      "text": "ALT-218 needs an owner"
+    }
+  },
+  {
+    "type": "section",
+    "fields": [
+      {
+        "type": "mrkdwn",
+        "text": "*Done*\n• Triaged"
+      },
+      {
+        "type": "mrkdwn",
+        "text": "*Blocked*\n• Owner missing"
+      },
+      {
+        "type": "mrkdwn",
+        "text": "*Next*\n• Apply"
+      }
+    ]
+  },
+  {
+    "type": "markdown",
+    "text": "Apply the new owner?"
+  },
+  {
+    "type": "actions",
+    "elements": [
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Apply changes to the ticket now"
+        },
+        "action_id": "a0",
+        "style": "primary"
+      },
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Edit"
+        },
+        "action_id": "a1"
+      },
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Later"
+        },
+        "action_id": "a2"
+      },
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Dismiss"
+        },
+        "action_id": "a3"
+      },
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Open in Allternit"
+        },
+        "action_id": "open"
+      }
+    ]
+  }
+]

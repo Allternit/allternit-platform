@@ -647,6 +647,7 @@ export type Routine = {
   timezone?: string
   next_run_at?: string | null
   last_run_at?: string | null
+  workspace_id?: string | null
 }
 
 export async function listRoutines(): Promise<Routine[]> {
@@ -854,3 +855,251 @@ export const runSleepNow = () => gateway<{ accepted?: boolean; error?: string }>
 export const setSleepEnabled = (enabled: boolean) =>
   gateway<unknown>("/api/v1/memory/sleep/settings", { method: "PUT", body: JSON.stringify({ enabled }) })
 export const getSleepReport = (id: string) => gateway<{ cycle: unknown; report: unknown }>(`/api/v1/memory/sleep/cycles/${encodeURIComponent(id)}`)
+
+// Canonical project membership does not change an engine workspace/workdir.
+export type ProjectSessionMembership = {
+  sessionId: string
+  threadId: string
+  projectId: string | null
+  originSurface?: string
+  name?: string
+  status?: string
+  metadata?: Record<string, unknown>
+}
+export async function listProjectSessions(projectId: string): Promise<ProjectSessionMembership[]> {
+  const result = await gateway<{ sessions: ProjectSessionMembership[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/sessions`)
+  return result.sessions
+}
+export function attachProjectSession(projectId: string, sessionId: string, expectedProjectId: string | null): Promise<ProjectSessionMembership> {
+  return gateway(`/api/v1/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/attach`, {
+    method: "POST", body: JSON.stringify({ expectedProjectId }),
+  })
+}
+export function detachProjectSession(projectId: string, sessionId: string): Promise<ProjectSessionMembership> {
+  return gateway(`/api/v1/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" })
+}
+
+// Project threads and result approval (allternit-api thread_routes + project_session_routes).
+export type ProjectThread = {
+  id: string
+  title: string
+  status?: string
+  projectId?: string | null
+  resultRevision: number
+  approvedRevision: number | null
+  needsApproval: boolean
+  dependsOn: string[]
+  dependencyConditions: Record<string, "result" | "approval">
+  prs?: PrRef[]
+}
+export async function listProjectThreads(projectId: string): Promise<ProjectThread[]> {
+  const r = await gateway<{ threads?: Partial<ProjectThread>[] }>(`/api/v1/threads?projectId=${encodeURIComponent(projectId)}`)
+  return (r.threads ?? []).map((t) => ({
+    ...(t as ProjectThread),
+    title: t.title ?? "Untitled thread",
+    resultRevision: t.resultRevision ?? 0,
+    approvedRevision: t.approvedRevision ?? null,
+    needsApproval: t.needsApproval === true,
+    dependsOn: t.dependsOn ?? [],
+    dependencyConditions: t.dependencyConditions ?? {},
+  }))
+}
+export function threadsNeedingApproval(threads: ProjectThread[]): ProjectThread[] {
+  return threads.filter((t) => t.needsApproval)
+}
+export function approveResult(threadId: string, resultRevision: number): Promise<{ threadId: string; approved: true }> {
+  return gateway(`/api/v1/threads/${encodeURIComponent(threadId)}/approve-result`, {
+    method: "POST", body: JSON.stringify({ resultRevision }),
+  })
+}
+/** Approve the thread's current result, re-reading it first so a stale revision is never sent. */
+export async function approveThreadCurrent(projectId: string, threadId: string): Promise<string> {
+  const t = (await listProjectThreads(projectId)).find((x) => x.id === threadId)
+  if (!t) return `No thread ${threadId} in project ${projectId}.`
+  if (!t.needsApproval) return `Thread "${t.title}" is not waiting for approval.`
+  try {
+    await approveResult(t.id, t.resultRevision)
+  } catch (e) {
+    const m = String((e as Error)?.message)
+    if (/ failed: 403\b/.test(m)) return "Sign in to Allternit to approve (gizzi login). A bot or API key cannot approve."
+    if (/ failed: 409\b/.test(m)) return `The result of "${t.title}" changed or is missing. Review the latest result and run approve again.`
+    throw e
+  }
+  const left = threadsNeedingApproval(await listProjectThreads(projectId))
+  return `Approved "${t.title}" (revision ${t.resultRevision}). ${left.length ? `Still waiting: ${left.map((x) => x.title).join(", ")}` : "Nothing else is waiting for approval."}`
+}
+export function approvalLines(threads: ProjectThread[]): string[] {
+  return threadsNeedingApproval(threads).map((t) => `Needs your approval: ${t.title} (${t.id}) — /projects approve PROJECT ${t.id}`)
+}
+
+// Work views: delegate board, assign, and dependency steps (allternit-api delegate_routes + thread_routes).
+export type DelegateQueueItem = { threadId?: string; taskId?: string | null; title: string; status: string }
+export type DelegateWorker = {
+  id: string
+  name: string
+  kindLabel: string
+  onTeam: boolean
+  assignable: boolean
+  unavailableReason: string | null
+  costBasis: "measured" | "plan" | "none"
+  planName: string | null
+  costPerTaskCents: number | null
+  busyMinutes: number
+  queue: DelegateQueueItem[]
+}
+export type DelegateTask = { id: string; title: string }
+export type DelegateBoard = { tasks: DelegateTask[]; workers: DelegateWorker[]; canStartSubagent: boolean }
+
+export async function getDelegateBoard(projectId: string): Promise<DelegateBoard> {
+  const b = await gateway<Partial<DelegateBoard>>(`/api/v1/projects/${encodeURIComponent(projectId)}/delegate`)
+  return { tasks: b.tasks ?? [], workers: b.workers ?? [], canStartSubagent: b.canStartSubagent === true }
+}
+
+/** Assign by worker id, or ask Al to start a subagent. The server rejects an unassignable worker with 409. */
+export function assignDelegateTask(
+  projectId: string,
+  taskId: string,
+  target: { workerId: string } | { startSubagent: { name?: string } },
+): Promise<{ worker?: DelegateWorker }> {
+  return gateway(`/api/v1/projects/${encodeURIComponent(projectId)}/delegate/tasks/${encodeURIComponent(taskId)}/assign`, {
+    method: "POST", body: JSON.stringify(target),
+  })
+}
+
+function workerCost(w: DelegateWorker): string {
+  if (w.costBasis === "plan") return `your ${w.planName ?? "plan"} plan`
+  if (w.costBasis === "measured" && w.costPerTaskCents != null) return `${(w.costPerTaskCents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" })}/task`
+  return "no cost data"
+}
+
+/** The board as lines: "Not handed out" first, then one block per worker. */
+export function delegateLines(b: DelegateBoard): string[] {
+  const out: string[] = [`Not handed out (${b.tasks.length})`]
+  if (b.tasks.length) out.push(...b.tasks.map((t) => `  ${t.title} (${t.id})`))
+  else out.push("  Nothing waiting.")
+  for (const w of b.workers) {
+    const load = w.queue.length ? `${w.queue.length} open, ${w.busyMinutes} min` : "idle"
+    out.push("", `${w.kindLabel.startsWith(w.name) ? w.kindLabel : `${w.name} · ${w.kindLabel}`}${w.onTeam ? "" : " · not on team"} · ${load} · ${workerCost(w)}`)
+    if (!w.assignable) out.push(`  Can't take tasks: ${w.unavailableReason ?? "unavailable"}`)
+    out.push(...w.queue.map((q) => `  [${q.status}] ${q.title}`))
+  }
+  return out
+}
+
+/** Match a worker by id, then exact name, then a unique case-insensitive name. */
+export function findWorker(workers: DelegateWorker[], key: string): DelegateWorker | undefined {
+  const k = key.toLowerCase()
+  return workers.find((w) => w.id === key) ?? workers.find((w) => w.name.toLowerCase() === k)
+}
+
+export async function assignTaskLine(projectId: string, taskKey: string, workerKey: string | null, subagentName?: string): Promise<string> {
+  const board = await getDelegateBoard(projectId)
+  const task = board.tasks.find((t) => t.id === taskKey) ?? board.tasks.find((t) => t.title.toLowerCase() === taskKey.toLowerCase())
+  if (!task) return `No unassigned task "${taskKey}" in project ${projectId}. Run /projects delegate ${projectId} to see what is not handed out.`
+  if (workerKey === null) {
+    if (!board.canStartSubagent) return "This project has no worker with a workspace, so Al can't start a subagent here."
+    const r = await assignDelegateTask(projectId, task.id, { startSubagent: subagentName ? { name: subagentName } : {} })
+    return `Al started ${r.worker?.name ?? subagentName ?? "a subagent"} and gave it "${task.title}".`
+  }
+  const w = findWorker(board.workers, workerKey)
+  if (!w) return `No worker "${workerKey}" in project ${projectId}. Workers: ${board.workers.map((x) => x.name).join(", ") || "none"}.`
+  if (!w.assignable) return `${w.name} can't take this task: ${(w.unavailableReason ?? "unavailable").replace(/\.$/, "")}.`
+  try {
+    await assignDelegateTask(projectId, task.id, { workerId: w.id })
+  } catch (e) {
+    if (/ failed: 409\b|\b409\b/.test(String((e as Error)?.message))) return `Not assigned: ${w.name} is unavailable or the task is already handed out. Run /projects delegate ${projectId} and retry.`
+    throw e
+  }
+  return `Gave "${task.title}" to ${w.name}${w.onTeam ? "" : " (added to the team)"}.`
+}
+
+/** Dependency steps as an indented list. Depth = longest chain of threads this one waits for. */
+export function stepsLines(threads: ProjectThread[]): string[] {
+  const byId = new Map(threads.map((t) => [t.id, t]))
+  const memo = new Map<string, number>()
+  const depth = (id: string, seen: Set<string>): number => {
+    if (memo.has(id)) return memo.get(id)!
+    if (seen.has(id)) return 0
+    seen.add(id)
+    const t = byId.get(id)
+    const d = t ? Math.max(-1, ...t.dependsOn.filter((x) => byId.has(x)).map((x) => depth(x, seen))) + 1 : 0
+    seen.delete(id)
+    memo.set(id, d)
+    return d
+  }
+  const rows = threads.map((t) => ({ t, d: depth(t.id, new Set()) }))
+  rows.sort((a, b) => a.d - b.d)
+  if (!rows.length) return ["No steps yet."]
+  const out: string[] = []
+  for (const { t, d } of rows) {
+    const pad = "  ".repeat(d)
+    out.push(`${pad}${d}. [${t.status ?? "unknown"}] ${t.title} (${t.id})`)
+    for (const dep of t.dependsOn) {
+      const up = byId.get(dep)
+      const cond = t.dependencyConditions[dep] === "approval" ? "your approval of" : "the result of"
+      out.push(`${pad}   waits for ${cond} ${up ? up.title : dep}`)
+    }
+  }
+  return out
+}
+
+// ── projects gaps: coordinator chat, actions, PRs, environment, sharing (CONTRACT.md G1-G8) ──
+
+export type PrRef = { repo: string; number: number; url?: string; state: string; checks: string; headSha?: string }
+export type CoordinatorMessage = {
+  id: string
+  projectId?: string
+  role: "user" | "coordinator" | "al"
+  kind: "text" | "fanout" | "synthesis" | "working" | "greeting" | "action" | "watch" | string
+  text?: string
+  payload?: any
+  createdAt: string
+}
+
+/** The error code in a gateway error body (`{"error":"person_required"}`), when there is one. */
+export function errorCode(e: unknown): string | undefined {
+  const m = String((e as Error)?.message ?? e)
+  return /"error"\s*:\s*"([a-z_]+)"/.exec(m)?.[1] ?? /\b(person_required|no_org|cloud_unreachable|stale|expired|github_not_connected|action_not_found)\b/.exec(m)?.[1]
+}
+
+const projectPath = (id: string) => `/api/v1/projects/${encodeURIComponent(id)}`
+
+export async function listCoordinatorMessages(projectId: string): Promise<CoordinatorMessage[]> {
+  const messages = (await gateway<{ messages?: CoordinatorMessage[] }>(`${projectPath(projectId)}/messages`)).messages ?? []
+  // The API writes the kind inside the payload; lift it so callers can read m.kind.
+  return messages.map((m) => ({ ...m, kind: m.kind ?? (m.payload as { kind?: string } | undefined)?.kind }))
+}
+
+export function sendCoordinatorBatch(projectId: string, text: string): Promise<{ userMessage: CoordinatorMessage; batchId: string }> {
+  return gateway(`${projectPath(projectId)}/messages`, { method: "POST", body: JSON.stringify({ text, batch: true }) })
+}
+
+export function decideProjectAction(projectId: string, actionId: string, approve: boolean): Promise<any> {
+  return gateway(`${projectPath(projectId)}/actions/${encodeURIComponent(actionId)}/${approve ? "approve" : "deny"}`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  })
+}
+
+export function getThreadEnvironment(threadId: string): Promise<any> {
+  return gateway(`/api/v1/threads/${encodeURIComponent(threadId)}/environment`)
+}
+
+export function setProjectVisibility(projectId: string, visibility: "private" | "org"): Promise<{ visibility: string; listed?: boolean }> {
+  return gateway(`${projectPath(projectId)}/visibility`, { method: "PUT", body: JSON.stringify({ visibility }) })
+}
+
+export type SharedProjectSummary = { id: string; source: string; title: string; ownerName?: string }
+
+/** The organization's shared projects (cloud-api, this machine's token, like listRuntimes). */
+export async function listOrgProjects(): Promise<{ noOrg: boolean; projects: SharedProjectSummary[] }> {
+  const cfg = await config()
+  const res = await fetch(`${cloudBase()}/api/v1/account-projects?scope=org`, {
+    headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {},
+    signal: AbortSignal.timeout(10_000),
+  })
+  if (res.status === 403) return { noOrg: true, projects: [] }
+  if (!res.ok) throw new Error(`account-projects: ${res.status}`)
+  const body = (await res.json()) as { projects?: SharedProjectSummary[]; noOrg?: boolean }
+  return { noOrg: body.noOrg === true, projects: body.projects ?? [] }
+}

@@ -95,8 +95,9 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v1/channels/discord/install", post(install))
         .route("/api/v1/channels/discord/installs", get(list_installs))
         .route("/api/v1/channels/discord/installs/:guild_id/channels", get(list_channels).put(save_channels))
-        .route("/api/v1/channels/discord/send", post(send))
-        .route("/api/v1/channels/discord/dm", post(dm))
+        .route("/api/v1/channels/discord/send", post(send).layer(axum::extract::DefaultBodyLimit::max(30 * 1024 * 1024)))
+        .route("/api/v1/channels/discord/edit", post(edit).layer(axum::extract::DefaultBodyLimit::max(30 * 1024 * 1024)))
+        .route("/api/v1/channels/discord/dm", post(dm).layer(axum::extract::DefaultBodyLimit::max(30 * 1024 * 1024)))
         .route("/api/v1/channels/discord/commands", put(commands))
         .route("/channels/discord/oauth/callback", get(oauth_callback))
         .route("/channels/discord/interactions", post(interactions))
@@ -148,6 +149,8 @@ pub enum Auth {
 pub enum Body {
     None,
     Json(Value),
+    /// `payload_json` plus attached files (multipart/form-data), for cards with chart PNGs.
+    Multipart { payload: Value, files: Vec<CardFile> },
     Form(Vec<(String, String)>),
 }
 
@@ -207,6 +210,12 @@ impl DiscordApi for ReqwestDiscord {
             Body::None => builder,
             Body::Json(value) => builder.json(&value),
             Body::Form(fields) => builder.form(&fields),
+            Body::Multipart { payload, files } => {
+                let boundary = format!("allternit-{}", uuid::Uuid::new_v4().simple());
+                builder
+                    .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                    .body(encode_multipart(&boundary, &payload, &files))
+            }
         };
         let response = builder.send().await.map_err(|e| e.to_string())?;
         let status = response.status().as_u16();
@@ -220,6 +229,33 @@ impl DiscordApi for ReqwestDiscord {
         let retry_after = body.get("retry_after").and_then(Value::as_f64).or(header_retry);
         Ok(ApiResponse { status, body, retry_after })
     }
+}
+
+/// A file attached to a card message.
+#[derive(Clone)]
+pub struct CardFile {
+    pub filename: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+/// The `multipart/form-data` body Discord takes for a message with files: `payload_json`, then
+/// `files[n]`.
+pub fn encode_multipart(boundary: &str, payload: &Value, files: &[CardFile]) -> Vec<u8> {
+    let clean = |s: &str| s.chars().map(|c| if matches!(c, '"' | '\r' | '\n' | '\\') { '_' } else { c }).collect::<String>();
+    let mut out = Vec::new();
+    out.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n").as_bytes());
+    out.extend_from_slice(payload.to_string().as_bytes());
+    out.extend_from_slice(b"\r\n");
+    for (i, f) in files.iter().enumerate() {
+        out.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"files[{i}]\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n", clean(&f.filename), clean(&f.mime)).as_bytes(),
+        );
+        out.extend_from_slice(&f.bytes);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    out
 }
 
 pub(crate) fn default_api(cfg: &DiscordConfig) -> Arc<dyn DiscordApi> {
@@ -1092,6 +1128,100 @@ pub struct SendBody {
     pub bot_name: String,
     pub avatar_url: Option<String>,
     pub text: String,
+    /// Components V2 top-level components (a card). With them `text` is only the fallback and
+    /// is not posted (Components V2 messages carry no `content`). Optional and additive.
+    #[serde(default)]
+    pub components: Option<Value>,
+    /// Message flags; only `IS_COMPONENTS_V2` is honoured.
+    #[serde(default)]
+    pub flags: Option<u64>,
+    /// Files to attach (chart PNGs the components reference as `attachment://<filename>`).
+    #[serde(default)]
+    pub files: Vec<SendFile>,
+}
+
+/// A file in a request body, as the runtime's `channel_files` sends it.
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SendFile {
+    pub filename: String,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    pub data_base64: String,
+}
+
+/// `IS_COMPONENTS_V2`.
+const COMPONENTS_V2: u64 = 1 << 15;
+/// Same caps the runtime checks (`channel_files`), enforced again here.
+const MAX_FILES: usize = 5;
+const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+const MAX_TOTAL_FILE_BYTES: usize = 20 * 1024 * 1024;
+/// Components a message may hold at the top level, and the size of the whole list.
+const MAX_TOP_COMPONENTS: usize = 40;
+const MAX_COMPONENTS_BYTES: usize = 200 * 1024;
+
+/// The validated card parts of a send, edit or DM body.
+pub struct Card {
+    pub components: Option<Value>,
+    pub flags: u64,
+    pub files: Vec<CardFile>,
+}
+
+impl Card {
+    /// Check and decode `components` / `flags` / `files`. `Ok(None)` for a plain text body.
+    pub fn from_parts(components: Option<&Value>, flags: Option<u64>, files: &[SendFile]) -> Result<Option<Card>, SendError> {
+        use base64::Engine as _;
+        let components = match components {
+            None | Some(Value::Null) => None,
+            Some(v @ Value::Array(list)) if !list.is_empty() && list.len() <= MAX_TOP_COMPONENTS && list.iter().all(Value::is_object) && v.to_string().len() <= MAX_COMPONENTS_BYTES => Some(v.clone()),
+            Some(_) => return Err(SendError::Invalid("invalid_components")),
+        };
+        if files.len() > MAX_FILES {
+            return Err(SendError::Invalid("too_many_attachments"));
+        }
+        let mut total = 0usize;
+        let mut decoded = Vec::with_capacity(files.len());
+        for f in files {
+            if f.data_base64.len() / 4 * 3 > MAX_FILE_BYTES + 3 {
+                return Err(SendError::Invalid("attachment_too_large"));
+            }
+            let compact: String = f.data_base64.chars().filter(|c| !c.is_whitespace()).collect();
+            let bytes = base64::engine::general_purpose::STANDARD.decode(compact.as_bytes()).map_err(|_| SendError::Invalid("invalid_attachment"))?;
+            total += bytes.len();
+            if bytes.is_empty() || bytes.len() > MAX_FILE_BYTES || total > MAX_TOTAL_FILE_BYTES {
+                return Err(SendError::Invalid("attachment_too_large"));
+            }
+            decoded.push(CardFile { filename: f.filename.chars().take(100).collect(), mime: f.mime_type.clone().filter(|m| m.starts_with("image/")).unwrap_or_else(|| "application/octet-stream".into()), bytes });
+        }
+        if components.is_none() && decoded.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Card { components, flags: flags.unwrap_or(0) & COMPONENTS_V2, files: decoded }))
+    }
+
+    /// Put the card on a Discord message payload (no `content` with Components V2).
+    fn apply(&self, payload: &mut Value) {
+        if let Some(components) = &self.components {
+            payload["components"] = components.clone();
+            payload["flags"] = json!(self.flags);
+            if self.flags & COMPONENTS_V2 != 0 {
+                if let Some(o) = payload.as_object_mut() {
+                    o.remove("content");
+                }
+            }
+        }
+        if !self.files.is_empty() {
+            payload["attachments"] = json!(self.files.iter().enumerate().map(|(i, f)| json!({ "id": i, "filename": f.filename })).collect::<Vec<_>>());
+        }
+    }
+
+    fn body(&self, payload: Value) -> Body {
+        if self.files.is_empty() {
+            Body::Json(payload)
+        } else {
+            Body::Multipart { payload, files: self.files.clone() }
+        }
+    }
 }
 
 /// Discord refuses webhook names containing "discord" or "clyde" (any case).
@@ -1190,6 +1320,13 @@ pub struct DmBody {
     /// Without text the DM channel is only opened (a conversation start needs its id first).
     pub text: Option<String>,
     pub bot_name: Option<String>,
+    /// Components V2 card for the DM (optional; see [`SendBody::components`]).
+    #[serde(default)]
+    pub components: Option<Value>,
+    #[serde(default)]
+    pub flags: Option<u64>,
+    #[serde(default)]
+    pub files: Vec<SendFile>,
 }
 
 async fn dm(State(state): State<Arc<ApiState>>, headers: HeaderMap, Json(body): Json<DmBody>) -> Response {
@@ -1251,6 +1388,26 @@ pub async fn dm_message(db: &sqlx::PgPool, api: &dyn DiscordApi, user: &str, bod
         return Err(if is_dm_closed(&opened.body) { SendError::DmClosed } else { SendError::Discord(opened.status) });
     }
     let channel = str_at(&opened.body, "/id").map(String::from).ok_or(SendError::Discord(opened.status))?;
+    let card = Card::from_parts(body.components.as_ref(), body.flags, &body.files)?;
+    if let Some(card) = card.as_ref().filter(|c| c.components.is_some()) {
+        // A card is one message; the text is only the fallback and is not posted.
+        let mut waited = false;
+        let id = loop {
+            let mut payload = json!({ "allowed_mentions": { "parse": [] } });
+            card.apply(&mut payload);
+            let r = api.call(ApiRequest { method: "POST", path: format!("/channels/{channel}/messages"), auth: Auth::Bot, body: card.body(payload) }).await.map_err(call_error)?;
+            match r.status {
+                200..=299 => break str_at(&r.body, "/id").map(String::from).ok_or(SendError::Discord(r.status))?,
+                429 if !waited => {
+                    waited = true;
+                    tokio::time::sleep(Duration::from_secs_f64(r.retry_after.unwrap_or(1.0).clamp(0.1, 5.0))).await;
+                }
+                _ if is_dm_closed(&r.body) => return Err(SendError::DmClosed),
+                status => return Err(SendError::Discord(status)),
+            }
+        };
+        return Ok((channel, Some(id)));
+    }
     let Some(text) = body.text.as_deref().filter(|t| !t.trim().is_empty()) else { return Ok((channel, None)) };
     // A DM can't wear a webhook's name and avatar, so the bot's name leads the message.
     let text = match body.bot_name.as_deref().map(|n| n.chars().filter(|c| !"*_~`|>\\@#".contains(*c)).take(80).collect::<String>()).filter(|n| !n.trim().is_empty()) {
@@ -1288,20 +1445,34 @@ fn call_error(error: String) -> SendError {
 }
 
 /// Post `text` as the bot through the channel's webhook. Returns the message ids, first chunk first.
+/// With `components` the message is the card alone (one message, `text` unused); with only
+/// `files` they ride on the first text chunk.
 pub async fn send_message(db: &sqlx::PgPool, api: &dyn DiscordApi, body: &SendBody) -> Result<Vec<String>, SendError> {
+    let card = Card::from_parts(body.components.as_ref(), body.flags, &body.files)?;
+    let avatar = body.avatar_url.as_deref().filter(|u| u.starts_with("https://") && u.len() <= 2048);
+    let username = webhook_username(&body.bot_name);
+    let mut base = json!({ "username": username, "allowed_mentions": { "parse": [] } });
+    if let Some(avatar) = avatar {
+        base["avatar_url"] = json!(avatar);
+    }
+    if let Some(card) = card.as_ref().filter(|c| c.components.is_some()) {
+        let mut payload = base;
+        card.apply(&mut payload);
+        return Ok(vec![execute_webhook(db, api, body, &payload, Some(card)).await?]);
+    }
     let chunks = chunk_text(&body.text);
     if chunks.is_empty() {
         return Err(SendError::Invalid("empty_text"));
     }
-    let avatar = body.avatar_url.as_deref().filter(|u| u.starts_with("https://") && u.len() <= 2048);
-    let username = webhook_username(&body.bot_name);
     let mut ids = vec![];
-    for chunk in chunks {
-        let mut payload = json!({ "content": chunk, "username": username, "allowed_mentions": { "parse": [] } });
-        if let Some(avatar) = avatar {
-            payload["avatar_url"] = json!(avatar);
+    for (i, chunk) in chunks.into_iter().enumerate() {
+        let mut payload = base.clone();
+        payload["content"] = json!(chunk);
+        let with_files = card.as_ref().filter(|_| i == 0);
+        if let Some(c) = with_files {
+            c.apply(&mut payload);
         }
-        ids.push(execute_webhook(db, api, body, &payload).await?);
+        ids.push(execute_webhook(db, api, body, &payload, with_files).await?);
     }
     Ok(ids)
 }
@@ -1311,17 +1482,25 @@ async fn execute_webhook(
     api: &dyn DiscordApi,
     body: &SendBody,
     payload: &Value,
+    card: Option<&Card>,
 ) -> Result<String, SendError> {
     let mut recreated = false;
     let mut waited = false;
     loop {
         let (webhook_id, token) = ensure_webhook(db, api, &body.guild_id, &body.channel_id, recreated).await?;
         let mut path = format!("/webhooks/{webhook_id}/{token}?wait=true");
+        if payload.get("components").is_some() {
+            path.push_str("&with_components=true");
+        }
         if let Some(thread) = &body.thread_id {
             path.push_str(&format!("&thread_id={thread}"));
         }
+        let request_body = match card {
+            Some(c) => c.body(payload.clone()),
+            None => Body::Json(payload.clone()),
+        };
         let response = api
-            .call(ApiRequest { method: "POST", path, auth: Auth::None, body: Body::Json(payload.clone()) })
+            .call(ApiRequest { method: "POST", path, auth: Auth::None, body: request_body })
             .await
             .map_err(call_error)?;
         match response.status {
@@ -1329,6 +1508,83 @@ async fn execute_webhook(
                 return str_at(&response.body, "/id").map(String::from).ok_or(SendError::Discord(response.status))
             }
             // The webhook was deleted in Discord: forget it and make a new one, once.
+            404 | 401 if !recreated && is_dead_webhook(&response.body) => {
+                recreated = true;
+                forget_webhook(db, &body.channel_id).await;
+            }
+            429 if !waited => {
+                waited = true;
+                tokio::time::sleep(Duration::from_secs_f64(response.retry_after.unwrap_or(1.0).clamp(0.1, 5.0))).await;
+            }
+            status => return Err(SendError::Discord(status)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- edit a posted card
+
+/// Edit a message the app posted through the channel webhook (a card re-render).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditBody {
+    pub guild_id: String,
+    pub channel_id: String,
+    pub message_id: String,
+    pub thread_id: Option<String>,
+    /// Sent by the runtime like send; an edit keeps the webhook's name and avatar.
+    #[serde(default)]
+    pub bot_name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub components: Option<Value>,
+    #[serde(default)]
+    pub flags: Option<u64>,
+    #[serde(default)]
+    pub files: Vec<SendFile>,
+}
+
+fn is_snowflake(id: &str) -> bool {
+    (15..=25).contains(&id.len()) && id.chars().all(|c| c.is_ascii_digit())
+}
+
+async fn edit(State(state): State<Arc<ApiState>>, headers: HeaderMap, Json(body): Json<EditBody>) -> Response {
+    let Some(cfg) = DiscordConfig::from_env() else { return not_configured() };
+    if let Err(response) = require_install(&state, &headers, &body.guild_id).await {
+        return response;
+    }
+    match edit_message(&state.db, default_api(&cfg).as_ref(), &body).await {
+        Ok(()) => Json(json!({ "ok": true, "messageId": body.message_id })).into_response(),
+        Err(error) => error.into_response(),
+    }
+}
+
+/// PATCH the message through the channel's webhook. The caller's install of `guild_id` is already
+/// checked; `ensure_webhook` checks the channel belongs to that guild, and a webhook can only
+/// edit messages it posted itself, so another server's (or a person's) message is out of reach.
+/// https://discord.com/developers/docs/resources/webhook#edit-webhook-message
+pub async fn edit_message(db: &sqlx::PgPool, api: &dyn DiscordApi, body: &EditBody) -> Result<(), SendError> {
+    if !is_snowflake(&body.message_id) || body.thread_id.as_deref().is_some_and(|t| !is_snowflake(t)) {
+        return Err(SendError::Invalid("invalid_message"));
+    }
+    let Some(card) = Card::from_parts(body.components.as_ref(), body.flags, &body.files)?.filter(|c| c.components.is_some()) else {
+        return Err(SendError::Invalid("components_required"));
+    };
+    let mut payload = json!({ "allowed_mentions": { "parse": [] } });
+    card.apply(&mut payload);
+    let mut recreated = false;
+    let mut waited = false;
+    loop {
+        let (webhook_id, token) = ensure_webhook(db, api, &body.guild_id, &body.channel_id, recreated).await?;
+        let mut path = format!("/webhooks/{webhook_id}/{token}/messages/{}?with_components=true", body.message_id);
+        if let Some(thread) = &body.thread_id {
+            path.push_str(&format!("&thread_id={thread}"));
+        }
+        let response = api.call(ApiRequest { method: "PATCH", path, auth: Auth::None, body: card.body(payload.clone()) }).await.map_err(call_error)?;
+        match response.status {
+            200..=299 => return Ok(()),
             404 | 401 if !recreated && is_dead_webhook(&response.body) => {
                 recreated = true;
                 forget_webhook(db, &body.channel_id).await;
@@ -1733,6 +1989,7 @@ mod tests {
         async fn call(&self, request: ApiRequest) -> Result<ApiResponse, String> {
             let body = match &request.body {
                 Body::Json(v) => v.clone(),
+                Body::Multipart { payload, files } => json!({ "payload": payload, "files": files.iter().map(|f| f.filename.clone()).collect::<Vec<_>>() }),
                 Body::Form(fields) => json!(fields.iter().cloned().collect::<HashMap<_, _>>()),
                 Body::None => Value::Null,
             };
@@ -2156,6 +2413,41 @@ mod tests {
         })
     }
 
+    #[test]
+    fn card_fields_deserialize_and_old_bodies_still_do() {
+        let old: SendBody = serde_json::from_value(json!({ "guildId": "g1", "channelId": "c1", "botName": "B", "text": "hi" })).unwrap();
+        assert!(old.components.is_none() && old.flags.is_none() && old.files.is_empty());
+        assert!(Card::from_parts(old.components.as_ref(), old.flags, &old.files).unwrap().is_none());
+        let card: SendBody = serde_json::from_value(json!({
+            "guildId": "g1", "channelId": "c1", "botName": "B", "text": "fallback",
+            "components": [{ "type": 10, "content": "x" }], "flags": 32768,
+            "files": [{ "filename": "chart-c1.png", "mimeType": "image/png", "dataBase64": "iVBORw0=" }]
+        })).unwrap();
+        let c = Card::from_parts(card.components.as_ref(), card.flags, &card.files).unwrap().unwrap();
+        assert_eq!((c.flags, c.files.len(), c.files[0].filename.as_str()), (COMPONENTS_V2, 1, "chart-c1.png"));
+        let mut payload = json!({ "content": "x" });
+        c.apply(&mut payload);
+        assert!(payload.get("content").is_none(), "Components V2 carries no content");
+        assert_eq!(payload["attachments"][0]["filename"], "chart-c1.png");
+        // Other flag bits are dropped; bad components are refused.
+        assert_eq!(Card::from_parts(Some(&json!([{ "type": 10 }])), Some(32768 | 4), &[]).unwrap().unwrap().flags, COMPONENTS_V2);
+        assert!(Card::from_parts(Some(&json!({ "type": 10 })), None, &[]).is_err());
+        let dm: DmBody = serde_json::from_value(json!({ "userId": "123456789012345678", "text": "hi" })).unwrap();
+        assert!(dm.components.is_none());
+        let edit: EditBody = serde_json::from_value(json!({ "guildId": "g1", "channelId": "c1", "messageId": "123456789012345678", "botName": "B", "text": "t", "components": [{ "type": 10, "content": "x" }], "flags": 32768 })).unwrap();
+        assert_eq!(edit.message_id, "123456789012345678");
+    }
+
+    #[test]
+    fn multipart_carries_the_payload_and_each_file() {
+        let files = vec![CardFile { filename: "chart-c1.png".into(), mime: "image/png".into(), bytes: vec![1, 2, 3] }];
+        let body = encode_multipart("BND", &json!({ "flags": 32768 }), &files);
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.starts_with("--BND\r\nContent-Disposition: form-data; name=\"payload_json\""));
+        assert!(text.contains("name=\"files[0]\"; filename=\"chart-c1.png\""));
+        assert!(text.ends_with("--BND--\r\n"));
+    }
+
     fn send_body(channel: &str, text: &str) -> SendBody {
         SendBody {
             guild_id: "g1".into(),
@@ -2164,6 +2456,9 @@ mod tests {
             bot_name: "Discord Helper".into(),
             avatar_url: Some("https://cdn.allternit.com/a.png".into()),
             text: text.into(),
+            components: None,
+            flags: None,
+            files: vec![],
         }
     }
 
@@ -2204,7 +2499,7 @@ mod tests {
     }
 
     fn dm_body(text: Option<&str>) -> DmBody {
-        DmBody { guild_id: None, user_id: "123456789012345678".into(), text: text.map(String::from), bot_name: Some("Finance".into()) }
+        DmBody { guild_id: None, user_id: "123456789012345678".into(), text: text.map(String::from), bot_name: Some("Finance".into()), components: None, flags: None, files: vec![] }
     }
 
     #[tokio::test]

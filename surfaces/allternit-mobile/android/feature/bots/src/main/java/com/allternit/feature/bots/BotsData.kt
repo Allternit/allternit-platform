@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import com.allternit.core.api.ApiCall
 import com.allternit.core.api.ApiJson
 import com.allternit.core.api.ApiResult
+import com.allternit.core.api.gen.AttachmentRef
 import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.bool
 import com.allternit.feature.artifacts.child
@@ -17,6 +18,7 @@ import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.parseTime
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.chat.ChatAttachmentInput
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RelayPick
 import com.allternit.feature.chat.RuntimeCall
@@ -107,17 +109,35 @@ data class BotThread(
     val projectId: String?,
     val todo: List<Pair<String, String>>,
     val summary: String?,
+    val resultRevision: Int = 0,
+    val approvedRevision: Int? = null,
+    val needsApproval: Boolean = false,
+    val dependsOn: List<String> = emptyList(),
+    val dependencyConditions: Map<String, String> = emptyMap(),
+    val workerKind: String? = null,
+    /** "short" (Approve on the row) or "document" (Review opens the thread). */
+    val resultKind: String? = null,
+    /** Projects gaps (older servers omit these): worktree branch, linked PRs, artifact count. */
+    val branch: String? = null,
+    val prs: List<com.allternit.feature.projects.ThreadPrRef>? = null,
+    val artifactCount: Int? = null,
 ) {
+    /** The list group: threads in review (not resolved) get their own "Ready for review" group. */
+    val listGroup: String get() = if (status == "review" && group != "resolved") "review" else group
+    val waitingOnYou: Boolean get() = group == "waiting" || needsApproval
+    val approvalDependencyIds: List<String> get() = dependsOn.filter { dependencyConditions[it] == "approval" }
+
     /** iOS AutomationScheduleLogic.displayName: drop a `[bot:Name] ` prefix. */
     val displayTitle: String
         get() = if (title.startsWith("[bot:")) title.substringAfter("]").trim() else title
     val isMainChat: Boolean get() = kind == "standing" && createdBy == "import" && title == "Main chat"
-    val groupOrder: Int get() = listOf("waiting", "working", "queued", "idle", "resolved").indexOf(group).let { if (it < 0) 3 else it }
+    val groupOrder: Int get() = listOf("waiting", "review", "working", "queued", "idle", "resolved").indexOf(listGroup).let { if (it < 0) 4 else it }
     val progressLabel: String? get() = if (progress.size == 2 && progress[1] > 0) "${progress[0]}/${progress[1]}" else null
 
     companion object {
         fun from(o: JsonObject): BotThread? {
             val id = o.str("id") ?: return null
+            val adds = com.allternit.feature.projects.ThreadGapAdds.from(o)
             return BotThread(
                 id = id,
                 botId = o.str("botId").orEmpty(),
@@ -134,6 +154,14 @@ data class BotThread(
                 projectId = o.str("projectId"),
                 todo = (o["todo"] as? JsonArray)?.mapNotNull { e -> (e as? JsonObject)?.let { (it.str("text") ?: return@let null) to (it.str("state") ?: "pending") } }.orEmpty(),
                 summary = o.str("summary"),
+                resultRevision = o.num("resultRevision")?.toInt() ?: 0,
+                approvedRevision = o.num("approvedRevision")?.toInt(),
+                needsApproval = o.bool("needsApproval") == true,
+                dependsOn = (o["dependsOn"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
+                dependencyConditions = (o["dependencyConditions"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
+                workerKind = o.str("workerKind"),
+                resultKind = o.str("resultKind"),
+                branch = adds.branch, prs = adds.prs, artifactCount = adds.artifactCount,
             )
         }
 
@@ -145,6 +173,7 @@ data class BotThread(
 /** iOS BotThreadGroup. */
 enum class BotThreadGroup(val raw: String, val title: String) {
     Waiting("waiting", "Waiting on you"),
+    Review("review", "Ready for review"),
     Working("working", "Working"),
     Queued("queued", "Queued"),
     Idle("idle", "Idle"),
@@ -257,6 +286,17 @@ sealed interface BotsResult<out T> {
 }
 
 internal fun <T> BotsResult<T>.orNull(): T? = (this as? BotsResult.Ok)?.value
+
+/** A bot saved to the account while no computer is connected; a computer adopts it later (account_sync). */
+data class AccountBot(val id: String, val title: String, val brief: String) {
+    companion object {
+        fun from(o: JsonObject): AccountBot? {
+            if (o.str("deleted_at") != null) return null
+            val id = o.str("id") ?: return null
+            return AccountBot(id, o.str("title") ?: "Bot", (o.str("instructions") ?: o.str("description")).orEmpty())
+        }
+    }
+}
 
 /** The routes Bots mode calls (iOS BotModeClient + AgentClient + friends), relative to `/api/v1`. */
 object BotsApi {
@@ -385,14 +425,51 @@ object BotsApi {
         j.listUnder("projects").mapNotNull(BotProjectSummary::from)
     }
 
-    suspend fun createBotProject(title: String): BotsResult<String> =
-        when (val r = send("POST", "cowork/projects", buildJsonObject { put("title", title); put("metadata", "{\"kind\":\"bots\"}") }, "start the project")) {
+    /** Which kind of project [createProject] makes: a regular project, or a bot project the main bot coordinates. */
+    enum class NewProjectKind { Regular, Bot }
+
+    /**
+     * The ONE create-project call (SPEC batch 2 section 6; iOS ProjectsLibraryStore.createProject): `cowork/projects`,
+     * a bot project carrying `{"kind":"bots"}` in its metadata. Returns the new project's id so the caller opens it.
+     */
+    suspend fun createProject(kind: NewProjectKind, title: String, description: String? = null): BotsResult<String> {
+        val body = buildJsonObject {
+            put("title", title)
+            description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
+            if (kind == NewProjectKind.Bot) put("metadata", "{\"kind\":\"bots\"}")
+        }
+        return when (val r = send("POST", "cowork/projects", body, "start the project")) {
             is BotsResult.Ok -> (r.value.obj?.child("project")?.str("id") ?: r.value.obj?.str("id"))?.let { BotsResult.Ok(it) } ?: BotsResult.Failed("The project wasn't created.")
             is BotsResult.Failed -> r
         }
+    }
 
-    suspend fun sendToCoordinator(projectId: String, text: String): BotsResult<JsonElement> =
-        send("POST", "projects/${esc(projectId)}/messages", buildJsonObject { put("text", text) }, "send it")
+    suspend fun createBotProject(title: String): BotsResult<String> = createProject(NewProjectKind.Bot, title)
+
+    /** The account bot the last no-computer create saved, for the caller to open (iOS BotFormModel.lastSavedAccountBotId). */
+    @Volatile var lastSavedAccountBotId: String? = null
+
+    /**
+     * No computer: `agents` answers 428 (no data-plane node), so the bot is saved to the account
+     * (`POST account-projects`, kind bot, the same record Projects > New bot makes) and runs once a computer connects.
+     */
+    suspend fun saveAccountBot(title: String, brief: String?): BotsResult<AccountBot> {
+        val body = buildJsonObject {
+            put("kind", "bot"); put("title", title)
+            brief?.trim()?.takeIf { it.isNotEmpty() }?.let { put("instructions", it) }
+        }
+        return when (val r = send("POST", "account-projects", body, "save the bot")) {
+            is BotsResult.Ok -> (r.value.obj?.child("project") ?: r.value.obj)?.let(AccountBot::from)?.let { lastSavedAccountBotId = it.id; BotsResult.Ok(it) } ?: BotsResult.Failed("The bot wasn't saved.")
+            is BotsResult.Failed -> r
+        }
+    }
+
+    suspend fun listAccountBots(): BotsResult<List<AccountBot>> = get("account-projects?kind=bot", "load your saved bots") { j ->
+        j.listUnder("projects").mapNotNull(AccountBot::from)
+    }
+
+    suspend fun sendToCoordinator(projectId: String, text: String, attachments: List<AttachmentRef> = emptyList()): BotsResult<JsonElement> =
+        send("POST", "projects/${esc(projectId)}/messages", buildJsonObject { put("text", text); BotAttachments.addTo(this, attachments) }, "send it")
 
     suspend fun projectMessages(projectId: String): BotsResult<List<JsonObject>> =
         get("projects/${esc(projectId)}/messages", "load the project") { j -> j.listUnder("messages") }
@@ -472,9 +549,10 @@ object BotsApi {
         }, "store the greeting")
     }
 
-    suspend fun sendUserMessage(sessionId: String, text: String): BotsResult<JsonElement> =
+    suspend fun sendUserMessage(sessionId: String, text: String, attachments: List<AttachmentRef> = emptyList()): BotsResult<JsonElement> =
         send("POST", "agent-sessions/${esc(sessionId)}/messages", buildJsonObject {
             put("text", text)
+            BotAttachments.addTo(this, attachments)
             putJsonObject("metadata") { put("time_zone", java.util.TimeZone.getDefault().id) }
         }, "send it")
 
@@ -635,6 +713,10 @@ class BotModeStore(private val context: Context) {
     var isLoadingThreads by mutableStateOf(false); private set
     var groups by mutableStateOf<List<BotGroupChat>>(emptyList()); private set
     var projects by mutableStateOf<List<BotProjectSummary>>(emptyList()); private set
+    /** Bots saved to the account with no computer yet (listed only while `agents` answers the no-computer 428). */
+    var accountBots by mutableStateOf<List<AccountBot>>(emptyList()); private set
+    /** The account has no computer: `agents` answered 428. */
+    val noComputer: Boolean get() = isNoComputerMessage(agentsError)
     var pinnedBotIds by mutableStateOf(prefs.getString(PINS, "").orEmpty().split(',').filter { it.isNotEmpty() }); private set
     private val canonical = mutableMapOf<String, String>().apply {
         prefs.getString(CANONICAL, "").orEmpty().split(';').forEach { kv -> kv.split('=').takeIf { it.size == 2 }?.let { put(it[0], it[1]) } }
@@ -658,9 +740,24 @@ class BotModeStore(private val context: Context) {
 
     fun bot(id: String): BotRecord? = agents.firstOrNull { it.id == id }
     fun isPinned(id: String) = id in pinnedBotIds
-    fun togglePin(id: String) {
+    /** Promote or unpromote (Desktop BotModeStore.pinnedBotIds). Per device, at most [MAX_PROMOTED]; returns the cap message when a 4th is refused. */
+    fun togglePin(id: String): String? {
+        if (id !in pinnedBotIds && pinnedBotIds.size >= MAX_PROMOTED) return PROMOTE_CAP_MESSAGE
         pinnedBotIds = if (id in pinnedBotIds) pinnedBotIds - id else pinnedBotIds + id
         prefs.edit().putString(PINS, pinnedBotIds.joinToString(",")).apply()
+        return null
+    }
+
+    /** Desktop placeBot: drop [id] on slot [slot] (0-2); a filled slot swaps. */
+    fun placePromoted(id: String, slot: Int): String? {
+        val cur = pinnedBotIds.toMutableList()
+        val from = cur.indexOf(id)
+        if (from < 0 && cur.size >= MAX_PROMOTED && slot >= cur.size) return PROMOTE_CAP_MESSAGE
+        if (from >= 0) { val t = cur.getOrNull(slot); if (t != null) { cur[from] = t; cur[slot] = id } else { cur.removeAt(from); cur.add(id) } }
+        else if (slot < cur.size) cur[slot] = id else cur.add(id)
+        pinnedBotIds = cur.take(MAX_PROMOTED)
+        prefs.edit().putString(PINS, pinnedBotIds.joinToString(",")).apply()
+        return null
     }
 
     val waitingCount: Int get() = threads.count { it.group == "waiting" }
@@ -682,20 +779,28 @@ class BotModeStore(private val context: Context) {
 
     suspend fun refreshAgents() {
         agentsLoading = true
-        when (val r = BotsApi.listAgents()) {
-            is BotsResult.Ok -> { agents = r.value; agentsError = null }
-            is BotsResult.Failed -> agentsError = r.message
+        try {
+            when (val r = BotsApi.listAgents()) {
+                is BotsResult.Ok -> { agents = r.value; agentsError = null }
+                is BotsResult.Failed -> agentsError = r.message
+            }
+            if (noComputer) BotsApi.listAccountBots().orNull()?.let { accountBots = it }
+        } finally {
+            agentsLoading = false
         }
-        agentsLoading = false
     }
 
     suspend fun refreshThreads() {
         isLoadingThreads = true
-        when (val r = BotsApi.listAllThreads()) {
-            is BotsResult.Ok -> { threads = r.value; threadsError = null }
-            is BotsResult.Failed -> threadsError = r.message
+        // N9: a cancelled load (leaving and re-entering the page) clears the spinner and shows no error.
+        try {
+            when (val r = BotsApi.listAllThreads()) {
+                is BotsResult.Ok -> { threads = r.value; threadsError = null }
+                is BotsResult.Failed -> threadsError = r.message
+            }
+        } finally {
+            isLoadingThreads = false
         }
-        isLoadingThreads = false
     }
 
     suspend fun refreshGroups() { BotsApi.listGroups().orNull()?.let { groups = it.sortedByDescending { g -> g.updatedAt } } }
@@ -781,6 +886,8 @@ class BotModeStore(private val context: Context) {
 
     companion object {
         private const val PINS = "allternit-bot-mode-pinned"
+        const val MAX_PROMOTED = 3
+        const val PROMOTE_CAP_MESSAGE = "You can promote up to 3 bots. Unpromote one first."
         private const val CANONICAL = "allternit-bot-mode-canonical-chats"
 
         /** iOS BotLaunchpadView.projectTitle: the first line, squeezed, at most 60 characters. */
@@ -820,3 +927,62 @@ internal fun botTimeShort(iso: String?): String {
 internal fun botTimeRelative(iso: String?): String = com.allternit.feature.artifacts.relativeTime(parseTime(iso))
 
 internal fun JsonElement?.isNull(): Boolean = this == null || this is JsonNull
+
+/**
+ * Files on a Bots send (launchpad, project page, bot project page, group chat): upload each one through
+ * `POST /uploads` (the same call as ChatViewModel.uploadOne) and put the refs on the message body as `attachments`.
+ * A failed upload fails the whole send, so the caller keeps the text and hands the files back to the composer.
+ */
+internal object BotAttachments {
+    /** Mirrors MAX_MESSAGE_ATTACHMENTS in cmd/allternit-api gizzi_chat_stream.rs: the server drops files past this many, so the composer sends no more. */
+    const val MAX = 10
+
+    /** The refs for [inputs] (artifact lines are text, not files, and are skipped), or the first failure in plain words. */
+    suspend fun upload(backend: ChatBackend, resolver: android.content.ContentResolver, inputs: List<ChatAttachmentInput>): BotsResult<List<AttachmentRef>> {
+        val files = inputs.filter { it.kind != "artifact" }
+        if (files.size > MAX) return BotsResult.Failed("You can send up to $MAX files at a time.")
+        val refs = mutableListOf<AttachmentRef>()
+        for (a in files) {
+            // A GitHub link has no bytes on the phone: it goes into the message text, never through upload.
+            if (a.kind == "github" && a.bytes == null) {
+                a.uri?.let { refs += AttachmentRef(url = it, mediaType = LINK_TYPE, name = a.name) }
+                continue
+            }
+            val failed = BotsResult.Failed("Couldn't upload ${a.name}. Check the connection and try again.")
+            val (bytes, mediaType) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { read(resolver, a) } ?: return failed
+            val r = backend.upload(a.name, mediaType, bytes)
+            if (r !is ApiResult.Ok) return failed
+            refs += AttachmentRef(url = r.value, mediaType = mediaType, name = a.name)
+        }
+        return BotsResult.Ok(refs)
+    }
+
+    /** Marks a ref that is a web link, not an upload: [addTo] writes it into the message text as "Attached link: <url>". */
+    private const val LINK_TYPE = "text/x-attached-link"
+
+    /** Adds `attachments` to a hand-built message body (call after `text` is set); links are appended to the text instead. */
+    fun addTo(body: kotlinx.serialization.json.JsonObjectBuilder, allRefs: List<AttachmentRef>) {
+        val (links, refs) = allRefs.partition { it.mediaType == LINK_TYPE }
+        if (links.isNotEmpty()) {
+            val prior = (body.put("text", JsonPrimitive("")) as? JsonPrimitive)?.contentOrNull.orEmpty()
+            body.put("text", (listOf(prior).filter { it.isNotEmpty() } + links.map { "Attached link: ${it.url}" }).joinToString("\n"))
+        }
+        if (refs.isEmpty()) return
+        body.put("attachments", JsonArray(refs.map { r ->
+            buildJsonObject { put("url", r.url); put("mediaType", r.mediaType); put("name", r.name) }
+        }))
+    }
+
+    private fun read(resolver: android.content.ContentResolver, a: ChatAttachmentInput): Pair<ByteArray, String>? {
+        a.bytes?.let { return it to (a.mediaType ?: "application/octet-stream") }
+        val uri = a.uri ?: return null
+        // A GitHub link has no bytes on the phone; the chat composer fetches it, this send path does not.
+        if (a.kind == "github") return null
+        val parsed = android.net.Uri.parse(uri)
+        val type = resolver.getType(parsed)
+            ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(a.name.substringAfterLast('.', "").lowercase())
+            ?: "application/octet-stream"
+        val bytes = runCatching { resolver.openInputStream(parsed)?.use { it.readBytes() } }.getOrNull() ?: return null
+        return bytes to type
+    }
+}

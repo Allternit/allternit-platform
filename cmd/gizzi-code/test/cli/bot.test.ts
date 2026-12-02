@@ -43,9 +43,10 @@ beforeAll(async () => {
   const tmp = await tmpdir()
   configDir = join(tmp.path, ".gizzi")
   cronDbPath = join(tmp.path, "cron.db")
-  // warmup: prime bun's transpile cache so individual spawns stay fast
+  // warmup: prime bun's transpile cache so individual spawns stay fast.
+  // A cold transpile can pass bun's 5 s hook default under a loaded full run.
   await runBot(["list"])
-})
+}, 60_000)
 
 afterAll(() => {
   rmSync(configDir, { recursive: true, force: true })

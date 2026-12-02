@@ -43,6 +43,8 @@ export type LiveInbox =
   | { type: 'attached'; sessionID: string }
   | { type: 'heartbeat' }
   | { type: 'input'; id: string; text: string }
+  /** Switch this terminal's model (`provider/model`); `id` is the engine's switch id. Sent because the inbox opens with `caps=model`. */
+  | { type: 'model'; id: string; model: string }
   | { type: 'stop' }
   | { type: 'permission'; requestID: string; allow: boolean; message?: string }
   | { type: 'question'; requestID: string; answers?: string[][] }

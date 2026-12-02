@@ -765,6 +765,12 @@
       "label": "Allternit Chrome extension CRX (runtime.allternit.com)",
       "kind": "external",
       "path": "allternit/surfaces/allternit-extensions/allternit-extension/wxt.config.ts"
+    },
+    {
+      "id": "allternit/cmd/allternit-api/src/project_session_routes.rs",
+      "label": "Project session membership",
+      "kind": "module",
+      "path": "allternit/cmd/allternit-api/src/project_session_routes.rs"
     }
   ],
   "edges": [
@@ -2216,6 +2222,16 @@
       "evidence": [
         "allternit-ai/src/lib/runtimes/registry.ts",
         "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/lib/projects",
+      "target": "allternit/cmd/allternit-api/src/project_session_routes.rs",
+      "kind": "authenticated runtime HTTP: canonical project session list, attach and detach; project identity does not grant execution access",
+      "evidence": [
+        "allternit-ai/src/lib/projects/project-sessions-api.ts",
+        "allternit/cmd/allternit-api/src/project_session_routes.rs",
+        "allternit/surfaces/docs/architecture/project-sessions.mdx"
       ]
     }
   ]

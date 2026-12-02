@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The animated background behind a bot screen (StageBackdrop.tsx + its
 /// ASCII canvas). Everything moves slowly on purpose so it never pulls the
@@ -346,20 +347,104 @@ extension View {
     /// Feeds touches on this screen to its background: a drag pushes the
     /// characters, a tap sends the ring. Taps and scrolls still reach the
     /// screen.
+    ///
+    /// A UIKit observer, not a SwiftUI gesture: a `DragGesture(minimumDistance: 0)`
+    /// over the screen begins on touch-down, and UIKit's text tap
+    /// (UITextView's single tap) never fires under it, so the bot chat
+    /// composer took no focus (item 103). The observer never recognizes, so
+    /// it never blocks another gesture.
     func backdropTouches(_ enabled: Bool = true) -> some View {
-        simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .onChanged { value in
-                    guard enabled else { return }
-                    BackdropTouch.shared.point = value.location
+        background(BackdropTouchObserver(enabled: enabled).allowsHitTesting(false))
+    }
+}
+
+/// Installs a `BackdropTouchRecognizer` on the screen's view controller view
+/// while this screen is on screen (pushed screens and sheets have their own).
+private struct BackdropTouchObserver: UIViewRepresentable {
+    let enabled: Bool
+
+    func makeUIView(context: Context) -> HostView { HostView() }
+
+    func updateUIView(_ view: HostView, context: Context) {
+        view.enabled = enabled
+    }
+
+    final class HostView: UIView {
+        var enabled = true { didSet { recognizer.isEnabled = enabled } }
+        private let recognizer = BackdropTouchRecognizer()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            recognizer.view?.removeGestureRecognizer(recognizer)
+            guard window != nil else { return }
+            // The nearest view controller's view: this screen, not the app.
+            var responder: UIResponder? = self
+            while let next = responder?.next, !(next is UIViewController) { responder = next }
+            let host = (responder?.next as? UIViewController)?.view ?? window
+            host?.addGestureRecognizer(recognizer)
+            recognizer.isEnabled = enabled
+        }
+    }
+}
+
+/// Watches touches and never recognizes, so every other gesture (text
+/// taps, buttons, scrolls) behaves as if it were not there.
+private final class BackdropTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private var start: CGPoint?
+
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard start == nil, let touch = touches.first else { return }
+        let point = touch.location(in: nil)
+        start = point
+        MainActor.assumeIsolated { BackdropTouch.shared.point = point }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard start != nil, let touch = touches.first else { return }
+        let point = touch.location(in: nil)
+        MainActor.assumeIsolated { BackdropTouch.shared.point = point }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let start, let touch = touches.first {
+            let point = touch.location(in: nil)
+            MainActor.assumeIsolated {
+                BackdropTouch.shared.point = nil
+                if hypot(point.x - start.x, point.y - start.y) < 10 {
+                    BackdropTouch.shared.tap = (point, Date())
                 }
-                .onEnded { value in
-                    guard enabled else { return }
-                    BackdropTouch.shared.point = nil
-                    if hypot(value.translation.width, value.translation.height) < 10 {
-                        BackdropTouch.shared.tap = (value.location, Date())
-                    }
-                }
-        )
+            }
+        }
+        state = .failed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        MainActor.assumeIsolated { BackdropTouch.shared.point = nil }
+        state = .failed
+    }
+
+    override func reset() {
+        start = nil
     }
 }

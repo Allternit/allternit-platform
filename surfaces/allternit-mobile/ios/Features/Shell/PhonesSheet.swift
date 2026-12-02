@@ -82,7 +82,10 @@ struct PhonesSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            // Item 54 (11-30): the standard page. ‹ in the round glass button,
+            // and the PHONES block title that docks into the bar on scroll.
+            DockingTitleList(title: "Phones",
+                             description: "Your bots' phones: numbers, email addresses and messaging channels.") {
                 content
                 Section {
                     Button {
@@ -93,10 +96,14 @@ struct PhonesSheet: View {
                     .disabled(!auth.isSignedIn)
                 }
             }
-            .navigationTitle("Your bots' phones")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Phones")
+            .navigationBarBackButtonHidden(true)
+            // The docked title starts 12 after the ‹ circle.
+            .dockLeadingReserve(PhoneHeaderMetrics.toolbarLeadEnd)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) {
+                    PhoneBackButton(label: "Close phones") { dismiss() }
+                }
             }
             .refreshable { await phones.refresh() }
             .task {
@@ -111,7 +118,6 @@ struct PhonesSheet: View {
                 GiveBotPhoneSheet(botId: nil)
             }
         }
-        .presentationDetents([.medium, .large])
     }
 
     @ViewBuilder

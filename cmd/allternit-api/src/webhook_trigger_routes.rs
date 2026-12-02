@@ -938,6 +938,9 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
     // holds (never opens one: only a receipt line attributes a PR to a bot).
     if signature_valid && trigger.verify == "github" && arrival != Arrival::Test {
         if let Some(gh_event) = header(headers, "x-github-event") {
+            if matches!(gh_event, "pull_request" | "check_suite" | "check_run") {
+                crate::thread_prs::apply_webhook_event(&state, &trigger.user_id, gh_event, &payload);
+            }
             if gh_event == "pull_request" || gh_event == "pull_request_review" {
                 let (db, owner, gh_event, payload) = (state.db.clone(), trigger.user_id.clone(), gh_event.to_string(), payload.clone());
                 let _ = tokio::task::spawn_blocking(move || crate::pr_ledger::record_pr_webhook(&db, &owner, &gh_event, &payload)).await;
@@ -1099,6 +1102,7 @@ async fn run_trigger_bot(state: &Arc<AppState>, trigger: &WebhookTrigger, delive
             origin: Some(json!({ "webhookTriggerId": trigger.id, "deliveryId": delivery_id, "source": trigger.source, "event": event })),
             session_id: None,
             depends_on: vec![],
+            dependency_conditions: Default::default(),
         },
     )
     .await?;

@@ -2,11 +2,13 @@ import SwiftUI
 
 /// The Bots home on a phone (allternit-ai src/views/bots/BotLaunchpadView.tsx
 /// as the phone shell lays it out), kept calm on purpose (Eoj, 2026-10-29):
-/// a session overview (the main bot big on top, bots grouped, one row each;
-/// I25 option E) and the launch composer resting at the bottom ("To: A:// · new
-/// project", or one bot picked with its @). Threads open from the header;
-/// projects and group chats live in the Bots rail; team templates are in
-/// the New bot sheet and the rail's ⋯ → Marketplace.
+/// a session overview (the main bot big on top, up to three promoted bots
+/// under it, bots grouped, one row each; I25 option E) and the launch
+/// composer resting at the bottom ("To: A:// · new project", or one bot picked
+/// with its @). Threads open from the header; projects and group chats live in
+/// the Bots rail. The template gallery (Bot templates · Marketplace ·
+/// Routines, web BotsHomeGallery) opens from the deck's Templates chip or as
+/// soon as the person types.
 struct BotLaunchpadView: View {
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
@@ -14,6 +16,9 @@ struct BotLaunchpadView: View {
     @ObservedObject private var colors = BotColorStore.shared
     @ObservedObject private var library = ProjectsLibraryStore.shared
     @EnvironmentObject private var navigator: BotNavigator
+    @EnvironmentObject private var modeStore: AppModeStore
+    @EnvironmentObject private var agentModeStore: AgentModeStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Filters the roster; set by the Bots header's search pill.
     var searchQuery: String = ""
 
@@ -27,24 +32,59 @@ struct BotLaunchpadView: View {
     @State private var isNewBotPresented = false
     @State private var isTemplatesPresented = false
     @State private var templateError: String?
+    /// An account bot's page (no computer): what it is and that it runs once one connects.
+    @State private var accountDetail: AccountProject?
     // Arrivals (I13): a picked bot rises into place.
     @Namespace private var arrivalSpace
     @State private var arrivingBotId: String?
     @State private var arrivalToken = UUID()
+    /// No main-bot record yet: the Gizzi placeholder opens its setup (PrimaryBotSetupDialog).
+    @State private var isMainSetupPresented = false
+    /// The promoted slot (or the Promote slot) a dragged bot hovers over.
+    @State private var dropTargetId: String?
+    /// Gallery picks: a bot template to confirm, a team template's page.
+    @State private var pendingBotTemplate: GalleryBotTemplate?
+    @State private var teamDetail: MeetTeamTemplate?
+    @State private var startedTeam: String?
+    /// Enabled routines for the gallery's Routines tab (bot-routine.service).
+    @State private var routines: [AutomationRoutine] = []
 
     private var bots: [AgentRecord] { store.bots }
+    private var promoted: [AgentRecord] { searching ? [] : store.promotedBots }
+    private var promotedIds: Set<String> { Set(promoted.map(\.id)) }
+    /// Bots that could be promoted: not the main bot, not already promoted.
+    private var promoteCandidates: [AgentRecord] {
+        bots.filter { !$0.isMainBot && !promotedIds.contains($0.id) }
+    }
     private var mainBot: AgentRecord? { bots.first(where: \.isMainBot) }
-    private var mainBotName: String { mainBot?.botDisplayName ?? "A://" }
+    private var mainBotName: String { mainBot?.botDisplayName ?? "Gizzi" }
     private var selectedBot: AgentRecord? { selectedBotId.flatMap { id in bots.first { $0.id == id } } }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             overview
             .padding(.horizontal, 14)
             .padding(.top, 8)
             .padding(.bottom, 24)
+            .keyboardTapOffPage()
         }
         .scrollDismissesKeyboard(.interactively)
+        // The gallery sits at the end of the page, right above the composer:
+        // opening it brings it into view (web: it opens under the composer).
+        .onChange(of: draft) { old, new in
+            if old.isEmpty, !new.isEmpty { store.templatesGalleryDismissed = false }
+        }
+        .onChange(of: galleryOpen) { _, open in
+            guard open, hasSessions else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.9)) {
+                    proxy.scrollTo(Self.galleryAnchor, anchor: .top)
+                }
+            }
+        }
+        }
         // One bot in To: the top of the page wears its colour (BotColorWash),
         // and so do the header and the Bots rail.
         .background { BotWashedBackground(color: .some(colors.hex(for: selectedBot))).ignoresSafeArea() }
@@ -59,7 +99,8 @@ struct BotLaunchpadView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
             // "Can't reach your computer" is a small chip above the composer.
-            ComputerChipSlot(dismissible: false).padding(.horizontal, 14)
+            // ✕ and a tap off fold it into the dot on the composer's +, as on Home (item 57).
+            ComputerChipSlot().padding(.horizontal, 14)
             BotLaunchComposer(
                 draft: $draft,
                 selectedBot: selectedBot,
@@ -67,11 +108,12 @@ struct BotLaunchpadView: View {
                 mainBot: mainBot,
                 mainBotName: mainBotName,
                 ownBots: ownBots,
+                accountBots: library.accountBots,
                 busy: busy,
                 hint: hint,
                 onPick: { selectedBotId = $0; hint = nil },
                 onAddBot: { isNewBotPresented = true },
-                onSend: send
+                onSend: { staged, files in send(staged, files) }
             )
             }
         }
@@ -81,6 +123,7 @@ struct BotLaunchpadView: View {
             // The web refreshes threads + projects every 20 s while the hub is up.
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
+                if library.noComputer { continue }
                 await store.refreshThreads()
                 await store.refreshProjects()
             }
@@ -90,12 +133,72 @@ struct BotLaunchpadView: View {
                 // A new bot opens straight into its first thread (useCreateBotSubmit).
                 Task {
                     await refresh()
-                    if let botId = outcome.botIds.first { store.pendingOpenBotId = botId }
+                    if let botId = outcome.botIds.first {
+                        store.pendingOpenBotId = botId
+                    } else if let id = BotFormModel.lastSavedAccountBotId {
+                        // No computer: the bot was saved to the account; show its page
+                        // once the form sheet is gone.
+                        BotFormModel.lastSavedAccountBotId = nil
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        accountDetail = library.accountBots.first { $0.id == id }
+                    }
                 }
             }
         }
         .sheet(isPresented: $isTemplatesPresented) {
             AgentTemplateSheet(onConfirm: createFromTemplate)
+        }
+        .sheet(item: $accountDetail) { AccountBotPage(bot: $0) }
+        .sheet(isPresented: $isMainSetupPresented) {
+            MainBotSetupSheet(bots: bots.filter { !$0.isMainBot }) { botId in
+                hub.fetchAgentsIfNeeded(force: true)
+                Task { await refresh() }
+                navigator.open(.chat(botId: botId, sessionId: nil))
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $teamDetail) { team in
+            NavigationStack {
+                TeamTemplateDetailView(template: team, starter: TeamTemplateStarterImpl(onStarted: { projectId, title, _ in
+                    teamDetail = nil
+                    startedTeam = title
+                    Task {
+                        await store.refreshProjects()
+                        if let project = store.projects.first(where: { $0.id == projectId }) {
+                            navigator.open(.project(project))
+                        }
+                    }
+                }))
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        GlassCircleButton(systemImage: "xmark", label: "Close", size: 34) { teamDetail = nil }
+                    }
+                }
+            }
+        }
+        .sheet(item: $pendingBotTemplate) { template in
+            BotTemplateDetailView(template: template, noComputer: library.noComputer) {
+                pendingBotTemplate = nil
+                useBotTemplate(template)
+            }
+        }
+        .alert("Team started", isPresented: Binding(
+            get: { startedTeam != nil }, set: { if !$0 { startedTeam = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("\(startedTeam ?? "") is in your Projects. Its routines are paused until you turn them on.")
+        }
+        // The promote cap (from here or the drawer's hold menu) shows under the composer.
+        .onChange(of: store.promoteNotice) { _, notice in
+            guard let notice else { return }
+            store.promoteNotice = nil
+            Haptics.warning()
+            hint = notice
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if hint == notice { hint = nil }
+            }
         }
         .alert("Couldn't create the bot", isPresented: Binding(
             get: { templateError != nil }, set: { if !$0 { templateError = nil } }
@@ -123,8 +226,10 @@ struct BotLaunchpadView: View {
     }
 
     /// The user's groups, else projects, then Unassigned. A bot sits in the first group that has it.
+    /// Promoted bots sit in their slots instead of the list (web BotModeRail listBots).
     private var sessionGroups: [SessionGroup] {
-        let others = bots.filter { !$0.isMainBot && matches($0) }
+        let promotedIds = self.promotedIds
+        let others = bots.filter { !$0.isMainBot && !promotedIds.contains($0.id) && matches($0) }
         func recent(_ list: [AgentRecord]) -> [AgentRecord] {
             list.sorted { (latestThread($0)?.lastActivityAt ?? "") > (latestThread($1)?.lastActivityAt ?? "") }
         }
@@ -149,18 +254,278 @@ struct BotLaunchpadView: View {
         return out
     }
 
+    private var searching: Bool { !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Any bot rows on the page (promoted, grouped or saved to the account).
+    private var hasSessions: Bool {
+        !promoted.isEmpty || sessionGroups.contains { !$0.bots.isEmpty } || !library.accountBots.isEmpty
+    }
+
+    /// web `galleryIsOpen`: the Templates chip or any text in the composer. A
+    /// page with no bots yet keeps it open at rest (what it showed before).
+    private var galleryOpen: Bool {
+        !store.templatesGalleryDismissed
+            && (store.templatesGalleryOpen || !draft.isEmpty || (!hasSessions && !searching && !hub.isLoading))
+    }
+
+    /// A visible close (Desktop toggles the Templates chip): hides the gallery
+    /// even while text or an empty page would keep it open.
+    private func closeGallery() {
+        store.templatesGalleryOpen = false
+        store.templatesGalleryDismissed = true
+    }
+
+    private static let galleryAnchor = "bots-home-gallery"
+
+    /// Option E always renders: the main bot big on top, its promoted bots,
+    /// then the grouped session rows; the template gallery at the end, right
+    /// above the composer, while it is open.
     @ViewBuilder
     private var overview: some View {
-        if bots.isEmpty && !hub.isLoading && searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
-            emptyTeam
-        } else {
-            VStack(alignment: .leading, spacing: 18) {
-                if let main = mainBot, matches(main) { mainBotHeader(main) }
-                ForEach(sessionGroups) { group in groupSection(group) }
-                accountRows
-                newBotRow
+        let groups = sessionGroups.filter { !$0.bots.isEmpty }
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(spacing: 10) {
+                if let main = mainBot {
+                    if matches(main) { mainBotHeader(main) }
+                } else if !searching || "gizzi".contains(searchQuery.trimmingCharacters(in: .whitespaces).lowercased()) {
+                    defaultMainBotHeader
+                }
+                if !searching { promotedRow }
+            }
+            ForEach(groups) { group in groupSection(group) }
+            accountRows
+            if !hasSessions {
+                if searching {
+                    emptyRow("No bots match \u{201C}\(searchQuery.trimmingCharacters(in: .whitespaces))\u{201D}")
+                } else {
+                    emptyRow(hub.isLoading ? "Loading your bots\u{2026}" : "No bot sessions yet")
+                }
+            }
+            newBotRow
+            if galleryOpen {
+                BotsHomeGallery(
+                    hubTemplates: hub.templates,
+                    bots: bots,
+                    routines: routines,
+                    modeTile: galleryModeTile,
+                    onPickBotTemplate: { pendingBotTemplate = $0 },
+                    onPickTeam: { teamDetail = $0 },
+                    onOpenRoutine: { routine in
+                        guard let botId = routine.agentId else { return }
+                        navigator.open(.chat(botId: botId, sessionId: nil))
+                    },
+                    onPickModeTemplate: { draft = $0.prompt },
+                    onClose: { closeGallery() }
+                )
+                .id(Self.galleryAnchor)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                .task {
+                    hub.fetchTemplatesIfNeeded()
+                    await loadRoutines()
+                }
             }
         }
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.32, dampingFraction: 0.86), value: galleryOpen)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: store.pinnedBotIds)
+    }
+
+    /// The deck's mode, when it has its own templates (web isGalleryMode):
+    /// the gallery then shows "<Mode> templates" instead of the three tabs.
+    private var galleryModeTile: AgentModeTile? {
+        // Only a mode the deck actually shows (agent mode on) counts, as on web.
+        guard agentModeStore.isAgentEnabled(for: modeStore.mode) else { return nil }
+        let tile = agentModeStore.selectedTile(for: modeStore.mode)
+        return ArtifactTemplate.templates(for: tile).isEmpty ? nil : tile
+    }
+
+    private func loadRoutines() async {
+        guard !library.noComputer,
+              let rows = try? await AutomationClient.shared.listRoutines(recentRuns: 0) else { return }
+        routines = rows.filter { $0.isEnabled && $0.agentId != nil }
+    }
+
+    /// A bot template from the gallery: create it (or save it to the account
+    /// with no computer) and open it, like the old template rows did.
+    private func useBotTemplate(_ template: GalleryBotTemplate) {
+        store.templatesGalleryOpen = false
+        if library.noComputer {
+            saveToAccount(name: template.name, brief: template.line)
+            return
+        }
+        switch template {
+        case .hub(let t): createFromTemplate(t)
+        case .bundled(let t): createFromBundled(t)
+        }
+    }
+
+    private func emptyRow(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 15))
+            .foregroundColor(Color("TextTertiary"))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: 52, alignment: .leading)
+            .padding(.horizontal, 2)
+    }
+
+    /// No main bot record yet (no computer, or no bots): the default Gizzi
+    /// identity. A tap opens the main bot setup (web BotModeRail opens
+    /// PrimaryBotSetupDialog when there is no main bot).
+    private var defaultMainBotHeader: some View {
+        Button {
+            Haptics.light()
+            isMainSetupPresented = true
+        } label: {
+            VStack(spacing: 6) {
+                Image("GizziMascot")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 64, height: 64)
+                    .accessibilityHidden(true)
+                Text("Gizzi")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                Text("Your main bot")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextSecondary"))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Gizzi, your main bot")
+        .accessibilityHint("Sets up your main bot")
+    }
+
+    // MARK: - Promoted bots (web PromotedBotsRow)
+
+    /// Up to three promoted bots under the main bot, round faces with names,
+    /// then one Promote slot while there is room. Hold a bot row and drag it
+    /// onto a slot to promote it; onto a filled slot to swap. Nothing promoted
+    /// and nothing to promote: no row.
+    @ViewBuilder
+    private var promotedRow: some View {
+        let candidates = promoteCandidates
+        if !promoted.isEmpty || !candidates.isEmpty {
+            HStack(alignment: .top, spacing: 6) {
+                ForEach(promoted) { bot in promotedSlot(bot) }
+                if promoted.count < BotModeStore.maxPromoted {
+                    promoteSlot(candidates)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Promoted bots")
+        }
+    }
+
+    private func promotedSlot(_ bot: AgentRecord) -> some View {
+        let targeted = dropTargetId == bot.id
+        return VStack(spacing: 4) {
+            Button {
+                Haptics.light()
+                navigator.open(.chat(botId: bot.id, sessionId: nil))
+            } label: {
+                RosterFace(entry: .bot(bot, rank: .rest, status: statusOf(bot)), size: 52)
+                    .overlay(Circle().stroke(Color("TextPrimary"), lineWidth: 2).padding(-4).opacity(targeted ? 1 : 0))
+                    .scaleEffect(targeted ? 1.08 : 1)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open \(bot.botDisplayName), \(statusOf(bot).word)")
+            BotNameText(bot.botDisplayName, size: 11)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(Color("TextPrimary"))
+                .lineLimit(1)
+        }
+        .frame(width: 76)
+        .padding(.top, 4)
+        .overlay(alignment: .topTrailing) {
+            Menu {
+                Button { store.unpromote(bot.id) } label: { Label("Unpromote", systemImage: "pin.slash") }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(Color("TextTertiary"))
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(Color("BgPanel")))
+                    .overlay(Circle().stroke(Color("BorderSubtle")))
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .offset(x: 4, y: -6)
+            .accessibilityLabel("More for \(bot.botDisplayName)")
+        }
+        .draggable(bot.id) { dragPreview(bot) }
+        .dropDestination(for: String.self) { items, _ in
+            dropTargetId = nil
+            guard let id = items.first, id != bot.id else { return false }
+            Haptics.selection()
+            store.placeBot(id, onto: bot.id)
+            return true
+        } isTargeted: { over in
+            if over { dropTargetId = bot.id } else if dropTargetId == bot.id { dropTargetId = nil }
+        }
+    }
+
+    private static let promoteSlotId = "promote-slot"
+
+    /// The empty slot: a tap lists the bots to promote; a dropped bot is promoted.
+    private func promoteSlot(_ candidates: [AgentRecord]) -> some View {
+        let targeted = dropTargetId == Self.promoteSlotId
+        return Menu {
+            Section("Promoted bots sit here, up to \(BotModeStore.maxPromoted). You can also drag a bot here.") {
+                if candidates.isEmpty {
+                    Text("No other bots to promote yet.")
+                } else {
+                    ForEach(candidates) { bot in
+                        Button(bot.botDisplayName) {
+                            Haptics.selection()
+                            store.promote(bot.id)
+                        }
+                    }
+                }
+            }
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: "plus")
+                    .font(.system(size: 14))
+                    .foregroundColor(Color(targeted ? "TextPrimary" : "TextTertiary"))
+                    .frame(width: 52, height: 52)
+                    .overlay(Circle().stroke(Color(targeted ? "TextPrimary" : "BorderStrong"),
+                                             style: StrokeStyle(lineWidth: targeted ? 2 : 1, dash: targeted ? [] : [3, 3])))
+                    .scaleEffect(targeted ? 1.08 : 1)
+                Text("Promote")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Color("TextSecondary"))
+                    .lineLimit(1)
+            }
+            .frame(width: 76)
+            .padding(.top, 4)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Promote a bot")
+        .dropDestination(for: String.self) { items, _ in
+            dropTargetId = nil
+            guard let id = items.first else { return false }
+            Haptics.selection()
+            return store.promote(id)
+        } isTargeted: { over in
+            if over { dropTargetId = Self.promoteSlotId } else if dropTargetId == Self.promoteSlotId { dropTargetId = nil }
+        }
+    }
+
+    /// What follows the finger while a bot is dragged: its face and name.
+    private func dragPreview(_ bot: AgentRecord) -> some View {
+        VStack(spacing: 4) {
+            BotAvatarView(bot: bot, size: 48, live: false)
+            BotNameText(bot.botDisplayName, size: 12)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .lineLimit(1)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
     }
 
     private func mainBotHeader(_ bot: AgentRecord) -> some View {
@@ -227,9 +592,13 @@ struct BotLaunchpadView: View {
         let latest = latestThread(bot)
         let st = statusOf(bot)
         let line = latest.map { $0.statusLine ?? $0.displayTitle } ?? bot.botTagline
-        return Button { navigator.open(.chat(botId: bot.id, sessionId: nil)) } label: {
+        return HStack(spacing: 12) {
+            // The face opens the bot's page (its detail); the rest of the row opens its chat.
+            Button { navigator.open(.page(bot.id)) } label: { BotAvatarView(bot: bot, size: 44) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(bot.botDisplayName) bot page")
+            Button { navigator.open(.chat(botId: bot.id, sessionId: nil)) } label: {
             HStack(spacing: 12) {
-                BotAvatarView(bot: bot, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         BotNameText(bot.botDisplayName, size: 16)
@@ -262,10 +631,15 @@ struct BotLaunchpadView: View {
             }
             .frame(minHeight: 60)
             .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open \(bot.botDisplayName), \(runtimeTag(bot)), \(st.word)")
+            .accessibilityValue(st == .waiting ? "Unread" : "")
+            // The drag's VoiceOver twin.
+            .accessibilityAction(named: "Promote") { store.promote(bot.id) }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open \(bot.botDisplayName), \(runtimeTag(bot)), \(st.word)")
-        .accessibilityValue(st == .waiting ? "Unread" : "")
+        // Hold and drag onto a promoted slot (web: drag a rail row onto a slot).
+        .draggable(bot.id) { dragPreview(bot) }
     }
 
     /// Bots saved to the account while no computer is connected.
@@ -273,7 +647,7 @@ struct BotLaunchpadView: View {
         ForEach(library.accountBots) { bot in
             Button {
                 Haptics.light()
-                ComputeStatusStore.shared.noteComputeRequired()
+                accountDetail = bot
             } label: {
                 HStack(spacing: 12) {
                     Text(String(bot.title.prefix(1)).uppercased())
@@ -293,6 +667,7 @@ struct BotLaunchpadView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(bot.title), runs when a computer connects")
         }
     }
 
@@ -317,41 +692,30 @@ struct BotLaunchpadView: View {
         .accessibilityLabel("New bot")
     }
 
-    /// No bots yet: a calm "Build your team" with a few templates and New bot.
-    private var emptyTeam: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Build your team")
-                .font(.system(size: 24, weight: .regular, design: .serif))
-                .foregroundColor(Color("TextPrimary"))
-            Text("Start from a template, or make your own bot.")
-                .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
-                .padding(.bottom, 6)
-            ForEach(hub.templates.prefix(3)) { template in
-                Button { createFromTemplate(template) } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "square.stack.3d.up")
-                            .frame(width: 44, height: 44)
-                            .background(Circle().fill(Color("FillNeutral")))
-                            .foregroundColor(Color("TextSecondary"))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(template.name).font(.system(size: 16, weight: .medium))
-                                .foregroundColor(Color("TextPrimary")).lineLimit(1)
-                            if let d = template.description, !d.isEmpty {
-                                Text(d).font(.system(size: 14)).foregroundColor(Color("TextSecondary")).lineLimit(1)
-                            }
-                        }
-                        Spacer()
-                    }
-                    .frame(minHeight: 60)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+    private func createFromBundled(_ template: MeetBotTemplate) {
+        Task {
+            do {
+                let id = try await MeetTemplateCreate.create(template, makeMain: false)
+                hub.fetchAgentsIfNeeded(force: true)
+                await refresh()
+                store.pendingOpenBotId = id
+            } catch {
+                templateError = FriendlyErrorMessage.from(error.localizedDescription)
             }
-            newBotRow
         }
-        .padding(.top, 24)
-        .task { hub.fetchTemplatesIfNeeded() }
+    }
+
+    /// No computer: a template row saves an account bot (`/agents` answers 428)
+    /// and shows its page. It runs once a computer connects.
+    private func saveToAccount(name: String, brief: String?) {
+        Task {
+            do {
+                let saved = try await library.createAccountProject(kind: .bot, title: name, description: nil, brief: brief)
+                accountDetail = saved
+            } catch {
+                templateError = FriendlyErrorMessage.from(error.localizedDescription)
+            }
+        }
     }
 
     // MARK: - Actions
@@ -393,8 +757,11 @@ struct BotLaunchpadView: View {
     private func createFromTemplate(_ template: AgentTemplate) {
         Task {
             do {
-                _ = try await hub.createFromTemplate(templateId: template.id)
+                let agent = try await hub.createFromTemplate(templateId: template.id)
                 hub.fetchAgentsIfNeeded(force: true)
+                await refresh()
+                // A new bot opens straight into its chat, like New bot does.
+                store.pendingOpenBotId = agent.id
             } catch {
                 templateError = FriendlyErrorMessage.from(error.localizedDescription)
             }
@@ -403,36 +770,60 @@ struct BotLaunchpadView: View {
 
     /// Send: one bot in To: starts a thread with it; otherwise the main bot
     /// takes it as a new project and plans the threads (startProjectWithAl).
-    private func send() {
+    /// Files upload first and ride the send; if anything fails they come back
+    /// into the strip (`files.restore`) with the text, and only a landed send
+    /// forgets their uploads.
+    private func send(_ staged: [StagedAttachment], _ files: AttachmentStore) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !busy else { return }
+        // The composer empties its strip right after this returns, so a send
+        // that does not start puts the files back on the next turn.
+        guard !busy else { Task { files.restore(staged) }; return }
+        guard !text.isEmpty else {
+            Task { files.restore(staged) }
+            if !staged.isEmpty { hint = "Add a few words about the files first." }
+            return
+        }
         hint = nil
         busy = true
         let bot = selectedBot
         let name = mainBotName
         Task {
             defer { busy = false }
+            let refs: [AttachmentRef]
+            do {
+                refs = try await BotAttachmentUpload.refs(for: staged, store: files)
+            } catch {
+                files.restore(staged)
+                hint = FriendlyErrorMessage.from(error.localizedDescription)
+                return
+            }
             if let bot {
                 do {
                     let sessionId = try await store.newThreadSession(for: bot, title: Self.projectTitle(from: text))
-                    try await BotModeClient.shared.sendUserMessage(sessionId: sessionId, text: text)
+                    try await BotModeClient.shared.sendUserMessage(sessionId: sessionId, text: text, attachments: refs)
+                    files.release(staged.map(\.id))
                     draft = ""
                     navigator.open(.chat(botId: bot.id, sessionId: sessionId))
                     await store.refreshThreads()
                 } catch {
+                    files.restore(staged)
                     hint = "\(bot.botDisplayName) couldn't start that. Try again."
                 }
                 return
             }
             do {
-                let projectId = try await BotModeClient.shared.createBotProject(title: Self.projectTitle(from: text))
-                try await BotModeClient.shared.sendToCoordinator(projectId: projectId, text: text)
+                guard case .botProject(let projectId) = try await library.createProject(
+                    kind: .bot, title: Self.projectTitle(from: text), description: nil
+                ) else { throw URLError(.cannotParseResponse) }
+                try await BotModeClient.shared.sendToCoordinator(projectId: projectId, text: text, attachments: refs)
+                files.release(staged.map(\.id))
                 draft = ""
                 await store.refreshProjects()
                 if let project = store.projects.first(where: { $0.id == projectId }) {
                     navigator.open(.project(project))
                 }
             } catch {
+                files.restore(staged)
                 hint = "\(name) couldn't start that project. Try again."
             }
         }
@@ -620,11 +1011,13 @@ struct BotLaunchComposer: View {
     let mainBot: AgentRecord?
     let mainBotName: String
     let ownBots: [AgentRecord]
+    /// Bots saved to the account with no computer yet: listed in To:, not pickable.
+    var accountBots: [AccountProject] = []
     let busy: Bool
     let hint: String?
     let onPick: (String?) -> Void
     let onAddBot: () -> Void
-    let onSend: () -> Void
+    let onSend: ([StagedAttachment], AttachmentStore) -> Void
 
     @StateObject private var dictation = DictationController()
     @StateObject private var attachments = AttachmentStore()
@@ -647,6 +1040,7 @@ struct BotLaunchComposer: View {
                     .accessibilityAddTraits(.updatesFrequently)
             }
         }
+        .onAppear { BotAttachmentUpload.bind(attachments) }
         .padding(.horizontal, 14)
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -716,8 +1110,15 @@ struct BotLaunchComposer: View {
                         }
                     }
                 }
+                if !accountBots.isEmpty {
+                    Section("Run when a computer connects") {
+                        ForEach(accountBots) { bot in
+                            Button {} label: { Text(bot.title) }.disabled(true)
+                        }
+                    }
+                }
                 Section {
-                    Button(action: onAddBot) { Label("Add a Connected bot…", systemImage: "powerplug") }
+                    Button(action: onAddBot) { Label("New bot…", systemImage: "plus") }
                 }
             } label: {
                 Image(systemName: "chevron.down")
@@ -750,13 +1151,27 @@ struct BotLaunchComposer: View {
             hasActiveSession: false,
             playGamesAnytime: true,
             deck: .full,
-            onSend: { _ in attachments.clear(); onSend() },
+            onSend: { staged in onSend(staged, attachments) },
             onStop: {},
             onVoiceMode: toggleDictation,
             placeholderOverride: placeholder,
             accentBorder: colors.hex(for: selectedBot).map { Color(hex: $0).opacity(0.6) },
             orbRowTrailing: AnyView(toRow),
-            showsPermission: false
+            showsPermission: false,
+            // Templates ⌃ opens the Bots home gallery (web galleryOpen), not a sheet.
+            onTemplates: {
+                // BotLaunchComposer has no gallery state of its own: toggle the
+                // shared store the Bots home gallery reads.
+                let store = BotModeStore.shared
+                if store.templatesGalleryOpen && !store.templatesGalleryDismissed {
+                    store.templatesGalleryOpen = false
+                    store.templatesGalleryDismissed = true
+                } else {
+                    store.templatesGalleryDismissed = false
+                    store.templatesGalleryOpen = true
+                }
+            },
+            showsComputerChip: false   // the one chip sits above the composer (ComputerChipSlot)
         )
     }
 
@@ -780,5 +1195,382 @@ extension AgentRecord {
         if case .object(let profile)? = config?["botProfile"], case .bool(true)? = profile["chiefOfStaff"] { return true }
         if case .object(let profile)? = config?["bot_profile"], case .bool(true)? = profile["chiefOfStaff"] { return true }
         return false
+    }
+}
+
+// MARK: - Template gallery (web BotsHomeGallery + bots-home-gallery.ts)
+
+/// The Bots home template gallery. Agent (auto): Bot templates (the catalog
+/// the app ships, web BUILTIN_CATALOG bots), Marketplace (team templates,
+/// "N bots · tagline") and Routines (enabled routines; a tap opens the bot's
+/// chat). A deck mode with its own templates (Docs, Slides, Sites, Sheets…)
+/// shows "<Mode> templates" instead. Two columns on the phone. No invented
+/// items: everything comes from the catalog or the routine store.
+/// A pick on the Bot templates tab: the hub's catalog (`hub.templates`), or,
+/// offline or still loading, the catalog the app ships (MeetBotCatalog).
+enum GalleryBotTemplate: Identifiable {
+    case hub(AgentTemplate)
+    case bundled(MeetBotTemplate)
+
+    var id: String {
+        switch self {
+        case .hub(let t): return "hub-\(t.id)"
+        case .bundled(let t): return "bundled-\(t.id)"
+        }
+    }
+    var name: String {
+        switch self {
+        case .hub(let t): return t.name
+        case .bundled(let t): return t.name
+        }
+    }
+    var category: String {
+        switch self {
+        case .hub(let t): return t.category
+        case .bundled(let t): return t.category
+        }
+    }
+    var line: String {
+        switch self {
+        case .hub(let t): return t.description ?? ""
+        case .bundled(let t): return t.tagline
+        }
+    }
+}
+
+struct BotsHomeGallery: View {
+    /// The hub's bot templates; empty = offline or loading (MeetBotCatalog then).
+    let hubTemplates: [AgentTemplate]
+    let bots: [AgentRecord]
+    let routines: [AutomationRoutine]
+    /// The deck's mode when it has templates; nil = Agent (auto).
+    let modeTile: AgentModeTile?
+    let onPickBotTemplate: (GalleryBotTemplate) -> Void
+    let onPickTeam: (MeetTeamTemplate) -> Void
+    let onOpenRoutine: (AutomationRoutine) -> Void
+    let onPickModeTemplate: (ArtifactTemplate) -> Void
+    let onClose: () -> Void
+
+    enum TabId: Hashable { case bots, marketplace, routines, mode }
+
+    @State private var picked: TabId?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Card: Identifiable {
+        let id: String
+        let name: String
+        let line: String
+        let tile: AnyView
+        var chip: String? = nil
+        let onPick: () -> Void
+    }
+
+    /// web galleryTabsForMode.
+    private var tabs: [(id: TabId, label: String)] {
+        if let modeTile { return [(.mode, "\(modeTile.label) templates")] }
+        return [(.bots, "Bot templates"), (.marketplace, "Marketplace"), (.routines, "Routines")]
+    }
+
+    /// web resolveGalleryTab: the picked tab if this mode has it, else the first.
+    private var tab: TabId {
+        tabs.first { $0.id == picked }?.id ?? tabs[0].id
+    }
+
+    private var botTemplates: [GalleryBotTemplate] {
+        hubTemplates.isEmpty
+            ? MeetBotCatalog.shared.templates.map(GalleryBotTemplate.bundled)
+            : hubTemplates.map(GalleryBotTemplate.hub)
+    }
+
+    private var botIds: Set<String> { Set(bots.map(\.id)) }
+    private var liveRoutines: [AutomationRoutine] {
+        routines.filter { $0.isEnabled && botIds.contains($0.agentId ?? "") }
+    }
+
+    private func count(_ id: TabId) -> Int {
+        switch id {
+        case .bots: return botTemplates.count
+        case .marketplace: return MeetBotCatalogData.teams.count
+        case .routines: return liveRoutines.count
+        case .mode: return modeTile.map { ArtifactTemplate.templates(for: $0).count } ?? 0
+        }
+    }
+
+    private var cards: [Card] {
+        switch tab {
+        case .bots:
+            return botTemplates.map { pick in
+                let tint: Color
+                if case .bundled(let t) = pick { tint = Color(hex: t.color) } else { tint = Color("TextSecondary") }
+                return Card(id: pick.id, name: pick.name, line: pick.line, tile: AnyView(
+                    Text(String(pick.name.prefix(1)).uppercased())
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 36, height: 36)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint))
+                        .accessibilityHidden(true)
+                ), chip: pick.category.isEmpty ? nil : pick.category.capitalized, onPick: { onPickBotTemplate(pick) })
+            }
+        case .marketplace:
+            return MeetBotCatalogData.teams.map { team in
+                let n = team.bots.count
+                let steps = team.plan.isEmpty ? "standing" : "\(team.plan.count) threads"
+                return Card(id: "team-\(team.id)", name: team.title,
+                            line: "\(n) \(n == 1 ? "bot" : "bots") · \(steps) · \(team.tagline)",
+                            tile: Self.avatarStack(team), onPick: { onPickTeam(team) })
+            }
+        case .routines:
+            let byId = Dictionary(bots.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            return liveRoutines.map { r in
+                let bot = byId[r.agentId ?? ""]
+                return Card(id: "routine-\(r.id)", name: Self.routineTitle(r.name),
+                            line: [bot?.botDisplayName, Self.scheduleLine(r)].compactMap { $0 }.joined(separator: " · "),
+                            tile: Self.iconTile("arrow.triangle.2.circlepath"), onPick: { onOpenRoutine(r) })
+            }
+        case .mode:
+            guard let modeTile else { return [] }
+            return ArtifactTemplate.templates(for: modeTile).map { t in
+                Card(id: "mode-\(t.id)", name: t.title, line: t.description,
+                     tile: Self.iconTile(Self.modeIcon(modeTile)), onPick: { onPickModeTemplate(t) })
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 16) {
+                ForEach(tabs, id: \.id) { t in
+                    let on = tab == t.id
+                    Button {
+                        Haptics.selection()
+                        picked = t.id
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(t.label)
+                                .font(.system(size: 13, weight: on ? .semibold : .regular))
+                                .foregroundColor(Color(on ? "TextPrimary" : "TextSecondary"))
+                            Text("\(count(t.id))")
+                                .font(.system(size: 11))
+                                .foregroundColor(Color("TextTertiary"))
+                        }
+                        .padding(.bottom, 4)
+                        .overlay(alignment: .bottom) {
+                            Rectangle().fill(Color("TextPrimary")).frame(height: 2).opacity(on ? 1 : 0)
+                        }
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? [.isSelected, .isHeader] : [])
+                    .accessibilityLabel("\(t.label), \(count(t.id))")
+                }
+                Spacer(minLength: 0)
+                Button {
+                    Haptics.light()
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(Color("FillNeutral")))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close templates")
+            }
+            let list = cards
+            if list.isEmpty {
+                Text(tab == .routines
+                     ? "No routines yet. A bot's routines run on their own and post in its main thread."
+                     : "No templates here yet.")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Color("TextTertiary"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle")))
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(Array(list.enumerated()), id: \.element.id) { index, card in
+                        cardView(card, index: index)
+                    }
+                }
+                .id(tab)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func cardView(_ card: Card, index: Int) -> some View {
+        Button {
+            Haptics.light()
+            card.onPick()
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                card.tile.padding(.bottom, 8)
+                Text(card.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                    .lineLimit(1)
+                Text(card.line)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Color("TextSecondary"))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let chip = card.chip {
+                    Text(chip)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(Color("TextSecondary"))
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Capsule().fill(Color("FillNeutral")))
+                        .padding(.top, 6)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle")))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(GalleryCardPressStyle())
+        .accessibilityLabel("\(card.name), \(card.line)")
+        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2).delay(Double(min(index, 8)) * 0.03), value: tab)
+    }
+
+    /// Desktop's team tile: the team's bots as overlapping initials.
+    private static func avatarStack(_ team: MeetTeamTemplate) -> AnyView {
+        let all = MeetBotCatalog.shared.templates
+        let shown = Array(team.bots.prefix(4))
+        return AnyView(
+            HStack(spacing: -8) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { index, id in
+                    let t = all.first { $0.id == id }
+                    Text(String((t?.name ?? id).prefix(1)).uppercased())
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(t.map { Color(hex: $0.color) } ?? Color("TextSecondary")))
+                        .overlay(Circle().stroke(Color("BgPanel"), lineWidth: 2))
+                        .zIndex(Double(shown.count - index))
+                }
+            }
+            .frame(height: 36, alignment: .leading)
+            .accessibilityHidden(true)
+        )
+    }
+
+    private static func iconTile(_ systemName: String) -> AnyView {
+        AnyView(
+            Image(systemName: systemName)
+                .font(.system(size: 13))
+                .foregroundColor(Color("TextPrimary"))
+                .frame(width: 28, height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color("FillNeutral")))
+        )
+    }
+
+    private static func modeIcon(_ tile: AgentModeTile) -> String {
+        switch tile {
+        case .docs: return "doc.text"
+        case .data: return "tablecells"
+        case .slides: return "rectangle.on.rectangle"
+        case .website: return "globe"
+        default: return "sparkles"
+        }
+    }
+
+    /// "[bot:Name] Morning note" → "Morning note" (routines are named per bot).
+    private static func routineTitle(_ name: String) -> String {
+        guard name.hasPrefix("[bot:"), let end = name.firstIndex(of: "]") else { return name }
+        return name[name.index(after: end)...].trimmingCharacters(in: .whitespaces)
+    }
+
+    /// web scheduleLine: the schedule in plain words, the event for an event routine.
+    private static func scheduleLine(_ r: AutomationRoutine) -> String {
+        if let event = r.eventTrigger { return EventRoutine.label(event) }
+        return RoutineRule(cron: r.scheduleExpression)?.label ?? r.scheduleExpression
+    }
+}
+
+// MARK: - Account bot page
+
+/// The page of a bot saved to the account (no computer yet): its face,
+/// name, brief and the one way forward, Connect. Account bots have no
+/// threads, brain or tools until a computer adopts them (account_sync), so
+/// this is the whole detail; once adopted it opens as a full bot page.
+struct AccountBotPage: View {
+    let bot: AccountProject
+
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var library = ProjectsLibraryStore.shared
+
+    private var brief: String {
+        (bot.brief ?? bot.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(spacing: 6) {
+                        Text(String(bot.title.prefix(1)).uppercased())
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundColor(Color("TextSecondary"))
+                            .frame(width: 64, height: 64)
+                            .background(Circle().fill(Color("FillNeutral")))
+                            .accessibilityHidden(true)
+                        Text(bot.title)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundColor(Color("TextPrimary"))
+                            .multilineTextAlignment(.center)
+                        Text(ProjectsLibraryStore.accountCountLine(bot))
+                            .font(.system(size: 13))
+                            .foregroundColor(Color("TextSecondary"))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("What it does")
+                            .font(.system(size: 13))
+                            .foregroundColor(Color("TextTertiary"))
+                        Text(brief.isEmpty ? "No brief yet. Add one in its settings once a computer runs it." : brief)
+                            .font(.system(size: 15))
+                            .foregroundColor(Color(brief.isEmpty ? "TextTertiary" : "TextPrimary"))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if library.noComputer {
+                        NeedsComputerLine(text: "Bots run when a computer connects", style: .card)
+                    } else {
+                        Text("Your computer is picking this bot up. It shows in your bots in a moment.")
+                            .font(.system(size: 13))
+                            .foregroundColor(Color("TextSecondary"))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
+            .background(Color("BgPrimary").ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    GlassCircleButton(systemImage: "xmark", label: "Close", size: 34) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Press feedback for a gallery card: the neutral fill Desktop shows on hover.
+private struct GalleryCardPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

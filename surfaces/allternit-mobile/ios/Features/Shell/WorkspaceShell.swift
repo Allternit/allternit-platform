@@ -13,8 +13,6 @@ import UIKit
 /// with a tap on the visible page strip or a drag/flick back to the edge. The drawer's mode orb opens the four-mode pill; only a hold on the composer (or ACI) mode orb opens Shelves. Cowork is NOT a mode; it's a composer-level toggle inside Home.
 struct MainWorkspaceView: View {
     @EnvironmentObject private var modeStore: AppModeStore
-    @ObservedObject private var botColors = BotColorStore.shared
-    @ObservedObject private var railBackdrop = RailBackdropStore.shared
     @ObservedObject private var computeGate = ComputeStatusStore.shared
     @ReducedMotion private var reduceMotion
     @State private var isModeHubPresented = false
@@ -34,6 +32,10 @@ struct MainWorkspaceView: View {
     @State private var artifactSession: ArtifactStudioSession?
     /// A Recents row from another install, while the server says what it opens as.
     @State private var sessionLookup: SessionLookupState? = nil
+    /// The section last drawn. `.shellModeReset` arrives inside
+    /// `setShellMode`, before this follows `activeTab`, so the reset can tell
+    /// a re-pick of the mode on screen from an arrival from elsewhere.
+    @State private var shownTab: ModeBarItem? = nil
 
     /// PhoneShell DRAWER_FRACTION / DRAWER_MAX.
     private var sidebarWidth: CGFloat { min(screenWidth * 0.80, 360) }
@@ -57,36 +59,29 @@ struct MainWorkspaceView: View {
 
     private var shellBody: some View {
         ZStack(alignment: .leading) {
-            // Root backdrop — also the strip behind the status bar / home
-            // indicator (the content pane is clipped to the safe area and
-            // can't paint up there itself).
-            (terminalChrome ? TerminalPalette.background : Color("BgPrimary"))
+            // Root backdrop. The page paints its own status bar and home
+            // indicator strips (pageView's mask covers the full screen); this
+            // only shows behind the page's rounded corners while the rail is
+            // out, where it must match the rail.
+            (terminalChrome && sidebarProgress == 0 ? TerminalPalette.background : Color("BgPrimary"))
                 .edgesIgnoringSafeArea(.all)
 
             pageView
 
-            // The drawer panel: rounded trailing corners, slides from the edge.
+            // The drawer panel slides in from the leading edge.
             HistorySidebarView(
                 selectedSessionId: $selectedSessionId,
                 isSidebarOpen: $isSidebarOpen,
                 width: sidebarWidth
             )
             .frame(width: sidebarWidth, alignment: .leading)
-            .background(
-                // In Bots mode the rail wears the colour of the bot on screen
-                // (picked in To:, or whose chat or page is open); in Bots and
-                // Code it also carries the open screen's background, frosted.
-                ZStack {
-                    BotWashedBackground(color: .some(modeStore.shellMode == .bots ? botColors.activeHex : nil))
-                    if let look = railBackdrop.look, look.mode == modeStore.shellMode {
-                        RailBackdropView(look: look)
-                    }
-                }
-                .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 26, topTrailingRadius: 26, style: .continuous))
-                .ignoresSafeArea()
-            )
-            .shadow(color: .black.opacity(sidebarProgress > 0 ? 0.12 : 0), radius: 16, x: 4, y: 0)
-            .offset(x: reduceMotion ? 0 : (sidebarProgress - 1) * (sidebarWidth + 24))
+            // One solid rail colour from the status bar through the home
+            // indicator (the Claude iOS rail): no bot wash, no frosted page
+            // show-through, nothing that turns clear rows into pale patches.
+            .background(Color("BgPrimary").ignoresSafeArea())
+            // The rail's edge tracks the page's edge: no strip between them
+            // while dragging. Closed, it sits exactly one width off screen.
+            .offset(x: reduceMotion ? 0 : (sidebarProgress - 1) * sidebarWidth)
             .opacity(reduceMotion ? Double(sidebarProgress) : 1)
             .simultaneousGesture(drawerGesture, including: isSidebarOpen ? .all : .subviews)
             .accessibilityHidden(!isSidebarOpen)
@@ -194,6 +189,14 @@ struct MainWorkspaceView: View {
             )
             .environmentObject(modeStore)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .shellModeReset)) { _ in
+            selectedSessionId = nil
+            artifactSession = nil
+            isOverviewPresented = false
+            resetModeHome(was: shownTab)
+        }
+        .onAppear { shownTab = modeStore.activeTab }
+        .onChange(of: modeStore.activeTab) { _, tab in shownTab = tab }
         .onReceive(NotificationCenter.default.publisher(for: .shellOpenOverview)) { _ in
             Task { await ShellSessionsStore.shared.load() }
             isOverviewPresented = true
@@ -227,7 +230,11 @@ struct MainWorkspaceView: View {
             // session loaded, from whichever section is showing.
             guard let sessionId = note.openChatSessionId else { return }
             selectedSessionId = sessionId
-            modeStore.selectBarItem(.chats)
+            switch note.userInfo?["originSurface"] as? String {
+            case "code": modeStore.selectBarItem(.code)
+            case "browser": modeStore.selectBarItem(.aci)
+            default: modeStore.selectBarItem(.chats)
+            }
             setSidebar(false)
         }
         .onAppear {
@@ -299,6 +306,30 @@ struct MainWorkspaceView: View {
         }
     }
 
+    /// Item 60: picking a mode, the one on screen included, lands on that
+    /// mode's home. `setShellMode` already puts the mode's root section back
+    /// (that undoes a shared page such as Artifacts); this also clears what a
+    /// root section pushed inside itself, which the root tab alone never
+    /// reset: ACI's Apps / Computers / Extensions pane and Teach
+    /// (ACINavStore), the Bots stack, a just-sent Home chat. Code clears its
+    /// own thread on the same notification (CodeModeView).
+    private func resetModeHome(was previous: ModeBarItem?) {
+        switch modeStore.shellMode {
+        case .aci:
+            ACINavStore.shared.goHome()
+        case .bots:
+            // Only when the Bots stack is on screen: a stale flag would pop a
+            // bot the drawer opens later, when Bots mounts.
+            if previous == .agents { hubBots.pendingHome = true }
+        case .home:
+            // A just-sent chat has no selection to clear; start fresh as the
+            // drawer's New chat does (ChatView is only there on Chats).
+            if previous == .chats { NotificationCenter.default.post(name: .shellNewChat, object: nil) }
+        case .code:
+            break
+        }
+    }
+
     private func selectHubMode(_ mode: ShellMode) {
         let from = modeStore.shellMode
         modeStore.setShellMode(mode)
@@ -345,6 +376,9 @@ struct MainWorkspaceView: View {
             isMeetingsPresented = true
         case .bots(let part):
             modeStore.selectBarItem(.agents)
+            // The mode pick above asked for the Bots home; this row's own
+            // target wins (openPendingBot pops home after opening a bot).
+            hubBots.pendingHome = false
             switch part {
             case .mainBot:
                 if let bot = hubBots.bots.first(where: \.isMainBot) {
@@ -467,7 +501,11 @@ struct MainWorkspaceView: View {
                 },
                 onOpenChat: { session in
                     selectedSessionId = session.id
-                    modeStore.selectBarItem(.chats)
+                    switch session.originSurface {
+                    case "code": modeStore.selectBarItem(.code)
+                    case "browser": modeStore.selectBarItem(.aci)
+                    default: modeStore.selectBarItem(.chats)
+                    }
                 },
                 onOpenSidebar: { setSidebar(true) }
             )
@@ -515,9 +553,14 @@ struct MainWorkspaceView: View {
                         ShellOrbLine()
                     }
                 }
+                // PhoneNewPill centres on the orb line under these (ACI's
+                // panes sit over ACI's own line).
+                .environment(\.phoneOrbLineBelow, shellOwnsOrb || modeStore.activeTab == .aci)
                 .onPreferenceChange(TerminalChromeKey.self) { terminalChrome = $0 }
         }
-        .background(terminalChrome ? TerminalPalette.background : Color("BgPrimary"))
+        // Edge to edge, so the pushed page carries its own status bar and
+        // home indicator strips.
+        .background((terminalChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea())
         // Hidden from VoiceOver while the menu is open (useInert).
         .accessibilityHidden(isSidebarOpen || isModeHubPresented)
         .allowsHitTesting(!isSidebarOpen && !isModeHubPresented)
@@ -531,11 +574,15 @@ struct MainWorkspaceView: View {
                     .gesture(drawerGesture)
             }
         }
-        // Scrim over the visible page strip; a tap closes the drawer.
+        // Push: page slides to the drawer width at full size (no scale),
+        // radius 38, thin edge, and one light even dim over the whole page,
+        // status bar and home indicator included. A tap on it closes the
+        // drawer.
         .overlay {
-            Color.black
-                .opacity(0.16 * p)
+            PolishTokens.pushDim
+                .opacity(p)
                 .ignoresSafeArea()
+                .contentShape(Rectangle())
                 .allowsHitTesting(isSidebarOpen)
                 .onTapGesture { setSidebar(false) }
                 .gesture(drawerGesture, including: isSidebarOpen ? .all : .none)
@@ -543,14 +590,15 @@ struct MainWorkspaceView: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHidden(!isSidebarOpen)
         }
-        // Push: page slides to the drawer width at full size (no scale), radius 38, thin edge, light dim.
-        .overlay {
-            PolishTokens.pushDim
-                .opacity(p)
+        // A mask, not clipShape: clipShape cuts at the safe-area frame, which
+        // left the status bar and home indicator strips behind (undimmed,
+        // unmoved: the white band at the bottom of the pushed page). The
+        // mask shape ignores the safe area, so the page's background and
+        // dim travel with it edge to edge.
+        .mask {
+            RoundedRectangle(cornerRadius: reduceMotion ? 0 : PolishTokens.pushCornerRadius * p, style: .continuous)
                 .ignoresSafeArea()
-                .allowsHitTesting(false)
         }
-        .clipShape(RoundedRectangle(cornerRadius: reduceMotion ? 0 : PolishTokens.pushCornerRadius * p, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: reduceMotion ? 0 : PolishTokens.pushCornerRadius * p, style: .continuous)
                 .strokeBorder(Color("BorderSubtle"), lineWidth: 1)
@@ -624,15 +672,40 @@ enum ShellOrbLineMetrics {
     static let bottom: CGFloat = 6
 }
 
-/// The shell's orb for views that have no composer.
+/// The shell's orb for views that have no composer. It reports the orb's
+/// on-screen centre to `ShellOrbLineTracker` so `PhoneNewPill` can sit on
+/// the same line whatever its own container's bottom edge is.
 struct ShellOrbLine: View {
+    @State private var id = UUID()
+
     var body: some View {
         HStack {
             ShellModeOrb()
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: {
+                    ShellOrbLineTracker.shared.report(id, centerY: $0)
+                }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, ShellOrbLineMetrics.horizontal)
         .padding(.bottom, ShellOrbLineMetrics.bottom)
+        .onDisappear { ShellOrbLineTracker.shared.report(id, centerY: nil) }
+    }
+}
+
+/// Where the shell's orb line is on screen (global y of the orb's centre),
+/// or nil when no `ShellOrbLine` is drawn. Keyed per line so a tab
+/// crossfade (the shell's line leaving as ACI's arrives) never clears the
+/// one still showing.
+@MainActor @Observable
+final class ShellOrbLineTracker {
+    static let shared = ShellOrbLineTracker()
+
+    private var lines: [UUID: CGFloat] = [:]
+
+    var centerY: CGFloat? { lines.values.max() }
+
+    func report(_ id: UUID, centerY: CGFloat?) {
+        if lines[id] != centerY { lines[id] = centerY }
     }
 }
 

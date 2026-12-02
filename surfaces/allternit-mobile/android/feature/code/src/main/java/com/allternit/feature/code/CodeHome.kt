@@ -148,6 +148,32 @@ private val CodeGreetings = listOf(
     "Need a hand with the codebase?",
 )
 
+/** Code's own empty state for a new, empty Code session (the Code look): the serif greeting and the one-line prompt. */
+@Composable
+fun CodeEmptyState(modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    val greeting = remember { CodeGreetings.random() }
+    Column(modifier.fillMaxWidth().padding(horizontal = 14.dp).testTag("codeSessionEmpty")) {
+        Text(
+            greeting,
+            color = c.textPrimary,
+            fontSize = 28.sp,
+            lineHeight = 34.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+            letterSpacing = (-0.56).sp,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            "Run a command or describe a task to start coding.",
+            color = c.textSecondary,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
 /**
  * The Code launchpad above the composer (iOS CodeModeView.launchpad): the serif greeting, one
  * line, and Show usage. Terminal, Files and Computer live in the composer's deck row and the
@@ -162,7 +188,10 @@ fun CodeHome(host: CodeHost, store: CodeStore, onRoute: (CodeRoute) -> Unit, onN
     LaunchedEffect(Unit) { folder = CodeApi.folder(host.backend) }
     val homeScroll = rememberScrollState()
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().verticalScroll(homeScroll).testTag("codeHome")) {
+    // The shell's "No computer connected" card floats over this page above the composer. Shrink the
+    // scrolling viewport by its height so it never covers New session or Show usage; the page scrolls instead.
+    val noComputerCard = if (folder == CodeResult.NoComputer) 96.dp else 0.dp
+    Column(Modifier.fillMaxSize().padding(bottom = noComputerCard).verticalScroll(homeScroll).testTag("codeHome")) {
         Spacer(Modifier.height(96.dp))
         if (folder == CodeResult.NoComputer) {
             // iOS ConnectComputerView over the launchpad.
@@ -291,7 +320,7 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
     }
     val computerSections = terminals.isNotEmpty() || external.isNotEmpty()
     val statuses = listOf(CodeSessionStatus.NeedsInput, CodeSessionStatus.Working, CodeSessionStatus.ReadyForReview, CodeSessionStatus.Done, CodeSessionStatus.Archived)
-    CodeScaffold(title = "Code threads", subtitle = "${all.count { it.status != CodeSessionStatus.Archived }} threads", onBack = onBack, backTag = "codeOverviewBack",
+    CodeScaffold(title = "Sessions", subtitle = "${all.count { it.status != CodeSessionStatus.Archived }} threads", onBack = onBack, backTag = "codeOverviewBack",
         trailing = {
             // G1: plain Search and Filter icons. Item 9: Search drops the field in at the top; item 19: one Filter menu
             // (Status, then View with the one cycling layout button). A picked status shows its icon on coral.
@@ -306,11 +335,9 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
                     val n = all.count { it.status == st }
                     com.allternit.feature.artifacts.LibraryFilterRow("${st.label} \u00b7 $n", statusIcon(st), filter == st, "codeFilter-${st.name}") { filter = st }
                 }
-                com.allternit.feature.artifacts.LibraryFilterTitle("View")
-                Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
-                    com.allternit.feature.artifacts.LayoutCycleButton(LibraryLayout.entries, layout, { it.label }, { layout = it; LibraryLayout.save(context, "code_overview", it) }, tag = "codeOverviewLayoutCycle")
-                }
             }
+            // SPEC batch 2: Search · Filter · View (the one cycling layout button) in the capsule.
+            com.allternit.feature.artifacts.LayoutCycleButton(LibraryLayout.entries, layout, { it.label }, { layout = it; LibraryLayout.save(context, "code_overview", it) }, tag = "codeOverviewLayoutCycle")
         },
         topSearch = if (searching) ({
             com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search threads", "codeOverviewSearch", onCancel = { query = ""; searching = false }) { query = it }
@@ -329,7 +356,7 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
                 art = EmptyArtKind.Envelope,
             )
         } else {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("codeOverviewList"), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("codeOverviewList"), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.allternit.feature.artifacts.LibraryOrbClearance)) {
                 if (terminals.isNotEmpty()) {
                     item(key = "terminals-label") { SectionLabel("Terminals") }
                     // List keeps the 2-row preview; Grid and Deck show more rows on a card.

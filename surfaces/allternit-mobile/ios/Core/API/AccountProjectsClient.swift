@@ -20,10 +20,18 @@ struct AccountProject: Decodable, Identifiable, Hashable, Sendable {
     let createdAt: String?
     let updatedAt: String?
     let deletedAt: String?
+    /// "private" | "org" (older servers omit it). `orgId` / `ownerName` come from the signed claim.
+    let visibility: String?
+    let orgId: String?
+    let ownerName: String?
 
     init(id: String, kind: String, title: String, description: String? = nil, instructions: String? = nil,
          metadata: [String: JSONValue]? = nil, adoptedComputerId: String? = nil,
-         createdAt: String? = nil, updatedAt: String? = nil, deletedAt: String? = nil) {
+         createdAt: String? = nil, updatedAt: String? = nil, deletedAt: String? = nil,
+         visibility: String? = nil, orgId: String? = nil, ownerName: String? = nil) {
+        self.visibility = visibility
+        self.orgId = orgId
+        self.ownerName = ownerName
         self.id = id
         self.kind = kind
         self.title = title
@@ -42,6 +50,11 @@ struct AccountProject: Decodable, Identifiable, Hashable, Sendable {
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case deletedAt = "deleted_at"
+        case visibility
+        case orgId = "org_id"
+        case ownerName = "owner_name"
+        case orgIdCamel = "orgId"
+        case ownerNameCamel = "ownerName"
     }
 
     init(from decoder: Decoder) throws {
@@ -64,6 +77,11 @@ struct AccountProject: Decodable, Identifiable, Hashable, Sendable {
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
         deletedAt = try c.decodeIfPresent(String.self, forKey: .deletedAt)
+        visibility = try? c.decodeIfPresent(String.self, forKey: .visibility)
+        orgId = ((try? c.decodeIfPresent(String.self, forKey: .orgId)) ?? nil)
+            ?? ((try? c.decodeIfPresent(String.self, forKey: .orgIdCamel)) ?? nil)
+        ownerName = ((try? c.decodeIfPresent(String.self, forKey: .ownerName)) ?? nil)
+            ?? ((try? c.decodeIfPresent(String.self, forKey: .ownerNameCamel)) ?? nil)
     }
 
     func hash(into hasher: inout Hasher) {
@@ -149,6 +167,53 @@ struct AccountProjectsClient: Sendable {
         }
     }
 
+    // MARK: Sharing (G6)
+
+    /// `GET ?scope=org`: the Organization tab. An account with no org (200 `noOrg: true`,
+    /// or 403/409 `no_org`) gets an empty list with `noOrg` set; a 404 is an empty list.
+    func listOrg() async throws -> OrgProjectList {
+        do {
+            return try await send("GET", "\(Self.route)?scope=org", Optional<String>.none)
+        } catch ProjectsGapError.noOrg {
+            return OrgProjectList(projects: [], noOrg: true)
+        } catch let error as APIError where error.httpStatus == 404 {
+            return OrgProjectList(projects: [], noOrg: false)
+        }
+    }
+
+    /// `PUT /:id/visibility` for a cloud-made project (owner only). Throws `ProjectsGapError`
+    /// `.noOrg` / `.notOwner`.
+    func setVisibility(id: String, visibility: ProjectVisibility) async throws -> SharedProjectSummary {
+        struct Body: Encodable { let visibility: ProjectVisibility }
+        return try await send("PUT", "\(Self.route)/\(Self.escape(id))/visibility", Body(visibility: visibility))
+    }
+
+    /// `PUT /listings/:projectId`: lists a computer-made project (allternit-api normally
+    /// does this; exposed for completeness).
+    func upsertListing(projectId: String, visibility: ProjectVisibility, title: String, description: String? = nil,
+                       instructions: String? = nil, cover: String? = nil) async throws -> SharedProjectSummary {
+        struct Body: Encodable {
+            let visibility: ProjectVisibility
+            let title: String
+            let description: String?
+            let instructions: String?
+            let cover: String?
+        }
+        return try await send("PUT", "\(Self.route)/listings/\(Self.escape(projectId))",
+                              Body(visibility: visibility, title: title, description: description,
+                                   instructions: instructions, cover: cover))
+    }
+
+    /// `POST /:id/copy`: a cloud row is copied server side (201); a computer listing (200)
+    /// answers its summary and the caller makes the copy on the user's computer.
+    func copy(id: String) async throws -> ProjectCopyResult {
+        let data = try await raw("POST", "\(Self.route)/\(Self.escape(id))/copy", Optional<String>.none)
+        struct Cloud: Decodable { let project: AccountProject }
+        struct Computer: Decodable { let summary: ProjectCopySummary }
+        if let cloud = try? JSONDecoder().decode(Cloud.self, from: data) { return .cloud(cloud.project) }
+        if let computer = try? JSONDecoder().decode(Computer.self, from: data) { return .computer(computer.summary) }
+        throw APIError.decoding(URLError(.cannotParseResponse))
+    }
 
     // MARK: Transport
 
@@ -190,6 +255,7 @@ struct AccountProjectsClient: Sendable {
         }
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         guard (200...299).contains(http.statusCode) else {
+            if let gap = ProjectsGapError.from(data: data) { throw gap }
             throw APIError.httpError(statusCode: http.statusCode, message: APIErrorBody.parse(data).message)
         }
         return data
@@ -202,3 +268,59 @@ struct AccountProjectsClient: Sendable {
 
 /// `{ "project": … }`: Swift does not allow a type nested in a generic function.
 private struct AccountProjectEnvelope: Decodable { let project: AccountProject }
+
+/// One row of the org list (`source` "cloud" | "computer", `visibility` "private" | "org").
+struct SharedProjectSummary: Decodable, Identifiable, Hashable, Sendable {
+    let id: String
+    let source: String?
+    let title: String
+    let description: String?
+    let instructions: String?
+    let cover: String?
+    let ownerName: String?
+    let orgId: String?
+    let visibility: String?
+    let updatedAt: String?
+}
+
+/// `{ projects, noOrg? }`.
+struct OrgProjectList: Decodable, Sendable {
+    let projects: [SharedProjectSummary]
+    let noOrg: Bool
+
+    init(projects: [SharedProjectSummary], noOrg: Bool) {
+        self.projects = projects
+        self.noOrg = noOrg
+    }
+
+    private enum CodingKeys: String, CodingKey { case projects, noOrg }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        projects = (try? c.decodeIfPresent([SharedProjectSummary].self, forKey: .projects)) ?? []
+        noOrg = (try? c.decodeIfPresent(Bool.self, forKey: .noOrg)) ?? false
+    }
+}
+
+/// What a computer listing gives to copy from.
+struct ProjectCopySummary: Decodable, Hashable, Sendable {
+    let title: String
+    let description: String?
+    let instructions: String?
+    let cover: String?
+}
+
+enum ProjectCopyResult: Sendable {
+    /// A new private cloud row owned by the caller.
+    case cloud(AccountProject)
+    /// Create the copy on the user's own computer from this summary.
+    case computer(ProjectCopySummary)
+}
+
+extension ProjectsGapError {
+    /// The line shown when sharing fails (G6): the no-org case matches the web text.
+    static func shareMessage(for error: Error) -> String {
+        if let gap = error as? ProjectsGapError, gap == .noOrg { return "Join or create an organization to share" }
+        return "Could not change sharing. Try again."
+    }
+}

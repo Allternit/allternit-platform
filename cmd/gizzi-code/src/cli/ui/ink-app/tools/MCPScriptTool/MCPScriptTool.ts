@@ -28,6 +28,7 @@ const inputSchema = lazySchema(() =>
     script: z
       .string()
       .min(1)
+      .max(ScriptSandbox.LIMITS.sourceBytes)
       .describe(
         'TypeScript: the body of an async function. Call tools as `await <server>.<tool>(args)` and `return` the result.',
       ),
@@ -120,32 +121,35 @@ export const MCPScriptTool = buildTool({
     }
 
     // Time spent in the permission dialog does not count toward the 60 s limit.
-    let waitedMs = 0
+    const clock = McpScript.approvalClock()
+    const executionId = scriptToolUseId(parentMessage, script)
     const run = await ScriptSandbox.run({
       js,
+      executionId,
       abort: context.abortController.signal,
-      approvalWaitMs: () => waitedMs,
+      approvalWaitMs: () => clock.milliseconds(),
+      onCallUpdate: call => clock.activity(call.id, call.status),
       bridges: bridgeMcpTools({
         tools,
         context,
         canUseTool,
         parentMessage,
-        toolUseID: scriptToolUseId(parentMessage, script),
-        onPermissionWait: ms => {
-          waitedMs += ms
-        },
+        toolUseID: executionId,
+        onPermissionStart: id => clock.begin(id, id),
+        onPermissionEnd: id => clock.end(id),
       }),
     })
 
     const servers = [...new Set(run.calls.map(c => c.server))]
     const output = run.ok
-      ? run.result || '(the script returned nothing)'
-      : `The script failed: ${run.error}`
+      ? (run.status === 'completed' ? run.result || '(the script returned nothing)' : `Script status: ${run.status}. ${run.result}`)
+      : `Script status: ${run.status}. ${run.error}`
     return {
       data: output,
       mcpMeta: {
         // Display only (PLAN decision 3): the model reads `data` and nothing else.
         mcpScript: {
+          version: run.version, executionId: run.executionId, status: run.status, diagnostics: run.diagnostics,
           lang: 'ts',
           script,
           servers,

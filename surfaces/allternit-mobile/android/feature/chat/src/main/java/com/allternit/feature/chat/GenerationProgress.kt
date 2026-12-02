@@ -154,7 +154,18 @@ class GenerationProgressStore {
     }
 
     /** A picture card drew [halftone] (or just the field) for [id]; a halftone, once shown, stays true. */
-    fun noteShown(id: String, halftone: Boolean) { synchronized(revealStyles) { revealStyles[id] = (revealStyles[id] == true) || halftone } }
+    fun noteShown(id: String, halftone: Boolean, preview: String? = null) {
+        synchronized(revealStyles) { revealStyles[id] = (revealStyles[id] == true) || halftone }
+        if (preview != null) synchronized(lastPreviews) { lastPreviews[id] = preview }
+    }
+
+    /** The newest preview (a `data:image` URL) shown for [id]; the finished picture crossfades from it. */
+    private val lastPreviews = object : LinkedHashMap<String, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > MAX_ENTRIES
+    }
+
+    /** Returns and forgets [id]'s last preview, or null if none was shown. */
+    fun takeLastPreview(id: String): String? = synchronized(lastPreviews) { lastPreviews.remove(id) }
 
     /** Returns and forgets how [id]'s card looked: null if it was never drawn running (a finished chat reloading), so no reveal replays. */
     fun takeRevealStyle(id: String): Boolean? = synchronized(revealStyles) { revealStyles.remove(id) }

@@ -25,6 +25,51 @@ Each channel has a short wizard: intro, one action (usually the platform's own a
 
 "Coming soon" means Allternit's own app for that platform (Discord, Slack, Teams, WhatsApp) isn't switched on yet; each needs a one-time setup with that platform, and some need the platform's review. The wizard checks live (`GET /api/v1/channels/availability`) and shows a disabled **Coming soon** panel instead of an error, and turns into a working wizard as soon as the app is on.
 
+## Cards in channels
+
+When a bot's answer is a card (see [Interactive answers](/guides/interactive-answers#cards-with-an-app-an-answer-line-and-buttons)), it goes to Slack, Teams, Discord, Telegram and WhatsApp as a native card with real buttons. If the platform refuses the card, or Allternit can't build it, the bot sends the same answer as plain text.
+
+| Channel | Card | Updates in place | Notes |
+| --- | --- | --- | --- |
+| **Slack** | Block Kit | Yes | A chart goes into the thread as an image. |
+| **Discord** | Components V2 | Yes | A chart sits inside the card as an image. |
+| **Microsoft Teams** | Adaptive Card | Yes | A chart sits inside the card as an image. |
+| **Telegram** | Message with inline buttons | Yes | A chart is sent as a photo just before the card. |
+| **WhatsApp** | Interactive buttons | No | See [WhatsApp limits](#whatsapp-limits). |
+
+Charts are drawn by Allternit as images, so they look the same on every channel. The embedded app of a card never draws in a channel. It becomes an **Open in Allternit** button (on WhatsApp, a link in the message text).
+
+### Who can press what
+
+- **Reply buttons** (the label becomes your next message) work for anyone allowed to talk to the bot.
+- **Write buttons** change something in a connected app. A channel message can't show one button to you and another to everyone else, so everyone sees the button. If **you** (the owner) press it, the card changes to **Allow** and **Cancel**. **Allow** runs it, then the card updates to the result. **Cancel** closes it.
+- If anyone else presses a write button, they get a private "Ask &lt;owner&gt;" reply that only they can see, and the card doesn't change. Slack and Discord show it as a message only the presser sees. Telegram shows an alert. Teams sends a private one-to-one message, which needs the Allternit app installed for that person in Teams. WhatsApp sends a one-to-one message.
+- Allowlisted people can talk to a bot, but only the owner's **verified identity** can press **Allow**.
+- A button on an old card says "This card has changed" and does nothing.
+
+### Pair yourself as the owner
+
+Slack, Telegram and phone numbers already know who you are. On **Discord, Teams and WhatsApp**, pair your account once so your presses count as the owner's: send `verify <code>` to the bot from that account, using the code from your Allternit settings (the same Factory approvals pairing used for Slack and SMS). Until you pair, your presses on a write button are treated like anyone else's. On those three channels only `verify` messages are read as pairing; `approve ...` text is not.
+
+### Rich or Text
+
+Choose how each channel gets answers under **Settings → Response style → Layout and visuals → On channels**. Each of Slack, Teams, Discord, Telegram and WhatsApp is **Rich** (cards with buttons, the default) or **Text** (plain messages). The choice is kept by your Allternit runtime, not per device. The row is hidden on a runtime that is older than this feature.
+
+### WhatsApp limits
+
+- **At most 3 buttons**, with labels up to 20 characters. If a card has more, **Edit** is dropped first, then the last non-main buttons.
+- **No editing.** WhatsApp can't edit a message, so the result of **Allow** arrives as a new message.
+- **24-hour window.** WhatsApp lets a business send interactive messages only within 24 hours of the person's last message. Outside it, the bot sends the answer as text.
+- Cards have no chart slot, so a chart becomes lines of text.
+
+### The older Teams webhook
+
+The legacy Teams outgoing-webhook connection stays text only. Cards need the shared Allternit Teams app.
+
+### What the owner must set up
+
+Cards need each platform's Allternit app to be connected, which depends on how your Allternit deployment is configured (the wizard shows **Coming soon** until it is). The one-time checklist for the app owner is in `docs/channel-apps/OWNER_SETUP.md` in the platform repo. For Slack, the owner must paste the current `docs/channel-apps/slack-app-manifest.json` into the Slack app's **App Manifest** page and save. That turns interactivity on, with the request URL `https://api.allternit.com/api/v1/channels/slack/interactivity`. Until then, Slack cards post and update, but their buttons do nothing. Teams needs the app installed for a person before it can send them a private reply.
+
 ## Discord channels
 
 After the app joins your server, the wizard lists the server's text channels, all ticked. Untick the ones the bots should stay out of and save. Messages in unticked channels are dropped by Allternit's cloud and never reach your computer; threads follow their parent channel, and direct messages and slash commands always work. Keeping every channel ticked means no limit, so channels you add later work too. To change the list, run **Connect Discord** again.
@@ -94,7 +139,7 @@ Hover a status (or use a screen reader) for a one-line explanation.
 If Allternit restarts while a bot is answering, the chat gets a short note asking you to send your message again. Messages that arrived but hadn't been answered yet are answered after the restart.
 - **Failed**: the platform refused it, for example because the channel was deleted.
 
-Developers: see [Channel gateway API](/guides/channel-gateway-api).
+Developers: see [Channel gateway API](/guides/channel-gateway-api) and, for the card routes, [Channels API](/api/platform/channels#card-routes-in-the-runtime).
 
 ## Limits
 

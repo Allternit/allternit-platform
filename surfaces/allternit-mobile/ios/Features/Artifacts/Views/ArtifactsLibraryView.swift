@@ -105,6 +105,8 @@ struct ArtifactsLibraryView: View {
                 .refreshable { await store.reload() }
                 .background(Color("BgPrimary").ignoresSafeArea())
                 .phoneTopSearch(active: $searching, query: $searchDraft, placeholder: "Search artifacts")
+                // The docked title sits between ☰ and the three-icon capsule.
+                .phoneToolbarDock(icons: 3)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         PhoneMenuButton(round: true, onOpen: { openLibraryDrawer($isSidebarOpen) })
@@ -112,8 +114,8 @@ struct ArtifactsLibraryView: View {
                             .allowsHitTesting(!introShowing)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        // Search, then an empty 44 pt slot: the Filter button is
-                        // the overlay below so its menu can grow out of it.
+                        // The capsule: Search, Filter (its menu is the overlay
+                        // below and drops from the capsule), then View (Grid → List → Deck).
                         HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
@@ -128,7 +130,11 @@ struct ArtifactsLibraryView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Search artifacts")
-                            Color.clear.frame(width: 44, height: 44)
+                            PhoneFilterSlotButton(open: $filterOpen, activeIcon: store.kind?.systemImage,
+                                                  dot: store.scope != .all || pinnedOnly || store.archived,
+                                                  accessibilityLabelText: "Filter artifacts")
+                            PhoneViewButton(raw: $layoutRaw, fallback: .grid, options: [.grid, .list, .deck])
+                                .frame(width: 44, height: 44)
                         }
                         .blur(radius: introShowing ? PolishTokens.introScrimBlur : 0)
                         .allowsHitTesting(!introShowing)
@@ -140,7 +146,7 @@ struct ArtifactsLibraryView: View {
                 .allowsHitTesting(!introShowing)
             if !(searching || !searchDraft.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: store.kind?.systemImage, dot: store.scope != .all || pinnedOnly || store.archived,
-                                accessibilityLabelText: "Filter artifacts") { filterMenuRows }
+                                accessibilityLabelText: "Filter artifacts", inHeader: true) { filterMenuRows }
                     .opacity(introShowing ? 0 : 1)
                     .allowsHitTesting(!introShowing)
             }
@@ -209,6 +215,15 @@ struct ArtifactsLibraryView: View {
         .task {
             // `-calm-artifacts-filter=<kind>` / `-calm-artifacts-list` (DEBUG only).
             if launchArgumentEnabled("calm-artifacts-list") { layoutRaw = LibraryLayout.list.rawValue }
+            // `-calm-artifacts-layout <list|grid|deck>`: capture each layout (FEEDBACK 46).
+            if let value = launchArgumentValue("calm-artifacts-layout"), let pick = LibraryLayout(stored: value) {
+                layoutRaw = pick.rawValue
+            }
+            // `-calm-artifacts-studio <docs|sheets|slides|design|...>`: open that
+            // mode's editor from this pane (FEEDBACK 58 capture).
+            if let value = launchArgumentValue("calm-artifacts-studio"), let kind = ArtifactStudioKind(rawValue: value) {
+                start(kind)
+            }
             if let value = launchArgumentValue("calm-artifacts-filter"), let kind = ArtifactTileFilter.kind(fromArgument: value) {
                 store.kind = kind
                 await store.reload()
@@ -267,9 +282,8 @@ struct ArtifactsLibraryView: View {
         }
     }
 
-    /// The Filter menu's rows: Who and Type (single-select, checkmarks). The
-    /// layout switch and the Archive toggle that lived in the old popover sit
-    /// at the bottom so nothing is lost.
+    /// The Filter menu's rows: Who and Type (single-select, checkmarks), and
+    /// the Archive toggle. Grid · List · Deck is the capsule's View button.
     @ViewBuilder
     private var filterMenuRows: some View {
         PhoneFilterGroupTitle(title: "Who")
@@ -282,10 +296,7 @@ struct ArtifactsLibraryView: View {
         ForEach(ArtifactV2Kind.filterKinds) { kind in
             PhoneFilterRow(title: countLabel(kind.label, store.counts?.byKind[kind.rawValue]), icon: kind.systemImage, selected: store.kind == kind) { setKind(kind) }
         }
-        PhoneFilterGroupTitle(title: "View")
-        OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 4)
+        PhoneFilterGroupTitle(title: "Show")
         PhoneFilterRow(title: "Archive", icon: "archivebox", selected: store.archived) { setArchived(!store.archived) }
     }
 
@@ -364,12 +375,22 @@ struct ArtifactsLibraryView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
-    private func startMode(_ kind: ArtifactStudioKind, _ mode: ChatDeckMode) {
+    /// `firstMessage`: Make an app's prompt; the studio sends it once its chat is up.
+    private func startMode(_ kind: ArtifactStudioKind, _ mode: ChatDeckMode, firstMessage: String? = nil) {
         Haptics.light()
         let can = ItCanStore.shared.choices(for: mode.entry)
+        let picked = Date()
         Task {
             do {
-                studio = try await launcher.launch(kind, can: can, recordKind: mode.entry.id == "app" ? "app" : nil)
+                let session = try await launcher.launch(kind, can: can, firstMessage: firstMessage,
+                                                        recordKind: mode.entry.id == "app" ? "app" : nil)
+                // FEEDBACK 58: the + New sheet is still sliding away when a
+                // fast launch returns, and SwiftUI drops a full-screen cover
+                // asked for during that dismissal, so the editor never
+                // opened. Present it once the sheet is gone.
+                let left = 0.45 - Date().timeIntervalSince(picked)
+                if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
+                studio = session
             } catch is CancellationError {
                 return
             } catch {
@@ -562,12 +583,16 @@ struct ArtifactsLibraryView: View {
         Task { await store.reload() }
     }
 
-    private func makeApp() {
-        guard let mode = newModes.first(where: { $0.entry.id == "app" }) else {
+    /// The deck's App mode, unless the org turned apps off.
+    private var appMode: ChatDeckMode? { newModes.first { $0.entry.id == "app" } }
+
+    /// Make an app › Build: starts App mode with the prompt (FEEDBACK 71).
+    private func makeApp(_ prompt: String) {
+        guard let mode = appMode, let kind = DeckLaunch.kind(for: mode.entry) else {
             notice = "Apps are turned off for your organization."
             return
         }
-        pick(mode)
+        startMode(kind, mode, firstMessage: prompt)
     }
 
     private func openApp(_ row: AppsShelfRow) {
@@ -605,8 +630,14 @@ struct ArtifactsLibraryView: View {
             }
             ArtifactsShowChips(value: $show, onChange: showChanged)
             if (show == .all || show == .apps) && !store.archived && store.phase != .signedOut {
-                ArtifactAppsRow(model: appsModel, meta: appMeta, busy: launcher.launching != nil,
-                                onMakeApp: makeApp, onOpen: openApp)
+                // FEEDBACK 71: Make an app (hero + templates) replaces the dashed
+                // Make card. Hidden while a filter or search narrows the list,
+                // and when the org turned apps off.
+                if !filtered, appMode != nil {
+                    MakeAnAppView(busy: launcher.launching != nil, onBuild: makeApp)
+                        .padding(.top, 4)
+                }
+                ArtifactAppsRow(model: appsModel, meta: appMeta, onOpen: openApp)
                     .padding(.vertical, 4)
             }
             if show != .plans { sectionLabel(show == .apps ? "Apps" : show == .shared ? "Shared with you" : "Your artifacts").padding(.bottom, -4) }
@@ -789,14 +820,17 @@ struct ArtifactsLibraryView: View {
                 ForEach(artifacts) { tile($0) }
             }
         case .deck:
+            // FEEDBACK 46: paged cards 280 wide with a 180 pt picture (Android
+            // ArtifactsLibrary reference), as tall as their content, not a
+            // tall strip with the card floating in it.
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(artifacts) { tile($0).frame(width: OverviewDeck.width, height: OverviewDeck.height) }
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(artifacts) { tile($0).frame(width: ArtifactLibraryCard.deckWidth) }
                 }
                 .scrollTargetLayout()
             }
             .scrollTargetBehavior(.viewAligned)
-            .frame(height: OverviewDeck.height)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -859,13 +893,24 @@ struct ArtifactsLibraryView: View {
     }
 
     private var skeleton: some View {
+        // Sized like the real cards (ArtifactLibraryCard: List row 76, Grid
+        // 110 thumb + two lines, Deck 280 wide with a 180 thumb) so the
+        // content lands without a jump.
         let count = layout == .grid ? 6 : layout == .deck ? 2 : 5
-        let height: CGFloat = layout == .grid ? 190 : layout == .deck ? 260 : 90
+        let height: CGFloat = layout == .grid ? 168 : layout == .deck ? 238 : 76
         return Group {
             if layout == .grid {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(0..<count, id: \.self) { _ in skeletonBlock(height) }
                 }
+            } else if layout == .deck {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(0..<count, id: \.self) { _ in
+                        skeletonBlock(height).frame(width: ArtifactLibraryCard.deckWidth)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
             } else {
                 VStack(spacing: 10) {
                     ForEach(0..<count, id: \.self) { _ in skeletonBlock(height) }
@@ -940,6 +985,14 @@ private struct ArtifactLibraryCard: View {
     let onDelete: () -> Void
 
     @State private var confirmDelete = false
+
+    /// Picture sizes per layout (FEEDBACK 46, same as Android
+    /// ArtifactsLibrary.kt): List row 58, Grid (2 columns) 110, Deck 180 on
+    /// a 280 wide card.
+    static let listThumb: CGFloat = 58
+    static let gridThumb: CGFloat = 110
+    static let deckThumb: CGFloat = 180
+    static let deckWidth: CGFloat = 280
 
     private var isApp: Bool { appRow != nil }
 
@@ -1045,7 +1098,7 @@ private struct ArtifactLibraryCard: View {
     private var horizontal: some View {
         HStack(spacing: 12) {
             thumbnail
-                .frame(width: 96, height: 58)
+                .frame(width: 96, height: Self.listThumb)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary.title)
@@ -1069,7 +1122,7 @@ private struct ArtifactLibraryCard: View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
                 thumbnail
-                    .frame(height: layout == .deck ? OverviewDeck.height * 0.6 : 110)
+                    .frame(height: layout == .deck ? Self.deckThumb : Self.gridThumb)
                 HStack {
                     badge
                     Spacer()

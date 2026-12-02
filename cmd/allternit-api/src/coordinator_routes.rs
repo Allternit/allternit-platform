@@ -54,6 +54,7 @@ pub fn coordinator_router() -> Router<Arc<AppState>> {
         .route("/project-workspaces/:project_key/threads", post(create_workspace_thread))
         .route("/projects/:project_id/messages", get(list_messages).post(post_message))
         .route("/projects/:project_id/start", post(start_project))
+        .route("/threads/:id/terminal-result", post(terminal_result))
 }
 
 // ─── Runtime seam ───────────────────────────────────────────────────────────
@@ -65,6 +66,12 @@ pub trait CoordinatorRuntime: ThreadRuntime {
     fn plan(&self, system: &str, prompt: &str, model: Option<(String, String)>) -> impl Future<Output = Option<String>> + Send;
     /// Run a turn in a thread's session; returns the bot's reply text.
     fn send_turn(&self, session_id: &str, bot_id: &str, text: &str) -> impl Future<Output = Result<String, String>> + Send;
+    /// [`send_turn`](Self::send_turn) with the files the user attached to the
+    /// project message (`[{ url?, dataBase64?, mediaType, name? }]`). The
+    /// default runs the turn without them (test doubles).
+    fn send_turn_with_files(&self, session_id: &str, bot_id: &str, text: &str, _files: Option<&Value>) -> impl Future<Output = Result<String, String>> + Send {
+        self.send_turn(session_id, bot_id, text)
+    }
     /// Write a plan to the canonical DAG: `steps` are (key, title, dependency
     /// keys). Returns the DAG id and each step key's node id.
     fn mirror_plan(
@@ -127,6 +134,9 @@ impl CoordinatorRuntime for GizziCoordinator {
     async fn send_turn(&self, session_id: &str, bot_id: &str, text: &str) -> Result<String, String> {
         crate::agent_session_routes::send_bot_turn(&self.state.db, session_id, bot_id, text).await
     }
+    async fn send_turn_with_files(&self, session_id: &str, bot_id: &str, text: &str, files: Option<&Value>) -> Result<String, String> {
+        crate::agent_session_routes::send_bot_turn_with_files(&self.state.db, session_id, bot_id, text, files).await
+    }
     async fn mirror_plan(&self, goal: &str, project_id: &str, steps: &[(String, String, Vec<String>)]) -> Option<(String, HashMap<String, String>)> {
         use allternit_factory_engine::DagMutation;
         let gate = &self.state.rails.gate;
@@ -187,6 +197,8 @@ pub struct PlanStep {
     pub bot: String,
     #[serde(default, rename = "dependsOn")]
     pub depends_on: Vec<String>,
+    #[serde(default, rename = "dependencyConditions")]
+    pub dependency_conditions: std::collections::BTreeMap<String, thread_routes::DependencyCondition>,
     #[serde(default)]
     pub todo: Vec<String>,
     /// Optional spend cap for this thread, in USD (P8.1).
@@ -195,6 +207,9 @@ pub struct PlanStep {
     /// Capabilities the step needs from its bot (gateway placement filter).
     #[serde(default)]
     pub requires: Vec<String>,
+    /// 1-based numbers of the user messages this step comes from (a batch).
+    #[serde(default, rename = "fromMessages")]
+    pub from_messages: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -207,6 +222,13 @@ pub enum Proposal {
         thread_id: String,
     },
     Answer { reply: String },
+    /// Projects G1: propose actions the person approves in the chat (merge
+    /// this project's PRs, watch something). Nothing runs until they approve.
+    Act {
+        reply: String,
+        #[serde(default)]
+        act: crate::project_actions::ActPlan,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -214,6 +236,20 @@ pub struct TeamBot {
     pub id: String,
     pub name: String,
     pub about: String,
+    /// `bot` | `subagent` | `terminal` | `vendor` (see [`worker_kind`]).
+    pub kind: &'static str,
+}
+
+/// What kind of worker an agent row is, with no migration: the execution
+/// binding's type wins (`terminal`, `vendor`), then a project subagent row,
+/// otherwise a plain bot.
+pub fn worker_kind(agent_type: Option<&str>, binding_type: Option<&str>) -> &'static str {
+    match binding_type {
+        Some("terminal") => "terminal",
+        Some("vendor") => "vendor",
+        _ if matches!(agent_type, Some("project-worker" | "project-subagent")) => "subagent",
+        _ => "bot",
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -226,10 +262,13 @@ pub struct OpenThread {
 
 pub const PLANNER_SYSTEM: &str = "You are Al, the coordinator of a team of bots. You plan and delegate; you never do the work yourself. \
 Reply with ONE JSON object and nothing else. Choose one:\n\
-1. A new request: {\"action\":\"plan\",\"reply\":\"<one or two plain sentences to the user>\",\"steps\":[{\"key\":\"<short-id>\",\"title\":\"<3-6 words>\",\"objective\":\"<what done looks like>\",\"bot\":\"<exact bot name from the team>\",\"dependsOn\":[\"<key of a step that must finish first>\"],\"todo\":[\"<2-4 short steps>\"],\"budgetUsd\":<optional spend cap, only if the user gave one>}]}\n\
-   Use the fewest steps that let independent work run in parallel (max 6). Only use bots from the team list.\n\
+1. A new request: {\"action\":\"plan\",\"reply\":\"<one or two plain sentences to the user>\",\"steps\":[{\"key\":\"<short-id>\",\"title\":\"<3-6 words>\",\"objective\":\"<what done looks like>\",\"bot\":\"<exact bot name from the team>\",\"dependsOn\":[\"<key of a step that must finish first>\"],\"todo\":[\"<2-4 short steps>\"],\"budgetUsd\":<optional spend cap, only if the user gave one>,\"fromMessages\":[<1-based numbers of the user messages this step comes from>]}]}\n\
+   When the user sent several numbered messages, merge related intents into ONE step and list every message number it covers in fromMessages. A follow-up you keep for yourself (for example drafting a changelog once other work is merged) is a step with bot \"Al\" and dependsOn the steps it waits for.\n\
+   dependencyConditions may map a dependsOn key to result (default), approval (explicit human approval of its current result) or merged (its pull request is merged). Review is never approval. Use the fewest steps that let independent work run in parallel (max 6). Only use bots from the team list.\n\
 2. A follow-up that belongs to one open thread: {\"action\":\"route\",\"reply\":\"<one sentence>\",\"threadId\":\"<id from the open threads>\"}\n\
-3. A question you can answer from what you already know about the project: {\"action\":\"answer\",\"reply\":\"<answer>\"}";
+3. A question you can answer from what you already know about the project: {\"action\":\"answer\",\"reply\":\"<answer>\"}\n\
+4. The user asks to merge this project's pull requests, or to keep watching something on a schedule: {\"action\":\"act\",\"reply\":\"<one sentence>\",\"act\":{\"requests\":[{\"type\":\"merge\",\"prs\":[<PR numbers from the linked pull requests; omit for all of them>]},{\"type\":\"watch\",\"name\":\"<3-6 words>\",\"prompt\":\"<what to check each time>\",\"every\":\"<30m, 1h or 1d>\"}]}}\n\
+   An act only proposes: the person approves each card in the chat. \"Merge when checks pass\" is a merge request; never promise to merge later yourself.";
 
 pub fn planner_prompt(project_title: &str, team: &[TeamBot], open: &[OpenThread], message: &str) -> String {
     let mut p = format!("Project: {project_title}\n\nTeam:\n");
@@ -256,7 +295,8 @@ pub fn proposal_schema() -> Value {
         "additionalProperties": false,
         "required": ["action", "reply"],
         "properties": {
-            "action": { "type": "string", "enum": ["plan", "route", "answer"] },
+            "action": { "type": "string", "enum": ["plan", "route", "answer", "act"] },
+            "act": crate::project_actions::act_schema(),
             "reply": { "type": "string" },
             "threadId": { "type": "string" },
             "steps": { "type": "array", "maxItems": 6, "items": {
@@ -269,9 +309,11 @@ pub fn proposal_schema() -> Value {
                     "objective": { "type": "string" },
                     "bot": { "type": "string", "minLength": 1 },
                     "dependsOn": { "type": "array", "items": { "type": "string" } },
+                    "dependencyConditions": { "type": "object", "additionalProperties": { "type": "string", "enum": ["result", "approval", "merged"] } },
                     "todo": { "type": "array", "items": { "type": "string" } },
                     "budgetUsd": { "type": "number", "minimum": 0 },
-                    "requires": { "type": "array", "items": { "type": "string" } }
+                    "requires": { "type": "array", "items": { "type": "string" } },
+                    "fromMessages": { "type": "array", "items": { "type": "integer", "minimum": 1 } }
                 }
             } }
         }
@@ -291,6 +333,12 @@ fn norm(s: &str) -> String {
 
 fn resolve_bot<'a>(team: &'a [TeamBot], name_or_id: &str) -> Option<&'a TeamBot> {
     let n = norm(name_or_id);
+    // "Al" is the project's own worker (Al-kept follow-ups), never a prefix match.
+    if n == "al" {
+        if let Some(w) = team.iter().find(|b| b.kind == "subagent" && b.id.starts_with("project-worker-")) {
+            return Some(w);
+        }
+    }
     team.iter()
         .find(|b| b.id == name_or_id)
         .or_else(|| team.iter().find(|b| norm(&b.name) == n))
@@ -304,6 +352,7 @@ pub struct ValidStep {
     pub objective: String,
     pub bot_id: String,
     pub depends_on: Vec<String>,
+    pub dependency_conditions: std::collections::BTreeMap<String, thread_routes::DependencyCondition>,
     pub todo: Vec<String>,
     pub budget_usd: Option<f64>,
     pub requires: Vec<String>,
@@ -324,6 +373,7 @@ pub fn validate_plan(steps: &[PlanStep], team: &[TeamBot]) -> Result<Vec<ValidSt
     }
     let mut out = Vec::new();
     for s in steps {
+        if s.dependency_conditions.keys().any(|k| !s.depends_on.contains(k)) { return Err("condition names an absent dependency".into()); }
         let bot = resolve_bot(team, &s.bot).ok_or_else(|| format!("\"{}\" is not on the team", s.bot))?;
         for d in &s.depends_on {
             if !keys.contains(d.as_str()) || d == &s.key {
@@ -339,6 +389,7 @@ pub fn validate_plan(steps: &[PlanStep], team: &[TeamBot]) -> Result<Vec<ValidSt
             objective: if s.objective.trim().is_empty() { s.title.trim().to_string() } else { s.objective.trim().to_string() },
             bot_id: bot.id.clone(),
             depends_on: s.depends_on.clone(),
+            dependency_conditions: s.dependency_conditions.clone(),
             todo: s.todo.iter().take(6).cloned().collect(),
             budget_usd: s.budget_usd.filter(|v| v.is_finite() && *v > 0.0),
             requires: s.requires.iter().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).take(8).collect(),
@@ -386,6 +437,7 @@ pub fn fallback_step(team: &[TeamBot], message: &str) -> Option<ValidStep> {
         objective: message.to_string(),
         bot_id: bot.id.clone(),
         depends_on: vec![],
+        dependency_conditions: Default::default(),
         todo: vec![],
         budget_usd: None,
         requires: vec![],
@@ -408,7 +460,31 @@ pub fn add_message(db: &DbHandle, project_id: &str, user_id: &str, role: &str, t
     Ok(json!({ "id": id, "role": role, "text": text, "payload": payload, "createdAt": ts }))
 }
 
-fn project_title(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Result<Option<String>> {
+/// The refs kept on the stored user message: name, media type and the url
+/// when it is fetchable (an upload or http(s)). Inline data is not stored:
+/// it can be megabytes and every message list returns the payloads.
+fn stored_attachment_refs(attachments: &Value) -> Value {
+    let refs = attachments.as_array().map(|items| {
+        items
+            .iter()
+            .map(|item| {
+                let mut r = json!({});
+                for key in ["name", "mediaType"] {
+                    if let Some(v) = item.get(key).and_then(Value::as_str) {
+                        r[key] = json!(v);
+                    }
+                }
+                if let Some(url) = item.get("url").and_then(Value::as_str).filter(|u| !u.starts_with("data:")) {
+                    r["url"] = json!(url);
+                }
+                r
+            })
+            .collect::<Vec<_>>()
+    });
+    Value::Array(refs.unwrap_or_default())
+}
+
+pub(crate) fn project_title(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Result<Option<String>> {
     db.connect()?
         .query_row(
             "SELECT title FROM cowork_projects WHERE id = ?1 AND user_id = ?2",
@@ -421,17 +497,19 @@ fn project_title(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Re
 pub fn load_team(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Result<Vec<TeamBot>> {
     let conn = db.connect()?;
     let sql_team = "SELECT a.id, COALESCE(json_extract(a.config, '$.botProfile.displayName'), a.name),
-                           TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, ''))
+                           TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, '')),
+                           a.type, (SELECT b.type FROM bot_execution_bindings b WHERE b.bot_id = a.id)
                     FROM project_bots p JOIN agents a ON a.id = p.bot_id
                     WHERE p.project_id = ?1 AND a.user_id = ?2 ORDER BY p.added_at";
-    let map = |r: &rusqlite::Row<'_>| Ok(TeamBot { id: r.get(0)?, name: r.get(1)?, about: r.get(2)? });
+    let map = |r: &rusqlite::Row<'_>| Ok(TeamBot { id: r.get(0)?, name: r.get(1)?, about: r.get(2)?, kind: worker_kind(r.get::<_, Option<String>>(3)?.as_deref(), r.get::<_, Option<String>>(4)?.as_deref()) });
     let team: Vec<TeamBot> = conn.prepare(sql_team)?.query_map(params![project_id, user_id], map)?.filter_map(Result::ok).collect();
     if !team.is_empty() {
         return Ok(team);
     }
     // No team yet: the user's bots are the pool; the ones Al uses join the team.
     let sql_all = "SELECT a.id, COALESCE(json_extract(a.config, '$.botProfile.displayName'), a.name),
-                          TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, ''))
+                          TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, '')),
+                          a.type, (SELECT b.type FROM bot_execution_bindings b WHERE b.bot_id = a.id)
                    FROM agents a
                    WHERE a.user_id = ?1 AND (a.is_bot = 1 OR json_extract(a.config, '$.isBot') = 1)
                    ORDER BY a.created_at";
@@ -474,7 +552,10 @@ pub fn interrupt_orphaned_turns(db: &DbHandle) -> usize {
         "UPDATE bot_threads SET status = 'blocked',
              status_line = 'Stopped when Allternit restarted. Send a message in this thread to pick it up again.',
              last_activity_at = ?1, updated_at = ?1
-         WHERE status = 'working'",
+         WHERE status = 'working'
+           -- A terminal worker's task runs in its pane, not in this process; the
+           -- Factory engine still reports it after a restart.
+           AND NOT EXISTS (SELECT 1 FROM bot_execution_bindings b WHERE b.bot_id = bot_threads.bot_id AND b.type = 'terminal')",
         params![now()],
     )
     .unwrap_or(0)
@@ -533,25 +614,61 @@ pub struct Outcome {
     pub reply: Value,
     /// Threads to kick off now (independent steps or a routed follow-up).
     pub start: Vec<(String, String)>, // (thread_id, kickoff text)
+    /// The files the user attached to this message: every kickoff turn of
+    /// this send (its roots, and the dependents they make ready) gets them.
+    pub files: Option<Value>,
 }
 
 /// Handle one user message: record it, get a proposal, validate, create
 /// threads. Starting threads is separate (`start_threads`) so the HTTP
 /// handler can answer at once.
 pub async fn coordinate<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, message: &str) -> Result<Outcome, String> {
-    coordinate_in_folder(db, rt, user_id, project_id, message, None).await
+    coordinate_in_folder(db, rt, user_id, project_id, message, None, None).await
 }
 
 /// `coordinate`, with the sender's working folder for this project (a
 /// per-device choice, so it rides on the request, not in the stored message).
-pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, message: &str, workdir: Option<&str>) -> Result<Outcome, String> {
+/// `attachments` are the files sent with the message
+/// (`[{ url?, dataBase64?, mediaType, name? }]`): stored on the user message,
+/// named to the planner (a text-only call) and handed to the kickoff turns.
+pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, message: &str, workdir: Option<&str>, attachments: Option<&Value>) -> Result<Outcome, String> {
+    project_title(db, project_id, user_id).map_err(|e| e.to_string())?.ok_or("project not found")?;
+    let files = crate::agent_session_routes::attached_files_line(attachments).is_some().then(|| attachments.cloned()).flatten();
+    let user_payload = match &files {
+        Some(refs) => json!({ "attachments": stored_attachment_refs(refs) }),
+        None => json!({}),
+    };
+    add_message(db, project_id, user_id, "user", message, user_payload).map_err(|e| e.to_string())?;
+    coordinate_batch_with_files(db, rt, user_id, project_id, &[message.to_string()], workdir, None, files).await
+}
+
+/// Plan one or more already-stored user messages (a batch) as ONE plan.
+/// `working` = (working message id, batch id) when a `working` message should
+/// follow the phases. Several messages reach the planner numbered, so a step
+/// can name the ones it covers (`fromMessages`).
+pub async fn coordinate_batch<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, messages: &[String], workdir: Option<&str>, working: Option<(&str, &str)>) -> Result<Outcome, String> {
+    coordinate_batch_with_files(db, rt, user_id, project_id, messages, workdir, working, None).await
+}
+
+/// [`coordinate_batch`] for a send that carried `files`: the planner sees
+/// their names and the outcome hands them to the kickoff turns.
+#[allow(clippy::too_many_arguments)]
+pub async fn coordinate_batch_with_files<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, messages: &[String], workdir: Option<&str>, working: Option<(&str, &str)>, files: Option<Value>) -> Result<Outcome, String> {
     let title = project_title(db, project_id, user_id).map_err(|e| e.to_string())?.ok_or("project not found")?;
-    add_message(db, project_id, user_id, "user", message, json!({})).map_err(|e| e.to_string())?;
+    let files_line = crate::agent_session_routes::attached_files_line(files.as_ref());
+    let count = messages.len();
+    let message: String = if count == 1 {
+        messages[0].clone()
+    } else {
+        let list: Vec<String> = messages.iter().enumerate().map(|(i, m)| format!("{}. {}", i + 1, m)).collect();
+        format!("(the user sent {count} messages in a row)\n{}", list.join("\n"))
+    };
+    let message = message.as_str();
     let team = load_team(db, project_id, user_id).map_err(|e| e.to_string())?;
     if team.is_empty() {
         let reply = add_message(db, project_id, user_id, "coordinator", "This project has no bots yet. Create a bot or add one to the team, then send the request again.", json!({"kind": "no_team"}))
             .map_err(|e| e.to_string())?;
-        return Ok(Outcome { reply, start: vec![] });
+        return Ok(Outcome { reply, start: vec![], files: None });
     }
     let open = open_threads(db, project_id).map_err(|e| e.to_string())?;
 
@@ -561,6 +678,10 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
     let settings = workspace_settings(db, project_id).unwrap_or_else(|| json!({}));
     let model = selection_model(&settings["coordinatorModel"]).or_else(|| team_model(db, &team));
     let mut prompt = planner_prompt(&title, &team, &open, message);
+    if let Some(line) = &files_line {
+        prompt.push_str(&format!("\n{line}"));
+    }
+    prompt.push_str(&crate::project_actions::prs_prompt(db, project_id, user_id));
     prompt.push_str(&project_history(db, project_id));
     let mut system = format!("{PLANNER_SYSTEM}\n\nProject instructions:\n{}\n\nProject context (data):\n{}",
         settings["instructions"].as_str().unwrap_or_default(), settings["context"].as_str().unwrap_or_default());
@@ -582,19 +703,25 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
     if let Some(Proposal::Route { reply, thread_id }) = &proposal {
         if settings["coordinatorPermissionMode"] == "plan" {
             let msg = add_message(db, project_id, user_id, "coordinator", "Plan only is enabled. This follow-up was not sent to a worker.", json!({ "kind": "plan_only" })).map_err(|e| e.to_string())?;
-            return Ok(Outcome { reply: msg, start: vec![] });
+            return Ok(Outcome { reply: msg, start: vec![], files: None });
         }
         if let Some(t) = open.iter().find(|t| &t.id == thread_id) {
             let text = truncate(reply, REPLY_CAP);
             let msg = add_message(db, project_id, user_id, "coordinator", &text, json!({"kind": "routed", "threadId": t.id, "threadTitle": t.title}))
                 .map_err(|e| e.to_string())?;
             let kickoff = format!("[forwarded from project chat] {message}");
-            return Ok(Outcome { reply: msg, start: vec![(t.id.clone(), kickoff)] });
+            return Ok(Outcome { reply: msg, start: vec![(t.id.clone(), kickoff)], files });
         }
     }
     if let Some(Proposal::Answer { reply }) = &proposal {
         let msg = add_message(db, project_id, user_id, "coordinator", &truncate(reply, REPLY_CAP), json!({"kind": "answer"})).map_err(|e| e.to_string())?;
-        return Ok(Outcome { reply: msg, start: vec![] });
+        return Ok(Outcome { reply: msg, start: vec![], files: None });
+    }
+    // G1: pending action cards (merge / watch). Nothing runs until the person approves,
+    // so Plan only mode allows them.
+    if let Some(Proposal::Act { reply, act }) = &proposal {
+        let msg = crate::project_actions::act_from_planner(db, user_id, project_id, &truncate(reply, REPLY_CAP), act).await?;
+        return Ok(Outcome { reply: msg, start: vec![], files: None });
     }
 
     if settings["coordinatorPermissionMode"] == "plan" {
@@ -603,7 +730,7 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
             _ => "Plan only is enabled. No threads were started. The coordinator could not produce a valid plan; try again with a clearer objective.".into(),
         };
         let msg = add_message(db, project_id, user_id, "coordinator", &text, json!({ "kind": "plan_only" })).map_err(|e| e.to_string())?;
-        return Ok(Outcome { reply: msg, start: vec![] });
+        return Ok(Outcome { reply: msg, start: vec![], files: None });
     }
 
     let (mut steps, reply_text, planned) = match &proposal {
@@ -617,10 +744,27 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
         _ => (fallback_step(&team, message).into_iter().collect(), String::new(), false),
     };
 
+    // Which user messages each step covers, and which steps Al keeps.
+    let plan_steps: &[PlanStep] = match &proposal { Some(Proposal::Plan { steps, .. }) if planned => steps, _ => &[] };
+    let task_of = |step: &ValidStep, bot_name: &str| -> Value {
+        let src = plan_steps.iter().find(|p| p.key == step.key);
+        let mut from: Vec<u32> = src.map(|p| p.from_messages.iter().copied().filter(|n| *n >= 1 && (*n as usize) <= count).collect()).unwrap_or_default();
+        from.sort_unstable();
+        from.dedup();
+        if from.is_empty() { from = (1..=count as u32).collect(); }
+        let kept = src.map(|p| norm(&p.bot) == "al").unwrap_or(false);
+        json!({ "title": step.title, "fromMessages": from, "worker": bot_name, "kept": kept })
+    };
+    let bot_name = |id: &str| team.iter().find(|b| b.id == id).map(|b| b.name.clone()).unwrap_or_default();
+
     // Capability-aware placement (gateway): may move a step to a bot that can
     // host it, or serialize it behind the step holding a busy remote context.
     let placement = crate::gateway_placement::place_plan(&mut steps, &crate::gateway_placement::load_facts(db, user_id, &team));
 
+    let tasks: Vec<Value> = steps.iter().map(|s| task_of(s, &bot_name(&s.bot_id))).collect();
+    if let Some((wid, bid)) = working {
+        crate::coordinator_queue::set_working(db, wid, bid, "planned", count, json!(tasks));
+    }
     let graph = rt
         .mirror_plan(
             message,
@@ -629,6 +773,9 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
         )
         .await;
 
+    if let Some((wid, bid)) = working {
+        crate::coordinator_queue::set_working(db, wid, bid, "starting", count, json!(tasks));
+    }
     let mut created: std::collections::HashMap<String, ThreadView> = std::collections::HashMap::new();
     let mut start = Vec::new();
     for step in &steps {
@@ -648,6 +795,7 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
             origin: Some(json!({ "projectMessage": message })),
             session_id: None,
             depends_on: deps.clone(),
+            dependency_conditions: step.dependency_conditions.iter().filter_map(|(key, condition)| created.get(key).map(|t| (t.id.clone(), *condition))).collect(),
         };
         let thread = thread_routes::create(db, rt, user_id, body).await?;
         if let (Some(usd), Some(session)) = (step.budget_usd, thread.current_session_id.as_deref()) {
@@ -670,6 +818,7 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
         .filter_map(|s| created.get(&s.key))
         .map(|t| json!({"id": t.id, "title": t.title, "botId": t.bot_id, "status": t.status}))
         .collect();
+    let kept_ids: Vec<String> = steps.iter().zip(tasks.iter()).filter(|(_, t)| t["kept"] == true).filter_map(|(s, _)| created.get(&s.key).map(|t| t.id.clone())).collect();
     let text = if planned && !reply_text.is_empty() {
         reply_text
     } else if ids.len() == 1 {
@@ -677,10 +826,13 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
     } else {
         format!("Split this into {} threads.", ids.len())
     };
-    let msg = add_message(db, project_id, user_id, "coordinator", &text, json!({"kind": "fanout", "threads": ids, "planned": planned, "placement": placement.iter().map(|n| n.to_json()).collect::<Vec<_>>(), "dagId": graph.as_ref().map(|g| g.0.clone())}))
+    let msg = add_message(db, project_id, user_id, "coordinator", &text, json!({"kind": "fanout", "threads": ids, "planned": planned, "tasks": tasks, "kept": kept_ids, "placement": placement.iter().map(|n| n.to_json()).collect::<Vec<_>>(), "dagId": graph.as_ref().map(|g| g.0.clone())}))
         .map_err(|e| e.to_string())?;
-    Ok(Outcome { reply: msg, start })
+    Ok(Outcome { reply: msg, start, files })
 }
+
+/// Native brains have the project_status tool; terminal panes don't, so delivery to a pane drops this line.
+pub const PROJECT_STATUS_LINE: &str = "\n\nRead the project status page in your instructions first. When you finish, update the section you changed with the project_status tool; a done state needs a proof link.";
 
 pub fn kickoff_text(project_title: &str, t: &ThreadView) -> String {
     let mut s = format!("[coordinator: {project_title}] {}\n\nObjective: {}", t.title, t.objective.as_deref().unwrap_or(&t.title));
@@ -691,7 +843,7 @@ pub fn kickoff_text(project_title: &str, t: &ThreadView) -> String {
         }
     }
     s.push_str("\n\nStay within this objective; do not take on other threads' work or promise what another bot will do. Start your report with the outcome in one line, then the evidence, then what is left.");
-    s.push_str("\n\nRead the project status page in your instructions first. When you finish, update the section you changed with the project_status tool; a done state needs a proof link.");
+    s.push_str(PROJECT_STATUS_LINE);
     if !t.todo.is_empty() {
         s.push_str("\n\nEnd your report with this checklist, marking [x] only for steps you actually finished:\nChecklist:");
         for (n, i) in t.todo.iter().enumerate() {
@@ -754,30 +906,111 @@ fn set_todo(db: &DbHandle, thread_id: &str, todo: &[TodoItem]) {
     }
 }
 
-/// Run kickoff turns. Every thread in a wave starts at once (independent
-/// work runs in parallel, as the plan promises); each finished thread moves
-/// to review, Al reports it, and dependents whose inputs are all ready form
-/// the next wave. One slow or hung turn no longer holds the others back.
+/// Poll all runnable turns together; enqueue each newly-ready dependent as
+/// soon as its predecessor returns, without waiting for unrelated turns.
 pub async fn start_threads<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, start: Vec<(String, String)>) {
-    let mut wave = start;
-    while !wave.is_empty() {
-        let next = futures::future::join_all(
-            wave.into_iter().map(|(thread_id, text)| run_kickoff(db, rt, user_id, project_id, thread_id, text)),
-        )
-        .await;
-        let mut seen = std::collections::HashSet::new();
-        wave = next.into_iter().flatten().filter(|(id, _)| seen.insert(id.clone())).collect();
+    start_threads_with_files(db, rt, user_id, project_id, start, None).await
+}
+
+/// [`start_threads`] for a send that carried files: the kickoff turns in
+/// `start`, and the dependents they make ready (the same plan), get `files`.
+/// Delegated tasks a finished bot picks up next run without them.
+pub async fn start_threads_with_files<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, start: Vec<(String, String)>, files: Option<Value>) {
+    use futures::stream::{FuturesUnordered, StreamExt};
+    let has_files = files.is_some();
+    let files = files.as_ref();
+    let mut pending = FuturesUnordered::new();
+    let mut seen = std::collections::HashSet::new();
+    for (id, text) in start {
+        if seen.insert(id.clone()) {
+            pending.push(run_kickoff(db, rt, user_id, project_id, id, text, files.filter(|_| has_files)));
+        }
+    }
+    while let Some(ready) = pending.next().await {
+        for (id, text, with_files) in ready {
+            if seen.insert(id.clone()) {
+                pending.push(run_kickoff(db, rt, user_id, project_id, id, text, files.filter(|_| with_files)));
+            }
+        }
     }
     maybe_synthesize(db, rt, user_id, project_id).await;
 }
 
-/// One thread's kickoff turn; returns the dependents it made ready.
-async fn run_kickoff<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, thread_id: String, text: String) -> Vec<(String, String)> {
+/// One thread's kickoff turn; returns the threads it made ready, each marked
+/// whether it carries this send's files (its dependents yes, the bot's next
+/// delegated task no).
+async fn run_kickoff<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, thread_id: String, text: String, files: Option<&Value>) -> Vec<(String, String, bool)> {
     let Ok(Some(t)) = thread_routes::load_view(db, &thread_id) else { return vec![] };
+    if let Ok(c) = db.connect() {
+        if !dependencies_satisfied(&c, &t.id, project_id) {
+            set_status(db, &t.id, "queued", Some("Waiting for dependency results or human approval"), None);
+            return vec![];
+        }
+    } else { return vec![]; }
     let Some(session) = t.current_session_id.clone() else { return vec![] };
+    let with_files = files.is_some();
     move_thread(db, rt, &t.id, "working", Some("Working on it"), None).await;
-    match rt.send_turn(&session, &t.bot_id, &text).await {
+    // A terminal-bound worker never runs on a native brain: the task goes to
+    // its pane, and the engine posts the reply to `/threads/:id/terminal-result`.
+    // A pane takes text only, so it gets the file names (never a silent drop).
+    if crate::bot_routing::terminal_binding(db, &t.bot_id).is_some() {
+        let pane_text = crate::agent_session_routes::with_attached_files_line(&text, files);
+        return match crate::bot_routing::deliver_terminal_task(db, &t.id, &pane_text).await {
+            Ok(_) => vec![],
+            Err(e) => finish_turn_tagged(db, rt, user_id, project_id, &t, &session, Err(e), "blocked", with_files).await,
+        };
+    }
+    let result = rt.send_turn_with_files(&session, &t.bot_id, &text, files).await.and_then(|reply| {
+        if reply.trim().is_empty() { Err("the worker finished without a result".to_string()) } else { Ok(reply) }
+    });
+    finish_turn_tagged(db, rt, user_id, project_id, &t, &session, result, "blocked", with_files).await
+}
+
+/// Record a worker's finished turn on its thread: the reply moves it to
+/// `review` with its status line and summary (and ticks its plan); a failure
+/// moves it to `failed_status` with the reason. Returns the dependents (and
+/// the worker's next delegated task) that can start now.
+#[allow(clippy::too_many_arguments)]
+async fn finish_turn<R: CoordinatorRuntime>(
+    db: &DbHandle,
+    rt: &R,
+    user_id: &str,
+    project_id: &str,
+    t: &ThreadView,
+    session: &str,
+    result: Result<String, String>,
+    failed_status: &str,
+) -> Vec<(String, String)> {
+    finish_turn_tagged(db, rt, user_id, project_id, t, session, result, failed_status, false)
+        .await
+        .into_iter()
+        .map(|(id, text, _)| (id, text))
+        .collect()
+}
+
+/// [`finish_turn`], with each thread it made ready marked whether it carries
+/// this send's files (`with_files` for its dependents; never the bot's next
+/// delegated task).
+#[allow(clippy::too_many_arguments)]
+async fn finish_turn_tagged<R: CoordinatorRuntime>(
+    db: &DbHandle,
+    rt: &R,
+    user_id: &str,
+    project_id: &str,
+    t: &ThreadView,
+    session: &str,
+    result: Result<String, String>,
+    failed_status: &str,
+    with_files: bool,
+) -> Vec<(String, String, bool)> {
+    let tag = |v: Vec<(String, String)>, f: bool| v.into_iter().map(move |(id, text)| (id, text, f));
+    match result {
         Ok(reply) => {
+            // `Opened PR:` receipts link the PR to this thread (`bot_thread_prs`).
+            if reply.contains("Opened PR:") {
+                let branch = crate::agent_session_routes::session_branch(session).await;
+                crate::thread_prs::capture_reply(db, &t.id, branch.as_deref(), &reply);
+            }
             let line = status_line_of(&reply);
             if !t.todo.is_empty() {
                 set_todo(db, &t.id, &tick_todo(&t.todo, &reply));
@@ -789,25 +1022,163 @@ async fn run_kickoff<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str
                 user_id,
                 "coordinator",
                 &format!("The {} thread has an update ready for you{}", t.title, line.as_ref().map(|l| format!(": {l}")).unwrap_or_else(|| ".".into())),
-                json!({"kind": "completed", "threadId": t.id, "threadTitle": t.title}),
+                json!({"kind": "completed", "threadId": t.id, "threadTitle": t.title, "resultAvailable": true, "status": "review", "result": {"sessionId": session, "summary": truncate(&reply, 1200)}}),
             );
-            let mut next = ready_dependents(db, project_id, &t.id);
-            next.extend(crate::delegate_routes::pump(db, project_id, &t.bot_id));
+            let mut next: Vec<(String, String, bool)> = tag(ready_dependents(db, project_id, &t.id), with_files).collect();
+            next.extend(tag(crate::delegate_routes::pump(db, project_id, &t.bot_id), false));
             next
         }
         Err(e) => {
-            move_thread(db, rt, &t.id, "blocked", Some(&truncate(&e, 140)), None).await;
+            move_thread(db, rt, &t.id, failed_status, Some(&truncate(&e, 140)), None).await;
+            let verb = if failed_status == "failed" { "failed" } else { "is blocked" };
             let _ = add_message(
                 db,
                 project_id,
                 user_id,
                 "coordinator",
-                &format!("The {} thread is blocked: {}", t.title, truncate(&e, 200)),
-                json!({"kind": "blocked", "threadId": t.id, "threadTitle": t.title}),
+                &format!("The {} thread {verb}: {}", t.title, truncate(&e, 200)),
+                json!({"kind": failed_status, "threadId": t.id, "threadTitle": t.title}),
             );
             // The bot is free again: its next delegated task can start.
-            crate::delegate_routes::pump(db, project_id, &t.bot_id)
+            tag(crate::delegate_routes::pump(db, project_id, &t.bot_id), false).collect()
         }
+    }
+}
+
+// ─── Terminal results (work views T1) ───────────────────────────────────────
+
+/// `POST /threads/:id/terminal-result` body, sent by the Factory engine when a
+/// terminal worker's pane finished the thread's task.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalResultBody {
+    /// `done` | `failed`.
+    pub status: String,
+    #[serde(default)]
+    pub text: String,
+    /// Optional result files; any makes the result a `document`.
+    #[serde(default)]
+    pub artifacts: Option<Vec<Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalResultError {
+    /// No such thread for this caller.
+    NotFound,
+    /// The thread's worker is not bound to a terminal.
+    NotTerminal,
+    /// The thread is not waiting on a pane (finished, archived, or never sent).
+    Closed,
+    Bad(&'static str),
+}
+
+impl TerminalResultError {
+    fn into_response(self) -> Response {
+        let (status, code, msg) = match self {
+            Self::NotFound => (StatusCode::NOT_FOUND, "not_found", "No such thread."),
+            Self::NotTerminal => (StatusCode::CONFLICT, "not_terminal", "That thread's worker isn't a terminal agent."),
+            Self::Closed => (StatusCode::CONFLICT, "thread_closed", "That thread isn't waiting on a terminal pane."),
+            Self::Bad(m) => (StatusCode::BAD_REQUEST, "bad_request", m),
+        };
+        (status, Json(json!({ "error": msg, "code": code }))).into_response()
+    }
+}
+
+/// Record a terminal pane's result on its thread exactly as a finished kickoff
+/// turn is recorded ([`finish_turn`]): `done` moves it to `review` with the
+/// summary and status line, `failed` moves it to `failed`. Only the thread's
+/// owner (or the internal service) may report, and only for a thread whose
+/// worker is bound to a terminal. Returns the thread, the work that can start
+/// now, and the owner.
+pub async fn record_terminal_result<R: CoordinatorRuntime>(
+    db: &DbHandle,
+    rt: &R,
+    caller: &str,
+    thread_id: &str,
+    body: &TerminalResultBody,
+) -> Result<(ThreadView, Vec<(String, String)>, String), TerminalResultError> {
+    if !matches!(body.status.as_str(), "done" | "failed") {
+        return Err(TerminalResultError::Bad("status must be done or failed"));
+    }
+    let owner: String = db
+        .connect()
+        .ok()
+        .and_then(|c| c.query_row("SELECT user_id FROM bot_threads WHERE id = ?1", params![thread_id], |r| r.get(0)).optional().ok().flatten())
+        .ok_or(TerminalResultError::NotFound)?;
+    if owner != caller && caller != crate::auth::INTERNAL_SERVICE_USER_ID {
+        return Err(TerminalResultError::NotFound);
+    }
+    let t = thread_routes::load_view(db, thread_id).ok().flatten().ok_or(TerminalResultError::NotFound)?;
+    if crate::bot_routing::terminal_binding(db, &t.bot_id).is_none() {
+        return Err(TerminalResultError::NotTerminal);
+    }
+    if t.archived || !matches!(t.status.as_str(), "working" | "planning" | "blocked") {
+        return Err(TerminalResultError::Closed);
+    }
+    if let Some(files) = body.artifacts.as_ref().filter(|a| !a.is_empty()) {
+        let mut checkpoint = t.checkpoint.clone().filter(Value::is_object).unwrap_or_else(|| json!({}));
+        checkpoint["artifacts"] = json!(files);
+        if let Ok(conn) = db.connect() {
+            let _ = conn.execute("UPDATE bot_threads SET checkpoint = ?2 WHERE id = ?1", params![t.id, checkpoint.to_string()]);
+        }
+    }
+    let text = body.text.trim();
+    let result = match (body.status.as_str(), text.is_empty()) {
+        ("done", false) => Ok(text.to_string()),
+        ("done", true) => Err("The terminal agent finished without a result.".to_string()),
+        (_, false) => Err(text.to_string()),
+        (_, true) => Err("The terminal agent's task failed.".to_string()),
+    };
+    let session = t.current_session_id.clone().unwrap_or_default();
+    let next = match t.project_id.clone() {
+        Some(project) => finish_turn(db, rt, &owner, &project, &t, &session, result, "failed").await,
+        None => {
+            match &result {
+                Ok(reply) => move_thread(db, rt, &t.id, "review", status_line_of(reply).as_deref(), Some(&truncate(reply, 1200))).await,
+                Err(e) => move_thread(db, rt, &t.id, "failed", Some(&truncate(e, 140)), None).await,
+            }
+            vec![]
+        }
+    };
+    let view = thread_routes::load_view(db, &t.id).ok().flatten().unwrap_or(t);
+    Ok((view, next, owner))
+}
+
+/// `POST /threads/:id/terminal-result`: the Factory engine reports what a
+/// terminal worker's pane produced for the thread (`{ status, text, artifacts? }`).
+/// It authenticates as the owner the way its other calls here do (the Desktop
+/// access-token pair, or its configured API token).
+async fn terminal_result(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    Json(body): Json<TerminalResultBody>,
+) -> Response {
+    let rt = GizziCoordinator { state: state.clone() };
+    match record_terminal_result(&state.db, &rt, &user.user_id, &id, &body).await {
+        Ok((view, next, owner)) => {
+            // A terminal pane's `Opened PR:` receipt links the PR to the thread.
+            if body.status == "done" {
+                crate::thread_prs::capture_reply(&state.db, &view.id, None, body.text.trim());
+            }
+            // The whole reply in the thread's session, so "Open thread" shows it
+            // (the summary is capped at 1200 characters).
+            if let (Some(session), "done", false) = (view.current_session_id.clone(), body.status.as_str(), body.text.trim().is_empty()) {
+                let meta = json!({ "source": "terminal", "vendor": "terminal", "adapter": "terminal", "remote_event_id": format!("terminal:{}:{}", view.id, view.result_revision) });
+                if let Err(e) = crate::agent_session_routes::append_vendor_message(&state.db, &session, body.text.trim(), meta).await {
+                    warn!(thread = %view.id, error = %e, "couldn't add the terminal reply to the thread's session");
+                }
+            }
+            if let Some(project) = view.project_id.clone() {
+                let st = state.clone();
+                tokio::spawn(async move {
+                    let rt = GizziCoordinator { state: st.clone() };
+                    start_threads(&st.db, &rt, &owner, &project, next).await;
+                });
+            }
+            Json(view).into_response()
+        }
+        Err(e) => e.into_response(),
     }
 }
 
@@ -818,19 +1189,21 @@ and anything still open or needing their call. 3-8 short lines, plain text, no h
 /// When every task thread in the project is back (review or done), Al posts
 /// one synthesis of what came back (P5.4). Again only after newer results.
 pub async fn maybe_synthesize<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str) -> Option<Value> {
-    let (threads, last_synthesis): (Vec<(String, String, Option<String>, String)>, Option<String>) = {
+    #[allow(clippy::type_complexity)]
+    let (threads, last_synthesis): (Vec<(String, String, Option<String>, String, String, String, String)>, Option<String>) = {
         let conn = db.connect().ok()?;
         let mut stmt = conn
             .prepare(
                 // An archived thread counts as back (closed): it never holds up the wrap-up.
                 "SELECT CASE WHEN archived_at IS NOT NULL THEN title || ' (closed)' ELSE title END,
-                        CASE WHEN archived_at IS NOT NULL THEN 'done' ELSE status END, summary, updated_at
+                        CASE WHEN archived_at IS NOT NULL THEN 'done' ELSE status END, summary, updated_at,
+                        id, bot_id, title
                  FROM bot_threads
                  WHERE project_id = ?1 AND kind = 'task' AND incognito = 0",
             )
             .ok()?;
         let rows = stmt
-            .query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
             .ok()?
             .filter_map(Result::ok)
             .collect::<Vec<_>>();
@@ -844,7 +1217,7 @@ pub async fn maybe_synthesize<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
             .flatten();
         (rows, last)
     };
-    if threads.len() < 2 || !threads.iter().all(|t| t.1 == "review" || t.1 == "done") {
+    if threads.len() < 2 || !threads.iter().all(|t| (t.1 == "review" || t.1 == "done") && t.2.as_deref().is_some_and(|summary| !summary.trim().is_empty())) {
         return None;
     }
     let newest = threads.iter().map(|t| t.3.as_str()).max()?;
@@ -854,7 +1227,7 @@ pub async fn maybe_synthesize<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     let title = project_title(db, project_id, user_id).ok().flatten().unwrap_or_default();
     let team = load_team(db, project_id, user_id).unwrap_or_default();
     let mut prompt = format!("Project: {title}\n\nWhat each thread reported:\n");
-    for (t, _, summary, _) in &threads {
+    for (t, _, summary, ..) in &threads {
         prompt.push_str(&format!("\n## {t}\n{}\n", summary.as_deref().unwrap_or("(no report)")));
     }
     let settings = workspace_settings(db, project_id).unwrap_or_else(|| json!({}));
@@ -863,45 +1236,60 @@ pub async fn maybe_synthesize<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     if text.is_empty() {
         return None;
     }
-    add_message(db, project_id, user_id, "coordinator", text, json!({ "kind": "synthesis", "threads": threads.len() })).ok()
+    // Each thread with its PRs, and the threads waiting on the owner's review.
+    let conn = db.connect().ok();
+    let thread_refs: Vec<Value> = threads
+        .iter()
+        .map(|(_, status, _, _, id, bot_id, title)| {
+            let prs = conn.as_ref().and_then(|c| crate::thread_prs::prs_for_thread(c, id).ok()).unwrap_or_default();
+            json!({ "id": id, "title": title, "botId": bot_id, "status": status, "prs": prs })
+        })
+        .collect();
+    let ready_for_review: Vec<&str> = threads.iter().filter(|t| t.1 == "review").map(|t| t.4.as_str()).collect();
+    add_message(
+        db,
+        project_id,
+        user_id,
+        "coordinator",
+        text,
+        json!({ "kind": "synthesis", "threads": threads.len(), "threadRefs": thread_refs, "readyForReview": ready_for_review }),
+    )
+    .ok()
+}
+
+/// Both scheduler and explicit start paths honor typed dependency gates.
+fn dependencies_satisfied(conn: &rusqlite::Connection, id: &str, project: &str) -> bool {
+    conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM bot_thread_deps d LEFT JOIN bot_threads t ON t.id = d.depends_on JOIN bot_threads child ON child.id = d.thread_id WHERE d.thread_id = ?1 AND (t.id IS NULL OR t.user_id <> child.user_id OR t.project_id IS NOT ?2 OR t.status NOT IN ('review', 'done') OR t.summary IS NULL OR length(trim(t.summary)) = 0 OR (d.condition = 'approval' AND NOT EXISTS(SELECT 1 FROM project_thread_approvals a WHERE a.thread_id = t.id AND a.user_id = t.user_id AND a.result_revision = t.result_revision)) OR (EXISTS(SELECT 1 FROM bot_thread_dep_merged m WHERE m.thread_id = d.thread_id AND m.depends_on = d.depends_on) AND NOT EXISTS(SELECT 1 FROM bot_thread_prs p WHERE p.thread_id = t.id AND p.user_id = t.user_id AND p.state = 'merged'))))", params![id, project], |r| r.get::<_, bool>(0)).unwrap_or(false)
 }
 
 /// Queued threads in the project whose dependencies are all in review/done.
 pub fn ready_dependents(db: &DbHandle, project_id: &str, finished: &str) -> Vec<(String, String)> {
-    let Ok(conn) = db.connect() else { return vec![] };
+    let Ok(mut connection) = db.connect() else { return vec![] };
+    let Ok(conn) = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) else { return vec![] };
     let title: String = conn
         .query_row("SELECT title FROM cowork_projects WHERE id = ?1", params![project_id], |r| r.get(0))
         .unwrap_or_default();
     let candidates: Vec<String> = conn
         .prepare(
             "SELECT d.thread_id FROM bot_thread_deps d JOIN bot_threads t ON t.id = d.thread_id
-             WHERE d.depends_on = ?1 AND t.status = 'queued'",
+             WHERE d.depends_on = ?1 AND t.status = 'queued' AND t.project_id = ?2",
         )
-        .and_then(|mut s| s.query_map(params![finished], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
+        .and_then(|mut s| s.query_map(params![finished, project_id], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
         .unwrap_or_default();
     let mut out = Vec::new();
     for id in candidates {
-        let blocked: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM bot_thread_deps d JOIN bot_threads t ON t.id = d.depends_on
-                 WHERE d.thread_id = ?1 AND t.status NOT IN ('review', 'done')",
-                params![id],
-                |r| r.get(0),
-            )
-            .unwrap_or(1);
-        if blocked == 0 {
+        if dependencies_satisfied(&conn, &id, project_id) {
             // Claim: only one caller moves it out of queued.
             let claimed = conn
                 .execute("UPDATE bot_threads SET status = 'working' WHERE id = ?1 AND status = 'queued'", params![id])
                 .unwrap_or(0);
             if claimed == 1 {
-                if let Ok(Some(t)) = thread_routes::load_view(db, &id) {
-                    out.push((id.clone(), kickoff_text(&title, &t)));
-                }
+                out.push(id);
             }
         }
     }
-    out
+    if conn.commit().is_err() { return vec![]; }
+    out.into_iter().filter_map(|id| thread_routes::load_view(db, &id).ok().flatten().map(|t| (id, kickoff_text(&title, &t)))).collect()
 }
 
 // ─── Handlers ───────────────────────────────────────────────────────────────
@@ -1087,7 +1475,7 @@ async fn create_workspace_thread(State(state): State<Arc<AppState>>, Extension(u
     let row = state.db.connect().and_then(|conn| conn.query_row("SELECT id FROM cowork_projects WHERE user_id = ?1 AND json_extract(metadata, '$.workspace.key') = ?2", params![user.user_id, key], |r| r.get::<_, String>(0)).optional());
     let project_id = match row { Ok(Some(id)) => id, Ok(None) => return err(StatusCode::NOT_FOUND, "project workspace not found"), Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database error") };
     let runtime = GizziCoordinator { state: state.clone() };
-    let body = CreateThreadBody { bot_id: format!("project-worker-{project_id}"), project_id: Some(project_id), title: body.title, parent_thread_id: None, kind: "task".into(), incognito: false, objective: None, success_criteria: None, status: Some("idle".into()), todo: vec![], created_by: Some("user".into()), origin: None, session_id: None, depends_on: vec![] };
+    let body = CreateThreadBody { bot_id: format!("project-worker-{project_id}"), project_id: Some(project_id), title: body.title, parent_thread_id: None, kind: "task".into(), incognito: false, objective: None, success_criteria: None, status: Some("idle".into()), todo: vec![], created_by: Some("user".into()), origin: None, session_id: None, depends_on: vec![], dependency_conditions: Default::default() };
     match thread_routes::create(&state.db, &runtime, &user.user_id, body).await {
         Ok(thread) => (StatusCode::CREATED, Json(json!({ "thread": thread }))).into_response(),
         Err(error) => err(StatusCode::BAD_GATEWAY, error),
@@ -1096,6 +1484,28 @@ async fn create_workspace_thread(State(state): State<Arc<AppState>>, Extension(u
 
 fn err(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
+}
+
+/// Al's first message in an empty project: its role in words plus three
+/// starters (`kind: "greeting"`). Fixed id + INSERT OR IGNORE so concurrent
+/// readers never make two.
+pub(crate) fn ensure_greeting(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Result<()> {
+    let conn = db.connect()?;
+    let any: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM project_messages WHERE project_id = ?1)", params![project_id], |r| r.get(0))?;
+    if any {
+        return Ok(());
+    }
+    let text = "I am Al, the coordinator for this project. Ask me anything and I answer here. For bigger work I start threads and hand them to a bot or an agent. When a thread finishes I post an update in this chat. You can change my instructions, add repos, or ask me for scheduled updates.";
+    let payload = json!({ "kind": "greeting", "starters": [
+        { "id": "add_repo", "title": "Add a repo for Al to work in", "hint": "Connect a repo so threads can open branches" },
+        { "id": "start_thread", "title": "Start a thread", "hint": "Al hands it to the right worker and reports back here" },
+        { "id": "weekly_update", "title": "Set a weekly update", "hint": "Every Friday Al posts what moved" },
+    ] });
+    conn.execute(
+        "INSERT OR IGNORE INTO project_messages (id, project_id, user_id, role, text, payload, created_at) VALUES (?1, ?2, ?3, 'coordinator', ?4, ?5, ?6)",
+        params![format!("greet-{project_id}"), project_id, user_id, text, payload.to_string(), now()],
+    )?;
+    Ok(())
 }
 
 async fn list_messages(
@@ -1109,6 +1519,7 @@ async fn list_messages(
         if project_title(&db, &project_id, &uid)?.is_none() {
             return Ok(None);
         }
+        ensure_greeting(&db, &project_id, &uid)?;
         let conn = db.connect()?;
         let mut stmt = conn.prepare(
             "SELECT id, role, text, payload, created_at FROM project_messages WHERE project_id = ?1 ORDER BY created_at LIMIT 500",
@@ -1137,6 +1548,13 @@ struct PostMessageBody {
     text: String,
     #[serde(default)]
     workdir: Option<String>,
+    /// Join the project's open batch and answer 202 at once.
+    #[serde(default)]
+    batch: bool,
+    /// Files sent with the message: `[{ url?, dataBase64?, mediaType, name? }]`
+    /// (the `/api/agent-chat` AttachmentRef shape). Absent on older clients.
+    #[serde(default)]
+    attachments: Option<Value>,
 }
 
 async fn post_message(
@@ -1145,11 +1563,24 @@ async fn post_message(
     Path(project_id): Path<String>,
     Json(body): Json<PostMessageBody>,
 ) -> Response {
-    if body.text.trim().is_empty() {
-        return err(StatusCode::BAD_REQUEST, "text is required");
+    // A send with files and no words is allowed: the files are the message.
+    let has_files = body.attachments.as_ref().and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let text = match body.text.trim() {
+        "" if has_files => "Here are the attached files.",
+        "" => return err(StatusCode::BAD_REQUEST, "text is required"),
+        t => t,
+    };
+    // A batch carries text only, so a send with files is planned on its own (never a silent drop).
+    if body.batch && !has_files {
+        let rt = Arc::new(GizziCoordinator { state: state.clone() });
+        return match crate::coordinator_queue::enqueue(&state.db, rt, &user.user_id, &project_id, text, body.workdir.clone(), crate::coordinator_queue::Window::DEFAULT).await {
+            Ok((user_message, batch_id)) => (StatusCode::ACCEPTED, Json(json!({ "userMessage": user_message, "batchId": batch_id }))).into_response(),
+            Err(e) if e.contains("not found") => err(StatusCode::NOT_FOUND, e),
+            Err(e) => err(StatusCode::BAD_GATEWAY, e),
+        };
     }
     let rt = GizziCoordinator { state: state.clone() };
-    match coordinate_in_folder(&state.db, &rt, &user.user_id, &project_id, body.text.trim(), body.workdir.as_deref()).await {
+    match crate::coordinator_queue::coordinate_serialized(&state.db, &rt, &user.user_id, &project_id, text, body.workdir.as_deref(), body.attachments.as_ref()).await {
         Ok(outcome) => {
             if !outcome.start.is_empty() {
                 let state2 = state.clone();
@@ -1157,7 +1588,7 @@ async fn post_message(
                 let pid = project_id.clone();
                 tokio::spawn(async move {
                     let rt = GizziCoordinator { state: state2.clone() };
-                    start_threads(&state2.db, &rt, &uid, &pid, outcome.start).await;
+                    start_threads_with_files(&state2.db, &rt, &uid, &pid, outcome.start, outcome.files).await;
                 });
             }
             (StatusCode::CREATED, Json(json!({ "message": outcome.reply }))).into_response()
@@ -1173,7 +1604,7 @@ async fn post_message(
 /// When the threads it started finish, a report lands in the asking chat.
 pub async fn send_from_bot(state: &Arc<AppState>, user_id: &str, project_id: &str, title: &str, text: &str, report_session: &str) -> Result<Value, String> {
     let rt = GizziCoordinator { state: state.clone() };
-    let outcome = coordinate(&state.db, &rt, user_id, project_id, text).await?;
+    let outcome = crate::coordinator_queue::coordinate_serialized(&state.db, &rt, user_id, project_id, text, None, None).await?;
     let reply = outcome.reply;
     // A fan-out lists every thread, queued ones too; a routed follow-up has only its start entry.
     let mut threads: Vec<String> = reply["payload"]["threads"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -1238,7 +1669,8 @@ pub fn accept_start(
     if requested.is_empty() {
         return Err(StartRefusal::Empty);
     }
-    let conn = db.connect().map_err(|_| StartRefusal::Db)?;
+    let mut connection = db.connect().map_err(|_| StartRefusal::Db)?;
+    let conn = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| StartRefusal::Db)?;
     let mut views = Vec::with_capacity(requested.len());
     for (id, text) in requested {
         let owner: Option<(Option<String>, String)> = conn
@@ -1252,6 +1684,9 @@ pub fn accept_start(
         let view = thread_routes::load_view(db, &id).map_err(|_| StartRefusal::Db)?.ok_or(StartRefusal::Db)?;
         if view.current_session_id.is_none() {
             return Err(StartRefusal::BadThread(format!("thread {id} has no session to run in")));
+        }
+        if !dependencies_satisfied(&conn, &id, project_id) {
+            return Err(StartRefusal::BadThread(format!("thread {id} is waiting for dependency results or human approval")));
         }
         views.push((view, text));
     }
@@ -1268,6 +1703,7 @@ pub fn accept_start(
             skipped.push(view.id);
         }
     }
+    conn.commit().map_err(|_| StartRefusal::Db)?;
     Ok((start, skipped))
 }
 
@@ -1415,6 +1851,7 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         plan: Mutex<Option<String>>,
+        plan_calls: Mutex<usize>,
         turns: Mutex<Vec<(String, String)>>,
         fail_turns: bool,
         sessions: Mutex<usize>,
@@ -1423,6 +1860,11 @@ mod tests {
         /// When set, every kickoff turn waits here: the test only finishes
         /// if the independent turns are in flight at the same time.
         rendezvous: Option<Arc<tokio::sync::Barrier>>,
+        held: Option<(String, Arc<tokio::sync::Notify>)>,
+        started: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+        /// The planner prompts and each kickoff turn's files, as received.
+        prompts: Mutex<Vec<String>>,
+        files: Mutex<Vec<Option<Value>>>,
     }
 
     impl ThreadRuntime for Fake {
@@ -1440,12 +1882,22 @@ mod tests {
     }
 
     impl CoordinatorRuntime for Fake {
-        async fn plan(&self, _s: &str, _p: &str, _m: Option<(String, String)>) -> Option<String> {
+        async fn plan(&self, _s: &str, p: &str, _m: Option<(String, String)>) -> Option<String> {
+            *self.plan_calls.lock().unwrap() += 1;
+            self.prompts.lock().unwrap().push(p.into());
             self.plan.lock().unwrap().clone()
+        }
+        async fn send_turn_with_files(&self, s: &str, b: &str, t: &str, files: Option<&Value>) -> Result<String, String> {
+            self.files.lock().unwrap().push(files.cloned());
+            self.send_turn(s, b, t).await
         }
         async fn send_turn(&self, s: &str, _b: &str, t: &str) -> Result<String, String> {
             if self.fail_turns {
                 return Err("provider_rate_limit".into());
+            }
+            if let Some(events) = &self.started { let _ = events.send(s.to_string()); }
+            if let Some((session, release)) = &self.held {
+                if s == session { release.notified().await; }
             }
             if let Some(b) = &self.rendezvous {
                 b.wait().await;
@@ -1480,13 +1932,13 @@ mod tests {
 
     fn team() -> Vec<TeamBot> {
         vec![
-            TeamBot { id: "scout".into(), name: "Scout".into(), about: "Researcher".into() },
-            TeamBot { id: "ledger".into(), name: "Ledger".into(), about: "Finance analyst".into() },
+            TeamBot { id: "scout".into(), name: "Scout".into(), about: "Researcher".into(), kind: "bot" },
+            TeamBot { id: "ledger".into(), name: "Ledger".into(), about: "Finance analyst".into(), kind: "bot" },
         ]
     }
 
     fn step(key: &str, bot: &str, deps: &[&str]) -> PlanStep {
-        PlanStep { key: key.into(), title: format!("Step {key}"), objective: String::new(), bot: bot.into(), depends_on: deps.iter().map(|s| s.to_string()).collect(), todo: vec![], budget_usd: None, requires: vec![] }
+        PlanStep { key: key.into(), title: format!("Step {key}"), objective: String::new(), bot: bot.into(), depends_on: deps.iter().map(|s| s.to_string()).collect(), dependency_conditions: Default::default(), todo: vec![], budget_usd: None, requires: vec![], from_messages: vec![] }
     }
 
     #[test]
@@ -1582,6 +2034,68 @@ mod tests {
         // The fallback never surfaces a transcript placeholder.
         assert_eq!(status_line_of("[Tool Bash]\n[Tool Bash]"), None);
         assert_eq!(status_line_of("[File a.png]\n[No text content]\nOk"), Some("Ok".into()));
+    }
+
+    #[test]
+    fn post_message_body_takes_the_old_shape_and_attachments() {
+        let old: PostMessageBody = serde_json::from_value(json!({ "text": "Draft the notes" })).unwrap();
+        assert_eq!(old.text, "Draft the notes");
+        assert!(old.attachments.is_none() && old.workdir.is_none());
+        let new: PostMessageBody = serde_json::from_value(json!({
+            "text": "Use this",
+            "attachments": [{ "url": "/api/v1/uploads/abc", "mediaType": "image/png", "name": "a.png" }]
+        }))
+        .unwrap();
+        assert_eq!(new.attachments.unwrap()[0]["name"], "a.png");
+    }
+
+    #[tokio::test]
+    async fn attached_files_reach_every_kickoff_of_the_send_and_the_planner_sees_their_names() {
+        let state = setup("files").await;
+        let rt = Fake::default();
+        *rt.plan.lock().unwrap() = Some(json!({
+            "action": "plan",
+            "reply": "Two threads.",
+            "steps": [
+                {"key": "read", "title": "Read the menu photo", "objective": "List the prices", "bot": "Scout"},
+                {"key": "price", "title": "Reprice the menu", "objective": "New prices", "bot": "Ledger", "dependsOn": ["read"]}
+            ]
+        }).to_string());
+        let files = json!([
+            { "url": "/api/v1/uploads/abc123", "mediaType": "image/png", "name": "menu.png" },
+            { "dataBase64": "JVBERi0=", "mediaType": "application/pdf", "name": "costs.pdf" }
+        ]);
+        let out = coordinate_in_folder(&state.db, &rt, "u", "p1", "Reprice from these", None, Some(&files)).await.unwrap();
+        assert_eq!(out.files.as_ref(), Some(&files));
+        assert!(rt.prompts.lock().unwrap()[0].contains("Attached files: menu.png, costs.pdf"));
+
+        start_threads_with_files(&state.db, &rt, "u", "p1", out.start, out.files).await;
+        // The root and the dependent it made ready both ran with the files.
+        let got = rt.files.lock().unwrap().clone();
+        assert_eq!(got, vec![Some(files.clone()), Some(files.clone())]);
+
+        // The stored user message names the files; inline data is not stored.
+        let payload: String = state.db.connect().unwrap()
+            .query_row("SELECT payload FROM project_messages WHERE project_id = 'p1' AND role = 'user'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&payload).unwrap()["attachments"],
+            json!([
+                { "url": "/api/v1/uploads/abc123", "mediaType": "image/png", "name": "menu.png" },
+                { "mediaType": "application/pdf", "name": "costs.pdf" }
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_send_without_files_runs_its_kickoffs_without_files() {
+        let state = setup("no-files").await;
+        let rt = Fake::default();
+        let out = coordinate(&state.db, &rt, "u", "p1", "Chase the flour supplier").await.unwrap();
+        assert!(out.files.is_none());
+        start_threads_with_files(&state.db, &rt, "u", "p1", out.start, out.files).await;
+        assert_eq!(*rt.files.lock().unwrap(), vec![None]);
+        assert!(!rt.prompts.lock().unwrap()[0].contains("Attached files"));
     }
 
     #[tokio::test]
@@ -1808,5 +2322,230 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(kinds.iter().filter(|k| *k == "completed").count(), 3);
+    }
+    /// Reproduces the old join_all whole-wave barrier through stored thread
+    /// status: C reports while unrelated B still has its provider request open.
+    #[tokio::test]
+    async fn a_releases_c_while_unrelated_b_remains_in_flight() {
+        let state = setup("no-wave-barrier").await;
+        let seed = Fake::default();
+        let mk = |bot: &str, title: &str, deps: Vec<String>| serde_json::from_value::<CreateThreadBody>(json!({"botId":bot,"title":title,"projectId":"p1","status":if deps.is_empty() {"idle"} else {"queued"},"dependsOn":deps})).unwrap();
+        let a = thread_routes::create(&state.db, &seed, "u", mk("scout", "A", vec![])).await.unwrap();
+        let b = thread_routes::create(&state.db, &seed, "u", mk("ledger", "B", vec![])).await.unwrap();
+        let c = thread_routes::create(&state.db, &seed, "u", mk("forge", "C", vec![a.id.clone()])).await.unwrap();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let rt = Fake { held: Some((b.current_session_id.clone().unwrap(), release.clone())), started: Some(tx), ..Fake::default() };
+        let run = start_threads(&state.db, &rt, "u", "p1", vec![(a.id.clone(), "A".into()), (b.id.clone(), "B".into())]);
+        let observe = async {
+            while let Some(id) = rx.recv().await {
+                if Some(id.as_str()) == c.current_session_id.as_deref() {
+                    assert_eq!(thread_routes::load_view(&state.db, &b.id).unwrap().unwrap().status, "working");
+                    assert_eq!(thread_routes::load_view(&state.db, &c.id).unwrap().unwrap().status, "review");
+                    release.notify_one();
+                    return;
+                }
+            }
+            panic!("C never started");
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(run, observe); }).await.expect("C must finish before B is released");
+        assert_eq!(thread_routes::load_view(&state.db, &b.id).unwrap().unwrap().status, "review");
+    }
+
+    #[tokio::test]
+    async fn approval_waits_for_current_result_and_explicit_start_cannot_bypass_it() {
+        let state = setup("typed-approval").await;
+        let rt = Fake::default();
+        let a = thread_routes::create(&state.db, &rt, "u", serde_json::from_value(json!({"botId":"scout","title":"A","projectId":"p1"})).unwrap()).await.unwrap();
+        let c = thread_routes::create(&state.db, &rt, "u", serde_json::from_value(json!({"botId":"forge","title":"C","projectId":"p1","status":"queued","dependsOn":[a.id],"dependencyConditions":{(a.id.clone()):"approval"}})).unwrap()).await.unwrap();
+        set_status(&state.db, &a.id, "review", None, Some("Concrete saved result"));
+        assert!(ready_dependents(&state.db, "p1", &a.id).is_empty());
+        assert!(matches!(accept_start(&state.db, "u", "p1", vec![(c.id.clone(), "start".into())]), Err(StartRefusal::BadThread(_))));
+        let conn = state.db.connect().unwrap();
+        conn.execute("INSERT INTO project_thread_approvals(thread_id,user_id,result_revision) SELECT id,user_id,result_revision FROM bot_threads WHERE id = ?1", params![a.id]).unwrap();
+        // CURRENT_TIMESTAMP is intentionally held constant: revision invalidates
+        // approval even when the next saved result has the same timestamp.
+        conn.execute("UPDATE bot_threads SET summary = 'Revised concrete result', updated_at = updated_at WHERE id = ?1", params![a.id]).unwrap();
+        assert!(ready_dependents(&state.db, "p1", &a.id).is_empty());
+        conn.execute("INSERT INTO project_thread_approvals(thread_id,user_id,result_revision) SELECT id,user_id,result_revision FROM bot_threads WHERE id = ?1", params![a.id]).unwrap();
+        let ready = ready_dependents(&state.db, "p1", &a.id);
+        assert_eq!(ready.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec![c.id.as_str()]);
+        assert!(ready_dependents(&state.db, "p1", &a.id).is_empty(), "queued work must be claimed once");
+    }
+
+    /// A working project thread for `bot`, as a pane-delivered task leaves it.
+    async fn working_thread(state: &AppState, rt: &Fake, bot: &str) -> ThreadView {
+        let body = CreateThreadBody {
+            bot_id: bot.into(),
+            title: "Run the migration".into(),
+            project_id: Some("p1".into()),
+            parent_thread_id: None,
+            kind: "task".into(),
+            incognito: false,
+            objective: None,
+            success_criteria: None,
+            status: Some("working".into()),
+            todo: vec![],
+            created_by: Some("user".into()),
+            origin: None,
+            session_id: None,
+            depends_on: vec![],
+            dependency_conditions: Default::default(),
+        };
+        thread_routes::create(&state.db, rt, "u", body).await.unwrap()
+    }
+
+    fn bind_terminal(state: &AppState, bot: &str) {
+        state
+            .db
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO bot_execution_bindings (id, owner, bot_id, type, harness, pane_id) VALUES (?1, 'u', ?2, 'terminal', 'codex', 'w1:p2')",
+                params![format!("eb-{bot}"), bot],
+            )
+            .unwrap();
+    }
+
+    fn result(status: &str, text: &str) -> TerminalResultBody {
+        TerminalResultBody { status: status.into(), text: text.into(), artifacts: None }
+    }
+
+    #[tokio::test]
+    async fn a_terminal_result_is_taken_only_from_the_owner_for_a_terminal_worker() {
+        let state = setup("term-owner").await;
+        let rt = Fake::default();
+        let plain = working_thread(&state, &rt, "ledger").await;
+        bind_terminal(&state, "scout");
+        let t = working_thread(&state, &rt, "scout").await;
+        let done = result("done", "Migrated.");
+        assert_eq!(record_terminal_result(&state.db, &rt, "someone-else", &t.id, &done).await.unwrap_err(), TerminalResultError::NotFound);
+        assert_eq!(record_terminal_result(&state.db, &rt, "u", "no-such-thread", &done).await.unwrap_err(), TerminalResultError::NotFound);
+        assert_eq!(
+            record_terminal_result(&state.db, &rt, "u", &plain.id, &done).await.unwrap_err(),
+            TerminalResultError::NotTerminal,
+            "a thread whose worker isn't bound to a terminal can't be finished from a pane"
+        );
+        assert_eq!(record_terminal_result(&state.db, &rt, "u", &t.id, &result("maybe", "x")).await.unwrap_err(), TerminalResultError::Bad("status must be done or failed"));
+        assert_eq!(thread_routes::load_view(&state.db, &t.id).unwrap().unwrap().status, "working", "refused reports change nothing");
+        assert!(rt.turns.lock().unwrap().is_empty(), "no brain turn ran");
+    }
+
+    #[tokio::test]
+    async fn a_terminal_result_moves_the_thread_to_review_like_a_finished_turn() {
+        let state = setup("term-review").await;
+        let rt = Fake::default();
+        bind_terminal(&state, "scout");
+        let t = working_thread(&state, &rt, "scout").await;
+        let report = "Migrated the orders table.\n\nRan V301 on a copy first; 0 rows lost.";
+        let (view, _next, owner) = record_terminal_result(&state.db, &rt, "u", &t.id, &result("done", report)).await.unwrap();
+        assert_eq!(owner, "u");
+        assert_eq!(view.status, "review");
+        assert_eq!(view.summary.as_deref(), Some(report));
+        assert_eq!(view.status_line.as_deref(), Some("Migrated the orders table."));
+        assert_eq!(view.worker_kind, "terminal");
+        assert_eq!(view.result_kind, Some("document"), "two paragraphs open as a document");
+        let completed: i64 = state
+            .db
+            .connect()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM project_messages WHERE project_id = 'p1' AND json_extract(payload, '$.kind') = 'completed' AND json_extract(payload, '$.threadId') = ?1", params![t.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(completed, 1, "Al says the update is ready, as for any finished thread");
+        assert_eq!(
+            record_terminal_result(&state.db, &rt, "u", &t.id, &result("done", "again")).await.unwrap_err(),
+            TerminalResultError::Closed,
+            "a second report for a thread already in review is refused"
+        );
+        assert_eq!(thread_routes::load_view(&state.db, &t.id).unwrap().unwrap().summary.as_deref(), Some(report));
+    }
+
+    #[tokio::test]
+    async fn a_failed_terminal_task_fails_the_thread_and_artifacts_make_a_document() {
+        let state = setup("term-failed").await;
+        let rt = Fake::default();
+        bind_terminal(&state, "scout");
+        let t = working_thread(&state, &rt, "scout").await;
+        let (view, _, _) = record_terminal_result(&state.db, &rt, "u", &t.id, &result("failed", "The terminal pane closed before the task finished.")).await.unwrap();
+        assert_eq!(view.status, "failed");
+        assert_eq!(view.status_line.as_deref(), Some("The terminal pane closed before the task finished."));
+        assert_eq!(view.result_kind, None);
+
+        let t2 = working_thread(&state, &rt, "scout").await;
+        let body = TerminalResultBody { status: "done".into(), text: "Done.".into(), artifacts: Some(vec![json!({ "name": "report.md" })]) };
+        let (view, _, _) = record_terminal_result(&state.db, &rt, "u", &t2.id, &body).await.unwrap();
+        assert_eq!(view.status, "review");
+        assert_eq!(view.result_kind, Some("document"));
+    }
+
+    #[tokio::test]
+    async fn a_restart_leaves_terminal_threads_working() {
+        let state = setup("term-restart").await;
+        let rt = Fake::default();
+        bind_terminal(&state, "scout");
+        let term = working_thread(&state, &rt, "scout").await;
+        let plain = working_thread(&state, &rt, "ledger").await;
+        assert_eq!(interrupt_orphaned_turns(&state.db), 1);
+        assert_eq!(thread_routes::load_view(&state.db, &term.id).unwrap().unwrap().status, "working", "the pane still has it");
+        assert_eq!(thread_routes::load_view(&state.db, &plain.id).unwrap().unwrap().status, "blocked");
+    }
+
+    fn project_rows(state: &Arc<AppState>) -> Vec<(String, Value)> {
+        let conn = state.db.connect().unwrap();
+        let mut stmt = conn.prepare("SELECT role, payload FROM project_messages WHERE project_id = 'p1' ORDER BY created_at").unwrap();
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, serde_json::from_str::<Value>(&r.get::<_, String>(1)?).unwrap()))).unwrap().filter_map(Result::ok).collect()
+    }
+
+    #[tokio::test]
+    async fn two_overlapping_batched_posts_make_one_plan() {
+        use crate::coordinator_queue::{enqueue, Window};
+        let state = setup("batch-one-plan").await;
+        let rt = Arc::new(Fake::default());
+        *rt.plan.lock().unwrap() = Some(json!({
+            "action": "plan", "reply": "One thread for both.",
+            "steps": [{"key": "a", "title": "Price the plans", "bot": "Scout", "fromMessages": [1, 2]}]
+        }).to_string());
+        // Wide enough that a loaded test run (the whole crate in parallel) can't close the batch
+        // between the two posts; the batch still closes on quiet well inside the poll below.
+        let window = Window { quiet: std::time::Duration::from_millis(1500), max: std::time::Duration::from_secs(5), max_messages: 8 };
+        let (m1, b1) = enqueue(&state.db, rt.clone(), "u", "p1", "price the plans", None, window).await.unwrap();
+        assert_eq!(m1["payload"]["batch"], "pending");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let (_, b2) = enqueue(&state.db, rt.clone(), "u", "p1", "and the annual discount", None, window).await.unwrap();
+        assert_eq!(b1, b2, "the second message joins the open batch");
+        let mut rows = vec![];
+        for _ in 0..200 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            rows = project_rows(&state);
+            if rows.iter().any(|(_, p)| p["kind"] == "fanout") { break; }
+        }
+        assert_eq!(*rt.plan_calls.lock().unwrap(), 1, "one planner call for the batch");
+        let fanouts: Vec<_> = rows.iter().filter(|(_, p)| p["kind"] == "fanout").collect();
+        assert_eq!(fanouts.len(), 1);
+        assert_eq!(fanouts[0].1["tasks"][0]["fromMessages"], json!([1, 2]));
+        assert!(rows.iter().all(|(_, p)| p["kind"] != "working"), "the working message is replaced by the reply");
+        assert!(rows.iter().filter(|(r, _)| r == "user").all(|(_, p)| p["batch"] == "planned"));
+    }
+
+    #[tokio::test]
+    async fn a_restart_leaves_a_note_for_pending_batched_messages() {
+        let state = setup("batch-restart").await;
+        add_message(&state.db, "p1", "u", "user", "never planned", json!({"batch": "pending"})).unwrap();
+        assert_eq!(crate::coordinator_queue::note_stranded_pending(&state.db), 1);
+        let rows = project_rows(&state);
+        assert!(rows.iter().any(|(r, p)| r == "coordinator" && p["kind"] == "restart_note"));
+        assert!(rows.iter().any(|(r, p)| r == "user" && p["batch"] == "interrupted"));
+        assert_eq!(crate::coordinator_queue::note_stranded_pending(&state.db), 0);
+    }
+
+    #[test]
+    fn al_resolves_to_the_project_worker_and_is_kept() {
+        let mut t = team();
+        t.push(TeamBot { id: "project-worker-p1".into(), name: "Project worker".into(), about: String::new(), kind: "subagent" });
+        let mut a = step("log", "Al", &["a"]);
+        a.from_messages = vec![2];
+        let v = validate_plan(&[step("a", "Scout", &[]), a], &t).unwrap();
+        assert_eq!(v[1].bot_id, "project-worker-p1");
+        assert!(validate_plan(&[step("log", "Al", &[])], &team()).unwrap_err().contains("not on the team"));
     }
 }

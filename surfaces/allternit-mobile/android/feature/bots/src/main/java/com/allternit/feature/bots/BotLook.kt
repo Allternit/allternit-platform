@@ -68,6 +68,7 @@ class BotLookModel {
 
     var phase by mutableStateOf(Phase.Loading); private set
     var height by mutableIntStateOf(420); private set
+    private var heightReported = false
     var avatar by mutableStateOf<JsonElement?>(null); private set
     /** The person changed the look (Edit keeps the saved avatar otherwise). */
     var dirty by mutableStateOf(false); private set
@@ -135,7 +136,13 @@ class BotLookModel {
                 busy = (o["busy"] as? JsonPrimitive)?.content == "true"
                 blocked = (o["blocked"] as? JsonPrimitive)?.content == "true"
             }
-            "height" -> (o["height"] as? JsonPrimitive)?.content?.toDoubleOrNull()?.takeIf { it > 0 }?.let { height = it.toInt() }
+            "height" -> (o["height"] as? JsonPrimitive)?.content?.toDoubleOrNull()?.takeIf { it > 0 }?.let {
+                // N18: Library / Describe / Photo / Initials report different heights; keep the tallest so
+                // the preview card never jumps when the tab changes.
+                val h = it.toInt()
+                height = if (heightReported) maxOf(height, h) else h
+                heightReported = true
+            }
             "error" -> error = o.str("message")?.takeIf { it.isNotEmpty() }
         }
     }

@@ -337,12 +337,28 @@ final class BotModeClient: @unchecked Sendable {
 
     /// Hands the main bot a request in a project (web coordinator.ts
     /// `sendToCoordinator`: `POST /api/v1/projects/:id/messages`).
-    func sendToCoordinator(projectId: String, text: String, workdir: String? = nil) async throws {
+    /// `attachments` are already-uploaded refs; omitted from the JSON when empty.
+    func sendToCoordinator(projectId: String, text: String, workdir: String? = nil, attachments: [AttachmentRef]? = nil) async throws {
         struct Body: Encodable {
             let text: String
             let workdir: String?
+            let attachments: [AttachmentRef]?
         }
-        try await client.post(path: "projects/\(Self.escape(projectId))/messages", body: Body(text: text, workdir: workdir))
+        try await client.post(path: "projects/\(Self.escape(projectId))/messages",
+                              body: Body(text: text, workdir: workdir, attachments: attachments?.isEmpty == false ? attachments : nil))
+    }
+
+    /// Batched send: `POST projects/:id/messages` with `batch: true`. The server answers
+    /// 202 `{userMessage, batchId}` and plans after a short quiet; a `working` message
+    /// then appears in the project's messages.
+    func sendToCoordinatorBatched(projectId: String, text: String, workdir: String? = nil) async throws -> ProjectBatchAck {
+        struct Body: Encodable {
+            let text: String
+            let batch: Bool
+            let workdir: String?
+        }
+        return try await client.gapRequest("POST", path: "projects/\(Self.escape(projectId))/messages",
+                                           body: Body(text: text, batch: true, workdir: workdir))
     }
 
     // MARK: Group chats (bot_group_routes.rs)
@@ -454,12 +470,13 @@ final class BotModeClient: @unchecked Sendable {
     /// (web native-agent-api.ts `sessionApi.sendMessage(id, { text })`:
     /// `POST /api/v1/agent-sessions/:id/messages`). Returns once the
     /// message is accepted; the reply streams in the chat.
-    func sendUserMessage(sessionId: String, text: String) async throws {
+    func sendUserMessage(sessionId: String, text: String, attachments: [AttachmentRef]? = nil) async throws {
         /// `time_zone` (IANA name): the runtime answers in the user's local time.
         struct Metadata: Encodable { let time_zone: String }
-        struct Body: Encodable { let text: String; let metadata: Metadata }
+        struct Body: Encodable { let text: String; let metadata: Metadata; let attachments: [AttachmentRef]? }
         try await client.post(path: "agent-sessions/\(Self.query(sessionId))/messages",
-                              body: Body(text: text, metadata: Metadata(time_zone: TimeZone.current.identifier)))
+                              body: Body(text: text, metadata: Metadata(time_zone: TimeZone.current.identifier),
+                                         attachments: attachments?.isEmpty == false ? attachments : nil))
     }
 
     // MARK: Pause all bots (runtime `GET`/`PUT /api/v1/bots/pause`)
@@ -577,5 +594,62 @@ final class BotModeClient: @unchecked Sendable {
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "&=+?")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+}
+
+// MARK: - Files on bot sends
+
+/// Uploads composer attachments for the bot routes that take `attachments`
+/// (`POST /api/v1/projects/:id/messages`, `/agent-sessions/:id/messages`, and
+/// the group chat's `/api/agent-chat`): each file goes to `POST /api/v1/uploads`
+/// and the send carries the returned refs. A failed upload throws, so the
+/// caller keeps the files and the text.
+@MainActor
+enum BotAttachmentUpload {
+    /// Mirrors the server's `MAX_MESSAGE_ATTACHMENTS`
+    /// (cmd/allternit-api gizzi_chat_stream.rs): it drops files past this many
+    /// without saying so, so the app stops the send instead.
+    nonisolated static let maxMessageAttachments = 10
+
+    enum Failure: LocalizedError {
+        case tooMany
+        case uploadFailed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .tooMany: return "You can send up to \(BotAttachmentUpload.maxMessageAttachments) files at once."
+            case .uploadFailed(let name): return "Couldn't upload \(name)."
+            }
+        }
+    }
+
+    /// Makes the composer's store upload each file as soon as it is attached.
+    static func bind(_ store: AttachmentStore) {
+        let client = AgentChatClient()
+        store.bind(AttachmentUploader(upload: { name, mediaType, data in
+            try await client.upload(name: name, mediaType: mediaType, dataBase64: data.base64EncodedString()).url
+        }))
+    }
+
+    /// The refs for `staged`, in order: reuses finished uploads, waits for ones in flight.
+    static func refs(for staged: [StagedAttachment], store: AttachmentStore) async throws -> [AttachmentRef] {
+        guard staged.count <= maxMessageAttachments else { throw Failure.tooMany }
+        var refs: [AttachmentRef] = []
+        for item in staged {
+            let url: String
+            do {
+                if store.isBound {
+                    url = try await store.uploadedURL(for: item)
+                } else {
+                    url = try await AgentChatClient().upload(name: item.filename, mediaType: item.mediaType,
+                                                             dataBase64: item.data.base64EncodedString()).url
+                }
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                throw Failure.uploadFailed(item.filename)
+            }
+            refs.append(AttachmentRef(url: url, dataBase64: nil, mediaType: item.mediaType, name: item.filename))
+        }
+        return refs
     }
 }

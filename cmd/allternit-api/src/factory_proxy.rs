@@ -50,6 +50,11 @@ pub fn set_self_base(base: String) {
     let _ = SELF_BASE.set(base);
 }
 
+/// This process's own loopback address, once startup recorded it.
+pub fn self_base() -> Option<String> {
+    SELF_BASE.get().cloned()
+}
+
 pub fn engine_url() -> String {
     std::env::var("ALLTERNIT_FACTORY_URL")
         .ok()

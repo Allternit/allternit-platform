@@ -24,6 +24,8 @@ struct ACIComputersPane: View {
     @ObservedObject private var auth = AuthManager.shared
     @State private var query = ""
     @State private var searching = false
+    /// View button: List or Grid for the computers, stored per view.
+    @AppStorage("allternit-overview-layout:phone:computers") private var layoutRaw = OverviewLayout.list.rawValue
     @State private var filterOpen = false
     @State private var barHidden = false
     @State private var statusFilter: StatusFilter = .all
@@ -94,12 +96,14 @@ struct ACIComputersPane: View {
             .refreshable { await relay.refresh() }
             .tracksScrollForHide($barHidden)
             .phoneTopSearch(active: $searching, query: $query, placeholder: "Search computers")
+            // The docked title sits between ☰ and the three-icon capsule.
+            .phoneToolbarDock(icons: 3)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(round: true, onOpen: onMenu)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Search, then an empty 44 pt slot for the Filter overlay.
+                    // Search, Filter (its menu is the overlay below), then View.
                     HStack(spacing: 8) {
                         Button {
                             Haptics.light()
@@ -114,7 +118,10 @@ struct ACIComputersPane: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Search computers")
-                        Color.clear.frame(width: 44, height: 44)
+                        PhoneFilterSlotButton(open: $filterOpen, activeIcon: statusFilter == .all ? nil : statusFilter.icon,
+                                              accessibilityLabelText: "Filter computers")
+                        PhoneViewButton(raw: $layoutRaw, fallback: .list, options: [.list, .grid])
+                            .frame(width: 44, height: 44)
                     }
                 }
             }
@@ -127,7 +134,7 @@ struct ACIComputersPane: View {
         .overlay {
             if !(searching || !query.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: statusFilter == .all ? nil : statusFilter.icon,
-                                accessibilityLabelText: "Filter computers") {
+                                accessibilityLabelText: "Filter computers", inHeader: true) {
                     PhoneFilterGroupTitle(title: "Status")
                     ForEach(StatusFilter.allCases, id: \.self) { option in
                         PhoneFilterRow(title: option.label, icon: option.icon, selected: statusFilter == option) {
@@ -203,9 +210,15 @@ struct ACIComputersPane: View {
             .padding(.vertical, 32)
             .accessibilityElement(children: .combine)
         } else {
-            VStack(spacing: 10) {
-                ForEach(shownDevices) { device in
-                    computerRow(device)
+            Group {
+                if (OverviewLayout(stored: layoutRaw) ?? .list) == .grid {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)], spacing: 12) {
+                        ForEach(shownDevices) { device in computerRow(device) }
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        ForEach(shownDevices) { device in computerRow(device) }
+                    }
                 }
             }
             .accessibilityLabel("Your computers")

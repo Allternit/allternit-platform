@@ -73,6 +73,11 @@ impl CiService {
     pub fn new(db: DbHandle) -> Self {
         Self::at(db, "https://api.github.com".into())
     }
+    /// Tests elsewhere in the crate (project actions) fake the GitHub HTTP edge here.
+    #[cfg(test)]
+    pub(crate) fn with_origin(db: DbHandle, origin: String) -> Self {
+        Self::at(db, origin)
+    }
     fn at(db: DbHandle, origin: String) -> Self {
         Self {
             db,
@@ -409,6 +414,12 @@ fn credential(
 /// The user's own GitHub token (first connected account), or None. Same
 /// lookup as `credential`, without HTTP errors, for background reconcile.
 pub fn user_token(db: &DbHandle, user: &str) -> Option<String> {
+    user_credential(db, user).map(|(_, token)| token)
+}
+/// `(connection id, token)` of the user's first connected GitHub account, or
+/// None (project actions: 409 `github_not_connected`). `prepare`/`execute`
+/// bind a review to this connection id.
+pub fn user_credential(db: &DbHandle, user: &str) -> Option<(String, String)> {
     let conn = db.connect().ok()?;
     let rows = crate::connector_routes::load_accounts(&conn, "github", user).ok()?;
     let row = crate::connector_routes::pick_account(&rows, None, None).ok()??;
@@ -419,7 +430,7 @@ pub fn user_token(db: &DbHandle, user: &str) -> Option<String> {
         .query_row("SELECT COALESCE(access_token,'') FROM connector_connections WHERE id=?1", params![row.id], |r| r.get(0))
         .ok()?;
     let token = crate::token_crypto::open(&sealed);
-    (!token.is_empty()).then_some(token)
+    (!token.is_empty()).then(|| (row.id.clone(), token))
 }
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -470,13 +481,22 @@ async fn review_route(
 struct Confirmation {
     approval_id: String,
 }
+/// Person only (PLAN decision 3): a write to GitHub needs the signed-in owner
+/// (`InteractiveOwner`, a Clerk session), never an access, OAuth or admin token.
 async fn execute_route(
     State(s): State<Arc<AppState>>,
     h: HeaderMap,
+    human: Option<axum::Extension<crate::auth::InteractiveOwner>>,
     Path((o, r, n)): Path<(String, String, u64)>,
     Query(a): Query<Account>,
     Json(body): Json<Confirmation>,
 ) -> Result<Json<Value>, Error> {
+    if human.is_none() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({"error":"person_required","message":"Approve in the app. Only the signed-in person can run this."})),
+        ));
+    }
     let repo = repository(&o, &r, n)?;
     let (user, c, t) = credential(&s, &h, &a)?;
     Ok(Json(
@@ -769,5 +789,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    #[tokio::test]
+    async fn execute_needs_the_signed_in_person() {
+        use tower::ServiceExt;
+        let temp = tempfile::tempdir().unwrap();
+        let state = crate::test_helpers::app_state(temp.path()).await;
+        let response = router()
+            .with_state(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/connectors/github/ci/acme/app/128/execute")
+                    .header("x-allternit-user-id", "user-a")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"approvalId":"r1"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"], "person_required");
     }
 }

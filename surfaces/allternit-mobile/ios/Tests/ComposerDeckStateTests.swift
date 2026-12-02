@@ -13,7 +13,7 @@ final class ComposerDeckStateTests: XCTestCase {
     }
 
     func testDefaultsKey() {
-        XCTAssertEqual(deckFoldedDefaultsKey, "allternit.composer.deckFolded")
+        XCTAssertEqual(deckFoldedDefaultsKey, "allternit.composer.deckFolded.v2")
     }
 
     func testSwipeUp24Opens() {

@@ -1126,6 +1126,11 @@ export const AgentCompatRoutes = () =>
             }
             return
           }
+          if (type === "session.model_switch") {
+            // A live terminal session switching its model (TerminalLive.ModelSwitch).
+            push({ type: "model_switch", messageId: msgID, ...props })
+            return
+          }
           if (type === "todo.updated") {
             // The session's plan changed (todowrite, Claude Code TodoWrite,
             // Codex / ACP plans) → one normalized `plan` frame.

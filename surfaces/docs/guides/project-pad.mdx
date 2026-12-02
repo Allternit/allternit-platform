@@ -61,6 +61,14 @@ Editing the pad switches the project from a Style to the free grid.
 
 Notes, links, checklist items and quick actions are edited on the tile itself. Links open in a new tab. Notes are plain text.
 
+## Start a project
+
+The top of the Projects view opens with **Start a project**. It sits above your list and replaces nothing in it.
+
+- **The picture.** The A:// cells spring into a folder, then Files, Chats, Tasks and Artifacts fly in. After about two and a half seconds the folder shrinks into the header and each part stretches into its own row. With Reduce Motion on, you see the finished picture.
+- **The prompt.** Type what the project is, or tap an idea the prompt types for you. The folder tab takes the name you typed. Choose **Start** and the project is created the same way as **New** creates one.
+- **Start from a template.** Pick one of the five built-in project templates (Launch, Client work, Build, Research, Launchpad). Each card shows its tiles. The new project opens with that pad. See [Templates](#templates).
+
 ## Templates
 
 A template is a starting set of tiles. Pick one under **Customize → Templates**. Allternit has five:
@@ -100,14 +108,16 @@ If two devices edit the same pad within a second, the last save wins.
 
 ## Phone and iPhone
 
-On ai.allternit.com and the m.allternit.com app the pad has two columns, and controls are at least 44 pixels tall. **Customize** opens as a bottom sheet. There is no preview pane in **List**. Edit buttons stay on each tile.
+On ai.allternit.com and the m.allternit.com app the pad has two columns, and controls are at least 44 pixels tall. **Customize** opens as a full-screen workspace pane with Back and a section picker. There is no preview pane in **List**. Edit buttons stay on each tile.
 
 The iPhone app shows the same covers and pad inside a project. **Edit** opens a sheet with a list: move, delete and a size picker for each tile. It does not use free drag. The iPhone app adds no new tab. Project folder looks are set from the project's menu.
 
-The Android app is the m.allternit.com app, so it matches the phone layout.
+The Android app is native Jetpack Compose. It uses its native project and customization screens; the separate m.allternit.com PWA uses the shared web phone layout.
 
 ## Gizzi Code
 
 A terminal has no tiles. `/projects` in Gizzi Code opens a project and prints its notes, checklist, links and latest thread titles as text. A project with no pad prints "No pad yet". Covers do not apply.
 
 See [Customize project and folder icons](/guides/project-appearance) for covers and [Project appearance contracts](/architecture/project-appearance) for the API.
+
+For the grouped controls and pane behavior, see [Customize a project](/guides/project-customize).

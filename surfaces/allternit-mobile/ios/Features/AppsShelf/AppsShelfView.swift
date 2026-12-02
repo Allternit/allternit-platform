@@ -8,6 +8,23 @@ struct AppsShelfView: View {
     @StateObject private var model = AppsShelfModel()
     @State private var opened: OpenedApp?
     @State private var stopping: AppsShareLink?
+    /// Inside the MCP Apps docking page: no scroll view of its own.
+    var embedded = false
+    /// Search text (lowercased), the Filter's section and the View layout.
+    var query = ""
+    var show: Show = .all
+    var grid = false
+
+    enum Show: String, CaseIterable {
+        case all, yours, servers
+        var label: String {
+            switch self {
+            case .all: return "All apps"
+            case .yours: return "Made by you / your org"
+            case .servers: return "From a connected server"
+            }
+        }
+    }
 
     struct OpenedApp: Identifiable {
         let url: URL
@@ -16,13 +33,19 @@ struct AppsShelfView: View {
     }
 
     var body: some View {
-        ScrollView {
-            content
-                .padding(.horizontal, 16)
-                .padding(.vertical, 16)
+        Group {
+            if embedded {
+                content.padding(.vertical, 16)
+            } else {
+                ScrollView {
+                    content
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 16)
+                }
+                .refreshable { await model.refresh() }
+            }
         }
         .background(Color("BgPrimary"))
-        .refreshable { await model.refresh() }
         .task { await model.refresh() }
         .sheet(item: $model.consent) { request in
             AppsConsentSheet(request: request,
@@ -73,15 +96,23 @@ struct AppsShelfView: View {
                     .background(Color("FillNeutral"))
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                section("Made by you / your org", rows: model.yours, art: .apps,
-                        emptyTitle: "No apps yet",
-                        empty: "Apps you make, or your org shares, show up here.")
-                section("From a connected server", rows: model.servers, art: .network,
-                        emptyTitle: "No server apps",
-                        empty: "Connect an MCP server and its apps show up here.")
-                shareList
+                if show != .servers {
+                    section("Made by you / your org", rows: matching(model.yours), art: .apps,
+                            emptyTitle: "No apps yet",
+                            empty: "Apps you make, or your org shares, show up here.")
+                }
+                if show != .yours {
+                    section("From a connected server", rows: matching(model.servers), art: .network,
+                            emptyTitle: "No server apps",
+                            empty: "Connect an MCP server and its apps show up here.")
+                }
+                if show == .all && query.isEmpty { shareList }
             }
         }
+    }
+
+    private func matching(_ rows: [AppsShelfRow]) -> [AppsShelfRow] {
+        query.isEmpty ? rows : rows.filter { $0.name.lowercased().contains(query) }
     }
 
     private func section(_ title: String, rows: [AppsShelfRow], art: EmptyArtKind, emptyTitle: String, empty: String) -> some View {
@@ -91,12 +122,15 @@ struct AppsShelfView: View {
             if rows.isEmpty {
                 EmptyRowCard(art: art, title: emptyTitle, hint: empty)
             } else {
-                ForEach(rows) { row in
-                    AppsShelfRowView(row: row, busy: model.busy.contains(row.id),
-                                     onOpen: { open(row) },
-                                     onInstall: { model.requestInstall(row) },
-                                     onPin: { Task { await model.togglePin(row) } },
-                                     onRemove: { Task { await model.uninstall(row) } })
+                LazyVGrid(columns: grid ? [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)] : [GridItem(.flexible())],
+                          spacing: 10) {
+                    ForEach(rows) { row in
+                        AppsShelfRowView(row: row, busy: model.busy.contains(row.id),
+                                         onOpen: { open(row) },
+                                         onInstall: { model.requestInstall(row) },
+                                         onPin: { Task { await model.togglePin(row) } },
+                                         onRemove: { Task { await model.uninstall(row) } })
+                    }
                 }
             }
         }

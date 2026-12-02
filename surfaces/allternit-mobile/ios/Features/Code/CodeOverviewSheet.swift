@@ -3,19 +3,26 @@ import SwiftUI
 /// Code threads have one screen: `CodeSessionsOverview`.
 /// The Code header's sessions button: a task list, opening the sessions
 /// overview (open threads, and the way to Terminal and Shell).
+/// Home and Bots use the same icon for their sessions views (batch 2).
 struct CodeSessionsButton: View {
     var tint: Color = Color("TextPrimary")
+    var label: String = "Code sessions"
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
             Image(systemName: "checklist")
                 .font(.system(size: 18))
                 .foregroundColor(tint)
-                .frame(width: 44, height: 44)
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Code sessions")
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("phoneSessionsButton")
     }
 }
 
@@ -92,6 +99,7 @@ struct CodeSessionsOverview: View {
     @State private var searching = false
     @State private var filterOpen = false
     @State private var previews: [String: [MessageRecordPreview]] = [:]
+    @State private var chatPhaseTick = 0
     @State private var sheet: Sheet? = nil
     @State private var didApplyOpening = false
 
@@ -210,7 +218,7 @@ struct CodeSessionsOverview: View {
         let items = q.isEmpty ? result.items : result.items.filter { ($0.name ?? "").lowercased().contains(q) }
         return ZStack(alignment: .top) {
             // The block title docks into the header, 12 pt after the back button, as the list scrolls (A1).
-            DockingTitleList(title: "Code sessions",
+            DockingTitleList(title: "Sessions",
                              chrome: .overlay(barCenter: windowSafeTop + 30, leading: CodeGlassRoundButton.dockLeading)) {
                 computersSection
                 if onOpenTerminal != nil {
@@ -241,7 +249,7 @@ struct CodeSessionsOverview: View {
                         case .deck:
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(spacing: 12) {
-                                    ForEach(items) { sessionCell($0, tall: true).frame(width: OverviewDeck.width, height: 366) }
+                                    ForEach(items) { sessionCell($0, tall: true).frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight) }
                                 }
                                 .padding(.vertical, 8)
                                 .scrollTargetLayout()
@@ -256,6 +264,8 @@ struct CodeSessionsOverview: View {
                 Color.clear.frame(height: 72).plainCodeRow()
             }
             .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: searchOpen ? 0 : 60) }
+            // The docked title stops left of the capsule (12 pt inset + 3 icons).
+            .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await onRefresh()
@@ -272,11 +282,13 @@ struct CodeSessionsOverview: View {
         }
         .overlay {
             if !searchOpen {
-                PhoneFilterMenu(open: $filterOpen, activeIcon: filterIcon(filter), accessibilityLabelText: "Filter code sessions") {
+                // Drops from the capsule (12 pt inset), right-aligned, under
+                // the header row: never over the block title (night N8).
+                PhoneFilterMenu(open: $filterOpen, activeIcon: filterIcon(filter), accessibilityLabelText: "Filter code sessions",
+                                inHeader: true, headerTrailing: 12) {
                     filterMenuRows(counts: result.counts)
                 }
                 .padding(.top, 8)
-                .padding(.trailing, -2)
             }
         }
         // Poll the computer's terminals only while this screen is up and the
@@ -378,27 +390,23 @@ struct CodeSessionsOverview: View {
         return name.isEmpty ? "On your computer" : "On \(name)"
     }
 
-    /// Back, then plain search and an empty 44 pt slot: the Filter button is
-    /// the overlay on the screen so its menu can grow out of it (as on
-    /// Artifacts).
+    /// Batch 2 standard header: ‹ back, then the capsule Search · Filter ·
+    /// View. Filter is a flat capsule icon; its menu is the `PhoneFilterMenu`
+    /// overlay, which drops from the capsule under this row.
     private var header: some View {
         HStack(spacing: 8) {
             CodeGlassRoundButton(icon: "chevron.left", label: "Back to Code", action: onClose)
             Spacer()
-            Button {
-                Haptics.light()
-                filterOpen = false
-                searching = true
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 17))
-                    .foregroundColor(Color("TextPrimary"))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
+            PhoneHeaderCapsule {
+                PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search code") {
+                    filterOpen = false
+                    searching = true
+                }
+                PhoneFilterSlotButton(open: $filterOpen, activeIcon: filterIcon(filter),
+                                      accessibilityLabelText: "Filter code sessions",
+                                      width: PhoneHeaderMetrics.capsuleIcon)
+                PhoneViewButton(raw: $layoutRaw, fallback: .list)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Search code")
-            Color.clear.frame(width: 44, height: 44)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
@@ -417,8 +425,8 @@ struct CodeSessionsOverview: View {
         }
     }
 
-    /// The Filter menu's rows: Status (with counts), Show: Scheduled tasks,
-    /// and View (List · Grid · Deck), the old sliders popover's rows.
+    /// The Filter menu's rows: Status (with counts) and Show: Scheduled tasks.
+    /// List · Grid · Deck is the capsule's View button.
     @ViewBuilder
     private func filterMenuRows(counts: CodeSessionFilterCounts) -> some View {
         PhoneFilterGroupTitle(title: "Status")
@@ -431,10 +439,6 @@ struct CodeSessionsOverview: View {
             filterOpen = false
             go(.scheduled)
         }
-        PhoneFilterGroupTitle(title: "View")
-        OverviewLayoutSwitch(raw: $layoutRaw, fallback: .list)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 4)
     }
 
     /// A Grid / Deck card; press and hold the card to delete.
@@ -453,7 +457,7 @@ struct CodeSessionsOverview: View {
                     Text(title)
                         .font(.system(size: tall ? 15.5 : 13, weight: .semibold))
                         .foregroundColor(Color("TextPrimary"))
-                        .lineLimit(1)
+                        .lineLimit(2)
                     Spacer(minLength: 4)
                     if s != .archived {
                         Menu {
@@ -488,35 +492,21 @@ struct CodeSessionsOverview: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .task(id: session.id) { await loadPreview(session) }
+        .task(id: "\(session.id)@\(session.updatedAt ?? "")") {
+            await SessionHoldPreviewStore.shared.load(session.id, version: session.updatedAt)
+            chatPhaseTick += 1
+            await loadPreview(session)
+        }
     }
 
+    /// FEEDBACK 45 (based on #3446): the session's latest lines as a mini
+    /// chat, never blank ("No messages yet" when it has none). Code sessions
+    /// carry no terminal output on the card, so the chat is the preview.
     @ViewBuilder
     private func cardPreview(for session: AgentSession, tall: Bool) -> some View {
-        let lines = previews[session.id] ?? []
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(lines) { line in
-                if line.isUser {
-                    HStack {
-                        Spacer(minLength: 16)
-                        Text(line.text)
-                            .font(.system(size: tall ? 12 : 10))
-                            .foregroundColor(Color("TextPrimary"))
-                            .lineLimit(2)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color("BgTertiary"))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
-                } else {
-                    Text(line.text)
-                        .font(.system(size: tall ? 13 : 10))
-                        .foregroundColor(Color("TextSecondary"))
-                        .lineLimit(tall ? nil : 5)
-                }
-            }
-        }
-        .mask(LinearGradient(colors: [.black, .black, .black.opacity(0.2)], startPoint: .top, endPoint: .bottom))
+        SessionMiniChat(phase: SessionHoldPreviewStore.shared.phase(session.id),
+                        maxLines: tall ? 6 : 3, assistantLines: tall ? 4 : 2)
+            .id(chatPhaseTick)
     }
 
     /// The card's last exchange: the newest user message and the reply after it.
@@ -547,14 +537,16 @@ struct CodeSessionsOverview: View {
 
     // MARK: Computers
 
+    private var codeComputers: [RelayRuntimeDevice] { CodeComputers.list(relay.devices) }
+
     @ViewBuilder
     private var computersSection: some View {
         Section {
-            if relay.devices.isEmpty {
+            if codeComputers.isEmpty {
                 FriendlyInlineStateView(title: "No computers yet", actionTitle: "Connect", action: { sheet = .connect }, art: .connectScene)
                 .plainCodeRow()
             } else {
-                ForEach(relay.devices) { device in
+                ForEach(codeComputers) { device in
                     computerRow(device)
                 }
             }
@@ -717,31 +709,6 @@ struct CodeSessionStatusIcon: View {
                 .strokeBorder(Color("TextTertiary"), lineWidth: 1.5)
                 .frame(width: 10, height: 10)
         }
-    }
-}
-
-/// The floating glass action at the bottom ("+ New session", "+ New task").
-struct CodeFloatingAction: View {
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: {
-            Haptics.light()
-            action()
-        }) {
-            HStack(spacing: 6) {
-                Image(systemName: "plus").font(.system(size: 14, weight: .bold))
-                Text(label).font(.system(size: 15, weight: .semibold))
-            }
-            .foregroundColor(Color("TextPrimary"))
-            .padding(.horizontal, 20)
-            .frame(height: 48)
-            .glassSurface(cornerRadius: 24)
-            .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -967,8 +934,7 @@ EmptyBox(icon: "clock", title: "No scheduled tasks",
             }
         }
         .overlay(alignment: .bottom) {
-            CodeFloatingAction(label: "New task") { creating = true }
-                .padding(.bottom, 12)
+            PhoneNewPill(title: "New task") { creating = true }
         }
         .task {
             await store.refresh()
@@ -1002,3 +968,18 @@ EmptyBox(icon: "clock", title: "No scheduled tasks",
     }
 }
 
+/// The computers Code can run on, shared by the Code overview's Computers
+/// section and the composer's environment sheet ("Runs on"): one row per
+/// device id, and never a phone (the iPhone in hand is not a computer for Code).
+enum CodeComputers {
+    static func list(_ devices: [RelayRuntimeDevice]) -> [RelayRuntimeDevice] {
+        var seen = Set<String>()
+        return devices.filter { device in
+            let platform = (device.platform ?? "").lowercased()
+            let label = "\(device.name) \(device.hostname ?? "")".lowercased()
+            let isPhone = ["ios", "ipados", "iphone", "ipad", "android"].contains(platform)
+                || label.contains("iphone") || label.contains("ipad")
+            return !isPhone && seen.insert(device.id).inserted
+        }
+    }
+}

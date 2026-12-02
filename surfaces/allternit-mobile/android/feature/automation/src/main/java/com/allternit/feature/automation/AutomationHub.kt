@@ -1,6 +1,7 @@
 package com.allternit.feature.automation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +69,14 @@ import com.allternit.core.design.TabPage
 import com.allternit.core.design.wrapLines
 import com.allternit.core.design.SectionLabel as PolishSectionLabel
 import com.allternit.feature.artifacts.glassSurface
+import com.allternit.feature.artifacts.LibraryHeader
+import com.allternit.feature.artifacts.LibraryIconButton
+import com.allternit.feature.artifacts.LibraryFilterMenu
+import com.allternit.feature.artifacts.LibraryFilterRow
+import com.allternit.feature.artifacts.LibraryFilterTitle
+import com.allternit.feature.artifacts.LibraryNewPill
+import com.allternit.feature.artifacts.LibraryTopSearch
+import com.allternit.feature.artifacts.PillRow
 import com.allternit.feature.artifacts.LibrarySearchField
 import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
@@ -93,7 +102,23 @@ class AutomationHost(
     val introStore: IntroSeenStore? = null,
 )
 
-private enum class Top(val label: String) { Scheduled("Scheduled"), Board("Board") }
+private enum class Top(val label: String) { Scheduled("Scheduled"), Board("Board"), Templates("Templates") }
+
+/** A starter for the New task sheet (Desktop's TASK_TEMPLATES, name, description and prompt word for word; custom-task left out as on web). */
+private class TaskTemplate(val name: String, val line: String, val type: TaskType, val icon: Int, val instruction: String)
+private val TEMPLATES = listOf(
+    TaskTemplate("Review Recent Code", "Review recent commits and provide feedback", TaskType.Routine, DesignR.drawable.ph_code, "Review the recent code changes and provide constructive feedback:"),
+    TaskTemplate("Update Documentation", "Generate or update docs from code changes", TaskType.Routine, DesignR.drawable.ph_file_text, "Review recent code changes and update the documentation accordingly:"),
+    TaskTemplate("Check Dependencies", "Check for outdated or vulnerable dependencies", TaskType.Routine, DesignR.drawable.ph_shield, "Check the project dependencies and report on status:"),
+    TaskTemplate("Summarize Activity", "Summarize recent project activity for stakeholders", TaskType.Routine, DesignR.drawable.ph_chart_bar, "Summarize the recent project activity for stakeholders:"),
+    TaskTemplate("Monitor & Alert", "Monitor metrics/logs and alert on conditions", TaskType.Routine, DesignR.drawable.ph_gear, "Monitor the specified metrics and report any issues:"),
+    TaskTemplate("Organize Files", "Auto-organize files based on rules", TaskType.Routine, DesignR.drawable.ph_file_text, "Organize files according to the specified rules:"),
+    TaskTemplate("Content Curation", "Find and summarize relevant content", TaskType.Routine, DesignR.drawable.ph_magnifying_glass, "Search for and summarize relevant content on the topic:"),
+    TaskTemplate("Prepare PR Summary", "Generate PR description from branch changes", TaskType.Routine, DesignR.drawable.ph_code, "Review the branch changes and prepare a comprehensive PR summary:"),
+    TaskTemplate("Smart Project Backup", "Intelligent backup of important project files", TaskType.Routine, DesignR.drawable.ph_archive, "Create a backup of the project, prioritizing important files:"),
+)
+/** SPEC batch 2 section 4: the one pill row, by state. */
+private enum class StatePill(val label: String) { All("All"), Scheduled("Scheduled"), Running("Running"), Paused("Paused") }
 /** Icons follow iOS TaskTab.icon (calendar check, target, clock, repeat, cpu). */
 private enum class TaskTab(val label: String, val type: TaskType?, val icon: Int) {
     All("All", null, DesignR.drawable.ph_calendar_check),
@@ -102,11 +127,12 @@ private enum class TaskTab(val label: String, val type: TaskType?, val icon: Int
     Loops("Loops", TaskType.Loop, DesignR.drawable.ph_repeat),
     Heartbeats("Agent Heartbeats", TaskType.Heartbeat, DesignR.drawable.ph_cpu),
 }
-internal enum class RoutinesView(val label: String) { List("List"), Graph("Graph"), Calendar("Calendar") }
+/** FEEDBACK 48: View is one button that cycles List, Grid, Deck, Graph, Calendar (iOS AutomationTasksPhoneView). */
+internal enum class RoutinesView(val label: String) { List("List"), Grid("Grid"), Deck("Deck"), Graph("Graph"), Calendar("Calendar") }
 private enum class TaskSort(val label: String) { Date("Date"), Name("Name"), Type("Type") }
 
+/** FEEDBACK 48: the dot-word title reads AUTOMATION TASKS again. */
 private const val PAGE_TITLE = "Automation Tasks"
-private const val PAGE_LINE = "Goals, routines and loops that run on your computer and report back."
 private const val HEADER_HEIGHT = 52
 
 /** The drawer's Automation Tasks row (iOS AutomationTasksPhoneView; the Scheduled / Board pair is iOS's Tasks bar). */
@@ -122,8 +148,11 @@ fun AutomationRoot(host: AutomationHost) {
     var sort by remember { mutableStateOf(TaskSort.Date) }
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+    var pill by remember { mutableStateOf(StatePill.All) }
+    var filterOpen by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<AutoTask?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var template by remember { mutableStateOf<TaskTemplate?>(null) }
     var slotCron by remember { mutableStateOf<String?>(null) }
     var local by remember { mutableStateOf(false) }
     var hbAgent by remember { mutableStateOf<String?>(null) }
@@ -149,8 +178,8 @@ fun AutomationRoot(host: AutomationHost) {
     val titleTop = statusTop + HEADER_HEIGHT.dp + 4.dp
     val titleLines = remember { wrapLines(PAGE_TITLE).size }
     val titleHeight = (titleLines * DockSpec.BH + (titleLines - 1) * 0.36f * DockSpec.BH).dp
-    val newTask = { slotCron = null; creating = true }
-    val listMode = view == RoutinesView.List || tab == TaskTab.Goals
+    val newTask = { slotCron = null; template = null; creating = true }
+    val listMode = view != RoutinesView.Calendar || tab == TaskTab.Goals
 
     Box(Modifier.fillMaxSize().background(c.bgPrimary).testTag("automationHub")) {
         PullToRefreshBox(
@@ -163,32 +192,28 @@ fun AutomationRoot(host: AutomationHost) {
                 contentPadding = PaddingValues(top = titleTop, bottom = 96.dp),
             ) {
                 item("page") {
-                    TabPage(
-                        description = PAGE_LINE,
-                        title = { Spacer(Modifier.fillMaxWidth().height(titleHeight).semantics { heading(); contentDescription = PAGE_TITLE }) },
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (host.signedIn && store.noComputer) NoComputerState(onRetry = { scope.launch { store.load() } })
-                            if (host.signedIn) SlidingSegmented(Top.entries.map { it.label }, top.ordinal, { top = Top.entries[it] }, Modifier.testTag("automationTop"), itemTag = { "automationTop" + Top.entries[it].name })
-                            if (host.signedIn && top == Top.Scheduled) {
-                                FilterPills(
-                                    TaskTab.entries.map { t -> t.label + (t.type?.let { ty -> " " + store.of(ty).size } ?: if (store.tasks.isNotEmpty()) " " + store.tasks.size else "") },
-                                    tab.ordinal, { tab = TaskTab.entries[it] }, Modifier.testTag("automationTabs"),
-                                    itemTag = { "automationTab" + TaskTab.entries[it].name },
-                                    icon = { TaskTab.entries[it].icon },
-                                )
-                                if (tab != TaskTab.Goals) SlidingSegmented(RoutinesView.entries.map { it.label }, view.ordinal, { view = RoutinesView.entries[it] }, Modifier.testTag("automationViews"), itemTag = { "automationView" + RoutinesView.entries[it].name })
-                                if (listMode) {
-                                    if (searchOpen || query.isNotEmpty()) LibrarySearchField(query, "Search tasks", "automationSearch") { query = it }
-                                    FilterPills(TaskSort.entries.map { "Sort: " + it.label }, sort.ordinal, { sort = TaskSort.entries[it] }, Modifier.testTag("automationSort"), itemTag = { "automationSort" + TaskSort.entries[it].name })
-                                }
-                            }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Spacer(Modifier.fillMaxWidth().height(titleHeight).semantics { heading(); contentDescription = PAGE_TITLE })
+                        if (host.signedIn && top == Top.Scheduled) {
+                            AutomationHybridHero(
+                                onCreate = { text -> slotCron = null; template = TaskTemplate("", "", TaskType.Routine, DesignR.drawable.ph_clock, text); creating = true },
+                                onTemplate = { h -> slotCron = null; template = TEMPLATES.firstOrNull { it.name == h.name }; creating = true },
+                            )
+                            PillRow(StatePill.entries, pill, { it.label }, { "automationPill" + it.name }, Modifier.testTag("automationTabs")) { pill = it }
+                            if (store.noComputer) NoComputerLine(store.tasks.size, onConnect = { scope.launch { store.load() } })
                         }
-                        if (host.signedIn && top == Top.Scheduled && listMode) PolishSectionLabel("Your tasks")
                     }
                 }
                 val shown = run {
-                    val base = store.tasks.filter { tab.type == null || it.type == tab.type }.filter { query.isBlank() || it.name.contains(query, true) || it.instruction.contains(query, true) }
+                    val base = store.tasks.filter { tab.type == null || it.type == tab.type }.filter { t ->
+                        val running = store.live[t.id]?.running == true || t.key in store.runningKeys
+                        when (pill) {
+                            StatePill.All -> true
+                            StatePill.Running -> running
+                            StatePill.Paused -> !t.isActive
+                            StatePill.Scheduled -> t.isActive && !running
+                        }
+                    }.filter { query.isBlank() || it.name.contains(query, true) || it.instruction.contains(query, true) }
                     when (sort) {
                         TaskSort.Name -> base.sortedBy { it.name.lowercase() }
                         TaskSort.Type -> base.sortedBy { it.type.ordinal }
@@ -197,19 +222,32 @@ fun AutomationRoot(host: AutomationHost) {
                 }
                 when {
                     !host.signedIn -> item("signedOut") { EmptyState("Sign in to see your automations", "Routines, goals and loops run on your bots, so they belong to your account.", Modifier.padding(horizontal = 20.dp), "Sign in", host.openSignIn) }
+                    top == Top.Templates -> items(TEMPLATES, key = { "tpl" + it.name }) { t ->
+                        Box(Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) { TemplateCard(t) { slotCron = null; template = t; creating = true } }
+                    }
                     top == Top.Board -> item("board") { Box(Modifier.fillParentMaxHeight()) { TasksBoardScreen(host, onScheduled = { top = Top.Scheduled }) } }
                     else -> {
                         store.actionError?.let { err -> item("actionError") { Text(err, color = com.allternit.core.design.AllternitStatic.StatusError, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).testTag("automationActionError")) } }
                         when {
                             store.loading && !store.loaded -> item("loading") { Box(Modifier.fillParentMaxHeight(0.5f)) { Loading() } }
-                            store.noComputer -> item("noComputerEmpty") { Column { PolishSectionLabel("Your tasks", Modifier.padding(horizontal = 14.dp)); NoTasksBox(null, null, null) } }
+                            store.noComputer -> item("noComputerEmpty") { NoTasksBox(null, null, null) }
                             store.error != null && store.tasks.isEmpty() -> item("error") { ErrorState("Couldn't load your automations", store.error.orEmpty(), { scope.launch { store.load() } }) }
                             tab == TaskTab.Heartbeats && view == RoutinesView.List -> item("heartbeats") { Box(Modifier.fillParentMaxHeight()) { HeartbeatsTab(store, hbAgent) { hbAgent = it } } }
-                            view == RoutinesView.Graph && tab != TaskTab.Goals -> item("graph") { Box(Modifier.fillParentMaxHeight()) { AutomationGraph(store, shown.filter { it.type != TaskType.Goal }, tab == TaskTab.All, onOpen = { selected = it }) } }
+                            view == RoutinesView.Graph -> item("graph") {
+                                Box(Modifier.fillParentMaxHeight()) {
+                                    AutomationGraph(store, if (tab == TaskTab.Goals) shown else shown.filter { it.type != TaskType.Goal }, all = tab == TaskTab.All, onOpen = { selected = it })
+                                }
+                            }
                             view == RoutinesView.Calendar && tab != TaskTab.Goals -> item("calendar") { Box(Modifier.fillParentMaxHeight()) { AutomationCalendar(store, shown.filter { it.type != TaskType.Goal }, onOpen = { selected = it }, onNewAt = { cron -> slotCron = cron; creating = true }) } }
                             shown.isEmpty() -> item("empty") { NoTasksBox(tab.type, query.ifBlank { null }, newTask) }
                             else -> {
-                                items(shown, key = { it.key }) { t -> Box(Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) { TaskCard(store, t, onOpen = { selected = t }) } }
+                                if (view == RoutinesView.Deck) item("deck") { TaskDeck(store, shown, onOpen = { selected = it }) }
+                                else if (view == RoutinesView.Grid) items(shown.chunked(2), key = { row -> row.first().key }) { row ->
+                                    Row(Modifier.padding(horizontal = 14.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        row.forEach { t -> Box(Modifier.weight(1f)) { TaskCard(store, t, onOpen = { selected = t }) } }
+                                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                } else items(shown, key = { it.key }) { t -> Box(Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) { TaskCard(store, t, onOpen = { selected = t }) } }
                                 item("local") { Box(Modifier.padding(horizontal = 6.dp)) { LocalLink { local = true } } }
                                 if (store.heartbeatsAway && (tab == TaskTab.Heartbeats || tab == TaskTab.All)) item("away") {
                                     Text("Agent heartbeats live on your computer. Connect it to see them here.", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
@@ -229,30 +267,37 @@ fun AutomationRoot(host: AutomationHost) {
             barCenter = statusTop + (HEADER_HEIGHT / 2).dp, top = titleTop,
         )
 
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().height(HEADER_HEIGHT.dp).padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Box(Modifier.dockLeadAnchor().glassSurface(CircleShape), contentAlignment = Alignment.Center) { host.menuButton() }
-            if (host.signedIn && top == Top.Scheduled && listMode) {
-                GlassCircleButton(
-                    onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" },
-                    contentDescription = "Search tasks", modifier = Modifier.testTag("automationSearchButton"),
-                ) { Icon(painterResource(DesignR.drawable.ph_magnifying_glass), null, tint = c.textPrimary, modifier = Modifier.size(18.dp)) }
-            }
+        // SPEC batch 2: the standard bar. Search opens the field at the top, in place of the bar (Cancel closes).
+        Box(Modifier.statusBarsPadding()) {
+            if (searchOpen) LibraryTopSearch(true, query, "Search tasks", "automationSearch", onCancel = { searchOpen = false; query = "" }) { query = it }
+            else LibraryHeader(
+                title = "", onBack = null, leading = { Box(Modifier.glassSurface(CircleShape), contentAlignment = Alignment.Center) { host.menuButton() } }, glass = true,
+                trailing = {
+                    if (host.signedIn) {
+                        LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search tasks", "automationSearchButton") { searchOpen = true }
+                        LibraryFilterMenu(
+                            open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter tasks", testTag = "automationFilter",
+                            dot = tab != TaskTab.All || sort != TaskSort.Date || top != Top.Scheduled,
+                        ) {
+                            LibraryFilterTitle("Type")
+                            TaskTab.entries.forEach { t ->
+                                LibraryFilterRow(t.label + (t.type?.let { ty -> " · " + store.of(ty).size } ?: ""), t.icon, top == Top.Scheduled && tab == t, "automationTab" + t.name) { tab = t; top = Top.Scheduled }
+                            }
+                            LibraryFilterTitle("Sort")
+                            TaskSort.entries.forEach { o -> LibraryFilterRow(o.label, DesignR.drawable.ph_arrows_down_up, sort == o, "automationSort" + o.name) { sort = o } }
+                            LibraryFilterTitle("Show")
+                            LibraryFilterRow("Board", DesignR.drawable.ph_columns, top == Top.Board, "automationTopBoard") { top = if (top == Top.Board) Top.Scheduled else Top.Board }
+                            LibraryFilterRow("Templates", DesignR.drawable.ph_file_text, top == Top.Templates, "automationTopTemplates") { top = if (top == Top.Templates) Top.Scheduled else Top.Templates }
+                        }
+                        AutoViewButton(view) { view = it }
+                    }
+                },
+            )
         }
         }
 
         if (host.signedIn) {
-            GlassPill(
-                onClick = newTask,
-                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp).testTag("automationNew").semantics { contentDescription = "New task" },
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(DesignR.drawable.ph_plus), null, tint = c.textPrimary, modifier = Modifier.size(16.dp))
-                    Text("New task", color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                }
-            }
+            LibraryNewPill("New task", "automationNew", onClick = newTask)
         }
     }
 
@@ -273,7 +318,7 @@ fun AutomationRoot(host: AutomationHost) {
         val current = store.tasks.firstOrNull { it.key == t.key } ?: t
         AutomationTaskDetailSheet(store, current, onClose = { selected = null })
     }
-    if (creating) AutomationWizardSheet(store, kind = null, slotCron = slotCron, onClose = { creating = false })
+    if (creating) AutomationWizardSheet(store, kind = template?.type, slotCron = slotCron, onClose = { creating = false; template = null }, presetName = template?.name.orEmpty(), presetInstruction = template?.instruction.orEmpty())
 }
 
 /** The empty box under "Your tasks": a clock, the title and one grey line (no computer, filtered, or nothing yet). */
@@ -294,6 +339,26 @@ private fun NoTasksBox(type: TaskType?, query: String?, onNew: (() -> Unit)?) {
             onClick = onNew,
             art = com.allternit.core.design.EmptyArtKind.Bell,
         )
+    }
+}
+
+@Composable
+private fun TemplateCard(t: TaskTemplate, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape).border(1.dp, c.borderSubtle, shape).testTag("automationTemplate_" + t.name)
+            .clickable(role = Role.Button, onClickLabel = "Use template " + t.name, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+            Icon(painterResource(t.icon), null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(t.name, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(t.line, color = c.textSecondary, fontSize = 12.sp)
+        }
+        Text(t.type.label, color = c.textTertiary, fontSize = 11.sp)
     }
 }
 
@@ -428,6 +493,111 @@ internal fun AutomationTaskDetailSheet(store: AutomationStore, t: AutoTask, onCl
         LibrarySheet(title = "Delete this ${t.type.label.lowercase()}?", testTag = "automationDeleteConfirm", onDismiss = { confirmDelete = false }, leading = LibrarySheetAction("Cancel", testTag = "automationDeleteCancel") { confirmDelete = false }) {
             Text("This can't be undone.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             Row(Modifier.padding(20.dp)) { ActionPill("Delete", "automationDeleteYes", filled = true, destructive = true) { scope.launch { if (store.delete(t)) { confirmDelete = false; onClose() } else confirmDelete = false } } }
+        }
+    }
+}
+
+/** FEEDBACK 48 (PLAN-1130 decision 3): one button; each tap cycles List, Grid, Deck, Graph, Calendar, and its icon shows the CURRENT layout. */
+@Composable
+private fun AutoViewButton(selected: RoutinesView, onPick: (RoutinesView) -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val next = RoutinesView.entries[(selected.ordinal + 1) % RoutinesView.entries.size]
+    val icon = when (selected) {
+        RoutinesView.List -> DesignR.drawable.ph_list_bullets
+        RoutinesView.Grid -> DesignR.drawable.ph_squares_four
+        RoutinesView.Deck -> DesignR.drawable.ph_columns
+        RoutinesView.Graph -> DesignR.drawable.ph_graph
+        RoutinesView.Calendar -> DesignR.drawable.ph_calendar_blank
+    }
+    Box(
+        Modifier.size(44.dp).testTag("automationViewCycle")
+            .clickable(role = Role.Button) {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                onPick(next)
+            }
+            .semantics { contentDescription = "Layout: ${selected.label}. Show as ${next.label.lowercase()}" },
+        contentAlignment = Alignment.Center,
+    ) { Icon(painterResource(icon), null, tint = AllternitTheme.colors.textPrimary, modifier = Modifier.size(20.dp)) }
+}
+
+/** The type's mark glyph (iOS TaskTab.icon). */
+private fun typeIcon(type: TaskType): Int = when (type) {
+    TaskType.Goal -> DesignR.drawable.ph_target
+    TaskType.Routine -> DesignR.drawable.ph_clock
+    TaskType.Loop -> DesignR.drawable.ph_repeat
+    TaskType.Heartbeat -> DesignR.drawable.ph_cpu
+}
+
+/**
+ * FEEDBACK 48 Deck (PLAN-1130 decisions 1 + 3): paged task cards, w = min(screen - 64, 320), h = round(w * 1.2).
+ * Each card: a 28 dp mark, the name (16 sp semibold, 2 lines), a status pill, the schedule, next run, last result,
+ * and Run now / Pause through the store's existing actions. A tap opens the task's detail sheet.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TaskDeck(store: AutomationStore, tasks: List<AutoTask>, onOpen: (AutoTask) -> Unit) {
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val w = minOf(screenW - 64, 320)
+    val h = kotlin.math.round(w * 1.2f).toInt()
+    val pager = androidx.compose.foundation.pager.rememberPagerState { tasks.size }
+    androidx.compose.foundation.pager.HorizontalPager(
+        state = pager,
+        pageSize = androidx.compose.foundation.pager.PageSize.Fixed(w.dp),
+        pageSpacing = 12.dp,
+        contentPadding = PaddingValues(horizontal = ((screenW - w) / 2).coerceAtLeast(16).dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("automationDeck"),
+        key = { tasks[it].key },
+    ) { i -> DeckCard(store, tasks[i], Modifier.size(w.dp, h.dp)) { onOpen(tasks[i]) } }
+}
+
+@Composable
+private fun DeckCard(store: AutomationStore, t: AutoTask, modifier: Modifier, onOpen: () -> Unit) {
+    val c = AllternitTheme.colors
+    val scope = rememberCoroutineScope()
+    val live = store.live[t.id]
+    val running = t.key in store.runningKeys || live?.running == true
+    val mark = markColor(t.type)
+    val shape = RoundedCornerShape(18.dp)
+    val status = when {
+        running -> "running"
+        !t.isActive -> "paused"
+        else -> t.status.ifBlank { "active" }
+    }
+    val statusText = when (status) { "running" -> "Running"; "paused" -> "Paused"; "active" -> if (t.type == TaskType.Goal) "Active" else "Scheduled"; else -> status.replaceFirstChar { it.uppercase() } }
+    Column(
+        modifier.clip(shape).background(c.bgPrimary).border(1.dp, c.borderSubtle, shape).testTag("automationDeckCard_${t.id}")
+            .clickable(role = Role.Button, onClickLabel = "Open ${displayName(t.name)}", onClick = onOpen).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(mark.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(typeIcon(t.type)), null, tint = mark, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.clip(CircleShape).background(stateColor(status).copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 3.dp).testTag("automationDeckStatus_${t.id}")) {
+                Text(statusText, color = stateColor(status), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        Text(displayName(t.name), color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (t.type == TaskType.Goal) {
+            LinearProgressIndicator(progress = { ((t.progress ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = c.accentCode, trackColor = c.borderSubtle)
+            Text(listOfNotNull("${(t.progress ?: 0.0).toInt()}%", t.targetDate?.let { "by $it" }).joinToString(" · "), color = c.textSecondary, fontSize = 13.sp)
+        } else {
+            Text(CronWords.of(t), color = c.textSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val next = if (live?.running == true) "Running · " + (live.steps.lastOrNull() ?: "starting") else CronWords.nextLabel(t.nextRunAt)?.let { "Next $it" } ?: "No run scheduled"
+            Text(next, color = if (live?.running == true) stateColor("running") else c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val last = t.runs.firstOrNull()
+            Text(
+                if (last == null) "No runs yet" else "Last run: " + last.status.replaceFirstChar { it.uppercase() } + (parseTime(last.startedAt).takeIf { it > 0 }?.let { " · " + relativeTime(it) } ?: ""),
+                color = if (last == null) c.textTertiary else stateColor(last.status), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (t.runs.isNotEmpty()) RunStrip(t.runs)
+        }
+        Spacer(Modifier.weight(1f))
+        store.botName(t.agentId)?.let { Text("by $it", color = c.textTertiary, fontSize = 12.sp, maxLines = 1) }
+        if (t.canRun) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionPill(if (t.key in store.runningKeys) "Running…" else "Run now", "automationDeckRun_${t.id}", filled = true, enabled = t.isActive && t.key !in store.runningKeys) { scope.launch { store.runNow(t) } }
+            ActionPill(if (t.isActive) "Pause" else "Resume", "automationDeckToggle_${t.id}") { scope.launch { store.toggle(t) } }
         }
     }
 }

@@ -335,13 +335,136 @@ impl ChannelTransport for DiscordAppTransport {
     }
 
     async fn post(&self, out: &Outbound) -> Result<Receipt, PostError> {
+        self.send_via_cloud(out, None).await
+    }
+
+    fn card_support(&self) -> crate::channel_cards::CardSupport {
+        crate::channel_cards::CardSupport { post: true, edit: true }
+    }
+
+    /// Components V2 through the cloud's webhook send; chart PNGs are drawn here and attached
+    /// (the payload's chart image points at `attachment://<file>`). `remote_id` is the
+    /// Discord message id.
+    async fn post_card(&self, out: &Outbound, card: &crate::channel_cards::ChannelCard) -> Result<Receipt, PostError> {
+        let parts = card_parts(card).ok_or_else(|| PostError::Rejected("discord_card_payload_missing".into()))?;
+        self.send_via_cloud(out, Some(&parts)).await
+    }
+
+    /// Edit the posted card (webhook message edit). Attachments are sent again: an edit with
+    /// `attachment://` references replaces the message's files.
+    async fn update_card(&self, out: &Outbound, message_id: &str, card: &crate::channel_cards::ChannelCard) -> Result<Receipt, PostError> {
+        let (Some(base), Some(token)) = (self.cloud_base.as_deref(), self.cloud_token.as_deref()) else {
+            return Err(PostError::Rejected("discord_not_configured".into()));
+        };
+        if crate::channel_discord_dm::dm_user(out.workspace.as_deref()).is_some() {
+            return Err(PostError::Rejected("card_update_unsupported".into()));
+        }
+        let parts = card_parts(card).ok_or_else(|| PostError::Rejected("discord_card_payload_missing".into()))?;
+        let (bot, avatar, text) = self.speaker(out);
+        let guild = out.workspace.clone().or_else(|| self.guild_id.clone()).ok_or_else(|| PostError::Rejected("no Discord server for this conversation".into()))?;
+        let mut body = json!({ "guildId": guild, "channelId": out.channel, "messageId": message_id, "botName": bot, "text": text });
+        if let Some(t) = out.thread.as_ref().filter(|t| !t.is_empty()) {
+            body["threadId"] = json!(t);
+        }
+        if let Some(a) = avatar {
+            body["avatarUrl"] = json!(a);
+        }
+        parts.add_to(&mut body);
+        let url = format!("{}/api/v1/channels/discord/edit", base.trim_end_matches('/'));
+        let resp = self.http.post_json(HttpReq { url, headers: vec![("Authorization".into(), format!("Bearer {token}"))], body }).await.map_err(PostError::Uncertain)?;
+        match edit_result(resp.status, &resp.body) {
+            Ok(()) => Ok(Receipt { remote_id: message_id.to_string(), relayed: true }),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What a card adds to the cloud's send/edit body.
+struct CardParts {
+    /// Components V2 top-level components (prose text display first).
+    components: Value,
+    files: Vec<crate::channel_files::ChannelFile>,
+}
+
+/// `IS_COMPONENTS_V2` message flag.
+const COMPONENTS_V2: u64 = 1 << 15;
+
+impl CardParts {
+    fn add_to(&self, body: &mut Value) {
+        body["components"] = self.components.clone();
+        body["flags"] = json!(COMPONENTS_V2);
+        if !self.files.is_empty() {
+            body["files"] = json!(crate::channel_files::to_json(&self.files));
+        }
+    }
+}
+
+/// Components for a card: the compiler's `output` (an array, or `{components}`), the prose as
+/// a leading text display, and chart placeholders rewritten to the PNG attachments.
+fn card_parts(card: &crate::channel_cards::ChannelCard) -> Option<CardParts> {
+    let mut components = match &card.render.output {
+        Value::Array(_) => card.render.output.clone(),
+        v => v.get("components").cloned().filter(Value::is_array)?,
+    };
+    let files = crate::channel_charts::chart_files(&card.render.charts);
+    let names: Vec<String> = files.iter().map(|(_, f)| f.filename.clone()).collect();
+    crate::channel_charts::point_media_at_attachments(&mut components, &names);
+    // Buttons come as `custom_id` `a0`..`a3` / `allow` / `cancel` / `open`; a press must carry a `ca:` id,
+    // and the link button is style 5 with a `url` (and no `custom_id`).
+    let open = crate::channel_cards::open_url(card);
+    crate::channel_cards::walk_objects(&mut components, &mut |m| {
+        if m.get("type").and_then(Value::as_u64) != Some(2) {
+            return;
+        }
+        let Some(key) = m
+            .get("custom_id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        if let Some(id) = crate::channel_cards::callback_for_key(card, &key) {
+            m.insert("custom_id".into(), Value::String(id));
+        } else if key == "open" {
+            if let Some(u) = &open {
+                m.remove("custom_id");
+                m.insert("style".into(), json!(5));
+                m.insert("url".into(), Value::String(u.clone()));
+            }
+        }
+    });
+    let prose = card.prose.trim();
+    if !prose.is_empty() {
+        let content: String = prose.chars().take(2000).collect();
+        if let Some(list) = components.as_array_mut() {
+            list.insert(0, json!({ "type": 10, "content": content }));
+        }
+    }
+    Some(CardParts { components, files: files.into_iter().map(|(_, f)| f).collect() })
+}
+
+fn edit_result(status: u16, body: &Value) -> Result<(), PostError> {
+    match status {
+        200..=299 => Ok(()),
+        404 | 405 => Err(PostError::Rejected("card_update_unsupported".into())),
+        429 => Err(PostError::rate_limited(body)),
+        500..=599 => Err(PostError::Uncertain(format!("cloud returned {status}"))),
+        s => Err(PostError::Rejected(format!("cloud returned {s}: {body}"))),
+    }
+}
+
+impl DiscordAppTransport {
+    async fn send_via_cloud(&self, out: &Outbound, card: Option<&CardParts>) -> Result<Receipt, PostError> {
         let (Some(base), Some(token)) = (self.cloud_base.as_deref(), self.cloud_token.as_deref()) else {
             return Err(PostError::Rejected("discord_not_configured".into()));
         };
         let (bot, avatar, text) = self.speaker(out);
         // A direct message can't go through a channel webhook: the cloud's bot opens the DM and posts.
         if let Some(user) = crate::channel_discord_dm::dm_user(out.workspace.as_deref()) {
-            let body = json!({ "userId": user, "text": text, "botName": bot });
+            let mut body = json!({ "userId": user, "text": text, "botName": bot });
+            if let Some(c) = card {
+                c.add_to(&mut body);
+            }
             let url = format!("{}/api/v1/channels/discord/dm", base.trim_end_matches('/'));
             let resp = self.http.post_json(HttpReq { url, headers: vec![("Authorization".into(), format!("Bearer {token}"))], body }).await.map_err(PostError::Uncertain)?;
             return match crate::channel_discord_dm::judge(resp.status, &resp.body) {
@@ -361,6 +484,9 @@ impl ChannelTransport for DiscordAppTransport {
         }
         if let Some(a) = avatar {
             body["avatarUrl"] = json!(a);
+        }
+        if let Some(c) = card {
+            c.add_to(&mut body);
         }
         let url = format!("{}/api/v1/channels/discord/send", base.trim_end_matches('/'));
         let resp = self.http.post_json(HttpReq { url, headers: vec![("Authorization".into(), format!("Bearer {token}"))], body }).await.map_err(PostError::Uncertain)?;
@@ -515,6 +641,61 @@ mod tests {
 
     fn transport(http: Arc<FakeHttp>, db: Option<DbHandle>) -> DiscordAppTransport {
         DiscordAppTransport { http, db, cloud_base: Some("https://api.test/".into()), cloud_token: Some("allternit_runtime_x".into()), guild_id: None, public_key: None, relay_secret: Some("s3".into()) }
+    }
+
+    fn discord_card(output: Value, charts: Vec<crate::answer_contract::ChannelChartSpec>, prose: &str) -> crate::channel_cards::ChannelCard {
+        crate::channel_cards::ChannelCard {
+            card_id: "d".repeat(32),
+            provider: crate::answer_contract::ChannelProvider::Discord,
+            envelope: json!({}),
+            render: crate::answer_contract::ChannelCardRenderOutput {
+                output,
+                text: "fallback".into(),
+                action_map: Default::default(),
+                charts,
+                forms: Default::default(),
+                state: Default::default(),
+                lang_source: String::new(),
+            },
+            prose: prose.into(),
+            follow_up: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_card_posts_components_with_the_chart_attached_and_returns_the_message_id() {
+        let http = Arc::new(FakeHttp::default());
+        let t = transport(http.clone(), None);
+        assert_eq!(t.card_support(), crate::channel_cards::CardSupport { post: true, edit: true });
+        let chart = crate::answer_contract::ChannelChartSpec { id: "c1".into(), kind: "line".into(), labels: vec!["a".into(), "b".into()], values: vec![1.0, 4.0], title: None, series: None, x_label: None, y_label: None };
+        let output = json!([{ "type": 17, "components": [{ "type": 12, "items": [{ "media": { "url": "attachment://c1.png" } }] }] }]);
+        let out = Outbound { workspace: Some("g1".into()), channel: "c1".into(), thread: None, text: "fallback".into(), identity: Some("Finance".into()) };
+        let r = t.post_card(&out, &discord_card(output, vec![chart], "Summary")).await.unwrap();
+        assert_eq!(r.remote_id, "m-100", "remote_id is the Discord message id");
+        let sent = http.sent.lock().unwrap()[0].clone();
+        assert_eq!(sent.url, "https://api.test/api/v1/channels/discord/send");
+        assert_eq!(sent.body["flags"], 32768);
+        assert_eq!(sent.body["components"][0], json!({ "type": 10, "content": "Summary" }));
+        let comps = sent.body["components"].to_string();
+        assert!(comps.contains("attachment://chart-c1.png") && comps.matches("attachment://chart-c1.png").count() == 1, "placeholder replaced by the attachment");
+        assert_eq!(sent.body["files"][0]["filename"], "chart-c1.png");
+        // The card is refused when the compiler gave no components.
+        assert!(matches!(t.post_card(&out, &discord_card(json!({ "x": 1 }), vec![], "")).await, Err(PostError::Rejected(_))));
+    }
+
+    #[tokio::test]
+    async fn an_update_edits_the_message_by_id() {
+        let http = Arc::new(FakeHttp::default());
+        let t = transport(http.clone(), None);
+        let out = Outbound { workspace: Some("g1".into()), channel: "c1".into(), thread: None, text: "fallback".into(), identity: None };
+        let card = discord_card(json!([{ "type": 10, "content": "x" }]), vec![], "");
+        let r = t.update_card(&out, "m-7", &card).await.unwrap();
+        assert_eq!(r.remote_id, "m-7");
+        let sent = http.sent.lock().unwrap()[0].clone();
+        assert_eq!(sent.url, "https://api.test/api/v1/channels/discord/edit");
+        assert_eq!((sent.body["messageId"].as_str(), sent.body["channelId"].as_str()), (Some("m-7"), Some("c1")));
+        assert!(matches!(edit_result(404, &json!({})), Err(PostError::Rejected(m)) if m == "card_update_unsupported"));
+        assert!(matches!(edit_result(503, &json!({})), Err(PostError::Uncertain(_))));
     }
 
     #[tokio::test]
@@ -692,4 +873,31 @@ mod tests {
         assert!(t.cloud_base.is_some());
     }
 
+
+    #[test]
+    fn the_real_discord_fixture_reads_as_components_with_ca_ids_and_a_link_button() {
+        use crate::channel_cards::fixtures as fx;
+        let card = fx::card(crate::answer_contract::ChannelProvider::Discord, "fields");
+        let parts = card_parts(&card).expect("the output holds components");
+        assert_eq!(parts.components[0]["type"], 17, "a container");
+        assert_eq!(
+            fx::collect(&parts.components, "custom_id"),
+            fx::ids(&["0", "1", "2", "3"])
+        );
+        let link = &parts.components[0]["components"][3]["components"][4];
+        assert_eq!(
+            (link["style"].as_u64(), link["url"].as_str()),
+            (Some(5), Some("https://ai.allternit.com"))
+        );
+        assert!(link.get("custom_id").is_none());
+        let confirm = card_parts(&fx::card(
+            crate::answer_contract::ChannelProvider::Discord,
+            "confirm",
+        ))
+        .unwrap();
+        assert_eq!(
+            fx::collect(&confirm.components, "custom_id"),
+            fx::ids(&["y", "x"])
+        );
+    }
 }

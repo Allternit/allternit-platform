@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -121,8 +122,8 @@ fun <T> LayoutCycleButton(options: List<T>, selected: T, label: (T) -> String, o
     val next = options[(i + 1) % options.size]
     val icon = when (label(next).lowercase()) {
         "grid" -> DesignR.drawable.ph_squares_four
-        "deck" -> DesignR.drawable.ph_columns
-        else -> DesignR.drawable.ph_list
+        "deck" -> DesignR.drawable.ph_square_split_horizontal
+        else -> DesignR.drawable.ph_list_bullets
     }
     Box(
         modifier.size(44.dp).testTag(tag)
@@ -133,7 +134,36 @@ fun <T> LayoutCycleButton(options: List<T>, selected: T, label: (T) -> String, o
             .semantics { contentDescription = "Show as ${label(next).lowercase()}" },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), null, tint = AllternitTheme.colors.textSecondary, modifier = Modifier.size(20.dp))
+        Icon(painterResource(icon), null, tint = AllternitTheme.colors.textPrimary, modifier = Modifier.size(20.dp))
+    }
+}
+
+/**
+ * The two-layout View button of the list pages without a Deck (Catalog, MCP Apps, Extensions, Computers): List <-> Grid.
+ * Same one-button behaviour as [LibraryLayoutButton]; the icon shows the NEXT layout.
+ */
+@Composable
+fun LibraryListGridButton(selected: LibraryLayout, modifier: Modifier = Modifier, onPick: (LibraryLayout) -> Unit) {
+    LayoutCycleButton(listOf(LibraryLayout.List, LibraryLayout.Grid), selected, { it.label }, onPick, modifier)
+}
+
+/** The saved List / Grid pick for a page without a Deck; a stored Deck reads as List, and the default is List. */
+fun LibraryLayout.Companion.loadListGrid(context: Context, key: String): LibraryLayout =
+    load(context, key, LibraryLayout.List).let { if (it == LibraryLayout.Deck) LibraryLayout.List else it }
+
+/**
+ * The 2-column Grid for pages that already scroll in a verticalScroll column (a LazyVerticalGrid cannot nest there):
+ * items in rows of two with equal-height cells, each cell drawn by [cell] (the page's existing card).
+ */
+@Composable
+fun <T> LibraryTwoColumnGrid(items: List<T>, modifier: Modifier = Modifier, cell: @Composable (T) -> Unit) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        items.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEach { Box(Modifier.weight(1f).fillMaxHeight()) { cell(it) } }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
     }
 }
 
@@ -308,6 +338,7 @@ fun ArtifactsLibraryScreen(
     var appsReload by remember { mutableStateOf(0) }
     var installFor by remember { mutableStateOf<InstallRequest?>(null) }
     var makeAppFor by remember { mutableStateOf<ArtifactSummary?>(null) }
+    var makeAppPage by remember { mutableStateOf(false) }
     var appPage by remember { mutableStateOf<Pair<String, String>?>(null) }
     val appIds = remember(appRows) { appRows.mapNotNull { it.artifactId }.toSet() }
     val pins = DeckPins.pins
@@ -342,6 +373,7 @@ fun ArtifactsLibraryScreen(
         V2ArtifactScreen(artifactId = id, onClose = { openId = null; reload() }, onOpenChat = onOpenChat, onSignIn = onSignIn)
         return
     }
+    if (makeAppPage) { MakeAnApp(onBuild = ::buildApp, onClose = { makeAppPage = false }, busy = launching != null); return }
     studio?.let { s ->
         ArtifactStudioScreen(session = s, chatPane = studioChat, onClose = { studio = null; reload() }, onOpenArtifact = { openId = it })
         return
@@ -357,7 +389,27 @@ fun ArtifactsLibraryScreen(
         }
     }
 
-    fun makeApp() { StudioKind.forMode("app")?.let { startSession(it, sessionKind = "app") } }
+    // Build on the Make an app page: the same App-mode session, with the idea kept in its metadata.
+    fun buildApp(idea: String) {
+        val kind = StudioKind.forMode("app") ?: return
+        if (launching != null) return
+        launching = kind
+        scope.launch {
+            val r = ArtifactStudioLauncher.launch(context, kind, sessionKind = "app")
+            launching = null
+            makeAppPage = false
+            r.onSuccess { s ->
+                if (idea.isNotBlank()) LibraryNet.send("PATCH", "agent-sessions/${LibraryNet.escape(s.sessionId)}", kotlinx.serialization.json.buildJsonObject {
+                    put("metadata", kotlinx.serialization.json.buildJsonObject {
+                        put("artifactSession", kotlinx.serialization.json.buildJsonObject {
+                            put("kind", kotlinx.serialization.json.JsonPrimitive("app")); put("title", kotlinx.serialization.json.JsonPrimitive(s.title)); put("brief", kotlinx.serialization.json.JsonPrimitive(idea))
+                        })
+                    })
+                })
+                studio = s
+            }.onFailure { store.notice = "Couldn't start an app session. ${it.message ?: ""}".trim() }
+        }
+    }
 
     // One list for "+ New" and the empty library: the deck's modes. PDF picks a file; the rest start a session.
     fun launchMode(e: com.allternit.core.api.gen.AgentModeEntry) {
@@ -400,7 +452,7 @@ fun ArtifactsLibraryScreen(
             columns = GridCells.Fixed(columns),
             state = gridState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 84.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = LibraryOrbClearance),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -428,7 +480,7 @@ fun ArtifactsLibraryScreen(
                         ArtifactsShowChips(chip, ::pickChip, Modifier.padding(top = 4.dp))
                         if (chip == ShowChip.Everything || chip == ShowChip.Apps) {
                             ArtifactAppsRow(
-                                artifacts = store.items, onMakeApp = ::makeApp, onRows = { appRows = it }, reloadKey = appsReload,
+                                artifacts = store.items, onMakeApp = { makeAppPage = true }, onRows = { appRows = it }, reloadKey = appsReload,
                                 onOpen = { app ->
                                     val id = app.artifactId
                                     if (id != null) openId = id else app.link?.let { appPage = it to app.name }
@@ -484,7 +536,7 @@ fun ArtifactsLibraryScreen(
                     PlansList(onOpen = { openId = it }, reloadKey = store.items.size)
                 }
                 chip == ShowChip.Apps && store.loaded && shown.isEmpty() -> item(key = "noapps", span = full) {
-                    FriendlyState(FriendlyStyle.Empty, "No apps yet", "Make an artifact into an app from its menu, or start one with Make an app.", actionTitle = "Make an app", onAction = ::makeApp) {
+                    FriendlyState(FriendlyStyle.Empty, "No apps yet", "Make an artifact into an app from its menu, or start one with Make an app.", actionTitle = "Make an app", onAction = { makeAppPage = true }) {
                         Icon(painterResource(DesignR.drawable.deck_page), null, tint = c.textSecondary)
                     }
                 }
@@ -558,6 +610,7 @@ fun ArtifactsLibraryScreen(
             LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search artifacts", "artifactsSearch") { searching = true }
             LibraryFilterMenu(
                 open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter artifacts", testTag = "artifactsFilter",
+                maxMenuHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 96).dp,
                 activeIcon = store.kind?.let(ArtifactKinds::icon),
                 dot = store.owner != ArtifactLibraryStore.Owner.All || store.pinnedOnly || store.show == ArtifactLibraryStore.Show.Archive,
             ) {
@@ -577,17 +630,15 @@ fun ArtifactsLibraryScreen(
                 LibraryFilterTitle("Type")
                 LibraryFilterRow(count("All types", store.counts?.total), DesignR.drawable.ph_squares_four, store.kind == null, "artifactsTypeAll") { pickKind(null) }
                 ArtifactKinds.filterKinds.forEach { k ->
-                    LibraryFilterRow(count(ArtifactKinds.label(k), store.counts?.byKind?.get(k)), ArtifactKinds.icon(k), store.kind == k, "artifactsType_$k") { pickKind(k) }
-                }
-                LibraryFilterTitle("View")
-                Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
-                    LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
+                    LibraryFilterRow(count(ArtifactKinds.label(k), store.counts?.byKind?.get(k)), ArtifactKinds.icon(k), store.kind == k, "artifactsType_$k", tinted = false) { pickKind(k) }
                 }
                 val archived = store.show == ArtifactLibraryStore.Show.Archive
                 LibraryFilterRow("Archive", DesignR.drawable.ph_archive, archived, "artifactsShowArchive") {
                     store.show = if (archived) ArtifactLibraryStore.Show.Saved else ArtifactLibraryStore.Show.Archive; reload()
                 }
             }
+            // SPEC batch 2: Search · Filter · View; View is the one button that cycles List -> Grid -> Deck.
+            LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
         },
     )
     }

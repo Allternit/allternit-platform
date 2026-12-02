@@ -166,7 +166,13 @@ pub async fn passthrough(State(state): State<Arc<AppState>>, req: Request, next:
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, "request too large").into_response(),
     };
-    let mut up = client().request(method, &url).body(body.to_vec());
+    // A message's uploaded files live on this server: they go inline, since
+    // the other computer can't fetch `/api/v1/uploads/:id` from here.
+    let body = (method == reqwest::Method::POST && rest.trim_end_matches('/').ends_with("/messages"))
+        .then(|| crate::agent_session_routes::inline_forwarded_message_body(&body))
+        .flatten()
+        .unwrap_or_else(|| body.to_vec());
+    let mut up = client().request(method, &url).body(body);
     if let Some(t) = &target.token {
         up = up.bearer_auth(t);
     }

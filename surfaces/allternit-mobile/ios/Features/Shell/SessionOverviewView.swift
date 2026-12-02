@@ -4,8 +4,10 @@ import UIKit
 /// The current mode's open sessions as a list, grid or deck of cards, full
 /// screen (allternit-ai src/fabric-session/phone/screens/PhoneOverviewOverlay.tsx).
 /// Opened from the chat header's count button or "See all" over Recents in
-/// the drawer. Section-screen chrome: ☰ · title · filter, the List · Grid · Deck switch, floating
-/// search + New. Bots have their own (a bot's Threads tab).
+/// the drawer. Batch 2 standard chrome: ‹ back, the title, and the capsule
+/// Search · Filter · View; the top search field and the dark New pill. Home's
+/// Sessions view (the header's Sessions icon and the rail's Recents › View
+/// all, both via `.shellOpenOverview`). Bots have their own (Bot sessions).
 ///
 /// ⋯ ("Recents options", phone calm step 25, web ai #1151): Select chats /
 /// Select threads, then the All · Pinned · Archived views. Select mode swaps
@@ -16,8 +18,10 @@ struct SessionOverviewView: View {
     let mode: ShellMode
     let onOpen: (AgentSession) -> Void
     let onNew: () -> Void
-    /// ☰ leaves the overview for the drawer.
+    /// Kept for callers; ‹ back closes the overview (the shell presents it
+    /// full screen, so `dismiss` returns to the screen it opened from).
     let onMenu: () -> Void
+    @Environment(\.dismiss) private var dismiss
 
     typealias Layout = OverviewLayout
 
@@ -26,8 +30,7 @@ struct SessionOverviewView: View {
     @ObservedObject private var pins = RailPinsStore.shared
     @State private var select = INITIAL_OVERVIEW_SELECT
     @State private var barHidden = false
-    @State private var optionsOpen = false
-    @State private var layoutOpen = false
+    @State private var searching = false
     @State private var seeded = false
     /// The chosen layout, kept across launches (useOverviewLayout).
     @AppStorage("allternit-phone-overview-layout") private var layoutRaw = Layout.grid.rawValue
@@ -60,15 +63,16 @@ struct SessionOverviewView: View {
 
     private var title: String {
         switch mode {
-        case .code: return "Code"
+        case .code: return "Sessions"
         case .aci: return "Agent runs"
-        case .home, .bots: return "Chats"
+        case .home: return "Sessions"
+        case .bots: return "Chats"
         }
     }
 
     private var newLabel: String {
         switch mode {
-        case .code: return "New thread"
+        case .code: return "New session"
         case .aci: return "New session"
         case .home, .bots: return "New chat"
         }
@@ -129,59 +133,83 @@ struct SessionOverviewView: View {
         }
     }
 
+    private var searchOpen: Bool { searching || !query.isEmpty }
+
+    /// The window's top safe-area inset: the overview is a full-screen cover,
+    /// so the docking title's layer starts at the status bar and the header
+    /// row (44 pt) sits right under it (same setup as Bot sessions).
+    private var windowSafeTop: CGFloat {
+        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
+    }
+
+    /// Room the scroll keeps above its content for the row drawn over it.
+    private var headerRoom: CGFloat {
+        if select.selecting { return 52 }
+        return searchOpen ? 0 : PhoneHeaderMetrics.barHeight + 4
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .bottom) {
+            // FEEDBACK 47: the dot-word block title (SESSIONS, CODE...) docks
+            // into the header row, 12 pt after ‹, as the list scrolls, and
+            // stops left of the capsule (same as Code sessions / Bot sessions).
+            DockingTitleScrollView(title: title,
+                                   chrome: .overlay(barCenter: windowSafeTop + PhoneHeaderMetrics.barHeight / 2,
+                                                    leading: CodeGlassRoundButton.dockLeading)) {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("\(shown.count) \(select.view == .archived ? "ARCHIVED" : (select.view == .pinned ? "PINNED" : "OPEN"))")
+                            .font(.system(size: 12, weight: .semibold))
+                            .tracking(0.72)
+                            .foregroundColor(Color("TextTertiary"))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    content
+                        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: shown.map(\.id))
+                }
+                // The scroll insets its content 14 pt; the cards keep their own 16 pt.
+                .padding(.horizontal, -14)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: headerRoom) }
+            .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
+            .scrollDismissesKeyboard(.interactively)
+            if select.selecting {
+                selectBar
+            } else {
+                PhoneNewPill(title: newLabel, hidden: barHidden, action: onNew)
+            }
+        }
+        .tracksScrollForHide($barHidden)
+        .overlay(alignment: .top) {
             if select.selecting {
                 selectHeader
-            } else {
-                // ☰ leaves the overview and opens the shell drawer.
-                PhoneHeader(title: title, wideSides: groups.count > 1, sectionStyle: true, onMenu: onMenu) {
-                    if groups.count > 1 { filterMenu }
-                    if hasOptions { optionsButton } else { layoutButton }
+            } else if !searchOpen {
+                // ‹ back and the capsule (Search · Filter · View). No bar fill:
+                // the docked title is drawn behind this row. The top search
+                // field takes this row's place while it is open.
+                HStack(spacing: 8) {
+                    PhoneBackButton(label: "Back") { dismiss() }
+                    Spacer()
+                    PhoneHeaderCapsule {
+                        PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search \(title.lowercased())") {
+                            searching = true
+                        }
+                        filterMenu
+                        PhoneViewButton(raw: $layoutRaw, fallback: .grid)
+                    }
                 }
+                .padding(.horizontal, 12)
             }
-            // The Bots home's List · Grid · Deck switch, on every mode's overview.
-            HStack {
-                Text("\(shown.count) \(select.view == .archived ? "ARCHIVED" : (select.view == .pinned ? "PINNED" : "OPEN"))")
-                    .font(.system(size: 12, weight: .semibold))
-                    .tracking(0.72)
-                    .foregroundColor(Color("TextTertiary"))
-                Spacer()
-                // List · Grid · Deck, in view on every mode (select mode is always the list).
-                if !select.selecting {
-                    OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-                        .frame(width: 32, height: 32)
-                        .accessibilityIdentifier("overviewLayoutInline")
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
-            ZStack(alignment: .bottom) {
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(.spring(response: 0.35, dampingFraction: 0.86), value: shown.map(\.id))
-                if select.selecting {
-                    selectBar
-                } else {
-                    PhoneFloatingBar(
-                        query: $query,
-                        placeholder: "Search \(title.lowercased())",
-                        newLabel: newLabel,
-                        wide: .search,
-                        onNew: onNew
-                    )
-                    .hidesOnScroll(barHidden)
-                }
-            }
-            .tracksScrollForHide($barHidden)
         }
+        .phoneTopSearch(active: $searching, query: $query, placeholder: "Search \(title.lowercased())")
         .onChange(of: shown.map(\.id)) { _, ids in
             select = reduceOverviewSelect(select, .visible(ids))
             seedForLaunchArguments()
         }
         .onAppear {
             #if DEBUG
-            if launchArgumentEnabled(LaunchArgument.calmOverviewMenu) { optionsOpen = true }
             seedForLaunchArguments()
             #endif
         }
@@ -207,11 +235,24 @@ struct SessionOverviewView: View {
         }
     }
 
+    /// Filter (native menu, every row closes it): All · Pinned · Archived,
+    /// the project groups, and Select chats / threads (the old ⋯ options).
     private var filterMenu: some View {
         let groupNoun = mode == .code ? "repos" : "projects"
         return Menu {
-            if groups.count > 1 {
+            if hasOptions {
                 Section("Show") {
+                    ForEach(OverviewView.allCases, id: \.self) { view in
+                        Button {
+                            select = reduceOverviewSelect(select, .view(view))
+                        } label: {
+                            checkLabel(view.label, on: select.view == view)
+                        }
+                    }
+                }
+            }
+            if groups.count > 1 {
+                Section(groupNoun.capitalized) {
                     Button {
                         group = nil
                     } label: {
@@ -226,10 +267,28 @@ struct SessionOverviewView: View {
                     }
                 }
             }
+            if hasOptions {
+                Section {
+                    Button {
+                        select = reduceOverviewSelect(select, .start)
+                    } label: {
+                        Label(selectLabel, systemImage: "checkmark.circle")
+                    }
+                    .disabled(shown.isEmpty)
+                }
+            }
         } label: {
-            PhoneFilterButtonLabel(active: group != nil)
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 17))
+                .foregroundColor(Color("TextPrimary"))
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                .overlay(alignment: .topTrailing) {
+                    if group != nil || select.view != .all { PhoneRoundDot().offset(x: -7, y: 9) }
+                }
+                .contentShape(Rectangle())
         }
         .accessibilityLabel("Filter")
+        .accessibilityIdentifier("recentsOptions")
     }
 
     @ViewBuilder
@@ -240,7 +299,9 @@ struct SessionOverviewView: View {
     @ViewBuilder
     private var content: some View {
         if !store.hasLoaded && store.isLoading {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 80)
         } else if shown.isEmpty {
             VStack(spacing: 8) {
                 EmptyArt(kind: .search, size: .panel)
@@ -250,42 +311,38 @@ struct SessionOverviewView: View {
                     .multilineTextAlignment(.center)
             }
             .padding(.horizontal, 32)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.vertical, 48)
+            .frame(maxWidth: .infinity)
         } else {
             switch layout {
             case .list:
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        ForEach(shown) { session in
-                            sessionCard(session, layout: .list)
-                                .onTapGesture { if editingId != session.id { tap(session) } }
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
+                LazyVStack(spacing: 10) {
+                    ForEach(shown) { session in
+                        sessionCard(session, layout: .list)
+                            .onTapGesture { if editingId != session.id { tap(session) } }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    .padding(.top, 4)
-                    .padding(.bottom, 96)
-                    .reportsScrollOffset()
                 }
+                .padding(.top, 4)
+                .padding(.bottom, 96)
             case .grid:
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        ForEach(shown) { session in
-                            sessionCard(session, layout: .grid)
-                                .onTapGesture { if editingId != session.id { tap(session) } }
-                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                        }
+                // 2 columns, 16 inset, 12 gap, 200 tall (PLAN-1130 decision 1).
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(shown) { session in
+                        sessionCard(session, layout: .grid)
+                            .onTapGesture { if editingId != session.id { tap(session) } }
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 96)
-                    .reportsScrollOffset()
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 96)
             case .deck:
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
                         ForEach(shown) { session in
                             sessionCard(session, layout: .deck)
-                                .frame(width: OverviewDeck.width, height: OverviewDeck.height)
+                                .frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight)
                                 .onTapGesture { if editingId != session.id { tap(session) } }
                                 .offset(y: swipeId == session.id ? swipeOffset : 0)
                                 .opacity(swipeId == session.id ? Double(1 + swipeOffset / 400) : 1)
@@ -295,9 +352,10 @@ struct SessionOverviewView: View {
                     .scrollTargetLayout()
                     .padding(.horizontal, 24)
                     .padding(.top, 8)
-                    .padding(.bottom, 96)
+                    .padding(.bottom, 24)
                 }
                 .scrollTargetBehavior(.viewAligned)
+                .padding(.bottom, 72)
             }
         }
     }
@@ -324,16 +382,36 @@ struct SessionOverviewView: View {
     private func sessionCard(_ session: AgentSession, layout: Layout) -> some View {
         HStack(spacing: 10) {
             if select.selecting { checkbox(session) }
-            SessionCardView(
-                model: cardModel(session),
-                layout: layout,
-                working: store.isStreaming(session.id),
-                accent: Self.coral,
-                title: { titleView(session, size: layout == .deck ? 15.5 : 15, weight: .semibold, lines: 2) },
-                menu: {
-                    if editable { moreMenu(session, deck: layout == .deck) }
-                }
-            )
+            if layout == .list {
+                SessionCardView(
+                    model: cardModel(session),
+                    layout: layout,
+                    working: store.isStreaming(session.id),
+                    accent: Self.coral,
+                    title: { titleView(session, size: 15, weight: .semibold, lines: 2) },
+                    menu: {
+                        if editable { moreMenu(session, deck: false) }
+                    }
+                )
+            } else {
+                // FEEDBACK 45: Grid and Deck show the session's latest lines
+                // as a mini chat, never a blank "No output yet" card.
+                let working = store.isStreaming(session.id)
+                SessionChatCard(
+                    sessionId: session.id,
+                    version: session.updatedAt,
+                    mode: mode,
+                    time: ShellSessionsStore.relativeTime(ShellSessionsStore.timestamp(of: session)),
+                    dot: working ? Self.coral : (store.isUnread(session) ? Color("AccentPrimary") : nil),
+                    working: working,
+                    deck: layout == .deck,
+                    accent: Self.coral,
+                    title: { titleView(session, size: 15, weight: .semibold, lines: 2) },
+                    menu: {
+                        if editable { moreMenu(session, deck: layout == .deck) }
+                    }
+                )
+            }
         }
         .sessionHold(id: session.id, title: session.displayTitle, actions: holdActions(session))
         .padding(.horizontal, layout == .list ? 16 : 0)
@@ -345,84 +423,6 @@ struct SessionOverviewView: View {
     }
 
     // MARK: - Select mode (OverviewSelect.swift)
-
-    private var optionsButton: some View {
-        Button {
-            Haptics.light()
-            optionsOpen = true
-        } label: {
-            PhoneFilterButtonLabel(active: select.view != .all, systemName: "ellipsis")
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Recents options")
-        .accessibilityIdentifier("recentsOptions")
-        .popover(isPresented: $optionsOpen) {
-            optionsList.presentationCompactAdaptation(.popover)
-        }
-    }
-
-    /// Modes with no select/archive options still get the layout switch,
-    /// in a one-row popover behind a sliders button.
-    private var layoutButton: some View {
-        Button {
-            Haptics.light()
-            layoutOpen = true
-        } label: {
-            PhoneFilterButtonLabel(active: false, systemName: "slider.horizontal.3")
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Layout")
-        .accessibilityIdentifier("overviewLayout")
-        .popover(isPresented: $layoutOpen) {
-            OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-                .padding(12)
-                .presentationCompactAdaptation(.popover)
-        }
-    }
-
-    private var optionsList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 4)
-            Divider().padding(.vertical, 4)
-            optionRow(selectLabel, icon: "checkmark.circle", on: false, disabled: shown.isEmpty) {
-                optionsOpen = false
-                select = reduceOverviewSelect(select, .start)
-            }
-            Divider().padding(.vertical, 4)
-            ForEach(OverviewView.allCases, id: \.self) { view in
-                optionRow(view.label, icon: nil, on: select.view == view, disabled: false) {
-                    optionsOpen = false
-                    select = reduceOverviewSelect(select, .view(view))
-                }
-            }
-        }
-        .padding(8)
-        .frame(width: 230)
-    }
-
-    private func optionRow(_ text: String, icon: String?, on: Bool, disabled: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.selection()
-            action()
-        } label: {
-            HStack(spacing: 10) {
-                if let icon { Image(systemName: icon).frame(width: 20) }
-                Text(text)
-                Spacer(minLength: 0)
-                if on { Image(systemName: "checkmark") }
-            }
-            .font(.system(size: 16))
-            .foregroundColor(Color("TextPrimary"))
-            .frame(minHeight: 44)
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.4 : 1)
-    }
 
     /// Cancel · "N selected" · Select all / Clear.
     private var selectHeader: some View {

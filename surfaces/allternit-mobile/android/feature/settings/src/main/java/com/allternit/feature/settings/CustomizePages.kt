@@ -44,6 +44,7 @@ import com.allternit.core.design.TabPage
 import com.allternit.core.design.dockDescription
 import com.allternit.core.design.rememberDockOffset
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -403,6 +404,9 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
     var more by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
+    // SPEC batch 2 (Search · Filter · View): List <-> Grid, saved per view.
+    val layoutContext = androidx.compose.ui.platform.LocalContext.current
+    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.loadListGrid(layoutContext, CATALOG_LAYOUT_KEY)) }
     val (load, reload) = rememberLoad(Triple(query.trim(), category, interactive)) {
         if (query.isNotBlank()) kotlinx.coroutines.delay(250) // a pause in typing, not a request per key
         CatalogClient.list(query, category, interactive)
@@ -435,7 +439,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                 if (host.account == null) {
                     StateBox("Sign in to browse the Catalog", "Connectors and skills belong to your account.", "Sign in", host.onClose)
                 } else {
-                    CatalogBody(load, reload, tab, query, category, interactive, yours) { open = it }
+                    CatalogBody(load, reload, tab, query, category, interactive, yours, layout == com.allternit.feature.artifacts.LibraryLayout.Grid) { open = it }
                     SLabel("On your computer")
                     CCard {
                         SRow("Skills", "catalog_more_skills", icon = DesignR.drawable.ph_plugs_connected_thin, onClick = { more = "skills" })
@@ -466,7 +470,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                 }
                 // G1 + item 19: plain Search and Filter icons. Filter holds Type (All, Connectors, Skills: the old tabs),
                 // Show (Interactive only) and Category. A picked type shows its icon on coral; Interactive or a category sets the dot.
-                if (host.account != null) Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (host.account != null) com.allternit.feature.artifacts.HeaderCapsule(Modifier.align(Alignment.CenterEnd)) {
                     com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search the Catalog", "catalogSearch") { searching = true }
                     com.allternit.feature.artifacts.LibraryFilterMenu(
                         open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter the Catalog", testTag = "catalogFilter",
@@ -487,6 +491,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                             }
                         }
                     }
+                    com.allternit.feature.artifacts.LibraryListGridButton(layout) { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(layoutContext, CATALOG_LAYOUT_KEY, it) }
                 }
             }
         }
@@ -498,7 +503,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
 @Composable
 private fun CatalogBody(
     load: Load<List<CatEntry>>, retry: () -> Unit, tab: Int, query: String, category: String?, interactive: Boolean,
-    yours: Load<JsonElement>, onOpen: (CatEntry) -> Unit,
+    yours: Load<JsonElement>, grid: Boolean, onOpen: (CatEntry) -> Unit,
 ) {
     LoadView(load, retry, "load the Catalog") { all ->
         val entries = all.filter { tab == 0 || (tab == 1 && !it.isSkill) || (tab == 2 && it.isSkill) }
@@ -517,28 +522,31 @@ private fun CatalogBody(
                     }
                 }
             }
-            CatalogSection("Most used", entries.sortedByDescending { it.popularity }.take(5), onOpen)
-            CatalogSection("Trending", entries.filter { it.trending }.take(5), onOpen)
-            CatalogSection("New", entries.filter { it.isNew }.take(5), onOpen)
+            CatalogSection("Most used", entries.sortedByDescending { it.popularity }.take(5), onOpen, grid)
+            CatalogSection("Trending", entries.filter { it.trending }.take(5), onOpen, grid)
+            CatalogSection("New", entries.filter { it.isNew }.take(5), onOpen, grid)
         }
         if (filtered) {
             if (entries.isEmpty()) StateBox("Nothing matches", "Try another word or turn a filter off.", null, null, art = com.allternit.core.design.EmptyArtKind.Search)
-            else CatalogSection(null, entries, onOpen)
+            else CatalogSection(null, entries, onOpen, grid)
         }
     }
 }
 
 @Composable
-private fun CatalogSection(title: String?, entries: List<CatEntry>, onOpen: (CatEntry) -> Unit) {
+private fun CatalogSection(title: String?, entries: List<CatEntry>, onOpen: (CatEntry) -> Unit, grid: Boolean) {
     if (entries.isEmpty()) return
     if (title != null) SLabel(title)
-    CCard {
+    if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(entries) { e -> CCard(Modifier.fillMaxHeight()) { CatalogRow(e) { onOpen(e) } } }
+    else CCard {
         entries.forEachIndexed { i, e ->
             if (i > 0) SDivider()
             CatalogRow(e) { onOpen(e) }
         }
     }
 }
+
+private const val CATALOG_LAYOUT_KEY = "allternit-overview-layout:phone:catalog"
 
 /** Logo tile 32 dp, name with verified, one-line blurb, "Connector · By author", and the Interactive chip. */
 @Composable
@@ -562,4 +570,40 @@ private fun CatalogRow(e: CatEntry, onClick: () -> Unit) {
             androidx.compose.material3.Text("Interactive", color = c.textSecondary, fontSize = 11.sp)
         }
     }
+}
+
+/**
+ * Items 51-53 (11-30): a pushed Catalog page (MCP, Webhooks, Sources) gets the Catalog's chrome: the docking title
+ * (SPage), the white top-right capsule with Search, and the search field that drops in at the very top in place of
+ * the bar (LibraryTopSearch). Cancel or Back clears and closes it.
+ */
+internal class PageSearch {
+    var query by mutableStateOf("")
+    var open by mutableStateOf(false)
+    fun close() { query = ""; open = false }
+    /** True when nothing is searched, or any of [fields] holds the query. */
+    fun matches(vararg fields: String?): Boolean {
+        val q = query.trim()
+        return q.isEmpty() || fields.any { it?.contains(q, ignoreCase = true) == true }
+    }
+}
+
+@Composable
+internal fun rememberPageSearch(): PageSearch = remember { PageSearch() }
+
+/** The top-right capsule: Search, then [extra] buttons (Add). */
+@Composable
+internal fun PageSearchCapsule(search: PageSearch, label: String, tag: String, extra: @Composable () -> Unit = {}) {
+    com.allternit.feature.artifacts.HeaderCapsule {
+        com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, label, tag) { search.open = true }
+        extra()
+    }
+}
+
+/** SPage's `topSearch` slot while [search] is open; null otherwise. Back closes the search first. */
+@Composable
+internal fun pageTopSearch(search: PageSearch, placeholder: String, tag: String): (@Composable () -> Unit)? {
+    BackHandler(enabled = search.open) { search.close() }
+    if (!search.open) return null
+    return { com.allternit.feature.artifacts.LibraryTopSearch(true, search.query, placeholder, tag, onCancel = { search.close() }) { search.query = it } }
 }

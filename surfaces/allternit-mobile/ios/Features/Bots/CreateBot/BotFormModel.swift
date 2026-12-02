@@ -60,8 +60,10 @@ final class BotFormModel: ObservableObject {
     // Computer & runtime
     @Published var desktopEnabled = true
     @Published var desktopPresetId = "small"
-    /// Empty until the user picks one: there is no default brain.
+    /// Starts empty; `applyDefaultBrainIfNeeded` fills Allternit Cloud's first listed brain once the catalog loads.
     @Published var brainMode = ""
+    /// Set when Create is tapped with no brain: only then does the form show its red line.
+    @Published var brainErrorShown = false
     @Published var harnessId = "codex"
     @Published var nativeSessionId = ""
     @Published var uhpHarnessId = ""
@@ -130,7 +132,7 @@ final class BotFormModel: ObservableObject {
     var nameValid: Bool { displayName.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 }
     var derivedHandle: String { Self.deriveHandle(displayName) }
     var canSave: Bool {
-        nameValid && !saving && !look.busy && !look.blocked && !loading && loadError == nil && (isEditing || !brainMissing)
+        nameValid && !saving && !look.busy && !look.blocked && !loading && loadError == nil
     }
     /// Create asks the user to pick a brain: a mode, and for Allternit cloud a model.
     var brainMissing: Bool {
@@ -283,6 +285,24 @@ final class BotFormModel: ObservableObject {
             provider = ""
             modelId = ""
         }
+    }
+
+    /// N16: a new bot starts on Allternit Cloud with its default brain, so Create is enabled.
+    /// If the catalog has no Cloud brain yet, nothing changes and the form stays neutral.
+    func applyDefaultBrainIfNeeded() {
+        guard !isEditing, brainMode.isEmpty, !layersEdited else { return }
+        let pick = ModelStore.shared.automationModels
+            .filter { !$0.isHidden && $0.provider == "allternit" }
+            .sorted { ($0.isDefault ? 0 : 1, $0.rank ?? 999) < ($1.isDefault ? 0 : 1, $1.rank ?? 999) }
+            .first
+        guard let m = pick else { return }
+        let brain: [String: JSONValue] = [
+            "runtime": .string("allternit"),
+            "modelRef": .object(["providerID": .string(m.provider), "modelID": .string(m.shortName)]),
+            "access": .string(BrainAccess.credits.rawValue),
+        ]
+        readLayers(brain: RuntimeRegistry.resolveRuntime(brain, in: RuntimeRegistryStore.shared.runtimes))
+        storedBrain = brain
     }
 
     /// "Codex · GPT-5" for the form's summary row.
@@ -635,9 +655,14 @@ final class BotFormModel: ObservableObject {
 
     /// Create bot: the bot, a template's routines (paused), the avatar asset. The caller opens its chat.
     func create() async -> BotSetupOutcome? {
+        // No computer on the account: `/agents` answers 428 (no data-plane
+        // node), so the bot is saved to the account instead and runs once a
+        // computer connects (the Projects "New bot" path does the same).
+        if Self.savesToAccount { return await createOnAccount() }
+        // N16: Create stays tappable with no brain; the tap is what shows the red line.
+        if brainMissing { error = "Pick a brain first."; brainErrorShown = true; return nil }
         guard canSave, !uhpMissing else {
             if uhpMissing { error = "Add the UHP harness id, or pick another brain." }
-            else if brainMissing { error = "Pick a brain first." }
             return nil
         }
         saving = true
@@ -663,6 +688,37 @@ final class BotFormModel: ObservableObject {
             return BotSetupOutcome(botIds: [botId], mainBotId: makeMain ? botId : nil, summary: "\(name) created")
         } catch {
             self.error = "Couldn’t create the bot: \(FriendlyErrorMessage.from(error.localizedDescription))"
+            return nil
+        }
+    }
+
+    /// The account has no computer: Create saves an account bot (no brain needed yet).
+    static var savesToAccount: Bool { ProjectsLibraryStore.shared.noComputer }
+    /// The account bot the last no-computer Create saved, for the caller to open.
+    static var lastSavedAccountBotId: String?
+
+    /// Saves the bot to the account (`account_projects`, kind bot). Its brief is
+    /// the description, else the drafted instructions; the computer adopts it later.
+    private func createOnAccount() async -> BotSetupOutcome? {
+        guard nameValid, !saving else {
+            if !nameValid { error = "Add a display name (at least 2 characters) to continue." }
+            return nil
+        }
+        saving = true
+        error = nil
+        defer { saving = false }
+        let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let about = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let saved = try await ProjectsLibraryStore.shared.createAccountProject(
+                kind: .bot, title: name, description: nil, brief: about.isEmpty ? (prompt.isEmpty ? nil : prompt) : about
+            )
+            Self.lastSavedAccountBotId = saved.id
+            // No computer bot ids: callers open nothing by id; the Bots home opens the saved bot.
+            return BotSetupOutcome(botIds: [], mainBotId: nil, summary: "\(name) saved. It runs when a computer connects.")
+        } catch {
+            self.error = "Couldn’t save the bot: \(FriendlyErrorMessage.from(error.localizedDescription))"
             return nil
         }
     }

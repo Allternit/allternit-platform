@@ -29,6 +29,10 @@ struct BotChatSessionView: View {
     @ObservedObject private var folders = ProjectFolderStore.shared
     @ObservedObject private var registry = RuntimeRegistryStore.shared
     @ObservedObject private var hubStore = AgentHubStore.shared
+    /// People who joined through this bot's invite (BotCallButton); the ⋯
+    /// menu's Call on the Threads and Tasks tabs.
+    @ObservedObject private var calls = InappCallStore.shared
+    @State private var isCallChooserPresented = false
     /// The View switch (Allternit / Runtime) and the look (terminal /
     /// desktop), saved to `config.agentView`; nil until changed here.
     @State private var viewChoice: String? = nil
@@ -46,6 +50,16 @@ struct BotChatSessionView: View {
     @State private var isActing = false
     /// The bot has flown off its stage into the thread top.
     @State private var docked = false
+    /// Threads and Tasks tabs (FEEDBACK 101-102): the dot-word title has
+    /// started docking, so the header shows ‹ · small avatar · title · capsule.
+    @State private var listDocking = false
+    /// The tabs' Search · Filter · Layout · New capsule.
+    @State private var listSearching = false
+    @State private var listQuery = ""
+    @State private var listStatus: String? = nil
+    @State private var tasksFolded = false
+    /// The same stored layout as the other bot thread overviews.
+    @AppStorage("allternit.session-overview.layout.bot-threads") private var threadsLayoutRaw = OverviewLayout.list.rawValue
     @Environment(\.dismiss) private var dismiss
     @ReducedMotion private var reduceMotion
 
@@ -153,6 +167,13 @@ struct BotChatSessionView: View {
                 if streaming { dock() }
             }
             .onChange(of: sessionId) { _, _ in docked = false }
+            .onChange(of: deckTab) { _, _ in
+                // Each tab opens at rest, with no search or filter left over.
+                listDocking = false
+                listSearching = false
+                listQuery = ""
+                listStatus = nil
+            }
             .alert("Something went wrong", isPresented: Binding(
                 get: { actionError != nil }, set: { if !$0 { actionError = nil } }
             )) {
@@ -186,14 +207,26 @@ struct BotChatSessionView: View {
             chat
         case .threads:
             VStack(spacing: 0) {
-                BotThreadsOverview(botId: bot.id) { open($0) }
+                // The standard view frame (FEEDBACK 101): the dot-word THREADS
+                // with the capsule on its rest row, docking into the header.
+                BotThreadsOverview(botId: bot.id, title: "Threads", showsTitleRow: false,
+                                   externalQuery: listQuery, statusFilter: listStatus,
+                                   onOpen: { open($0) },
+                                   dockChrome: listDockChrome, dockOptions: listDockOptions,
+                                   layoutOptions: Self.threadsLayouts)
+                    .dockTrailingReserve(listTrailingReserve)
                 BotTabComposer(placeholder: placeholder, topDeck: AnyView(deck), onSend: startThread)
                     .environment(\.chatBot, bot)
                     .environment(\.chatBotOpen, { other in navigator.open(.chat(botId: other.id, sessionId: nil)) })
             }
         case .tasks:
             VStack(spacing: 0) {
-                BotThreadTasksView(bot: bot, currentSessionId: sessionId) { open($0) }
+                // Same frame as Threads (FEEDBACK 102): dot-word TASKS + capsule.
+                BotThreadTasksView(bot: bot, currentSessionId: sessionId, onOpen: { open($0) },
+                                   dockTitle: "Tasks", dockChrome: listDockChrome, dockOptions: listDockOptions,
+                                   showsProgressLine: true, query: listQuery, statusFilter: listStatus,
+                                   stepsFolded: tasksFolded)
+                    .dockTrailingReserve(listTrailingReserve)
                 BotTabComposer(placeholder: placeholder, topDeck: AnyView(deck)) { text in
                     // A task asked for here goes into this thread's chat.
                     deckTab = .thread
@@ -208,10 +241,9 @@ struct BotChatSessionView: View {
                             onOpenThreads: { deckTab = .threads },
                             onOpenTasks: { deckTab = .tasks })
                 // The Bot tab is the bot's own page, not a chat: only the
-                // deck stays, to switch back.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    deck.padding(.horizontal, 8)
-                }
+                // deck stays, to switch back. The tabs fit the width, so no
+                // sideways scroll.
+                deck.padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 16).fill(Color("BgPanel")))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color("BorderSubtle")))
@@ -226,59 +258,10 @@ struct BotChatSessionView: View {
     private var chat: some View {
         if let sessionId {
             VStack(spacing: 0) {
-                if onStage {
-                    // Many cards: the stage scrolls on its own and leaves room
-                    // for the chat, instead of pushing the header off screen.
-                    ViewThatFits(in: .vertical) {
-                        BotChatStage(
-                            bot: bot,
-                            statusLine: stageStatus,
-                            working: status.isWorking(for: bot.id) || viewModel.isStreaming,
-                            needs: store.threads(for: bot.id).filter { $0.group == "waiting" && $0.currentSessionId != sessionId },
-                            suggestions: store.threads(for: bot.id).filter { $0.status == "proposed" },
-                            onOpen: { open($0) },
-                            onApprove: { act($0, .approve) },
-                            onDecline: { act($0, .decline) },
-                            onHandoff: { text, files in viewModel.sendMessage(text, attachments: files) },
-                            onDock: dock,
-                            sessionId: sessionId,
-                            liveSteps: viewModel.isStreaming
-                                ? BotStageLiveModel.liveSteps(viewModel.messages.last { $0.role == "assistant" })
-                                : [],
-                            onStop: viewModel.isStreaming ? { viewModel.stopStreaming() } : nil,
-                            // Take over: the bot's computer, as the web opens its computer pane.
-                            onTakeOver: { navigator.open(.botComputer(bot.id)) }
-                        )
-                        ScrollView(showsIndicators: false) {
-                            BotChatStage(
-                                bot: bot,
-                                statusLine: stageStatus,
-                                working: status.isWorking(for: bot.id) || viewModel.isStreaming,
-                                needs: store.threads(for: bot.id).filter { $0.group == "waiting" && $0.currentSessionId != sessionId },
-                                suggestions: store.threads(for: bot.id).filter { $0.status == "proposed" },
-                                onOpen: { open($0) },
-                                onApprove: { act($0, .approve) },
-                                onDecline: { act($0, .decline) },
-                                onHandoff: { text, files in viewModel.sendMessage(text, attachments: files) },
-                                onDock: dock,
-                                sessionId: sessionId,
-                                liveSteps: viewModel.isStreaming
-                                    ? BotStageLiveModel.liveSteps(viewModel.messages.last { $0.role == "assistant" })
-                                    : [],
-                                onStop: viewModel.isStreaming ? { viewModel.stopStreaming() } : nil,
-                                // Take over: the bot's computer, as the web opens its computer pane.
-                                onTakeOver: { navigator.open(.botComputer(bot.id)) }
-                            )
-                        }
-                    }
-                    .frame(maxHeight: UIScreen.main.bounds.height * 0.58)
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.2, anchor: .top).combined(with: .opacity),
-                        removal: .scale(scale: 0.15, anchor: .top).combined(with: .opacity)
-                    ))
-                }
                 ChatContentView(sessionId: sessionId, viewModel: viewModel,
-                                composerTopDeck: AnyView(deck), composerPlaceholder: placeholder)
+                                composerTopDeck: AnyView(deck), composerPlaceholder: placeholder,
+                                transcriptHeader: onStage ? AnyView(stage(sessionId: sessionId)) : nil,
+                                hidesStageHint: stageHasCards(sessionId: sessionId))
                     .environment(\.chatBot, bot)
                     .environment(\.chatBotOnStage, onStage)
                     .environment(\.chatBotOpen, { other in navigator.open(.chat(botId: other.id, sessionId: nil)) })
@@ -326,6 +309,38 @@ struct BotChatSessionView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// The bot's stage: hero, status, Needs you, Plan. It is the top of the
+    /// chat's own scroll, so the plan shows in full and scrolls with the page.
+    private func stage(sessionId: String) -> some View {
+        BotChatStage(
+            bot: bot,
+            statusLine: stageStatus,
+            working: status.isWorking(for: bot.id) || viewModel.isStreaming,
+            needs: store.threads(for: bot.id).filter { $0.group == "waiting" && $0.currentSessionId != sessionId },
+            suggestions: store.threads(for: bot.id).filter { $0.status == "proposed" },
+            onOpen: { open($0) },
+            onApprove: { act($0, .approve) },
+            onDecline: { act($0, .decline) },
+            onHandoff: { text, files in viewModel.sendMessage(text, attachments: files) },
+            onDock: dock,
+            sessionId: sessionId,
+            liveSteps: viewModel.isStreaming
+                ? BotStageLiveModel.liveSteps(viewModel.messages.last { $0.role == "assistant" })
+                : [],
+            onStop: viewModel.isStreaming ? { viewModel.stopStreaming() } : nil,
+            // Take over: the bot's computer, as the web opens its computer pane.
+            onTakeOver: { navigator.open(.botComputer(bot.id)) }
+        )
+    }
+
+    /// Needs-you, suggestions or a plan are showing: the empty-chat hint stays out.
+    private func stageHasCards(sessionId: String) -> Bool {
+        let threads = store.threads(for: bot.id)
+        if threads.contains(where: { ($0.group == "waiting" && $0.currentSessionId != sessionId) || $0.status == "proposed" }) { return true }
+        let thread = threads.first { $0.currentSessionId == sessionId }
+        return !BotStageLiveModel.visibleSteps(thread?.todo).isEmpty
     }
 
     /// Under the bot on its stage: what it is doing, or nothing when idle.
@@ -435,30 +450,41 @@ struct BotChatSessionView: View {
         return "Thread"
     }
 
-    /// The thread's tabs (BotThreadTopDeck, phone: labels only), in the
-    /// tray above the composer card.
+    /// The thread's tabs (Desktop BotThreadTopDeck, item 64), in the tray
+    /// above the composer card: the open thread · Threads · Tasks · Bot, each
+    /// with its icon, 13 pt, 2 pt apart. All four always fit on one line: the
+    /// open thread's tab shrinks and truncates (never under 60 pt), the other
+    /// three keep their size, so Bot is never cut off.
     private var deck: some View {
         let waiting = store.waitingCount(for: bot.id)
-        return HStack(spacing: 2) {
-            deckButton(.thread, label: deckThreadName, truncates: true)
-            deckButton(.threads, label: "Threads", dot: waiting > 0 ? waiting : nil)
-            deckButton(.tasks, label: "Tasks", meta: thread?.progressLabel)
-            deckButton(.bot, label: "Bot")
+        return DeckTabsFit(spacing: 2) {
+            deckButton(.thread, label: deckThreadName, icon: { Image(systemName: "bubble.left") }, truncates: true)
+                .layoutValue(key: DeckTabShrinks.self, value: true)
+            deckButton(.threads, label: "Threads", icon: { Image(systemName: "bubble.left.and.bubble.right") },
+                       dot: waiting > 0 ? waiting : nil)
+            deckButton(.tasks, label: "Tasks", icon: { Image(systemName: "checklist") }, meta: thread?.progressLabel)
+            deckButton(.bot, label: "Bot", icon: { DeckBotGlyph() })
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Bot thread")
     }
 
-    private func deckButton(_ tab: DeckTab, label: String, truncates: Bool = false,
-                            meta: String? = nil, dot: Int? = nil) -> some View {
+    private func deckButton<Icon: View>(_ tab: DeckTab, label: String, @ViewBuilder icon: () -> Icon,
+                                        truncates: Bool = false, meta: String? = nil, dot: Int? = nil) -> some View {
         let on = deckTab == tab
         return Button { deckTab = tab } label: {
             HStack(spacing: 6) {
+                icon()
+                    .font(.system(size: 12, weight: on ? .semibold : .regular))
+                    .frame(width: 14, height: 14)
+                    .accessibilityHidden(true)
                 Text(label)
-                    .font(.system(size: 12.5, weight: on ? .semibold : .regular))
-                    .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                    .font(.system(size: 13, weight: on ? .semibold : .regular))
                     .lineLimit(1)
-                    .frame(maxWidth: truncates ? 96 : nil)
+                    .truncationMode(.tail)
+                    // The open thread's name: at most 120 pt, less when the row
+                    // is short of room (DeckTabsFit offers it what is left).
+                    .frame(maxWidth: truncates ? DeckTabsLayout.labelMax : nil, alignment: .leading)
                     .fixedSize(horizontal: !truncates, vertical: false)
                 if let meta {
                     Text(meta)
@@ -470,11 +496,14 @@ struct BotChatSessionView: View {
                         .accessibilityLabel("\(dot) waiting on you")
                 }
             }
+            .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .frame(minHeight: 32)
+            // 26 pt drawn, so the row clears the chip on the card's top
+            // border; the touch area still reaches 44 pt tall.
+            .frame(minHeight: 26)
             .background(RoundedRectangle(cornerRadius: 8).fill(on ? Color("BorderStrong") : .clear))
-            .contentShape(Rectangle())
+            .contentShape(DeckTabHitShape())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? [.isSelected] : [])
@@ -496,30 +525,164 @@ struct BotChatSessionView: View {
     }
 
     /// Round Back, the bot chip in the middle (avatar, name, what it is
-    /// doing; a tap opens the Bot tab), and ⋯ with everything else.
+    /// doing; a tap opens the Bot tab), and ⋯ with everything else. On the
+    /// Threads and Tasks tabs, once the title docks: ‹ · small avatar · the
+    /// docked title (drawn by the page) · the tab's capsule. Search takes the
+    /// row's place while it is open.
     private var threadTop: some View {
-        HStack(spacing: 8) {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .bold))
-                    .modifier(ThreadRoundButton())
+        Group {
+            if isListTab && (listSearching || !listQuery.isEmpty) {
+                listSearchRow
+            } else {
+                HStack(spacing: 8) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .modifier(ThreadRoundButton())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                    if listDocked {
+                        BotAvatarView(bot: bot, size: Self.dockAvatar)
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                        Spacer(minLength: 0)
+                        listCapsule
+                            .transition(.opacity)
+                    } else {
+                        Spacer(minLength: 0)
+                        botChip
+                            .transition(.opacity)
+                        Spacer(minLength: 0)
+                        HStack(spacing: 6) {
+                            // Threads and Tasks rest exactly as ‹ · pill · ⋯;
+                            // Call moves into ⋯ there.
+                            if !isListTab { BotCallButton(botId: bot.id, style: .round) }
+                            threadMenu
+                        }
+                        .frame(minWidth: 40, alignment: .trailing)
+                        .transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: listDocked)
+                .overlay(alignment: .bottom) {
+                    // The open thread's folder; the Threads and Tasks lists are not one thread.
+                    if !isListTab { folderLabel.offset(y: 14).allowsHitTesting(false) }
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Back")
-            Spacer(minLength: 0)
-            botChip
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                BotCallButton(botId: bot.id, style: .round)
-                threadMenu
-            }
-            .frame(minWidth: 40, alignment: .trailing)
         }
-        .padding(.horizontal, 12)
+    }
+
+    // MARK: - Threads / Tasks frame
+
+    private var isListTab: Bool { deckTab == .threads || deckTab == .tasks }
+    private var listDocked: Bool { isListTab && listDocking }
+
+    /// Threads tab layouts: no Deck (FEEDBACK 101, a lone card filled the tab).
+    private static let threadsLayouts: [OverviewLayout] = [.list, .grid]
+    /// The small avatar before the docked title.
+    private static let dockAvatar: CGFloat = 24
+    /// Search · Filter · Layout · New.
+    private static let listCapsuleIcons = 4
+
+    /// The window's top safe-area inset: the docking title's layer starts at
+    /// the status bar, and the header row sits right under it.
+    private var windowSafeTop: CGFloat {
+        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
+    }
+
+    /// The header row is drawn by this view (no nav bar), so the title docks
+    /// as an overlay: centred on the row's 44 pt controls (4 pt top padding),
+    /// starting 12 pt after ‹ (12 + 44) and the small avatar (8 + 24).
+    private var listDockChrome: DockChrome {
+        .overlay(barCenter: windowSafeTop + 4 + PhoneHeaderMetrics.barHeight / 2,
+                 leading: 12 + 44 + 8 + Self.dockAvatar + PolishTokens.dockLeadGap)
+    }
+
+    /// The docked title stops left of the capsule (its 12 pt inset included).
+    private var listTrailingReserve: CGFloat {
+        PhoneHeaderMetrics.capsuleWidth(icons: Self.listCapsuleIcons) + 12
+    }
+
+    /// The capsule on the title's rest row, the header swap and the bot's
+    /// backdrop running on under the header.
+    private var listDockOptions: DockPageOptions {
+        DockPageOptions(restTrailing: AnyView(listCapsule.padding(.trailing, 12)),
+                        onDocking: { listDocking = $0 },
+                        showsBackdrop: true)
+    }
+
+    private var listNoun: String { deckTab == .tasks ? "tasks" : "threads" }
+
+    /// The tab's capsule: Search · Filter · Layout · New.
+    private var listCapsule: some View {
+        PhoneHeaderCapsule {
+            PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search \(listNoun)") { listSearching = true }
+            Menu {
+                ForEach(BotSessionsScreen.statuses, id: \.label) { option in
+                    Button { listStatus = option.id } label: {
+                        if listStatus == option.id { Label(option.label, systemImage: "checkmark") }
+                        else { Label(option.label, systemImage: option.icon) }
+                    }
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 17))
+                    .foregroundColor(Color("TextPrimary"))
+                    .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                    .overlay(alignment: .topTrailing) {
+                        if listStatus != nil { PhoneRoundDot().offset(x: -7, y: 9) }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Filter \(listNoun)")
+            if deckTab == .tasks {
+                // Tasks have one layout; this folds or shows every thread's steps.
+                PhoneCapsuleIcon(systemName: tasksFolded ? "list.bullet.indent" : "list.bullet",
+                                 label: tasksFolded ? "Show all steps" : "Fold all steps") {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { tasksFolded.toggle() }
+                }
+            } else {
+                PhoneViewButton(raw: $threadsLayoutRaw, fallback: .list, options: Self.threadsLayouts)
+            }
+            PhoneCapsuleIcon(systemName: "plus", label: "New thread") { newThread() }
+                .disabled(isActing)
+        }
+    }
+
+    /// Search in the header row's place (the Bots pattern), the same height.
+    private var listSearchRow: some View {
+        HStack(spacing: 0) {
+            ProjectsSearchField(query: $listQuery, placeholder: "Search \(listNoun)")
+            Button("Cancel") {
+                listQuery = ""
+                listSearching = false
+            }
+            .font(.system(size: 16))
+            .foregroundColor(Color("TextPrimary"))
+            .frame(minHeight: 44)
+            .padding(.trailing, 16)
+            .padding(.bottom, 6)
+        }
         .padding(.top, 4)
-        .padding(.bottom, 6)
-        .overlay(alignment: .bottom) { folderLabel.offset(y: 14).allowsHitTesting(false) }
-        .background { BotWashedBackground(color: .some(colors.hex(for: bot))).ignoresSafeArea(edges: .top) }
+    }
+
+    /// New: an empty thread for this bot, opened in its own chat.
+    private func newThread() {
+        isActing = true
+        Task {
+            defer { isActing = false }
+            do {
+                let id = try await store.newThreadSession(for: bot)
+                navigator.open(.chat(botId: bot.id, sessionId: id))
+                await store.refreshThreads()
+            } catch {
+                actionError = "Couldn't start a thread. Try again."
+            }
+        }
     }
 
     private var botChip: some View {
@@ -578,6 +741,12 @@ struct BotChatSessionView: View {
     /// Not now on a suggestion, Resolve, bot settings.
     private var threadMenu: some View {
         Menu {
+            if isListTab && !callContacts.isEmpty {
+                Button { isCallChooserPresented = true } label: {
+                    Label("Call…", systemImage: "phone")
+                }
+                .disabled(calls.active != nil)
+            }
             Button { navigator.open(.botComputer(bot.id)) } label: {
                 Label(desktop.entry(for: bot.id)?.status?.status == .running ? "Computer · running" : "Computer",
                       systemImage: "desktopcomputer")
@@ -602,7 +771,7 @@ struct BotChatSessionView: View {
             Button { isEditFormPresented = true } label: {
                 Label("Edit bot", systemImage: "pencil")
             }
-            Button { navigator.open(.botHome(bot.id, .config)) } label: {
+            Button { navigator.open(.page(bot.id)) } label: {
                 Label("Bot settings", systemImage: "gearshape")
             }
             // The main bot can't be deleted here (web BotActionsMenu).
@@ -618,7 +787,20 @@ struct BotChatSessionView: View {
         }
         .disabled(isActing)
         .accessibilityLabel("Thread actions")
+        // The same chooser as BotCallButton: who to ring, over the free in-app path.
+        .confirmationDialog("Call on Allternit", isPresented: $isCallChooserPresented, titleVisibility: .visible) {
+            ForEach(callContacts) { contact in
+                Button(contact.label) {
+                    Task { await calls.call(contact, botId: bot.id) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Free calls with people who joined through this bot's invite.")
+        }
     }
+
+    private var callContacts: [InappCallsClient.Contact] { calls.callableContacts[bot.id] ?? [] }
 
     private func deleteBot() {
         isActing = true
@@ -723,6 +905,101 @@ struct KeepsSwipeBack: UIViewControllerRepresentable {
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             (navigationController?.viewControllers.count ?? 0) > 1
+        }
+    }
+}
+
+// MARK: - Deck tabs fit
+
+/// Marks the one deck tab that gives way when the row is short of room.
+private struct DeckTabShrinks: LayoutValueKey {
+    static let defaultValue = false
+}
+
+/// The bot thread's tabs on one line that always fits the width offered:
+/// every tab at its own size, except the one marked `DeckTabShrinks`, which
+/// gets what is left (never under `shrinkMin`), so its label truncates and
+/// the tabs after it (Bot last) are never cut off.
+private struct DeckTabsLayout: Layout {
+    static let shrinkMin: CGFloat = 60
+    static let labelMax: CGFloat = 120
+    var spacing: CGFloat
+    /// The width to fit when the parent offers none (a sideways ScrollView).
+    var fallbackWidth: CGFloat?
+
+    private func widths(_ proposal: ProposedViewSize, _ subviews: Subviews) -> [CGFloat] {
+        var widths = subviews.map { $0.sizeThatFits(.unspecified).width }
+        guard let shrink = subviews.firstIndex(where: { $0[DeckTabShrinks.self] }) else { return widths }
+        let offered = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? fallbackWidth
+        guard let offered else { return widths }
+        let gaps = spacing * CGFloat(max(0, subviews.count - 1))
+        let others = widths.indices.filter { $0 != shrink }.reduce(CGFloat(0)) { $0 + widths[$1] }
+        widths[shrink] = min(widths[shrink], max(Self.shrinkMin, offered - gaps - others))
+        return widths
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let widths = widths(proposal, subviews)
+        let height = zip(subviews, widths)
+            .map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
+            .max() ?? 0
+        let gaps = spacing * CGFloat(max(0, subviews.count - 1))
+        return CGSize(width: widths.reduce(0, +) + gaps, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        // Placed by the width actually given, which is what sizeThatFits returned.
+        let widths = widths(ProposedViewSize(width: bounds.width, height: bounds.height), subviews)
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths) {
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: width, height: nil))
+            x += width + spacing
+        }
+    }
+}
+
+/// `DeckTabsLayout` wherever the tray puts it: a fixed-width tray offers the
+/// width; a sideways ScrollView offers none, so the row fits the scroll
+/// view's visible width less the padding either side of the row.
+private struct DeckTabsFit<Content: View>: View {
+    var spacing: CGFloat
+    @ViewBuilder let content: () -> Content
+    @State private var scrollWidth: CGFloat? = nil
+
+    var body: some View {
+        DeckTabsLayout(spacing: spacing, fallbackWidth: scrollWidth) { content() }
+            .onGeometryChange(for: CGFloat?.self) { proxy in
+                // In this view's space: minX is minus the row's leading inset.
+                guard let visible = proxy.bounds(of: .scrollView) else { return nil }
+                return visible.width - 2 * max(0, -visible.minX)
+            } action: { scrollWidth = $0 }
+    }
+}
+
+/// A deck tab's touch area: its own width, at least 44 pt tall.
+private struct DeckTabHitShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: -max(0, (44 - rect.height) / 2)))
+    }
+}
+
+/// The Bot tab's robot (Desktop Phosphor Robot): a rounded head with two
+/// eyes and an antenna, drawn in the text colour. SF Symbols has no robot.
+private struct DeckBotGlyph: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let head = CGRect(x: w * 0.1, y: h * 0.3, width: w * 0.8, height: h * 0.62)
+            ctx.stroke(Path(roundedRect: head, cornerRadius: w * 0.16), with: .foreground, lineWidth: 1.1)
+            var antenna = Path()
+            antenna.move(to: CGPoint(x: w / 2, y: head.minY))
+            antenna.addLine(to: CGPoint(x: w / 2, y: h * 0.1))
+            ctx.stroke(antenna, with: .foreground, lineWidth: 1.1)
+            let eye = w * 0.14
+            for x in [w * 0.35, w * 0.65] {
+                ctx.fill(Path(ellipseIn: CGRect(x: x - eye / 2, y: head.midY - eye / 2, width: eye, height: eye)), with: .foreground)
+            }
         }
     }
 }

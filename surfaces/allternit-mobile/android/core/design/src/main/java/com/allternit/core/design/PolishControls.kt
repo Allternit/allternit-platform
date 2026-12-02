@@ -50,6 +50,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -367,5 +368,43 @@ fun TabPage(
             modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
         )
         content()
+    }
+}
+
+/**
+ * Shared loading state for lists: [count] grey rows with a soft shimmer. The shimmer stops when the
+ * system animator scale is 0 (reduced motion), leaving still grey rows.
+ */
+@Composable
+fun SkeletonRows(count: Int = 3, modifier: Modifier = Modifier, rowHeight: Dp = 64.dp) {
+    val still = rememberReducedMotion()
+    val pulse = if (still) 0.7f else {
+        val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "skeleton")
+        val a by t.animateFloat(
+            initialValue = 0.45f, targetValue = 0.9f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900), androidx.compose.animation.core.RepeatMode.Reverse),
+            label = "skeletonAlpha",
+        )
+        a
+    }
+    Column(modifier.fillMaxWidth().testTag("skeletonRows").semantics { contentDescription = "Loading" }, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+        repeat(count) {
+            Box(Modifier.fillMaxWidth().height(rowHeight).clip(RoundedCornerShape(14.dp)).background(PolishGlass.track().copy(alpha = pulse)))
+        }
+    }
+}
+
+/** Shared error state: one grey line and a Try again button. Announced as an alert. */
+@Composable
+fun ErrorRetry(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = AllternitTheme.colors
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(PolishGlass.track()).padding(16.dp).testTag("errorRetry")
+            .semantics { contentDescription = message; liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Assertive },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+    ) {
+        Text(message, color = colors.textSecondary, fontSize = 13.sp, lineHeight = 18.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        EmptyPill("Try again", onClick = onRetry)
     }
 }

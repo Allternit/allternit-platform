@@ -34,6 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
@@ -173,19 +176,20 @@ object SessionCardChips {
     }
 }
 
-/** The runtime's logo (Gizzi's mascot), or its initial on a soft tile. */
+/** The runtime's official logo (Gizzi's mascot for Gizzi), else a neutral glyph on a white tile with a hairline ring. Never a letter. */
 @Composable
 fun SessionRuntimeMark(runtime: String?, size: androidx.compose.ui.unit.Dp = 24.dp) {
     val c = AllternitTheme.colors
-    Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(c.bgTertiary).clearAndSetSemantics { },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (runtime?.lowercase() == "gizzi") {
+    if (runtime?.lowercase() == "gizzi") {
+        val shape = RoundedCornerShape(size * 0.24f)
+        Box(
+            Modifier.size(size).clip(shape).background(androidx.compose.ui.graphics.Color.White).border(1.dp, c.borderSubtle, shape).clearAndSetSemantics { },
+            contentAlignment = Alignment.Center,
+        ) {
             androidx.compose.foundation.Image(painterResource(R.drawable.gizzi_mascot), contentDescription = null, modifier = Modifier.size(size * 0.76f))
-        } else {
-            Text((runtime ?: "chat").take(1).uppercase(), color = c.textSecondary, fontSize = (size.value * 0.5f).sp, fontWeight = FontWeight.SemiBold)
         }
+    } else {
+        Box(Modifier.clearAndSetSemantics { }) { ProviderLogoMark(runtime ?: "", size) }
     }
 }
 
@@ -207,6 +211,11 @@ fun SessionCard(
         Text(model.title, color = AllternitTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     },
     menu: @Composable () -> Unit = {},
+    /**
+     * Grid and Deck: the session's last messages as a mini chat (11-30 item 45, decision 1) in place of
+     * [SessionCardModel.preview]. Null keeps the text preview (cards with no message history).
+     */
+    messages: SessionCardMessages? = null,
     footer: @Composable ColumnScope.() -> Unit = {},
 ) {
     val c = AllternitTheme.colors
@@ -243,7 +252,9 @@ fun SessionCard(
                 Text(it, color = if (working) accent else c.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
             }
         }
-        model.preview?.takeIf { it.isNotBlank() }?.let {
+        if (messages != null && !list) {
+            SessionCardChatPreview(messages, deck, fade = if (panel) c.bgPanel else c.bgPrimary, modifier = Modifier.weight(1f).fillMaxWidth())
+        } else model.preview?.takeIf { it.isNotBlank() }?.let {
             Text(
                 it, color = c.textSecondary, fontSize = 13.sp, lineHeight = 17.sp,
                 maxLines = if (deck) 12 else if (list) 1 else 4, overflow = TextOverflow.Ellipsis,
@@ -258,6 +269,50 @@ fun SessionCard(
             }
         }
         footer()
+    }
+}
+
+/** A card's mini-chat preview: [lines] null while loading, empty when the session has no messages yet. */
+class SessionCardMessages(val lines: List<SessionHoldLine>?)
+
+/**
+ * The mini chat on a Grid or Deck card (decision 1): up to 3 lines (Grid) or 6 (Deck), oldest first. A user line is a
+ * right-hand FillNeutral bubble (12sp, one line, at most 80% wide); an assistant line is left-aligned 12sp secondary
+ * text clamped to 2 (Grid) or 4 (Deck) lines. A 20dp fade to [fade] closes the bottom. Loading = two static 8dp bars;
+ * empty = "No messages yet".
+ */
+@Composable
+fun SessionCardChatPreview(messages: SessionCardMessages, deck: Boolean, fade: Color, modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    val lines = messages.lines
+    Box(modifier.clipToBounds()) {
+        when {
+            lines == null -> Column(
+                Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = "Loading messages" },
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.fillMaxWidth(0.6f).height(8.dp).clip(RoundedCornerShape(4.dp)).background(c.fillNeutral))
+                Box(Modifier.fillMaxWidth(0.4f).height(8.dp).clip(RoundedCornerShape(4.dp)).background(c.fillNeutral))
+            }
+            lines.isEmpty() -> Text("No messages yet", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            else -> Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                lines.takeLast(if (deck) 6 else 3).forEach { line ->
+                    val text = line.text.replace(Regex("\\s+"), " ")
+                    if (line.user) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Text(
+                                text, color = c.textPrimary, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(0.8f).wrapContentWidth(Alignment.End)
+                                    .clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    } else {
+                        Text(text, color = c.textSecondary, fontSize = 12.sp, lineHeight = 16.sp, maxLines = if (deck) 4 else 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(20.dp).background(Brush.verticalGradient(listOf(fade.copy(alpha = 0f), fade))))
     }
 }
 

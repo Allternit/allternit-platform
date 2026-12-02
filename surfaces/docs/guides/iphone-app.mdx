@@ -34,7 +34,17 @@ Nothing is created until you tap **Start the job**. The last step shows what was
 
 The app looks and works like m.allternit.com: the same white (or graphite, in dark mode) screens, header, drawer and composer.
 
-The header is one row with no capsule behind it: the mode wordmark at the left and the view's plain icons at the right. Tap the wordmark (it has a small ⌄ in Home, Bots, Code and ACI) for the mode's **pages menu**. There is no New or + in a header. On Projects, Artifacts and Automation Tasks, a dark **+ New** pill sits at the bottom right; it hides as you scroll down and comes back as you scroll up. Search drops in as a field at the very top of the screen on every view, with **Cancel** to close it. One background fills every view edge to edge. For the full rules, see [Phone shell behaviour](/architecture/phone-shell-behaviour). Tap **Recents** in the drawer for **all chats at a glance**, as a list, a grid or a deck. Every overview (this one, the Bots home, a bot's Threads and Tasks, Projects and Artifacts) uses the same List · Grid · Deck switch, and each remembers its own choice. Each card shows **Working** while its reply streams and **New reply** when something arrived since you last looked. Tap ⋯ on a card to open, rename or archive it, tap **X** to archive it, or swipe a deck card up.
+The header is one row: **☰** at the left (**‹** on detail views) and a white capsule of up to three icons at the right.
+
+| View | Capsule |
+| --- | --- |
+| Home, Bots | Sessions, Pages |
+| Code | Sessions, Code or Terminal, Pages |
+| ACI | Computers, Pages |
+| Sessions, Bot sessions, Code sessions (**‹**) | Search, Filter, View |
+| Projects, Artifacts, Automation Tasks, Catalog, Computers, MCP Apps, Extensions | Search, Filter, View |
+
+The **Pages** icon opens the mode's pages with the current one highlighted. Pick a page and the highlight moves to it, then the menu closes and the page opens. **Sessions** opens that mode's sessions view. **View** is one button: each tap cycles List, Grid and Deck (Automation Tasks cycles List, Grid and Calendar). Mode homes have no Search or Filter. On Projects, Artifacts and Automation Tasks, a dark **+ New** pill sits at the bottom right; it hides as you scroll down and comes back as you scroll up. Search opens a field at the very top of the screen, with **Cancel** to close it. Picking a mode in the mode switch, even the one you are in, goes to that mode's home. If your sign-in expires, the app refreshes it quietly; if that fails, it asks you to sign in once. One background fills every view edge to edge. For the full rules, see [Phone shell behaviour](/architecture/phone-shell-behaviour). Tap **Recents** in the drawer for **all chats at a glance**, as a list, a grid or a deck. Every overview (this one, the Bots home, a bot's Threads and Tasks, Projects and Artifacts) uses the same List · Grid · Deck switch, and each remembers its own choice. Each card shows **Working** while its reply streams and **New reply** when something arrived since you last looked. Tap ⋯ on a card to open, rename or archive it, tap **X** to archive it, or swipe a deck card up.
 
 Tap ☰ (or swipe from the left edge) to open the drawer. The rail takes about 80% of the width. The page slides aside at full size, with the phone's corner radius and a thin edge, and it follows your finger as you drag. Tap the strip of page to close it. With **Reduce motion** on, the rail fades in and the page stays still.
 
@@ -54,19 +64,22 @@ The rail lists sessions only. It has:
 
 - **Inbox** (the tray button at the top): everything your bots are waiting on you for, such as approvals, held messages, missed calls and failed runs. Tap the button on a row, or swipe right for it; swipe left to snooze it for an hour or dismiss it,
 - **Search**: pull the session list down until the button grows into a blue **Search** pill, then let go. Search opens at the top, with the rail at full width and the keyboard up,
-- the mode wordmark at the top. Its **pages menu** holds the mode's other pages. In Home these are **Projects**, **Artifacts**, **Automation Tasks**, **Catalog**, **Meetings** and **Phones**. In ACI they are **MCP Apps**, **ACI Extensions**, **Computers** and **Teach**,
-- **Recents**: tap the word to see every chat as List · Grid · Deck. Beside it is a filter for type, status (All, Active, Completed, Archived) and last activity. A chat shows **Working** while it answers and a dot when it has something new. Code rows show **Needs input** or **Ready for review** when that applies. Hold a chat to lift it with a preview of its last messages. A menu opens under it with **Pin**, **Rename**, **Share** and **Archive**,
+- the mode wordmark at the top. The mode's other pages are under the **Pages** icon in the header, not in the rail,
+- **Recents**: tap **View all** (or the word) to open the Sessions view, with every chat as List · Grid · Deck. Beside it is a filter for type, status (All, Active, Completed, Archived) and last activity. A chat shows **Working** while it answers and a dot when it has something new. Code rows show **Needs input** or **Ready for review** when that applies. Hold a chat to lift it with a preview of its last messages. A menu opens under it with **Pin**, **Rename**, **Share** and **Archive**,
 - **New chat**, a pill at the bottom right. Press and hold it in Home or Code and pick **Continue CLI session** to bring a Claude Code, Codex, Grok or other CLI session from your computer into Allternit. The app copies it and leaves the original as it was,
-- **Phones**, now in the Home pages menu with a count of unread messages: your bots' phones. Open one to see its number, email and conversations, unread first. **Give a bot a phone** connects one (see [Connect a bot](#connect-a-bot)),
+- **Phones**, now under Home's Pages icon with a count of unread messages: your bots' phones. Open one to see its number, email and conversations, unread first. **Give a bot a phone** connects one (see [Connect a bot](#connect-a-bot)),
 - your account, which opens **Settings**.
 
 ### The composer
 
 Home's composer is the same as the web's: **+** to add files and more, the model, the context meter, and voice. The context meter is five small blocks beside the model. They fill as you use your plan, or as the chat's context fills, and the number next to them is how full the context is. Tap it to see what fills the context and how much of your plan is left. Under it, **Agent mode**, **Plugins** and **Artifacts** open their decks, with the same custom icons as Allternit Desktop. **Agent mode** lists Agent Swarm, Deep Research, Build, Docs, Sheets, Slides, Image and Video, then **Artifact** last: Allternit picks the format that fits (a doc, deck, sheet, site, image or video), says which in one line, and makes it. A new chat starts without templates. Pick **Docs**, **Slides**, **Sites** or **Sheets** in **Agent mode**, and that kind's templates open below the composer; tap one to start from it. The Bots home uses the same composer, with a **To:** row to send to your main bot as a new project or to one bot.
 
+The strip under the composer card looks like Desktop's: **◆ Agent mode ⌃** with a short description. Tap it to change mode. Plugins and Artifacts are in the **+** sheet. If the "Can't reach your computer" banner is in the way, tap outside it to dismiss it.
+
 The composer is quieter than before:
 
-- **The deck sits under the text box.** The bar with Agent mode, Plugins and Artifacts is joined to the bottom of the text box. Swipe the text box down to fold it away. While it is folded, a small grey **tools** tab shows under the text box: tap it, or swipe the text box up, to open the bar again. The tab is hidden while the bar is open. The phone remembers your choice. With VoiceOver, the bar has a **Hide tools** action.
+- **The deck sits under the text box.** It starts folded, with no handle or tab: nothing shows under the text box. Tap the sliders icon next to **+**, or swipe the text box up, to open the bar with Agent mode and Templates. A swipe only opens it; the sliders icon folds it again. The open bar is the same 40-point height as the tabs tray above the box. The phone remembers your choice for each place (a bot's chat, the launch screen, a chat). With VoiceOver, the sliders icon has the same open and fold action.
+- **The deck rows.** The deck is one tray under the text box. Its bottom row has **Agent mode ⌃**, which opens the mode picker upward, then a one-line description of the mode, then **Templates ⌃**, which opens that mode's templates upward. On the Bots home, **Templates** opens the Bots home gallery. In an open bot chat, a second tray sits above the text box with **Main chat**, **Threads**, **Tasks** and **Bot**, each with its own small icon. The text box and both trays have the same rounded corners and a full outline, and the model chip sits on the top edge at the right. Every composer uses this deck except Code's. The four tabs always fit, with the open thread's name shortened first. **Threads** and **Tasks** use the standard frame: ‹ · the bot's pill · ⋯ at rest with a **THREADS** or **TASKS** title row and a Search, Filter, Layout and New capsule, docking to ‹ · a small avatar · the title · the capsule as you scroll. There is no line under the bot chat header.
 - **Permission is in +.** The permission pill is gone. Tap **+** to open **Add to chat**, which has three groups: files and photos, tools, and settings for this chat. **Permission** opens a page with **Auto**, **Ask** and **Read-only**, the same choice as before. **Computer** and **Project** open pages in the same sheet.
 - **The mic sits beside voice.** Tap it to dictate into the draft. It is hidden when the phone has no speech recognition. If dictation fails, one plain line says so.
 - **The chat ⋯ menu** at the top of a chat holds **Share link**, **Run on my phone** and **Capture to brain**. Bot threads, Code chats and the browser chat have no ⋯, so those two items stay in **+**.
@@ -91,9 +104,9 @@ On the Bots home, **Your team** shows each bot in the same round tile, with a ri
 
 ### Code mode
 
-The Code header has the GIZZI CODE wordmark at the left, and on the right the thread overview (a task list) and the **Code or Terminal** switch. The switch is always visible. On the Code home, **What's new** sits under the thread overview. In a session, the session's name takes the middle: tap it to rename the session, copy its ID or archive it.
+The Code header has **☰** at the left, and on the right the **Sessions** icon, the **Code or Terminal** switch (always visible) and **Pages**. On the Code home, **What's new** sits under the capsule. In a session, the session's name takes the middle: tap it to rename the session, copy its ID or archive it.
 
-At rest the Code composer is a top rule and one prompt row. The context meter sits at the left of the top rule, and the computer chip at the right, beside the model. Permission mode is in the **+** sheet. While you type, the folder, branch and worktree, and the last run's usage, show under the composer. A new session opens on its own screen, with its back button on its own row and this same composer. The prompt cache's state (**cache warm**, **cache expiring** or **cache cold**) sits at the left when the provider reports it. After a run in this session, a line under the icon row shows that run's tokens in, cached share and cost. Tap the context meter and set **Context bar** to **Bottom** (the blocks in the icon row, the default) or **Above** (a thin bar just above the prompt). See [Terminal and prompt](/code/terminal-and-prompt#prompt).
+At rest the Code composer is a top rule and one prompt row. The context meter sits at the left of the top rule, and the computer chip at the right, beside the model. Permission mode is in the **+** sheet. While you type, the folder, branch and worktree, and the last run's usage, show under the composer. A new session opens on its own screen with the standard header: a round **‹** and the title **New session** that docks as you scroll, with this same composer. The capsule has only the Code or Terminal switch until the session exists; sessions that exist keep **⋯**. The prompt cache's state (**cache warm**, **cache expiring** or **cache cold**) sits at the left when the provider reports it. After a run in this session, a line under the icon row shows that run's tokens in, cached share and cost. Tap the context meter and set **Context bar** to **Bottom** (the blocks in the icon row, the default) or **Above** (a thin bar just above the prompt). See [Terminal and prompt](/code/terminal-and-prompt#prompt).
 
 The **Code or Terminal** switch in the header shows which view you are in, and a tap opens a short list of two:
 
@@ -235,7 +248,7 @@ Taps, swipes, `phone.open_app`, `phone.home`, plain-English `phone.task` runs, t
 
 ## Bots
 
-Bots mode lists your bots with their status. The header is one pill with search and a sliders button. Its popover holds the **List · Grid · Deck** switch, **Threads** (with the count waiting on you), **Office**, **Pause all** (then **Resume all**) and **Connections**. The button shows an amber dot while threads wait on you. Search filters the roster. Bots you saved to your account with no computer show **Runs when a computer connects**; tapping one asks you to connect a computer. In the drawer, the **Bots** row shows how many threads are waiting on you. Open a bot for its threads, tasks, artifacts, routines, memory and channels. A bot's **Routines** has an **On a schedule** section where you can change when each one runs. Group chats and the live stage are there too. A group chat can have up to 6 bots, including bots that run on another service, such as Grok or Poke; those show **Runs on …** and answer through their own connection. If one of them needs approval or doesn't answer, the room says so. If a bot has a computer, you can watch it and take control from the phone. If that computer's screen sharing has a password, the app asks for it. On a Mac that is the name and password of an account on the Mac, not your Allternit sign-in. The app keeps it only while the screen is open.
+Bots mode lists your bots with their status. The header is one pill with search and a sliders button. Its popover holds the **List · Grid · Deck** switch, **Threads** (with the count waiting on you), **Office**, **Pause all** (then **Resume all**) and **Connections**. The button shows an amber dot while threads wait on you. Search filters the roster. Bots you saved to your account with no computer show **Runs when a computer connects**; tapping one asks you to connect a computer. In the drawer, the **Bots** row shows how many threads are waiting on you. Open a bot for its threads, tasks, artifacts, routines, memory and channels. See [Bots home on a phone](/guides/bot-home-screen#bots-home-on-a-phone) for the main bot, the three promoted bots and the gallery. A bot's **Routines** has an **On a schedule** section where you can change when each one runs. Group chats and the live stage are there too. **Group chats** has the standard header: a **GROUP CHATS** title that docks as you scroll, and a capsule with Search, Filter, Layout and New. A **New group chat** pill floats at the bottom, level with the mode orb. Its form, **NEW GROUP**, opens with "A channel where bots collaborate in bounded rounds." It has a channel name (an empty name says "Channel name is required."), a **Search bots** field with a row per bot (avatar, name, handle and a radio) and a count that reads "Pick at least two" or "N selected", a **Default responder** menu that starts at **First available**, a topic field with chips (Daily standup, Research and findings, Content and social, Client delivery, Engineering, Ops and finance, Planning), a working folder, and **Cancel** and **Create group**. A group chat can have up to 6 bots, including bots that run on another service, such as Grok or Poke; those show **Runs on …** and answer through their own connection. If one of them needs approval or doesn't answer, the room says so. If a bot has a computer, you can watch it and take control from the phone. If that computer's screen sharing has a password, the app asks for it. On a Mac that is the name and password of an account on the Mac, not your Allternit sign-in. The app keeps it only while the screen is open.
 
 ### A bot's chat
 
@@ -248,7 +261,7 @@ A bot's chat opens on its stage: the bot large at the top, what it is doing unde
 
 For **Hand it a file**, pick files or photos, then choose **Plan it first**, **Just do it** or **Ask me questions**. The conversation is under the stage. Swipe up on the stage, or send a message, and the bot moves up into the header. Tap its picture in the header to bring it back.
 
-The composer is the same as on the web. Above the message box are the thread's tabs: the open thread (**Main chat** or the thread's name), **Threads**, **Tasks** and **Bot**. Under it are **Agent mode**, **Plugins** and **Artifacts**. On **Threads**, what you type starts a new thread. On **Tasks**, it asks for a task in this thread. **Bot** shows the bot's page with the tabs still at the bottom.
+The composer is the same as on the web. Above the message box are the thread's tabs, each with a small icon (a chat bubble, two bubbles, a checklist and a bot): the open thread (**Main chat** or the thread's name), **Threads**, **Tasks** and **Bot**. Under it are **Agent mode**, **Plugins** and **Artifacts**. On **Threads**, what you type starts a new thread. On **Tasks**, it asks for a task in this thread. **Bot** shows the bot's page with the tabs still at the bottom.
 
 A group chat opens the same way: the bots in a row at the top, the last thing one of them said, and two suggestions to send. Swipe up or send to move them into the **N bots · you** pill in the header, and tap the pill to bring them back. Its composer is the bot chat's, without the tabs.
 
@@ -289,11 +302,13 @@ Not on the phone: WhatsApp personal. Use Desktop or ai.allternit.com for it.
 
 Every artifact session opens on its own editor or pane, and its chat follows that session's kind: a Sheets session shows Sheets, whatever mode was last picked on Home. The composer is the same one as Home, with the same + menu, model picker, permissions, voice and sending while a reply runs. The only difference is that the mode menu becomes a fixed label for the session's kind.
 
-Cards show a preview of the real content, including motion artifacts and a frame from each video. Rows under **Your artifacts** have a **…** button with **Delete**, which removes the row, its chat and the artifact if it's yours. PDFs you can only view open in a reader where you can zoom, save and sign.
+The Layout button changes the item size: **List** has a small thumbnail, **Grid** is two columns, and **Deck** is wide paged cards. Cards show a preview of the real content, including motion artifacts and a frame from each video. Rows under **Your artifacts** have a **…** button with **Delete**, which removes the row, its chat and the artifact if it's yours. PDFs you can only view open in a reader where you can zoom, save and sign.
 
 When you chat with an agent in a Docs, Sheets, Slides or Design session, it works directly on the open file with the same tools as the web, and you don't need to keep the editor on screen. Its changes save to the file, and in Docs they show as tracked changes under the agent's name. If a change fails or can't be saved, a banner says so and the agent is told. Your computer needs to be reachable, as it does for chat.
 
 Every artifact opens full screen in the same window and editors as Desktop and m.allternit.com, signed in, inside the app. The window has its version menu, share and export. If you only have view access, it opens read-only. The top bar has back, **Comments** (with a count of open threads), **Share** and **⋯**. The **⋯** menu has **Go to chat** (when the artifact came from a chat), **Open in browser**, **View comments**, and **Fill** or **Fit** for images and video, which the phone remembers. The Comments sheet lists threads, lets you add one, and says "No comments yet" when there are none. Who can comment follows the artifact's sharing: you can invite people and set general access from **Share**.
+
+**Make an app** sits above your work. Its hero shows the A:// icon assembling into an app window, with a prompt field that types sample ideas (Flashcards, Budget, Quiz, Customer FAQ) and a **Build** button. **Build** shimmers a preview, then shows the app, and starts App mode with your prompt. Under it, **Start from a template** has the tabs All, Everyday, Learning, Business and Fun. Each card has a name, a one-line description, a small live preview and **Uses Gizzi** when the app calls the model while it runs. Tap a card to fill the starter prompt. A template that saves data says **resets on reload** while app storage is off. See [Make an app](/guides/artifact-apps#make-an-app).
 
 **Make something new** starts a session for that kind:
 
@@ -307,6 +322,8 @@ Exports and downloads from the window, such as MP4, CSV, XLSX, DOCX and PNG, ope
 ## Projects
 
 **Projects** in the drawer lists your projects in the same two columns as the web. The **List · Grid · Deck** switch changes the layout. The filter button shows one kind, sorts, and shows archived projects. Search is the field at the top of the screen. A dark **+ New project** pill floats at the bottom right and hides while you scroll down. The first time you tap it, a short note says what a project is. The create and edit sheets close with ✕ and save with ✓, and a **Cover and pad** row sets the cover; only chat projects have a pad.
+
+The top of the view is **Start a project**: type or tap an idea, name the folder, and choose **Start**, or start from one of the five built-in templates. See [The project pad](/guides/project-pad#start-a-project).
 
 **New** makes a chat, code, design or bot project. Choose **Bot** and add a name and a brief; with a computer connected it opens the New bot form instead.
 
@@ -334,11 +351,14 @@ A bot project opens on the same page as on the web:
 
 - **List:** one card per task, with its status and a run button.
 - **Graph:** each task with its next and last run, and **Run now**.
-- **Calendar:** Day, Week or Month. Tap an empty time to add a task and tap a task to open it. Press and hold a task, then drag to move it.
+- **Deck:** paged task cards with the schedule, next run, last result, **Run now** and **Pause**.
+- **Calendar:** Day, Week or Month. Tap a day to open it with an hour grid, and press and hold a day to peek at its runs. Tap an empty time to add a task and tap a task to open it. Press and hold a task, then drag to move it.
+
+The top of the view is **Automate a task**, with a clock card, a week grid and ten templates. Picking a template opens the new-task form pre-filled. See [Tasks](/guides/tasks#automate-a-task).
 
 Schedules run in the timezone the task was saved with, whichever computer or server runs them.
 
-Type tabs and the **List**, **Graph** and **Calendar** switch sit on the screen, as on Desktop.
+The title reads **AUTOMATION TASKS**, and one View button cycles List, Grid, Deck, Graph and Calendar. See [Automation Tasks](/architecture/phone-shell-behaviour#automation-tasks) for the calendar gestures.
 
 **New task** creates a goal, routine, loop or heartbeat, and a goal can also set up a routine and a monitoring loop in one step. To change a task, open it and tap **Edit**.
 
@@ -439,7 +459,7 @@ You can also use the [Allternit iMessage app](/guides/imessage-app) inside a Mes
 
 ## Plans and credits
 
-You can buy a plan or a credit pack in the app, billed by Apple. Prices are higher than on the web because of App Store fees (Plus is $24.99 a month against $20 on the web; credit packs cost $11.99, $29.99, $59.99 and $119.99), and you get the same credits. Tap **Restore Purchases** in **Settings → Billing** after signing in on a new phone. Change or cancel a plan in your App Store subscriptions, not in Allternit. You never need two plans: if you already have one, the app tells you who bills it. Deleting your Allternit account does not cancel an App Store subscription, so cancel it there first. Refunds go through Apple. See [Buying in the iPhone or Android app](/guides/credits-and-auto-top-up#buying-in-the-iphone-or-android-app).
+You can buy a plan or a credit pack in the app, billed by Apple. Prices are higher than on the web because of App Store fees (Plus is $24.99 a month against $20 on the web; credit packs cost $11.99, $29.99, $59.99 and $119.99), and you get the same credits. Tap **Restore Purchases** in **Settings → Billing** after signing in on a new phone. The credits sheet shows the credit packs and plans inline, with Apple's purchase sheet, **Restore Purchases** and the terms. Its meter, a stack of coins, fills once when the sheet opens and then holds still (it is still with Reduce Motion). While Apple purchases are not switched on, the sheet shows "Buying in the app is coming. Finish on allternit.com." and opens the purchase page in a sheet inside the app, not in Safari. Change or cancel a plan in your App Store subscriptions, not in Allternit. You never need two plans: if you already have one, the app tells you who bills it. Deleting your Allternit account does not cancel an App Store subscription, so cancel it there first. Refunds go through Apple. See [Buying in the iPhone or Android app](/guides/credits-and-auto-top-up#buying-in-the-iphone-or-android-app).
 
 The app shows your plan, credits and usage in every country.
 
@@ -453,6 +473,8 @@ The **Usage** page opens with your plan limits:
 - **Allternit Cloud:** your computer hours for the month.
 - **Connected accounts:** the limits of the model accounts you connected.
 - **Credits** and **Buy credits**, which opens the store purchase sheet or the web billing page, with the same checks as before.
+
+Usage is one card with a 7-day sparkline, session, week and month meters, a breakdown and tokens and cost. Tap it, or **Details**, for three rings in a sheet. Runs and Avg latency show when the usage report includes them. Settings → Billing's member card flips to show your plan, price, what is included and a credits meter. See [Usage and billing](/guides/usage-and-billing#the-usage-card).
 
 The warning levels (80% and 95%) match the web. The cost breakdown is in [Usage dashboard](/guides/usage-dashboard).
 

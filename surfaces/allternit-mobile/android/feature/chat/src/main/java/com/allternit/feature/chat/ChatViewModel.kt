@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -128,8 +129,47 @@ class ChatViewModel(
     private var reloadBranchesAfterStream = false
     private var branches: List<MessageBranch> = emptyList()
 
-    private data class LastSent(val text: String, val runtimeModelId: String?, val effort: String?, val refs: List<AttachmentRef>, val tools: JsonObject?)
+    /**
+     * The last send, set before its uploads run so the error card's Retry always has the files: [staged] are
+     * the composer inputs, [refs] their uploads once all finished (null until then; Retry uploads what is missing).
+     */
+    private data class LastSent(val text: String, val runtimeModelId: String?, val effort: String?, val staged: List<ChatAttachmentInput>, val refs: List<AttachmentRef>?, val tools: JsonObject?) {
+        /** What a resend passes to [startStream]: the finished refs, or the inputs to upload again. */
+        val resend: Pair<List<ChatAttachmentInput>, List<AttachmentRef>?> get() = if (refs != null) emptyList<ChatAttachmentInput>() to refs else staged to null
+    }
     private var lastSent: LastSent? = null
+
+    // MARK: Composer uploads (plan "Phone uploads": upload on attach, Send reuses)
+
+    private val uploads = AttachmentUploads(scope) { uploadOne(it) }
+
+    /** Composer attachment id → upload state: the composer's thumbnails (H1 while Uploading) and retry glyph read it. */
+    val attachmentUploads: StateFlow<Map<String, AttachmentUploadState>> get() = uploads.states
+
+    /** A failed send's attachments handed back to the composer with [draftToRestore]; their upload states are kept. */
+    var attachmentsToRestore by mutableStateOf<List<ChatAttachmentInput>?>(null)
+
+    /**
+     * The composer attached [input] (with its own id). It uploads now when the send would go to a computer
+     * through `/uploads` for [runtimeModelId]; otherwise it stays Pending and Send handles it (decision 4).
+     */
+    fun stageAttachment(input: ChatAttachmentInput, runtimeModelId: String?) {
+        val hasUserMessages = messages.any { it.role == "user" }
+        val early = AttachmentUploads.uploadsOnAttach(
+            runtimeModelId = runtimeModelId,
+            chatOnComputer = (currentSessionId != null && !PlanThreadClient.isThreadId(currentSessionId)) || binding != null,
+            computerLists = runtimeModelId?.let { computerListsModel?.invoke(it) },
+            boundThread = binding != null || (currentSessionId == null && PendingStart.appliesTo(null, hasUserMessages)),
+            phoneOnlyChat = currentSessionId?.startsWith("android-local-") == true,
+        )
+        uploads.stage(input, uploadNow = early)
+    }
+
+    /** The composer's remove (×): cancels its upload. Not for clearing the composer after a send. */
+    fun removeAttachment(id: String) = uploads.remove(id)
+
+    /** The failed thumbnail's retry glyph. */
+    fun retryAttachment(id: String) = uploads.retry(id)
 
     val lastAssistantMessageId: String? get() = messages.lastOrNull { it.role == "assistant" }?.id
     val lastUserMessageId: String? get() = messages.lastOrNull { it.role == "user" }?.id
@@ -139,6 +179,7 @@ class ChatViewModel(
         browserImages?.dispose()
         localImages?.deactivate()
         browserImages = null
+        uploads.clear()
         scope.cancel()
     }
 
@@ -445,7 +486,8 @@ class ChatViewModel(
         val userId = UUID.randomUUID().toString()
         messages = messages + MessageRecord(id = userId, role = "user", content = trimmed, attachmentNames = request.attachments.map { it.name })
         startStream(
-            text = enrichedText(trimmed, request.webSearch),
+            // Open MCP Apps' `ui/update-model-context` rides the stream text only; the bubble shows what was typed.
+            text = AppModelContextStore.wrap(enrichedText(trimmed, request.webSearch)),
             runtimeModelId = request.runtimeModelId,
             effort = request.effort,
             tools = toolOptions(request),
@@ -460,12 +502,13 @@ class ChatViewModel(
         )
     }
 
-    /** Error-card Retry: drop the failed reply and re-stream the last text (no second upload). */
+    /** Error-card Retry: drop the failed reply and re-stream the last text, reusing finished uploads and uploading what is missing. */
     fun retryFailed(assistantId: String, runtimeModelId: String?, effort: String?) {
         val last = lastSent ?: return
         if (isStreaming || isCreatingSession) return
         messages = messages.filterNot { it.id == assistantId }
-        startStream(last.text, runtimeModelId ?: last.runtimeModelId, effort ?: last.effort, last.tools, emptyList(), last.refs, null, null)
+        val (staged, refs) = last.resend
+        startStream(last.text, runtimeModelId ?: last.runtimeModelId, effort ?: last.effort, last.tools, staged, refs, null, null)
     }
 
     /** Action-bar Retry on the last good reply (iOS regenerateLastResponse). */
@@ -482,9 +525,9 @@ class ChatViewModel(
         val lastUserText = messages.subList(0, index).lastOrNull { it.role == "user" }?.content
         val text = lastSent?.text ?: lastUserText
         if (text.isNullOrEmpty()) return
-        val refs = if (lastSent?.text == text) lastSent?.refs.orEmpty() else emptyList()
+        val (staged, refs) = lastSent?.takeIf { it.text == text }?.resend ?: (emptyList<ChatAttachmentInput>() to emptyList<AttachmentRef>())
         messages = messages.toMutableList().also { it.removeAt(index) }
-        startStream(text, runtimeModelId ?: lastSent?.runtimeModelId, effort ?: lastSent?.effort, lastSent?.tools, emptyList(), refs, null, null)
+        startStream(text, runtimeModelId ?: lastSent?.runtimeModelId, effort ?: lastSent?.effort, lastSent?.tools, staged, refs, null, null)
     }
 
     /**
@@ -581,6 +624,7 @@ class ChatViewModel(
     ) {
         transientError = null
         draftToRestore = null
+        attachmentsToRestore = null
         computeGate = null
         val assistantId = UUID.randomUUID().toString()
         messages = messages + MessageRecord(id = assistantId, role = "assistant", content = "", isStreaming = true)
@@ -591,6 +635,8 @@ class ChatViewModel(
 
         streamJob = scope.launch {
             var failed = false
+            // A send that fails before anything streams hands its files back to the composer with their uploads.
+            var keepStaged = false
             isCreatingSession = currentSessionId == null
             try {
                 // No computer needed (iOS startPersonStream): plan models always, Allternit Cloud models when the
@@ -602,13 +648,8 @@ class ChatViewModel(
                     runPersonTurn(runtimeModelId, text, hasAttachments = staged.isNotEmpty() || !preparedRefs.isNullOrEmpty(), assistantId)
                     return@launch
                 }
-                // Upload staged files first. A failed upload fails the send: never drop the files
-                // and send a text-only message the person didn't ask for.
-                val refs = preparedRefs?.toMutableList() ?: mutableListOf()
-                if (preparedRefs == null) {
-                    for (a in staged) refs += uploadOne(a)
-                }
-                lastSent = LastSent(text, runtimeModelId, effort, refs, tools)
+                // Set before any upload, so Retry has the files even when an upload fails.
+                lastSent = LastSent(text, runtimeModelId, effort, staged, preparedRefs, tools)
 
                 // Gap run GS-D: a brain on this phone (iOS OnDeviceChat) needs no computer and no session.
                 OnPhoneChat.keyOf(runtimeModelId)?.let { key ->
@@ -668,6 +709,10 @@ class ChatViewModel(
                     finishStreaming(assistantId)
                     return@launch
                 }
+                // Upload what is not uploaded yet (most files started on attach). A failed upload fails the
+                // send: never drop the files and send a text-only message the person didn't ask for.
+                val refs = preparedRefs ?: uploads.awaitRefs(staged)
+                lastSent = LastSent(text, runtimeModelId, effort, staged, refs, tools)
                 // Find the computer before creating the session, so a no-computer send leaves
                 // no empty chat behind.
                 val runtimeId = when (val pick = backend.relay.resolve()) {
@@ -713,7 +758,13 @@ class ChatViewModel(
                     // Nothing streamed back: roll back the optimistic pair, hand the draft back,
                     // and say why once.
                     messages = messages.filterNot { it.id == assistantId || it.id == userMessageId }
-                    if (userMessageId != null) draftToRestore = strippedText(text)
+                    if (userMessageId != null) {
+                        draftToRestore = strippedText(text)
+                        if (staged.isNotEmpty()) {
+                            attachmentsToRestore = staged
+                            keepStaged = true
+                        }
+                    }
                     when (e) {
                         is GateException -> computeGate = e.reason
                         is NoBrainException -> {
@@ -728,6 +779,10 @@ class ChatViewModel(
                     update(assistantId) { it.copy(error = ChatError.connectionInterrupted(e.message ?: "The connection dropped.")) }
                     finishStreaming(assistantId)
                 }
+            } finally {
+                // The send took the files (Retry keeps them in lastSent): drop their upload entries, unless
+                // they go back to the composer, which shows their kept states.
+                if (!keepStaged && staged.isNotEmpty()) uploads.forget(staged.map { it.id })
             }
         }
     }
@@ -739,7 +794,7 @@ class ChatViewModel(
      */
     private suspend fun runPersonTurn(modelId: String, text: String, hasAttachments: Boolean, assistantId: String) {
         val vendor = PersonModels.vendorName(modelId)
-        lastSent = LastSent(text, modelId, null, emptyList(), null)
+        lastSent = LastSent(text, modelId, null, emptyList(), emptyList(), null)
         requestStartedAt = System.currentTimeMillis()
         firstDeltaAt = null
         try {
@@ -884,6 +939,9 @@ class ChatViewModel(
         }
     }
 
+    /** `model_switch` frames of a Code terminal session; [TerminalBrainSwitch] reads them. */
+    val modelSwitches = kotlinx.coroutines.flow.MutableSharedFlow<ChatStreamEvent.ModelSwitch>(extraBufferCapacity = 16)
+
     /** Applies one frame to the streaming reply (iOS apply). True when the reply failed. */
     private fun apply(event: ChatStreamEvent, id: String): Boolean {
         when (event) {
@@ -967,6 +1025,7 @@ class ChatViewModel(
                 update(id) { m -> if (part.id in m.mcpFormIds) m else m.copy(mcpFormIds = m.mcpFormIds + part.id) }
             }
             is ChatStreamEvent.McpElicitationResolved -> McpTasksStore.markResolved(event.requestId, event.action ?: "resolved")
+            is ChatStreamEvent.ModelSwitch -> modelSwitches.tryEmit(event)
             is ChatStreamEvent.MessageStart, ChatStreamEvent.Done, is ChatStreamEvent.Failed -> Unit
         }
         return false
@@ -1317,7 +1376,8 @@ class ChatViewModel(
 
         /** The text without the leading tool markers (what goes back to the composer). */
         fun strippedText(text: String): String {
-            var body = text
+            // The app-context block (AppModelContextStore.wrap) never goes back to the composer or into a saved turn.
+            var body = AppModelContextStore.strip(text)
             var changed = true
             while (changed) {
                 changed = false

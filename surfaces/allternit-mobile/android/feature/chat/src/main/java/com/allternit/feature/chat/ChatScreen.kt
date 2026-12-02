@@ -44,6 +44,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -112,6 +114,8 @@ fun ChatScreen(
     greeting: @Composable () -> Unit,
     composer: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    /** Ready for you (step 23): the inbox hooks of the card the greeting slot shows, by card key. Null elsewhere. */
+    cardHooks: ((cardKey: String) -> AnswerCardHooks?)? = null,
 ) {
     val c = AllternitTheme.colors
     val view = LocalView.current
@@ -251,9 +255,68 @@ fun ChatScreen(
         }
     }
 
-    Column(modifier.fillMaxSize()) {
+    val feedFling = androidx.compose.foundation.gestures.ScrollableDefaults.flingBehavior()
+    // Answer-card apps (McpAppHost): one WebView per card in a layer over the whole page, so a card's app can
+    // expand into the sheet (over the composer too) without being recreated. Another chat resets the layer.
+    McpAppHostLayer(
+        backend = backend,
+        modifier = modifier.fillMaxSize(),
+        resetKey = viewModel.currentSessionId,
+        onReply = { text ->
+            val (model, effort) = callbacks.currentModel()
+            viewModel.send(ChatSendRequest(text = text, runtimeModelId = model, effort = effort, personTurn = true))
+        },
+        hooksFor = cardHooks,
+        // A drag that starts on a collapsed card app the page can't scroll scrolls the chat (positive = toward the end).
+        onFeedDrag = { delta ->
+            if (delta < 0f && list.canScrollBackward) tail = tail.userScrolledUp()
+            list.dispatchRawDelta(delta)
+        },
+        onFeedFling = { velocity -> scope.launch { list.scroll { with(feedFling) { performFling(velocity) } } } },
+        floating = {
+        // Over the collapsed answer-card apps (McpAppHostLayer floating slot), in the feed's bounds: the plain overload.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = (far || tail.hasNew) && messages.isNotEmpty(),
+            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+            exit = fadeOut() + scaleOut(targetScale = 0.85f),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+        ) {
+            Row(
+                Modifier
+                    .then(if (tail.hasNew) Modifier.height(40.dp) else Modifier.size(40.dp))
+                    .shadow(4.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(c.bgPanel)
+                    .border(1.dp, c.borderSubtle, CircleShape)
+                    .testTag("chatJumpToBottom")
+                    .clickable(role = Role.Button) {
+                        Haptics.perform(view, Haptics.Kind.Tap)
+                        scope.launch {
+                            val count = list.layoutInfo.totalItemsCount
+                            if (count > 0) {
+                                // End at the real bottom, not the top of a tall last reply.
+                                list.scrollToItem(count - 1)
+                                list.scrollBy(100_000f)
+                            }
+                            tail = tail.jumped()
+                        }
+                    }
+                    .semantics { contentDescription = if (tail.hasNew) "New text below, jump to latest" else "Scroll to latest message" }
+                    .padding(horizontal = if (tail.hasNew) 14.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                if (tail.hasNew) Text("New text", color = c.textPrimary, fontSize = 13.sp)
+                Icon(painterResource(DesignR.drawable.ph_arrow_down), null, tint = c.textPrimary, modifier = Modifier.size(15.dp))
+            }
+        }
+        },
+    ) {
+    val appHost = LocalMcpAppHost.current
+    Column(Modifier.fillMaxSize()) {
         viewModel.transientError?.let { TransientBanner(it) { viewModel.transientError = null } }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        // Collapsed card apps are clipped to the feed, so they never draw over the banner or composer.
+        Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { appHost?.feedRect = it.boundsInRoot() }) {
             val gate = viewModel.computeGate
             if (messages.isEmpty() && gate == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -306,42 +369,6 @@ fun ChatScreen(
                     }
                 }
             }
-            // Inside a Box nested in a Column: the plain overload, not ColumnScope's.
-            androidx.compose.animation.AnimatedVisibility(
-                visible = (far || tail.hasNew) && messages.isNotEmpty(),
-                enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                exit = fadeOut() + scaleOut(targetScale = 0.85f),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
-            ) {
-                Row(
-                    Modifier
-                        .then(if (tail.hasNew) Modifier.height(40.dp) else Modifier.size(40.dp))
-                        .shadow(4.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(c.bgPanel)
-                        .border(1.dp, c.borderSubtle, CircleShape)
-                        .testTag("chatJumpToBottom")
-                        .clickable(role = Role.Button) {
-                            Haptics.perform(view, Haptics.Kind.Tap)
-                            scope.launch {
-                                val count = list.layoutInfo.totalItemsCount
-                                if (count > 0) {
-                                    // End at the real bottom, not the top of a tall last reply.
-                                    list.scrollToItem(count - 1)
-                                    list.scrollBy(100_000f)
-                                }
-                                tail = tail.jumped()
-                            }
-                        }
-                        .semantics { contentDescription = if (tail.hasNew) "New text below, jump to latest" else "Scroll to latest message" }
-                        .padding(horizontal = if (tail.hasNew) 14.dp else 0.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                ) {
-                    if (tail.hasNew) Text("New text", color = c.textPrimary, fontSize = 13.sp)
-                    Icon(painterResource(DesignR.drawable.ph_arrow_down), null, tint = c.textPrimary, modifier = Modifier.size(15.dp))
-                }
-            }
         }
         if (editing) {
             Row(
@@ -361,6 +388,7 @@ fun ChatScreen(
         RunningStrip()
         BrowserImageControls(viewModel)
         composer()
+    }
     }
 }
 

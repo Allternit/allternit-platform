@@ -24,19 +24,73 @@ Each script run has these limits:
 | Limit | Value |
 | --- | --- |
 | Tool calls | 50 |
-| Run time | 60 seconds (time spent waiting for your approval does not count) |
+| Run time | 60 seconds of active time (time spent only waiting for your approval does not count) |
+| Total time | 5 minutes, approvals included |
+| Script size | 64 KB |
+| Arguments of one call | 256 KB of JSON, nested at most 32 levels |
+| Data passed in or out of the script | 1 MB per value, 4 MB per run |
 | Memory | 32 MB |
 | Result size | 8 KB |
 
-If a script hits a limit it stops, and the agent sees which limit it was.
+If a script hits a limit it stops, and the agent sees which limit it was. A result over 8 KB comes back as a small JSON object, `{"truncated": true, "originalBytes": ..., "preview": "..."}`, so the agent always gets valid JSON.
+
+Arguments must be a JSON object. A call with an array, a cycle or a value JSON cannot hold is refused before it reaches the tool. When a tool publishes an input schema, the arguments are checked against it first.
 
 ## Approvals still apply
 
-Every tool call inside a script goes through the same permission check as a call made directly. If a tool needs your approval, you are asked at that point and the script waits. Denying a call fails that call only; the script can handle the failure.
+Every tool call inside a script goes through the same permission check as a call made directly. If a tool needs your approval, you are asked at that point and the script waits. Denying a call fails that call only; the script can handle the failure, and the call is shown as denied.
+
+Calls run one at a time, in the order the script makes them, so each approval prompt belongs to one call.
+
+## Finding tools from a script
+
+When many tools are connected, the agent may not see every tool's declaration. Inside a script it can look them up:
+
+| Function | What it does |
+| --- | --- |
+| `functions.search({ query })` | Lists up to 20 connected tools whose name or description matches |
+| `functions.describe({ name })` | Gives one tool's input and output schema |
+| `functions.call({ name, arguments })` | Calls a tool by its full name, such as `github.list_issues` |
+
+These see only the tools already connected and allowed in this chat. They cannot reach anything else, and a call through `functions.call` gets the same approval check as a direct call.
+
+## How a run ends
+
+Each run ends in one of these states:
+
+| State | Meaning |
+| --- | --- |
+| Completed | The script returned and every call it made succeeded |
+| Partially completed | The script returned, but some calls failed, were denied or were refused |
+| Failed | The script threw an error or hit a limit |
+| Cancelled | You stopped the run before any pending call reached its tool |
+| Effect unknown | The run stopped while a call was already with its tool. That call may have taken effect: check it before you run it again |
+
+A call the script started but did not wait for still runs to the end before the run finishes, so no call is left behind. Gizzi never retries a call by itself.
 
 ## What you see
 
-The chat shows one collapsed row, for example "Ran a script, 2 servers, 5 calls, 0.8 s". Expand it to see the script, one line per call with a check or cross and its time, and the result. In the Gizzi terminal app the same row shows the script dimmed (up to 15 lines), then the calls, then the result.
+The chat shows one collapsed row, for example "Ran a script, 2 servers, 5 calls, 0.8 s". When a run did not complete, the row says so instead ("Partially completed", "Cancelled", "Effect unknown") and explains what to check. Expand it to see the script, one line per call with its state (succeeded, failed, denied, cancelled or effect unknown) and its time, and the result. The same rows show on Desktop, the web and phone layouts, the iPhone and Android apps, and in the Gizzi terminal app, where the row shows the script dimmed (up to 15 lines), then the calls, then the result.
+
+Chats saved before this change still show as before.
+
+## For developers: result metadata
+
+The tool result carries `metadata.mcpScript`. Older fields (`script`, `lang`, `servers`, `calls`, `durationMs`, `result`) are unchanged. Version 1 adds:
+
+| Field | Type |
+| --- | --- |
+| `version` | `1` |
+| `executionId` | string, set by the host |
+| `status` | `completed`, `partial`, `failed`, `cancelled` or `effect_unknown` |
+| `diagnostics` | list of `{ code, message }`, such as `INVALID_ARGUMENTS`, `NAME_COLLISION`, `SCHEMA_VALIDATION` |
+| `calls[].id` | `executionId:n`, the same id the call's approval uses |
+| `calls[].status` | `queued`, `running`, `succeeded`, `failed`, `denied`, `cancelled` or `effect_unknown` |
+| `calls[].startedAt`, `calls[].endedAt` | epoch milliseconds |
+
+A client shows success only for `completed` (run) or `succeeded` (call). Any other or unknown value is shown as not completed. Metadata without `status` keeps the old meaning of `ok`.
+
+When a CLI brain runs a session, `mcp_script` is offered to it through the session's tool broker only when two or more script tools are connected. Code Mode governs the calls made through that broker. Tools the CLI runs natively follow the CLI's own permission mode, and Gizzi logs that mode for each launch.
 
 ## Related pages
 

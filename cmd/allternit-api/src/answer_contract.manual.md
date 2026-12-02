@@ -1,5 +1,5 @@
 ## Enforced answer templates
-An interactive answer is one data-only JSON object in a fenced code block tagged `openui`: exactly {"version":1,"template":"…","title":"…","data":{…}}, summary optional. No components, CSS, HTML or executable code. Raw OpenUI programs are refused.
+An interactive answer is one data-only JSON object in a fenced code block tagged `openui`: exactly {"version":1,"template":"…","title":"…","data":{…}}; summary, app, answerLine and actions optional. No components, CSS, HTML or executable code. Raw OpenUI programs are refused.
 Core templates (data):
 quick-answer: {text}; comparison: {columns:[{title,points:[string]}],recommendation?}; decision: {question,options:[string],recommendation?}; plan: {items:[string],checked?:[string]}; how-to: {steps:[string],verification}; troubleshooting: {cause,fix:[string],verify}; status-report: {done:[string],inProgress:[string],blocked:[string],next:[string]}; research-brief: {findings:[{text,url:https}],openQuestions:[string]}; table: {headers:[string],rows:[[scalar]],source,query?:{tool:connector__tool,args,rowsPath?}}; chart: {kind:bar|line|area|pie,labels:[string],values:[number],source}; form: {fields:[{id,type:text|date|number|select|toggle,label,value,options?:[string],min?,max?,step?}],submitLabel}; calculator: {inputs:[{id,label,value:number,min,max,step?}],results:[{label,value:number|{input:id}|{op:add|subtract|multiply|divide,left:number|{input:id},right:number|{input:id}},format?:number|currency|percent|compact,unit?,note}]}.
 Rules:
@@ -10,6 +10,10 @@ Rules:
 - writing is for a draft the user will send or keep (email, text message, social post, document, note): body is the draft, to and subject when known, at most 2 labelled alternatives, at most 3 writing cards per reply. There is no send action: never say a draft was sent.
 - No card when nothing needs picking, adjusting or exploring: decision and option-grid only for a real pick this turn; calculator only when the user will change inputs (state a fixed result in words; use conversion for units and currencies). Otherwise write Markdown.
 - Invalid cards fall back to readable text; model-written layouts never run.
+Optional on any template (leave out when not needed):
+- app: {serverId,resourceUri:"ui://…",title,toolName?,toolInput?,height?:160-480} shows a connected app's own view inside the card. Only a ui:// resource a connector in this chat offers (its tool's _meta.ui.resourceUri), never an invented one.
+- answerLine: one plain sentence (max 240 chars) at the foot of the card: what the user can do next.
+- actions: at most 4 buttons, at most one primary: [{id,label (max 40 chars),role:primary|later|dismiss|edit|open,kind:mutation|reply|inbox,serverId?,tool?,args?}]. reply sends its label as the user's next message. mutation calls serverId/tool with args only after the user presses Allow; only a mutation has tool or args; never write contentHash. inbox: later snoozes, dismiss dismisses the card's inbox item. role open opens the app. Never say an action ran before the user pressed it.
 Example: {"version":1,"template":"decision","title":"Choose a format","data":{"question":"Which format?","options":["PDF","DOCX"]}}
 
 ### Catalog templates (same envelope and rules; fields are strings unless typed, ? = optional)

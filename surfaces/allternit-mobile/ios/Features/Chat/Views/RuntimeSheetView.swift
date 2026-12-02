@@ -38,6 +38,9 @@ struct RuntimeSheetView: View {
     /// The "Set up" tile and a not-ready plan or cloud tile.
     var onSetUp: (() -> Void)? = nil
     var onDone: (() -> Void)? = nil
+    /// A Code session running Gizzi in a terminal: a brain pick switches the
+    /// terminal's model (platform #3470) when the pane allows it.
+    var terminalSessionId: String? = nil
 
     @ObservedObject private var registry = RuntimeRegistryStore.shared
     @ObservedObject private var chatRuntime = ChatRuntimeStore.shared
@@ -45,6 +48,7 @@ struct RuntimeSheetView: View {
     @ObservedObject private var connections = ConnectionsStore.shared
     @ObservedObject private var auth = AuthManager.shared
     @ObservedObject private var hubStore = AgentHubStore.shared
+    @ObservedObject private var terminal = TerminalModelStore.shared
     @EnvironmentObject private var agentModeStore: AgentModeStore
     @Environment(\.dismiss) private var dismiss
 
@@ -90,7 +94,14 @@ struct RuntimeSheetView: View {
     }
 
     /// The picked brain's full catalog id (`provider/model`).
+    /// Terminal session whose brain rows can't switch (Claude Code, Codex, or not attached).
+    private var terminalMode: Bool { terminalSessionId != nil && terminal.sessionID == terminalSessionId && terminal.isTerminal }
+    private var terminalReadOnly: Bool { terminalMode && !terminal.canSwitch }
+
     private var currentModelId: String? {
+        if terminalMode, let ref = terminal.current {
+            return brains.first { $0.provider == ref.providerID && ($0.shortName == ref.modelID || $0.id == ref.modelID) }?.id
+        }
         guard agent != nil else { return modelStore.selectedModelId }
         guard let ref = agentBrain["modelRef"]?.jObject,
               let p = ref["providerID"]?.jString, let m = ref["modelID"]?.jString, !p.isEmpty, !m.isEmpty else { return nil }
@@ -102,6 +113,11 @@ struct RuntimeSheetView: View {
     }
 
     private func setBrain(_ model: RuntimeModel) {
+        if terminalMode {
+            guard terminal.canSwitch, !terminal.switching, model.id != currentModelId else { return }
+            Task { await terminal.pick(providerID: model.provider, modelID: model.shortName) }
+            return
+        }
         if agent == nil { modelStore.selectedModelId = model.id; return }
         agentBrain.removeValue(forKey: "autoSwitchedFrom")
         agentBrain["modelRef"] = .object(["providerID": .string(model.provider), "modelID": .string(model.shortName)])
@@ -219,6 +235,9 @@ struct RuntimeSheetView: View {
             }
         }
         .background(Color("BgPrimary"))
+        .task(id: terminalSessionId) {
+            if let terminalSessionId { await terminal.load(sessionID: terminalSessionId) }
+        }
         .onAppear {
             registry.refreshThinking()
             if let agent, !agentLoaded {
@@ -341,6 +360,20 @@ struct RuntimeSheetView: View {
                 ForEach(choices) { choice in choiceTile(choice) }
                 setUpTile
             }
+            // N19: "needs a computer" is said once for the CLI group, not inside each tile.
+            if choices.contains(where: { $0.kind == .cli && !registry.readiness(of: $0).isReady }) {
+                HStack(spacing: 4) {
+                    Text("CLI runtimes run on your computer ·")
+                        .foregroundColor(Color("TextTertiary"))
+                    Button { onSetUp?() } label: {
+                        Text("Connect").foregroundColor(Color("TextSecondary")).underline()
+                    }
+                    .buttonStyle(.plain)
+                }
+                .font(.system(size: 11.5))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            }
         }
     }
 
@@ -363,13 +396,12 @@ struct RuntimeSheetView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 kindBadge(choice.kind)
-                if case .needs(let action) = readiness {
-                    Text(action)
-                        .font(.system(size: 9.5))
-                        .foregroundColor(Color("TextTertiary"))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                // A plan tile that is not connected reads as tappable: one word, and it opens Connect.
+                if case .needs = readiness, choice.kind != .cli {
+                    Text("Connect")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(Color("TextSecondary"))
+                        .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -380,7 +412,7 @@ struct RuntimeSheetView: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(selected ? Self.coral : Color.clear, lineWidth: 1.5)
             )
-            .opacity(readiness.isReady ? 1 : 0.55)
+            .opacity(readiness.isReady || choice.kind != .cli ? 1 : 0.55)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel(choice, readiness: readiness, selected: selected))
@@ -417,21 +449,12 @@ struct RuntimeSheetView: View {
 
     @ViewBuilder
     private func logo(for choice: RuntimeChoice) -> some View {
-        let key = choice.logo ?? choice.runtime ?? choice.id
-        let asset = ModelProviderNames.logoAsset(key)
-            ?? ModelProviderNames.logoAsset(choice.runtime ?? "")
-            ?? choice.plan.flatMap { ModelProviderNames.logoAsset("plan-\($0)") }
-        if choice.kind == .cloud {
-            Image(systemName: "cloud.fill")
-                .font(.system(size: 18))
-                .foregroundColor(Self.coral)
-        } else if let asset {
-            Image(asset).resizable().scaledToFit().padding(4)
-        } else {
-            Image(systemName: choice.kind == .cli ? "terminal" : "person.crop.circle")
-                .font(.system(size: 17))
-                .foregroundColor(Color("TextSecondary"))
-        }
+        let key = choice.kind == .cloud ? "allternit"
+            : (choice.logo.flatMap { RuntimeLogo.asset(for: $0) != nil ? $0 : nil }
+                ?? choice.runtime.flatMap { RuntimeLogo.asset(for: $0) != nil ? $0 : nil }
+                ?? choice.plan.map { "plan:" + $0 }
+                ?? choice.id)
+        ModelProviderMark(providerId: key, size: 34)
     }
 
     private static func kindLabel(_ kind: RuntimeChoice.Kind) -> String {
@@ -471,6 +494,16 @@ struct RuntimeSheetView: View {
     private var brainSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle("Brain")
+            if terminalMode {
+                if terminal.switching {
+                    Text("Switching…").font(.system(size: 12.5)).foregroundColor(Color("TextSecondary"))
+                } else if let error = terminal.error {
+                    Text(error).font(.system(size: 12.5)).foregroundColor(Theme.statusWarning)
+                } else if terminalReadOnly {
+                    Text("Change the model with /model in the terminal.")
+                        .font(.system(size: 12.5)).foregroundColor(Color("TextSecondary"))
+                }
+            }
             if brains.isEmpty {
                 Text("No brains for this runtime yet.")
                     .font(.system(size: 13))
@@ -509,8 +542,9 @@ struct RuntimeSheetView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(terminalReadOnly || terminal.switching && terminalMode)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            if selected, let levels = thinking(for: model) {
+            if selected, !terminalMode, let levels = thinking(for: model) {
                 ThinkingSliderView(thinking: levels, value: levels.level(currentEffort), onChange: { level in
                     setEffort(level)
                 }, costLine: model.effortCostLine)

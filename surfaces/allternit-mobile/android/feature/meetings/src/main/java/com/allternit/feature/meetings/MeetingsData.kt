@@ -16,11 +16,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -235,7 +238,13 @@ object MeetingsStore {
         data object Idle : Phase; data object Loading : Phase; data object Loaded : Phase
         data class Failed(val message: String) : Phase; data object SignedOut : Phase; data object PaidPlan : Phase
         data class Forbidden(val message: String) : Phase
+        /** The account's `meetings` flag is off (iOS MeetingsStore .off): say so instead of loading forever. */
+        data class Off(val reason: String) : Phase
     }
+
+    /** How long one load may take before the screen shows "Couldn't load meetings · Retry" (FEEDBACK 55). */
+    const val LOAD_TIMEOUT_MS = 15_000L
+    const val OFF_REASON = "Meetings is turned on per account while it's in preview. Ask your admin, or write to support to have it turned on."
 
     var phase by mutableStateOf<Phase>(Phase.Idle); private set
     val live = mutableStateListOf<Meeting>()
@@ -301,8 +310,14 @@ object MeetingsStore {
     suspend fun load(signedIn: Boolean, quiet: Boolean = false) {
         if (!signedIn) { phase = Phase.SignedOut; clear(); return }
         if (!quiet || phase != Phase.Loaded) phase = Phase.Loading
+        // FEEDBACK 55: the screen never sits on skeletons. Flag off -> Off; a load that hangs -> Failed after 15 s.
+        if (!isEnabled) {
+            val on = withTimeoutOrNull(LOAD_TIMEOUT_MS) { MeetingsClient.meetingsFlag() }
+            if (on == false) { isEnabled = false; phase = Phase.Off(OFF_REASON); clear(); return }
+            if (on == true) isEnabled = true
+        }
         try {
-            coroutineScope {
+            withTimeout(LOAD_TIMEOUT_MS) { coroutineScope {
                 val runnerJob = async { runCatching { MeetingsClient.runner() }.getOrNull() }
                 val modeJob = async { MeetingsClient.settingsReplyMode() }
                 val now = async { MeetingsClient.list("now") }
@@ -312,9 +327,11 @@ object MeetingsStore {
                 phase = Phase.Loaded
                 runner = runnerJob.await()
                 replyMode = modeJob.await()
-            }
+            } }
             loadSessions()
             syncNotices()
+        } catch (e: TimeoutCancellationException) {
+            if (!(quiet && phase == Phase.Loaded)) phase = Phase.Failed("Meetings didn't answer in time. Check your connection and try again.")
         } catch (e: MeetingsException) {
             when (val err = e.error) {
                 MeetingsError.SignedOut -> { phase = Phase.SignedOut; clear() }
@@ -322,6 +339,11 @@ object MeetingsStore {
                 is MeetingsError.Forbidden -> { phase = Phase.Forbidden(err.message); clear() }
                 else -> if (!(quiet && phase == Phase.Loaded)) phase = Phase.Failed(err.message)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Anything else (a bad URL, a parse crash) used to leave phase on Loading, which is skeletons forever.
+            if (!(quiet && phase == Phase.Loaded)) phase = Phase.Failed(e.message ?: "Something went wrong loading meetings. Try again.")
         }
     }
 

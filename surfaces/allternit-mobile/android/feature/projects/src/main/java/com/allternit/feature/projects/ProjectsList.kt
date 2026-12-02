@@ -1,5 +1,12 @@
 package com.allternit.feature.projects
 
+import com.allternit.core.api.ApiResult
+import com.allternit.feature.artifacts.LibraryNet
+import com.allternit.feature.artifacts.obj
+import com.allternit.feature.artifacts.str
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
 import com.allternit.core.design.AllternitSerif
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
@@ -34,6 +41,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,6 +65,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +94,7 @@ import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
+import com.allternit.feature.artifacts.child
 import com.allternit.feature.artifacts.LibraryField
 import com.allternit.feature.artifacts.LibraryFilterMenu
 import com.allternit.feature.artifacts.LibraryFilterRow
@@ -119,9 +130,17 @@ class ProjectsNav(
     val onConnect: (() -> Unit)? = null,
     /** An intro store for this screen; null uses the shell's shared [LocalIntroSeenStore] (null there too = no intro). */
     val introStore: IntroSeenStore? = null,
+    /** Shell-owned registered backgrounds; the projects module does not depend on shell. */
+    val backgroundEditor: @Composable (scope: String) -> Unit = {},
+    /** Opens Settings › Connections (Al's merge card offers it when GitHub is not connected). */
+    val openConnections: (() -> Unit)? = null,
+    /** Opens the Automation hub, where routines and watches live. */
+    val openRoutines: (() -> Unit)? = null,
 )
 
 private enum class ProjectSort(val label: String) { Recent("Recent"), Name("Name"), Created("Created") }
+
+private enum class ProjectScope(val label: String) { Mine("Your projects"), Org("Organization") }
 
 private sealed interface ProjectPage {
     data class Chat(val project: LibraryProject) : ProjectPage
@@ -153,7 +172,13 @@ fun ProjectsListScreen(
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
     var show by remember { mutableStateOf<ProjectMode?>(null) }
-    var sort by remember { mutableStateOf(ProjectSort.Recent) }
+    var sort by remember { mutableStateOf(ProjectSort.Created) }
+    // G6: Your projects / Organization, per-project visibility, read-only shared summary.
+    var projScope by remember { mutableStateOf(ProjectScope.Mine) }
+    var orgList by remember { mutableStateOf<OrgProjectList?>(null) }
+    val visibilityOverride = remember { mutableStateMapOf<String, ProjectVisibility>() }
+    val visibilityMessage = remember { mutableStateMapOf<String, String>() }
+    var sharedSummary by remember { mutableStateOf<SharedProjectSummary?>(null) }
     var showArchived by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<ProjectPage?>(null) }
     var newOpen by remember { mutableStateOf(false) }
@@ -177,17 +202,57 @@ fun ProjectsListScreen(
     var introOpen by remember { mutableStateOf(false) }
 
     fun reload() { scope.launch { store.load() } }
+    // The org list carries the user's own shared projects too, so a row there with our id counts as shared.
+    fun visibilityOf(p: LibraryProject): ProjectVisibility {
+        visibilityOverride[p.id]?.let { return it }
+        val ids = setOf(p.nativeId, p.canonicalProjectId)
+        return if (orgList?.projects?.any { it.id in ids && it.visibility == "org" } == true) ProjectVisibility.Org else ProjectVisibility.Private
+    }
+    fun setVisibility(p: LibraryProject, next: ProjectVisibility) {
+        if (next == visibilityOf(p)) return
+        visibilityMessage.remove(p.id)
+        scope.launch {
+            try {
+                // A project on the user's computer goes through the runtime; a cloud-made one (404 there) through cloud-api.
+                try { ProjectGapsClient.setVisibility(p.canonicalProjectId, next) }
+                catch (e: ProjectsGapError.Failed) { if (e.status == 404) ProjectGapsClient.setCloudVisibility(p.canonicalProjectId, next) else throw e }
+                visibilityOverride[p.id] = next
+                orgList = runCatching { ProjectGapsClient.listOrg() }.getOrNull() ?: orgList
+            } catch (e: Exception) {
+                visibilityMessage[p.id] = if (e is ProjectsGapError.NoOrg) "Join or create an organization to share" else "Could not change sharing. Try again."
+            }
+        }
+    }
+    suspend fun makeCopy(shared: SharedProjectSummary) {
+        when (val r = ProjectGapsClient.copy(shared.id)) {
+            is ProjectCopyResult.Cloud -> store.load()
+            is ProjectCopyResult.Computer -> {
+                // Same as the web copy: the create path has no instructions field, so the instructions follow the description.
+                val parts = listOf(r.summary.description, r.summary.instructions).mapNotNull { it?.trim() }.filter { it.isNotEmpty() }
+                store.createChat("${r.summary.title} (copy)", if (parts.isEmpty()) null else parts.joinToString("\n\n")).getOrThrow()
+            }
+        }
+    }
     fun open(p: LibraryProject, asksForFolder: Boolean = false) {
         page = when (p.mode) {
             ProjectMode.Code -> ProjectPage.Code(p, asksForFolder)
             ProjectMode.Design -> ProjectPage.Design(p)
-            // Bot projects open the bot project page (wave E) when the shell can show it.
-            ProjectMode.Bot -> nav.openBotProject?.let { openBot -> openBot(p.nativeId); return } ?: ProjectPage.Chat(p)
+            // Bot projects share the project home; the team editor remains an explicit action.
+            ProjectMode.Bot -> ProjectPage.Chat(p)
             else -> ProjectPage.Chat(p)
         }
     }
 
     LaunchedEffect(signedIn) { if (signedIn) store.load() }
+    LaunchedEffect(signedIn) {
+        if (!signedIn) return@LaunchedEffect
+        orgList = runCatching { ProjectGapsClient.listOrg() }.getOrNull()
+        if (orgList?.noOrg != false) projScope = ProjectScope.Mine
+    }
+    // Opening Projects once clears the "New" badge on the mode hub entry.
+    LaunchedEffect(Unit) {
+        context.getSharedPreferences("allternit_projects", Context.MODE_PRIVATE).edit().putBoolean("projects.newBadge.seen", true).apply()
+    }
     LaunchedEffect(signedIn, introStore) {
         val intro = introStore ?: return@LaunchedEffect
         if (signedIn) {
@@ -210,7 +275,7 @@ fun ProjectsListScreen(
             return
         }
         is ProjectPage.Design -> {
-            DesignProjectCanvasScreen(current.project, onClose = { page = null; reload() })
+            DesignProjectCanvasScreen(current.project, store, nav, onClose = { page = null; reload() })
             return
         }
         null -> Unit
@@ -244,7 +309,7 @@ fun ProjectsListScreen(
                 state = gridState,
                 columns = GridCells.Fixed(if (layout == LibraryLayout.Grid) 2 else 1),
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = if (layout == LibraryLayout.Grid) 8.dp else 0.dp, end = if (layout == LibraryLayout.Grid) 8.dp else 0.dp, top = 0.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = if (layout == LibraryLayout.Grid) 8.dp else 0.dp, end = if (layout == LibraryLayout.Grid) 8.dp else 0.dp, top = 0.dp, bottom = com.allternit.feature.artifacts.LibraryOrbClearance),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (layout == LibraryLayout.List) 8.dp else 12.dp),
             ) {
@@ -255,6 +320,24 @@ fun ProjectsListScreen(
                         title = { Box(Modifier.height((DockSpec.TOP - 52f + 34f).dp)) },
                     ) {}
                 }
+                if (signedIn) item(key = "hero", span = full) {
+                    ProjectsHybridHero(
+                        start = { title, tpl ->
+                            val mode = modeForTemplate(tpl?.id)
+                            val made = when (mode) {
+                                ProjectMode.Chat -> store.createChat(title, null)
+                                ProjectMode.Code, ProjectMode.Design -> store.createWorkspace(mode, title, null)
+                                ProjectMode.Bot -> store.createBotProject(title, null)
+                            }
+                            made.map { p ->
+                                // The picked built-in template becomes the new project's pad (same save the pad's template list uses).
+                                if (tpl != null) ProjectPadStore(context, ProjectPadStore.scope(p.mode, p.nativeId), p.mode).let { it.save(it.pad.copy(layout = "pad", template = tpl.id, tiles = tpl.tiles), scope) }
+                                open(p, asksForFolder = mode == ProjectMode.Code)
+                            }
+                        },
+                        modifier = gutter,
+                    )
+                }
                 notice?.let { n -> item(key = "notice", span = full) { Text(n, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = gutter.clickable { notice = null }) } }
                 // iOS: small red inline lines, one per failed source, above the grey empty text.
                 if (store.noComputer) item(key = "nocomputer", span = full) {
@@ -263,7 +346,7 @@ fun ProjectsListScreen(
                         gutter.fillMaxWidth().clip(cardShape).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), cardShape).padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        InlineEmpty("No computer connected. Connect a computer or start Allternit Cloud to use this.", modifier = Modifier.weight(1f).testTag("projectsNoComputer"), art = EmptyArtKind.ConnectScene)
+                        InlineEmpty(if (store.loaded && store.projects.isEmpty()) "No projects yet. Create one now; files and runs need a computer." else "Files and runs need a computer.", modifier = Modifier.weight(1f).testTag("projectsNoComputer"), art = EmptyArtKind.ConnectScene)
                         nav.onConnect?.let { connect ->
                             GlassPill(onClick = connect, height = 34.dp, modifier = Modifier.testTag("projectsConnect")) {
                                 Text("Connect", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -283,14 +366,42 @@ fun ProjectsListScreen(
                         }
                     }
                 }
+                if (signedIn && orgList?.noOrg == false) item(key = "scope", span = full) {
+                    Row(gutter.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp)).background(c.fillNeutral).padding(3.dp).testTag("projectsScope")) {
+                        ProjectScope.entries.forEach { sc ->
+                            val on = projScope == sc
+                            Box(
+                                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).background(if (on) c.bgPanel else Color.Transparent)
+                                    .clickable(role = Role.Tab) { projScope = sc }.semantics { selected = on }.testTag("projectsScope${sc.name}"),
+                                contentAlignment = Alignment.Center,
+                            ) { Text(sc.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
+                }
+                val orgRows = (orgList?.projects ?: emptyList()).filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
                 when {
+                    signedIn && projScope == ProjectScope.Org && orgList?.noOrg == false -> {
+                        if (orgRows.isEmpty()) item(key = "orgempty", span = full) {
+                            Text("Nothing is shared with your organization yet.", color = c.textTertiary, fontSize = 13.sp, modifier = gutter.padding(vertical = 40.dp))
+                        } else items(orgRows, key = { "org:" + it.id }, span = { GridItemSpan(maxLineSpan) }) { row ->
+                            Column(
+                                gutter.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).background(c.bgPanel)
+                                    .border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(12.dp))
+                                    .clickable(role = Role.Button) { sharedSummary = row }.padding(horizontal = 12.dp, vertical = 10.dp).testTag("orgProject${row.id}"),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(row.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Shared by ${row.ownerName ?: "a teammate"}", color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
                     !signedIn -> item(key = "signedout", span = full) {
                         FriendlyState(FriendlyStyle.Empty, "Sign in to see your projects", "Projects are saved to your Allternit account.") {
                             Icon(painterResource(DesignR.drawable.deck_docs), null, tint = c.textSecondary)
                         }
                     }
                     store.loading && store.projects.isEmpty() -> item(key = "loading", span = full) { LibrarySpinner("Loading projects") }
-                    store.loaded && store.projects.isEmpty() -> item(key = "empty", span = full) {
+                    store.loaded && store.projects.isEmpty() && !store.noComputer -> item(key = "empty", span = full) {
                         EmptyBox(
                             "No projects yet",
                             "Tap the New project button to start one. Its chats, tasks and files stay together.",
@@ -303,10 +414,10 @@ fun ProjectsListScreen(
                     }
                     layout == LibraryLayout.Deck -> item(key = "deck", span = full) {
                         LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(visible, key = { it.id }) { p -> ProjectCard(p, looks[p.id], LibraryLayout.Deck, Modifier.width(300.dp), { open(p) }, { actionsFor = p }) }
+                            items(visible, key = { it.id }) { p -> ProjectCard(p, looks[p.id], LibraryLayout.Deck, Modifier.width(300.dp), visibilityOf(p), visibilityMessage[p.id], { setVisibility(p, it) }, { open(p) }, { actionsFor = p }) }
                         }
                     }
-                    else -> items(visible, key = { it.id }) { p -> ProjectCard(p, looks[p.id], layout, cardGutter, { open(p) }, { actionsFor = p }) }
+                    else -> items(visible, key = { it.id }) { p -> ProjectCard(p, looks[p.id], layout, cardGutter, visibilityOf(p), visibilityMessage[p.id], { setVisibility(p, it) }, { open(p) }, { actionsFor = p }) }
                 }
             }
         }
@@ -329,7 +440,7 @@ fun ProjectsListScreen(
                         LibraryFilterMenu(
                             open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter projects", testTag = "projectsFilter",
                             activeIcon = show?.let(::modeIcon),
-                            dot = sort != ProjectSort.Recent || showArchived,
+                            dot = sort != ProjectSort.Created || showArchived,
                         ) {
                             LibraryFilterTitle("Show")
                             LibraryFilterRow("All Projects", DesignR.drawable.ph_squares_four, show == null, "projectsShowall") { show = null }
@@ -340,12 +451,10 @@ fun ProjectsListScreen(
                             ProjectSort.entries.forEach { s ->
                                 LibraryFilterRow(s.label, sortIcon(s), sort == s, "projectsSort${s.name}") { sort = s }
                             }
-                            LibraryFilterTitle("View")
-                            Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
-                                LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
-                            }
                             LibraryFilterRow("Show archived \u00b7 ${store.projects.count { it.isArchived }}", DesignR.drawable.ph_archive, showArchived, "projectsArchived") { showArchived = !showArchived }
                         }
+                        // SPEC batch 2: Search · Filter · View (the one cycling layout button).
+                        LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
                     },
                 )
             }
@@ -374,7 +483,7 @@ fun ProjectsListScreen(
             when (mode) {
                 ProjectMode.Chat -> store.createChat(title, description).map { open(it) }
                 ProjectMode.Code, ProjectMode.Design -> store.createWorkspace(mode, title, description).map { open(it, asksForFolder = mode == ProjectMode.Code) }
-                ProjectMode.Bot -> store.createAccountBot(title, description)
+                ProjectMode.Bot -> store.createBotProject(title, description)
             }
         }
     }
@@ -387,6 +496,29 @@ fun ProjectsListScreen(
                 LibraryRowButton("Edit details", DesignR.drawable.ph_sliders_horizontal, "projectActionEdit") { actionsFor = null; editFor = p }
                 LibraryRowButton(if (p.isArchived) "Unarchive" else "Archive", DesignR.drawable.ph_floppy_disk, "projectActionArchive") { actionsFor = null; scope.launch { store.setArchived(p, !p.isArchived) } }
                 LibraryRowButton("Delete", DesignR.drawable.ph_trash, "projectActionDelete", destructive = true) { actionsFor = null; deleteFor = p }
+            }
+        }
+    }
+    sharedSummary?.let { shared ->
+        var busy by remember(shared.id) { mutableStateOf(false) }
+        var copyError by remember(shared.id) { mutableStateOf<String?>(null) }
+        LibrarySheet(shared.title, "sharedProject", onDismiss = { sharedSummary = null }) {
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Shared by ${shared.ownerName ?: "a teammate"}", color = AllternitTheme.colors.textSecondary, fontSize = 13.sp)
+                shared.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = AllternitTheme.colors.textPrimary, fontSize = 14.sp) }
+                shared.instructions?.takeIf { it.isNotBlank() }?.let { i ->
+                    Text("INSTRUCTIONS", color = AllternitTheme.colors.textTertiary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(i, color = AllternitTheme.colors.textPrimary, fontSize = 14.sp,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AllternitTheme.colors.bgPanel).padding(12.dp))
+                }
+                LibraryRowButton(if (busy) "Copying\u2026" else "Make a copy", DesignR.drawable.ph_copy, "sharedProjectCopy", enabled = !busy) {
+                    busy = true; copyError = null
+                    scope.launch {
+                        try { makeCopy(shared); sharedSummary = null } catch (e: Exception) { copyError = "Could not make a copy. Try again." }
+                        busy = false
+                    }
+                }
+                copyError?.let { Text(it, color = AllternitTheme.colors.textSecondary, fontSize = 13.sp) }
             }
         }
     }
@@ -435,7 +567,7 @@ private fun tone(p: LibraryProject): String? = when {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProjectCard(p: LibraryProject, look: Appearance?, layout: LibraryLayout, modifier: Modifier, onOpen: () -> Unit, onMore: () -> Unit) {
+private fun ProjectCard(p: LibraryProject, look: Appearance?, layout: LibraryLayout, modifier: Modifier, visibility: ProjectVisibility, visibilityMessage: String?, onVisibility: (ProjectVisibility) -> Unit, onOpen: () -> Unit, onMore: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     val ring = when { p.waiting > 0 -> AllternitStatic.StatusWarning; p.working > 0 -> com.allternit.core.design.AllternitStatic.AccentChat; else -> c.borderSubtle }
@@ -459,12 +591,36 @@ private fun ProjectCard(p: LibraryProject, look: Appearance?, layout: LibraryLay
             }
         }
     }
+    // G6: the visibility line under the title; tapping it opens a menu.
+    val visibilityLine: @Composable () -> Unit = {
+        var menuOpen by remember { mutableStateOf(false) }
+        val label = if (visibility == ProjectVisibility.Org) "Your organization" else "Only you"
+        Column {
+            Box {
+                Row(
+                    Modifier.heightIn(min = 28.dp).clickable(role = Role.Button) { menuOpen = true }.semantics { contentDescription = "Sharing: $label" }.testTag("projectVisibility${p.id}"),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(painterResource(if (visibility == ProjectVisibility.Org) DesignR.drawable.ph_buildings else DesignR.drawable.ph_lock), null, tint = c.textSecondary, modifier = Modifier.size(11.dp))
+                    Text(label, color = c.textSecondary, fontSize = 12.sp, maxLines = 1)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Only you") }, onClick = { menuOpen = false; onVisibility(ProjectVisibility.Private) },
+                        leadingIcon = { Icon(painterResource(if (visibility == ProjectVisibility.Private) DesignR.drawable.ph_check else DesignR.drawable.ph_lock), null, Modifier.size(18.dp)) })
+                    DropdownMenuItem(text = { Text("Your organization") }, onClick = { menuOpen = false; onVisibility(ProjectVisibility.Org) },
+                        leadingIcon = { Icon(painterResource(if (visibility == ProjectVisibility.Org) DesignR.drawable.ph_check else DesignR.drawable.ph_buildings), null, Modifier.size(18.dp)) })
+                }
+            }
+            visibilityMessage?.let { Text(it, color = c.textSecondary, fontSize = 11.sp) }
+        }
+    }
     val more: @Composable () -> Unit = { LibraryIconButton(DesignR.drawable.ph_dots_three_vertical, "More for ${p.title}", "projectMore${p.id}", iconSize = 18, onClick = onMore) }
     if (layout == LibraryLayout.List) {
         Row(base.heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FolderCover(look, p.title, p.mode, width = 30.dp, flat = true)
             Column(Modifier.weight(1f)) {
                 Text(p.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                visibilityLine()
                 note()
             }
             t?.let { Text(it, color = c.textSecondary, fontSize = 11.sp, modifier = Modifier.clip(CircleShape).background(c.fillNeutral).padding(horizontal = 8.dp, vertical = 3.dp)) }
@@ -475,6 +631,7 @@ private fun ProjectCard(p: LibraryProject, look: Appearance?, layout: LibraryLay
         Column(base.heightIn(min = if (deck) 360.dp else 250.dp).padding(if (deck) 16.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { FolderCover(look, p.title, p.mode, width = if (deck) 132.dp else 100.dp) }
             Text(p.title, color = c.textPrimary, fontSize = if (deck) 17.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            visibilityLine()
             note()
             Text(preview, color = c.textSecondary, fontSize = 13.sp, maxLines = if (deck) 3 else 2, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -510,10 +667,10 @@ private fun ProjectsExplainer(onOk: () -> Unit) {
  * Description (Brief for a bot); Create project / Create bot. [create] runs the mode's call.
  */
 @Composable
-fun NewProjectSheet(onDismiss: () -> Unit, create: suspend (ProjectMode, String, String?) -> Result<Unit>) {
+fun NewProjectSheet(onDismiss: () -> Unit, modes: List<ProjectMode> = ProjectMode.entries, create: suspend (ProjectMode, String, String?) -> Result<Unit>) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
-    var mode by remember { mutableStateOf(ProjectMode.Chat) }
+    var mode by remember { mutableStateOf(modes.first()) }
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -537,7 +694,8 @@ fun NewProjectSheet(onDismiss: () -> Unit, create: suspend (ProjectMode, String,
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("New project", color = c.textPrimary, fontSize = 22.sp, fontFamily = AllternitSerif, modifier = Modifier.testTag("newProjectTitle"))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { FolderCover(null, name.ifBlank { "the new project" }, mode, width = 120.dp) }
-            PillRow(ProjectMode.entries, mode, { it.label }, { "newProjectMode${it.raw}" }) { mode = it }
+            // Unified projects (#3465): no work-type picker here; a single-mode host (Bots New project) keeps its fixed mode.
+            if (modes.size > 1) Text("Choose a work type when you create a task or open an editor.", color = c.textSecondary, fontSize = 13.sp)
             LibraryField("Name", name, "Project name", "newProjectName") { name = it }
             LibraryField(
                 if (mode == ProjectMode.Bot) "Brief" else "Description", description,
@@ -558,22 +716,35 @@ fun NewProjectSheet(onDismiss: () -> Unit, create: suspend (ProjectMode, String,
 
 /** iOS ProjectDetailSettingsSheet: the cover, Name, Description; ✓ saves through PATCH. */
 @Composable
-fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLibraryStore, onDismiss: () -> Unit) {
+fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLibraryStore, onDismiss: () -> Unit, fullScreen: Boolean = false) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(p.title) }
     var description by remember { mutableStateOf(p.description ?: "") }
+    var instructions by remember { mutableStateOf(p.instructions.orEmpty()) }
+    var instructionsLoaded by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    LibrarySheet(
-        "Project settings", "projectDetailsSheet", onDismiss = onDismiss,
+    LaunchedEffect(p.canonicalProjectId) {
+        val response = LibraryNet.get("cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}")
+        if (response is ApiResult.Ok) {
+            instructions = response.value.obj.child("project").str("instructions").orEmpty()
+            instructionsLoaded = true
+        } else error = "Could not load instructions. Close and reopen Details to retry."
+    }
+    ProjectEditorFrame(
+        fullScreen = fullScreen,
+        title = "Project settings", testTag = "projectDetailsSheet", onDismiss = onDismiss,
         leading = LibrarySheetAction("✕", testTag = "projectDetailsClose", onClick = onDismiss),
-        trailing = LibrarySheetAction("✓", enabled = name.trim().isNotEmpty() && !saving, bold = true, testTag = "projectDetailsSave") {
+        trailing = LibrarySheetAction("✓", enabled = name.trim().isNotEmpty() && !saving && instructionsLoaded, bold = true, testTag = "projectDetailsSave") {
             saving = true
             scope.launch {
                 val r = store.saveDetails(p, name.trim(), description.trim().ifEmpty { null })
+                r.onSuccess {
+                    val saved = LibraryNet.send("PUT", "cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}", buildJsonObject { put("instructions", instructions) })
+                    if (saved is ApiResult.Ok) onDismiss() else error = "Details saved. Instructions could not be saved; try again."
+                }.onFailure { error = it.message }
                 saving = false
-                r.onSuccess { onDismiss() }.onFailure { error = it.message }
             }
         },
     ) {
@@ -581,6 +752,7 @@ fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLib
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { FolderCover(look, name, p.mode, width = 110.dp) }
             LibraryField("Name", name, "Name this project", "projectDetailsName") { name = it }
             LibraryField("Description", description, "What is this project about?", "projectDetailsDescription", singleLine = false, minHeight = 88) { description = it }
+            LibraryField("Coordinator instructions", instructions, "How should Al manage this project?", "projectDetailsInstructions", singleLine = false, minHeight = 100) { instructions = it }
             error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
         }
     }

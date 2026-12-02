@@ -11,9 +11,9 @@ import SwiftUI
 ///   lockup on the launchpad, the session's name (its menu) in a thread, or
 ///   "Shell". A thread adds the Panes menu (every desktop pane, the session
 ///   panel and background tasks) before them.
-/// - The launchpad (CodeCanvas `LaunchStage`): What's new under the sessions
-///   button, the greeting, "Run a command or describe a task to start
-///   coding.", the Show usage pill / usage card, and the Code prompt.
+/// - The launchpad (CodeCanvas `LaunchStage`): the greeting, "Run a command
+///   or describe a task to start coding.", the What's new pill, the Show
+///   usage pill / usage card, and the Code prompt.
 /// - A thread: the shared chat feed (CodeThreadChatView), or, with Terminal
 ///   on (the view picker, or the composer's one-tap Chat/Terminal toggle),
 ///   the same thread drawn as a terminal session (dark, `❯` prompts, `●`
@@ -81,6 +81,11 @@ struct CodeModeView: View {
     }
 
     private var inThread: Bool { thread != nil }
+
+    /// FIX-1201 79: a new, empty session (Terminal from the chooser, or back
+    /// to Code from it) is the same Code screen as Code from Home: the GIZZI
+    /// CODE header and the home capsule, no "New session" title.
+    private var emptySession: Bool { thread != nil && activeSessionId == nil }
 
     /// Every Code-surface session, archived ones too (the sessions view's
     /// Archived filter), newest first.
@@ -192,6 +197,20 @@ struct CodeModeView: View {
             guard modeStore.shellMode == .code else { return }
             newThread()
         }
+        // Item 60: picking Code on the mode switcher while Code is on screen
+        // lands on Code's home (the launchpad): no thread, shell, pane or
+        // sessions view. A drawer/hub pick of a session sets the selection
+        // right after, and `onChange(of: selectedSessionId)` opens it.
+        .onReceive(NotificationCenter.default.publisher(for: .shellModeReset)) { _ in
+            guard modeStore.shellMode == .code else { return }
+            pane = nil
+            shellOpen = false
+            if sessionsView != nil { closeSessionsView() }
+            if thread != nil {
+                thread = nil
+                activeSessionId = nil
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .codePickView)) { note in
             if let kind = note.object as? CodeViewKind { selectView(kind) }
         }
@@ -254,7 +273,7 @@ struct CodeModeView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
-            } else if inThread {
+            } else if inThread && !emptySession {
                 // I21: "‹ Sessions" goes back to the sessions overview in one tap.
                 Button(action: backToSessions) {
                     HStack(spacing: 2) {
@@ -277,26 +296,35 @@ struct CodeModeView: View {
             headerTitle(ink: ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Panes belong to a session: only once the thread has one.
-            if inThread && activeSessionId != nil && !shellOpen {
-                panesMenu(ink: ink)
-            }
-            // Code home and threads: the Code sessions view, grown out of
-            // this icon. The shell has none (Back instead).
+            // Batch 2: the view's icons sit in ONE capsule on the right.
+            // Code home: Sessions · Code⇄Terminal · Pages. A thread: Panes ·
+            // session ⋯ · Code⇄Terminal. The shell has none (Back instead).
             if !shellOpen {
-                if inThread {
-                    sessionActionsMenu(ink: ink)
-                } else {
-                    CodeSessionsButton(tint: darkChrome ? .white : ink) { openSessionsView() }
-                        .modifier(CodeSessionsZoomSource(namespace: sessionsZoom))
+                PhoneHeaderCapsule(dark: darkChrome) {
+                    if inThread && !emptySession {
+                        // Panes belong to a session: only once the thread has one.
+                        if activeSessionId != nil { panesMenu(ink: ink) }
+                        // No ⋯ until the session exists (FEEDBACK 70).
+                        if activeSessionId != nil { sessionActionsMenu(ink: ink) }
+                    } else {
+                        // The Code sessions view, grown out of this icon.
+                        CodeSessionsButton(tint: darkChrome ? .white : ink) { openSessionsView() }
+                            .modifier(CodeSessionsZoomSource(namespace: sessionsZoom))
+                    }
+                    // Code <-> Terminal, always visible (it left the composer).
+                    CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)
+                    if !inThread || emptySession {
+                        PhonePagesButton(mode: .code, tint: ink)
+                    }
                 }
-                // Code <-> Terminal, always visible (it left the composer).
-                CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)
+                .padding(.trailing, 10)
             }
         }
         .padding(.horizontal, 6)
         .frame(height: PhoneHeaderMetrics.barHeight)
         .background((darkChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea(edges: .top))
+        // Above the page so the button shadows fade out with no edge.
+        .zIndex(1)
     }
 
     /// Between ☰ and the right icons: the gizzi code lockup on the launchpad,
@@ -306,7 +334,7 @@ struct CodeModeView: View {
     private func headerTitle(ink: Color) -> some View {
         if shellOpen {
             ShellHeaderTitle(ink: ink)
-        } else if inThread {
+        } else if inThread && !emptySession && !terminalLook {
             Menu {
                 // I21: jump to any session.
                 ForEach(codeSessions.prefix(15)) { session in
@@ -324,7 +352,7 @@ struct CodeModeView: View {
                 HStack(spacing: 5) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(threadTitle)
-                            .font(.system(size: 15, weight: .semibold, design: terminalLook ? .monospaced : .default))
+                            .font(.system(size: 15, weight: .semibold, design: terminalLook && activeSessionId != nil ? .monospaced : .default))
                             .foregroundColor(ink)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -358,9 +386,9 @@ struct CodeModeView: View {
             .disabled(activeSessionId == nil)
             .accessibilityLabel("Session: \(threadTitle)")
         } else {
-            // Launchpad: the GIZZI CODE wordmark; tap opens Code's pages
-            // (Projects, Artifacts, Automation Tasks), like Home.
-            PhoneWordmarkPages(mode: .code)
+            // Launchpad: the GIZZI CODE wordmark, plain (no ⌄). Code's pages
+            // are the capsule's Pages icon.
+            ShellWordmark(mode: .code)
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -389,7 +417,7 @@ struct CodeModeView: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17))
                 .foregroundColor(ink)
-                .frame(width: 44, height: 44)
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
         }
         .disabled(activeSessionId == nil)
         .accessibilityLabel("Session actions")
@@ -450,7 +478,7 @@ struct CodeModeView: View {
         if let prompt = thread?.initialPrompt, !prompt.isEmpty {
             return prompt.prefix(1).uppercased() + prompt.dropFirst()
         }
-        return "New thread"
+        return "Gizzi Code"
     }
 
     /// The session's panes (pane-manager `CODE_PANE_STRIP` plus the session
@@ -464,7 +492,7 @@ struct CodeModeView: View {
             Image(systemName: "rectangle.split.3x1")
                 .font(.system(size: 17))
                 .foregroundColor(ink)
-                .frame(width: 44, height: 44)
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
         }
         .accessibilityLabel("Panes")
     }
@@ -521,15 +549,17 @@ struct CodeModeView: View {
                 .padding(.top, 28)
                 .padding(.bottom, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .keyboardTapOffPage()
             }
-            // What's new sits right under the sessions button.
+            // What's new sits on its own row right under the top-right capsule.
             .safeAreaInset(edge: .top, spacing: 0) {
                 HStack {
                     Spacer()
                     CodeWhatsNewButton()
                 }
                 .padding(.horizontal, 10)
-                .padding(.top, 2)
+                // Clear of the capsule above it (item 59: 2 sat it on the capsule).
+                .padding(.top, 12)
             }
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await loadSessions() }
@@ -963,7 +993,7 @@ struct CodeViewMenu: View {
             Image(systemName: current.icon)
                 .font(.system(size: 15))
                 .foregroundColor(tint)
-                .frame(width: 40, height: 40)
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("View: \(current.label)")

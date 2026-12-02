@@ -59,7 +59,7 @@ struct ByteLoadingView: View {
         ZStack(alignment: .bottom) {
             Color("FillNeutral")
             if let finished {
-                DotFieldView(mode: .reveal(finished, .crossfade, duration: 0.8))
+                DotFieldView(mode: .reveal(finished, .crossfade, duration: 0.8, from: poster))
             } else if let poster {
                 // Halftone poster, finer by the real byte fraction; unknown size holds coarse.
                 DotFieldView(mode: .halftone(poster, fraction: progress?.fraction))
@@ -79,6 +79,10 @@ struct ByteLoadingView: View {
             .background(Capsule().fill(Color("BgPanel")))
             .overlay(Capsule().stroke(Color("BorderSubtle"), lineWidth: 1))
             .padding(.bottom, 14)
+            }
+            if finished == nil, let fraction = progress?.fraction {
+                // H1: the same 4 pt pixel-edge bar as the generation card, along the foot.
+                VStack { Spacer(); ProgressBar(fraction: fraction, reduceMotion: reduceMotion) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

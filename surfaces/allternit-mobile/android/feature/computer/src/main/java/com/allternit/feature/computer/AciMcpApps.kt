@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -39,12 +41,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.allternit.core.api.ApiResult
+import com.allternit.core.api.NoComputerRule
 import com.allternit.core.api.FeatureFlags
 import com.allternit.core.design.AppLogo
 import androidx.compose.ui.Alignment
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.EmptyBox
+import com.allternit.core.design.FilterPills
 import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.GlassPill
 import com.allternit.core.design.ProvideDockScroll
@@ -76,6 +80,16 @@ internal data class McpEntry(
 internal data class McpTool(val effect: String, val name: String, val description: String?)
 internal data class McpSubmission(val id: String, val state: String, val name: String, val rejection: String?)
 
+/** Build's list (night batch N11): the submissions, "needs a computer" (one line, not an error), or a real failure. */
+internal sealed interface McpSubmissions {
+    data class Ok(val items: List<McpSubmission>) : McpSubmissions
+    data object NoComputer : McpSubmissions
+    data class Failed(val message: String) : McpSubmissions
+}
+
+/** True when [r] is the account's "no computer" refusal (NoComputerRule), which is never shown as a load error. */
+private fun ApiResult<*>.isComputerGate(): Boolean = this is ApiResult.HttpError && NoComputerRule.isGate(this)
+
 /** iOS APP_PERMISSION_MODE_LABELS. */
 internal val MCP_MODES = listOf("always_ask" to "Always ask", "ask_before_changes" to "Ask before changes", "ask_before_important_changes" to "Ask before important changes")
 private const val DEFAULT_MODE = "ask_before_changes"
@@ -89,6 +103,8 @@ internal class McpAppsModel(private val backend: ChatBackend) {
     var failure by mutableStateOf<String?>(null); private set
     var notice by mutableStateOf<String?>(null)
     var signIn by mutableStateOf<String?>(null)
+    /** Night batch N12: set only when an install (the Add button) is refused for want of a computer; one line, not an error. */
+    var installNeedsComputer by mutableStateOf(false)
 
     private fun stripPrefix(id: String) = id.replace(Regex("^(connector:|mcp:|url:)"), "")
     private fun esc(s: String) = LibraryNet.escape(s)
@@ -103,7 +119,8 @@ internal class McpAppsModel(private val backend: ChatBackend) {
         val installsR = LibraryNet.get("mcp-app-installs")
         val connectorsR = LibraryNet.get("mcp/connectors")
         val catalogR = LibraryNet.get("connectors")
-        failure = if (installsR is ApiResult.Ok) null else installsR.friendly("load your apps")
+        // A missing computer is not a load error: Installed shows its (catalog) list with no error card.
+        failure = if (installsR is ApiResult.Ok || installsR.isComputerGate()) null else installsR.friendly("load your apps")
         (catalogR as? ApiResult.Ok)?.let { r ->
             catalog = r.value.obj.list("connectors").mapNotNull { o ->
                 McpEntry(o.str("id") ?: return@mapNotNull null, o.str("name").orEmpty(), o.str("description").orEmpty(), o.str("category") ?: "Other",
@@ -170,7 +187,10 @@ internal class McpAppsModel(private val backend: ChatBackend) {
         if (cid == null) {
             cid = ((LibraryNet.get("mcp/connectors") as? ApiResult.Ok)?.value.obj.list("connectors"))?.firstOrNull { it.str("url") == serverUrl }?.str("id")
         }
-        if (cid == null) { notice = "Couldn’t add $name. Try again."; return null }
+        if (cid == null) {
+            if (created.isComputerGate()) installNeedsComputer = true else notice = "Couldn’t add $name. Try again."
+            return null
+        }
         LibraryNet.send("PUT", "mcp-app-installs", buildJsonObject { put("appId", appId); put("connectorId", cid) })
         val authorize = startOAuth(cid)
         refresh()
@@ -189,7 +209,10 @@ internal class McpAppsModel(private val backend: ChatBackend) {
     suspend fun connectCatalog(entry: McpEntry): String? {
         val r = LibraryNet.send("POST", "connectors/${esc(entry.id)}/connect", buildJsonObject {})
         val o = (r as? ApiResult.Ok)?.value.obj
-        if (r !is ApiResult.Ok && r !is ApiResult.Decode) { notice = "Couldn’t connect ${entry.name}. Try again."; return null }
+        if (r !is ApiResult.Ok && r !is ApiResult.Decode) {
+            if (r.isComputerGate()) installNeedsComputer = true else notice = "Couldn’t connect ${entry.name}. Try again."
+            return null
+        }
         o.str("message")?.let { notice = it }
         refresh()
         return o.str("authorize_url")
@@ -201,9 +224,13 @@ internal class McpAppsModel(private val backend: ChatBackend) {
         if (r is ApiResult.Ok || r is ApiResult.Decode) refresh() else notice = "Couldn’t remove ${app.name}. Try again."
     }
 
-    suspend fun submissions(): List<McpSubmission>? {
-        val r = LibraryNet.get("miniapps/submissions") as? ApiResult.Ok ?: return null
-        return r.value.obj.list("items").map { McpSubmission(it.str("id").orEmpty(), it.str("state").orEmpty(), (it["submission"] as? JsonObject).str("name").orEmpty(), it.str("rejectionReason")) }
+    suspend fun submissions(): McpSubmissions {
+        val r = LibraryNet.get("miniapps/submissions")
+        if (r.isComputerGate()) return McpSubmissions.NoComputer
+        // No submissions route on this server yet: nothing submitted, not a failure.
+        if (r is ApiResult.HttpError && r.status == 404) return McpSubmissions.Ok(emptyList())
+        val ok = r as? ApiResult.Ok ?: return McpSubmissions.Failed(r.friendly("load your apps"))
+        return McpSubmissions.Ok(ok.value.obj.list("items").map { McpSubmission(it.str("id").orEmpty(), it.str("state").orEmpty(), (it["submission"] as? JsonObject).str("name").orEmpty(), it.str("rejectionReason")) })
     }
 
     /** Discover's list: the catalog plus the official servers the catalog doesn't already have (McpDirectory). */
@@ -250,6 +277,10 @@ internal fun AciMcpAppsView(host: AciHost) {
     LaunchedEffect(model.signIn) { model.signIn?.let { openExternal(context, it); model.signIn = null } }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
+    // SPEC batch 2 (Search · Filter · View): List <-> Grid, saved per view.
+    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.loadListGrid(context, MCP_LAYOUT_KEY)) }
+    val grid = layout == com.allternit.feature.artifacts.LibraryLayout.Grid
+    fun pickTab(t: McpTab) { tab = t; category = null; collection = null; limit = 48; model.installNeedsComputer = false }
     fun search(q: String) { query = q; limit = 48; if (q.isNotEmpty() && (tab == McpTab.Build || tab == McpTab.Shelf)) tab = McpTab.Discover }
 
     val scroll = rememberScrollState()
@@ -262,13 +293,12 @@ internal fun AciMcpAppsView(host: AciHost) {
         com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search apps", "aciMcpSearchButton") { searching = true }
         com.allternit.feature.artifacts.LibraryFilterMenu(
             open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter apps", testTag = "aciMcpFilter",
-            // Discover or Build shows its icon on coral, so the open list is visible without the tab row.
-            activeIcon = if (tab == McpTab.Installed) null else mcpTabIcon(tab),
+            // N4: the Filter stays a flat icon in the capsule; the open tab shows on the pill row under the title.
             dot = category != null,
         ) {
             com.allternit.feature.artifacts.LibraryFilterTitle("Show")
             tabs.forEach { t ->
-                com.allternit.feature.artifacts.LibraryFilterRow(t.label, mcpTabIcon(t), tab == t, "aciMcpTab-${t.name}") { tab = t; category = null; collection = null; limit = 48 }
+                com.allternit.feature.artifacts.LibraryFilterRow(t.label, mcpTabIcon(t), tab == t, "aciMcpTab-${t.name}") { pickTab(t) }
             }
             if (tab == McpTab.Discover) {
                 val cats = model.directory().map { it.category }.distinct().sorted()
@@ -279,6 +309,7 @@ internal fun AciMcpAppsView(host: AciHost) {
                 }
             }
         }
+        com.allternit.feature.artifacts.LibraryListGridButton(layout) { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(context, MCP_LAYOUT_KEY, it) }
     }
     Box(Modifier.fillMaxSize()) {
     // The header lives in the scroll so its title docks as the page scrolls (see the clipping note in the PR).
@@ -290,6 +321,14 @@ internal fun AciMcpAppsView(host: AciHost) {
             Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AciGlassAction("Mini Apps", "aciMiniApps") { miniOpen = true }
             }
+            // N6: the tabs are the standard pill row with the sliding highlight, the same on every tab.
+            FilterPills(
+                tabs.map { it.label }, tabs.indexOf(tab).coerceAtLeast(0), { pickTab(tabs[it]) },
+                Modifier.padding(vertical = 8.dp).testTag("aciMcpTabs"),
+                itemTag = { "aciMcpPill-${tabs[it].name}" }, icon = { mcpTabIcon(tabs[it]) },
+            )
+            // N12: the computer requirement shows only after an install needed one, as one line.
+            if (model.installNeedsComputer) AciComputerLine("Adding an app needs a computer", "aciMcpInstallComputer")
             model.notice?.let { n ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(20.dp)).background(c.fillNeutral).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text(n, color = c.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f).testTag("aciMcpNotice"))
@@ -306,8 +345,8 @@ internal fun AciMcpAppsView(host: AciHost) {
                         model.failure != null && !model.loaded -> AciStateCard("Couldn’t load your apps", model.failure.orEmpty(), "Retry", { scope.launch { model.refresh() } })
                         !model.loaded -> AciStateCard("Loading…", "Reading your connected apps.")
                         list.isEmpty() -> EmptyBox("No apps yet", "Find one in Discover, or add one by its address.", Modifier.testTag("aciState"), onClick = { tab = McpTab.Discover }, art = EmptyArtKind.Apps)
-                        else -> AciRoundedCard {
-                            list.forEach { app ->
+                        else -> {
+                            val appRow: @Composable (McpInstalledApp) -> Unit = { app ->
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     AppLogo(app.name, id = app.logoKey ?: app.appId, size = 40.dp)
                                     Box(Modifier.weight(1f)) {
@@ -321,6 +360,8 @@ internal fun AciMcpAppsView(host: AciHost) {
                                     }
                                 }
                             }
+                            if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(list) { app -> AciRoundedCard(Modifier.fillMaxHeight()) { appRow(app) } }
+                            else AciRoundedCard { list.forEach { appRow(it) } }
                         }
                     }
                     if (shelfOn) {
@@ -338,6 +379,9 @@ internal fun AciMcpAppsView(host: AciHost) {
                     val colKeys = mcpCollections.firstOrNull { it.id == collection }?.ids?.toSet()
                     val list = all.filter { (category == null || it.category == category) && (colKeys == null || mcpRankKey(it.id) in colKeys) && (q.isEmpty() || it.name.lowercase().contains(q) || it.description.lowercase().contains(q)) }
                     if (list.isEmpty()) EmptyBox("No apps found", if (q.isEmpty()) "Nothing is listed here yet." else "No apps match your search.", Modifier.testTag("aciState"), art = EmptyArtKind.Search)
+                    else if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(list.take(limit)) { e ->
+                        AciRoundedCard(Modifier.fillMaxHeight()) { AciAppRow(e, if (e.connected) "Connected" else "Add", "aciMcpEntry-${e.id}") { add(e) } }
+                    }
                     else AciRoundedCard {
                         list.take(limit).forEach { e ->
                             AciAppRow(e, if (e.connected) "Connected" else "Add", "aciMcpEntry-${e.id}") { add(e) }
@@ -346,7 +390,7 @@ internal fun AciMcpAppsView(host: AciHost) {
                     if (list.size > limit) AciGlassAction("Show more", "aciMcpMore") { limit += 48 }
                 }
                 tab == McpTab.Shelf -> AciAppsShelf()
-                else -> AciMcpBuildTab(model)
+                else -> AciMcpBuildTab(model, signedIn = host.signedIn)
             }
             }
         }
@@ -453,24 +497,51 @@ private fun AciInstalledAppSheet(app: McpInstalledApp, model: McpAppsModel, onDi
 }
 
 @Composable
-private fun AciMcpBuildTab(model: McpAppsModel) {
+private fun AciMcpBuildTab(model: McpAppsModel, signedIn: Boolean) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
-    var items by remember { mutableStateOf<List<McpSubmission>?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { val r = model.submissions(); items = r; failed = r == null }
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<McpSubmissions?>(null) }
+    LaunchedEffect(signedIn) { state = model.submissions() }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("aciMcpBuild")) {
         Text("Your apps", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        when {
-            failed -> Text("Couldn’t load your apps.", color = c.textSecondary, fontSize = 14.sp)
-            items == null -> Text("Loading…", color = c.textTertiary, fontSize = 14.sp)
-            items.orEmpty().isEmpty() -> Text("You haven’t submitted an app yet. Package one and it shows up here.", color = c.textSecondary, fontSize = 14.sp)
-            else -> items.orEmpty().forEach { s ->
-                AciListRow(s.name, s.rejection, when (s.state) { "approved" -> "Approved"; "rejected" -> "Rejected"; "pending", "in_review" -> "In review"; else -> s.state.replaceFirstChar { it.uppercase() } }, "aciMcpSubmission-${s.id}")
+        when (val s = state) {
+            null -> Text("Loading…", color = c.textTertiary, fontSize = 14.sp)
+            // N11: no computer is one line, never "Couldn’t load your apps / Check your connection".
+            McpSubmissions.NoComputer -> AciComputerLine("Building apps needs a computer", "aciMcpBuildComputer")
+            // The error card is for real failures only (offline, server errors).
+            is McpSubmissions.Failed -> AciStateCard("Couldn’t load your apps", s.message, "Retry", { scope.launch { state = null; state = model.submissions() } }, tag = "aciMcpBuildError")
+            is McpSubmissions.Ok -> if (s.items.isEmpty()) {
+                Text("You haven’t submitted an app yet. Package one and it shows up here.", color = c.textSecondary, fontSize = 14.sp)
+            } else s.items.forEach { sub ->
+                AciListRow(sub.name, sub.rejection, when (sub.state) { "approved" -> "Approved"; "rejected" -> "Rejected"; "pending", "in_review" -> "In review"; else -> sub.state.replaceFirstChar { it.uppercase() } }, "aciMcpSubmission-${sub.id}")
             }
         }
         Spacer(Modifier.size(8.dp))
+        // One docs link on the page (N11).
         Text("New to building one? Read the MCP Apps docs.", color = c.textPrimary, fontSize = 14.sp,
             modifier = Modifier.heightIn(min = 44.dp).clickable { openExternal(context, "https://docs.allternit.com/mini-apps") }.testTag("aciMcpDocs"))
     }
 }
+
+/**
+ * The one-line computer row (night batch N11, N12): a desktop glyph, [text] and Connect, which opens Computers. Used
+ * where a step needs a computer, in place of a page-blocking state or an error card.
+ */
+@Composable
+internal fun AciComputerLine(text: String, testTag: String) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(14.dp)).background(c.fillNeutral)
+            .padding(start = 14.dp, end = 6.dp).heightIn(min = 48.dp).testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(DesignR.drawable.ph_desktop), null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
+        Text(text, color = c.textPrimary, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text("Connect", color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Connect a computer") { AciNav.open(AciTab.Computers) }
+                .padding(horizontal = 10.dp).wrapContentHeight(Alignment.CenterVertically))
+    }
+}
+
+private const val MCP_LAYOUT_KEY = "allternit-overview-layout:phone:aci-mcp-apps"

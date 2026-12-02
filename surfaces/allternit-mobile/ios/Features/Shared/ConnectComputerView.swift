@@ -44,7 +44,7 @@ struct ConnectComputerSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            DockingTitleList(title: "Connect a computer", grouped: true) {
                 Section {
                     if showsPairPaths {
                         ComputerConnectPanel(onConnected: onConnected)
@@ -85,7 +85,7 @@ struct ConnectComputerSheet: View {
                         .listRowBackground(Color("BgPanel"))
                     } else {
                         automaticRow
-                        ForEach(relay.devices) { device in
+                        ForEach(Self.collapsingOfflineTwins(relay.devices, keeping: relay.selectedRuntimeId)) { device in
                             deviceRow(device)
                         }
                     }
@@ -95,6 +95,7 @@ struct ConnectComputerSheet: View {
             .background(Color("BgPrimary"))
             .navigationTitle("Connect a computer")
             .navigationBarTitleDisplayMode(.inline)
+            .dockSheetBar(trailingText: true)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -157,6 +158,25 @@ struct ConnectComputerSheet: View {
         .buttonStyle(.plain)
         .listRowBackground(Color("BgPanel"))
         .accessibilityLabel("\(device.displayName), \(statusLine(device))")
+    }
+
+    /// FIX-1201 85b: the same offline device registers again after each
+    /// reinstall or sign-in, leaving identical rows (same name, platform and
+    /// type, all offline). Keep the most recently seen of each; online,
+    /// wakeable, default and selected devices are always kept.
+    static func collapsingOfflineTwins(_ devices: [RelayRuntimeDevice], keeping selectedId: String?) -> [RelayRuntimeDevice] {
+        func key(_ d: RelayRuntimeDevice) -> String {
+            "\(d.displayName.lowercased())|\((d.platform ?? "").lowercased())|\(d.runtimeType)"
+        }
+        func isTwinCandidate(_ d: RelayRuntimeDevice) -> Bool {
+            !d.isOnline && !d.isWakeable && !d.isPreferred && d.id != selectedId
+        }
+        var newest: [String: RelayRuntimeDevice] = [:]
+        for d in devices where isTwinCandidate(d) {
+            if let current = newest[key(d)], (current.lastSeenAt ?? "") >= (d.lastSeenAt ?? "") { continue }
+            newest[key(d)] = d
+        }
+        return devices.filter { !isTwinCandidate($0) || newest[key($0)]?.id == $0.id }
     }
 
     private func statusLine(_ device: RelayRuntimeDevice) -> String {

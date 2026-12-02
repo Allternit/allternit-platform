@@ -11,12 +11,96 @@ struct BotThreadsView: View {
     @ObservedObject private var colors = BotColorStore.shared
 
     var body: some View {
-        BotThreadsOverview(botId: botId)
+        if botId == nil {
+            // Every bot's threads: the Bot sessions view (batch 2), the Bots
+            // home's Sessions icon opens it.
+            BotSessionsScreen()
+        } else {
+            oneBot
+        }
+    }
+
+    private var oneBot: some View {
+        BotThreadsOverview(botId: botId, title: botId.flatMap { store.bot($0)?.botDisplayName } ?? "Threads",
+                           showsTitleRow: false, dockChrome: .navigationBar)
             // One bot's threads wear its colour; all threads stay neutral.
             .background { BotWashedBackground(color: .some(colors.hex(for: botId.flatMap { store.bot($0) }))).ignoresSafeArea() }
             .claimsBotTint(botId)
-            .navigationTitle(botId.flatMap { store.bot($0)?.botDisplayName } ?? "Threads")
-            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Bot sessions (SPEC batch 2 section 2): the standard header with ‹ back
+/// and the capsule Search · Filter · View over every bot's open threads.
+/// Same screen type as Code sessions and Home's Sessions view.
+struct BotSessionsScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var searching = false
+    @State private var query = ""
+    /// nil = every status; else a thread group ("waiting", "working", "queued", "idle").
+    @State private var status: String? = nil
+    @AppStorage("allternit.session-overview.layout.bot-threads") private var layoutRaw = OverviewLayout.list.rawValue
+
+    /// The Filter menu's thread groups; the bot chat's Threads and Tasks tabs use them too.
+    static let statuses: [(id: String?, label: String, icon: String)] = [
+        (nil, "All", "tray.full"), ("waiting", "Waiting on you", "hand.raised"),
+        ("working", "Working", "circle.dashed"), ("queued", "Queued", "clock"), ("idle", "Idle", "moon"),
+    ]
+
+    private var searchOpen: Bool { searching || !query.isEmpty }
+
+    /// The window's top safe-area inset: the docking title's layer starts at the
+    /// status bar, and the header row (44 pt) sits right under it.
+    private var windowSafeTop: CGFloat {
+        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
+    }
+
+    var body: some View {
+        // The block title BOT SESSIONS docks into the header, 12 pt after ‹, and stops
+        // left of the capsule (same setup as Code sessions).
+        BotThreadsOverview(botId: nil, title: "Sessions", showsTitleRow: false,
+                           externalQuery: query, statusFilter: status,
+                           dockChrome: .overlay(barCenter: windowSafeTop + PhoneHeaderMetrics.barHeight / 2,
+                                                leading: CodeGlassRoundButton.dockLeading))
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: searchOpen ? 0 : PhoneHeaderMetrics.barHeight + 4) }
+            .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
+            .background(Color("BgPrimary").ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            // One header: this screen's own back + capsule row, no system back button above it.
+            .navigationBarBackButtonHidden(true)
+            .overlay(alignment: .top) {
+                // The top search field takes this row's place while it is open.
+                if !searchOpen {
+                    // No bar fill: the docked title is drawn behind this row, as in Code sessions.
+                    HStack(spacing: 8) {
+                        PhoneBackButton(label: "Back to Bots") { dismiss() }
+                        Spacer()
+                        PhoneHeaderCapsule {
+                            PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search bot sessions") { searching = true }
+                            Menu {
+                                ForEach(Self.statuses, id: \.label) { option in
+                                    Button { status = option.id } label: {
+                                        if status == option.id { Label(option.label, systemImage: "checkmark") }
+                                        else { Label(option.label, systemImage: option.icon) }
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 17))
+                                    .foregroundColor(Color("TextPrimary"))
+                                    .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                                    .overlay(alignment: .topTrailing) {
+                                        if status != nil { PhoneRoundDot().offset(x: -7, y: 9) }
+                                    }
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Filter bot sessions")
+                            PhoneViewButton(raw: $layoutRaw, fallback: .list)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                }
+            }
+            .phoneTopSearch(active: $searching, query: $query, placeholder: "Search bot sessions")
     }
 }
 
@@ -27,7 +111,23 @@ struct BotThreadsView: View {
 struct BotThreadsOverview: View {
     let botId: String?
     var title = "Threads"
+    /// false: the screen's own header holds search and View (Bot sessions).
+    var showsTitleRow = true
+    /// The screen's search text when it owns the search field.
+    var externalQuery: String? = nil
+    /// Only threads in this group ("waiting", "working", ...); nil = all open.
+    var statusFilter: String? = nil
     var onOpen: ((BotThread) -> Void)? = nil
+    /// Bot sessions: the big block title that docks into the header row as the
+    /// list scrolls (same setup as Code sessions). nil = a plain ScrollView.
+    var dockChrome: DockChrome? = nil
+    /// With `dockChrome`: the rest-row capsule, the docking callback and the
+    /// backdrop (a bot chat's Threads tab). Default: none.
+    var dockOptions = DockPageOptions()
+    /// The layouts this screen offers; a stored layout outside them shows as
+    /// Grid (else the first). The bot chat's Threads tab offers List and Grid:
+    /// a Deck card is 384 pt tall, so a lone thread filled the tab (FEEDBACK 101).
+    var layoutOptions: [OverviewLayout] = OverviewLayout.allCases
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var colors = BotColorStore.shared
@@ -35,15 +135,29 @@ struct BotThreadsOverview: View {
     /// List · Grid · Deck, like the web's Threads tab (BotThreadsOverview).
     @AppStorage("allternit.session-overview.layout.bot-threads") private var layoutRaw = OverviewLayout.list.rawValue
 
-    private var layout: OverviewLayout { OverviewLayout(stored: layoutRaw) ?? .list }
+    private var layout: OverviewLayout {
+        let stored = OverviewLayout(stored: layoutRaw) ?? .list
+        if layoutOptions.contains(stored) { return stored }
+        return layoutOptions.contains(.grid) ? .grid : (layoutOptions.first ?? .list)
+    }
     @State private var searching = false
     @State private var query = ""
+    @State private var isConnectPresented = false
+
+    /// The threads call failed because the account has no computer (or the
+    /// compute gate refused): an empty list, not an error.
+    private func needsComputer(_ message: String) -> Bool {
+        let lowered = message.lowercased()
+        return message == CalmCopy.computeRequired || lowered.contains("connect a computer")
+            || lowered.contains("no computer")
+    }
 
     /// The open threads as cards; resolved ones stay out (BotThreadsOverview).
     private var cards: [OverviewCardItem] {
         let all = botId.map { id in store.threads.filter { $0.botId == id } } ?? store.threads
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = (externalQuery ?? query).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return all.filter { !$0.incognito && $0.group != "resolved" && !$0.isMainChat }
+            .filter { statusFilter == nil || $0.group == statusFilter }
             .filter { needle.isEmpty || $0.displayTitle.lowercased().contains(needle) }
             .sorted(by: BotModeStore.threadOrder)
             .map { thread in
@@ -71,9 +185,39 @@ struct BotThreadsOverview: View {
         if let onOpen { onOpen(thread) } else { navigator.openThread(thread) }
     }
 
+    private var waitingLine: String {
+        let waiting = botId.map { store.waitingCount(for: $0) } ?? store.waitingCount
+        return waiting == 0 ? "Nothing is waiting on you."
+            : waiting == 1 ? "1 thread is waiting on you." : "\(waiting) threads are waiting on you."
+    }
+
     var body: some View {
-        ScrollView {
+        Group {
+            if let dockChrome {
+                DockingTitleScrollView(title: title, description: waitingLine, chrome: dockChrome,
+                                       options: dockOptions) {
+                    VStack(spacing: 0) { content }
+                }
+            } else {
+                ScrollView { content }
+            }
+        }
+        .refreshable { await store.refreshThreads() }
+        .sheet(isPresented: $isConnectPresented) { ConnectComputerSheet() }
+        .task {
+            await store.refreshThreads()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                await store.refreshThreads()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        Group {
             let waiting = botId.map { store.waitingCount(for: $0) } ?? store.waitingCount
+            if showsTitleRow {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -96,8 +240,44 @@ struct BotThreadsOverview: View {
             if searching || !query.isEmpty {
                 ProjectsSearchField(query: $query, placeholder: "Search threads")
             }
+            } else if dockChrome == nil {
+                // Bot sessions: what waits on you, under the header.
+                Text(waiting == 0 ? "Nothing is waiting on you."
+                     : waiting == 1 ? "1 thread is waiting on you." : "\(waiting) threads are waiting on you.")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextSecondary"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
             if cards.isEmpty {
-                if let error = store.threadsError, !store.isLoadingThreads {
+                if let error = store.threadsError, !store.isLoadingThreads, needsComputer(error) {
+                    // No computer: the same quiet empty list as the Bots home, with one
+                    // line to connect, never a page-blocking state.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("No bot sessions yet")
+                            .font(.system(size: 15))
+                            .foregroundColor(Color("TextTertiary"))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(minHeight: 52, alignment: .leading)
+                        Button { isConnectPresented = true } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "desktopcomputer").font(.system(size: 15))
+                                Text("Connect a computer").font(.system(size: 15, weight: .medium))
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(Color("TextTertiary"))
+                            }
+                            .foregroundColor(Color("TextPrimary"))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Connect a computer")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                } else if let error = store.threadsError, !store.isLoadingThreads {
                     FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load threads",
                                       message: error, actionTitle: "Retry", action: { Task { await store.refreshThreads() } })
                 } else {
@@ -124,14 +304,6 @@ struct BotThreadsOverview: View {
                 .padding(.vertical, 8)
             }
         }
-        .refreshable { await store.refreshThreads() }
-        .task {
-            await store.refreshThreads()
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
-                await store.refreshThreads()
-            }
-        }
     }
 }
 
@@ -147,6 +319,8 @@ struct BotThreadsPanel: View {
     let onOpen: (BotThread) -> Void
     /// Resolved rows get a Reopen (ThreadsPanel `onReopen`).
     var onReopen: ((BotThread) -> Void)? = nil
+    /// An approval landed; reload the list (default: the store's threads).
+    var onChanged: (() async -> Void)? = nil
 
     @ObservedObject private var store = BotModeStore.shared
     @State private var collapsed: Set<String> = ["resolved"]
@@ -163,14 +337,15 @@ struct BotThreadsPanel: View {
 
     var body: some View {
         let rows = threads
-        let grouped = Dictionary(grouping: rows, by: \.group)
+        // Review-status threads get their own "Ready for review" group.
+        let grouped = Dictionary(grouping: rows) { $0.status == "review" && $0.group != "resolved" ? "review" : $0.group }
         VStack(alignment: .leading, spacing: 0) {
             if let greeting {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(greeting)
                         .font(.system(size: 21, weight: .semibold, design: .serif))
                         .foregroundColor(Color("TextPrimary"))
-                    Text(waitingLine(rows.filter { $0.group == "waiting" }.count))
+                    Text(waitingLine(rows.filter(\.isWaitingOnYou).count))
                         .font(.system(size: 13))
                         .foregroundColor(Color("TextSecondary"))
                 }
@@ -229,18 +404,50 @@ struct BotThreadsPanel: View {
             .accessibilityValue(folded ? "Collapsed" : "Expanded")
             if !folded {
                 ForEach(items) { thread in
-                    HStack(spacing: 4) {
-                        Button { onOpen(thread) } label: {
-                            BotThreadRow(thread: thread, showsBot: botId == nil)
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 4) {
+                            Button { onOpen(thread) } label: {
+                                BotThreadRow(thread: thread, showsBot: botId == nil,
+                                             blockedOn: ThreadApprovalLogic.blockedOnTitle(thread, in: threads),
+                                             waits: ThreadApprovalLogic.waitTitles(thread, in: threads))
+                            }
+                            .buttonStyle(.plain)
+                            if group == .resolved, let onReopen {
+                                Button("Reopen") { onReopen(thread) }
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(Color("TextPrimary"))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        if group == .resolved, let onReopen {
-                            Button("Reopen") { onReopen(thread) }
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(Color("TextPrimary"))
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                        if thread.awaitsApproval && thread.resultKind == "document" {
+                            // A document result is read first: Review opens the thread.
+                            HStack {
+                                Text("Waiting for your review")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(Theme.statusWarning)
+                                Spacer()
+                                Button { onOpen(thread) } label: {
+                                    Text("Review")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(Color("TextPrimary"))
+                                        .padding(.horizontal, 14)
+                                        .frame(minHeight: 44)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(Color("FillNeutral")))
+                                        .contentShape(Rectangle())
+                                }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Review \(thread.displayTitle)")
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 6)
+                        } else if thread.awaitsApproval {
+                            ThreadApprovalBar(thread: thread, siblings: threads) {
+                                if let onChanged { await onChanged() } else { await store.refreshThreads() }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 6)
                         }
                     }
                 }
@@ -253,11 +460,12 @@ struct BotThreadsPanel: View {
 }
 
 enum BotThreadGroup: String, CaseIterable {
-    case waiting, working, queued, idle, resolved
+    case waiting, review, working, queued, idle, resolved
 
     var title: String {
         switch self {
         case .waiting: return "Waiting on you"
+        case .review: return "Ready for review"
         case .working: return "Working"
         case .queued: return "Queued"
         case .idle: return "Idle"
@@ -268,6 +476,7 @@ enum BotThreadGroup: String, CaseIterable {
     var color: Color {
         switch self {
         case .waiting: return Theme.statusWarning
+        case .review: return Theme.statusInfo
         case .working: return Theme.statusSuccess
         case .queued: return Theme.statusInfo
         case .idle, .resolved: return Color("TextTertiary")
@@ -280,18 +489,55 @@ enum BotThreadGroup: String, CaseIterable {
 struct BotThreadRow: View {
     let thread: BotThread
     var showsBot = true
+    /// Title of the thread whose approval this one is waiting on, if any.
+    var blockedOn: String? = nil
+    /// Titles of the other steps this one waits on (result edges).
+    var waits: [String] = []
 
     @ObservedObject private var store = BotModeStore.shared
+
+    /// "Pull request 123, merged, checks passing" for VoiceOver.
+    static func prLabel(_ pr: ThreadPrRef) -> String {
+        var parts = ["Pull request \(pr.number)"]
+        if let state = pr.state { parts.append(state) }
+        if let checks = pr.checks, checks != "none" { parts.append("checks \(checks)") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// The status badge on the avatar: a check when done, a hand when it needs
+    /// you, a dotted ring while it works. Nothing for idle.
+    private var badge: String? {
+        if thread.awaitsApproval || thread.group == "waiting" { return "hand.raised.fill" }
+        switch thread.status {
+        case "done": return "checkmark"
+        case "failed": return "exclamationmark"
+        case "working": return "circle.dotted"
+        default: return nil
+        }
+    }
 
     var body: some View {
         let bot = store.bot(thread.botId)
         let group = BotThreadGroup(rawValue: thread.group) ?? .idle
         HStack(spacing: 8) {
-            if showsBot, let bot {
-                BotAvatarView(bot: bot, size: 22)
-            } else {
-                Circle().fill(group.color).frame(width: 8, height: 8).frame(width: 22)
+            ZStack(alignment: .bottomTrailing) {
+                if showsBot, let bot {
+                    BotAvatarView(bot: bot, size: 22)
+                } else {
+                    Circle().fill(group.color).frame(width: 8, height: 8).frame(width: 22)
+                }
+                if let badge {
+                    Image(systemName: badge)
+                        .font(.system(size: 6, weight: .bold))
+                        .foregroundColor(Color("TextPrimary"))
+                        .frame(width: 11, height: 11)
+                        .background(Circle().fill(Color("BgPanel")))
+                        .overlay(Circle().stroke(Color("BorderSubtle"), lineWidth: 1))
+                        .offset(x: 3, y: 3)
+                        .accessibilityHidden(true)
+                }
             }
+            .frame(width: 22, height: 22)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     if thread.kind == "task" {
@@ -313,6 +559,18 @@ struct BotThreadRow: View {
                         .foregroundColor(group == .waiting ? Theme.statusWarning : Color("TextTertiary"))
                         .lineLimit(1)
                 }
+                if let blockedOn {
+                    Text("Waiting for approval of \(blockedOn)")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Theme.statusWarning)
+                        .lineLimit(1)
+                }
+                ForEach(waits, id: \.self) { title in
+                    Text("Waits for \(title)")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color("TextTertiary"))
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 6)
             HStack(spacing: 8) {
@@ -329,6 +587,17 @@ struct BotThreadRow: View {
                         .frame(width: 13, height: 13)
                         Text(progress)
                     }
+                }
+                if let pr = thread.prs?.first {
+                    HStack(spacing: 2) {
+                        Image(systemName: "arrow.triangle.pull")
+                        Text("#\(pr.number)")
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Self.prLabel(pr))
+                }
+                if let files = thread.artifactCount, files > 0 {
+                    Text(files == 1 ? "1 file" : "\(files) files")
                 }
                 Text(BotTime.relative(thread.lastActivityAt))
             }
@@ -352,14 +621,36 @@ struct BotThreadTasksView: View {
     /// The chat this tab sits in, so its thread leads.
     var currentSessionId: String? = nil
     var onOpen: ((BotThread) -> Void)? = nil
+    /// Set when the page is its own screen: the dot-word title that docks.
+    var dockTitle: String? = nil
+    /// With `dockTitle`: where it docks (default the nav bar) and the
+    /// opt-in extras (a bot chat's Tasks tab: overlay header, capsule, backdrop).
+    var dockChrome: DockChrome = .navigationBar
+    var dockOptions = DockPageOptions()
+    /// With `dockTitle`: "k of n steps done." under the title.
+    var showsProgressLine = false
+    /// Search text: a thread's title or any of its steps.
+    var query: String = ""
+    /// Only threads in this group ("waiting", "working", ...); nil = all.
+    var statusFilter: String? = nil
+    /// The Tasks tab's Layout control: every thread's steps folded (true) or
+    /// shown. A tap on one thread's chevron still flips just that one.
+    var stepsFolded = false
 
     @ObservedObject private var store = BotModeStore.shared
     @EnvironmentObject private var navigator: BotNavigator
-    @State private var folded: Set<String> = []
+    /// Threads whose fold differs from `stepsFolded`.
+    @State private var flipped: Set<String> = []
 
     private var threads: [BotThread] {
-        store.threads
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return store.threads
             .filter { $0.botId == bot.id && !$0.incognito && $0.group != "resolved" && !($0.todo ?? []).isEmpty }
+            .filter { statusFilter == nil || $0.group == statusFilter }
+            .filter { thread in
+                needle.isEmpty || thread.displayTitle.lowercased().contains(needle)
+                    || (thread.todo ?? []).contains { $0.text.lowercased().contains(needle) }
+            }
             .sorted { a, b in
                 let aOpen = a.currentSessionId != nil && a.currentSessionId == currentSessionId
                 let bOpen = b.currentSessionId != nil && b.currentSessionId == currentSessionId
@@ -373,7 +664,28 @@ struct BotThreadTasksView: View {
     }
 
     var body: some View {
-        ScrollView {
+        Group {
+            if let dockTitle {
+                DockingTitleScrollView(title: dockTitle, description: showsProgressLine ? progressLine : nil,
+                                       chrome: dockChrome, options: dockOptions) { tasksColumn }
+            } else {
+                ScrollView { tasksColumn }
+            }
+        }
+        .refreshable { await store.refreshThreads() }
+        .task { await store.refreshThreads() }
+        .onChange(of: stepsFolded) { _, _ in flipped = [] }
+    }
+
+    /// "k of n steps done." over the threads shown; nil when there are none.
+    private var progressLine: String? {
+        let steps = threads.flatMap { $0.todo ?? [] }
+        guard !steps.isEmpty else { return nil }
+        let done = steps.filter { $0.state == "done" }.count
+        return "\(done) of \(steps.count) steps done."
+    }
+
+    private var tasksColumn: some View {
             VStack(alignment: .leading, spacing: 8) {
                 let rows = threads
                 if rows.isEmpty {
@@ -395,21 +707,18 @@ struct BotThreadTasksView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-        }
-        .refreshable { await store.refreshThreads() }
-        .task { await store.refreshThreads() }
     }
 
     private func taskGroup(_ thread: BotThread) -> some View {
         let steps = thread.todo ?? []
         let done = steps.filter { $0.state == "done" }.count
-        let isFolded = folded.contains(thread.id)
+        let isFolded = stepsFolded != flipped.contains(thread.id)
         let group = BotThreadGroup(rawValue: thread.group) ?? .idle
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Button {
                     withAnimation(.easeOut(duration: 0.16)) {
-                        if isFolded { folded.remove(thread.id) } else { folded.insert(thread.id) }
+                        if flipped.contains(thread.id) { flipped.remove(thread.id) } else { flipped.insert(thread.id) }
                     }
                 } label: {
                     Image(systemName: "chevron.down")
@@ -472,5 +781,97 @@ struct BotThreadTasksView: View {
         }
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle")))
+    }
+}
+
+/// Approval-gate helpers shared by the thread rows and the open thread screen.
+enum ThreadApprovalLogic {
+    /// Steps that start after `thread` is approved.
+    static func dependentCount(of thread: BotThread, in threads: [BotThread]) -> Int {
+        threads.filter { $0.approvalDependencyIds.contains(thread.id) }.count
+    }
+
+    /// Titles of unfinished steps this one waits on, except the one a
+    /// "Waiting for approval of" line already names.
+    static func waitTitles(_ thread: BotThread, in threads: [BotThread]) -> [String] {
+        let named = blockedOnTitle(thread, in: threads)
+        return (thread.dependsOn ?? []).compactMap { id in
+            guard let dep = threads.first(where: { $0.id == id }), dep.status != "done", dep.group != "resolved",
+                  dep.displayTitle != named else { return nil }
+            return dep.displayTitle
+        }
+    }
+
+    /// Title of the first thread this one waits on through an approval edge
+    /// that still needs the owner's approval.
+    static func blockedOnTitle(_ thread: BotThread, in threads: [BotThread]) -> String? {
+        for id in thread.approvalDependencyIds {
+            if let dep = threads.first(where: { $0.id == id }), dep.awaitsApproval { return dep.displayTitle }
+        }
+        return nil
+    }
+}
+
+/// "Waiting for your approval" line plus the Approve button for a thread whose
+/// current result an approval edge waits on. `onChanged` reloads the caller's
+/// threads; on a 409 it runs too so the current state shows.
+struct ThreadApprovalBar: View {
+    let thread: BotThread
+    var siblings: [BotThread] = []
+    let onChanged: () async -> Void
+
+    @State private var busy = false
+    @State private var error: String?
+    @State private var signInRequired = false
+
+    private var line: String {
+        let n = ThreadApprovalLogic.dependentCount(of: thread, in: siblings)
+        if n == 0 { return "Waiting for your approval: steps start after this" }
+        return "Waiting for your approval: \(n) step\(n == 1 ? "" : "s") start after this"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(line)
+                .font(.system(size: 12.5))
+                .foregroundColor(Theme.statusWarning)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { Task { await approve() } } label: {
+                HStack(spacing: 6) {
+                    if busy { ProgressView().controlSize(.small) }
+                    Text(signInRequired ? "Sign in to approve" : "Approve")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color("FillNeutral")))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(Color("TextPrimary"))
+            .disabled(busy || signInRequired)
+            .accessibilityLabel("Approve \(thread.displayTitle)")
+            if let error {
+                Text(error).font(.system(size: 12)).foregroundColor(Theme.statusError)
+            }
+        }
+    }
+
+    private func approve() async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await ThreadsClient.shared.approveResult(threadId: thread.id, resultRevision: thread.resultRevision ?? 0)
+        } catch APIError.httpError(let status, let message) where status == 403 {
+            if (message ?? "").contains("signed-in owner") { signInRequired = true } else { error = "Only the owner can approve this step." }
+            return
+        } catch APIError.httpError(let status, _) where status == 409 {
+            error = "This result changed. Check the latest and approve again."
+        } catch {
+            self.error = "Couldn't approve. Try again."
+            return
+        }
+        await onChanged()
     }
 }

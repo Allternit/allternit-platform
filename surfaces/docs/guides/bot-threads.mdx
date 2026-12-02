@@ -60,7 +60,7 @@ The composer on a bot's home is the same as the composer in the bot's chat.
 
 ## The deck above the composer
 
-A bot's chat has four tabs in the tray above the composer. The composer itself, the model and voice stay the same on every tab.
+A bot's chat has four tabs in the tray above the composer: the open thread, **Threads**, **Tasks** and **Bot**. All four always fit on the screen. The open thread's name shrinks and is cut short with an ellipsis, down to a minimum width, so **Bot** is never cut off. The tray sits clear of the model chip on the card's top edge, and on a phone it is the same height as the bottom deck when that deck is open. The composer itself, the model and voice stay the same on every tab.
 
 Every composer in Bot mode is the same: Bot Home, a bot's chat and threads, group chats and Project home. Each has the same deck under the card: **Agent mode ▾ | Plugins ▾ | Artifacts ▾** ([pinned artifacts](/guides/pinned-artifacts)). The tabs above the card appear whenever a bot is in focus. On **Bot Home** they appear once you pick a bot in **To:**; tapping a tab opens that bot's chat on that tab. With **A:// · new project** in To: there are no tabs.
 
@@ -72,6 +72,8 @@ A mode you pick in the deck applies to your next messages. A plugin you pick sho
 | **Threads** | The bot's open threads as live cards, in a **grid** or a **deck** (the switch at the top right). **Main chat** comes first, as a full card the same size as the others. Each card shows the thread's latest status line, what it is doing (**Working**, **Needs you**, **Suggested**, **Queued**…), how many of its steps are done and when it last moved. **All projects** under the title filters by the bot's projects. A card scrolls when you point at it on Desktop (swipe inside it on phones), and its **⋯** has **Open**, **Rename** and **Mark done**. A suggested thread has **Take it** and **Not now**; any other card's **×** marks the thread done (on phones, swipe the card up). **New thread** asks what you want done and opens it as a new thread of its own (on phones, as a bottom sheet); the bot starts on your message there, never in Main chat. Typing in the composer while this tab is open does the same: the composer reads **Start a new thread…**. The count under the title (**3 open**) leaves out Main chat. Picking a card opens that thread here. See [All chats at a glance](/guides/session-overview). |
 | **Tasks** | When the open thread used subagents, **hand-off lanes** come first: a card for the bot and one per subagent type (Explore, Reviewer and so on) with what each is doing, and a lane per type (**Raven → Explore**) listing every task handed to it with **With Explore**, **Done** or **Failed**. Open a task to see the tools it ran. Phones stack the lanes. Below them, dropdowns. The open thread comes first, open, with its steps. A step that handed work to subagents shows how many, and opens to list them; each subagent opens to its task, its steps and how long it took. The bot's other threads with a plan follow, folded, each with its steps and **Open thread**. **Up next** (threads waiting their turn and the bot's next routine runs) is folded at the bottom. Main chat usually has no tasks of its own, so it lists the threads that do. |
 | **Bot** | The bot detail view: its header (photo, name, status, where it runs, **Open phone**, **Edit bot**) and **Artifacts**, **Routines**, **Memory** and **Settings**. This tab is the bot's page, not a chat: the composer steps aside and only the deck stays, so you can switch back. |
+
+**The Threads and Tasks frame.** Both tabs use the standard view frame on a phone. At rest the bar is **‹**, the bot's pill and **⋯**. Under it is a title row with the dot-word **THREADS** or **TASKS** and a capsule with Search, Filter, Layout and New. On Tasks, Layout shows or folds each thread's steps, and Filter narrows by status. Scroll and the bar docks to **‹**, a small avatar, the title and the same capsule, and the title letters roll as it docks. There is no large serif title, and no separate icons at the top right. The bot's chat header has no line under it: the chat runs up behind the header.
 
 A thread is its own chat with the bot. Tasks are the steps the bot is doing inside one thread, with subtasks; they are not separate threads. Sending a message from the Tasks tab returns you to the open thread so you see the reply; from the Threads tab it starts a new thread. In Main chat the composer reads **Message** and the bot's name; in another thread, **Steer this thread…**. A question the bot asks stays with its chat: it shows above the composer on the chat's tab, and the Threads tab shows that thread as **Needs you**.
 
@@ -140,6 +142,54 @@ In a thread, click the thread title (with the small arrow) to open the switcher.
 3. **Same project · other bots**, when the thread belongs to a project.
 
 Type to filter by title. Use the arrow keys and Enter, or click; **Esc** closes. Picking a thread opens its session in place. The footer has **+ New thread**, **+ Incognito** and a link to all of the bot's threads on its bot screen. On a phone the switcher opens as a bottom sheet.
+
+## Thread rows in a project
+
+<Warning>
+The row changes below are part of the Projects work views change under implementation review. They are not yet available in a released app.
+</Warning>
+
+In a project's thread list, each row shows:
+
+- **A status badge on the avatar.** One small icon says what the thread is doing: working, waiting on you, in review, done or failed.
+- **Approve or Review, inline.** A thread with a short result shows **Approve** on the row. A thread with a document or file result shows **Review**, which opens the thread's detail view (Approve, Ask for changes, Open thread).
+- **A "Waits for" line** when the thread depends on earlier steps, naming them.
+- The ring and time, as before.
+
+What was already there stays:
+
+- **Groups collapse.** Click a group header to fold it.
+- **Hover.** A row fills on hover.
+- **Reopen.** On a resolved thread, **Reopen** shows on hover on a computer. On a touch screen it is always visible.
+- The open thread is marked as current for screen readers.
+
+This works the same on Desktop, the phone layout, the PWA, iOS and Android.
+
+<Warning>
+This part of Projects is under implementation review. It is not yet available in a released app.
+</Warning>
+
+## Branch bar and pull requests
+
+When a thread works on a branch, a bar shows the branch name above the composer. If the thread has a pull request, the bar shows its number and state. If it has neither a branch nor a pull request, the bar is hidden.
+
+- **Create PR** asks the thread's bot to open a pull request for the branch. The menu next to it has **Create draft PR**. The bot opens it as your GitHub account.
+- **PR mark on rows.** In a project's thread list, a row with a pull request shows a small mark with its state: open, draft, merged or closed. It also shows a count of the thread's artifacts.
+- States refresh about once a minute, and right away when GitHub sends an event.
+
+**Where:** the thread view and rows on Desktop, web, the phone layout, the PWA, iOS and Android.
+
+**Gizzi Code:** `/projects prs PROJECT` lists the pull requests for the project's threads.
+
+## Where this thread runs
+
+Open the thread's details to see **Runs on**. It says where the thread's work happens: this computer, a cloud computer, a terminal session or a vendor's service. For a computer, it also says if it is online.
+
+**Tools** is a popover beside the readout. It lists what the thread's bot can use: skills, memory (with the number of entries), connectors and the sandbox. It is a read-only list. To change tools, use the bot's settings.
+
+**Where:** the thread header on Desktop, web, the phone layout and the PWA. On iOS and Android, open the thread details.
+
+**Gizzi Code:** `/projects env THREAD` prints the same readout.
 
 ## Status and progress
 

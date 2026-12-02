@@ -264,6 +264,9 @@ fn no_stream_reason(db: &DbHandle, session_id: &str) -> Option<&'static str> {
 #[async_trait]
 impl VoiceTurner for GizziStreamTurner {
     async fn run(&self, db: &DbHandle, session_id: &str, bot_id: &str, text: &str, events: mpsc::UnboundedSender<Value>) -> Result<TurnReply, String> {
+        let _membership_lease = if no_stream_reason(db, session_id).is_none() {
+            Some(crate::project_session_routes::turn_lease(db, session_id).await)
+        } else { None };
         if crate::gateway_runner::is_vendor_session(db, session_id) {
             return stream_vendor_turn(session_id, text, &events).await;
         }

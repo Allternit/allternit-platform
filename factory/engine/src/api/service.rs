@@ -3155,6 +3155,8 @@ pub async fn run_service_with_peer(
             }
             Err(e) => tracing::warn!("registry reconcile at start failed: {e:#}"),
         }
+        // Project tasks a restart left with a terminal pane: keep following them.
+        crate::orchestration::terminal_tasks::resume(state.root_dir.clone());
     }
 
     match peer {

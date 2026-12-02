@@ -26,7 +26,7 @@ import type {
   TaskHandle,
 } from "@/runtime/runtime-driver"
 import { claudeToolDecision, deniedMessage } from "@/runtime/bots/bot-turn"
-import { codexDeveloperInstructions, cliTurnMessage, channelSystemPrompt, systemLayerPath, toolCallsBrokered, codexApprovalParams, acpCanLoadSession, acpMcpServers, claudePermissionFlags, claudeDisallowedTools, claudeSessionFlags, codexPlanParams, codexThreadRequest, opencodeResumeFlags, qwenResumeFlags, vendorSessionIdFromEvent, codexMcpConfig, withInstructions, claudeContextArgv } from "@/runtime/drivers/cli-session-flags"
+import { codexDeveloperInstructions, cliTurnMessage, channelSystemPrompt, systemLayerPath, toolCallsBrokered, effectiveToolGovernance, codexApprovalParams, acpCanLoadSession, acpMcpServers, claudePermissionFlags, claudeDisallowedTools, claudeSessionFlags, codexPlanParams, codexThreadRequest, opencodeResumeFlags, qwenResumeFlags, vendorSessionIdFromEvent, codexMcpConfig, withInstructions, claudeContextArgv } from "@/runtime/drivers/cli-session-flags"
 import { ContextBreakdown } from "@/runtime/session/context-breakdown"
 import { ContextBreakdownStore } from "@/runtime/session/context-breakdown-store"
 import { CodexContext } from "@/runtime/session/codex-context"
@@ -195,6 +195,13 @@ export class LocalCliDriver implements RuntimeDriver {
       model: task?.model,
       effort: task?.effort,
       approval: task?.approveTool ? { mode: task.permissionMode ?? "default" } : undefined,
+    }
+    const governance = effectiveToolGovernance(this.cliName, adapter.mode, argvCtx)
+    log.info("effective tool governance", { cli: this.cliName, mode: adapter.mode, ...governance })
+    if (task?.mcp && (governance.policy === "autonomous" || governance.policy === "unbrokered")) {
+      log.warn("composition governs session-broker calls only; vendor native effects use their own policy", {
+        cli: this.cliName, policy: governance.policy,
+      })
     }
     const argv = adapter.buildArgv(baseCmd, message, argvCtx)
 

@@ -117,6 +117,11 @@ struct MeetingsView: View {
         case .forbidden(let message):
             FriendlyStateView(style: .error, icon: "building.2", title: "Meetings is off for your organization", message: message)
                 .padding(.top, 40)
+        case .disabled(let reason):
+            FriendlyStateView(style: .empty, icon: "video.slash",
+                              title: "Meetings isn't on for this account", message: reason,
+                              actionTitle: "Check again") { Task { await store.load() } }
+                .padding(.top, 40)
         case .failed(let message) where store.live.isEmpty && store.upcoming.isEmpty && store.past.isEmpty:
             FriendlyStateView(style: .offline, icon: "wifi.slash", title: "Couldn't load meetings",
                               message: message, actionTitle: "Retry") { Task { await store.load() } }
@@ -148,7 +153,7 @@ struct MeetingsView: View {
         }
 
         if store.upcoming.isEmpty && store.live.isEmpty {
-            MeetingsEmptyUpcoming(hasCalendar: !store.connections.isEmpty) { isPastePresented = true }
+            MeetingsEmptyUpcoming(hasCalendar: !store.connections.isEmpty, hasPast: !store.past.isEmpty) { isPastePresented = true }
                 .padding(.top, 12)
         }
 
@@ -405,12 +410,14 @@ struct MeetingPastRow: View {
 /// No calls ahead: what to do next.
 private struct MeetingsEmptyUpcoming: View {
     let hasCalendar: Bool
+    /// false: nothing at all yet (item 55 "No meetings yet").
+    var hasPast = true
     let onPaste: () -> Void
 
     var body: some View {
         VStack(spacing: 10) {
             SetupGizzi(size: 56, emotion: .curious)
-            Text("No calls coming up")
+            Text(hasPast ? "No calls coming up" : "No meetings yet")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(Color("TextPrimary"))
             Text(hasCalendar

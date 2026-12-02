@@ -420,6 +420,13 @@ async fn delete_app_record(
             }
             "projects" => {
                 conn.execute("DELETE FROM cowork_project_files WHERE project_id = ?1", params![id]).map_err(internal)?;
+                // Subagents started from the Delegate board and the team rows go with the project.
+                conn.execute(
+                    "DELETE FROM agents WHERE type = 'project-subagent' AND parent_agent_id = ?1",
+                    params![format!("project-worker-{id}")],
+                )
+                .map_err(internal)?;
+                conn.execute("DELETE FROM project_bots WHERE project_id = ?1", params![id]).map_err(internal)?;
                 conn.execute("DELETE FROM cowork_projects WHERE id = ?1", params![id]).map_err(internal)?;
             }
             "artifacts" => {

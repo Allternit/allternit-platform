@@ -470,6 +470,15 @@ async fn main() {
     if stranded > 0 {
         tracing::warn!(stranded, "bot threads were mid-turn at restart; moved to waiting on you");
     }
+    // Queued thread messages and pending project actions left over from the previous process.
+    let stranded_pending = allternit_api::coordinator_queue::note_stranded_pending(&db);
+    if stranded_pending > 0 {
+        tracing::warn!(stranded_pending, "queued thread messages were pending at restart; noted");
+    }
+    let expired_actions = allternit_api::project_actions::expire_pending(&db);
+    if expired_actions > 0 {
+        tracing::info!(expired_actions, "expired pending project actions at boot");
+    }
     // Channel posts cut off mid-send: mark them unconfirmed (never re-posted blindly).
     let interrupted = allternit_api::channel_gateway::recover_interrupted_sends(&db);
     if interrupted > 0 {
@@ -1179,6 +1188,7 @@ async fn main() {
         .merge(allternit_api::phone_outbound::phone_outbound_router())
         .merge(allternit_api::phone_sync::phone_sync_user_router())
         .merge(allternit_api::channel_start::channel_start_router())
+        .merge(allternit_api::channel_card_prefs_routes::channel_card_prefs_router())
         .merge(allternit_api::people::people_router())
         .merge(allternit_api::channel_slack_app::slack_app_connect_router())
         .merge(allternit_api::channel_discord_app::discord_app_connect_router())
@@ -1191,6 +1201,10 @@ async fn main() {
         .merge(allternit_api::templates_routes::templates_router())
         .merge(allternit_api::memory_curation::memory_curation_router())
         .merge(allternit_api::coordinator_routes::coordinator_router())
+        .merge(allternit_api::thread_environment::thread_environment_router())
+        .merge(allternit_api::project_share::project_share_router())
+        .merge(allternit_api::project_actions::project_actions_router())
+        .merge(allternit_api::project_activity::project_activity_router())
         .merge(allternit_api::delegate_routes::delegate_router())
         .merge(allternit_api::morning_brief::brief_router())
         .merge(allternit_api::main_bot_reach_out::reach_out_router())
@@ -1658,6 +1672,8 @@ async fn main() {
     // assistant logins on their Sessions computer (read-only, every 6 h).
     allternit_api::vendor_memory::spawn(state.clone());
     allternit_api::ledger::spawn(state.db.clone());
+    // Ready for you: "Prepare things for me" scans the owner's connected apps (G1 caps).
+    allternit_api::ready_scan::spawn(state.clone());
 
     // Mount cowork scheduler routes if scheduler is active. These routes
     // create/update/delete schedules and self-gate nothing, so they must be

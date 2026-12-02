@@ -338,6 +338,7 @@ Sends a message to the session. `role: "user"` messages are forwarded to the run
 | `metadata` | object | No | May include `model` with `providerID`/`modelID` to override the brain. For a stored assistant message, `source` labels it (for example `bot-greeting`). |
 | `noReply` | boolean | No | Record the message without starting a model turn. |
 | `source` | string | No | Where the text was typed (for example `aci`); stored on the text part's metadata. |
+| `attachments` | array | No | Files for this message. Each is `{url, dataBase64?, mediaType, name}`. Upload the file first with `POST /api/v1/uploads` (JSON `{name, mediaType, dataBase64}`, up to 20 MB) and pass the `url` it returns. Old clients can leave this out. |
 
 In a plain chat created on a runtime, the turn runs on that runtime's CLI (see [Plain chats on a picked runtime](#plain-chats-on-a-picked-runtime)). Otherwise the turn runs on `metadata.model`, else the user's chosen default, else (in a bot's thread) the thread's or the bot's saved brain. With none of these, the call returns `409 {"error":"no_brain","message":"Pick a brain first."}` and nothing is sent. A `noReply` message needs no brain.
 

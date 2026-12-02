@@ -56,8 +56,6 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.feature.artifacts.LibraryHeader
-import com.allternit.feature.artifacts.LibrarySheet
-import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.bots.BotAvatar
 import com.allternit.feature.bots.BotPresence
 import com.allternit.feature.chat.ChatBackend
@@ -83,7 +81,10 @@ class PhonesHost(
     val openVendorConnect: () -> Unit = {},
 )
 
-/** The drawer's Phones button (iOS PhonesSheet): one row per bot with a phone and its unread, "Give a bot a phone". */
+/**
+ * The Phones page (iOS PhonesSheet; the pages menu's Phones row): one row per bot with a phone and its unread,
+ * "Give a bot a phone". Item 54 (11-30): the standard page, not a sheet: the round ‹ and the docking block title.
+ */
 @Composable
 fun PhonesSheet(host: PhonesHost, onDismiss: () -> Unit) {
     val c = AllternitTheme.colors
@@ -97,8 +98,14 @@ fun PhonesSheet(host: PhonesHost, onDismiss: () -> Unit) {
         // iOS refreshes every minute while the sheet is up.
         while (true) { delay(60_000); load = BotPhonesApi.load().also { PhonesUnread.update(it) } }
     }
-    LibrarySheet("Your bots' phones", "phonesSheet", onDismiss, leading = LibrarySheetAction("Done", testTag = "phonesDone", onClick = onDismiss)) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 320.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val scroll = rememberScrollState()
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
+    com.allternit.core.design.ProvideDockScroll(scroll) {
+    Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().navigationBarsPadding().testTag("phonesSheet")) {
+        LibraryHeader(title = "Phones", subtitle = "Your bots' phones", onBack = onDismiss, backTag = "phonesDone", glass = true)
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Room for the big title and its description; both fly up into the bar as this column scrolls.
+            androidx.compose.foundation.layout.Spacer(Modifier.height(72.dp))
             val l = load
             when {
                 !host.signedIn -> FriendlyState(FriendlyStyle.Empty, "Sign in to see your bots' phones", "Your bots' numbers, email addresses and channels live in your account.", Modifier, "Sign in", { onDismiss(); host.openSignIn() }) { Icon(painterResource(DesignR.drawable.ph_identification_card), null, tint = c.textSecondary) }
@@ -132,6 +139,7 @@ fun PhonesSheet(host: PhonesHost, onDismiss: () -> Unit) {
                 Text(label, color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { onDismiss(); go() }.testTag(tag).padding(vertical = 10.dp))
             }
         }
+    }
     }
     if (giving) GiveBotPhoneSheet(host, botId = null, onDismiss = { giving = false; attempt++ })
 }

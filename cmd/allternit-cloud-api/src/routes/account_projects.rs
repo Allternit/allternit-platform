@@ -14,6 +14,22 @@
 //! - `DELETE /api/v1/account-projects/:id`           → 204 (sets `deleted_at`; a bot also deletes its plan threads)
 //! - `POST   /api/v1/account-projects/:id/adopted`   `{computer_id}` → project
 //!
+//! Sharing in an organization (migration 172; projects gaps G6, plan decision
+//! 10). Read-only summary (title, description, instructions, cover, owner
+//! name) plus copy; never threads or files.
+//! - `GET    /api/v1/account-projects?scope=org` → `{projects:[SharedProjectSummary]}`, cloud
+//!   rows and computer listings shared with the caller's org (`{projects:[], noOrg:true}` with no org)
+//! - `PUT    /api/v1/account-projects/:id/visibility` `{visibility}` → summary (cloud row, owner only)
+//! - `PUT    /api/v1/account-projects/listings/:projectId`
+//!   `{visibility, title, description?, instructions?, cover?}` → summary (computer project, upsert)
+//! - `POST   /api/v1/account-projects/:id/copy` → 201 `{project}` (cloud row, a private copy
+//!   owned by the caller) or 200 `{summary}` (computer listing; the client creates the copy)
+//!
+//! The org is only ever the caller's signed Clerk org claim (`o.id`, see
+//! `auth/clerk.rs`). A paired runtime acts in the org recorded on its
+//! `runtime_devices` row, which pairing approval copies from the approving
+//! Clerk session's claim. Never a request body.
+//!
 //! Auth: a signed-in Clerk session (API tokens 403), or a paired runtime's
 //! signed request (`x-allternit-runtime-*`, the same scheme as
 //! runtime-presence), which acts as the runtime's owner. Never
@@ -26,7 +42,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -51,6 +67,9 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v1/account-projects", get(list).post(create))
         .route("/api/v1/account-projects/:id", get(fetch).patch(update).delete(remove))
         .route("/api/v1/account-projects/:id/adopted", post(adopt))
+        .route("/api/v1/account-projects/:id/visibility", put(set_visibility))
+        .route("/api/v1/account-projects/:id/copy", post(copy))
+        .route("/api/v1/account-projects/listings/:project_id", put(put_listing))
 }
 
 /// Who is calling: the person, and the computer when a paired runtime signed it.
@@ -109,12 +128,13 @@ type ProjectRow = (
     Option<DateTime<Utc>>,
     DateTime<Utc>,
     DateTime<Utc>,
+    String,
 );
 
 const COLUMNS: &str =
-    "id::text, kind, title, description, instructions, metadata, adopted_computer_id, deleted_at, created_at, updated_at";
+    "id::text, kind, title, description, instructions, metadata, adopted_computer_id, deleted_at, created_at, updated_at, visibility";
 
-fn project((id, kind, title, description, instructions, metadata, adopted, deleted, created, updated): ProjectRow) -> Value {
+fn project((id, kind, title, description, instructions, metadata, adopted, deleted, created, updated, visibility): ProjectRow) -> Value {
     json!({
         "id": id,
         "kind": kind,
@@ -126,6 +146,7 @@ fn project((id, kind, title, description, instructions, metadata, adopted, delet
         "created_at": rfc3339(created),
         "updated_at": rfc3339(updated),
         "deleted_at": deleted.map(rfc3339),
+        "visibility": visibility,
     })
 }
 
@@ -202,6 +223,9 @@ struct ListQuery {
     include_adopted: Option<bool>,
     #[serde(default)]
     include_deleted: Option<bool>,
+    /// `mine` (default) or `org`.
+    #[serde(default)]
+    scope: Option<String>,
 }
 
 async fn list(
@@ -212,10 +236,17 @@ async fn list(
     query: Result<Query<ListQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     reply(async {
+        if query.as_ref().is_ok_and(|Query(q)| q.scope.as_deref() == Some("org")) {
+            let who = member(&state, &headers, &method, &uri, b"").await?;
+            return org_list(&state, &who).await;
+        }
         let who = caller(&state, &headers, &method, &uri, b"").await?;
         let Ok(Query(q)) = query else {
             return Err(bad("include_adopted and include_deleted are true or false."));
         };
+        if !matches!(q.scope.as_deref(), None | Some("") | Some("mine")) {
+            return Err(bad("scope is mine or org."));
+        }
         let kind = q.kind.filter(|k| !k.is_empty());
         if let Some(kind) = kind.as_deref() {
             check_kind(kind)?;
@@ -450,6 +481,403 @@ async fn adopt(
     .await)
 }
 
+// ---- Sharing in an organization (migration 172) ----
+
+const MAX_COVER_CHARS: usize = 2_048;
+const COPY_SUFFIX: &str = " (copy)";
+
+/// The caller with their signed org claim and display name.
+struct Member {
+    user: String,
+    org: Option<String>,
+    name: Option<String>,
+}
+
+/// Like [`caller`], plus the org. A Clerk session gives its signed `o.id`
+/// claim; a paired runtime gives the org stored on its `runtime_devices` row,
+/// copied from the approving Clerk session's claim at pairing.
+async fn member(
+    state: &ApiState,
+    headers: &HeaderMap,
+    method: &Method,
+    uri: &Uri,
+    body: &[u8],
+) -> Result<Member, Response> {
+    if headers.contains_key(RUNTIME_ID_HEADER) {
+        let (user, runtime) = authenticate_runtime(
+            &state.db,
+            headers,
+            method.as_str(),
+            uri.path(),
+            body,
+            Utc::now().timestamp(),
+        )
+        .await?;
+        let org: Option<String> = sqlx::query_scalar(
+            "SELECT organization_id FROM runtime_devices WHERE id = $1 AND user_id = $2",
+        )
+        .bind(&runtime)
+        .bind(&user)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(err)?
+        .flatten();
+        return Ok(Member {
+            user,
+            org: org.filter(|o| !o.is_empty()),
+            name: None,
+        });
+    }
+    // Tests stand in for a Clerk session (and its org and name claims) with
+    // these headers; compiled out of every non-test build.
+    #[cfg(test)]
+    if let Some(user) = test_header(headers, "x-test-session-user") {
+        return Ok(Member {
+            user,
+            org: test_header(headers, "x-test-session-org"),
+            name: test_header(headers, "x-test-session-name"),
+        });
+    }
+    let user = crate::auth::require_session_user(&state.db, headers)
+        .await
+        .map_err(err)?;
+    Ok(Member {
+        user: user.id,
+        org: user.organization_id.filter(|o| !o.is_empty()),
+        name: user.name.filter(|n| !n.trim().is_empty()),
+    })
+}
+
+#[cfg(test)]
+fn test_header(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+/// `{error, message}` with one of the contract's codes.
+fn coded(status: StatusCode, code: &str, message: &str) -> Response {
+    (status, Json(json!({ "error": code, "message": message }))).into_response()
+}
+
+fn missing() -> Response {
+    coded(StatusCode::NOT_FOUND, "not_found", "No such project.")
+}
+
+fn no_org() -> Response {
+    coded(
+        StatusCode::CONFLICT,
+        "no_org",
+        "Join or switch to an organization to share with it.",
+    )
+}
+
+fn parse_visibility(map: &Map<String, Value>) -> Result<&'static str, Response> {
+    match map.get("visibility").and_then(Value::as_str) {
+        Some("private") => Ok("private"),
+        Some("org") => Ok("org"),
+        _ => Err(coded(
+            StatusCode::BAD_REQUEST,
+            "bad_visibility",
+            "visibility is private or org.",
+        )),
+    }
+}
+
+/// A computer's project id (`valid_project_id` in allternit-api): 1-128 of `[A-Za-z0-9_-]`.
+fn valid_project_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn copy_title(title: &str) -> String {
+    let base: String = title
+        .chars()
+        .take(MAX_TITLE_CHARS - COPY_SUFFIX.chars().count())
+        .collect();
+    format!("{}{COPY_SUFFIX}", base.trim_end())
+}
+
+/// id, source, title, description, instructions, cover, owner name, org id, visibility, updated_at.
+type SummaryRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    String,
+    DateTime<Utc>,
+);
+
+const SUMMARY_CLOUD: &str =
+    "id::text, 'cloud'::text, title, description, instructions, metadata->>'cover', \
+     COALESCE(owner_name, ''), COALESCE(org_id, ''), visibility, updated_at";
+const SUMMARY_LISTING: &str =
+    "project_id, 'computer'::text, title, description, instructions, cover, \
+     COALESCE(owner_name, ''), COALESCE(org_id, ''), visibility, updated_at";
+
+/// Optional fields go in only when set (`description?` in the contract).
+fn put_some(map: &mut Map<String, Value>, fields: [(&str, Option<String>); 3]) {
+    for (key, value) in fields {
+        if let Some(value) = value {
+            map.insert(key.to_string(), Value::String(value));
+        }
+    }
+}
+
+/// A `SharedProjectSummary`: the read-only view. Never threads or files.
+fn summary(
+    (id, source, title, description, instructions, cover, owner, org, visibility, updated): SummaryRow,
+) -> Value {
+    let mut map = Map::new();
+    map.insert("id".into(), json!(id));
+    map.insert("source".into(), json!(source));
+    map.insert("title".into(), json!(title));
+    put_some(
+        &mut map,
+        [
+            ("description", description),
+            ("instructions", instructions),
+            ("cover", cover),
+        ],
+    );
+    map.insert("ownerName".into(), json!(owner));
+    map.insert("orgId".into(), json!(org));
+    map.insert("visibility".into(), json!(visibility));
+    map.insert("updatedAt".into(), json!(rfc3339(updated)));
+    Value::Object(map)
+}
+
+/// `GET ?scope=org`: everything shared with the caller's org, cloud rows and
+/// computer listings. A cloud row a computer adopted under the same id and
+/// also listed shows once (the cloud row).
+async fn org_list(state: &ApiState, who: &Member) -> Result<Response, Response> {
+    let Some(org) = who.org.as_deref() else {
+        return Ok(Json(json!({ "projects": [], "noOrg": true })).into_response());
+    };
+    let rows: Vec<SummaryRow> = sqlx::query_as(&format!(
+        "SELECT {SUMMARY_CLOUD} FROM account_projects \
+         WHERE org_id = $1 AND visibility = 'org' AND deleted_at IS NULL \
+         UNION ALL \
+         SELECT {SUMMARY_LISTING} FROM project_listings pl \
+         WHERE pl.org_id = $1 AND pl.visibility = 'org' AND NOT EXISTS ( \
+           SELECT 1 FROM account_projects ap WHERE ap.id::text = pl.project_id AND ap.user_id = pl.user_id \
+             AND ap.org_id = $1 AND ap.visibility = 'org' AND ap.deleted_at IS NULL) \
+         ORDER BY 10 DESC, 1 LIMIT $2"
+    ))
+    .bind(org)
+    .bind(LIST_LIMIT)
+    .fetch_all(&state.db)
+    .await
+    .map_err(err)?;
+    Ok(
+        Json(json!({ "projects": rows.into_iter().map(summary).collect::<Vec<_>>() }))
+            .into_response(),
+    )
+}
+
+async fn set_visibility(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    reply(async {
+        let who = member(&state, &headers, &method, &uri, &body).await?;
+        let id = uuid::Uuid::parse_str(&id).map(|u| u.to_string()).map_err(|_| missing())?;
+        let visibility = parse_visibility(&parse_object(&body, "{visibility}")?)?;
+        if visibility == "org" && who.org.is_none() {
+            return Err(no_org());
+        }
+        // Sharing stamps the org and owner name from the signed claim; going
+        // private keeps them, and the org list filters on visibility.
+        let row: Option<SummaryRow> = sqlx::query_as(&format!(
+            "UPDATE account_projects SET visibility = $3, \
+               org_id = CASE WHEN $3 = 'org' THEN $4 ELSE org_id END, \
+               owner_name = CASE WHEN $3 = 'org' \
+                 THEN COALESCE($5, (SELECT name FROM users WHERE id = $2), owner_name) ELSE owner_name END \
+             WHERE id = $1::uuid AND user_id = $2 AND deleted_at IS NULL RETURNING {SUMMARY_CLOUD}"
+        ))
+        .bind(&id)
+        .bind(&who.user)
+        .bind(visibility)
+        .bind(&who.org)
+        .bind(&who.name)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(err)?;
+        if let Some(row) = row {
+            return Ok(Json(summary(row)).into_response());
+        }
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM account_projects WHERE id = $1::uuid AND deleted_at IS NULL)")
+            .bind(&id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(err)?;
+        Err(if exists { coded(StatusCode::FORBIDDEN, "not_owner", "Only the owner can share this project.") } else { missing() })
+    }
+    .await)
+}
+
+async fn put_listing(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    Path(project_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    reply(async {
+        let who = member(&state, &headers, &method, &uri, &body).await?;
+        if !valid_project_id(&project_id) {
+            return Err(coded(StatusCode::BAD_REQUEST, "bad_project_id", "projectId is 1-128 letters, digits, _ or -."));
+        }
+        let map = parse_object(&body, "{visibility, title, description?, instructions?, cover?}")?;
+        let visibility = parse_visibility(&map)?;
+        if visibility == "org" && who.org.is_none() {
+            return Err(no_org());
+        }
+        let title = clean_title(str_field(&map, "title")?.unwrap_or(""))?;
+        let description = clean_text("description", str_field(&map, "description")?, MAX_DESCRIPTION_CHARS)?;
+        let instructions = clean_text("instructions", str_field(&map, "instructions")?, MAX_INSTRUCTIONS_CHARS)?;
+        let cover = clean_text("cover", str_field(&map, "cover")?, MAX_COVER_CHARS)?;
+        // Upsert on (user_id, project_id): the caller only ever writes their own listing.
+        let row: SummaryRow = sqlx::query_as(&format!(
+            "INSERT INTO project_listings \
+               (user_id, project_id, org_id, visibility, title, description, instructions, cover, owner_name, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, (SELECT name FROM users WHERE id = $1)), now()) \
+             ON CONFLICT (user_id, project_id) DO UPDATE SET \
+               org_id = EXCLUDED.org_id, visibility = EXCLUDED.visibility, title = EXCLUDED.title, \
+               description = EXCLUDED.description, instructions = EXCLUDED.instructions, cover = EXCLUDED.cover, \
+               owner_name = COALESCE(EXCLUDED.owner_name, project_listings.owner_name), updated_at = now() \
+             RETURNING {SUMMARY_LISTING}"
+        ))
+        .bind(&who.user)
+        .bind(&project_id)
+        .bind(&who.org)
+        .bind(visibility)
+        .bind(&title)
+        .bind(&description)
+        .bind(&instructions)
+        .bind(&cover)
+        .bind(&who.name)
+        .fetch_one(&state.db)
+        .await
+        .map_err(err)?;
+        Ok(Json(summary(row)).into_response())
+    }
+    .await)
+}
+
+type CopySource = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Value,
+    String,
+    Option<String>,
+);
+
+async fn copy(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    reply(async {
+        let who = member(&state, &headers, &method, &uri, &body).await?;
+        // A cloud row: a new private row owned by the caller with the summary fields only.
+        if let Ok(uuid) = uuid::Uuid::parse_str(&id) {
+            let source: Option<CopySource> = sqlx::query_as(
+                "SELECT user_id, kind, title, description, instructions, metadata, visibility, org_id \
+                 FROM account_projects WHERE id = $1::uuid AND deleted_at IS NULL",
+            )
+            .bind(uuid.to_string())
+            .fetch_optional(&state.db)
+            .await
+            .map_err(err)?;
+            if let Some((owner, kind, title, description, instructions, metadata, visibility, org)) = source {
+                if owner != who.user {
+                    if visibility != "org" {
+                        return Err(missing());
+                    }
+                    if org.is_none() || org != who.org {
+                        return Err(not_in_org());
+                    }
+                }
+                let metadata = match metadata.get("cover").filter(|c| !c.is_null()) {
+                    Some(cover) => json!({ "cover": cover }),
+                    None => json!({}),
+                };
+                let row: ProjectRow = sqlx::query_as(&format!(
+                    "INSERT INTO account_projects (id, user_id, kind, title, description, instructions, metadata) \
+                     VALUES ($1::uuid, $2, $3, $4, $5, $6, $7) RETURNING {COLUMNS}"
+                ))
+                .bind(uuid::Uuid::new_v4().to_string())
+                .bind(&who.user)
+                .bind(&kind)
+                .bind(copy_title(&title))
+                .bind(&description)
+                .bind(&instructions)
+                .bind(&metadata)
+                .fetch_one(&state.db)
+                .await
+                .map_err(err)?;
+                return Ok((StatusCode::CREATED, Json(json!({ "project": project(row) }))).into_response());
+            }
+        }
+        // A computer listing: answer the summary; the client creates the copy
+        // on the caller's own computer. The caller's own listing wins.
+        if !valid_project_id(&id) {
+            return Err(missing());
+        }
+        let listing: Option<(String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT title, description, instructions, cover FROM project_listings \
+             WHERE project_id = $1 AND (user_id = $2 OR (visibility = 'org' AND org_id = $3)) \
+             ORDER BY (user_id = $2) DESC, updated_at DESC LIMIT 1",
+        )
+        .bind(&id)
+        .bind(&who.user)
+        .bind(&who.org)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(err)?;
+        if let Some((title, description, instructions, cover)) = listing {
+            let mut map = Map::new();
+            map.insert("title".into(), json!(title));
+            put_some(&mut map, [("description", description), ("instructions", instructions), ("cover", cover)]);
+            return Ok(Json(json!({ "summary": Value::Object(map) })).into_response());
+        }
+        let shared: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM project_listings WHERE project_id = $1 AND visibility = 'org')")
+            .bind(&id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(err)?;
+        Err(if shared { not_in_org() } else { missing() })
+    }
+    .await)
+}
+
+fn not_in_org() -> Response {
+    coded(
+        StatusCode::FORBIDDEN,
+        "not_in_org",
+        "This project is shared with another organization.",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,6 +926,7 @@ mod tests {
         sqlx::raw_sql(include_str!("../../migrations_pg/141_plan_threads.sql")).execute(&state.db).await.expect("141 applies");
         sqlx::raw_sql(include_str!("../../migrations_pg/149_account_projects.sql")).execute(&state.db).await.expect("149 applies");
         sqlx::raw_sql(include_str!("../../migrations_pg/149_account_projects.sql")).execute(&state.db).await.expect("149 re-applies");
+        sqlx::raw_sql(include_str!("../../migrations_pg/172_account_project_sharing.sql")).execute(&state.db).await.expect("172 applies");
         let db = state.db.clone();
         (routes().with_state(state), db)
     }
@@ -608,6 +1037,7 @@ mod tests {
         let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
         sqlx::raw_sql(include_str!("../../migrations_pg/141_plan_threads.sql")).execute(&state.db).await.expect("141 applies");
         sqlx::raw_sql(include_str!("../../migrations_pg/149_account_projects.sql")).execute(&state.db).await.expect("149 applies");
+        sqlx::raw_sql(include_str!("../../migrations_pg/172_account_project_sharing.sql")).execute(&state.db).await.expect("172 applies");
         let db = state.db.clone();
         let router = routes().merge(crate::routes::plan_threads::routes()).with_state(state);
         let plan = router.clone();
@@ -622,5 +1052,273 @@ mod tests {
         assert_eq!(status, StatusCode::NO_CONTENT);
         let left: Vec<Option<String>> = sqlx::query_scalar("SELECT project_id::text FROM plan_threads").fetch_all(&db).await.unwrap();
         assert_eq!(left, vec![Some(code_id.to_string())]);
+    }
+
+
+    /// A Clerk session with an org claim (or none) and a name claim.
+    async fn send_in(
+        router: &Router,
+        method: &str,
+        path: &str,
+        user: &str,
+        org: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("x-test-session-user", user)
+            .header("x-test-session-name", format!("Name of {user}"));
+        if let Some(org) = org {
+            builder = builder.header("x-test-session-org", org);
+        }
+        let req = match body {
+            Some(body) => builder
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+            None => builder.body(Body::empty()).unwrap(),
+        };
+        read(router.clone().oneshot(req).await.unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn org_members_see_and_copy_shared_projects_but_other_orgs_do_not() {
+        let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
+        for sql in [
+            include_str!("../../migrations_pg/141_plan_threads.sql"),
+            include_str!("../../migrations_pg/149_account_projects.sql"),
+        ] {
+            sqlx::raw_sql(sql)
+                .execute(&state.db)
+                .await
+                .expect("base migrations apply");
+        }
+        for _ in 0..2 {
+            sqlx::raw_sql(include_str!(
+                "../../migrations_pg/172_account_project_sharing.sql"
+            ))
+            .execute(&state.db)
+            .await
+            .expect("172 applies and re-applies");
+        }
+        sqlx::raw_sql("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT)")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        let router = routes().with_state(state);
+        let org_list = "/api/v1/account-projects?scope=org";
+
+        // No org: an empty list, and sharing to the org is refused.
+        let (status, none) = send_in(&router, "GET", org_list, "solo", None, None).await;
+        assert_eq!(
+            (status, none.clone()),
+            (StatusCode::OK, json!({ "projects": [], "noOrg": true }))
+        );
+        let (_, mine) = send_in(
+            &router,
+            "POST",
+            "/api/v1/account-projects",
+            "solo",
+            None,
+            Some(json!({ "kind": "code", "title": "Mine" })),
+        )
+        .await;
+        let path = format!(
+            "/api/v1/account-projects/{}/visibility",
+            mine["id"].as_str().unwrap()
+        );
+        let (status, body) = send_in(
+            &router,
+            "PUT",
+            &path,
+            "solo",
+            None,
+            Some(json!({ "visibility": "org" })),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::CONFLICT, Some("no_org"))
+        );
+
+        // The owner shares a cloud project; org_id and ownerName come from the claim, never the body.
+        let (_, made) = send_in(&router, "POST", "/api/v1/account-projects", "ann", Some("org_a"), Some(json!({
+            "kind": "design", "title": "Brand refresh", "instructions": "Use the grid", "metadata": { "cover": "violet", "brief": { "status": "ready" } },
+        }))).await;
+        let id = made["id"].as_str().unwrap().to_string();
+        let visibility = format!("/api/v1/account-projects/{id}/visibility");
+        let (status, shared) = send_in(
+            &router,
+            "PUT",
+            &visibility,
+            "ann",
+            Some("org_a"),
+            Some(json!({ "visibility": "org", "org_id": "org_b" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{shared}");
+        assert_eq!(
+            (
+                shared["source"].as_str(),
+                shared["orgId"].as_str(),
+                shared["ownerName"].as_str()
+            ),
+            (Some("cloud"), Some("org_a"), Some("Name of ann"))
+        );
+        assert_eq!(shared["cover"], "violet");
+        let (status, body) = send_in(
+            &router,
+            "PUT",
+            &visibility,
+            "bob",
+            Some("org_a"),
+            Some(json!({ "visibility": "private" })),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::FORBIDDEN, Some("not_owner"))
+        );
+        let (status, body) = send_in(
+            &router,
+            "PUT",
+            &visibility,
+            "ann",
+            Some("org_a"),
+            Some(json!({ "visibility": "team" })),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_visibility"))
+        );
+
+        // A computer project is listed; a bad id is refused.
+        let (status, listed) = send_in(
+            &router,
+            "PUT",
+            "/api/v1/account-projects/listings/proj_local-1",
+            "ann",
+            Some("org_a"),
+            Some(json!({
+                "visibility": "org", "title": "Docs rewrite", "description": "Plain words",
+            })),
+        )
+        .await;
+        assert_eq!(
+            (status, listed["source"].as_str(), listed["id"].as_str()),
+            (StatusCode::OK, Some("computer"), Some("proj_local-1")),
+            "{listed}"
+        );
+        assert!(listed.get("instructions").is_none());
+        let (status, body) = send_in(
+            &router,
+            "PUT",
+            "/api/v1/account-projects/listings/bad%20id",
+            "ann",
+            Some("org_a"),
+            Some(json!({ "visibility": "org", "title": "x" })),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_project_id"))
+        );
+
+        // Same org sees both, with the summary only; another org sees none.
+        let (_, seen) = send_in(&router, "GET", org_list, "bob", Some("org_a"), None).await;
+        let sources: Vec<&str> = seen["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["source"].as_str().unwrap())
+            .collect();
+        assert_eq!(sources.len(), 2, "{seen}");
+        assert!(sources.contains(&"cloud") && sources.contains(&"computer"));
+        assert!(seen["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("metadata").is_none()));
+        let (_, other) = send_in(&router, "GET", org_list, "cat", Some("org_b"), None).await;
+        assert_eq!(other["projects"], json!([]));
+
+        // Copy: a member gets a private row of their own; another org is refused.
+        let copy = format!("/api/v1/account-projects/{id}/copy");
+        let (status, body) = send_in(&router, "POST", &copy, "cat", Some("org_b"), None).await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::FORBIDDEN, Some("not_in_org"))
+        );
+        let (status, copied) = send_in(&router, "POST", &copy, "bob", Some("org_a"), None).await;
+        assert_eq!(status, StatusCode::CREATED, "{copied}");
+        assert_eq!(copied["project"]["title"], "Brand refresh (copy)");
+        assert_eq!(copied["project"]["metadata"], json!({ "cover": "violet" }));
+        let (_, bobs) = send_in(
+            &router,
+            "GET",
+            "/api/v1/account-projects",
+            "bob",
+            Some("org_a"),
+            None,
+        )
+        .await;
+        assert_eq!(bobs["projects"].as_array().unwrap().len(), 1);
+        let (_, still) = send_in(&router, "GET", org_list, "bob", Some("org_a"), None).await;
+        assert_eq!(
+            still["projects"].as_array().unwrap().len(),
+            2,
+            "a copy is private"
+        );
+
+        let (status, summary) = send_in(
+            &router,
+            "POST",
+            "/api/v1/account-projects/proj_local-1/copy",
+            "bob",
+            Some("org_a"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            (status, summary["summary"]["title"].as_str()),
+            (StatusCode::OK, Some("Docs rewrite")),
+            "{summary}"
+        );
+        let (status, _) = send_in(
+            &router,
+            "POST",
+            "/api/v1/account-projects/proj_local-1/copy",
+            "cat",
+            Some("org_b"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = send_in(
+            &router,
+            "POST",
+            "/api/v1/account-projects/nothing_here/copy",
+            "bob",
+            Some("org_a"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Going private hides it from the org but keeps the row.
+        let (status, _) = send_in(
+            &router,
+            "PUT",
+            &visibility,
+            "ann",
+            Some("org_a"),
+            Some(json!({ "visibility": "private" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, after) = send_in(&router, "GET", org_list, "bob", Some("org_a"), None).await;
+        assert_eq!(after["projects"].as_array().unwrap().len(), 1);
     }
 }

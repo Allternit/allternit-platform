@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
+import com.allternit.core.design.dockTrailAnchor
 import com.allternit.feature.chat.ChatBackend
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -135,6 +136,9 @@ fun AciRoot(host: AciHost) {
         }
     }
     val landing = destination == AciDestination.Landing
+    // The mode switch (AciNav.goHome) clears an open browser or run back to the landing.
+    val seenHome = remember { AciNav.homeNonce }
+    LaunchedEffect(AciNav.homeNonce) { if (AciNav.homeNonce != seenHome) destination = AciDestination.Landing }
     LaunchedEffect(host.signedIn) {
         devices = if (host.signedIn) (AciApi.devices() as? AciApi.Result.Ok)?.value.orEmpty() else emptyList()
     }
@@ -146,13 +150,16 @@ fun AciRoot(host: AciHost) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val screenWpx = LocalConfiguration.current.screenWidthDp * density
     val bar = remember { AciBar() }
-    CompositionLocalProvider(LocalAciMenuEnd provides menuEnd, LocalAciBar provides bar) {
+    // The capsule reports its leading edge here (bar.lead) so an ACI page's docked title stops before it (SPEC batch 2).
+    CompositionLocalProvider(LocalAciMenuEnd provides menuEnd, LocalAciBar provides bar, com.allternit.core.design.LocalDockLeadState provides bar.lead) {
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("aciScreen")) {
         // The browser and a run bring their own top bar.
         if (tab != AciTab.Agent || landing) AciBarRow(bar) { pageTrailing ->
-            // G1: the menu, then the ACI wordmark (the word alone) left-aligned with the pages menu, like Home, Bots and Code.
-            // The open page (Computers, MCP Apps, Extensions) adds its plain Search / Filter icons on the right.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // SPEC batch 2: the menu, then the ACI wordmark (the word alone) left-aligned, and the white capsule on the
+            // right. ACI home: Computers · Pages. The open page (Computers, MCP Apps, Extensions) puts its Search / Filter /
+            // View icons in the capsule.
+            // 10 dp, the shared top bar's left inset (LibraryHeaderRow), so the ☰ sits where it does on every screen.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // A1: report the ☰'s trailing edge so AciDockPage titles dock 12 dp after it.
                 Box(Modifier.onGloballyPositioned { lc ->
                     val b = lc.boundsInRoot()
@@ -161,14 +168,21 @@ fun AciRoot(host: AciHost) {
                     DisposableEffect(Unit) { onDispose { menuEnd = null } }
                     host.menuButton()
                 }
-                if (tab == AciTab.Agent && landing) {
-                    Box(Modifier.padding(start = 4.dp).semantics(mergeDescendants = true) { heading() }) {
-                        com.allternit.feature.artifacts.ModeWordmarkMenu { PixelWordmark(height = 16.dp, suffix = "ACI", wordOnly = true) }
+                val home = tab == AciTab.Agent && landing
+                if (home) {
+                    Box(Modifier.padding(start = 10.dp).semantics(mergeDescendants = true) { heading() }) {
+                        PixelWordmark(height = 16.dp, suffix = "ACI", wordOnly = true)
                     }
                 }
-                if (pageTrailing != null) {
-                    Spacer(Modifier.weight(1f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) { pageTrailing() }
+                Spacer(Modifier.weight(1f))
+                com.allternit.feature.artifacts.HeaderCapsule(Modifier.dockTrailAnchor()) {
+                    if (home) {
+                        val pagesMenu = com.allternit.feature.artifacts.LocalModePageMenu.current
+                        com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_desktop, "Computers", "aciComputersButton", iconSize = 20) {
+                            pagesMenu?.pages?.firstOrNull { it.id == "computers" }?.onClick?.invoke() ?: AciNav.open(AciTab.Computers)
+                        }
+                        com.allternit.feature.artifacts.ModePagesButton()
+                    } else pageTrailing?.invoke()
                 }
             }
         }
@@ -481,10 +495,15 @@ internal fun AciDockPage(title: String, scroll: ScrollState, modifier: Modifier 
         content()
         // A1: the bar it docks into is the ACI menu row, outside any ProvideDockScroll, so no anchor reaches it:
         // start 12 dp after the measured ☰ (LocalAciMenuEnd), else 16 dp.
-        AciDockOverlay(
-            title, offset, counterScroll = false, titleTop = { y -> (y + DockSpec.TOP).dp }, barCenter = { DockSpec.BAR_CENTER.dp },
-            dockStart = aciMenuDockStart(),
-        )
+        // N1: a page's ProvideDockScroll gives its own lead state, which the ACI capsule never reports to; read the
+        // bar's, so the docked title stops 8 dp before the capsule (shrinks, then truncates) instead of running under it.
+        val barLead = LocalAciBar.current?.lead
+        CompositionLocalProvider(com.allternit.core.design.LocalDockLeadState provides (barLead ?: com.allternit.core.design.LocalDockLeadState.current)) {
+            AciDockOverlay(
+                title, offset, counterScroll = false, titleTop = { y -> (y + DockSpec.TOP).dp }, barCenter = { DockSpec.BAR_CENTER.dp },
+                dockStart = aciMenuDockStart(),
+            )
+        }
     }
 }
 
@@ -494,6 +513,8 @@ internal fun AciDockPage(title: String, scroll: ScrollState, modifier: Modifier 
  */
 internal class AciBar {
     var slot by mutableStateOf<AciBarSlot?>(null)
+    /** The ACI bar's dock lead state: the capsule reports its edges here ([dockTrailAnchor]). */
+    val lead = com.allternit.core.design.DockLeadState()
 }
 
 internal class AciBarSlot(
@@ -546,12 +567,15 @@ internal fun rememberAciScrollHidden(scroll: ScrollState): Boolean {
 
 /**
  * The dark "+ New ..." pill bottom-right of an ACI page (item 8). The ACI orb row under the page already clears the
- * navigation bar, so the pill does not pad for it again.
+ * navigation bar, so the pill does not pad for it again. Item 50: the pill is centred on the orb, which sits in that row
+ * below the page (ComposerOrbs: the 41dp orb over an 8dp bottom pad), so the orb's centre is half the orb below the
+ * page's bottom edge and the pill reaches down into the row's empty right side. Nothing between here and the window
+ * clips, so it stays tappable.
  */
 @Composable
 internal fun AciNewPill(label: String, testTag: String, hidden: Boolean, onClick: () -> Unit) {
     Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.navigationBars)) {
-        LibraryNewPill(label, testTag, hidden = hidden, onClick = onClick)
+        LibraryNewPill(label, testTag, hidden = hidden, orbCenter = (-20.5).dp, onClick = onClick)
     }
 }
 

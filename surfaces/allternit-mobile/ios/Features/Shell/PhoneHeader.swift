@@ -5,6 +5,8 @@ import UIKit
 /// menu on the left, a centered title (and optional subtitle), and the
 /// trailing actions. No separators — content scrolls under it. 52pt tall,
 /// 52pt sides (96pt when the trailing side holds two actions).
+/// Detail views pass their own `leading:` (‹ back, `PhoneBackButton`)
+/// through the memberwise init; the usual init below puts ☰ there.
 struct PhoneHeader<Leading: View, Trailing: View>: View {
     var title: String?
     var subtitle: String?
@@ -27,9 +29,12 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
         // plain icons right in the text colour. No pill or glass behind them.
         HStack(spacing: 0) {
             HStack(spacing: 0) { leading() }
+                .fixedSize()
+                .layoutPriority(1)
             VStack(alignment: .leading, spacing: 0) {
                 if let wordmark {
-                    PhoneWordmarkPages(mode: wordmark)
+                    // The mode's pixel wordmark, plain: pages live in the capsule's Pages icon.
+                    ShellWordmark(mode: wordmark)
                         .accessibilityAddTraits(.isHeader)
                 } else if let title, !title.isEmpty {
                     let text = Text(title)
@@ -66,6 +71,7 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
                         .lineLimit(1)
                 }
             }
+            .padding(.leading, 10)   // G1: 8-12 pt between the ☰ and the wordmark/title
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 0) { trailing() }
         }
@@ -78,120 +84,375 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
                 Color("BgPrimary").ignoresSafeArea(edges: .top)
             }
         }
+        // Drawn above the page so the glass buttons' soft shadow fades over it
+        // instead of being cut off in a hard line at the bar's bottom edge.
+        .zIndex(1)
     }
 }
 
-/// The mode wordmark with a small chevron. In Home, Code and ACI, tapping it
-/// opens that mode's pages (the same destinations as the drawer's rail rows).
-/// Bots has no pages, so it stays a plain wordmark.
-struct PhoneWordmarkPages: View {
+// MARK: - Standard header pieces (batch 2, SPEC section 1-2)
+//
+// Every phone view's top row: ☰ (or ‹ back on a detail view) in a round glass
+// button on the left, and ONE white capsule on the right holding that view's
+// icons (at most 3). Mode homes: Sessions · Pages (Code adds Code⇄Terminal,
+// ACI has Computers · Pages). Lists and sessions views: Search · Filter · View.
+
+/// The white capsule on the right of every phone header (max 3 icons). Its
+/// width is `PhoneHeaderMetrics.capsuleWidth(icons:)`, which docked block
+/// titles keep clear of.
+struct PhoneHeaderCapsule<Content: View>: View {
+    /// Code's terminal look: the capsule on the dark surface.
+    var dark: Bool = false
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        let row = HStack(spacing: 0) { content() }
+            .padding(.horizontal, PhoneHeaderMetrics.capsulePad)
+            .frame(height: PhoneHeaderMetrics.barHeight)
+        if dark {
+            row
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
+        } else {
+            row.polishGlass(cornerRadius: PhoneHeaderMetrics.barHeight / 2)
+        }
+    }
+}
+
+/// ‹ back in the same round glass button as ☰ (detail views: Sessions,
+/// Bot sessions, Code sessions).
+struct PhoneBackButton: View {
+    var label: String = "Back"
+    var tint: Color? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(tint ?? PolishTokens.ink)
+                .frame(width: 40, height: 40)
+                .polishGlass(cornerRadius: 20)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("phoneBackButton")
+    }
+}
+
+/// A plain icon inside the capsule (Search, Computers, ...).
+struct PhoneCapsuleIcon: View {
+    let systemName: String
+    let label: String
+    var tint: Color = Color("TextPrimary")
+    var showsDot = false
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            Image(systemName: systemName)
+                .font(.system(size: 17))
+                .foregroundColor(tint)
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                .overlay(alignment: .topTrailing) {
+                    if showsDot { PhoneRoundDot().offset(x: -7, y: 9) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// View: one button that cycles the layout (List → Grid → Deck). The icon
+/// shows the layout the next tap gives. Bound to the screen's stored layout.
+struct PhoneViewButton: View {
+    @Binding var raw: String
+    var fallback: OverviewLayout
+    var options: [OverviewLayout] = OverviewLayout.allCases
+    var tint: Color = Color("TextPrimary")
+
+    private var current: OverviewLayout { OverviewLayout(stored: raw) ?? fallback }
+    private var next: OverviewLayout {
+        guard let i = options.firstIndex(of: current) else { return options.first ?? current }
+        return options[(i + 1) % options.count]
+    }
+
+    var body: some View {
+        PhoneCapsuleIcon(systemName: next.icon, label: "Show as \(next.label.lowercased())", tint: tint) {
+            withAnimation(.easeOut(duration: 0.16)) { raw = next.rawValue }
+        }
+        .accessibilityValue(current.label)
+        .accessibilityIdentifier("phoneViewButton")
+    }
+}
+
+/// A mode's pages (SPEC section 2). The Pages menu lists them with the page
+/// on screen highlighted.
+enum PhonePage: String, CaseIterable {
+    case chat, botsHome, codeHome, aciHome
+    case projects, artifacts, automation, catalog, phones, meetings
+    case mcpApps, extensions, computers, teach
+
+    var label: String {
+        switch self {
+        case .chat: return "Chat"
+        case .botsHome: return "Bots home"
+        case .codeHome: return "Code home"
+        case .aciHome: return "ACI home"
+        case .projects: return "Projects"
+        case .artifacts: return "Artifacts"
+        case .automation: return "Automation Tasks"
+        case .catalog: return "Catalog"
+        case .phones: return "Phones"
+        case .meetings: return "Meetings"
+        case .mcpApps: return "MCP Apps"
+        case .extensions: return "Extensions"
+        case .computers: return "Computers"
+        case .teach: return "Teach"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .chat: return "bubble.left"
+        case .botsHome: return "cpu"
+        case .codeHome: return "terminal"
+        case .aciHome: return "globe"
+        case .projects: return "folder"
+        case .artifacts: return "doc.text"
+        case .automation: return "clock"
+        case .catalog: return "slider.horizontal.3"
+        case .phones: return "iphone"
+        case .meetings: return "person.2.wave.2"
+        case .mcpApps: return "macwindow"
+        case .extensions: return "puzzlepiece.extension"
+        case .computers: return "desktopcomputer"
+        case .teach: return "record.circle"
+        }
+    }
+
+    static func home(of mode: ShellMode) -> PhonePage {
+        switch mode {
+        case .home: return .chat
+        case .bots: return .botsHome
+        case .code: return .codeHome
+        case .aci: return .aciHome
+        }
+    }
+
+    static func pages(for mode: ShellMode) -> [PhonePage] {
+        switch mode {
+        case .home: return [.chat, .projects, .artifacts, .automation, .catalog, .phones, .meetings]
+        case .bots: return [.botsHome, .projects, .artifacts]
+        case .code: return [.codeHome, .projects, .artifacts, .automation]
+        case .aci: return [.aciHome, .mcpApps, .extensions, .computers, .teach]
+        }
+    }
+}
+
+/// An extra row under the pages (an open chat's Share / Pin / Archive, the
+/// Bots home's Office and Connections). Like every row, it closes the menu
+/// first, then runs.
+struct PhonePageAction: Identifiable {
+    let id: String
+    let label: String
+    let icon: String
+    var destructive = false
+    var disabled = false
+    let run: () -> Void
+
+    init(_ label: String, icon: String, destructive: Bool = false, disabled: Bool = false, run: @escaping () -> Void) {
+        self.id = label
+        self.label = label
+        self.icon = icon
+        self.destructive = destructive
+        self.disabled = disabled
+        self.run = run
+    }
+}
+
+/// The Pages icon (stacked pages, not ⋯): a menu of the mode's pages with the
+/// current one highlighted. A pick slides the highlight to it, the menu
+/// closes, then the app goes there (the drawer's rail destinations; Meetings
+/// and Phones open their sheets). Replaces the old wordmark ⌄ menu.
+struct PhonePagesButton: View {
     let mode: ShellMode
+    var current: PhonePage? = nil
+    var actionsTitle: String? = nil
+    var actions: [PhonePageAction] = []
+    var tint: Color = Color("TextPrimary")
+
     @EnvironmentObject private var modeStore: AppModeStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var highlightSpace
+    @State private var open = false
+    @State private var highlight: PhonePage?
     @State private var isMeetingsPresented = false
     @State private var isPhonesPresented = false
 
+    private var here: PhonePage { current ?? PhonePage.home(of: mode) }
+    /// The highlighted row: a pick's target while the popover closes, else the
+    /// page on screen. Read at render time, so the popover never opens with
+    /// no row marked (the @State write and the popover's first render raced).
+    private var shown: PhonePage { highlight ?? here }
+
     var body: some View {
-        if pages.isEmpty {
-            ShellWordmark(mode: mode)
-        } else {
-            Menu {
-                ForEach(pages, id: \.label) { page in
-                    Button {
-                        Haptics.selection()
-                        page.open()
-                    } label: {
-                        Label(page.label, systemImage: page.icon)
+        PhoneCapsuleIcon(systemName: "square.on.square", label: "\(mode.label) pages", tint: tint) {
+            highlight = here
+            open = true
+        }
+        .accessibilityIdentifier("phonePagesButton")
+        .popover(isPresented: $open, arrowEdge: .top) {
+            menu.presentationCompactAdaptation(.popover)
+        }
+        .sheet(isPresented: $isMeetingsPresented) { MeetingsView() }
+        .sheet(isPresented: $isPhonesPresented) {
+            PhonesSheet { botId in
+                BotModeStore.shared.pendingOpenPhoneBotId = botId
+                modeStore.selectBarItem(.agents)
+            }
+        }
+    }
+
+    private var menu: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            groupTitle("PAGES")
+            ForEach(PhonePage.pages(for: mode), id: \.self) { page in
+                Button { pick(page) } label: { pageRow(page) }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(shown == page ? .isSelected : [])
+            }
+            if !actions.isEmpty {
+                Divider().padding(.vertical, 4)
+                if let actionsTitle { groupTitle(actionsTitle) }
+                ForEach(actions) { action in
+                    Button { run(action) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: action.icon).font(.system(size: 15)).frame(width: 22)
+                            Text(action.label).font(.system(size: 15))
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundColor(action.destructive ? Color.red : Color("TextPrimary"))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .disabled(action.disabled)
+                    .opacity(action.disabled ? 0.4 : 1)
                 }
-            } label: {
-                HStack(spacing: 5) {
-                    ShellWordmark(mode: mode)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(Color("TextSecondary"))
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
             }
-            .accessibilityLabel("\(mode.label) pages")
-            .accessibilityIdentifier("phoneWordmarkPages")
-            // Meetings and Phones (Home) open the same sheets the rail footer buttons did.
-            .sheet(isPresented: $isMeetingsPresented) { MeetingsView() }
-            .sheet(isPresented: $isPhonesPresented) {
-                PhonesSheet { botId in
-                    BotModeStore.shared.pendingOpenPhoneBotId = botId
-                    modeStore.selectBarItem(.agents)
+        }
+        .padding(6)
+        .frame(width: 230)
+    }
+
+    private func groupTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .bold))
+            .tracking(0.5)
+            .foregroundColor(Color("TextTertiary"))
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func pageRow(_ page: PhonePage) -> some View {
+        let on = shown == page
+        return HStack(spacing: 10) {
+            Image(systemName: page.icon).font(.system(size: 15)).frame(width: 22)
+            Text(page.label).font(.system(size: 15, weight: on ? .semibold : .regular))
+            Spacer(minLength: 0)
+        }
+        .foregroundColor(Color("TextPrimary"))
+        .padding(.horizontal, 10)
+        .frame(minHeight: 40)
+        // The selected row wears the mode switcher's glass lens (item 56),
+        // not a black fill. It slides between rows on the orb's lens spring;
+        // under Reduce Motion it cross-fades instead.
+        .background {
+            if on {
+                if reduceMotion {
+                    ModeLens()
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 3)
+                        .transition(.opacity)
+                } else {
+                    ModeLens()
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 3)
+                        .matchedGeometryEffect(id: "pagesHighlight", in: highlightSpace)
                 }
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// Slide the highlight, close, then go (after the popover is gone, so a
+    /// sheet or a section change never lands on a closing popover).
+    private func pick(_ page: PhonePage) {
+        Haptics.selection()
+        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : ModeHubSpec.lensSpring) {
+            highlight = page
+        }
+        let store = modeStore
+        let stay = page == here
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 120 : 230))
+            open = false
+            guard !stay else { return }
+            try? await Task.sleep(for: .milliseconds(320))
+            switch page {
+            case .meetings: isMeetingsPresented = true
+            case .phones: isPhonesPresented = true
+            default: Self.go(page, store: store)
             }
         }
     }
 
-    private struct Page {
-        let label: String
-        let icon: String
-        let open: () -> Void
-    }
-
-    private var pages: [Page] {
-        func bar(_ label: String, _ icon: String, _ item: ModeBarItem) -> Page {
-            Page(label: label, icon: icon) { modeStore.selectBarItem(item) }
-        }
-        func aci(_ label: String, _ icon: String, _ tab: ACITab) -> Page {
-            Page(label: label, icon: icon) {
-                ACINavStore.shared.open(tab)
-                modeStore.selectBarItem(.aci)
-            }
-        }
-        switch mode {
-        case .home:
-            return [bar("Projects", "folder", .projects), bar("Artifacts", "doc.text", .artifacts),
-                    bar("Automation Tasks", "clock", .automation), bar("Catalog", "slider.horizontal.3", .customize),
-                    Page(label: "Meetings", icon: "person.2.wave.2") { isMeetingsPresented = true },
-                    Page(label: "Phones", icon: "iphone") { isPhonesPresented = true }]
-        case .code:
-            return [bar("Projects", "folder", .projects), bar("Artifacts", "doc.text", .artifacts),
-                    bar("Automation Tasks", "clock", .automation)]
-        case .aci:
-            return [aci("MCP Apps", "macwindow", .apps), aci("ACI Extensions", "puzzlepiece.extension", .extensions),
-                    aci("Computers", "desktopcomputer", .computers),
-                    Page(label: "Teach", icon: "record.circle") {
-                        ACINavStore.shared.openTeach()
-                        modeStore.selectBarItem(.aci)
-                    }]
-        case .bots:
-            return [bar("Projects", "folder", .projects), bar("Artifacts", "doc.text", .artifacts)]
+    private func run(_ action: PhonePageAction) {
+        Haptics.light()
+        open = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(320))
+            action.run()
         }
     }
-}
 
-/// Plain header icons for screens that keep their own search and options
-/// (the Bots home): a search button and a sliders button with a popover,
-/// in the text colour, no glass behind them.
-struct PhonePlainSearchOptions<Options: View>: View {
-    @Binding var searching: Bool
-    var optionsActive: Bool
-    var searchLabel: String
-    var dotColor: Color? = nil
-    var optionsLabel: String
-    @ViewBuilder var options: () -> Options
-    @State private var optionsOpen = false
-
-    var body: some View {
-        HStack(spacing: 0) {
-            PhoneIconButton(systemName: "magnifyingglass", label: searchLabel) {
-                searching.toggle()
-            }
-            PhoneIconButton(systemName: "slider.horizontal.3", label: optionsLabel) {
-                optionsOpen = true
-            }
-            .overlay(alignment: .topTrailing) {
-                if optionsActive {
-                    Circle().fill(dotColor ?? Color("AccentPrimary")).frame(width: 7, height: 7).offset(x: -9, y: 9)
-                }
-            }
-            .popover(isPresented: $optionsOpen, arrowEdge: .top) {
-                options().presentationCompactAdaptation(.popover)
-            }
+    /// The navigation the drawer's rail rows (and the old wordmark menu) use.
+    @MainActor
+    static func go(_ page: PhonePage, store: AppModeStore) {
+        func aci(_ tab: ACITab) {
+            ACINavStore.shared.open(tab)
+            store.selectBarItem(.aci)
+        }
+        switch page {
+        case .chat: store.selectBarItem(.chats)
+        case .botsHome: store.selectBarItem(.agents)
+        case .codeHome: store.selectBarItem(.code)
+        case .aciHome: aci(.agent)
+        case .projects: store.selectBarItem(.projects)
+        case .artifacts: store.selectBarItem(.artifacts)
+        case .automation: store.selectBarItem(.automation)
+        case .catalog: store.selectBarItem(.customize)
+        case .mcpApps: aci(.apps)
+        case .extensions: aci(.extensions)
+        case .computers: aci(.computers)
+        case .teach:
+            ACINavStore.shared.openTeach()
+            store.selectBarItem(.aci)
+        case .meetings, .phones:
+            break   // sheets, opened by the button itself
         }
     }
 }
@@ -268,6 +529,14 @@ struct PhonePressStyle: ButtonStyle {
 }
 
 /// The hamburger has one action: open the drawer, by touch or keyboard.
+///
+/// `round`: the button sits in a nav-bar `ToolbarItem` (Projects, Artifacts,
+/// Automation, MCP Apps, Catalog, Extensions, Computers). On iOS 26 the system
+/// already wraps toolbar items in a glass circle, so the button draws none of
+/// its own there (night N3: the glass inside glass read as a double ring).
+/// The glyph frame is 36 so the system circle is the same 44 pt as Home's
+/// ☰, from 16 to 60 pt (`PhoneHeaderMetrics.toolbarLeadEnd`). Before iOS 26
+/// the bar draws nothing behind items and the button draws its own glass.
 struct PhoneMenuButton: View {
     var round: Bool = false
     var tint: Color? = nil
@@ -282,18 +551,29 @@ struct PhoneMenuButton: View {
             Haptics.light()
             onOpen()
         } label: {
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: glyphSize ?? 17, weight: .semibold))
-                .foregroundStyle(tint ?? PolishTokens.ink)
-                .frame(width: 40, height: 40)
-                .polishGlass(cornerRadius: 20)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
+            if #available(iOS 26.0, *), round {
+                // The system toolbar glass is the one ring.
+                glyph
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+            } else {
+                glyph
+                    .frame(width: 40, height: 40)
+                    .polishGlass(cornerRadius: 20)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
         }
         .buttonStyle(PhoneMenuPressStyle())
         .accessibilityLabel("Open menu")
         .accessibilityValue("\(modeStore.shellMode.label) mode")
         .accessibilityIdentifier("phoneMenuButton")
+    }
+
+    private var glyph: some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: glyphSize ?? 17, weight: .semibold))
+            .foregroundStyle(tint ?? PolishTokens.ink)
     }
 }
 
@@ -378,4 +658,41 @@ struct PhoneOverviewButton: View {
 /// that need to size around it.
 enum PhoneHeaderMetrics {
     static let barHeight: CGFloat = 44
+    /// One icon slot inside the header capsule.
+    static let capsuleIcon: CGFloat = 42
+    static let capsulePad: CGFloat = 3
+    /// The capsule's width with `icons` icons, and its 16 pt screen inset:
+    /// what a docked block title keeps clear of.
+    static func capsuleWidth(icons: Int) -> CGFloat {
+        CGFloat(icons) * capsuleIcon + capsulePad * 2
+    }
+    static func trailingReserve(icons: Int) -> CGFloat {
+        capsuleWidth(icons: icons) + 16
+    }
+
+    /// Nav-bar toolbar pages (☰ ToolbarItem + a trailing HStack of 44 pt
+    /// icons, 8 apart): the trailing edge of the ☰ circle, 16 inset + 44.
+    static let toolbarLeadEnd: CGFloat = 16 + 44
+
+    /// Nav-bar toolbar pages: from the screen's trailing edge to the capsule's
+    /// leading edge. 16 inset, the icons, and on iOS 26 the 4 pt the system
+    /// glass capsule adds on each side.
+    static func toolbarTrailingReserve(icons: Int) -> CGFloat {
+        let n = CGFloat(max(1, icons))
+        let glassPad: CGFloat
+        if #available(iOS 26.0, *) { glassPad = 8 } else { glassPad = 0 }
+        return 16 + n * 44 + (n - 1) * 8 + glassPad
+    }
+}
+
+extension View {
+    /// Docked block title on a nav-bar toolbar page (night N1): it starts 12
+    /// after the ☰ circle and stops 12 before the header capsule (shrinks to
+    /// 0.6x, then truncates). Pages without system toolbar items (Code
+    /// sessions) pass `.overlay(leading:)` and `dockTrailingReserve` instead.
+    func phoneToolbarDock(icons: Int) -> some View {
+        self
+            .dockLeadingReserve(PhoneHeaderMetrics.toolbarLeadEnd)
+            .dockTrailingReserve(PhoneHeaderMetrics.toolbarTrailingReserve(icons: icons))
+    }
 }

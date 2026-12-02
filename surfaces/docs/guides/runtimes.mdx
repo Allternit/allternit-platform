@@ -24,18 +24,22 @@ You don't need a bot or a computer to see the runtimes:
 
 ## The runtime and brain selector
 
-The selector lists only runtimes that are ready to use, so you never pick one that cannot start.
+The selector shows every runtime as a logo tile, the same on Desktop, the web, the phone and the iPhone app. A ringed tile is the one picked.
 
-- **Ready runtimes** show in a grid of tiles, each with a **Cloud**, **Plan** or **CLI** badge.
-- **Cloud**, a **plan** and a **CLI** are separate runtimes. Claude on your Claude plan and Claude Code the CLI are two tiles, not one tile with a switch. A CLI shows as ready only when it is installed and signed in.
-- **Set up more** (or **All runtimes**) opens the rest: **Ready on this Mac**, then the ones you can set up. Each has one action: **Install**, **Sign in** or **Connect**, or says **Needs a computer** when no computer is linked. On Desktop, if Allternit cannot check the computer, it says **Can't check this computer** and offers **Retry**.
-- **Brains** shows only the models of the runtime you picked. Other runtimes' models are not listed greyed out; they are not there.
-- **Thinking** levels sit inside the brain you picked, per model, because each model supports different levels.
-- Opening the selector hides the mode orb until you close it. On Desktop the sheet is about 400 px wide and stays inside the window. On a phone it is a bottom sheet.
+- **Each tile** has the runtime's logo, its name, a **Cloud**, **Plan** or **CLI** badge, and its status: **Connect**, **This Mac**, **Needs a computer** or **Install**. **This Mac** shows on Desktop when the CLI is installed on that computer, for example Codex or Claude Code.
+- **A tile that is not ready runs its action** (Install, Sign in or Connect) instead of being picked, so you never pick a runtime that cannot start. There is no separate **Set up** tile.
+- **Cloud**, a **plan** and a **CLI** are separate runtimes. Claude on your Claude plan and Claude Code the CLI are two tiles, not one tile with a switch. A CLI is ready only when it is installed and signed in. On Desktop, if Allternit cannot check the computer, it says **Can't check this computer** and offers **Retry**.
+- **Official logos.** Every tile uses the runtime's own logo, from one list used by the sheet, the chips, the model picker, Connections and the connect kit. Gemini uses the Gemini mark, not the Google G, and Allternit uses the A:// mark. Where a maker publishes no logo (LLM and AIChat), the tile shows the name as plain text.
+- Under the tiles come **Brain** and **Bot** (in a bot chat), a footer that sums up the pick, and a black **Done**. **Brain** shows only the models of the runtime you picked. **Thinking** levels sit inside the brain you picked, per model.
+- Opening the selector hides the mode orb until you close it. On Desktop the sheet is about 400 px wide and stays inside the window. On a phone it is a bottom sheet with three columns of smaller tiles.
 
-The agent card lists ready runtimes only. It has no **Not installed** badges, and shows a **Set up more runtimes** link instead.
+### Picking a model in a Gizzi terminal
 
-The list comes from the `choices` the server sends with the runtimes. An older server that has no `choices` falls back to a list derived from `runtimes`. See [Runtimes API](/api/runtimes).
+When a Code session is held by a Gizzi terminal, the composer chip shows the model the terminal really ran (its last reply's model), or **Terminal's model** before the first run. Pick a brain or model in the sheet and the terminal switches to it. The chip reads **Switching…** until the terminal confirms. Only a pick in the sheet switches the model; the account-wide model sent with each prompt does not. A terminal that cannot switch says so. See [Live terminal sessions](/architecture/live-terminal-sessions) for how the engine does it.
+
+Claude Code and Codex panes stay read-only. The brain rows show the model and the line "Change it with /model in the terminal". There is no second picker in the agent composer's edge; it opens the same sheet.
+
+The list comes from the `choices` the server sends with the runtimes. An older server that has no `choices` falls back to a list derived from `runtimes`. On Desktop, the owner check accepts the installed Desktop's own paired device token, so **This Mac** and a runtime's live view work. See [Runtimes API](/api/runtimes).
 
 ## How the catalog is organised
 

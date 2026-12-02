@@ -48,8 +48,8 @@ internal enum class ShellMode(val raw: String, val label: String, val glyph: com
     val newLabel: String
         get() = when (this) {
             Home -> "New chat"
-            Bots, Code -> "New thread"
-            Aci -> "New session"
+            Bots -> "New thread"
+            Code, Aci -> "New session"
         }
 
     val emptyTitle: String

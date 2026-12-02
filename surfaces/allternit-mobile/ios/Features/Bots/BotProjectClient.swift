@@ -24,8 +24,17 @@ struct ProjectMessagePayload: Decodable, Hashable, Sendable {
     let threadCount: Int?
     let threadId: String?
     let threadTitle: String?
+    /// Projects gaps (all optional; older servers omit them): fanout/synthesis additions.
+    let tasks: [ProjectPlanTask]?
+    let kept: [String]?
+    let threadRefs: [ProjectThreadRef]?
+    let readyForReview: [String]?
+    /// `"pending"` on a user message sent with `batch: true`.
+    let batch: String?
 
-    private enum CodingKeys: String, CodingKey { case kind, threads, threadId, threadTitle }
+    private enum CodingKeys: String, CodingKey {
+        case kind, threads, threadId, threadTitle, tasks, kept, threadRefs, readyForReview, batch
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -34,16 +43,266 @@ struct ProjectMessagePayload: Decodable, Hashable, Sendable {
         threadCount = try? c.decodeIfPresent(Int.self, forKey: .threads)
         threadId = try? c.decodeIfPresent(String.self, forKey: .threadId)
         threadTitle = try? c.decodeIfPresent(String.self, forKey: .threadTitle)
+        tasks = try? c.decodeIfPresent([ProjectPlanTask].self, forKey: .tasks)
+        kept = try? c.decodeIfPresent([String].self, forKey: .kept)
+        threadRefs = try? c.decodeIfPresent([ProjectThreadRef].self, forKey: .threadRefs)
+        readyForReview = try? c.decodeIfPresent([String].self, forKey: .readyForReview)
+        batch = try? c.decodeIfPresent(String.self, forKey: .batch)
     }
 }
 
 struct ProjectMessage: Decodable, Identifiable, Hashable, Sendable {
     let id: String
-    /// "user" | "coordinator"
+    /// "user" | "coordinator" ("al" from newer servers)
     let role: String
     let text: String
     var payload: ProjectMessagePayload? = nil
     let createdAt: String
+    /// "text" | "fanout" | "synthesis" | "working" | "greeting" | "action" | "watch",
+    /// or any later kind (an unknown kind decodes as plain text); nil on older servers.
+    var kind: String? = nil
+    var working: ProjectWorkingPayload? = nil
+    var greeting: ProjectGreetingPayload? = nil
+    var action: ProjectActionPayload? = nil
+    var watch: ProjectWatchPayload? = nil
+
+    init(id: String, role: String, text: String, payload: ProjectMessagePayload? = nil, createdAt: String,
+         kind: String? = nil, working: ProjectWorkingPayload? = nil, greeting: ProjectGreetingPayload? = nil,
+         action: ProjectActionPayload? = nil, watch: ProjectWatchPayload? = nil) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.payload = payload
+        self.createdAt = createdAt
+        self.kind = kind
+        self.working = working
+        self.greeting = greeting
+        self.action = action
+        self.watch = watch
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, role, text, payload, createdAt, kind }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        role = (try? c.decodeIfPresent(String.self, forKey: .role)) ?? "coordinator"
+        // `working` / `action` messages may carry no text.
+        text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        createdAt = (try? c.decodeIfPresent(String.self, forKey: .createdAt)) ?? ""
+        payload = try? c.decodeIfPresent(ProjectMessagePayload.self, forKey: .payload)
+        // The API writes the kind inside the payload; accept a top-level one too.
+        kind = payload?.kind ?? (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? nil
+        // Typed payloads decode only for their own kind; a failure leaves nil.
+        switch kind {
+        case "working": working = try? c.decodeIfPresent(ProjectWorkingPayload.self, forKey: .payload)
+        case "greeting": greeting = try? c.decodeIfPresent(ProjectGreetingPayload.self, forKey: .payload)
+        case "action": action = try? c.decodeIfPresent(ProjectActionPayload.self, forKey: .payload)
+        case "watch": watch = try? c.decodeIfPresent(ProjectWatchPayload.self, forKey: .payload)
+        default: break
+        }
+    }
+}
+
+// MARK: - Projects gaps payloads (CONTRACT section 1)
+
+/// One planned task of a batch (`working.tasks`, `fanout.tasks`). `fromMessages`
+/// are 1-based positions of the user messages in the batch.
+struct ProjectPlanTask: Decodable, Hashable, Sendable {
+    let title: String
+    let fromMessages: [Int]
+    let worker: String?
+    let kept: Bool
+
+    private enum CodingKeys: String, CodingKey { case title, fromMessages, worker, kept }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        fromMessages = (try? c.decodeIfPresent([Int].self, forKey: .fromMessages)) ?? []
+        worker = try? c.decodeIfPresent(String.self, forKey: .worker)
+        kept = (try? c.decodeIfPresent(Bool.self, forKey: .kept)) ?? false
+    }
+}
+
+/// kind "working": updated in place, then replaced by the reply.
+struct ProjectWorkingPayload: Decodable, Hashable, Sendable {
+    let batchId: String?
+    /// "reading" | "planned" | "starting"
+    let phase: String?
+    let messageCount: Int?
+    let tasks: [ProjectPlanTask]?
+}
+
+/// kind "greeting" (id `greet-<projectId>`).
+struct ProjectGreetingPayload: Decodable, Hashable, Sendable {
+    struct Starter: Decodable, Hashable, Identifiable, Sendable {
+        /// "add_repo" | "start_thread" | "weekly_update"
+        let id: String
+        let title: String
+        let hint: String?
+    }
+    let starters: [Starter]
+}
+
+/// A PR row of a synthesis (`threadRefs[].prs`) or a thread (`BotThread.prs`).
+struct ProjectThreadRef: Decodable, Hashable, Sendable {
+    let id: String
+    let title: String?
+    let botId: String?
+    let status: String?
+    let prs: [ThreadPrRef]?
+}
+
+struct ProjectMergePr: Decodable, Hashable, Sendable {
+    struct Checks: Decodable, Hashable, Sendable {
+        let passed: Int?
+        let failed: Int?
+        let running: Int?
+        let total: Int?
+    }
+    let repo: String
+    let number: Int
+    let title: String?
+    let threadId: String?
+    let headSha: String?
+    /// "open" | "closed" | "merged" | "draft"
+    let state: String?
+    let mergeable: Bool?
+    let checks: Checks?
+}
+
+/// kind "action": a merge or watch card (also the answer of the action routes).
+struct ProjectActionPayload: Decodable, Hashable, Sendable {
+    struct Merge: Decodable, Hashable, Sendable { let prs: [ProjectMergePr] }
+    struct Watch: Decodable, Hashable, Sendable {
+        let name: String?
+        let prompt: String?
+        /// "30m" | "1h" | "1d" ...
+        let every: String?
+    }
+    struct PrNumber: Decodable, Hashable, Sendable { let repo: String; let number: Int }
+    struct Skipped: Decodable, Hashable, Sendable {
+        let repo: String
+        let number: Int
+        /// "stale" | "checks" | "closed"
+        let reason: String?
+    }
+    struct Result: Decodable, Hashable, Sendable {
+        let merged: [PrNumber]?
+        let skipped: [Skipped]?
+        let routineId: String?
+        let error: String?
+    }
+
+    let actionId: String
+    /// "merge" | "watch"
+    let type: String?
+    /// "pending" | "approved" | "denied" | "done" | "failed" | "expired"
+    let state: String?
+    let merge: Merge?
+    let watch: Watch?
+    let result: Result?
+}
+
+/// kind "watch".
+struct ProjectWatchPayload: Decodable, Hashable, Sendable {
+    let routineId: String
+    let runId: String?
+}
+
+/// 202 answer of a batched send.
+struct ProjectBatchAck: Decodable, Sendable {
+    let userMessage: ProjectMessage
+    let batchId: String
+}
+
+/// `GET projects/:id/activity` (oldest first, zero-count days included).
+struct ProjectActivity: Decodable, Hashable, Sendable {
+    struct Day: Decodable, Hashable, Sendable {
+        /// YYYY-MM-DD
+        let date: String
+        let count: Int
+    }
+    let days: [Day]
+}
+
+/// `PUT projects/:id/visibility`.
+struct ProjectVisibilityResult: Decodable, Hashable, Sendable {
+    let visibility: String
+    /// False when the push to the cloud list failed (offline or no org).
+    let listed: Bool?
+}
+
+/// "private" | "org".
+enum ProjectVisibility: String, Codable, Sendable {
+    case `private`
+    case org
+}
+
+// MARK: - Typed errors for the projects gaps routes
+
+/// The coded refusals the new routes can send; screens show `errorDescription`.
+enum ProjectsGapError: Error, LocalizedError, Equatable, Sendable {
+    case personRequired, stale, githubNotConnected, noBranch, turnRunning, noOrg
+    case noPrs, expired, notOwner, notInOrg
+
+    init?(code: String) {
+        switch code.lowercased() {
+        case "person_required": self = .personRequired
+        case "stale": self = .stale
+        case "github_not_connected": self = .githubNotConnected
+        case "no_branch": self = .noBranch
+        case "turn_running": self = .turnRunning
+        case "no_org": self = .noOrg
+        case "no_prs": self = .noPrs
+        case "expired": self = .expired
+        case "not_owner": self = .notOwner
+        case "not_in_org": self = .notInOrg
+        default: return nil
+        }
+    }
+
+    /// Reads the code from a refusal body (`{error: "stale"}`, `{error:{code}}` or `{code}`).
+    static func from(data: Data?) -> ProjectsGapError? {
+        guard let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var codes: [String] = []
+        if let error = object["error"] as? String { codes.append(error) }
+        if let nested = object["error"] as? [String: Any], let code = nested["code"] as? String { codes.append(code) }
+        if let code = object["code"] as? String { codes.append(code) }
+        return codes.lazy.compactMap { ProjectsGapError(code: $0) }.first
+    }
+
+    var errorDescription: String? {
+        switch self {
+        case .personRequired: return "Approve this in the Allternit app, signed in as yourself."
+        case .stale: return "This changed since you looked. Refresh and try again."
+        case .githubNotConnected: return "Connect GitHub to do this."
+        case .noBranch: return "This thread has no branch yet."
+        case .turnRunning: return "The worker is busy. Try again when it finishes."
+        case .noOrg: return "Your account is not in an organization."
+        case .noPrs: return "No pull requests are linked to this project."
+        case .expired: return "This request expired. Ask again."
+        case .notOwner: return "Only the owner can change this."
+        case .notInOrg: return "This project belongs to another organization."
+        }
+    }
+}
+
+extension APIClient {
+    /// Request with a JSON body that maps the gap codes to `ProjectsGapError`;
+    /// any other failure goes through the normal `validate` (APIError).
+    func gapRequest<T: Decodable, B: Encodable>(_ method: String, path: String, body: B?) async throws -> T {
+        var request = try await authorizedRequest(path: path, method: method)
+        if let body { request.httpBody = try JSONEncoder().encode(body) }
+        let (data, response) = try await send(request)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode),
+           let gap = ProjectsGapError.from(data: data) {
+            throw gap
+        }
+        try validate(response, data: data, method: method)
+        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw APIError.decoding(error) }
+    }
 }
 
 // MARK: - Delegate board (delegate_routes.rs)
@@ -74,14 +333,66 @@ struct DelegateBot: Decodable, Identifiable, Hashable, Sendable {
     let queue: [DelegateLaneItem]
 }
 
+/// One entry of `workers[]`: every `bots[]` field plus the kind, team and
+/// cost-basis fields. All the new fields are optional so older servers decode.
+struct DelegateWorker: Decodable, Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let running: Bool
+    let costPerTaskCents: Double?
+    let costSample: Int
+    let busyMinutes: Int
+    let unestimated: Int
+    let queue: [DelegateLaneItem]
+    /// "bot" | "subagent" | "terminal" | "vendor"
+    let kind: String?
+    /// Shown as is ("Subagent of Al", "Terminal agent · Codex").
+    let kindLabel: String?
+    let onTeam: Bool?
+    let assignable: Bool?
+    let unavailableReason: String?
+    /// "measured" | "plan" | "none"
+    let costBasis: String?
+    let planName: String?
+
+    var isAssignable: Bool { assignable ?? true }
+    var isOnTeam: Bool { onTeam ?? true }
+    var kindKey: String { kind ?? "bot" }
+
+    /// The lane numbers `DelegateWords` works on.
+    var lane: DelegateBot {
+        DelegateBot(id: id, name: name, running: running, costPerTaskCents: costPerTaskCents, costSample: costSample,
+                    busyMinutes: busyMinutes, unestimated: unestimated, queue: queue)
+    }
+
+    init(_ bot: DelegateBot) {
+        id = bot.id; name = bot.name; running = bot.running; costPerTaskCents = bot.costPerTaskCents
+        costSample = bot.costSample; busyMinutes = bot.busyMinutes; unestimated = bot.unestimated; queue = bot.queue
+        kind = nil; kindLabel = nil; onTeam = nil; assignable = nil; unavailableReason = nil
+        costBasis = nil; planName = nil
+    }
+}
+
+/// What to hand a task to: a worker, or a new subagent Al starts.
+enum DelegateAssignTarget: Sendable {
+    case worker(String)
+    case startSubagent(name: String)
+}
+
 struct DelegateBoard: Decodable, Sendable {
     let projectId: String
     let auto: Bool
     let tasks: [DelegateTask]
     let bots: [DelegateBot]
+    /// Absent on older servers; use `allWorkers`.
+    let workers: [DelegateWorker]?
+    let canStartSubagent: Bool?
     let queuedCostCents: Double?
     let now: String
     let autoError: String?
+
+    /// Workers when the server sends them, else the bots as plain workers.
+    var allWorkers: [DelegateWorker] { workers ?? bots.map(DelegateWorker.init) }
 }
 
 /// The numbers and words of lib/bots/delegate.ts.
@@ -562,6 +873,59 @@ final class BotProjectClient: @unchecked Sendable {
         return envelope.messages
     }
 
+    // MARK: Projects gaps (actions, merge, activity, visibility)
+
+    private func projectPath(_ projectId: String) -> String { "projects/\(Self.escape(projectId))" }
+
+    /// `GET projects/:id/actions/:actionId`: the card with fresh PR snapshots.
+    func action(projectId: String, actionId: String) async throws -> ProjectActionPayload {
+        try await client.gapRequest("GET", path: "\(projectPath(projectId))/actions/\(Self.escape(actionId))",
+                                    body: Optional<EmptyBody>.none)
+    }
+
+    /// One PR the person approved to merge, with the head SHA they saw.
+    struct ActionApproval: Encodable, Sendable {
+        let repo: String
+        let number: Int
+        let headSha: String
+    }
+
+    /// `POST .../approve` (person only). A merge sends the PRs; a watch sends none (`{}`).
+    func approveAction(projectId: String, actionId: String, prs: [ActionApproval]? = nil) async throws -> ProjectActionPayload {
+        struct Body: Encodable {
+            let prs: [ActionApproval]?
+        }
+        return try await client.gapRequest("POST", path: "\(projectPath(projectId))/actions/\(Self.escape(actionId))/approve",
+                                           body: Body(prs: prs))
+    }
+
+    /// `POST .../deny` (person only).
+    func denyAction(projectId: String, actionId: String) async throws -> ProjectActionPayload {
+        try await client.gapRequest("POST", path: "\(projectPath(projectId))/actions/\(Self.escape(actionId))/deny",
+                                    body: EmptyBody())
+    }
+
+    /// `POST projects/:id/merge-requests` (person only): makes a pending merge card.
+    func requestMerge(projectId: String, threadIds: [String]? = nil) async throws -> ProjectMessage {
+        struct Body: Encodable { let threadIds: [String]? }
+        struct Envelope: Decodable { let message: ProjectMessage }
+        let envelope: Envelope = try await client.gapRequest("POST", path: "\(projectPath(projectId))/merge-requests",
+                                                             body: Body(threadIds: threadIds))
+        return envelope.message
+    }
+
+    /// `GET projects/:id/activity?days=` (default 14, max 90).
+    func activity(projectId: String, days: Int = 14) async throws -> ProjectActivity {
+        try await client.gapRequest("GET", path: "\(projectPath(projectId))/activity?days=\(min(max(days, 1), 90))",
+                                    body: Optional<EmptyBody>.none)
+    }
+
+    /// `PUT projects/:id/visibility` for a project on the user's computer.
+    func setVisibility(projectId: String, visibility: ProjectVisibility) async throws -> ProjectVisibilityResult {
+        struct Body: Encodable { let visibility: ProjectVisibility }
+        return try await client.gapRequest("PUT", path: "\(projectPath(projectId))/visibility", body: Body(visibility: visibility))
+    }
+
     // MARK: Threads
 
     func thread(id: String) async throws -> BotThread {
@@ -673,9 +1037,18 @@ final class BotProjectClient: @unchecked Sendable {
         try await client.delete(path: "\(delegatePath(projectId))/tasks/\(Self.escape(taskId))")
     }
 
-    func assignDelegateTask(projectId: String, taskId: String, botId: String) async throws {
-        struct Body: Encodable { let botId: String }
-        try await client.post(path: "\(delegatePath(projectId))/tasks/\(Self.escape(taskId))/assign", body: Body(botId: botId))
+    func assignDelegateTask(projectId: String, taskId: String, to target: DelegateAssignTarget) async throws {
+        struct Subagent: Encodable { let name: String }
+        struct Body: Encodable {
+            var workerId: String?
+            var startSubagent: Subagent?
+        }
+        var body = Body()
+        switch target {
+        case .worker(let id): body.workerId = id
+        case .startSubagent(let name): body.startSubagent = Subagent(name: name)
+        }
+        try await client.post(path: "\(delegatePath(projectId))/tasks/\(Self.escape(taskId))/assign", body: body)
     }
 
     func setDelegateAuto(projectId: String, auto: Bool) async throws {

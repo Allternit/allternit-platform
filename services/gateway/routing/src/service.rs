@@ -221,10 +221,13 @@ async fn execute_tool(
 // ============================================================================
 
 /// List all registered tools
-async fn list_tools(State(_state): State<Arc<IoServiceState>>) -> impl IntoResponse {
-    // ToolGateway stores tools internally - would need to add a list_tools method
-    // For now, return empty list
-    Json::<Vec<ToolDefinition>>(vec![]).into_response()
+async fn list_tools(State(state): State<Arc<IoServiceState>>) -> impl IntoResponse {
+    // This internal endpoint projects the gateway's registry; it never grants
+    // execution permission. Session discovery must still filter by its policy.
+    let gateway = state.gateway.read().await;
+    let mut tools = gateway.list_tools().await;
+    tools.sort_by(|a, b| a.id.cmp(&b.id));
+    Json(tools).into_response()
 }
 
 /// Register a new tool via ToolGateway

@@ -11,11 +11,18 @@ struct NewProjectSheet: View {
     var onCreateAndStyle: ((String, String?) -> Void)? = nil
     /// The project type; nil hides the picker (chat project).
     var kind: Binding<LibraryProject.Mode>? = nil
+    /// Which create path the caller wires onCreate to (`ProjectsLibraryStore.createProject(kind:)`).
+    /// `.bot` is a Bots project: no type picker, name only.
+    var createKind: ProjectCreateKind = .regular
+    /// `.bot` only: the id from `CreateOutcome.botProject(id:)`, so the caller opens exactly that project.
+    var onBotProjectCreated: ((String) -> Void)? = nil
 
     @ReducedMotion private var reduced
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var descriptionText = ""
+    @State private var creating = false
+    @State private var createFailure: String?
     @FocusState private var focusedField: Field?
 
     private enum Field {
@@ -77,15 +84,7 @@ struct NewProjectSheet: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Folder cover for \(title.isEmpty ? "the new project" : title)")
 
-                if let kind {
-                    Picker("Type", selection: kind) {
-                        Text("Chat").tag(LibraryProject.Mode.chat)
-                        Text("Code").tag(LibraryProject.Mode.code)
-                        Text("Design").tag(LibraryProject.Mode.design)
-                        Text("Bot").tag(LibraryProject.Mode.bot)
-                    }
-                    .pickerStyle(.segmented)
-                }
+
 
                 fieldBubble(
                     label: "Name",
@@ -153,6 +152,9 @@ struct NewProjectSheet: View {
             focusedField = .title
         }
         .animation(reduced ? Motion.fade : nil, value: kind?.wrappedValue)
+        .alert("New project", isPresented: Binding(get: { createFailure != nil }, set: { if !$0 { createFailure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(createFailure ?? "") }
     }
 
     /// Rounded labeled input "bubble": caption above a soft-bg rounded field,
@@ -200,7 +202,26 @@ struct NewProjectSheet: View {
         guard !trimmedTitle.isEmpty else { return }
         let trimmedDescription = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
         Haptics.light()
-        onCreate(trimmedTitle, trimmedDescription.isEmpty ? nil : trimmedDescription)
+        let desc = trimmedDescription.isEmpty ? nil : trimmedDescription
+        if createKind == .bot {
+            // Bots project: the shared create call runs here; onCreate then
+            // lets the caller refresh and open it.
+            guard !creating else { return }
+            creating = true
+            Task {
+                do {
+                    let outcome = try await ProjectsLibraryStore.shared.createProject(kind: .bot, title: trimmedTitle, description: desc)
+                    if case .botProject(let id) = outcome { onBotProjectCreated?(id) }
+                    onCreate(trimmedTitle, desc)
+                    dismiss()
+                } catch {
+                    creating = false
+                    createFailure = "Couldn't create the project. \(FriendlyErrorMessage.from(error))"
+                }
+            }
+            return
+        }
+        onCreate(trimmedTitle, desc)
         dismiss()
     }
 }

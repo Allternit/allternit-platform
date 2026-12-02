@@ -423,29 +423,29 @@ struct ComputeGateView: View {
 struct ComputeGateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = ComputeStatusStore.shared
-    @State private var showExplainer = false
-
     var body: some View {
         NavigationStack {
-            ScrollView {
+            DockingTitleScrollView(title: "Computer") {
                 ComputeGateView(onDone: { dismiss() })
-                    .padding(16)
+                    .padding(2)
                 // Was under the old top strip; the chip opens this sheet now.
                 if store.status != nil {
-                    Button(ComputeGateCopy.explainerLink) { showExplainer = true }
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(Color("TextPrimary"))
-                        .frame(minHeight: 44)
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(ComputeGateCopy.explainerLink)
+                            .font(.headline).foregroundStyle(SetupPalette.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        ComputeExplainerSection(title: ComputeGateCopy.explainerAnyTitle, lines: ComputeGateCopy.explainerAny)
+                        ComputeExplainerSection(title: ComputeGateCopy.explainerNeedTitle, lines: ComputeGateCopy.explainerNeed)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-            .sheet(isPresented: $showExplainer) {
-                ComputeExplainerSheet(status: store.status, confirmTitle: nil, onConfirm: nil)
             }
             .background(SetupPalette.bg.ignoresSafeArea())
             .navigationTitle("Computer")
             .navigationBarTitleDisplayMode(.inline)
+            .dockSheetBar(trailingText: true)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } }
             }
@@ -515,6 +515,26 @@ struct ComputeExplainerSheet: View {
     }
 
     private func section(_ title: String, _ lines: [String]) -> some View {
+        ComputeExplainerSection(title: title, lines: lines)
+    }
+
+    private var ways: some View {
+        var lines = [ComputeGateCopy.explainerOwn]
+        if let plans = status?.paths?.plan?.plans, !plans.isEmpty {
+            lines.append(ComputeGateCopy.planExplainer(plans))
+        }
+        if let credits = status?.paths?.credits { lines.append(ComputeGateCopy.cardCExplainer(credits)) }
+        lines.append(ComputeGateCopy.explainerHostedNote)
+        return section(ComputeGateCopy.explainerWaysTitle, lines)
+    }
+}
+
+/// One titled card of lines (the "What works without a computer" lists).
+struct ComputeExplainerSection: View {
+    let title: String
+    let lines: [String]
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline).foregroundStyle(SetupPalette.ink)
                 .accessibilityAddTraits(.isHeader)
@@ -528,15 +548,5 @@ struct ComputeExplainerSheet: View {
         .background(SetupPalette.card, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(SetupPalette.line))
         .accessibilityElement(children: .contain)
-    }
-
-    private var ways: some View {
-        var lines = [ComputeGateCopy.explainerOwn]
-        if let plans = status?.paths?.plan?.plans, !plans.isEmpty {
-            lines.append(ComputeGateCopy.planExplainer(plans))
-        }
-        if let credits = status?.paths?.credits { lines.append(ComputeGateCopy.cardCExplainer(credits)) }
-        lines.append(ComputeGateCopy.explainerHostedNote)
-        return section(ComputeGateCopy.explainerWaysTitle, lines)
     }
 }

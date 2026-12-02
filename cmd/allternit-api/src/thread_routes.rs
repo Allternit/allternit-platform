@@ -79,6 +79,7 @@ fn event_for_status(status: &str) -> &'static str {
 
 pub fn thread_router() -> Router<Arc<AppState>> {
     Router::new()
+        .merge(crate::project_session_routes::router())
         .route("/threads", get(list_threads).post(create_thread))
         .route("/threads/by-session/:session_id", get(thread_by_session))
         .route("/threads/:id", get(get_thread).patch(patch_thread))
@@ -89,6 +90,7 @@ pub fn thread_router() -> Router<Arc<AppState>> {
         .route("/threads/:id/usage", post(report_usage))
         .route("/threads/:id/handoff", post(handoff))
         .route("/threads/:id/deps", put(set_deps))
+        .route("/threads/:id/pull-request", post(crate::thread_prs::create_pull_request))
         .route("/threads/:id/events", get(thread_events))
         .route("/projects/:project_id/bots", get(get_team).put(put_team))
         .route("/bot-projects", get(bot_projects))
@@ -136,12 +138,23 @@ pub struct ThreadView {
     /// `[done, total]` from the todo list — the row's k/n ring.
     pub progress: [usize; 2],
     pub summary: Option<String>,
+    pub result_revision: i64,
+    /// Result revision the owner approved (project_thread_approvals), if any.
+    pub approved_revision: Option<i64>,
+    /// True when a dependent waits on the owner's approval of this thread's
+    /// current result: an `approval` edge points here, the thread is in
+    /// review/done with a summary, and `approved_revision != result_revision`.
+    /// Clients show Approve and POST `/threads/:id/approve-result` with
+    /// `{ resultRevision }`.
+    pub needs_approval: bool,
     pub checkpoint: Option<Value>,
     pub current_session_id: Option<String>,
     pub generation: i64,
     /// Share of the current generation's context window in use (0–1).
     pub context_used: Option<f64>,
     pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub dependency_conditions: std::collections::BTreeMap<String, DependencyCondition>,
     pub created_by: String,
     pub last_activity_at: String,
     pub resolved_at: Option<String>,
@@ -159,7 +172,35 @@ pub struct ThreadView {
     /// `POST /bot-routing/suggest`): `{cron, tz}`, plus `routineId` once
     /// approving it made the routine. `null` for every other thread.
     pub schedule: Option<Value>,
+    /// `bot` | `subagent` | `terminal` | `vendor`: what kind of worker runs this thread.
+    pub worker_kind: &'static str,
+    /// `short` | `document` | `null`: how a client shows the result (inline or opened).
+    pub result_kind: Option<&'static str>,
     pub created_at: String,
+    /// The worker's git branch: session metadata `worktree.branch` on a
+    /// single-thread read, else the branch stored with its PRs. Omitted when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// PRs this thread opened (`bot_thread_prs`, V314).
+    pub prs: Vec<crate::thread_prs::PrRef>,
+    /// Files in the thread's result (`checkpoint.artifacts`). Omitted without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact_count: Option<usize>,
+}
+
+/// `document` when the result has artifacts, runs past 280 characters or spans
+/// more than one paragraph; `short` for any other result; `None` without one.
+pub fn result_kind(summary: Option<&str>, checkpoint: Option<&Value>) -> Option<&'static str> {
+    let has_artifacts = checkpoint.and_then(|c| c.get("artifacts")).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let text = summary.map(str::trim).unwrap_or_default();
+    if has_artifacts {
+        return Some("document");
+    }
+    if text.is_empty() {
+        return None;
+    }
+    let paragraphs = text.split("\n\n").filter(|p| !p.trim().is_empty()).count();
+    Some(if text.chars().count() > 280 || paragraphs > 1 { "document" } else { "short" })
 }
 
 /// Icon keys a thread may wear (the app maps each to a Phosphor icon).
@@ -240,6 +281,8 @@ pub struct CreateThreadBody {
     pub session_id: Option<String>,
     #[serde(default)]
     pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub dependency_conditions: std::collections::BTreeMap<String, DependencyCondition>,
 }
 
 fn default_kind() -> String {
@@ -309,10 +352,31 @@ fn default_reason() -> String {
     "manual".into()
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DependencyCondition { #[default] Result, Approval, Merged }
+impl DependencyCondition {
+    pub fn as_str(self) -> &'static str { match self { Self::Result => "result", Self::Approval => "approval", Self::Merged => "merged" } }
+}
+
+/// Store one dependency edge. `bot_thread_deps.condition` only allows
+/// `result`/`approval` (V313 CHECK), so a `merged` edge is a `result` edge plus
+/// a `bot_thread_dep_merged` row (V314).
+fn insert_dep(conn: &rusqlite::Connection, thread_id: &str, dep: &str, condition: DependencyCondition) -> rusqlite::Result<()> {
+    let column = if condition == DependencyCondition::Approval { "approval" } else { "result" };
+    conn.execute("INSERT OR IGNORE INTO bot_thread_deps (thread_id, depends_on, condition) VALUES (?1, ?2, ?3)", params![thread_id, dep, column])?;
+    if condition == DependencyCondition::Merged {
+        conn.execute("INSERT OR IGNORE INTO bot_thread_dep_merged (thread_id, depends_on) VALUES (?1, ?2)", params![thread_id, dep])?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DepsBody {
     pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub dependency_conditions: std::collections::BTreeMap<String, DependencyCondition>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -375,11 +439,15 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             progress: [done, todo.len()],
             todo,
             summary: row.get(12)?,
+            result_revision: 0,
+            approved_revision: None,
+            needs_approval: false,
             checkpoint: row.get::<_, Option<String>>(13)?.and_then(|s| serde_json::from_str(&s).ok()),
             current_session_id: row.get(14)?,
             generation: 0,
             context_used: None,
             depends_on: vec![],
+            dependency_conditions: Default::default(),
             created_by: row.get(15)?,
             last_activity_at: row.get(16)?,
             resolved_at: row.get(17)?,
@@ -389,7 +457,12 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             icon: row.get(22)?,
             color: row.get(23)?,
             schedule: schedule_of_origin(row.get::<_, Option<String>>(24)?.as_deref()),
+            worker_kind: "bot",
+            result_kind: None,
             created_at: row.get(18)?,
+            branch: None,
+            prs: vec![],
+            artifact_count: None,
         },
         user_id: row.get(19)?,
     })
@@ -411,6 +484,37 @@ pub(crate) fn schedule_of_origin(origin: Option<&str>) -> Option<Value> {
 
 /// Fill generation, context use and dependencies.
 fn enrich(conn: &rusqlite::Connection, v: &mut ThreadView) -> rusqlite::Result<()> {
+    v.result_revision = conn.query_row("SELECT result_revision FROM bot_threads WHERE id = ?1", params![v.id], |r| r.get(0))?;
+    v.approved_revision = conn
+        .query_row("SELECT result_revision FROM project_thread_approvals WHERE thread_id = ?1", params![v.id], |r| r.get(0))
+        .optional()?;
+    let gated: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_thread_deps WHERE depends_on = ?1 AND condition = 'approval')",
+        params![v.id],
+        |r| r.get(0),
+    )?;
+    let has_result = v.summary.as_deref().is_some_and(|s| !s.trim().is_empty());
+    v.result_kind = result_kind(v.summary.as_deref(), v.checkpoint.as_ref());
+    let kinds: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT a.type, (SELECT b.type FROM bot_execution_bindings b WHERE b.bot_id = a.id) FROM agents a WHERE a.id = ?1",
+            params![v.bot_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((agent_type, binding)) = kinds {
+        v.worker_kind = crate::coordinator_routes::worker_kind(agent_type.as_deref(), binding.as_deref());
+    }
+    v.needs_approval = gated
+        && v.project_id.is_some()
+        && matches!(v.status.as_str(), "review" | "done")
+        && has_result
+        && v.approved_revision != Some(v.result_revision);
+    // A result that waits on the owner is "waiting" on every surface (rail glyph,
+    // Needs you counts), even if the thread was already marked done.
+    if v.needs_approval && v.archived_at.is_none() {
+        v.group = "waiting";
+    }
     let gen: Option<(i64, i64, Option<i64>)> = conn
         .query_row(
             "SELECT generation, tokens_used, context_window FROM bot_thread_sessions
@@ -425,6 +529,21 @@ fn enrich(conn: &rusqlite::Connection, v: &mut ThreadView) -> rusqlite::Result<(
     }
     let mut stmt = conn.prepare("SELECT depends_on FROM bot_thread_deps WHERE thread_id = ?1 ORDER BY depends_on")?;
     v.depends_on = stmt.query_map(params![v.id], |r| r.get(0))?.filter_map(Result::ok).collect();
+    let mut stmt = conn.prepare("SELECT depends_on, condition FROM bot_thread_deps WHERE thread_id = ?1")?;
+    v.dependency_conditions = stmt.query_map(params![v.id], |r| {
+        let condition: String = r.get(1)?;
+        Ok((r.get(0)?, if condition == "approval" { DependencyCondition::Approval } else { DependencyCondition::Result }))
+    })?.collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare("SELECT depends_on FROM bot_thread_dep_merged WHERE thread_id = ?1")?;
+    let merged: Vec<String> = stmt.query_map(params![v.id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for dep in merged {
+        if let Some(c) = v.dependency_conditions.get_mut(&dep) {
+            *c = DependencyCondition::Merged;
+        }
+    }
+    v.prs = crate::thread_prs::prs_for_thread(conn, &v.id)?;
+    v.branch = crate::thread_prs::stored_branch(conn, &v.id)?;
+    v.artifact_count = v.checkpoint.as_ref().and_then(|c| c.get("artifacts")).and_then(Value::as_array).map(Vec::len);
     Ok(())
 }
 
@@ -512,7 +631,8 @@ pub fn sync_user_threads(db: &DbHandle, user_id: &str) -> rusqlite::Result<usize
              JOIN agents a ON a.id = COALESCE(json_extract(m.metadata, '$.botCanonicalFor'), json_extract(m.metadata, '$.botThreadOf'))
              WHERE a.user_id = ?1
                AND COALESCE(json_extract(m.metadata, '$.isGroupChat'), 0) = 0
-               AND NOT EXISTS (SELECT 1 FROM bot_thread_sessions s WHERE s.session_id = m.session_id)",
+               AND NOT EXISTS (SELECT 1 FROM bot_thread_sessions s WHERE s.session_id = m.session_id)
+               AND EXISTS (SELECT 1 FROM project_session_memberships p WHERE p.session_id = m.session_id AND p.user_id = a.user_id)",
         )?;
         let rows = stmt.query_map(params![user_id], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0, r.get(3)?)))?;
         rows.filter_map(Result::ok).collect()
@@ -587,6 +707,15 @@ fn creates_cycle(conn: &rusqlite::Connection, thread_id: &str, depends_on: &[Str
         frontier.extend(ups);
     }
     Ok(false)
+}
+
+fn valid_dependencies(conn: &rusqlite::Connection, owner: &str, project: Option<&str>, id: &str, deps: &[String], conditions: &std::collections::BTreeMap<String, DependencyCondition>) -> rusqlite::Result<bool> {
+    if conditions.keys().any(|k| !deps.contains(k)) || creates_cycle(conn, id, deps)? { return Ok(false); }
+    for dep in deps {
+        let owned: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM bot_threads WHERE id = ?1 AND user_id = ?2 AND project_id IS ?3)", params![dep, owner, project], |r| r.get(0))?;
+        if !owned { return Ok(false); }
+    }
+    Ok(true)
 }
 
 // ─── Runtime seam ───────────────────────────────────────────────────────────
@@ -768,7 +897,7 @@ pub fn enforce_envelope_bg(db: &DbHandle, thread_id: &str) {
     }
 }
 
-pub async fn create<R: ThreadRuntime>(db: &DbHandle, rt: &R, user_id: &str, body: CreateThreadBody) -> Result<ThreadView, String> {
+pub async fn create<R: ThreadRuntime>(db: &DbHandle, rt: &R, user_id: &str, mut body: CreateThreadBody) -> Result<ThreadView, String> {
     if body.title.trim().is_empty() {
         return Err("title is required".into());
     }
@@ -779,9 +908,23 @@ pub async fn create<R: ThreadRuntime>(db: &DbHandle, rt: &R, user_id: &str, body
     if !STATUSES.contains(&status.as_str()) {
         return Err(format!("unknown status `{status}`"));
     }
+    if let Some(project) = body.project_id.as_deref() {
+        let conn = db.connect().map_err(|e| e.to_string())?;
+        body.project_id = Some(crate::project_session_routes::canonical_project(&conn, user_id, project).map_err(|(_, e)| e.to_string())?);
+    }
     let id = uuid::Uuid::new_v4().to_string();
+    {
+        let conn = db.connect().map_err(|e| e.to_string())?;
+        if !valid_dependencies(&conn, user_id, body.project_id.as_deref(), &id, &body.depends_on, &body.dependency_conditions).map_err(|e| e.to_string())? {
+            return Err("invalid dependencies: require same owner/project, no cycles, and conditions only on listed edges".into());
+        }
+    }
     let session_id = match body.session_id.clone() {
-        Some(s) => s,
+        Some(s) => {
+            let c = db.connect().map_err(|e| e.to_string())?;
+            crate::project_session_routes::owned_session(&c, user_id, &s).map_err(|(_, e)| e.to_string())?;
+            s
+        },
         None => rt.create_session(&body.bot_id, &bot_name(db, &body.bot_id), body.title.trim(), false, &id).await?,
     };
     // P8.3: the bot's tool rules for the channel this thread came from, plus the bot's envelope.
@@ -793,8 +936,9 @@ pub async fn create<R: ThreadRuntime>(db: &DbHandle, rt: &R, user_id: &str, body
     }
     let ts = now();
     {
-        let conn = db.connect().map_err(|e| e.to_string())?;
-        if creates_cycle(&conn, &id, &body.depends_on).map_err(|e| e.to_string())? {
+        let mut connection = db.connect().map_err(|e| e.to_string())?;
+        let conn = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        if !valid_dependencies(&conn, user_id, body.project_id.as_deref(), &id, &body.depends_on, &body.dependency_conditions).map_err(|e| e.to_string())? {
             return Err("dependency cycle".into());
         }
         conn.execute(
@@ -829,8 +973,7 @@ pub async fn create<R: ThreadRuntime>(db: &DbHandle, rt: &R, user_id: &str, body
         )
         .map_err(|e| e.to_string())?;
         for dep in &body.depends_on {
-            conn.execute("INSERT OR IGNORE INTO bot_thread_deps (thread_id, depends_on) VALUES (?1, ?2)", params![id, dep])
-                .map_err(|e| e.to_string())?;
+            insert_dep(&conn, &id, dep, body.dependency_conditions.get(dep).copied().unwrap_or_default()).map_err(|e| e.to_string())?;
         }
         if let Some(p) = &body.project_id {
             conn.execute(
@@ -839,6 +982,7 @@ pub async fn create<R: ThreadRuntime>(db: &DbHandle, rt: &R, user_id: &str, body
             )
             .map_err(|e| e.to_string())?;
         }
+        conn.commit().map_err(|e| e.to_string())?;
     }
     // Provenance: a thread made by the owner or by a bot/coordinator on the team starts trusted.
     // Threads from outside channels are labelled by their ingress (channel, email).
@@ -1291,7 +1435,7 @@ async fn create_thread(
             }
             (StatusCode::CREATED, Json(json!({ "thread": t }))).into_response()
         }
-        Err(e) if e.contains("required") || e.contains("unknown") || e.contains("kind") || e.contains("cycle") => {
+        Err(e) if e.contains("required") || e.contains("unknown") || e.contains("kind") || e.contains("cycle") || e.contains("dependencies") => {
             err(StatusCode::BAD_REQUEST, e)
         }
         Err(e) => err(StatusCode::BAD_GATEWAY, e),
@@ -1311,10 +1455,17 @@ async fn get_thread(
     if let Err(e) = sync_lineage(&state.db, &rt, &id).await {
         warn!(error = %e, thread = %id, "thread lineage sync failed");
     }
-    let t = match owned(&state, &user, &id).await {
+    // PR state and checks (snapshot, at most once a minute per PR).
+    crate::thread_prs::refresh_thread(&state, &id).await;
+    let mut t = match owned(&state, &user, &id).await {
         Ok(t) => t,
         Err(r) => return r,
     };
+    if let Some(session) = t.current_session_id.clone() {
+        if let Some(branch) = crate::agent_session_routes::session_branch(&session).await {
+            t.branch = Some(branch);
+        }
+    }
     let db = state.db.clone();
     match blocking(move || generations(&db, &id)).await {
         Ok(gens) => Json(json!({ "thread": t, "generations": gens })).into_response(),
@@ -1360,6 +1511,9 @@ pub(crate) async fn patch_thread(
         Ok(t) => t,
         Err(r) => return r,
     };
+    if body.project_id.as_deref().is_some_and(|p| Some(p) != before.project_id.as_deref()) {
+        return err(StatusCode::CONFLICT, "change membership with the project session attach endpoint");
+    }
     if let Some(s) = body.status.as_deref() {
         if !STATUSES.contains(&s) {
             return err(StatusCode::BAD_REQUEST, format!("unknown status `{s}`"));
@@ -1718,20 +1872,22 @@ async fn set_deps(
     let db = state.db.clone();
     let tid = id.clone();
     let res = blocking(move || {
-        let conn = db.connect()?;
+        let mut connection = db.connect()?;
+        let conn = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let project: Option<String> = conn.query_row("SELECT project_id FROM bot_threads WHERE id = ?1 AND user_id = ?2", params![tid, user.user_id], |r| r.get(0))?;
+        if !valid_dependencies(&conn, &user.user_id, project.as_deref(), &tid, &body.depends_on, &body.dependency_conditions)? { return Ok(None); }
         conn.execute("DELETE FROM bot_thread_deps WHERE thread_id = ?1", params![tid])?;
-        if creates_cycle(&conn, &tid, &body.depends_on)? {
-            return Ok(None);
-        }
+        conn.execute("DELETE FROM bot_thread_dep_merged WHERE thread_id = ?1", params![tid])?;
         for dep in &body.depends_on {
-            conn.execute("INSERT OR IGNORE INTO bot_thread_deps (thread_id, depends_on) VALUES (?1, ?2)", params![tid, dep])?;
+            insert_dep(&conn, &tid, dep, body.dependency_conditions.get(dep).copied().unwrap_or_default())?;
         }
+        conn.commit()?;
         load(&db, &tid)
     })
     .await;
     match res {
         Ok(Some(s)) => Json(json!({ "thread": s.view })).into_response(),
-        Ok(None) => err(StatusCode::BAD_REQUEST, "dependency cycle"),
+        Ok(None) => err(StatusCode::BAD_REQUEST, "invalid dependencies: require same owner/project, no cycles, and conditions only on listed edges"),
         Err(r) => r,
     }
 }
@@ -2085,6 +2241,7 @@ mod tests {
         let state = setup("create").await;
         let rt = FakeRt::default();
         let mut b = body("GPU unit economics");
+        state.db.connect().unwrap().execute("INSERT INTO cowork_projects (id,user_id,title) VALUES ('proj-1','user-a','Project')", []).unwrap();
         b.project_id = Some("proj-1".into());
         b.todo = vec![
             TodoItem { text: "Pull pricing".into(), state: "done".into() },
@@ -2414,6 +2571,7 @@ mod tests {
     #[tokio::test]
     async fn existing_bot_chats_become_threads_once() {
         let state = setup("sync").await;
+        for id in ["s-main", "s-side", "s-group"] { crate::project_session_routes::register_owner(&state.db, id, "user-a").unwrap(); }
         state.db.set_session_metadata("s-main", &json!({"isBot": true, "botCanonicalFor": "bot-1"})).unwrap();
         state.db.set_session_metadata("s-side", &json!({"isBot": true, "botThreadOf": "bot-1"})).unwrap();
         state.db.set_session_metadata("s-group", &json!({"isGroupChat": true, "botThreadOf": "bot-1"})).unwrap();
@@ -2496,4 +2654,24 @@ mod tests {
         let n: i64 = state.db.connect().unwrap().query_row("SELECT COUNT(*) FROM bot_events WHERE thread_id = ?1", params![t.id], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
     }
+    #[tokio::test]
+    async fn dependency_update_rejects_foreign_edges_without_erasing_the_previous_gate() {
+        let state = setup("dependency-owner-rollback").await;
+        state.db.connect().unwrap().execute_batch("INSERT INTO cowork_projects (id,user_id,title) VALUES ('p','user-a','Goal');").unwrap();
+        let rt = FakeRt::default();
+        let mut a_body = body("A"); a_body.project_id = Some("p".into());
+        let a = create(&state.db, &rt, "user-a", a_body).await.unwrap();
+        let mut c_body = body("C"); c_body.project_id = Some("p".into()); c_body.depends_on = vec![a.id.clone()];
+        c_body.dependency_conditions.insert(a.id.clone(), DependencyCondition::Approval);
+        let c = create(&state.db, &rt, "user-a", c_body).await.unwrap();
+        let (status, _) = call(&state, "PUT", &format!("/threads/{}/deps", c.id), "user-a", Some(json!({"dependsOn":["unowned"],"dependencyConditions":{"unowned":"result"}}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let saved = load_view(&state.db, &c.id).unwrap().unwrap();
+        assert_eq!(saved.depends_on, vec![a.id.clone()]);
+        assert_eq!(saved.dependency_conditions.get(&a.id), Some(&DependencyCondition::Approval));
+        let (status, _) = call(&state, "PUT", &format!("/threads/{}/deps", c.id), "user-a", Some(json!({"dependsOn":[a.id],"dependencyConditions":{"absent-edge":"approval"}}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(load_view(&state.db, &c.id).unwrap().unwrap().dependency_conditions, saved.dependency_conditions);
+    }
+
 }

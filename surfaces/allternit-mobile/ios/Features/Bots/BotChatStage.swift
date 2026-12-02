@@ -67,8 +67,15 @@ struct BotChatStage: View {
         .frame(maxWidth: .infinity)
         .background {
             // The phone stage's wash: the bot's colour round where it stands.
+            // It fades out toward the stage's top edge, so the page backdrop
+            // runs on under the thread header with no edge. Unmasked, the glow
+            // was still ~10% at the stage's top (16 pt under the header, the
+            // transcript's top padding) and stopped there in a hard line.
             RadialGradient(colors: [accent.opacity(0.18), accent.opacity(0.06), .clear],
                            center: UnitPoint(x: 0.5, y: 0.22), startRadius: 0, endRadius: 320)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
+                                             .init(color: .black, location: 0.22)],
+                                     startPoint: .top, endPoint: .bottom))
                 .allowsHitTesting(false)
         }
         .contentShape(Rectangle())

@@ -63,6 +63,9 @@ struct AgentSession: Decodable, Sendable, Identifiable {
     /// session. It runs in the terminal; messages, Stop and approvals sent from
     /// here reach it at once (docs: Continue a terminal session anywhere).
     let isTerminal: Bool
+    /// `metadata.sourceRef.harness` — the runtime the session runs on
+    /// ("gizzi-tui", "claude-code", …). nil when not recorded.
+    let sourceHarness: String?
     /// `metadata.mission.label` — Gizzi /mission progress, "Mission · M2/5".
     /// nil when absent or malformed.
     let missionLabel: String?
@@ -105,6 +108,8 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         case messageCount = "message_count"
         case active, tags
         case metadata
+        case canonicalProjectId = "projectId"
+        case legacyProjectId = "project_id"
     }
 
     /// Keys inside the `metadata` object emitted by `transform_session`
@@ -114,6 +119,7 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         case originSurface
         case agentId = "agent_id"
         case projectId = "project_id"
+        case camelProjectId = "projectId"
         case ephemeral
         case agentName
         case archived
@@ -158,15 +164,20 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         messageCount = try container.decodeIfPresent(Int.self, forKey: .messageCount) ?? 0
         active = try container.decodeIfPresent(Bool.self, forKey: .active) ?? true
         tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+        let canonicalProjectId = try container.decodeIfPresent(String.self, forKey: .canonicalProjectId)
+            ?? container.decodeIfPresent(String.self, forKey: .legacyProjectId)
         if container.contains(.metadata), try !container.decodeNil(forKey: .metadata) {
             let metadata = try container.nestedContainer(keyedBy: MetadataKeys.self, forKey: .metadata)
             originSurface = try metadata.decodeIfPresent(String.self, forKey: .originSurface)
             agentId = try metadata.decodeIfPresent(String.self, forKey: .agentId)
-            projectId = try metadata.decodeIfPresent(String.self, forKey: .projectId)
+            projectId = try canonicalProjectId ?? metadata.decodeIfPresent(String.self, forKey: .projectId)
+                ?? metadata.decodeIfPresent(String.self, forKey: .camelProjectId)
             agentName = (try? metadata.decodeIfPresent(String.self, forKey: .agentName)) ?? nil
             archived = ((try? metadata.decodeIfPresent(Bool.self, forKey: .archived)) ?? nil) ?? false
             artifactSessionKind = ((try? metadata.decodeIfPresent(ArtifactSessionTag.self, forKey: .artifactSession)) ?? nil)?.kind
-            isTerminal = ((try? metadata.decodeIfPresent(SourceRefTag.self, forKey: .sourceRef)) ?? nil)?.harness == "gizzi-tui"
+            let sourceHarnessTag = ((try? metadata.decodeIfPresent(SourceRefTag.self, forKey: .sourceRef)) ?? nil)?.harness
+            isTerminal = sourceHarnessTag == "gizzi-tui"
+            sourceHarness = Self.clean(sourceHarnessTag)
             missionLabel = Self.clean(((try? metadata.decodeIfPresent(MissionTag.self, forKey: .mission)) ?? nil)?.label)
             glanceText = Self.clean(((try? metadata.decodeIfPresent(GlanceTag.self, forKey: .glance)) ?? nil)?.text)
             let worktree = ((try? metadata.decodeIfPresent(WorktreeTag.self, forKey: .worktree)) ?? nil)
@@ -189,11 +200,12 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         } else {
             originSurface = nil
             agentId = nil
-            projectId = nil
+            projectId = canonicalProjectId
             agentName = nil
             archived = false
             artifactSessionKind = nil
             isTerminal = false
+            sourceHarness = nil
             missionLabel = nil
             glanceText = nil
             needsInput = false

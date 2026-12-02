@@ -1,0 +1,92 @@
+[
+  {
+    "type": "header",
+    "text": {
+      "type": "plain_text",
+      "text": "Signups"
+    }
+  },
+  {
+    "type": "data_visualization",
+    "block_id": "chart_0",
+    "title": "Signups",
+    "chart": {
+      "type": "bar",
+      "series": [
+        {
+          "name": "Signups",
+          "data": [
+            {
+              "label": "a",
+              "value": 1
+            },
+            {
+              "label": "b",
+              "value": 2
+            }
+          ]
+        }
+      ],
+      "axis_config": {
+        "categories": [
+          "a",
+          "b"
+        ]
+      }
+    }
+  },
+  {
+    "type": "markdown",
+    "text": "CRM"
+  },
+  {
+    "type": "markdown",
+    "text": "Apply?"
+  },
+  {
+    "type": "actions",
+    "elements": [
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Apply changes to the ticket now"
+        },
+        "action_id": "a0",
+        "style": "primary"
+      },
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Edit"
+        },
+        "action_id": "a1"
+      },
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Later"
+        },
+        "action_id": "a2"
+      },
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Dismiss"
+        },
+        "action_id": "a3"
+      },
+      {
+        "type": "button",
+        "text": {
+          "type": "plain_text",
+          "text": "Open in Allternit"
+        },
+        "action_id": "open"
+      }
+    ]
+  }
+]

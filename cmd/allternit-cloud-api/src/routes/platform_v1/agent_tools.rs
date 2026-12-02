@@ -417,6 +417,7 @@ impl ChannelSender for ProdChannels {
                     username: Some(bot_name.to_string()),
                     icon_url: None,
                     files: vec![],
+                    blocks: None,
                 };
                 crate::routes::slack_app::send_message_as_team(state, &crate::routes::slack_app::ReqwestSlackHttp, &cfg, &conn.external_id, &body)
                     .await
@@ -431,6 +432,9 @@ impl ChannelSender for ProdChannels {
                     bot_name: bot_name.to_string(),
                     avatar_url: None,
                     text: text.to_string(),
+                    components: None,
+                    flags: None,
+                    files: vec![],
                 };
                 let api = crate::routes::discord_app::default_api(&cfg);
                 crate::routes::discord_app::send_message(&state.db, api.as_ref(), &body)

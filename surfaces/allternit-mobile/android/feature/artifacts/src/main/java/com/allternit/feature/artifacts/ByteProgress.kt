@@ -6,11 +6,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +32,7 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.DotField
 import com.allternit.core.design.DotFieldMode
 import com.allternit.core.design.DotPattern
+import com.allternit.core.design.PixelBar
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -192,12 +195,17 @@ internal fun ByteLoadingView(posterUrl: String?, progress: ByteProgress?, modifi
             if (shown != null) DotFieldMode.Halftone(shown, progress?.fraction?.toFloat()?.coerceIn(0f, 1f)) else DotFieldMode.Field(DotPattern.Band),
             Modifier.fillMaxSize(),
         )
-        Row(
-            Modifier.padding(bottom = 14.dp).background(c.bgPanel, CircleShape).border(1.dp, c.borderSubtle, CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+        val shownFraction = progress?.fraction
+        Column(
+            Modifier.padding(bottom = 14.dp).background(c.bgPanel, RoundedCornerShape(16.dp)).border(1.dp, c.borderSubtle, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 7.dp).width(androidx.compose.foundation.layout.IntrinsicSize.Max),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (progress?.fraction == null && !reduce) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
-            Text(line, color = c.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (shownFraction == null && !reduce) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
+                Text(line, color = c.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+            }
+            // The H1 pixel edge, only with a real size to measure against.
+            if (shownFraction != null) PixelBar(shownFraction)
         }
     }
 }

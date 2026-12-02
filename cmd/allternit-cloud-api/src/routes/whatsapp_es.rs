@@ -657,6 +657,10 @@ struct SendBody {
     to: String,
     text: Option<String>,
     template: Option<Template>,
+    /// Optional, additive (answer cards): a WhatsApp `interactive` object (reply buttons).
+    /// Like text, it only goes out inside the 24-hour window.
+    #[serde(default)]
+    interactive: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -684,6 +688,20 @@ pub fn plan(open: bool, has_text: bool, has_template: bool) -> Plan {
         (false, true, true) => Plan::Text,
         _ => Plan::Refuse,
     }
+}
+
+/// An `interactive` payload we agree to forward: an object of a known type with a body and an
+/// action (reply buttons, list, or a URL button), so a stray body can't become any other message.
+pub fn valid_interactive(v: &Value) -> bool {
+    matches!(
+        v.get("type").and_then(Value::as_str),
+        Some("button" | "list" | "cta_url")
+    ) && v.get("body").is_some_and(Value::is_object)
+        && v.get("action").is_some_and(Value::is_object)
+}
+
+pub fn interactive_body(to: &str, interactive: &Value) -> Value {
+    json!({ "messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "interactive", "interactive": interactive })
 }
 
 pub fn message_body(to: &str, text: Option<&str>, template: Option<(&str, &str, Option<&Value>)>) -> Value {
@@ -736,7 +754,20 @@ async fn send_inner(state: &ApiState, headers: &HeaderMap, body: SendBody, graph
             .await?;
     let open = window_open(last.map(|l| l.0), Utc::now());
     let text = body.text.as_deref().filter(|t| !t.trim().is_empty());
-    let message = match plan(open, text.is_some(), body.template.is_some()) {
+    let interactive =
+        match body.interactive.as_ref() {
+            Some(i) if valid_interactive(i) => Some(i),
+            Some(_) => return Err(ApiError::BadRequest(
+                "interactive must be a button, list or cta_url message with a body and an action"
+                    .into(),
+            )),
+            None => None,
+        };
+    let message = match plan(
+        open,
+        text.is_some() || interactive.is_some(),
+        body.template.is_some(),
+    ) {
         Plan::Refuse => {
             return Ok((
                 StatusCode::CONFLICT,
@@ -744,7 +775,10 @@ async fn send_inner(state: &ApiState, headers: &HeaderMap, body: SendBody, graph
             )
                 .into_response())
         }
-        Plan::Text => message_body(&to, text, None),
+        Plan::Text => match interactive {
+            Some(i) => interactive_body(&to, i),
+            None => message_body(&to, text, None),
+        },
         Plan::Template => {
             let t = body.template.as_ref().expect("planned a template");
             message_body(&to, None, Some((&t.name, &t.language, t.components.as_ref())))
@@ -842,6 +876,27 @@ mod tests {
         assert_eq!((list[0]["phoneNumberId"].as_str(), list[0]["runtimeId"].as_str()), (Some("222"), Some("rt-1")));
         assert_eq!(list[0]["relaySecret"].as_str(), Some(relay_secret("SECRET", "route-1").as_str()));
         assert!(list_accounts(&pool, &cfg(), "user2").await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_interactive_card_is_forwarded_only_when_well_formed() {
+        let ok = json!({ "type": "button", "body": { "text": "Hi" }, "action": { "buttons": [] } });
+        assert!(valid_interactive(&ok));
+        assert!(!valid_interactive(
+            &json!({ "type": "product", "body": {}, "action": {} })
+        ));
+        assert!(!valid_interactive(
+            &json!({ "type": "button", "body": { "text": "x" } })
+        ));
+        let m = interactive_body("1555", &ok);
+        assert_eq!(
+            (
+                m["type"].as_str(),
+                m["to"].as_str(),
+                m["interactive"]["type"].as_str()
+            ),
+            (Some("interactive"), Some("1555"), Some("button"))
+        );
     }
 
     #[test]

@@ -1,0 +1,76 @@
+{
+  "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+  "type": "AdaptiveCard",
+  "version": "1.5",
+  "body": [
+    {
+      "type": "TextBlock",
+      "text": "ALT-218 needs an owner",
+      "weight": "Bolder",
+      "size": "Large",
+      "wrap": true
+    },
+    {
+      "type": "FactSet",
+      "facts": [
+        {
+          "title": "Done",
+          "value": "• Triaged"
+        },
+        {
+          "title": "Blocked",
+          "value": "• Owner missing"
+        },
+        {
+          "title": "Next",
+          "value": "• Apply"
+        }
+      ]
+    },
+    {
+      "type": "TextBlock",
+      "text": "Apply the new owner?",
+      "wrap": true
+    },
+    {
+      "type": "ActionSet",
+      "actions": [
+        {
+          "type": "Action.Submit",
+          "title": "Apply changes to the ticket now",
+          "data": {
+            "actionId": "a0"
+          }
+        },
+        {
+          "type": "Action.Submit",
+          "title": "Edit",
+          "data": {
+            "actionId": "a1"
+          }
+        },
+        {
+          "type": "Action.Submit",
+          "title": "Later",
+          "data": {
+            "actionId": "a2"
+          }
+        },
+        {
+          "type": "Action.Submit",
+          "title": "Dismiss",
+          "data": {
+            "actionId": "a3"
+          }
+        },
+        {
+          "type": "Action.Submit",
+          "title": "Open in Allternit",
+          "data": {
+            "actionId": "open"
+          }
+        }
+      ]
+    }
+  ]
+}

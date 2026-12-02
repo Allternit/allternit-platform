@@ -1056,6 +1056,35 @@
       ]
     },
     {
+      "id": "feature:code-mode",
+      "label": "Code Mode (mcp_script): one sandboxed script calls several MCP tools",
+      "product": "product:gizzi-code",
+      "status": "building",
+      "description": "The agent writes one short TypeScript script that calls connected MCP tools through the normal approval path, inside a QuickJS sandbox. Universal Code Mode v1 adds a host execution id, a run status (completed, partial, failed, cancelled, effect_unknown) and per-call ids and states, so no surface shows success for a call that may not have run; in-script discovery (functions.search/describe/call) over the chat's authorized tools only; input and size limits; a call never dispatched after a stop. Rows on Desktop, web, phone, PWA, iOS, Android and the Gizzi TUI read the same metadata; old metadata keeps its meaning.",
+      "touches": [
+        "allternit/cmd/gizzi-code/src/runtime/services/mcp/script-sandbox.ts",
+        "allternit/cmd/gizzi-code/src/runtime/tools/builtins/mcp-script.ts",
+        "allternit/cmd/gizzi-code/src/runtime/tools/builtins/mcp-script-shared.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/tools/MCPScriptTool",
+        "allternit/cmd/gizzi-code/src/runtime/integrations/cli-bridge/index.ts",
+        "allternit/cmd/gizzi-code/src/runtime/drivers/cli-session-flags.ts",
+        "allternit-ai/src/components/agent-elements/tools/mcp-script-tool.tsx",
+        "allternit-ai/src/lib/ai/mcp/mcp-meta.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/McpUi",
+        "allternit/surfaces/allternit-mobile/android/feature/chat/src/main/java/com/allternit/feature/chat/McpCodeMode.kt"
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/tools/code-mode.mdx",
+        "allternit/cmd/gizzi-code/test/tool/mcp-script.test.ts"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Universal Code Mode v1 approved: keep QuickJS and the existing dispatcher; additive metadata; reads overlap only when the host marks them independent (flag GIZZI_CODE_MODE_CONCURRENCY); Factory owns durable runs (handoffs/universal-code-mode-2026-12-01)."
+        }
+      ]
+    },
+    {
       "id": "feature:usage-limits",
       "label": "Usage, credits and spend limits",
       "product": "product:ai-allternit",
@@ -1152,6 +1181,10 @@
         {
           "on": "2026-10-01",
           "note": "Project threads match bot threads, extending the existing page instead of redesigning it (ai #358)."
+        },
+        {
+          "on": "2026-12-01",
+          "note": "Projects gaps program (G1-G6, G8) adds merge and watch, PR layer, batched planning, greeting, Overview views, org sharing and thread environment as separate building features."
         }
       ],
       "evidence": [
@@ -1160,16 +1193,21 @@
     },
     {
       "id": "feature:project-delegate",
-      "label": "Project Delegate board",
+      "label": "Project Delegate (work views)",
       "product": "product:ai-allternit",
       "status": "live",
-      "description": "A project's to-do list handed to its bots, shown as a board of To do, Working, Needs you and Done (latest 20) with card details: drag a task onto a bot or use Assign to, drag Ready for review onto Done to resolve, one task at a time per bot, Auto gives tasks to whoever is free first, cost and time shown as estimates. On phones a switch shows one column at a time.",
+      "description": "A project's to-do list handed to any worker: bots, subagents Al starts for the project, terminal agents (Codex / Claude Code / Gizzi in a Factory pane, result collected by the Factory) and vendor agents. Delegate switches between By worker (one lane per worker with kind, load and cost, a Not handed out tray on top) and List. Calm cards open a detail view; short results get Approve on the card, documents get Review (Approve / Ask for changes / Open thread), chosen by the server's resultKind. Assign is grouped by worker kind with Let Al start a new subagent. The steps graph and thread rows show the same approval and Waits for state. Same on Desktop, web, phone layout, PWA, iOS, Android and Gizzi (/projects delegate | assign | steps).",
       "touches": [
         "allternit-ai/src/components/threads",
         "allternit-ai/src/lib/bots",
         "allternit-ai/src/views/project",
         "allternit/cmd/allternit-api/src/delegate_*",
-        "allternit/cmd/allternit-api/src/coordinator_*"
+        "allternit/cmd/allternit-api/src/coordinator_*",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots",
+        "allternit/surfaces/allternit-mobile/android/feature/projects",
+        "allternit/surfaces/allternit-mobile/android/feature/bots",
+        "allternit/cmd/gizzi-code/src/cli/work",
+        "allternit/cmd/allternit-api/src/thread_routes.rs"
       ],
       "decisions": [
         {
@@ -1179,10 +1217,16 @@
         {
           "on": "2026-10-24",
           "note": "Eoj: BoardUI look pass — the per-bot lanes became a light four-column board (To do, Working, Needs you, Done) built from thread status (delegateColumn), with a Bots list under it, card details in the pane, and Ready for review → Done as the only column drag (threadApi.resolve). Board API lanes return open task threads only (ai #807)."
+        },
+        {
+          "on": "2026-12-01",
+          "note": "Eoj approved the work views design (By worker + List switch, no four-column board; Delegate means any worker, not just bots; calm cards + detail; hybrid Approve/Review; steps graph; threads keep hover behaviour; standard loading/error/empty) and the original-way build (no prototype port). Terminal agents: T1-full, the Factory engine collects the pane result. Contract: workers[] with kind/assignable/costBasis, assign by workerId (botId alias kept) or startSubagent, resultKind on threads; no migration."
         }
       ],
       "evidence": [
-        "allternit/surfaces/docs/guides/project-delegate.mdx"
+        "allternit/surfaces/docs/guides/project-delegate.mdx",
+        "allternit/surfaces/docs/guides/bot-threads.mdx",
+        "allternit/surfaces/docs/guides/project-coordination.mdx"
       ]
     },
     {
@@ -1636,7 +1680,7 @@
         "allternit-ai/src/views/code",
         "allternit-ai/src/views/design",
         "allternit-ai/src/views/nodes",
-        "allternit/cmd/allternit-api/src/runtime_*"
+        "allternit/cmd/allternit-api/src"
       ],
       "decisions": [
         {
@@ -3719,7 +3763,8 @@
       "description": "Bots home opens with Your team above the composer: main bot first, then pinned, other bots and group chats, each with a live status word (Working, Needs you, Talking with a Join pill, Idle) and the overview List / Grid / Deck switch. With one bot in To:, the title, To: chip, composer border and a faint page wash take that bot's own colour. Bot rail rows show the last activity time, an unread dot, and Working / Needs you in place of the last line. One Bot Mode for every door (full app, phone, PWA, Allternit Bots).",
       "touches": [
         "allternit-ai/src/components/bots-launch",
-        "allternit-ai/src/views/bots"
+        "allternit-ai/src/views/bots",
+        "allternit-ai/src/views/bots/BotsHomeGallery.tsx"
       ],
       "decisions": [
         {
@@ -4048,11 +4093,37 @@
       ]
     },
     {
+      "id": "feature:unified-projects",
+      "label": "Unified project identity and sessions",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "One project groups sessions across work types. Canonical server IDs preserve legacy aliases. Owner-checked attachment preserves history and environment, rejects active or stale changes and does not start work. The coordinator releases eligible dependents independently and separates result edges from human approval edges. Implementation is under review, not released.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/project_session_routes.rs",
+        "allternit/cmd/allternit-api/src/coordinator_routes.rs",
+        "allternit/cmd/gizzi-code/src",
+        "allternit-ai/src/lib/projects/project-sessions-api.ts",
+        "allternit-ai/src/views/project",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Eoj authorized implementation across all implied surfaces while preserving the folder, dashboard, pad and customization. Do not merge projects by name or turn attachment into execution access."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/architecture/project-sessions.mdx",
+        "allternit/surfaces/docs/guides/project-customize.mdx"
+      ]
+    },
+    {
       "id": "feature:project-layouts",
       "label": "Project dashboards and layouts",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "A project opens as a dashboard of real data in one of ten layouts (Pulse by default), on the project's full-page background. One Customize button holds layout, colors, background, tiles, details and manage. Per project.",
+      "description": "Project folders, dashboards and pads retain their saved appearance. Customize uses standard workspace panes with grouped Dashboard, Appearance and Project sections; full Style, palette, template, cover, background and tile registries remain available.",
       "touches": [
         "allternit-ai/src/components/projects/board",
         "allternit-ai/src/lib/projects/project-look.ts",
@@ -4064,10 +4135,15 @@
         {
           "on": "2026-10-30",
           "note": "Eoj rejected two flat columns, the long status pane and three settings buttons. Picked a Customize gallery over a tab list, quiet colors, Pulse as the default, and the background filling the page."
+        },
+        {
+          "on": "2026-12-01",
+          "note": "Eoj approved preserving folder covers, dashboard/pad, customization and all existing selections. Customize uses the platform pane system, grouped side navigation and full-screen phone presentation. Implementation is in progress; not verified or deployed."
         }
       ],
       "evidence": [
-        "allternit/surfaces/docs/guides/project-layouts.mdx"
+        "allternit/surfaces/docs/guides/project-layouts.mdx",
+        "allternit/surfaces/docs/guides/project-customize.mdx"
       ]
     },
     {
@@ -6303,7 +6379,8 @@
         "allternit-ai/src/shell/rail",
         "allternit-ai/src/shell/ShellRail.tsx",
         "allternit-ai/src/shell/FloatingWidgets.tsx",
-        "allternit-ai/src/components/bots"
+        "allternit-ai/src/components/bots",
+        "allternit-ai/src/shell/rail/SessionHoverPreview.tsx"
       ],
       "decisions": [
         {
@@ -6346,12 +6423,19 @@
       "description": "Desktop list pages share ViewHeader with a block title, tabs and one toolbar capsule: Search (widens in place), the shared FilterMenu, one Layout button cycling List, Grid, Deck (remembered per view), and New. Items draw through ViewItem. Rolled out to Recents, Artifacts, Projects, Automation, Meetings, Catalog, Files, MCP Apps, Extensions, Connectors and Plugins; Computers and Teach get Search and New. Phones keep their own headers and pass renderNew.",
       "touches": [
         "allternit-ai/src/components/ui/polish",
-        "allternit-ai/src/views"
+        "allternit-ai/src/views",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotThreadsView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Core/DesignSystem/DockingBlockTitle.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotThreads.kt"
       ],
       "decisions": [
         {
           "on": "2026-11-29",
           "note": "Desktop UI feedback 11-29 lane D (train-ready, not built, not live). Eoj picked search capsule A. Files in the train-ready PRs (not on main yet): src/components/ui/polish/ViewToolbar.tsx, FilterMenu.tsx, view-layout.ts."
+        },
+        {
+          "on": "2026-12-01",
+          "note": "Phone 12-01 night: a bot chat's Threads and Tasks tabs use this frame on iOS, Android and the web phone layout: bar of back, bot pill and more at rest, a dot-word THREADS or TASKS row with the Search, Filter, Layout and New capsule, docking to back, small avatar, title and capsule on scroll. No line under the bot chat header. Docs: bot-threads.mdx, iphone-app.mdx, android-app.mdx. Desktop unchanged."
         }
       ],
       "evidence": [
@@ -6369,12 +6453,19 @@
         "allternit-ai/src/components/composer-deck",
         "allternit-ai/src/views/chat",
         "allternit-ai/src/views/code",
-        "allternit-ai/src/shell/mode-hub"
+        "allternit-ai/src/shell/mode-hub",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Composer/ComposerDeck.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Composer/ComposerView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/Composer.kt"
       ],
       "decisions": [
         {
           "on": "2026-11-29",
           "note": "Desktop UI feedback 11-29 lanes A and L (train-ready, not built, not live); the composer guide is owned by the phone program (guides/chat-composer.mdx)."
+        },
+        {
+          "on": "2026-12-01",
+          "note": "Phone 12-01 night: the deck starts folded with no handle, opens from the sliders icon next to + or a swipe up on the card, is remembered per place (bot chat, launch, chat), and the bottom deck opens to the same 40 pt as the tabs tray. Bot chat tabs Session, Threads, Tasks, Bot always fit. Desktop keeps 38 top and 34/42 bottom. Docs: chat-composer.mdx, bot-threads.mdx, iphone-app.mdx, android-app.mdx."
         }
       ],
       "evidence": [
@@ -6533,6 +6624,7 @@
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/ArtifactsLibrary.kt",
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/LibraryChrome.kt",
         "allternit-ai/src/views/library/ArtifactsView.tsx",
+        "allternit-ai/src/components/ui/polish/FilterMenu.tsx",
         "surface:pwa",
         "surface:ai",
         "surface:ios",
@@ -6548,7 +6640,8 @@
         "allternit/surfaces/allternit-mobile/ios/Features/Artifacts/Views/ArtifactsLibraryView.swift",
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/ArtifactsLibrary.kt",
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/LibraryChrome.kt",
-        "allternit-ai/src/views/library/ArtifactsView.tsx"
+        "allternit-ai/src/views/library/ArtifactsView.tsx",
+        "allternit-ai/src/components/ui/polish/FilterMenu.tsx"
       ]
     },
     {
@@ -6637,6 +6730,8 @@
         "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeRegistry.kt",
         "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs",
         "allternit/cmd/gizzi-code/src/runtime/providers/discovery/runtime-registry.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/RuntimeSheetView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeSheet.kt",
         "surface:pwa",
         "surface:ai",
         "surface:ios",
@@ -6654,7 +6749,9 @@
         "allternit/surfaces/allternit-mobile/ios/Features/Agents/BotBrainPickerSheet.swift",
         "allternit/surfaces/allternit-mobile/ios/Core/API/RuntimeRegistryClient.swift",
         "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeRegistry.kt",
-        "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs"
+        "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/RuntimeSheetView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeSheet.kt"
       ]
     },
     {
@@ -6670,6 +6767,7 @@
         "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotsRoot.kt",
         "allternit-ai/src/fabric-session/phone/screens/BotsScreen.tsx",
         "allternit-ai/src/views/bots/BotLaunchpadView.tsx",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneBotsOverview.tsx",
         "surface:pwa",
         "surface:ai",
         "surface:ios",
@@ -6687,7 +6785,186 @@
         "allternit/surfaces/allternit-mobile/ios/Features/Agents/BotHomeView.swift",
         "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotsRoot.kt",
         "allternit-ai/src/fabric-session/phone/screens/BotsScreen.tsx",
-        "allternit-ai/src/views/bots/BotLaunchpadView.tsx"
+        "allternit-ai/src/views/bots/BotLaunchpadView.tsx",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneBotsOverview.tsx"
+      ]
+    },
+    {
+      "id": "feature:project-merge-watch",
+      "label": "Merge and watch from Al's chat",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Al merges ready PRs after an approval card and sets up a keep-watch routine that reports into the project chat (gap G1).",
+      "touches": [
+        "allternit/cmd/allternit-api/src/project_actions.rs",
+        "allternit/cmd/allternit-api/src/coordinator_routes.rs",
+        "allternit/cmd/allternit-api/src/webhook_trigger_routes.rs",
+        "allternit-ai/src/views/project/workspace/CoordinatorActionCards.tsx",
+        "allternit-ai/src/lib/bots/project-gaps.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectSections.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/projects/src/main/java/com/allternit/feature/projects",
+        "allternit/cmd/gizzi-code/src/cli/work/api.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/work/projects.tsx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G1: merge needs an approval card; Gizzi cannot approve merges."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/project-coordination.mdx"
+      ]
+    },
+    {
+      "id": "feature:thread-pr-layer",
+      "label": "Thread PR layer",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Branch bar with Create PR, PR mark and state on thread rows, landed updates with thread chips (gap G2).",
+      "touches": [
+        "allternit/cmd/allternit-api/src/thread_prs.rs",
+        "allternit/cmd/allternit-api/src/thread_routes.rs",
+        "allternit/cmd/allternit-api/src/github_ci.rs",
+        "allternit/cmd/allternit-api/src/webhook_trigger_routes.rs",
+        "allternit-ai/src/components/threads/PrMark.tsx",
+        "allternit-ai/src/components/threads/ThreadBranchBar.tsx",
+        "allternit-ai/src/views/project/workspace/CoordinatorThreadChips.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectPanes.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G2: PR row updated_at acts as the 60 s cache; webhooks release merged dependents."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/bot-threads.mdx"
+      ]
+    },
+    {
+      "id": "feature:coordinator-batch-planning",
+      "label": "Batched coordinator planning",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Quick messages in a row become one plan with a visible checklist and inline thread chips (gap G3).",
+      "touches": [
+        "allternit/cmd/allternit-api/src/coordinator_queue.rs",
+        "allternit/cmd/allternit-api/src/coordinator_routes.rs",
+        "allternit-ai/src/views/project/workspace/CoordinatorWorking.tsx",
+        "allternit-ai/src/views/project/workspace/ProjectCoordinatorConversation.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectSections.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/projects/src/main/java/com/allternit/feature/projects"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G3: messages queue per project so overlapping posts cannot double-plan."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/project-coordination.mdx"
+      ]
+    },
+    {
+      "id": "feature:coordinator-greeting",
+      "label": "Coordinator greeting",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "A new project opens with Al explaining its role and three starters (gap G4).",
+      "touches": [
+        "allternit-ai/src/views/project/workspace/CoordinatorGreeting.tsx",
+        "allternit-ai/src/views/project/workspace/ProjectCoordinatorWorkspace.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectSections.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/projects/src/main/java/com/allternit/feature/projects"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G4: role stays coordinator on the server; Add repo opens Connections."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/project-coordination.mdx"
+      ]
+    },
+    {
+      "id": "feature:project-overview-views",
+      "label": "Project Overview views and activity",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Overview panel with Threads, Library, Routines and Add view, threads grouped by status, activity sparkline (gap G5).",
+      "touches": [
+        "allternit-ai/src/components/threads/ThreadsPanel.tsx",
+        "allternit-ai/src/views/project/workspace/ActivitySparkline.tsx",
+        "allternit-ai/src/views/project/workspace/ProjectCoordinatorWorkspace.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectPanes.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectPage.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G5: views behind Add view; Android default hidden."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/project-panels.mdx"
+      ]
+    },
+    {
+      "id": "feature:project-org-sharing",
+      "label": "Project org sharing",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Projects index with Your projects and Organization tabs, visibility line and read-only listing copy (gap G6).",
+      "touches": [
+        "allternit/cmd/allternit-api/src/project_share.rs",
+        "allternit/cmd/allternit-api/src/cowork_routes.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_projects.rs",
+        "allternit-ai/src/views/project/ProjectVisibility.tsx",
+        "allternit-ai/src/lib/account-projects.ts",
+        "allternit-ai/src/components/projects/ProjectsOverview.tsx",
+        "allternit-ai/src/lib/projects-new-badge.ts",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/AccountProjectsClient.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Projects/Views/ProjectsListView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/projects/src/main/java/com/allternit/feature/projects",
+        "allternit/cmd/gizzi-code/src/cli/work/api.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/work/projects.tsx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G6: private or org on account projects, no live shared threads."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/project-sharing.mdx",
+        "allternit/surfaces/docs/api/account-projects.mdx"
+      ]
+    },
+    {
+      "id": "feature:thread-environment",
+      "label": "Thread environment readout",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Header readout of where a thread runs and the tools it has (gap G8).",
+      "touches": [
+        "allternit/cmd/allternit-api/src/thread_environment.rs",
+        "allternit/cmd/allternit-api/src/bot_hub_routes.rs",
+        "allternit-ai/src/components/threads/ThreadEnvironment.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotProjectPage.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Gap G8: sandbox omitted until a record exists."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/bot-threads.mdx"
       ]
     }
   ],

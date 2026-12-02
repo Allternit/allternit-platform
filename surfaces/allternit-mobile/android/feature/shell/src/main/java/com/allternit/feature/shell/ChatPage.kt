@@ -9,6 +9,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,12 +36,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 
+/** The composer attached [a]: hand it to the chat's upload staging with its own id (artifact lines are text, never uploaded). */
+internal fun stageComposerAttachment(chat: ChatViewModel, a: ComposerAttachment, runtimeModelId: String?) {
+    if (a.kind == "artifact") return
+    chat.stageAttachment(ChatAttachmentInput(a.name, a.uri, a.kind, a.bytes, a.mediaType, id = a.id), runtimeModelId)
+}
+
 /** A composer send → the chat's send request (iOS ChatView onSend: model, effort, files, tools). */
 internal fun ComposerDraft.toChatRequest(): ChatSendRequest = ChatSendRequest(
     text = text,
     imagePrompt = if (agentModeId == "image" || agentModeId == "artifact") text.trim().take(16000).takeIf { it.isNotEmpty() } else null,
     personTurn = true,
-    attachments = attachments.map { ChatAttachmentInput(it.name, it.uri, it.kind, it.bytes, it.mediaType) },
+    attachments = attachments.map { ChatAttachmentInput(it.name, it.uri, it.kind, it.bytes, it.mediaType, id = it.id) },
     runtimeModelId = modelId,
     effort = effort,
     agentModeId = agentModeId,
@@ -101,6 +108,9 @@ internal fun ChatPage(
         }
     }
 
+    val uploads by chat.attachmentUploads.collectAsState()
+    val restoredAttachments = chat.attachmentsToRestore?.map { ComposerAttachment(it.name, it.uri, it.kind, it.bytes, it.mediaType, id = it.id) }
+
     val callbacks = remember(chat, models) {
         ChatCallbacks(
             onChooseModel = { pickerRequest += 1 },
@@ -115,6 +125,37 @@ internal fun ChatPage(
             onConnectConnector = { onOpenSection(RailRow("connectors", "Connectors", com.allternit.core.design.R.drawable.ph_lightning)) },
             onShareLink = { shareOpen = true },
             onOpenArtifact = onOpenArtifact,
+        )
+    }
+
+    // A Code thread's terminal: brain picks switch its model; model_switch frames settle the chip.
+    val terminalSwitch = if (codeSessionBar != null) chat.currentSessionId?.let { sid ->
+        val sc = androidx.compose.runtime.rememberCoroutineScope()
+        remember(chat, sid) { com.allternit.feature.chat.TerminalBrainSwitch(backend, sc, sid) }
+    } else null
+    if (terminalSwitch != null) LaunchedEffect(terminalSwitch) { chat.modelSwitches.collect { terminalSwitch.onEvent(it) } }
+    // No idle stream: read the terminal's model when the session screen appears and when the app returns.
+    if (terminalSwitch != null) {
+        LaunchedEffect(terminalSwitch.sessionId) { terminalSwitch.refresh() }
+        val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        androidx.compose.runtime.DisposableEffect(owner, terminalSwitch) {
+            val obs = androidx.lifecycle.LifecycleEventObserver { _, ev -> if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) terminalSwitch.refresh() }
+            owner.lifecycle.addObserver(obs)
+            onDispose { owner.lifecycle.removeObserver(obs) }
+        }
+    }
+    // Ready for you (step 23): the new-chat sequence (iOS ReadySequenceHost), built on the runtime's ready scope.
+    val readyApi = remember(backend) { ReadyApi(backend) }
+    val readyScope = androidx.compose.runtime.rememberCoroutineScope()
+    val ready = remember(readyApi) {
+        ReadySequenceModel(
+            scope = readyScope,
+            fetch = { readyApi.fetch() },
+            markSeen = { seq -> readyApi.markSeen(seq) },
+            approve = { id, hash -> readyApi.approve(id, hash) },
+            snooze = { id -> readyApi.snooze(id) },
+            dismiss = { id -> readyApi.dismiss(id) },
+            onGlide = { _, skipped -> ReadySignals.glided(skipped) },
         )
     }
 
@@ -197,11 +238,19 @@ internal fun ChatPage(
                 prefill = ""
             },
             // T7: no dock inside the chat thread; its empty state keeps the plain mark greeting.
-            greeting = { LaunchGreeting(showMark = true) },
+            greeting = {
+                // Code threads keep their empty state; the Ready sequence belongs to the new-chat state.
+                if (codeSessionBar != null) com.allternit.feature.code.CodeEmptyState() else {
+                    ReadySequenceHost(ready, backend)
+                    LaunchGreeting(showMark = true)
+                }
+            },
+            cardHooks = { key -> ready.hooksFor(key) },
             composer = {
                 com.allternit.feature.chat.voice.VoiceBarSlot(voiceHost, onEnd = endVoice)
                 Composer(
                     watchSessionId = chat.currentSessionId,
+                    terminalSwitch = terminalSwitch,
                     models = models,
                     noComputer = store.noComputer,
                     phoneArmed = phoneArmed,
@@ -232,6 +281,12 @@ internal fun ChatPage(
                     onStartArtifact = onStartArtifact,
                     onPickPdf = onPickPdf,
                     onOpenArtifactId = onOpenArtifactId,
+                    attachmentUploads = uploads,
+                    onStageAttachment = { a, modelId -> stageComposerAttachment(chat, a, modelId) },
+                    onRemoveAttachment = chat::removeAttachment,
+                    onRetryAttachment = chat::retryAttachment,
+                    restoreAttachments = restoredAttachments,
+                    onAttachmentsRestored = { chat.attachmentsToRestore = null },
                 )
             },
             modifier = Modifier.weight(1f),

@@ -43,6 +43,7 @@ struct ProfileSettingsPage: View {
     /// Closes the whole Settings sheet (after the account is deleted).
     var onClose: () -> Void = {}
     @State private var isDeletePresented = false
+    @State private var creditsRequest: CloudCreditsRequest?
     @ObservedObject private var plan = AccountPlanStore.shared
     @ObservedObject private var usageStore = UsageStore.shared
 
@@ -154,6 +155,15 @@ struct ProfileSettingsPage: View {
 
             SettingsSectionHeading(text: "Your plan")
                 .padding(.top, 16)
+            FlipPlanCardView(
+                member: memberCardName,
+                width: 320,
+                canBuy: authManager.isSignedIn && StorefrontGate.shared.allowsPurchaseLinks
+            ) { focus in
+                creditsRequest = CloudCreditsRequest(reason: nil, focus: focus)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
             SettingsCardBox {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Allternit Cloud")
@@ -186,6 +196,12 @@ struct ProfileSettingsPage: View {
         .navigationDestination(isPresented: $isDeletePresented) {
             DeleteAccountView(onDeleted: onClose)
         }
+        .sheet(item: $creditsRequest, onDismiss: {
+            UsageStore.shared.fetchUsageIfNeeded(force: true)
+            AccountPlanStore.shared.load(force: true)
+        }) { request in
+            CloudCreditsSheet(request: request)
+        }
         .task { await load() }
     }
 
@@ -194,6 +210,11 @@ struct ProfileSettingsPage: View {
     private var displayName: String {
         let name = [draft.preferredName, draft.fullName, authManager.fullName ?? ""].first { !$0.isEmpty }
         return name ?? "You"
+    }
+
+    private var memberCardName: String {
+        let first = AuthManager.shared.currentSession?.user?.firstName?.trimmingCharacters(in: .whitespaces) ?? ""
+        return first.isEmpty ? "Member" : first
     }
 
     private var planDetail: String {
@@ -286,6 +307,8 @@ struct ResponseStyleSettingsPage: View {
     @ObservedObject private var preferences = PreferencesStore.shared
     @State private var instructions = ""
     @State private var didSeed = false
+    /// `ready_scan_enabled` on the computer's runtime; nil = the runtime has no such setting (row hidden).
+    @State private var prepareThings: Bool?
 
     private static func detail(_ style: ResponseStyle) -> String {
         switch style {
@@ -364,10 +387,29 @@ struct ResponseStyleSettingsPage: View {
                     .disabled(preferences.isSaving || instructions == preferences.customInstructions)
                 }
             }
+
+            if let enabled = prepareThings {
+                SettingsSwitchRow(
+                    title: "Prepare things for me",
+                    detail: "Your assistant looks ahead (read-only) and drafts replies and tasks. They show in a new chat as \"Ready for you\" and wait for your approval.",
+                    isOn: Binding(get: { enabled }, set: { setPrepareThings($0) })
+                )
+            }
         }
-        .task { preferences.fetchIfNeeded() }
+        .task {
+            preferences.fetchIfNeeded()
+            prepareThings = (try? await InboxClient.shared.readyScanEnabled()) ?? nil
+        }
         .onAppear { seed() }
         .onChange(of: preferences.isLoaded) { _, _ in seed() }
+    }
+
+    private func setPrepareThings(_ on: Bool) {
+        let before = prepareThings
+        prepareThings = on
+        Task {
+            do { try await InboxClient.shared.setReadyScanEnabled(on) } catch { prepareThings = before }
+        }
     }
 
     private func seed() {

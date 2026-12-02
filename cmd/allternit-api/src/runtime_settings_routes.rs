@@ -455,6 +455,22 @@ fn store_settings(
     Ok(())
 }
 
+/// `ready_scan_enabled` (the effective switch, host default applied) and the read-only
+/// `ready_scan_available` (false on a host that never scans) beside the sections.
+fn with_ready_scan(
+    conn: &rusqlite::Connection,
+    user_id: &str,
+    host: crate::ready_scan::Host,
+    mut settings: Value,
+) -> Value {
+    let (on, available) = crate::ready_scan::settings_fields(conn, user_id, host);
+    if let Some(map) = settings.as_object_mut() {
+        map.insert(crate::ready_scan::SETTING_KEY.into(), json!(on));
+        map.insert(crate::ready_scan::AVAILABLE_KEY.into(), json!(available));
+    }
+    settings
+}
+
 // ─── Settings handlers ────────────────────────────────────────────────────────
 
 async fn get_settings(
@@ -463,9 +479,11 @@ async fn get_settings(
 ) -> impl IntoResponse {
     let db = state.db.clone();
     let user_id = user.user_id;
+    let host = crate::ready_scan::Host::of(&state);
     match tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        load_settings(&conn, &user_id)
+        let settings = load_settings(&conn, &user_id)?;
+        Ok::<_, rusqlite::Error>(with_ready_scan(&conn, &user_id, host, settings))
     })
     .await
     {
@@ -480,8 +498,24 @@ async fn update_settings(
     Extension(user): Extension<AuthUser>,
     Json(patch): Json<Value>,
 ) -> impl IntoResponse {
+    // "Prepare things for me" (ready scan): a boolean beside the sections. The read-only
+    // `ready_scan_available` a client echoes back is ignored.
+    let ready_scan = match patch.get(crate::ready_scan::SETTING_KEY) {
+        None => None,
+        Some(Value::Bool(on)) => Some(*on),
+        Some(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": format!("{} must be true or false", crate::ready_scan::SETTING_KEY)})),
+            )
+                .into_response()
+        }
+    };
     if let Some(obj) = patch.as_object() {
         for key in obj.keys() {
+            if key == crate::ready_scan::SETTING_KEY || key == crate::ready_scan::AVAILABLE_KEY {
+                continue;
+            }
             if !SETTING_KEYS.contains(&key.as_str()) {
                 return (
                     StatusCode::BAD_REQUEST,
@@ -502,12 +536,16 @@ async fn update_settings(
 
     let db = state.db.clone();
     let user_id = user.user_id;
+    let host = crate::ready_scan::Host::of(&state);
     match tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         let current = load_settings(&conn, &user_id)?;
         let merged = merge_settings(&current, &patch);
         store_settings(&conn, &user_id, &merged)?;
-        Ok(merged)
+        if let Some(on) = ready_scan {
+            crate::ready_scan::set_enabled(&conn, &user_id, on)?;
+        }
+        Ok(with_ready_scan(&conn, &user_id, host, merged))
     })
     .await
     {
@@ -523,13 +561,15 @@ async fn reset_settings(
 ) -> impl IntoResponse {
     let db = state.db.clone();
     let user_id = user.user_id;
+    let host = crate::ready_scan::Host::of(&state);
     match tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         conn.execute(
             "DELETE FROM runtime_settings WHERE user_id = ?1 AND key IN ('driver', 'resources', 'replay', 'prewarm', 'versioning')",
             params![user_id],
         )?;
-        Ok::<_, rusqlite::Error>(default_settings())
+        // Reset covers the execution sections only; the ready scan switch keeps its value.
+        Ok::<_, rusqlite::Error>(with_ready_scan(&conn, &user_id, host, default_settings()))
     })
     .await
     {

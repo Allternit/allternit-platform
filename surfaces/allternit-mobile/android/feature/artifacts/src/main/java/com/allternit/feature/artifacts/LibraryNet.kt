@@ -45,6 +45,21 @@ object LibraryNet {
         return base.scheme + "://" + base.host + (if (base.port != HttpUrl.defaultPort(base.scheme)) ":${base.port}" else "") + path
     }
 
+    /**
+     * cloud-api `/api/v1/account-projects[path]`: projects that live on the account, so they list and create with no computer
+     * connected (web `account-projects.ts`). A 404 before the route deploys reads as "not available".
+     */
+    suspend fun account(method: String, path: String = "", body: JsonElement? = null): ApiResult<JsonElement> {
+        val base = config.cloudBaseUrl
+        val port = if (base.port != HttpUrl.defaultPort(base.scheme)) ":${base.port}" else ""
+        val target = (base.scheme + "://" + base.host + port + "/api/v1/account-projects" + path).toHttpUrlOrNull() ?: base
+        val request = ApiCall.request(method, target, body?.toString() ?: if (method == "GET" || method == "DELETE") null else "{}")
+        return when (val r = ApiCall.execute(okHttp, ApiJson.default, request, JsonElement.serializer())) {
+            is ApiResult.Decode -> ApiResult.Ok(JsonNull)
+            else -> r
+        }
+    }
+
     fun escape(segment: String): String = URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
     suspend fun get(path: String): ApiResult<JsonElement> =

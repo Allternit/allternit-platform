@@ -110,10 +110,23 @@ internal fun SourcesPage(onBack: () -> Unit) {
     var type by remember { mutableStateOf("github") }
     var value by remember { mutableStateOf("") }
     var label by remember { mutableStateOf("") }
-    SPage("Sources", tag = "customizeSources", onBack = onBack) {
+    // Item 53 (11-30): Catalog's chrome: the docking title, the white capsule (Search, Add) and the top search.
+    val search = rememberPageSearch()
+    val shown = sources.filter { search.matches(it.label, it.value, it.type) }
+    SPage(
+        "Sources", tag = "customizeSources", onBack = onBack,
+        trailing = {
+            PageSearchCapsule(search, "Search sources", "sourcesSearch") {
+                com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_plus, "Add source", "sourcesAdd") { adding = true }
+            }
+        },
+        topSearch = pageTopSearch(search, "Search sources", "sourcesSearchField"),
+    ) {
         SNote("Where skills and plugins come from: marketplaces, GitHub repos, URLs, and local folders you've added.")
-        if (sources.isEmpty()) SNote("No sources added yet.", art = com.allternit.core.design.EmptyArtKind.Sheets) else SCard {
-            sources.forEachIndexed { i, s ->
+        if (sources.isEmpty()) SNote("No sources added yet.", art = com.allternit.core.design.EmptyArtKind.Sheets)
+        else if (shown.isEmpty()) SNote("No sources match \"${search.query.trim()}\".")
+        else SCard {
+            shown.forEachIndexed { i, s ->
                 if (i > 0) SDivider()
                 SRow(s.label ?: s.value, "source_${s.id}", detail = "${s.type} · ${s.value}", chevron = false,
                     onClick = { PersonalSources.remove(context, s.id); sources = PersonalSources.load(context) })

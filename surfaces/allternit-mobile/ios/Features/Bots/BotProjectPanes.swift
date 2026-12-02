@@ -31,10 +31,30 @@ enum ProjectPaneKind: String, CaseIterable, Hashable {
 struct ProjectPaneScreen: View {
     let context: ProjectPaneContext
     @State private var kind: ProjectPaneKind
+    /// Optional views added with "+ Add view", saved per project.
+    @State private var added: [ProjectPaneKind]
+
+    private static let addable: [ProjectPaneKind] = [.delegate, .board, .flow]
+    private static func defaultsKey(_ id: String) -> String { "project.views.\(id)" }
 
     init(context: ProjectPaneContext, initialKind: ProjectPaneKind) {
         self.context = context
         _kind = State(initialValue: initialKind)
+        let saved = (UserDefaults.standard.stringArray(forKey: Self.defaultsKey(context.id)) ?? [])
+            .compactMap(ProjectPaneKind.init(rawValue:)).filter { Self.addable.contains($0) }
+        _added = State(initialValue: saved)
+    }
+
+    private var shownKinds: [ProjectPaneKind] {
+        var base: [ProjectPaneKind] = [.threads, .library, .routines]
+        base += added
+        // A pane opened directly (e.g. team graph) stays reachable.
+        if !base.contains(kind) { base.append(kind) }
+        return base
+    }
+
+    private func saveAdded() {
+        UserDefaults.standard.set(added.map(\.rawValue), forKey: Self.defaultsKey(context.id))
     }
 
     var body: some View {
@@ -55,7 +75,7 @@ struct ProjectPaneScreen: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Menu {
-                    ForEach(ProjectPaneKind.allCases, id: \.self) { option in
+                    ForEach(shownKinds, id: \.self) { option in
                         Button {
                             kind = option
                         } label: {
@@ -63,6 +83,28 @@ struct ProjectPaneScreen: View {
                                 Label(option.label, systemImage: "checkmark")
                             } else {
                                 Text(option.label)
+                            }
+                        }
+                    }
+                    Divider()
+                    Menu("+ Add view") {
+                        ForEach(Self.addable.filter { !added.contains($0) }, id: \.self) { option in
+                            Button(option.label) {
+                                added.append(option)
+                                saveAdded()
+                                kind = option
+                            }
+                        }
+                    }
+                    .disabled(Self.addable.allSatisfy { added.contains($0) })
+                    if !added.isEmpty {
+                        Menu("Remove view") {
+                            ForEach(added, id: \.self) { option in
+                                Button(option.label, role: .destructive) {
+                                    added.removeAll { $0 == option }
+                                    saveAdded()
+                                    if kind == option { kind = .threads }
+                                }
                             }
                         }
                     }
@@ -93,11 +135,15 @@ struct ProjectThreadsPane: View {
     @State private var isLoading = true
     @State private var error: String?
     @State private var graphOpen = false
+    @State private var activity: [Int] = []
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
+                    if activity.count > 1, activity.contains(where: { $0 > 0 }), error == nil {
+                        ProjectActivitySparkline(counts: activity)
+                    }
                     Spacer()
                     Button { graphOpen = true } label: {
                         HStack(spacing: 4) {
@@ -119,7 +165,7 @@ struct ProjectThreadsPane: View {
                 } else {
                     BotThreadsPanel(
                         botId: nil,
-                        greeting: threads.contains { $0.group == "waiting" } ? "Needs you" : "All on track",
+                        greeting: threads.contains { $0.isWaitingOnYou } ? "Needs you" : "All on track",
                         threadsOverride: threads,
                         onOpen: { navigator.openThread($0) },
                         onReopen: { thread in
@@ -127,7 +173,8 @@ struct ProjectThreadsPane: View {
                                 try? await BotProjectClient.shared.reopenThread(thread)
                                 await load()
                             }
-                        }
+                        },
+                        onChanged: { await load() }
                     )
                 }
             }
@@ -154,10 +201,36 @@ struct ProjectThreadsPane: View {
         do {
             threads = try await BotModeClient.shared.listProjectThreads(projectId: projectId)
             error = nil
+            if let a = try? await BotProjectClient.shared.activity(projectId: projectId) {
+                activity = a.days.map(\.count)
+            }
         } catch is CancellationError {
         } catch {
             self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }
+    }
+}
+
+/// 14-day activity line (web ActivitySparkline). Hidden by the caller on error/empty.
+struct ProjectActivitySparkline: View {
+    let counts: [Int]
+
+    var body: some View {
+        let total = counts.reduce(0, +)
+        GeometryReader { geo in
+            let peak = CGFloat(max(counts.max() ?? 1, 1))
+            Path { path in
+                for (i, c) in counts.enumerated() {
+                    let x = geo.size.width * CGFloat(i) / CGFloat(max(counts.count - 1, 1))
+                    let y = geo.size.height * (1 - CGFloat(c) / peak)
+                    if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+                }
+            }
+            .stroke(Color("TextTertiary"), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 72, height: 20)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(total) updates in the last 14 days")
     }
 }
 
@@ -168,13 +241,36 @@ struct BotProjectThreadPage: View {
     @ObservedObject private var store = BotModeStore.shared
     @EnvironmentObject private var navigator: BotNavigator
     @State private var reopenError: String?
+    @State private var siblings: [BotThread] = []
+    @State private var environment: ThreadEnvironment?
+    @State private var showEnvironment = false
+    @State private var barDismissed = false
+    @State private var barNote: String?
+    @State private var barNoteIsError = false
+    @State private var barBusy = false
 
     init(thread: BotThread) {
         _thread = State(initialValue: thread)
     }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            environmentItem
+            branchBar
+            if thread.awaitsApproval {
+                ThreadApprovalBar(thread: thread, siblings: siblings) { await reloadThread() }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color("BgPrimary"))
+            } else if let title = ThreadApprovalLogic.blockedOnTitle(thread, in: siblings) {
+                Text("Waiting for approval of \(title)")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Theme.statusWarning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color("BgPrimary"))
+            }
             if let sessionId = thread.currentSessionId, let bot = store.bot(thread.botId) {
                 BotChatSessionView(bot: bot, explicitSessionId: sessionId)
             } else {
@@ -182,11 +278,144 @@ struct BotProjectThreadPage: View {
             }
         }
         .task {
+            await reloadThread()
+        }
+        .task(id: thread.id) {
+            barDismissed = UserDefaults.standard.bool(forKey: Self.dismissKey(thread.id))
+            environment = try? await ThreadsClient.shared.environment(threadId: thread.id)
+        }
+        .sheet(isPresented: $showEnvironment) {
+            if let environment { ThreadEnvironmentSheet(environment: environment) }
+        }
+        .task {
             while !Task.isCancelled, thread.currentSessionId == nil {
                 if let fresh = try? await BotProjectClient.shared.thread(id: thread.id) { thread = fresh }
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
+    }
+
+    private static func dismissKey(_ id: String) -> String { "thread.branchBar.dismissed.\(id)" }
+
+    @ViewBuilder private var environmentItem: some View {
+        if let env = environment, env.runsOn != nil || ThreadEnvironmentSheet.hasTools(env) {
+            Button { showEnvironment = true } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label("Runs on \(env.runsOn?.label ?? "this thread")", systemImage: "desktopcomputer")
+                    Image(systemName: "desktopcomputer")
+                }
+                .font(.system(size: 12.5))
+                .foregroundColor(Color("TextSecondary"))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .padding(.horizontal, 16)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(Color("BgPrimary"))
+            .accessibilityLabel(env.runsOn.map { "Runs on \($0.label). Show tools" } ?? "Show tools")
+        }
+    }
+
+    @ViewBuilder private var branchBar: some View {
+        let pr = thread.prs?.first
+        let branch = thread.branch?.trimmingCharacters(in: .whitespaces) ?? ""
+        if !barDismissed, !branch.isEmpty || pr != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    if !branch.isEmpty {
+                        Label(branch, systemImage: "arrow.triangle.branch")
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .foregroundColor(Color("TextPrimary"))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    if let pr {
+                        prMark(pr)
+                    } else {
+                        Menu {
+                            Button("Create PR") { createPR(draft: false) }
+                            Button("Create draft PR") { createPR(draft: true) }
+                        } label: {
+                            Label("Create PR", systemImage: "chevron.down")
+                                .labelStyle(.titleAndIcon)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                                .background(.thinMaterial, in: Capsule())
+                        }
+                        .disabled(barBusy)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        UserDefaults.standard.set(true, forKey: Self.dismissKey(thread.id))
+                        barDismissed = true
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 12, weight: .medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(Color("TextTertiary"))
+                    .accessibilityLabel("Dismiss branch bar")
+                }
+                if let barNote {
+                    Text(barNote)
+                        .font(.system(size: 12))
+                        .foregroundColor(barNoteIsError ? Theme.statusError : Color("TextSecondary"))
+                }
+            }
+            .padding(.leading, 16).padding(.trailing, 4)
+            .padding(.vertical, 2)
+            .background(Color("BgPrimary"))
+        }
+    }
+
+    @ViewBuilder private func prMark(_ pr: ThreadPrRef) -> some View {
+        let label = HStack(spacing: 5) {
+            Image(systemName: "arrow.triangle.pull")
+            Text("#\(pr.number)")
+            if let state = pr.state, !state.isEmpty { Text(state.capitalized) }
+            if let checks = pr.checks, checks != "none", !checks.isEmpty {
+                Image(systemName: checks == "passing" ? "checkmark.circle.fill" : checks == "failing" ? "xmark.circle.fill" : "circle.dotted")
+                    .foregroundColor(checks == "passing" ? Theme.statusSuccess : checks == "failing" ? Theme.statusError : Color("TextTertiary"))
+            }
+        }
+        .font(.system(size: 12.5, weight: .medium))
+        .padding(.horizontal, 10)
+        .frame(minHeight: 32)
+        .background(.thinMaterial, in: Capsule())
+        if let urlString = pr.url, let url = URL(string: urlString) {
+            Link(destination: url) { label }.foregroundColor(Color("TextPrimary"))
+        } else {
+            label.foregroundColor(Color("TextPrimary"))
+        }
+    }
+
+    private func createPR(draft: Bool) {
+        barBusy = true
+        Task {
+            do {
+                _ = try await ThreadsClient.shared.createPullRequest(threadId: thread.id, draft: draft)
+                barNote = "Asked the thread to open a PR"; barNoteIsError = false
+            } catch let error as ProjectsGapError {
+                barNoteIsError = true
+                switch error {
+                case .noBranch: barNote = "No branch yet"
+                case .turnRunning: barNote = "Wait for the current turn to finish"
+                default: barNote = error.errorDescription
+                }
+            } catch {
+                barNote = "Couldn't ask the thread. Try again."; barNoteIsError = true
+            }
+            barBusy = false
+        }
+    }
+
+    private func reloadThread() async {
+        if let fresh = try? await BotProjectClient.shared.thread(id: thread.id) { thread = fresh }
+        if let projectId = thread.projectId,
+           let all = try? await BotModeClient.shared.listProjectThreads(projectId: projectId) { siblings = all }
     }
 
     private var waiting: some View {
@@ -261,31 +490,88 @@ struct BotProjectThreadPage: View {
     }
 }
 
-/// The plan as a graph (ThreadGraph.tsx): each task thread in the column of
-/// its dependency depth, edges from what it waits on.
+/// "Runs on" detail (G8): skills, memory and connectors; rows without data hide.
+struct ThreadEnvironmentSheet: View {
+    let environment: ThreadEnvironment
+    @Environment(\.dismiss) private var dismiss
+
+    static func hasTools(_ env: ThreadEnvironment) -> Bool {
+        guard let t = env.tools else { return false }
+        return !(t.skills ?? []).isEmpty || t.memory != nil || !(t.connectors ?? []).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let on = environment.runsOn {
+                    Section("Runs on") {
+                        HStack {
+                            Text(on.label)
+                            if let online = on.online {
+                                Spacer()
+                                Text(online ? "Online" : "Offline").foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+                if let skills = environment.tools?.skills, !skills.isEmpty {
+                    Section("Skills") { ForEach(skills, id: \.id) { Text($0.name) } }
+                }
+                if let memory = environment.tools?.memory {
+                    Section("Memory") {
+                        HStack {
+                            Text(memory.scope.capitalized)
+                            if let count = memory.count { Spacer(); Text("\(count)").foregroundColor(.secondary) }
+                        }
+                    }
+                }
+                if let connectors = environment.tools?.connectors, !connectors.isEmpty {
+                    Section("Connectors") {
+                        ForEach(connectors, id: \.id) { c in
+                            HStack {
+                                Text(c.name)
+                                Spacer()
+                                Text(c.connected ? "Connected" : "Not connected").foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Environment")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// The plan as an animated steps list (work views): steps in dependency-depth
+/// order, "Waits for" lines indented under each, a lock that turns into a
+/// check once an approval it waits on lands. Rows stagger in; the working step
+/// pulses. Reduce Motion keeps fades only.
 struct ProjectThreadGraphSheet: View {
     let threads: [BotThread]
     let onOpen: (BotThread) -> Void
 
     @ObservedObject private var store = BotModeStore.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var live: [BotThread] = []
+    @State private var shown = false
+    @State private var reviewing: BotThread?
+    @State private var busy = false
+    @State private var note: String?
 
-    private static let column: CGFloat = 196
-    private static let row: CGFloat = 64
-    private static let nodeWidth: CGFloat = 172
-    private static let nodeHeight: CGFloat = 48
-    private static let pad: CGFloat = 12
-
-    private struct Node: Identifiable {
+    private struct Step: Identifiable {
         let thread: BotThread
-        let x: CGFloat
-        let y: CGFloat
+        let depth: Int
         var id: String { thread.id }
-        var center: CGPoint { CGPoint(x: x + ProjectThreadGraphSheet.nodeWidth / 2, y: y + ProjectThreadGraphSheet.nodeHeight / 2) }
     }
 
-    private var nodes: [Node] {
-        let task = threads.filter { $0.kind == "task" && !$0.incognito }
+    private var current: [BotThread] { live.isEmpty ? threads : live }
+
+    private var steps: [Step] {
+        let task = current.filter { $0.kind == "task" && !$0.incognito }
         let byId = Dictionary(task.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var depth: [String: Int] = [:]
         func visit(_ thread: BotThread, _ seen: inout Set<String>) -> Int {
@@ -303,167 +589,408 @@ struct ProjectThreadGraphSheet: View {
             var seen = Set<String>()
             _ = visit(thread, &seen)
         }
-        var rows: [Int: Int] = [:]
-        return task.map { thread in
-            let d = depth[thread.id] ?? 0
-            let r = rows[d] ?? 0
-            rows[d] = r + 1
-            return Node(thread: thread, x: Self.pad + CGFloat(d) * Self.column, y: Self.pad + CGFloat(r) * Self.row)
-        }
+        return task.enumerated()
+            .map { (index: $0.offset, step: Step(thread: $0.element, depth: depth[$0.element.id] ?? 0)) }
+            .sorted { ($0.step.depth, $0.index) < ($1.step.depth, $1.index) }
+            .map(\.step)
     }
 
     var body: some View {
         NavigationStack {
             Group {
-                let laidOut = nodes
-                if laidOut.isEmpty {
+                let list = steps
+                if list.isEmpty {
                     FriendlyStateView(title: "No plan yet. Ask Al for something and the threads show here.", art: .envelope)
                         .padding(24)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ScrollView([.horizontal, .vertical]) {
-                        graph(laidOut)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let note {
+                                ErrorRetryRow(message: note, retryTitle: "Dismiss") { self.note = nil }
+                            }
+                            ForEach(Array(list.enumerated()), id: \.element.id) { index, step in
+                                row(step)
+                                    .opacity(shown ? 1 : 0)
+                                    .offset(y: shown || reduceMotion ? 0 : 8)
+                                    .animation(reduceMotion ? .easeOut(duration: 0.15)
+                                               : .timingCurve(0.16, 1, 0.3, 1, duration: 0.24).delay(Double(min(index, 12)) * 0.04),
+                                               value: shown)
+                            }
+                        }
+                        .padding(16)
                     }
                 }
             }
             .background(Color("BgPrimary").ignoresSafeArea())
-            .navigationTitle("Thread graph")
+            .navigationTitle("Steps")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .sheet(item: $reviewing) { thread in reviewSheet(thread) }
+            .task {
+                shown = true
+                await reload()
             }
         }
         .presentationDetents([.medium, .large])
     }
 
-    private func graph(_ laidOut: [Node]) -> some View {
-        let width = (laidOut.map { $0.x + Self.nodeWidth }.max() ?? 0) + Self.pad
-        let height = (laidOut.map { $0.y + Self.nodeHeight }.max() ?? 0) + Self.pad
-        let at = Dictionary(laidOut.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return ZStack(alignment: .topLeading) {
-            Path { path in
-                for node in laidOut {
-                    for id in node.thread.dependsOn ?? [] {
-                        guard let from = at[id] else { continue }
-                        let start = CGPoint(x: from.x + Self.nodeWidth, y: from.center.y)
-                        let end = CGPoint(x: node.x, y: node.center.y)
-                        let mid = (start.x + end.x) / 2
-                        path.move(to: start)
-                        path.addCurve(to: end, control1: CGPoint(x: mid, y: start.y), control2: CGPoint(x: mid, y: end.y))
-                    }
-                }
-            }
-            .stroke(Color("BorderStrong"), lineWidth: 1)
-            ForEach(laidOut) { node in
-                Button { onOpen(node.thread) } label: { nodeLabel(node.thread) }
-                    .buttonStyle(.plain)
-                    .position(node.center)
-            }
-        }
-        .frame(width: width, height: height)
+    private func titleOf(_ id: String) -> String {
+        current.first { $0.id == id }?.displayTitle ?? "another step"
     }
 
-    private func nodeLabel(_ thread: BotThread) -> some View {
-        let group = BotThreadGroup(rawValue: thread.group) ?? .idle
-        let parts = [store.bot(thread.botId)?.botDisplayName, thread.progressLabel].compactMap { $0 }
-        return HStack(spacing: 8) {
-            Circle().fill(group.color).frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(thread.displayTitle)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(Color("TextPrimary"))
-                    .lineLimit(1)
-                Text(parts.joined(separator: " · "))
-                    .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
-                    .lineLimit(1)
+    private func isApproved(_ thread: BotThread) -> Bool {
+        !thread.awaitsApproval && (thread.approvedRevision ?? 0) >= max(thread.resultRevision ?? 0, 1)
+    }
+
+    private func row(_ step: Step) -> some View {
+        let thread = step.thread
+        let mark = ProjectStepDetailSheet.statusMark(thread.status)
+        let bot = store.bot(thread.botId)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Button { onOpen(thread) } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        StepMark(icon: mark.icon, pulsing: thread.status == "working")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(thread.displayTitle)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(Color("TextPrimary"))
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(2)
+                            Text([mark.text, bot?.botDisplayName, thread.progressLabel].compactMap { $0 }.joined(separator: " · "))
+                                .font(.system(size: 11.5))
+                                .foregroundColor(Color("TextTertiary"))
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        if let bot { BotAvatarView(bot: bot, size: 24) }
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the thread")
             }
-            Spacer(minLength: 0)
+            ForEach(thread.dependsOn ?? [], id: \.self) { id in
+                waitsLine(id, thread: thread)
+            }
+            if thread.awaitsApproval {
+                HStack {
+                    if thread.resultKind == "short" {
+                        stepAction("Approve") { approve(thread) }
+                    } else {
+                        stepAction("Review") { reviewing = thread }
+                    }
+                    Spacer()
+                }
+            }
         }
-        .padding(.horizontal, 10)
-        .frame(width: Self.nodeWidth, height: Self.nodeHeight)
+        .padding(.leading, 12 + CGFloat(min(step.depth, 3)) * 12)
+        .padding(.trailing, 12)
+        .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color("BgPanel")))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color("BorderSubtle"), lineWidth: 1))
-        .contentShape(Rectangle())
+    }
+
+    private func waitsLine(_ id: String, thread: BotThread) -> some View {
+        let gate = thread.dependencyConditions?[id] == "approval"
+        let dep = current.first { $0.id == id }
+        let approved = dep.map(isApproved) ?? false
+        let finished = dep.map { $0.status == "done" || $0.group == "resolved" } ?? false
+        let cleared = gate ? approved : finished
+        return HStack(spacing: 6) {
+            if gate {
+                ZStack {
+                    Image(systemName: "lock").opacity(cleared ? 0 : 1)
+                    Image(systemName: "checkmark").opacity(cleared ? 1 : 0)
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .animation(.easeOut(duration: reduceMotion ? 0.15 : 0.24), value: cleared)
+                .accessibilityHidden(true)
+            }
+            Text("Waits for \(titleOf(id))\(gate ? (cleared ? ", approved" : ", needs approval") : "")")
+                .font(.system(size: 12))
+                .lineLimit(1)
+        }
+        .foregroundColor(Color("TextTertiary"))
+        .padding(.leading, 26)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stepAction(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .padding(.leading, 14)
+    }
+
+    private func reviewSheet(_ thread: BotThread) -> some View {
+        ProjectStepDetailSheet(
+            title: thread.displayTitle, status: thread.status, estimateText: nil,
+            result: ProjectStepDetailSheet.resultText(thread),
+            waits: (thread.dependsOn ?? []).map { .init(title: titleOf($0), approval: thread.dependencyConditions?[$0] == "approval") },
+            awaitsApproval: thread.awaitsApproval, canOpenThread: true, busy: busy,
+            onApprove: { reviewing = nil; approve(thread) },
+            onAskChanges: { text in reviewing = nil; askChanges(thread, text) },
+            onOpenThread: { reviewing = nil; onOpen(thread) })
+    }
+
+    private func reload() async {
+        guard let projectId = threads.first(where: { $0.projectId != nil })?.projectId,
+              let fresh = try? await BotModeClient.shared.listProjectThreads(projectId: projectId) else { return }
+        live = fresh
+    }
+
+    private func approve(_ thread: BotThread) {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await ThreadsClient.shared.approveResult(threadId: thread.id, resultRevision: thread.resultRevision ?? 0)
+                await reload()
+            } catch {
+                note = "Couldn't approve \(thread.displayTitle). Try again."
+            }
+        }
+    }
+
+    private func askChanges(_ thread: BotThread, _ text: String) {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await ProjectStepDetailSheet.sendChanges(thread, text)
+                await reload()
+            } catch {
+                note = "Couldn't send your changes to \(thread.displayTitle). Try again."
+            }
+        }
+    }
+}
+
+/// A step's status icon; the working one breathes (a fade, so Reduce Motion
+/// keeps it still).
+private struct StepMark: View {
+    let icon: String
+    let pulsing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
+    var body: some View {
+        Image(systemName: icon)
+            .font(.system(size: 14))
+            .foregroundColor(Color("TextTertiary"))
+            .frame(width: 18, height: 20)
+            .opacity(pulsing && !reduceMotion && dim ? 0.4 : 1)
+            .animation(pulsing && !reduceMotion ? .easeInOut(duration: 1.1).repeatForever(autoreverses: true) : nil, value: dim)
+            .onAppear { if pulsing && !reduceMotion { dim = true } }
+            .accessibilityHidden(true)
+    }
+}
+
+/// The step detail (Result, Waits for, Starts when, Approve / Ask for changes
+/// / Open thread). Shared by the Delegate cards and the steps list.
+struct ProjectStepDetailSheet: View {
+    struct Wait { let title: String; let approval: Bool }
+
+    let title: String
+    let status: String?
+    let estimateText: String?
+    let result: String?
+    let waits: [Wait]
+    let awaitsApproval: Bool
+    let canOpenThread: Bool
+    let busy: Bool
+    let onApprove: () -> Void
+    let onAskChanges: (String) -> Void
+    let onOpenThread: () -> Void
+
+    @State private var asking = false
+    @State private var changes = ""
+
+    static func statusMark(_ status: String?) -> (icon: String, text: String) {
+        switch status {
+        case "queued": return ("clock", "Next in line")
+        case "planning": return ("circle.dotted", "Planning")
+        case "working": return ("circle.lefthalf.filled", "Working")
+        case "blocked", "needs_you", "paused", "review": return ("hand.raised", "Needs you")
+        case "done": return ("checkmark.circle", "Done")
+        case "failed": return ("exclamationmark.circle", "Didn't finish")
+        default: return ("circle", "Not handed out")
+        }
+    }
+
+    static func resultText(_ thread: BotThread) -> String? {
+        let text = (thread.summary ?? thread.statusLine)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text?.isEmpty ?? true) ? nil : text
+    }
+
+    /// "Ask for changes": the person's text goes into the task thread's chat
+    /// session as a user message (`POST agent-sessions/:id/messages`), which
+    /// starts a new turn, so the thread goes back to working like any message.
+    static func sendChanges(_ thread: BotThread, _ text: String) async throws {
+        guard let sessionId = thread.currentSessionId else { throw APIError.invalidResponse }
+        try await BotModeClient.shared.sendUserMessage(sessionId: sessionId, text: text)
+    }
+
+    var body: some View {
+        let mark = Self.statusMark(status)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: mark.icon)
+                        .font(.system(size: 16))
+                        .foregroundColor(Color("TextTertiary"))
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(Color("TextPrimary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text([mark.text, estimateText].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Color("TextTertiary"))
+                if let result { section("Result", result) }
+                if !waits.isEmpty {
+                    section("Waits for", waits.map { "• \($0.title)" }.joined(separator: "\n"))
+                    section("Starts when", waits.map { "• \($0.title) \($0.approval ? "is approved" : "is done")" }.joined(separator: "\n"))
+                }
+                if awaitsApproval {
+                    HStack(spacing: 8) {
+                        Button(action: onApprove) { button("Approve", primary: true) }
+                            .buttonStyle(.plain).disabled(busy)
+                        Button { changes = ""; asking = true } label: { button("Ask for changes", primary: false) }
+                            .buttonStyle(.plain).disabled(busy)
+                    }
+                }
+                if canOpenThread {
+                    Button(action: onOpenThread) { button("Open thread", primary: false) }
+                        .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+        }
+        .background(Color("BgPrimary"))
+        .presentationDetents([.medium, .large])
+        .alert("Ask for changes", isPresented: $asking) {
+            TextField("What should change?", text: $changes)
+            Button("Cancel", role: .cancel) {}
+            Button("Send") {
+                let text = changes.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { onAskChanges(text) }
+            }
+        } message: {
+            Text("Your note goes to the thread and the work starts again.")
+        }
+    }
+
+    private func section(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextTertiary"))
+            Text(text)
+                .font(.system(size: 14))
+                .foregroundColor(Color("TextPrimary"))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func button(_ title: String, primary: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundColor(primary ? Color("BgPrimary") : Color("TextPrimary"))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(RoundedRectangle(cornerRadius: 10).fill(primary ? Color("TextPrimary") : Color("FillNeutral")))
+            .contentShape(Rectangle())
     }
 }
 
 // MARK: - Delegate
 
-/// The Delegate board on the phone (ProjectDelegate.tsx `phone`): one column
-/// at a time, "Assign to…" instead of drag, the bots with cost and load below.
+/// The Delegate view on the phone (work views): By worker (a section per
+/// worker, "Not handed out" on top) or List (a row per task). Calm cards: one
+/// grey status mark, title 2 lines, result 3 lines; tap opens the detail sheet.
+/// Short results get Approve on the card, documents get Review.
 struct ProjectDelegatePane: View {
     let projectId: String
 
     @ObservedObject private var store = BotModeStore.shared
     @EnvironmentObject private var navigator: BotNavigator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var board: DelegateBoard?
     @State private var threads: [BotThread] = []
     @State private var loadError: String?
     @State private var note: String?
-    @State private var column: Column = .todo
+    @State private var mode: Mode = .worker
+    @State private var detail: Card?
     @State private var newTask = ""
     @State private var estimate: Int?
     @State private var busy = false
+    @State private var namingFor: DelegateTask?
+    @State private var subagentName = "Researcher"
 
-    private enum Column: String, CaseIterable, Identifiable {
-        case todo, working, review, done
+    private enum Mode: String, CaseIterable, Identifiable {
+        case worker, list
         var id: String { rawValue }
-        var label: String {
-            switch self {
-            case .todo: return "To do"
-            case .working: return "Working"
-            case .review: return "Needs you"
-            case .done: return "Done"
-            }
-        }
-
-        /// delegate.ts delegateColumn.
-        static func of(_ status: String) -> Column? {
-            switch status {
-            case "queued": return .todo
-            case "planning", "working": return .working
-            case "blocked", "needs_you", "paused", "review": return .review
-            case "done", "failed": return .done
-            default: return nil
-            }
-        }
+        var title: String { self == .worker ? "By worker" : "List" }
     }
 
-    private struct Card: Identifiable {
+    /// One task or lane thread on the board.
+    struct Card: Identifiable {
         var task: DelegateTask? = nil
         var threadId: String? = nil
         let title: String
         var status: String? = nil
         let estimate: Int?
-        var botId: String? = nil
+        var workerId: String? = nil
+        var thread: BotThread? = nil
         var id: String { task?.id ?? threadId ?? title }
+
+        /// The result text the cards and the detail sheet show.
+        var resultText: String? {
+            let text = (thread?.summary ?? thread?.statusLine ?? task?.notes)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (text?.isEmpty ?? true) ? nil : text
+        }
+
+        var awaitsApproval: Bool { thread?.awaitsApproval ?? false }
     }
 
     private var now: Date { board.flatMap { BotTime.date($0.now) } ?? Date() }
 
-    private var cards: [Column: [Card]] {
-        guard let board else { return [:] }
-        var out: [Column: [Card]] = [:]
-        out[.todo] = board.tasks.map { Card(task: $0, title: $0.title, estimate: $0.estimateMin) }
-        var inLanes = Set<String>()
-        for bot in board.bots {
-            for item in bot.queue {
-                inLanes.insert(item.threadId)
-                guard let col = Column.of(item.status) else { continue }
-                out[col, default: []].append(Card(threadId: item.threadId, title: item.title, status: item.status,
-                                                  estimate: item.estimateMin, botId: bot.id))
-            }
-        }
-        // Needs you and Done also come from the project's threads (the board
-        // returns only open lane threads).
-        for thread in threads where thread.kind == "task" && !inLanes.contains(thread.id) {
-            guard let col = Column.of(thread.status), col == .review || col == .done else { continue }
-            out[col, default: []].append(Card(threadId: thread.id, title: thread.displayTitle, status: thread.status,
-                                              estimate: nil, botId: thread.botId))
+    private func card(_ item: DelegateLaneItem, worker: String) -> Card {
+        Card(threadId: item.threadId, title: item.title, status: item.status, estimate: item.estimateMin,
+             workerId: worker, thread: threads.first { $0.id == item.threadId })
+    }
+
+    /// Tasks nobody has yet.
+    private var unassigned: [Card] {
+        (board?.tasks ?? []).map { Card(task: $0, title: $0.title, estimate: $0.estimateMin) }
+    }
+
+    /// A worker's lane, plus its finished and waiting threads (the board
+    /// returns only open lane threads).
+    private func cards(for worker: DelegateWorker) -> [Card] {
+        let inLane = Set(worker.queue.map(\.threadId))
+        var out = worker.queue.map { card($0, worker: worker.id) }
+        for thread in threads where thread.kind == "task" && thread.botId == worker.id && !inLane.contains(thread.id) {
+            guard ["blocked", "needs_you", "paused", "review", "done", "failed"].contains(thread.status) || thread.awaitsApproval else { continue }
+            out.append(Card(threadId: thread.id, title: thread.displayTitle, status: thread.status, estimate: nil,
+                            workerId: worker.id, thread: thread))
         }
         return out
     }
+
+    private var team: [DelegateWorker] { (board?.allWorkers ?? []).filter(\.isOnTeam) }
 
     var body: some View {
         ScrollView {
@@ -471,14 +998,26 @@ struct ProjectDelegatePane: View {
                 if let board {
                     content(board)
                 } else if let loadError {
-                    ProjectInlineError(text: loadError) { Task { await load() } }
+                    ErrorRetryRow(message: loadError) { Task { await load() } }
                 } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
+                    ProjectFactorySkeleton(rows: 4, label: "Loading Delegate")
                 }
             }
             .padding(16)
         }
         .refreshable { await load() }
+        .sheet(item: $detail) { card in detailSheet(card) }
+        .alert("Name the new subagent", isPresented: Binding(get: { namingFor != nil }, set: { if !$0 { namingFor = nil } })) {
+            TextField("Researcher", text: $subagentName)
+            Button("Cancel", role: .cancel) { namingFor = nil }
+            Button("Start") {
+                let name = subagentName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let task = namingFor { assign(task, to: .startSubagent(name: name.isEmpty ? "Researcher" : name)) }
+                namingFor = nil
+            }
+        } message: {
+            Text("Al starts it and hands this task over.")
+        }
         .task {
             await load()
             while !Task.isCancelled {
@@ -492,7 +1031,7 @@ struct ProjectDelegatePane: View {
     @ViewBuilder
     private func content(_ board: DelegateBoard) -> some View {
         HStack {
-            Text(board.auto ? "New tasks go to whoever is free first" : "Tap Assign to hand a task to a bot")
+            Text(board.auto ? "New tasks go to whoever is free first" : "Tap Assign to hand a task to a worker")
                 .font(.system(size: 12.5))
                 .foregroundColor(Color("TextSecondary"))
             Spacer(minLength: 8)
@@ -501,38 +1040,258 @@ struct ProjectDelegatePane: View {
                 .disabled(busy)
             Text("Auto").font(.system(size: 12.5)).foregroundColor(Color("TextSecondary"))
         }
-        let all = cards
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(Column.allCases) { option in
-                    Button { column = option } label: {
-                        HStack(spacing: 5) {
-                            Text(option.label)
-                            Text("\(all[option]?.count ?? 0)").foregroundColor(Color("TextTertiary"))
-                        }
-                        .font(.system(size: 13, weight: column == option ? .medium : .regular))
-                        .foregroundColor(column == option ? Color("TextPrimary") : Color("TextSecondary"))
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 44)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(column == option ? Color("FillNeutral") : Color.clear))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
+        SlidingSegmented(items: Mode.allCases.map { .init(id: $0, title: $0.title) }, selection: $mode)
+        addRow
+        Group {
+            switch mode {
+            case .worker: byWorker(board)
+            case .list: list(board)
             }
         }
-        if column == .todo { addRow }
-        let list = all[column] ?? []
-        if list.isEmpty {
-            FriendlyInlineStateView(title: "Nothing here", art: .sheets)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-        }
-        ForEach(list) { card in cardRow(card, board: board) }
+        .transition(.opacity)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: mode)
         if let note {
             Text(note).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
         }
-        botsSection(board)
+        if let queued = board.queuedCostCents {
+            Text("≈ \(DelegateWords.cents(queued)) in lanes · estimate")
+                .font(.system(size: 11.5).monospacedDigit())
+                .foregroundColor(Color("TextTertiary"))
+        }
+    }
+
+    // MARK: By worker
+
+    @ViewBuilder
+    private func byWorker(_ board: DelegateBoard) -> some View {
+        let waiting = unassigned
+        if !waiting.isEmpty {
+            sectionHeader("Not handed out", detail: "\(waiting.count)")
+            ForEach(waiting) { card in cardView(card, board: board) }
+        }
+        if team.isEmpty {
+            if waiting.isEmpty {
+                FriendlyInlineStateView(title: "Nothing handed out yet", message: "Add a task, then hand it to a worker.", art: .sheets)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+            } else {
+                Text("Add a bot to this project to hand tasks to.")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Color("TextSecondary"))
+            }
+        }
+        ForEach(team) { worker in
+            workerHeader(worker)
+            let lane = cards(for: worker)
+            if lane.isEmpty {
+                Text("Nothing in this lane.")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Color("TextTertiary"))
+            }
+            ForEach(lane) { card in cardView(card, board: board) }
+        }
+    }
+
+    private func sectionHeader(_ title: String, detail: String) -> some View {
+        HStack {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextTertiary"))
+            Spacer()
+            Text(detail).font(.system(size: 12).monospacedDigit()).foregroundColor(Color("TextTertiary"))
+        }
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Kind label, load (running / in line) and cost ("your Claude plan").
+    private func workerHeader(_ worker: DelegateWorker) -> some View {
+        let lane = worker.lane
+        let running = worker.queue.filter { $0.status == "working" || $0.status == "planning" }.count
+        let inLine = worker.queue.filter { $0.status == "queued" }.count
+        let cost = worker.costBasis == "plan" ? "your \(worker.planName ?? "subscription") plan" : DelegateWords.costLine(lane)
+        return Button { navigator.open(.page(worker.id)) } label: {
+            HStack(spacing: 10) {
+                if let record = store.bot(worker.id) { BotAvatarView(bot: record, size: 26) }
+                VStack(alignment: .leading, spacing: 1) {
+                    BotNameText(store.bot(worker.id)?.botDisplayName ?? worker.name, size: 13.5)
+                    Text([worker.kindLabel, cost].compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color("TextTertiary"))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(DelegateWords.load(lane, now: now))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color("TextSecondary"))
+                    Text("\(running) running · \(inLine) in line")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundColor(Color("TextTertiary"))
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 8)
+    }
+
+    // MARK: List
+
+    @ViewBuilder
+    private func list(_ board: DelegateBoard) -> some View {
+        let all = unassigned + team.flatMap { cards(for: $0) }
+        if all.isEmpty {
+            FriendlyInlineStateView(title: "Nothing here", message: "Add a task to get started.", art: .sheets)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+        }
+        ForEach(all) { card in cardView(card, board: board, showWorker: true) }
+    }
+
+    // MARK: Cards
+
+    private func statusMark(_ status: String?) -> (icon: String, text: String) {
+        ProjectStepDetailSheet.statusMark(status)
+    }
+
+    @ViewBuilder
+    private func cardView(_ card: Card, board: DelegateBoard, showWorker: Bool = false) -> some View {
+        let mark = statusMark(card.status)
+        let worker = card.workerId.flatMap { id in board.allWorkers.first { $0.id == id } }
+        VStack(alignment: .leading, spacing: 0) {
+            Button { detail = card } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: mark.icon)
+                            .font(.system(size: 14))
+                            .foregroundColor(Color("TextTertiary"))
+                            .frame(width: 18, height: 20)
+                            .accessibilityHidden(true)
+                        Text(card.title)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(Color("TextPrimary"))
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(2)
+                    }
+                    if let result = card.resultText {
+                        Text(result)
+                            .font(.system(size: 12.5))
+                            .foregroundColor(Color("TextSecondary"))
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(3)
+                    }
+                    Text([mark.text, card.estimate.map(DelegateWords.minutes), showWorker ? worker?.name : nil]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color("TextTertiary"))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the details")
+            actions(card, board: board)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color("BgPanel")))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color("BorderSubtle"), lineWidth: 1))
+    }
+
+    /// Hybrid approval: a short result gets Approve here, anything longer gets
+    /// Review, which opens the detail sheet. Tasks nobody has yet get Assign.
+    @ViewBuilder
+    private func actions(_ card: Card, board: DelegateBoard) -> some View {
+        if let task = card.task {
+            HStack(spacing: 4) {
+                assignMenu(task, board: board)
+                Spacer()
+                ProjectIconButton(systemName: "trash", label: "Remove \(task.title)") { remove(task) }
+                    .disabled(busy)
+            }
+        } else if card.awaitsApproval {
+            HStack {
+                if card.thread?.resultKind == "short" {
+                    textAction("Approve") { approve(card) }
+                } else {
+                    textAction("Review") { detail = card }
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private func textAction(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .padding(.leading, -12)
+    }
+
+    private static let kindGroups: [(kind: String, title: String)] = [
+        ("bot", "Bots"), ("subagent", "Subagents of Al"), ("terminal", "Terminal agents"), ("vendor", "Vendor agents"),
+    ]
+
+    /// Grouped by kind; workers that can't take tasks show why, disabled.
+    private func assignMenu(_ task: DelegateTask, board: DelegateBoard) -> some View {
+        let workers = board.allWorkers
+        return Menu {
+            ForEach(Self.kindGroups, id: \.kind) { group in
+                let inGroup = workers.filter { $0.kindKey == group.kind }
+                if !inGroup.isEmpty {
+                    Section(group.title) {
+                        ForEach(inGroup) { worker in
+                            if worker.isAssignable {
+                                Button("\(worker.name) · \(DelegateWords.dropPreview(worker.lane, estimate: task.estimateMin, now: now))") {
+                                    assign(task, to: .worker(worker.id))
+                                }
+                            } else {
+                                Button("\(worker.name) · \(worker.unavailableReason ?? "Not available") ") {}
+                                    .disabled(true)
+                            }
+                        }
+                    }
+                }
+            }
+            if board.canStartSubagent == true {
+                Divider()
+                Button("Let Al start a new subagent") { subagentName = "Researcher"; namingFor = task }
+            }
+        } label: {
+            Text("Assign to…")
+                .font(.system(size: 12.5))
+                .foregroundColor(Color("TextPrimary"))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .disabled(busy || (workers.isEmpty && board.canStartSubagent != true))
+    }
+
+    // MARK: Detail sheet
+
+    private func titleOf(_ threadId: String) -> String {
+        threads.first { $0.id == threadId }?.displayTitle ?? "another step"
+    }
+
+    private func detailSheet(_ card: Card) -> some View {
+        let deps = card.thread?.dependsOn ?? []
+        return ProjectStepDetailSheet(
+            title: card.title, status: card.status, estimateText: card.estimate.map(DelegateWords.minutes),
+            result: card.resultText,
+            waits: deps.map { .init(title: titleOf($0), approval: card.thread?.dependencyConditions?[$0] == "approval") },
+            awaitsApproval: card.awaitsApproval, canOpenThread: card.threadId != nil, busy: busy,
+            onApprove: { approve(card); detail = nil },
+            onAskChanges: { text in askChanges(card, text); detail = nil },
+            onOpenThread: { openThread(card); detail = nil })
     }
 
     private var addRow: some View {
@@ -562,119 +1321,6 @@ struct ProjectDelegatePane: View {
         .padding(.leading, 12)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color("BgPanel")))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color("BorderSubtle"), lineWidth: 1))
-    }
-
-    private func chip(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 11))
-            .foregroundColor(Color("TextSecondary"))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color("FillNeutral")))
-    }
-
-    @ViewBuilder
-    private func cardRow(_ card: Card, board: DelegateBoard) -> some View {
-        let summary = VStack(alignment: .leading, spacing: 4) {
-            Text(card.title)
-                .font(.system(size: 13.5))
-                .foregroundColor(Color("TextPrimary"))
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
-                if card.status == "queued" { chip("Next in line") }
-                if let estimate = card.estimate { chip(DelegateWords.minutes(estimate)) }
-                Spacer(minLength: 0)
-                if let botId = card.botId, let bot = store.bot(botId) { BotAvatarView(bot: bot, size: 20) }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        Group {
-            if let task = card.task {
-                VStack(alignment: .leading, spacing: 0) {
-                    summary
-                    HStack(spacing: 4) {
-                        Menu {
-                            ForEach(board.bots) { bot in
-                                Button("\(bot.name) · \(DelegateWords.dropPreview(bot, estimate: task.estimateMin, now: now))") {
-                                    assign(task, to: bot)
-                                }
-                            }
-                        } label: {
-                            Text("Assign to…")
-                                .font(.system(size: 12.5))
-                                .foregroundColor(Color("TextPrimary"))
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .disabled(busy || board.bots.isEmpty)
-                        Spacer()
-                        ProjectIconButton(systemName: "trash", label: "Remove \(task.title)") { remove(task) }
-                            .disabled(busy)
-                    }
-                }
-            } else {
-                Button { openThread(card) } label: {
-                    summary
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color("BgPanel")))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color("BorderSubtle"), lineWidth: 1))
-    }
-
-    @ViewBuilder
-    private func botsSection(_ board: DelegateBoard) -> some View {
-        HStack {
-            Text("Bots").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
-            Spacer()
-            if let queued = board.queuedCostCents {
-                Text("≈ \(DelegateWords.cents(queued)) in lanes · estimate")
-                    .font(.system(size: 11.5).monospacedDigit())
-                    .foregroundColor(Color("TextTertiary"))
-            }
-        }
-        .padding(.top, 8)
-        if board.bots.isEmpty {
-            Text("Add a bot to this project to hand tasks to.")
-                .font(.system(size: 12.5))
-                .foregroundColor(Color("TextSecondary"))
-        }
-        ForEach(board.bots) { bot in
-            Button { navigator.open(.page(bot.id)) } label: { botRow(bot) }
-                .buttonStyle(.plain)
-        }
-    }
-
-    private func botRow(_ bot: DelegateBot) -> some View {
-        let load = DelegateWords.load(bot, now: now)
-        let active = bot.queue.filter { DelegateWords.isActive($0.status) }.count
-        return HStack(spacing: 10) {
-            if let record = store.bot(bot.id) { BotAvatarView(bot: record, size: 26) }
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    BotNameText(store.bot(bot.id)?.botDisplayName ?? bot.name, size: 13)
-                    if active > 0 {
-                        Text("\(active)").font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
-                    }
-                }
-                Text(DelegateWords.costLine(bot)).font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
-            }
-            Spacer(minLength: 4)
-            Text(load)
-                .font(.system(size: 11.5))
-                .foregroundColor(load == "Free" ? Theme.statusSuccess : Color("TextSecondary"))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color("FillNeutral")))
-        }
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
     }
 
     // MARK: Actions
@@ -718,6 +1364,20 @@ struct ProjectDelegatePane: View {
         }
     }
 
+    private func approve(_ card: Card) {
+        guard let thread = card.thread else { return }
+        run("Couldn't approve \(card.title). Try again.") {
+            try await ThreadsClient.shared.approveResult(threadId: thread.id, resultRevision: thread.resultRevision ?? 0)
+        }
+    }
+
+    private func askChanges(_ card: Card, _ text: String) {
+        guard let thread = card.thread else { return }
+        run("Couldn't send your changes. Try again.") {
+            try await ProjectStepDetailSheet.sendChanges(thread, text)
+        }
+    }
+
     private func addTask() {
         let title = newTask.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !busy else { return }
@@ -736,9 +1396,9 @@ struct ProjectDelegatePane: View {
         }
     }
 
-    private func assign(_ task: DelegateTask, to bot: DelegateBot) {
-        run("Couldn't hand \(task.title) to \(bot.name). Try again.") {
-            try await BotProjectClient.shared.assignDelegateTask(projectId: projectId, taskId: task.id, botId: bot.id)
+    private func assign(_ task: DelegateTask, to target: DelegateAssignTarget) {
+        run("Couldn't hand \(task.title) over. Try again.") {
+            try await BotProjectClient.shared.assignDelegateTask(projectId: projectId, taskId: task.id, to: target)
         }
     }
 
@@ -1109,7 +1769,7 @@ struct ProjectSettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            DockingTitleList(title: "Project settings", grouped: true) {
                 Section("Appearance") {
                     Button("Background") { appearanceOpen = true }
                         .foregroundColor(Color("TextPrimary"))
@@ -1132,6 +1792,7 @@ struct ProjectSettingsSheet: View {
             }
             .navigationTitle("Project settings")
             .navigationBarTitleDisplayMode(.inline)
+            .dockSheetBar(leadingText: true, trailingText: true)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

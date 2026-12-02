@@ -79,7 +79,10 @@ factory/engine/
   (`pane_queue`); hosted → a turn in the bot thread's Gizzi session; vendor →
   a vendor ticket; `channel:<threadId>` → the thread's channel relay. Hosted,
   vendor and channel go through allternit-api (`$ALLTERNIT_FACTORY_API_URL`,
-  or the `x-allternit-api-base` its proxy sends, as the calling user). Every
+  or the `x-allternit-api-base` its proxy sends, as the calling user).
+  allternit-api's `message_agent` sends to terminal bots through this route
+  (panes live only in this process) and names the bot or teammate it sends
+  for in `x-allternit-sender` (`agent:<id>` / `team:<id>`). Every
   send is recorded as mail plus a `factory.delivery` ledger event, and the
   `Delivery` says what really happened (`verified`, `queued`, `best_effort`,
   `read_only`, `failed`).

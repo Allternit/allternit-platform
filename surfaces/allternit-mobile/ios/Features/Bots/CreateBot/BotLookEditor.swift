@@ -109,7 +109,9 @@ final class BotLookModel: ObservableObject {
             busy = body["busy"] as? Bool ?? false
             blocked = body["blocked"] as? Bool ?? false
         case "height":
-            if let value = body["height"] as? Double, value > 0 { height = CGFloat(value) }
+            // N18: the web editor reports a different height per tab (Library, Describe, Photo, Initials).
+            // The sheet keeps the tallest it has seen, so switching tabs never resizes the preview.
+            if let value = body["height"] as? Double, value > 0, CGFloat(value) > height { height = CGFloat(value) }
         case "error":
             let message = body["message"] as? String ?? ""
             error = message.isEmpty ? nil : message

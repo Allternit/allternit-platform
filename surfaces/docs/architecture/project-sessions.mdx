@@ -1,0 +1,56 @@
+---
+title: Project session membership
+description: Shared project identity and safe session attachment across workspace surfaces.
+---
+
+<Warning>
+This contract accompanies the Unified Projects implementation. Source changes are under review. They are not yet available in a released runtime.
+</Warning>
+
+## Identity and scope
+
+A project groups work toward one goal. It can contain sessions from Chat, Code, Design and bot work. Existing server project IDs stay canonical. Existing mode and native IDs remain compatibility aliases. Matching names never cause an automatic merge.
+
+Project membership is separate from the session's engine workspace and file permissions. Attach and detach must preserve the session ID, history, model, origin surface, working directory and execution environment. Neither operation starts a turn, moves files, grants access or copies memory between projects.
+
+Appearance and pad keys retain their existing mode and native identity. A membership change does not discard saved covers, Styles, tiles or templates. See [Project appearance contracts](/architecture/project-appearance).
+
+## Runtime endpoints
+
+These routes use the existing authenticated `/api/v1` runtime boundary. Clients use the canonical server ID when it is available. The runtime must resolve supported legacy aliases without merging projects that only share a name. Stale membership comparisons must use the same identity rules.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/projects/:project_id/sessions` | `{ sessions: [...] }` with stable `sessionId`, `threadId` and `originSurface` |
+| POST | `/projects/:project_id/sessions/:session_id/attach` | `{ projectId, sessionId, threadId }` |
+| DELETE | `/projects/:project_id/sessions/:session_id` | Same identity fields, with `projectId: null` |
+
+An attach body can include `expectedProjectId`. An omitted field makes no claim about the previous membership. Explicit `null` means the caller expects no project. A string means the caller expects that canonical project ID. A stale expectation returns 409; the client must refresh rather than silently overwrite the newer membership.
+
+Repeated attachment to the same project is idempotent. Detach removes the association, not the session or its history. A dependency-linked thread cannot move to another project until its dependencies are resolved.
+
+## Ownership and active turns
+
+The runtime must authorize both the project and the session. Client-editable metadata is not proof of session ownership. Unknown or unowned resources return a non-disclosing not-found response. Writes use one database transaction.
+
+Attachment requires an idle session. A concurrent turn and a membership write share a lease so an idle check cannot race the next turn. An active session returns 409. A runtime that cannot establish a remote session's idle state must reject the change and direct the caller to its owning runtime.
+
+Clients show failure without moving the session optimistically. A failed request must keep the previous project selection. Signed-out clients cannot change membership. Runtime errors must remain visible and retryable.
+
+## Coordinator dependencies
+
+A result dependency and a human approval dependency are different conditions. Existing dependency edges keep result semantics for compatibility. An approval edge waits for explicit approval of the current saved result. A thread entering review does not count as approval.
+
+Independent running work must not hold back a dependent whose own prerequisites are complete. For example, when A and B run independently and C depends only on A, C becomes eligible when A finishes even if B is still running.
+
+The owner approves a saved result with `POST /api/v1/threads/:thread_id/approve-result`. Agent credentials cannot approve it. A changed result invalidates its previous approval, including changes made within the same timestamp second. Clients must refresh the result after a stale approval conflict.
+
+Each thread carries `resultRevision`, `approvedRevision` (the revision the owner approved, or null) and `needsApproval`. `needsApproval` is true when an approval edge points at the thread, the thread is in review or done with a summary, and the current revision is not approved. Clients show **Approve** from `needsApproval` and send the thread's `resultRevision`. A 403 means the request has no signed-in owner session.
+
+Restart recovery must preserve explicit blocked states and approval gates. It must not replay external side effects merely because a runtime restarted.
+
+## Surface consumers and verification
+
+Desktop, web, phone layout and the PWA share the workspace client. iOS and Android consume the same contract through their native clients. Gizzi exposes membership through its existing project commands and tools. The terminal keeps text views of the pad rather than adding graphical customization controls.
+
+The release checks must cover owner isolation, stale membership, repeated attachment, detach without deletion, active-turn races, origin and working-directory preservation, and A-to-C dependency release while unrelated B remains open. Test source does not prove a deployed route works; the build train verifies the implementation before release.
