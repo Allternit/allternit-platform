@@ -782,10 +782,28 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onOpenArtifact = { a ->
                                 page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = current)
                             },
-                            codeSessionBar = if (mode == ShellMode.Code) ({ barTitle: String ->
+                            codeSessionBar = if (mode == ShellMode.Code) (codeSessionBar@{ barTitle: String ->
                                 val sid = chat.currentSessionId
                                 var pins by remember(sid) { mutableStateOf(RailPinPrefs.pinned(context)) }
                                 val barScope = androidx.compose.runtime.rememberCoroutineScope()
+                                // 79: one Code header. With no session yet it is the regular Code header (the GIZZI CODE title, the same
+                                // top-right capsules, the round menu button), never a separate "New session" bar, so Terminal and back stay in it.
+                                if (sid == null) {
+                                    PhoneHeader(
+                                        title = "Code",
+                                        leading = shellMenuButton,
+                                        trailing = {
+                                            PhoneIconButton(
+                                                com.allternit.core.design.R.drawable.ph_list_checks, "Code sessions",
+                                                testTag = "codeSessionsButton", iconSize = 20,
+                                            ) { codeRoute = com.allternit.feature.code.CodeRoute.Overview }
+                                            com.allternit.feature.code.CodeTerminalSwitch { codeRoute = com.allternit.feature.code.CodeRoute.Terminal }
+                                            com.allternit.feature.artifacts.ModePagesButton()
+                                        },
+                                        titleContent = { com.allternit.core.design.GizziCodeWordmark(height = 15.dp) },
+                                    )
+                                    return@codeSessionBar
+                                }
                                 com.allternit.feature.code.CodeSessionBar(
                                     title = barTitle,
                                     sessionId = sid,
