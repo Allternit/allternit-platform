@@ -208,10 +208,9 @@ struct BotChatSessionView: View {
                             onOpenThreads: { deckTab = .threads },
                             onOpenTasks: { deckTab = .tasks })
                 // The Bot tab is the bot's own page, not a chat: only the
-                // deck stays, to switch back.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    deck.padding(.horizontal, 8)
-                }
+                // deck stays, to switch back. The tabs fit the width, so no
+                // sideways scroll.
+                deck.padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 16).fill(Color("BgPanel")))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color("BorderSubtle")))
@@ -420,11 +419,14 @@ struct BotChatSessionView: View {
 
     /// The thread's tabs (Desktop BotThreadTopDeck, item 64), in the tray
     /// above the composer card: the open thread · Threads · Tasks · Bot, each
-    /// with its icon, 13 pt, 2 pt apart.
+    /// with its icon, 13 pt, 2 pt apart. All four always fit on one line: the
+    /// open thread's tab shrinks and truncates (never under 60 pt), the other
+    /// three keep their size, so Bot is never cut off.
     private var deck: some View {
         let waiting = store.waitingCount(for: bot.id)
-        return HStack(spacing: 2) {
+        return DeckTabsFit(spacing: 2) {
             deckButton(.thread, label: deckThreadName, icon: { Image(systemName: "bubble.left") }, truncates: true)
+                .layoutValue(key: DeckTabShrinks.self, value: true)
             deckButton(.threads, label: "Threads", icon: { Image(systemName: "bubble.left.and.bubble.right") },
                        dot: waiting > 0 ? waiting : nil)
             deckButton(.tasks, label: "Tasks", icon: { Image(systemName: "checklist") }, meta: thread?.progressLabel)
@@ -446,7 +448,10 @@ struct BotChatSessionView: View {
                 Text(label)
                     .font(.system(size: 13, weight: on ? .semibold : .regular))
                     .lineLimit(1)
-                    .frame(maxWidth: truncates ? 96 : nil)
+                    .truncationMode(.tail)
+                    // The open thread's name: at most 120 pt, less when the row
+                    // is short of room (DeckTabsFit offers it what is left).
+                    .frame(maxWidth: truncates ? DeckTabsLayout.labelMax : nil, alignment: .leading)
                     .fixedSize(horizontal: !truncates, vertical: false)
                 if let meta {
                     Text(meta)
@@ -461,9 +466,11 @@ struct BotChatSessionView: View {
             .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .frame(minHeight: 28)
+            // 26 pt drawn, so the row clears the chip on the card's top
+            // border; the touch area still reaches 44 pt tall.
+            .frame(minHeight: 26)
             .background(RoundedRectangle(cornerRadius: 8).fill(on ? Color("BorderStrong") : .clear))
-            .contentShape(Rectangle())
+            .contentShape(DeckTabHitShape())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? [.isSelected] : [])
@@ -712,6 +719,81 @@ struct KeepsSwipeBack: UIViewControllerRepresentable {
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             (navigationController?.viewControllers.count ?? 0) > 1
         }
+    }
+}
+
+// MARK: - Deck tabs fit
+
+/// Marks the one deck tab that gives way when the row is short of room.
+private struct DeckTabShrinks: LayoutValueKey {
+    static let defaultValue = false
+}
+
+/// The bot thread's tabs on one line that always fits the width offered:
+/// every tab at its own size, except the one marked `DeckTabShrinks`, which
+/// gets what is left (never under `shrinkMin`), so its label truncates and
+/// the tabs after it (Bot last) are never cut off.
+private struct DeckTabsLayout: Layout {
+    static let shrinkMin: CGFloat = 60
+    static let labelMax: CGFloat = 120
+    var spacing: CGFloat
+    /// The width to fit when the parent offers none (a sideways ScrollView).
+    var fallbackWidth: CGFloat?
+
+    private func widths(_ proposal: ProposedViewSize, _ subviews: Subviews) -> [CGFloat] {
+        var widths = subviews.map { $0.sizeThatFits(.unspecified).width }
+        guard let shrink = subviews.firstIndex(where: { $0[DeckTabShrinks.self] }) else { return widths }
+        let offered = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? fallbackWidth
+        guard let offered else { return widths }
+        let gaps = spacing * CGFloat(max(0, subviews.count - 1))
+        let others = widths.indices.filter { $0 != shrink }.reduce(CGFloat(0)) { $0 + widths[$1] }
+        widths[shrink] = min(widths[shrink], max(Self.shrinkMin, offered - gaps - others))
+        return widths
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let widths = widths(proposal, subviews)
+        let height = zip(subviews, widths)
+            .map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
+            .max() ?? 0
+        let gaps = spacing * CGFloat(max(0, subviews.count - 1))
+        return CGSize(width: widths.reduce(0, +) + gaps, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        // Placed by the width actually given, which is what sizeThatFits returned.
+        let widths = widths(ProposedViewSize(width: bounds.width, height: bounds.height), subviews)
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths) {
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: width, height: nil))
+            x += width + spacing
+        }
+    }
+}
+
+/// `DeckTabsLayout` wherever the tray puts it: a fixed-width tray offers the
+/// width; a sideways ScrollView offers none, so the row fits the scroll
+/// view's visible width less the padding either side of the row.
+private struct DeckTabsFit<Content: View>: View {
+    var spacing: CGFloat
+    @ViewBuilder let content: () -> Content
+    @State private var scrollWidth: CGFloat? = nil
+
+    var body: some View {
+        DeckTabsLayout(spacing: spacing, fallbackWidth: scrollWidth) { content() }
+            .onGeometryChange(for: CGFloat?.self) { proxy in
+                // In this view's space: minX is minus the row's leading inset.
+                guard let visible = proxy.bounds(of: .scrollView) else { return nil }
+                return visible.width - 2 * max(0, -visible.minX)
+            } action: { scrollWidth = $0 }
+    }
+}
+
+/// A deck tab's touch area: its own width, at least 44 pt tall.
+private struct DeckTabHitShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: -max(0, (44 - rect.height) / 2)))
     }
 }
 
