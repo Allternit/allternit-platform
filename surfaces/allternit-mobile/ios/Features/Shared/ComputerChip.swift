@@ -236,9 +236,14 @@ final class ComputerChipStore: ObservableObject {
 
 /// The chip's place above a composer. Always in the tree (so its sheets stay
 /// up while the state moves); it draws nothing when there is nothing to say.
-/// `dismissible` is false where the composer has no + to fold into.
+/// `dismissible` shows the ✕; `foldsOnTapOff` folds the chip into the dot on
+/// + when the person taps anywhere off it (item 57). Both are false only
+/// where the composer has no + to fold into. The Bots launchpad hosts the
+/// slot outside its composer with no ✕, but its composer has a +, so a tap
+/// off still folds the chip there.
 struct ComputerChipSlot: View {
     var dismissible = true
+    var foldsOnTapOff = true
 
     @ObservedObject private var store = ComputerChipStore.shared
     @ReducedMotion private var reduceMotion
@@ -248,7 +253,7 @@ struct ComputerChipSlot: View {
     @State private var keyboardUp = false
 
     private var visible: Bool {
-        store.state.kind != .none && !(dismissible && store.showsDot) && !keyboardUp
+        store.state.kind != .none && !((dismissible || foldsOnTapOff) && store.showsDot) && !keyboardUp
     }
 
     private var animation: Animation { Motion.pick(Motion.deck, reduced: reduceMotion) }
@@ -275,11 +280,22 @@ struct ComputerChipSlot: View {
                         withAnimation(animation) { store.dismiss() }
                     }
                 )
+                .background {
+                    if foldsOnTapOff {
+                        ChipTapOff {
+                            withAnimation(animation) { store.dismiss() }
+                        }
+                    }
+                }
                 .padding(.bottom, 8)
                 .transition(chipTransition)
             }
         }
         .frame(maxWidth: .infinity)
+        // Drawn above the composer that follows it, so the composer's top
+        // fade (the Bots launchpad's blurred band reaches 34 pt above its
+        // To: row) never washes out the chip's bottom edge (item 57).
+        .zIndex(1)
         .animation(animation, value: store.state)
         .animation(animation, value: keyboardUp)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
@@ -347,9 +363,67 @@ struct ComputerChipView: View {
         .padding(.trailing, 2)
         .frame(minHeight: 44)
         .glassSurface(cornerRadius: 16)
+        // A full 1 pt outline, so the bottom edge reads over any backdrop.
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color("BorderSubtle"), lineWidth: 1)
+        )
         .accessibilityElement(children: .contain)
         .accessibilityLabel(state.text)
     }
+}
+
+/// Tap off the chip: a tap anywhere in the window outside the chip's frame
+/// folds it (item 57). The recognizer sits on the window while the chip
+/// shows, never cancels or delays touches (the tapped button or row still
+/// works), and ignores taps while a sheet or popover is up over the page.
+private struct ChipTapOff: UIViewRepresentable {
+    let onTapOff: () -> Void
+
+    func makeUIView(context: Context) -> ChipTapOffView {
+        let view = ChipTapOffView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.onTapOff = onTapOff
+        return view
+    }
+
+    func updateUIView(_ view: ChipTapOffView, context: Context) {
+        view.onTapOff = onTapOff
+    }
+}
+
+final class ChipTapOffView: UIView, UIGestureRecognizerDelegate {
+    var onTapOff: (() -> Void)?
+    private var tap: UITapGestureRecognizer?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let tap { tap.view?.removeGestureRecognizer(tap) }
+        tap = nil
+        guard let window else { return }
+        let recognizer = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        recognizer.cancelsTouchesInView = false
+        recognizer.delaysTouchesBegan = false
+        recognizer.delaysTouchesEnded = false
+        recognizer.delegate = self
+        window.addGestureRecognizer(recognizer)
+        tap = recognizer
+    }
+
+    @objc private func tapped() { onTapOff?() }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let window, touch.window === window else { return false }
+        // A sheet or popover is up: its taps are not taps off the chip.
+        if window.rootViewController?.presentedViewController != nil { return false }
+        return !bounds.contains(touch.location(in: self))
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool { true }
 }
 
 /// The dot on the composer's + while the chip is folded away. Sits in the
