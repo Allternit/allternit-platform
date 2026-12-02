@@ -19,6 +19,21 @@
               "type": "string",
               "maxLength": 16000
             },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
             "template": {
               "type": "string",
               "const": "quick-answer"
@@ -60,6 +75,21 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
             },
             "template": {
               "type": "string",
@@ -130,6 +160,21 @@
               "type": "string",
               "maxLength": 16000
             },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
             "template": {
               "type": "string",
               "const": "decision"
@@ -188,6 +233,21 @@
               "type": "string",
               "maxLength": 16000
             },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
             "template": {
               "type": "string",
               "const": "plan"
@@ -242,6 +302,21 @@
               "type": "string",
               "maxLength": 16000
             },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
             "template": {
               "type": "string",
               "const": "how-to"
@@ -292,6 +367,21 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
             },
             "template": {
               "type": "string",
@@ -348,6 +438,21 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
             },
             "template": {
               "type": "string",
@@ -422,6 +527,21 @@
               "type": "string",
               "maxLength": 16000
             },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
             "template": {
               "type": "string",
               "const": "research-brief"
@@ -491,6 +611,21 @@
               "type": "string",
               "maxLength": 16000
             },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
             "template": {
               "type": "string",
               "const": "table"
@@ -546,7 +681,7 @@
                         "type": "string"
                       },
                       "additionalProperties": {
-                        "$ref": "#/$defs/__schema0"
+                        "$ref": "#/$defs/__schema1"
                       }
                     },
                     "rowsPath": {
@@ -597,6 +732,21 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
             },
             "template": {
               "type": "string",
@@ -668,6 +818,21 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
             },
             "template": {
               "type": "string",
@@ -887,6 +1052,21 @@
               "type": "string",
               "maxLength": 16000
             },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
             "template": {
               "type": "string",
               "const": "calculator"
@@ -947,7 +1127,7 @@
                         "maxLength": 240
                       },
                       "value": {
-                        "$ref": "#/$defs/__schema1"
+                        "$ref": "#/$defs/__schema2"
                       },
                       "format": {
                         "type": "string",
@@ -1004,10 +1184,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "metric-grid"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1016,6 +1192,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "metric-grid"
             },
             "data": {
               "type": "object",
@@ -1064,8 +1259,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1077,10 +1272,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "fact-sheet"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1089,6 +1280,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "fact-sheet"
             },
             "data": {
               "type": "object",
@@ -1149,8 +1359,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1162,10 +1372,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "progress-tracker"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1174,6 +1380,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "progress-tracker"
             },
             "data": {
               "type": "object",
@@ -1223,8 +1448,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1236,10 +1461,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "timeline"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1248,6 +1469,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "timeline"
             },
             "data": {
               "type": "object",
@@ -1296,8 +1536,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1309,10 +1549,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "code-explanation"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1321,6 +1557,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "code-explanation"
             },
             "data": {
               "type": "object",
@@ -1358,8 +1613,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1371,10 +1626,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "source-list"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1383,6 +1634,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "source-list"
             },
             "data": {
               "type": "object",
@@ -1424,8 +1694,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1437,10 +1707,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "image-gallery"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1449,6 +1715,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "image-gallery"
             },
             "data": {
               "type": "object",
@@ -1504,8 +1789,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1517,10 +1802,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "tabbed-report"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1529,6 +1810,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "tabbed-report"
             },
             "data": {
               "type": "object",
@@ -1602,8 +1902,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1615,10 +1915,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "faq"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1627,6 +1923,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "faq"
             },
             "data": {
               "type": "object",
@@ -1663,8 +1978,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1676,10 +1991,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "alert"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1688,6 +1999,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "alert"
             },
             "data": {
               "type": "object",
@@ -1731,8 +2061,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1744,10 +2074,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "option-grid"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1756,6 +2082,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "option-grid"
             },
             "data": {
               "type": "object",
@@ -1799,8 +2144,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1812,10 +2157,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "evidence-quote"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1824,6 +2165,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "evidence-quote"
             },
             "data": {
               "type": "object",
@@ -1857,8 +2217,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -1870,10 +2230,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "weather"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -1882,6 +2238,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "weather"
             },
             "data": {
               "type": "object",
@@ -1994,8 +2369,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2007,10 +2382,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "stock"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2019,6 +2390,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "stock"
             },
             "data": {
               "type": "object",
@@ -2092,8 +2482,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2105,10 +2495,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "task-approval"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2117,6 +2503,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "task-approval"
             },
             "data": {
               "type": "object",
@@ -2159,8 +2564,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2172,10 +2577,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "itinerary"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2184,6 +2585,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "itinerary"
             },
             "data": {
               "type": "object",
@@ -2263,8 +2683,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2276,10 +2696,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "flight-options"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2288,6 +2704,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "flight-options"
             },
             "data": {
               "type": "object",
@@ -2355,8 +2790,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2368,10 +2803,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "boarding-pass"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2380,6 +2811,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "boarding-pass"
             },
             "data": {
               "type": "object",
@@ -2434,8 +2884,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2447,10 +2897,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "baggage-tracker"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2459,6 +2905,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "baggage-tracker"
             },
             "data": {
               "type": "object",
@@ -2519,8 +2984,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2532,10 +2997,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "seat-map"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2544,6 +3005,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "seat-map"
             },
             "data": {
               "type": "object",
@@ -2596,8 +3076,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2609,10 +3089,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "loyalty-summary"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2621,6 +3097,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "loyalty-summary"
             },
             "data": {
               "type": "object",
@@ -2669,8 +3164,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2682,10 +3177,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "hotel-options"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2694,6 +3185,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "hotel-options"
             },
             "data": {
               "type": "object",
@@ -2758,8 +3268,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2771,10 +3281,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "restaurant-results"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2783,6 +3289,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "restaurant-results"
             },
             "data": {
               "type": "object",
@@ -2842,8 +3367,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2855,10 +3380,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "reading-list"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2867,6 +3388,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "reading-list"
             },
             "data": {
               "type": "object",
@@ -2914,8 +3454,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -2927,10 +3467,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "transaction-ledger"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -2939,6 +3475,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "transaction-ledger"
             },
             "data": {
               "type": "object",
@@ -3000,8 +3555,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3013,10 +3568,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "spending-breakdown"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3025,6 +3576,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "spending-breakdown"
             },
             "data": {
               "type": "object",
@@ -3080,8 +3650,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3093,10 +3663,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "budget-usage"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3105,6 +3671,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "budget-usage"
             },
             "data": {
               "type": "object",
@@ -3160,8 +3745,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3173,10 +3758,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "income-expenses"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3185,6 +3766,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "income-expenses"
             },
             "data": {
               "type": "object",
@@ -3227,8 +3827,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3240,10 +3840,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "product-grid"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3252,6 +3848,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "product-grid"
             },
             "data": {
               "type": "object",
@@ -3318,8 +3933,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3331,10 +3946,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "trading-list"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3343,6 +3954,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "trading-list"
             },
             "data": {
               "type": "object",
@@ -3404,8 +4034,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3417,10 +4047,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "inventory-risk"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3429,6 +4055,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "inventory-risk"
             },
             "data": {
               "type": "object",
@@ -3489,8 +4134,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3502,10 +4147,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "shipment-tracker"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3514,6 +4155,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "shipment-tracker"
             },
             "data": {
               "type": "object",
@@ -3586,8 +4246,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3599,10 +4259,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "exception-board"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3611,6 +4267,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "exception-board"
             },
             "data": {
               "type": "object",
@@ -3675,8 +4350,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3688,10 +4363,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "tradeoff-table"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3700,6 +4371,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "tradeoff-table"
             },
             "data": {
               "type": "object",
@@ -3757,8 +4447,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3770,10 +4460,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "people-directory"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3782,6 +4468,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "people-directory"
             },
             "data": {
               "type": "object",
@@ -3837,8 +4542,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3850,10 +4555,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "team-breakdown"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3862,6 +4563,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "team-breakdown"
             },
             "data": {
               "type": "object",
@@ -3911,8 +4631,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -3924,10 +4644,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "executive-brief"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -3936,6 +4652,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "executive-brief"
             },
             "data": {
               "type": "object",
@@ -4008,8 +4743,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4021,10 +4756,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "initiative-tracker"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4033,6 +4764,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "initiative-tracker"
             },
             "data": {
               "type": "object",
@@ -4100,8 +4850,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4113,10 +4863,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "deal-pipeline"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4125,6 +4871,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "deal-pipeline"
             },
             "data": {
               "type": "object",
@@ -4199,8 +4964,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4212,10 +4977,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "deal-brief"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4224,6 +4985,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "deal-brief"
             },
             "data": {
               "type": "object",
@@ -4284,8 +5064,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4297,10 +5077,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "account-research"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4309,6 +5085,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "account-research"
             },
             "data": {
               "type": "object",
@@ -4396,8 +5191,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4409,10 +5204,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "followup-review"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4421,6 +5212,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "followup-review"
             },
             "data": {
               "type": "object",
@@ -4459,8 +5269,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4472,10 +5282,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "sentiment-split"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4484,6 +5290,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "sentiment-split"
             },
             "data": {
               "type": "object",
@@ -4541,8 +5366,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4554,10 +5379,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "argument-map"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4566,6 +5387,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "argument-map"
             },
             "data": {
               "type": "object",
@@ -4621,8 +5461,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4634,10 +5474,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "social-posts"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4646,6 +5482,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "social-posts"
             },
             "data": {
               "type": "object",
@@ -4693,8 +5548,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4706,10 +5561,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "pdf-analysis"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4718,6 +5569,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "pdf-analysis"
             },
             "data": {
               "type": "object",
@@ -4774,8 +5644,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4787,10 +5657,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "repo-review"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4799,6 +5665,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "repo-review"
             },
             "data": {
               "type": "object",
@@ -4863,8 +5748,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4876,10 +5761,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "agent-roster"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4888,6 +5769,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "agent-roster"
             },
             "data": {
               "type": "object",
@@ -4936,8 +5836,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -4949,10 +5849,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "tool-run"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -4961,6 +5857,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "tool-run"
             },
             "data": {
               "type": "object",
@@ -5020,8 +5935,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5033,10 +5948,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "build-report"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5045,6 +5956,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "build-report"
             },
             "data": {
               "type": "object",
@@ -5108,8 +6038,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5121,10 +6051,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "pull-request"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5133,6 +6059,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "pull-request"
             },
             "data": {
               "type": "object",
@@ -5166,8 +6111,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5179,10 +6124,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "deployment-report"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5191,6 +6132,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "deployment-report"
             },
             "data": {
               "type": "object",
@@ -5256,8 +6216,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5269,10 +6229,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "incident-report"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5281,6 +6237,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "incident-report"
             },
             "data": {
               "type": "object",
@@ -5348,8 +6323,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5361,10 +6336,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "connector-health"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5373,6 +6344,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "connector-health"
             },
             "data": {
               "type": "object",
@@ -5421,8 +6411,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5434,10 +6424,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "capability-audit"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5446,6 +6432,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "capability-audit"
             },
             "data": {
               "type": "object",
@@ -5503,8 +6508,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5516,10 +6521,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "permissions-review"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5528,6 +6529,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "permissions-review"
             },
             "data": {
               "type": "object",
@@ -5585,8 +6605,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5598,10 +6618,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "invoice-review"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5610,6 +6626,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "invoice-review"
             },
             "data": {
               "type": "object",
@@ -5670,8 +6705,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5683,10 +6718,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "quote-review"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5695,6 +6726,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "quote-review"
             },
             "data": {
               "type": "object",
@@ -5746,8 +6796,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5759,10 +6809,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "task-board"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5771,6 +6817,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "task-board"
             },
             "data": {
               "type": "object",
@@ -5833,8 +6898,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5846,10 +6911,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "workflow-run"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5858,6 +6919,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "workflow-run"
             },
             "data": {
               "type": "object",
@@ -5917,8 +6997,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -5930,10 +7010,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "session-handoff"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -5942,6 +7018,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "session-handoff"
             },
             "data": {
               "type": "object",
@@ -5990,8 +7085,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6003,10 +7098,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "cost-breakdown"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6015,6 +7106,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "cost-breakdown"
             },
             "data": {
               "type": "object",
@@ -6070,8 +7180,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6083,10 +7193,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "design-review"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6095,6 +7201,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "design-review"
             },
             "data": {
               "type": "object",
@@ -6178,8 +7303,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6191,10 +7316,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "media-shotlist"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6203,6 +7324,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "media-shotlist"
             },
             "data": {
               "type": "object",
@@ -6262,8 +7402,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6275,10 +7415,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "decision-log"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6287,6 +7423,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "decision-log"
             },
             "data": {
               "type": "object",
@@ -6335,8 +7490,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6348,10 +7503,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "source-verification"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6360,6 +7511,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "source-verification"
             },
             "data": {
               "type": "object",
@@ -6407,8 +7577,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6420,10 +7590,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "goal-tracker"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6432,6 +7598,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "goal-tracker"
             },
             "data": {
               "type": "object",
@@ -6480,8 +7665,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6493,10 +7678,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "knowledge-map"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6505,6 +7686,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "knowledge-map"
             },
             "data": {
               "type": "object",
@@ -6572,8 +7772,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6585,10 +7785,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "file-browser"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6597,6 +7793,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "file-browser"
             },
             "data": {
               "type": "object",
@@ -6645,8 +7860,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6658,10 +7873,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "trend-comparison"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6670,6 +7881,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "trend-comparison"
             },
             "data": {
               "type": "object",
@@ -6723,8 +7953,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6736,10 +7966,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "calendar-agenda"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6748,6 +7974,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "calendar-agenda"
             },
             "data": {
               "type": "object",
@@ -6815,8 +8060,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6828,10 +8073,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "time-zones"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6840,6 +8081,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "time-zones"
             },
             "data": {
               "type": "object",
@@ -6908,8 +8168,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -6921,10 +8181,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "conversion"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -6933,6 +8189,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "conversion"
             },
             "data": {
               "type": "object",
@@ -7039,8 +8314,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -7052,10 +8327,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "link-preview"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -7064,6 +8335,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "link-preview"
             },
             "data": {
               "type": "object",
@@ -7116,8 +8406,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -7129,10 +8419,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "places"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -7141,6 +8427,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "places"
             },
             "data": {
               "type": "object",
@@ -7223,8 +8528,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -7236,10 +8541,6 @@
               "type": "number",
               "const": 1
             },
-            "template": {
-              "type": "string",
-              "const": "writing"
-            },
             "title": {
               "type": "string",
               "minLength": 1,
@@ -7248,6 +8549,25 @@
             "summary": {
               "type": "string",
               "maxLength": 16000
+            },
+            "app": {
+              "$ref": "#/$defs/AnswerAppRegion"
+            },
+            "answerLine": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "actions": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AnswerAction"
+              }
+            },
+            "template": {
+              "type": "string",
+              "const": "writing"
             },
             "data": {
               "type": "object",
@@ -7311,8 +8631,8 @@
           },
           "required": [
             "version",
-            "template",
             "title",
+            "template",
             "data"
           ],
           "additionalProperties": false
@@ -7321,6 +8641,50 @@
     }
   ],
   "$defs": {
+    "AnswerAppRegion": {
+      "type": "object",
+      "properties": {
+        "serverId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9._:-]{0,127}$"
+        },
+        "resourceUri": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^ui:\\/\\/\\S+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "toolName": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9._\\/-]{0,127}$"
+        },
+        "toolInput": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 160,
+          "maximum": 480
+        }
+      },
+      "required": [
+        "serverId",
+        "resourceUri",
+        "title"
+      ],
+      "additionalProperties": false,
+      "id": "AnswerAppRegion"
+    },
     "__schema0": {
       "anyOf": [
         {
@@ -7352,7 +8716,100 @@
         }
       ]
     },
+    "AnswerAction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,39}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "primary",
+            "later",
+            "dismiss",
+            "edit",
+            "open"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "mutation",
+            "reply",
+            "inbox"
+          ]
+        },
+        "serverId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9._:-]{0,127}$"
+        },
+        "tool": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9._\\/-]{0,127}$"
+        },
+        "args": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        "contentHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "role",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "id": "AnswerAction"
+    },
     "__schema1": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema1"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema1"
+          }
+        }
+      ]
+    },
+    "__schema2": {
       "anyOf": [
         {
           "anyOf": [
@@ -7387,10 +8844,10 @@
               ]
             },
             "left": {
-              "$ref": "#/$defs/__schema1"
+              "$ref": "#/$defs/__schema2"
             },
             "right": {
-              "$ref": "#/$defs/__schema1"
+              "$ref": "#/$defs/__schema2"
             }
           },
           "required": [
