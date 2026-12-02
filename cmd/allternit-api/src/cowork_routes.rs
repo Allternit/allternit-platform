@@ -3603,6 +3603,7 @@ mod tests {
              CREATE TABLE bot_threads (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, project_id TEXT);
              CREATE TABLE project_bots (project_id TEXT NOT NULL, bot_id TEXT NOT NULL);
              CREATE TABLE project_messages (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id TEXT NOT NULL);
+             CREATE TABLE agents (id TEXT PRIMARY KEY, user_id TEXT, type TEXT, parent_agent_id TEXT);
              INSERT INTO cowork_projects (id, user_id, title, metadata) VALUES ('w1','u1','Site','{\"workspace\":{\"key\":\"code-a\",\"directory\":\"/secret\"}}');",
         )
         .unwrap();
@@ -3625,6 +3626,8 @@ mod tests {
              CREATE TABLE bot_threads (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, project_id TEXT);
              CREATE TABLE project_bots (project_id TEXT NOT NULL, bot_id TEXT NOT NULL);
              CREATE TABLE project_messages (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id TEXT NOT NULL);
+             CREATE TABLE agents (id TEXT PRIMARY KEY, user_id TEXT, type TEXT, parent_agent_id TEXT);
+             INSERT INTO agents VALUES ('w1','u1','project-subagent','project-worker-p1'), ('w2','u1','project-subagent','project-worker-p2');
              INSERT INTO cowork_projects (id, user_id) VALUES ('p1','u1'), ('p2','u1');
              INSERT INTO bot_threads VALUES ('t1','u1','p1'), ('t2','u1','p2');
              INSERT INTO project_bots VALUES ('p1','b1'), ('p2','b1');
@@ -3639,6 +3642,8 @@ mod tests {
         assert_eq!(one("SELECT COUNT(*) FROM bot_threads WHERE project_id='p2'"), 1, "other project untouched");
         assert_eq!(one("SELECT COUNT(*) FROM project_bots"), 1);
         assert_eq!(one("SELECT COUNT(*) FROM project_messages"), 1);
+        assert_eq!(one("SELECT COUNT(*) FROM agents WHERE id = 'w2'"), 1, "only the deleted project's workers go");
+        assert_eq!(one("SELECT COUNT(*) FROM agents"), 1);
     }
 
     fn normalize(s: &str) -> Option<ApprovalOutcome> {

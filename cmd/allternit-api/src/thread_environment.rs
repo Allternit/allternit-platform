@@ -186,6 +186,16 @@ mod tests {
             std::env::temp_dir().join(format!("allternit-thread-env-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let state = crate::test_helpers::app_state(&dir).await;
+        // bot_threads.bot_id references agents(id).
+        state
+            .db
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('scout', 'owner', 'scout', 'm', 'p', 1, '{}')",
+                params![],
+            )
+            .unwrap();
         state
             .db
             .connect()

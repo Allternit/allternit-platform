@@ -1396,6 +1396,7 @@ mod tests {
             username: Some("Scout".into()),
             icon_url: Some("https://cdn.example/avatar.png".into()),
             files: vec![],
+            blocks: None,
         };
         assert_eq!(
             build_post_message(&body),

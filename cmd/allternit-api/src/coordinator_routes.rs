@@ -2505,14 +2505,16 @@ mod tests {
             "action": "plan", "reply": "One thread for both.",
             "steps": [{"key": "a", "title": "Price the plans", "bot": "Scout", "fromMessages": [1, 2]}]
         }).to_string());
-        let window = Window { quiet: std::time::Duration::from_millis(150), max: std::time::Duration::from_secs(2), max_messages: 8 };
+        // Wide enough that a loaded test run (the whole crate in parallel) can't close the batch
+        // between the two posts; the batch still closes on quiet well inside the poll below.
+        let window = Window { quiet: std::time::Duration::from_millis(1500), max: std::time::Duration::from_secs(5), max_messages: 8 };
         let (m1, b1) = enqueue(&state.db, rt.clone(), "u", "p1", "price the plans", None, window).await.unwrap();
         assert_eq!(m1["payload"]["batch"], "pending");
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let (_, b2) = enqueue(&state.db, rt.clone(), "u", "p1", "and the annual discount", None, window).await.unwrap();
         assert_eq!(b1, b2, "the second message joins the open batch");
         let mut rows = vec![];
-        for _ in 0..100 {
+        for _ in 0..200 {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             rows = project_rows(&state);
             if rows.iter().any(|(_, p)| p["kind"] == "fanout") { break; }

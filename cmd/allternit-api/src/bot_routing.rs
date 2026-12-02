@@ -1243,6 +1243,12 @@ mod tests {
         // A plain (non-bot) agent of the same user is never on the roster.
         conn.execute("INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('plain', 'user-a', 'plain', 'm', 'p', 0, '{}')", [])
             .unwrap();
+        // Hand-offs land in a project the caller owns (canonical_project), and only chats with an
+        // authenticated owner record become standing threads (project_session_memberships, V313).
+        conn.execute("INSERT INTO cowork_projects (id, user_id, title) VALUES ('proj-1', 'user-a', 'Launch')", []).unwrap();
+        for (session, owner) in [("s-main", "user-a"), ("s-other", "user-b")] {
+            crate::project_session_routes::register_owner(&state.db, session, owner).unwrap();
+        }
         state.db.set_session_metadata("s-main", &json!({"isBot": true, "agentId": "main", "botCanonicalFor": "main", "projectId": "proj-1"})).unwrap();
         state.db.set_session_metadata("s-plain", &json!({"sessionMode": "agent"})).unwrap();
         state.db.set_session_metadata("s-chat", &json!({"sessionMode": "agent", "agentId": "main", "mainBotChat": true, "originSurface": "chat"})).unwrap();

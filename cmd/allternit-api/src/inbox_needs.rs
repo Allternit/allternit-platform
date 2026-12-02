@@ -557,10 +557,19 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
         let meta: Value = meta.and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null);
         if let Some(a) = meta["approvalId"].as_str().filter(|a| !a.is_empty()) {
             staged.push(format!("approval:{a}"));
+            // Its kernel mirror (every gateway approval opens one) is the same decision too.
+            if let Ok(Some(rid)) = conn
+                .query_row("SELECT kernel_request_id FROM gateway_approvals WHERE id = ?1 AND owner = ?2", params![a, user_id], |r| r.get::<_, Option<String>>(0))
+                .optional()
+                .map(Option::flatten)
+            {
+                staged.push(format!("{KERNEL_ID_PREFIX}{rid}"));
+            }
         }
         out.push(ready_item(&id, &bot, &bot_name, &title, &body, &meta, &at));
     }
-    // A gateway approval that stages a ready draft's write shows once, as the draft.
+    // A gateway approval that stages a ready draft's write shows once, as the draft (not also as
+    // its `approval` row or its `kernel_approval` mirror).
     if !staged.is_empty() {
         out.retain(|i| i["kind"] == READY_KIND || !staged.iter().any(|s| i["id"] == s.as_str()));
     }
