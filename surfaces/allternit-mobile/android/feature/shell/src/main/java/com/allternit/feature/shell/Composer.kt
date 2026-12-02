@@ -1241,18 +1241,21 @@ internal fun CodeLaunchComposer(
             // B1: the context meter on the rule, left; the model and This computer on the right.
             com.allternit.feature.code.CodeUsageMeter(planFraction, actions.onUsage)
             DashedRule(border, Modifier.weight(1f))
-            Row(
-                Modifier
-                    .heightIn(min = 36.dp)
-                    .testTag("codeModelChip")
-                    .clickable(role = Role.Button, onClickLabel = "Model: ${models.chipLabel}") { pickerOpen = true },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                MatrixLogo(size = 14.dp)
-                Text(models.chipLabel, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
-                Icon(painterResource(DesignR.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(9.dp))
-            }
+            // The same Runtime·Brain sheet as the main chat chip; this look is only its trigger.
+            PlainChatRuntimeChip(models, codeTarget = true, trigger = { onClick ->
+                Row(
+                    Modifier
+                        .heightIn(min = 36.dp)
+                        .testTag("codeModelChip")
+                        .clickable(role = Role.Button, onClickLabel = "Model: ${models.chipLabel}") { onClick() },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    MatrixLogo(size = 14.dp)
+                    Text(models.chipLabel, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+                    Icon(painterResource(DesignR.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(9.dp))
+                }
+            })
             com.allternit.feature.code.CodeComputerChip(deck)
             DashedRule(border, Modifier.width(10.dp))
         }
