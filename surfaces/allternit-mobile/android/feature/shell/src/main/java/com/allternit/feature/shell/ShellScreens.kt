@@ -286,14 +286,9 @@ internal fun ShellHome(
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (mode == ShellMode.Home) LaunchGreeting(showMark = false)
             else if (codeHome != null && mode == ShellMode.Code) {
-                Column(Modifier.fillMaxSize()) {
-                    // iOS CodeModeView: What's new sits right under the sessions button.
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
-                        com.allternit.feature.code.CodeWhatsNewButton()
-                    }
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        CompositionLocalProvider(LocalDockLeadState provides codeDockLead) { codeHome() }
-                    }
+                // N8: What's new lives in the Code home's content (under the greeting), never floating under the capsule.
+                Box(Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(LocalDockLeadState provides codeDockLead) { codeHome() }
                 }
             } else ModeArrives(mode)
         }

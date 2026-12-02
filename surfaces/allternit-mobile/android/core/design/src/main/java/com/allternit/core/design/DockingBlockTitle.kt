@@ -2,10 +2,7 @@ package com.allternit.core.design
 
 import android.os.Build
 import android.provider.Settings
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
@@ -29,8 +26,8 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -45,7 +42,6 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -62,12 +58,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -201,6 +194,9 @@ fun dockFrame(y: Float, n: Int, reduced: Boolean): DockFrame {
         reducedDone = false,
     )
 }
+
+/** The whole docking title's progress (0 = in the page, 1 = docked in the bar); every letter moves together (N2). */
+fun dockTitleProgress(t: Float): Float = dockEase(t.coerceIn(0f, 1f))
 
 /** Letter [letter]'s flight progress (0 = in the page, 1 = docked in the bar). */
 fun dockLetterProgress(t: Float, n: Int, letter: Int): Float =
@@ -574,10 +570,11 @@ fun DockingBlockTitle(
 ) = DockingBlockTitle(text, rememberDockOffset(listState), barCenter, modifier, top, reduceMotion, markLabel, dockStart, barSubtitle)
 
 /**
- * The page title that moves into the top bar one letter per scroll step. Draw it as an overlay over
- * the scrolling page ([modifier] fills the page); it never takes touches. One Canvas draws the white
- * band, the hairline and every cell; per-letter springs and the scroll offset are read in the draw
- * phase only, so scrolling does not recompose.
+ * The page title that moves into the top bar as the page scrolls: the whole title shrinks and moves as one
+ * piece ([dockTitleProgress]), in ink, so docking never looks like the spell-in replaying (night batch N2).
+ * Draw it as an overlay over the scrolling page ([modifier] fills the page); it never takes touches. One
+ * Canvas draws the white band, the hairline and every cell; the scroll offset is read in the draw phase
+ * only, so scrolling does not recompose.
  *
  * [scrollOffset] is the page scroll in dp. [barCenter] is the docked title's vertical centre (71 dp,
  * Freeweights 75 dp); the hairline sits at the bottom of the bar, 2 x [barCenter].
@@ -585,8 +582,7 @@ fun DockingBlockTitle(
  * [rememberDockOffset] (or [ProvideDockScroll]) so the offset stays 0.
  * [dockStart] overrides where the docked title starts (default: 12 dp after the [dockLeadAnchor] control, else 16 dp;
  * mirrored under RTL). [barSubtitle] is the explicit one-line subtitle under the docked title (<= 24 chars).
- * Haptics: [Haptics.Kind.Tap] each time a letter lands, [Haptics.Kind.Success] when the title docks
- * (the closest shared kinds to selection and soft).
+ * Haptics: [Haptics.Kind.Success] once when the title docks.
  */
 @Composable
 fun DockingBlockTitle(
@@ -608,49 +604,17 @@ fun DockingBlockTitle(
     val hairline = colors.textPrimary.copy(alpha = 0.09f)
     val view = LocalView.current
 
-    // One spring per letter (not per cell), driven by the scroll target.
-    val letterAnims = remember(text) { List(max(n, 0)) { Animatable(0f) } }
-    letterAnims.forEachIndexed { l, anim ->
-        LaunchedEffect(text, l, reduceMotion) {
-            if (reduceMotion) {
-                anim.snapTo(0f)
-                return@LaunchedEffect
-            }
-            val k = DockSpec.letterStiffness(l)
-            val spec = spring<Float>(
-                dampingRatio = DockSpec.LETTER_DAMPING / (2f * sqrt(k)),
-                stiffness = k,
-            )
-            snapshotFlowOf { dockLetterProgress(dockFrame(scrollOffset(), n, false).t, n, l) }
-                .distinctUntilChanged()
-                .collectLatest { anim.animateTo(it, spec) }
-        }
-    }
-
-    // Haptics when the landed count changes.
+    // Night batch N2: the title moves into the bar as one piece, driven by the scroll alone. No per-letter flight, no
+    // coral letters and no flash after it docks: that read as the spell-in replaying on every scroll (Eoj 11-29). The
+    // wordmark spell-in runs once, when the page first shows (PixelWordmark), never on scroll or dock.
+    // Haptics: one soft tick when the title docks.
     LaunchedEffect(text, reduceMotion) {
-        var prev = dockFrame(scrollOffset(), n, reduceMotion).landed
-        snapshotFlowOf { dockFrame(scrollOffset(), n, reduceMotion).landed }
-            .distinctUntilChanged()
-            .collectLatest { landed ->
-                if (landed != prev) {
-                    if (landed == n) Haptics.perform(view, Haptics.Kind.Success)
-                    else if (landed > prev) Haptics.perform(view, Haptics.Kind.Tap)
-                    prev = landed
-                }
-            }
-    }
-
-    // Coral flash after dock: one clock, per-letter-column delay.
-    val maxDelayMs = cells.cols * DockSpec.FLASH_STAGGER_MS
-    val flashTotalMs = DockSpec.FLASH_MS + maxDelayMs
-    val flash = remember(text) { Animatable(0f) }
-    LaunchedEffect(text, reduceMotion) {
-        snapshotFlowOf { !reduceMotion && dockFrame(scrollOffset(), n, false).docked }
+        var was = dockFrame(scrollOffset(), n, reduceMotion).docked
+        snapshotFlowOf { dockFrame(scrollOffset(), n, reduceMotion).docked }
             .distinctUntilChanged()
             .collectLatest { docked ->
-                flash.snapTo(0f)
-                if (docked) flash.animateTo(1f, tween(flashTotalMs.toInt(), easing = LinearEasing))
+                if (docked && !was) Haptics.perform(view, Haptics.Kind.Success)
+                was = docked
             }
     }
 
@@ -741,7 +705,8 @@ fun DockingBlockTitle(
         }
 
         val shiftY = max(0f, y - DockSpec.DOCK)
-        val flashClockMs = flash.value * flashTotalMs
+        // One progress for every letter (N2): the whole title scales and moves together.
+        val pk = dockTitleProgress(frame.t)
 
         for (i in cells.big.indices) {
             val c = cells.big[i]
@@ -760,23 +725,11 @@ fun DockingBlockTitle(
                 continue
             }
 
-            val pk = letterAnims[c.letter].value.coerceIn(0f, 1f)
             if (cut && pk >= 0.999f) continue
             val sz = b + (sk - b) * pk
-            val arc = sin(PI.toFloat() * pk)
-            val hop = -arc * (8f + (c.letter % 3) * 3f)
-            val rot = arc * (if (c.letter % 2 == 1) 18f else -18f)
             val x = x0 + (x1 - x0) * pk
-            val yy = y0 + (y1 - y0) * pk + hop
-            val color = when {
-                frame.docked -> {
-                    val local = (flashClockMs - sm.x * DockSpec.FLASH_STAGGER_MS) / DockSpec.FLASH_MS
-                    if (local > 0f && local < 1f) lerp(ink, CORAL, sin(PI.toFloat() * local)) else ink
-                }
-                pk > 0.001f && pk < 0.999f -> CORAL
-                else -> ink
-            }
-            cellRect(x, yy, sz, rot, if (cut) color.copy(alpha = color.alpha * (1f - pk)) else color, d)
+            val yy = y0 + (y1 - y0) * pk
+            cellRect(x, yy, sz, 0f, if (cut) ink.copy(alpha = ink.alpha * (1f - pk)) else ink, d)
         }
     }
     if (sub != null) {
@@ -807,8 +760,6 @@ fun DockingBlockTitle(
     }
     }
 }
-
-private val CORAL = PixelCoral
 
 /** One block: 85% of the cell, 7.5% inset, corner .18 of its size, rotated about its centre. */
 private fun DrawScope.cellRect(x: Float, y: Float, sz: Float, deg: Float, color: Color, d: Float) {

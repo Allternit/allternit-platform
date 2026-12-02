@@ -352,10 +352,14 @@ internal fun BotSessionsView(store: BotModeStore, nav: BotNavigator, modifier: M
         }
         .filter { needle.isEmpty() || it.displayTitle.lowercase().contains(needle) }
         .sortedWith(BotThread.order)
+    // N7: one header (‹ + Search · Filter · View) and the block title BOT SESSIONS under it, docking between ‹ and the
+    // capsule as the list scrolls (the same docking title as Projects and Artifacts).
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    com.allternit.core.design.ProvideDockScroll(listState) {
     Column(modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("botSessionsView")) {
         if (searching) com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search sessions", "botSessionsSearchField", onCancel = { query = ""; searching = false }) { query = it }
         else com.allternit.feature.artifacts.LibraryHeader(
-            title = "", onBack = nav::back, backTag = "botsBack", glass = true,
+            title = "Bot sessions", onBack = nav::back, backTag = "botsBack", glass = true,
             trailing = {
                 LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search sessions", "botSessionsSearch") { searching = true }
                 com.allternit.feature.artifacts.LibraryFilterMenu(
@@ -373,8 +377,14 @@ internal fun BotSessionsView(store: BotModeStore, nav: BotNavigator, modifier: M
                 })
             },
         )
-        com.allternit.feature.artifacts.PillRow(SessionPill.entries, pill, { it.label }, { "botSessionsPill" + it.name }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { pill = it }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("botThreadsOverview"), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth().testTag("botThreadsOverview"), state = listState,
+            // Room for the resting block title (BotScreen's dock frame uses the same 48 dp); none while searching.
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = if (searching) 0.dp else 48.dp, bottom = 24.dp),
+        ) {
+            item(key = "pills") {
+                com.allternit.feature.artifacts.PillRow(SessionPill.entries, pill, { it.label }, { "botSessionsPill" + it.name }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { pill = it }
+            }
             if (cards.isEmpty()) item {
                 val err = store.threadsError
                 if (err != null && !store.isLoadingThreads) ListState(false, err, true, "Couldn't load sessions", "") { scope.launch { store.refreshThreads() } }
@@ -389,5 +399,6 @@ internal fun BotSessionsView(store: BotModeStore, nav: BotNavigator, modifier: M
                 }
             }
         }
+    }
     }
 }
