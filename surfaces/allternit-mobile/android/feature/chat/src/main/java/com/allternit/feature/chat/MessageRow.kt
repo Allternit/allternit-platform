@@ -128,7 +128,7 @@ internal fun MessageRow(
                         if (SkillCalls.isLoadSkill(call.toolName) && call.state == ToolState.Done) SkillChecklistCard(call, message.toolCalls)
                         call.mcpScriptMeta()?.let { McpScriptRow(it) }
                         call.mcpMeta()?.takeIf { it.structured != null }?.let { McpTypedResultRow(call, it, backend) }
-                        if (n == "lookup") call.metadata?.obj("card")?.let { AnswerCard(it, call.output, backend) }
+                        if (n == "lookup") call.metadata?.obj("card")?.let { AnswerCard(it, call.output, backend, cardKey = "${message.id}:${call.id}") }
                         val suggestion = ConnectorSuggestions.parse(call)
                         if (suggestion != null) {
                             ConnectSuggestCard(suggestion, actions.onConnect)
@@ -194,10 +194,11 @@ internal fun MessageRow(
                         }
                     } else if (message.content.isNotEmpty()) {
                         Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            splitAnswer(message.content, message.isStreaming).forEach { piece ->
+                            splitAnswer(message.content, message.isStreaming).forEachIndexed { index, piece ->
                                 when (piece) {
                                     is AnswerPiece.Text -> MarkdownText(piece.text)
-                                    is AnswerPiece.Card -> AnswerCard(piece.card, null, backend)
+                                    // The key holds the card's app view (McpAppHost) across recomposition and scrolling.
+                                    is AnswerPiece.Card -> AnswerCard(piece.card, null, backend, cardKey = "${message.id}:card$index")
                                     AnswerPiece.Writing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
                                         Text("Writing a draft…", color = c.textSecondary, fontSize = 13.sp)
