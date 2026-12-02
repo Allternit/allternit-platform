@@ -758,17 +758,78 @@ fn merge_summary(result: &Value) -> String {
     }
 }
 
-/// Step 5 fills this: create the heartbeat routine (`config.delivery.projectId`,
-/// `workspace_id = projectId`) for an approved watch and return its id. Until
-/// then the action stays `approved`.
+/// Shortest watch interval, in minutes: a heartbeat costs one model call per run.
+const MIN_WATCH_MINUTES: i64 = 15;
+
+/// `"30m"`, `"1h"`, `"1d"` (a bare number is minutes) to whole minutes. Refuses
+/// anything under [`MIN_WATCH_MINUTES`].
+pub fn parse_every(every: &str) -> Result<i64, String> {
+    let t = every.trim().to_lowercase();
+    let (num, unit) = t.split_at(t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len()));
+    let n: i64 = num.parse().map_err(|_| format!("\"{every}\" is not an interval. Use 30m, 1h or 1d."))?;
+    let mins = match unit.trim() {
+        "" | "m" | "min" | "mins" => n,
+        "h" | "hr" | "hrs" => n * 60,
+        "d" | "day" | "days" => n * 1440,
+        _ => return Err(format!("\"{every}\" is not an interval. Use 30m, 1h or 1d.")),
+    };
+    if mins < MIN_WATCH_MINUTES {
+        return Err(format!("A watch can run at most every {MIN_WATCH_MINUTES} minutes. Ask for 15m or longer."));
+    }
+    Ok(mins)
+}
+
+/// Create the heartbeat routine for an approved watch and return its id. It is
+/// listed by the project's Routines tab (`workspace_id = projectId`), runs as
+/// the project's worker, and reports through `config.delivery.projectId`.
+/// If no connected source fits the prompt, the first run says so.
 pub fn on_watch_approved(
-    _db: &DbHandle,
-    _user_id: &str,
-    _project_id: &str,
+    db: &DbHandle,
+    user_id: &str,
+    project_id: &str,
     _action_id: &str,
-    _watch: &Value,
-) -> Option<String> {
-    None
+    watch: &Value,
+) -> Result<String, String> {
+    let mins = parse_every(watch["every"].as_str().unwrap_or(""))?;
+    let prompt = watch["prompt"].as_str().map(str::trim).filter(|p| !p.is_empty()).ok_or("A watch needs something to watch for.")?;
+    let name = watch["name"].as_str().map(str::trim).filter(|p| !p.is_empty()).unwrap_or("Watch");
+    let team = crate::coordinator_routes::load_team(db, project_id, user_id).map_err(|e| e.to_string())?;
+    let worker = team.iter().find(|b| b.kind == "bot").or_else(|| team.first()).ok_or("This project has no bot to run the watch.")?;
+    let now = Utc::now().to_rfc3339();
+    let id = uuid::Uuid::new_v4().to_string();
+    let routine = crate::automation_routes::Routine {
+        id: id.clone(),
+        user_id: user_id.to_string(),
+        workspace_id: Some(project_id.to_string()),
+        agent_id: Some(worker.id.clone()),
+        goal_id: None,
+        gizzi_job_id: None,
+        name: name.to_string(),
+        description: Some(prompt.to_string()),
+        status: "active".into(),
+        schedule_type: "interval".into(),
+        schedule_expression: format!("{mins}m"),
+        timezone: None,
+        execution_domain: "local".into(),
+        config: json!({
+            "jobType": "agent",
+            "kind": "heartbeat",
+            "prompt": format!("{prompt}\n\nIf none of your connected sources can answer this, NOTIFY once that nothing is connected for it."),
+            "delivery": {"projectId": project_id},
+        }),
+        tags: None,
+        metadata: Some(json!({"origin": "project_watch", "projectId": project_id})),
+        max_runs: None,
+        timeout_seconds: None,
+        max_retries: None,
+        created_at: now.clone(),
+        updated_at: now,
+        next_run_at: None,
+        last_run_at: None,
+    };
+    let conn = db.connect().map_err(|e| e.to_string())?;
+    crate::automation_routes::insert_routine(&conn, &routine).map_err(|e| e.to_string())?;
+    Ok(id)
 }
 
 /// Approve an action. `chosen` is the route body's PR list (head SHAs the
@@ -816,6 +877,9 @@ async fn approve_core(
         }
         let mut content = row.content;
         if content["type"] == "watch" {
+            if let Err(e) = parse_every(content["watch"]["every"].as_str().unwrap_or("")) {
+                return Err(fail(StatusCode::BAD_REQUEST, "watch_interval", &e));
+            }
             content["state"] = json!("approved");
             if !claim(&conn, id, user_id, Some("approved"), &content).map_err(db_fail)? {
                 return Err(stale());
@@ -878,13 +942,19 @@ async fn approve_core(
     let project_id = content["projectId"].as_str().unwrap_or("").to_string();
     let Some(prs) = prs else {
         // Watch.
-        if let Some(routine) = on_watch_approved(db, user_id, &project_id, id, &content["watch"]) {
-            content["state"] = json!("done");
-            content["result"] = json!({"routineId": routine});
-            db.connect()
-                .and_then(|c| save(&c, id, &content))
-                .map_err(db_fail)?;
+        match on_watch_approved(db, user_id, &project_id, id, &content["watch"]) {
+            Ok(routine) => {
+                content["state"] = json!("done");
+                content["result"] = json!({"routineId": routine});
+            }
+            Err(e) => {
+                content["state"] = json!("failed");
+                content["result"] = json!({"error": e});
+            }
         }
+        db.connect()
+            .and_then(|c| save(&c, id, &content))
+            .map_err(db_fail)?;
         return Ok((payload_of(id, &content), false));
     };
     let result = match &cred {
@@ -1319,6 +1389,17 @@ mod tests {
         )
         .unwrap();
         msg["payload"]["actionId"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn watch_under_fifteen_minutes_is_refused() {
+        assert_eq!(parse_every("1h"), Ok(60));
+        assert_eq!(parse_every("15m"), Ok(15));
+        assert!(parse_every("10m").unwrap_err().contains("15 minutes"));
+        assert!(parse_every("soon").is_err());
+        let (state, _t) = state("watch15").await;
+        let err = on_watch_approved(&state.db, "u", "p1", "a", &json!({"name": "n", "prompt": "x", "every": "5m"})).unwrap_err();
+        assert!(err.contains("15 minutes"));
     }
 
     fn stored(db: &DbHandle, id: &str) -> (i64, Value) {

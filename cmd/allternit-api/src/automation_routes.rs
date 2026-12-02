@@ -1177,6 +1177,26 @@ pub fn delivery_session(config: &serde_json::Value) -> Option<&str> {
     config.pointer("/delivery/sessionId").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// The project a watch routine reports into (`config.delivery.projectId`).
+/// Only an approved watch action (`project_actions::on_watch_approved`) may
+/// create one: the generic create/update routes and `insert_routine` refuse it.
+pub fn delivery_project(config: &serde_json::Value) -> Option<&str> {
+    config.pointer("/delivery/projectId").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
+}
+
+const PROJECT_WATCH_ORIGIN: &str = "project_watch";
+
+fn refuse_project_delivery(config: &serde_json::Value) -> Result<(), RoutineApiError> {
+    if delivery_project(config).is_some() {
+        return Err(RoutineApiError::new(
+            StatusCode::BAD_REQUEST,
+            "project_delivery_forbidden",
+            "A routine can report into a project only through a watch you approve in the project chat.",
+        ));
+    }
+    Ok(())
+}
+
 /// Store a new routine row (create_routine and the `automation` tool's
 /// create, `agent_automation_tools`). `agent_id` may be NULL only for a row
 /// that posts into one session ([`delivery_session`]); `next_run_at` is
@@ -1185,6 +1205,10 @@ pub fn insert_routine(conn: &rusqlite::Connection, routine: &Routine) -> rusqlit
     let has_agent = routine.agent_id.as_deref().is_some_and(|a| !a.trim().is_empty());
     if !has_agent && delivery_session(&routine.config).is_none() {
         return Err(rusqlite::Error::InvalidParameterName(AGENT_REQUIRED_MESSAGE.to_string()));
+    }
+    let is_watch = routine.metadata.as_ref().and_then(|m| m.get("origin")).and_then(|v| v.as_str()) == Some(PROJECT_WATCH_ORIGIN);
+    if delivery_project(&routine.config).is_some() && !is_watch {
+        return Err(rusqlite::Error::InvalidParameterName("delivery.projectId is only for approved project watches".to_string()));
     }
     conn.execute(
         "INSERT INTO routines (id, user_id, workspace_id, agent_id, goal_id, gizzi_job_id, name, description, status, schedule_type, schedule_expression, timezone, execution_domain, config, tags, metadata, max_runs, timeout_seconds, max_retries, created_at, updated_at, next_run_at)
@@ -1237,6 +1261,7 @@ async fn create_routine(
         check_agent(&conn, req.agent_id.as_deref())?
     };
     let config = req.config.unwrap_or_else(|| json!({}));
+    refuse_project_delivery(&config)?;
     // A scheduled task that posts into one session (`config.delivery.sessionId`)
     // needs no bot: the scheduler posts the turn there itself. Only on this
     // computer's scheduler: the cloud daemon still runs routines as a bot.
@@ -1372,6 +1397,7 @@ async fn update_routine(
 
     let mut config: serde_json::Value = serde_json::from_str(&existing.0).unwrap_or_default();
     if let Some(new_config) = req.config {
+        refuse_project_delivery(&new_config)?;
         config = new_config;
     }
 
@@ -2874,6 +2900,42 @@ mod tests {
         // Run now accepts it (no "needs a bot" refusal).
         let run = run_routine(State(state.clone()), user_headers(), Path(ok.id.clone())).await.unwrap().0;
         assert_eq!(run["status"], "running");
+    }
+
+    #[tokio::test]
+    async fn generic_create_refuses_project_delivery() {
+        let state = routine_state("projdeliv").await;
+        let mut req = create_req(Some("bot-main"));
+        req.config = Some(json!({ "prompt": "Watch", "delivery": { "projectId": "p1" } }));
+        let err = create_routine(State(state.clone()), user_headers(), Json(req)).await.err().expect("refused");
+        assert_eq!(err.1.as_ref().unwrap()["error"], "project_delivery_forbidden");
+        let conn = state.db.connect().unwrap();
+        let tool_made = Routine {
+            id: "x".into(),
+            user_id: "user-a".into(),
+            workspace_id: Some("p1".into()),
+            agent_id: Some("bot-main".into()),
+            goal_id: None,
+            gizzi_job_id: None,
+            name: "n".into(),
+            description: None,
+            status: "active".into(),
+            schedule_type: "interval".into(),
+            schedule_expression: "30m".into(),
+            timezone: None,
+            execution_domain: "local".into(),
+            config: json!({ "delivery": { "projectId": "p1" } }),
+            tags: None,
+            metadata: None,
+            max_runs: None,
+            timeout_seconds: None,
+            max_retries: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+            next_run_at: None,
+            last_run_at: None,
+        };
+        assert!(insert_routine(&conn, &tool_made).is_err());
     }
 
     #[tokio::test]
