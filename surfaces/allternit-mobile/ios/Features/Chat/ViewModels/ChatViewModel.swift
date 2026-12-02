@@ -601,7 +601,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
 
         // The UI shows the user's original text; prefixes (web search, style)
         // are injected only into the stream payload (ChatComposer.tsx parity).
-        let streamText = enrich ? ToolOptionsStore.shared.enrichedText(trimmed) : trimmed
+        let streamText = AppModelContextStore.shared.wrap(enrich ? ToolOptionsStore.shared.enrichedText(trimmed) : trimmed)
         // A card's Share location parks the fix in PendingClientLocation, then sends a
         // short message; this send picks it up (once, and only while it is fresh).
         let location = clientLocation ?? PendingClientLocation.take()

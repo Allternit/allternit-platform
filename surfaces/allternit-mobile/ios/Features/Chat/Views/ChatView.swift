@@ -320,6 +320,8 @@ struct ChatContentView: View {
     /// Selected project — stamped into the next session's create metadata
     /// (`metadata.projectId`) so the Projects feature can group it.
     @StateObject private var projectStore = ProjectStore.shared
+    /// Ready for you: the new-chat sequence (OpenUI channels step 21).
+    @StateObject private var readyModel = ReadySequenceModel()
     @ObservedObject private var permissionStore = ChatPermissionStore.shared
     @ObservedObject private var startStore = SessionStartStore.shared
     /// Staged composer attachments — owned here (next to the view model that
@@ -576,6 +578,7 @@ struct ChatContentView: View {
                         })
                     }
                     Spacer(minLength: 16)
+                    ReadySequenceHost(model: readyModel)
                     ChatLaunchGreeting(showsMark: false)
                     Spacer(minLength: 16)
                     composer(deck: .full)
@@ -707,6 +710,8 @@ struct ChatContentView: View {
                             } else if transcriptHeader != nil && hidesStageHint {
                                 EmptyView()
                             } else {
+                                ReadySequenceHost(model: readyModel)
+                                    .padding(.top, 24)
                                 ChatLaunchGreeting()
                                     .padding(.top, transcriptHeader != nil ? 0 : 60)
                             }

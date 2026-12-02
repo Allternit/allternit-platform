@@ -307,6 +307,8 @@ struct ResponseStyleSettingsPage: View {
     @ObservedObject private var preferences = PreferencesStore.shared
     @State private var instructions = ""
     @State private var didSeed = false
+    /// `ready_scan_enabled` on the computer's runtime; nil = the runtime has no such setting (row hidden).
+    @State private var prepareThings: Bool?
 
     private static func detail(_ style: ResponseStyle) -> String {
         switch style {
@@ -385,10 +387,29 @@ struct ResponseStyleSettingsPage: View {
                     .disabled(preferences.isSaving || instructions == preferences.customInstructions)
                 }
             }
+
+            if let enabled = prepareThings {
+                SettingsSwitchRow(
+                    title: "Prepare things for me",
+                    detail: "Your assistant looks ahead (read-only) and drafts replies and tasks. They show in a new chat as \"Ready for you\" and wait for your approval.",
+                    isOn: Binding(get: { enabled }, set: { setPrepareThings($0) })
+                )
+            }
         }
-        .task { preferences.fetchIfNeeded() }
+        .task {
+            preferences.fetchIfNeeded()
+            prepareThings = (try? await InboxClient.shared.readyScanEnabled()) ?? nil
+        }
         .onAppear { seed() }
         .onChange(of: preferences.isLoaded) { _, _ in seed() }
+    }
+
+    private func setPrepareThings(_ on: Bool) {
+        let before = prepareThings
+        prepareThings = on
+        Task {
+            do { try await InboxClient.shared.setReadyScanEnabled(on) } catch { prepareThings = before }
+        }
     }
 
     private func seed() {
