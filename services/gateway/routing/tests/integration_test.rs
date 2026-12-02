@@ -29,6 +29,20 @@ async fn list_tools_returns_empty_array() {
 }
 
 #[tokio::test]
+async fn list_tools_projects_registered_definitions_in_stable_order() {
+    let app = TestApp::new().await;
+    for id in ["echo.z", "echo.a"] {
+        let response = app.post("/v1/tools", echo_tool_definition(id)).await;
+        TestApp::assert_status(&response, StatusCode::CREATED);
+    }
+    let response = app.get("/v1/tools").await;
+    TestApp::assert_status(&response, StatusCode::OK);
+    let tools: Vec<allternit_tools_gateway::ToolDefinition> = TestApp::parse_json(response).await;
+    assert_eq!(tools.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["echo.a", "echo.z"]);
+    assert_eq!(tools[0].input_schema, serde_json::json!({ "type": "object" }));
+}
+
+#[tokio::test]
 async fn register_tool_returns_201() {
     let app = TestApp::new().await;
     let tool = echo_tool_definition("echo.register");

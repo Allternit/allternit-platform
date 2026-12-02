@@ -64,19 +64,90 @@ import kotlinx.serialization.json.put
 
 // MARK: - Metadata (state.metadata.mcp / .mcpScript, falling back to top-level metadata)
 
-internal data class McpCall(val server: String, val tool: String, val ms: Long?, val ok: Boolean, val error: String?)
+internal data class McpCall(
+    val server: String, val tool: String, val ms: Long?, val ok: Boolean, val error: String?,
+    val id: String? = null, val status: String? = null, val startedAt: Long? = null, val endedAt: Long? = null,
+) {
+    /** Only metadata without a status uses the legacy ok flag. */
+    val succeeded: Boolean get() = status?.let { it == "succeeded" } ?: ok
+    val statusLabel: String get() = if (status == null) { if (ok) "Succeeded" else "Failed" } else when (status) {
+        "queued" -> "Queued"
+        "running" -> "Running"
+        "succeeded" -> "Succeeded"
+        "failed" -> "Failed"
+        "denied" -> "Denied"
+        "cancelled" -> "Cancelled"
+        "effect_unknown" -> "Effect unknown"
+        else -> "Status unavailable"
+    }
+}
 
-internal data class McpScriptMeta(val script: String, val servers: List<String>, val calls: List<McpCall>, val durationMs: Long?, val result: JsonElement?) {
+internal data class McpDiagnostic(val code: String, val message: String)
+
+internal data class McpScriptMeta(
+    val script: String, val servers: List<String>, val calls: List<McpCall>, val durationMs: Long?, val result: JsonElement?,
+    val version: Long? = null, val executionId: String? = null, val status: String? = null,
+    val diagnostics: List<McpDiagnostic> = emptyList(),
+) {
+    // Explicit child outcomes cannot be hidden by a conflicting completed parent.
+    val displayStatus: String? get() = when {
+        status != "completed" -> status
+        calls.any { it.status == "effect_unknown" } -> "effect_unknown"
+        calls.any { it.status != null && !it.succeeded } -> "partial"
+        else -> "completed"
+    }
+    val statusLabel: String? get() = displayStatus?.let {
+        when (it) {
+            "completed" -> "Completed"
+            "partial" -> "Partially completed"
+            "failed" -> "Failed"
+            "cancelled" -> "Cancelled"
+            "effect_unknown" -> "Effect unknown"
+            else -> "Status unavailable"
+        }
+    }
+    /** Collapsed row title; same words as the web row (mcp-script-tool.tsx RUN_LABELS). */
+    val title: String get() = when (displayStatus) {
+        null, "completed" -> "Ran a script"
+        "partial" -> "Script partially completed"
+        "failed" -> "Script failed"
+        "cancelled" -> "Script cancelled"
+        "effect_unknown" -> "Script effect unknown"
+        else -> "Script status unknown"
+    }
+    val needsAttention: Boolean get() = displayStatus != null && displayStatus != "completed"
+    val attentionMessage: String? get() = when (displayStatus) {
+        "effect_unknown" -> "A call may have taken effect. Check its outcome before retrying."
+        "partial" -> "Some calls did not complete. Review their outcomes before retrying."
+        null, "completed", "failed", "cancelled" -> null
+        else -> "This runtime returned an unrecognized status. Review the call outcomes."
+    }
+
     companion object {
         fun from(o: JsonObject?): McpScriptMeta? {
             o ?: return null
             val script = o.str("script") ?: return null
             val calls = o.arr("calls").mapNotNull { it as? JsonObject }.map {
-                McpCall(it.str("server") ?: "", it.str("tool") ?: "", it.long("ms"), it.bool("ok") != false, it.str("error"))
+                McpCall(
+                    it.str("server") ?: "", it.str("tool") ?: "", it.long("ms")?.coerceAtLeast(0),
+                    it.bool("ok") != false, it.str("error")?.take(500), it.str("id")?.take(200),
+                    if (it.containsKey("status")) it.str("status")?.take(100) ?: "unknown" else null,
+                    it.long("startedAt"), it.long("endedAt"),
+                )
             }
             val servers = o.arr("servers").mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
                 .ifEmpty { calls.map { it.server }.distinct() }
-            return McpScriptMeta(script, servers, calls, o.long("durationMs"), o["result"])
+            val diagnostics = o.arr("diagnostics").take(20).mapNotNull { value ->
+                val diagnostic = value as? JsonObject ?: return@mapNotNull null
+                val message = diagnostic.str("message")?.take(500) ?: return@mapNotNull null
+                McpDiagnostic(diagnostic.str("code")?.take(100) ?: "DIAGNOSTIC", message)
+            }
+            return McpScriptMeta(
+                script, servers, calls, o.long("durationMs")?.coerceAtLeast(0), o["result"],
+                o.long("version"), o.str("executionId")?.take(200),
+                if (o.containsKey("status")) o.str("status")?.take(100) ?: "unknown" else null,
+                diagnostics,
+            )
         }
     }
 }
@@ -133,17 +204,22 @@ internal fun McpScriptRow(meta: McpScriptMeta) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 44.dp)
                 .clickable(role = Role.Button) { open = !open; tick++ }
-                .semantics { contentDescription = "Ran a script, $serversLabel, $callsLabel. ${if (open) "Collapse" else "Expand"}" }
+                .semantics { contentDescription = "${meta.title}, $serversLabel, $callsLabel. ${if (open) "Collapse" else "Expand"}" }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(painterResource(DesignR.drawable.ph_code), null, tint = c.textSecondary, modifier = Modifier.size(20.dp).mcpPop(tick))
-            Text("Ran a script", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(meta.title, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Text("· $serversLabel · $callsLabel", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Icon(painterResource(if (open) DesignR.drawable.ph_caret_up else DesignR.drawable.ph_caret_down), null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
         }
         if (open) Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            meta.attentionMessage?.let { Text(it, color = c.textSecondary, fontSize = 12.sp) }
+            meta.executionId?.let { id ->
+                McpLabel("Execution")
+                Text(id, color = c.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
             McpLabel("Script")
             Text(
                 meta.script, color = c.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 17.sp,
@@ -151,9 +227,20 @@ internal fun McpScriptRow(meta: McpScriptMeta) {
             )
             McpLabel("Calls")
             meta.calls.forEach { call ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${call.server}.${call.tool}", color = c.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(if (call.ok) (call.ms?.let { "$it ms" } ?: "") else (call.error ?: "failed"), color = c.textSecondary, fontSize = 12.sp, maxLines = 1)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(Modifier.fillMaxWidth().semantics { contentDescription = "${call.server}.${call.tool}, ${call.statusLabel}" }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${call.server}.${call.tool}", color = c.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(call.statusLabel, color = c.textSecondary, fontSize = 12.sp, maxLines = 1)
+                        call.ms?.let { Text("$it ms", color = c.textSecondary, fontSize = 12.sp) }
+                    }
+                    call.id?.let { Text(it, color = c.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace) }
+                    call.error?.let { Text(it, color = c.textSecondary, fontSize = 12.sp) }
+                }
+            }
+            if (meta.diagnostics.isNotEmpty()) {
+                McpLabel("Diagnostics")
+                meta.diagnostics.forEach { diagnostic ->
+                    Text("${diagnostic.code}: ${diagnostic.message}", color = c.textSecondary, fontSize = 12.sp)
                 }
             }
             McpLabel("Result")

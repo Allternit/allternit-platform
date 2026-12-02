@@ -1,3 +1,5 @@
+import Ajv from "ajv"
+import Ajv2020 from "ajv/dist/2020"
 import { ScriptSandbox } from "@/runtime/services/mcp/script-sandbox"
 
 /**
@@ -22,6 +24,48 @@ export namespace McpScriptShared {
     description?: string
     inputSchema?: unknown
     outputSchema?: unknown
+  }
+
+  /** Authoritative host-side validation; schemas never grant tool authority. */
+  // A schema a server sends that Ajv cannot compile must not take Code Mode down for
+  // every tool in the chat: the server still validates its own input.
+  const compiled = new WeakMap<object, (value: unknown) => void>()
+  const skip = () => {}
+  export function validator(schema: unknown): (value: unknown) => void {
+    if (schema === undefined || schema === null || typeof schema !== "object") return skip
+    const cached = compiled.get(schema)
+    if (cached) return cached
+    let check: (value: unknown) => void = skip
+    try {
+      check = compile(schema)
+    } catch {
+      check = skip
+    }
+    compiled.set(schema, check)
+    return check
+  }
+  function compile(schema: object): (value: unknown) => void {
+    const copy = JSON.parse(ScriptSandbox.jsonValue(schema, ScriptSandbox.LIMITS.argumentBytes))
+    const compiler = typeof copy?.$schema === "string" && /2020|2019/.test(copy.$schema)
+      ? new Ajv2020({ strict: false, allErrors: false }) : new Ajv({ strict: false, allErrors: false })
+    const validate = compiler.compile(copy)
+    return value => {
+      if (!validate(value)) throw new ScriptSandbox.BridgeError("SCHEMA_VALIDATION", compiler.errorsText(validate.errors).slice(0, 350))
+    }
+  }
+
+  /** Credit only the union of intervals where every dispatched call is awaiting approval. */
+  export function approvalClock() {
+    const waiting = new Map<string, string>(), running = new Set<string>()
+    let last = Date.now(), total = 0
+    const blocked = () => waiting.size > 0 && [...running].every(id => [...waiting.values()].includes(id))
+    const tick = () => { const now = Date.now(); if (blocked()) total += now - last; last = now }
+    return {
+      begin(id: string, callID: string) { tick(); waiting.set(id, callID) },
+      end(id: string) { tick(); waiting.delete(id) },
+      activity(id: string, status: ScriptSandbox.CallStatus) { tick(); if (status === "running") running.add(id); else running.delete(id) },
+      milliseconds() { tick(); return total },
+    }
   }
 
   /**
@@ -89,6 +133,7 @@ export namespace McpScriptShared {
   }
 
   export function declarations(list: Declared[]): string {
+    ScriptSandbox.assertNames(list)
     const byServer = new Map<string, Declared[]>()
     for (const e of list) {
       const id = ScriptSandbox.identifier(e.server)
@@ -106,13 +151,15 @@ export namespace McpScriptShared {
       }
       out += `${block}};\n`
     }
-    if (skipped.length) out += `// Also callable (declarations left out for length): ${skipped.join(", ")}\n`
+    if (skipped.length) out += `// ${skipped.length} tool declarations omitted. Use functions.search and functions.describe.\n`
+    out += `declare const functions: { search(args: {query: string}): Array<{name: string; description?: string}>; describe(args: {name: string}): unknown; call(args: {name: string; arguments: Record<string, unknown>}): Promise<unknown> };\n`
     return out.trimEnd()
   }
 
   // ── script → JavaScript ────────────────────────────────────────────────────
   /** Strips TypeScript types. The script is an async function body; `return` gives the result. */
   export function toJavaScript(script: string): string {
+    if (new TextEncoder().encode(script).byteLength > ScriptSandbox.LIMITS.sourceBytes) throw new ScriptSandbox.BridgeError("SOURCE_LIMIT", "Script source is too large.")
     const transpiler = new Bun.Transpiler({ loader: "ts", target: "browser" })
     const wrapped = `globalThis.__mcpScriptBody = async function () {\n${script}\n};`
     const js = transpiler.transformSync(wrapped)

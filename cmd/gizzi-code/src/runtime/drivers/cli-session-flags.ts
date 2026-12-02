@@ -223,6 +223,33 @@ export function toolCallsBrokered(cliName: string, mode: string): boolean {
   return false
 }
 
+/** Describes the actual launch, rather than equating a supported permission
+ * protocol with enforcement. Composition only governs calls through its broker;
+ * a vendor CLI can still have independently permitted native tools. */
+export function effectiveToolGovernance(
+  cliName: string,
+  mode: string,
+  ctx: Parameters<typeof claudePermissionFlags>[0],
+): { permissionChannel: boolean; policy: "caller_approval" | "runtime_policy" | "autonomous" | "unbrokered"; compositionScope: "session_broker_only" } {
+  const supported = toolCallsBrokered(cliName, mode)
+  if (!supported) return { permissionChannel: false, policy: "unbrokered", compositionScope: "session_broker_only" }
+  if (cliName === "claude-cli") {
+    const flags = claudePermissionFlags(ctx)
+    const bypass = flags.includes("bypassPermissions") || flags.includes("--dangerously-skip-permissions")
+    const channel = flags.includes("--permission-prompt-tool") && !bypass
+    return {
+      permissionChannel: channel,
+      policy: bypass ? "autonomous" : channel && ctx.approval && !ctx.bot && !ctx.plan ? "caller_approval" : "runtime_policy",
+      compositionScope: "session_broker_only",
+    }
+  }
+  return {
+    permissionChannel: !!ctx.approval && ctx.approval.mode !== "bypassPermissions",
+    policy: ctx.approval?.mode === "bypassPermissions" ? "autonomous" : ctx.approval ? "caller_approval" : "runtime_policy",
+    compositionScope: "session_broker_only",
+  }
+}
+
 /** ACP CLIs gizzi starts with their own auto-approve flag (see CLI_ADAPTERS). */
 const ACP_SELF_APPROVING = new Set(["grok", "qodercli", "qoderclicn", "traecli"])
 

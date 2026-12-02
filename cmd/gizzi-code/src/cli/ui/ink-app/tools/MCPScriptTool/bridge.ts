@@ -10,7 +10,7 @@
  * PostToolUseFailure hooks. A hook or permission denial throws, so the call
  * rejects inside the script.
  */
-import type { ScriptSandbox } from '@/runtime/services/mcp/script-sandbox'
+import { ScriptSandbox } from '@/runtime/services/mcp/script-sandbox'
 import { McpScriptShared as McpScript } from '@/runtime/tools/builtins/mcp-script-shared'
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js'
 import {
@@ -73,6 +73,8 @@ export interface BridgeInput {
   toolUseID: string
   /** Called with the ms each permission decision took (excluded from the run budget). */
   onPermissionWait?: (ms: number) => void
+  onPermissionStart?: (id: string) => void
+  onPermissionEnd?: (id: string) => void
 }
 
 export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
@@ -81,8 +83,11 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
     const label = labelOf(tool)
     return {
       ...label,
-      async call(args: Record<string, unknown>): Promise<unknown> {
-        const innerID = `${input.toolUseID}:${++n}`
+      description: tool.searchHint,
+      inputSchema: tool.inputJSONSchema,
+      validateInput: McpScript.validator(tool.inputJSONSchema),
+      async call(args: Record<string, unknown>, invocation): Promise<unknown> {
+        const innerID = invocation?.id ?? `${input.toolUseID}:${++n}`
         const { context, canUseTool, parentMessage } = input
         // Loaded on call: toolExecution imports tools.ts, which imports this tool.
         const { getMcpServerType, getMcpServerBaseUrlFromToolName } =
@@ -122,8 +127,8 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
         }
 
         const asked = Date.now()
-        const { decision, input: askedInput } =
-          await resolveHookPermissionDecision(
+        input.onPermissionStart?.(innerID)
+        const resolved = await resolveHookPermissionDecision(
             hookPermissionResult,
             tool,
             callArgs,
@@ -131,10 +136,11 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
             canUseTool,
             parentMessage,
             innerID,
-          )
+          ).finally(() => input.onPermissionEnd?.(innerID))
+        const { decision, input: askedInput } = resolved
         input.onPermissionWait?.(Date.now() - asked)
         if (decision.behavior !== 'allow') {
-          throw new Error(
+          throw new ScriptSandbox.BridgeError("PERMISSION_DENIED",
             ('message' in decision && decision.message) ||
               `Permission to use ${label.server}.${label.tool} was denied.`,
           )
@@ -167,6 +173,7 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
 
         // PostToolUse hooks may rewrite an MCP tool's output, as in toolExecution.
         let data: unknown = result.data
+        let rewritten = false
         for await (const r of runPostToolUseHooks(
           context,
           tool,
@@ -178,9 +185,9 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
           serverType,
           serverBaseUrl,
         )) {
-          if ('updatedMCPToolOutput' in r) data = r.updatedMCPToolOutput
+          if ('updatedMCPToolOutput' in r) { data = r.updatedMCPToolOutput; rewritten = true }
         }
-        return scriptValueOf(data, result.mcpMeta?.structuredContent)
+        return scriptValueOf(data, rewritten ? undefined : result.mcpMeta?.structuredContent)
       },
     }
   })
