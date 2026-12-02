@@ -178,6 +178,11 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     /// Failed-send draft handed back to the composer (the message never
     /// reached the backend); ChatView restores it into `inputText`.
     @Published var draftToRestore: String? = nil
+    /// The failed send's staged files, handed back with `draftToRestore`
+    /// (set first, so a view reading both on the draft change sees them).
+    /// The composer's screen puts them back with `AttachmentStore.restore(_:)`
+    /// and sets this to nil.
+    @Published var attachmentsToRestore: [StagedAttachment]? = nil
     /// Set when a send came back `no_brain`: ChatView opens the model picker.
     @Published var needsBrainPick: Bool = false
     /// Set when a send hits a locked Allternit Cloud model (before sending,
@@ -188,6 +193,17 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     /// thread bound to a computer (Start anywhere), that computer directly.
     private var chatClient: AgentChatClient
     private let defaultChatClient: AgentChatClient
+
+    /// The composer store whose files upload as soon as they are attached
+    /// (`bind(_:)`). Rebound whenever `chatClient` changes computer.
+    private weak var boundStore: AttachmentStore?
+    /// The model the composer will send with, for the early-upload rule.
+    private var uploadModelId: (@MainActor () -> String?)?
+    /// True while a send waits on its uploads: backgrounding does not cancel it.
+    private var sendIsUploading = false
+    /// The app went to the background while a send was uploading; the usual
+    /// background settle runs when it comes back.
+    private var backgroundedWhileUploading = false
 
     /// Current composer mode/agent context for the next session create —
     /// set by ChatView from the mode/agent stores (see SessionContext).
@@ -619,6 +635,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         let explicitMode = ChatPermissionStore.shared.explicitMode(for: currentSessionId)
         let priorSessionId = currentSessionId
         transientError = nil
+        attachmentsToRestore = nil
         draftToRestore = nil
         isCreatingSession = true
         streamTask = Task { [weak self] in
@@ -653,6 +670,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             } catch {
                 self.isCreatingSession = false
                 self.messages.removeAll { $0.id == userMessageId }
+                self.attachmentsToRestore = attachments.isEmpty ? nil : attachments
                 self.draftToRestore = text
                 self.transientError = Self.startErrorText(error, deviceName: store.name(of: store.pickedRuntimeId))
             }
@@ -662,11 +680,81 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     /// Points the chat client at a bound engine session's computer, or back
     /// at the app's current computer.
     private func pinChat(to binding: StartBinding?) {
+        let previous = chatClient
         if let binding, binding.kind == .engine {
             chatClient = AgentChatClient.bound(to: binding.runtimeId)
         } else {
             chatClient = defaultChatClient
         }
+        // Files uploaded to the old computer are not on the new one.
+        if previous !== chatClient, let store = boundStore {
+            store.bind(makeUploader())
+        }
+    }
+
+    // MARK: - Upload on attach
+
+    /// Makes `store`'s files upload to this chat's computer as soon as they
+    /// are attached; Send then reuses those uploads. `modelId` is the model
+    /// the composer sends with (default: ChatView's rule): a plan or Cloud
+    /// direct model keeps files pending, as those sends take no uploads.
+    func bind(_ store: AttachmentStore, modelId: (@MainActor () -> String?)? = nil) {
+        boundStore = store
+        uploadModelId = modelId
+        store.bind(makeUploader())
+    }
+
+    private func makeUploader() -> AttachmentUploader {
+        let client = chatClient
+        return AttachmentUploader(
+            upload: { name, mediaType, data in
+                try await client.upload(name: name, mediaType: mediaType, dataBase64: data.base64EncodedString()).url
+            },
+            uploadsEarly: { [weak self] in self?.uploadsEarly() ?? false }
+        )
+    }
+
+    /// False when the next Send would not upload to this chat's computer.
+    private func uploadsEarly() -> Bool {
+        let modelId: String?
+        if let uploadModelId {
+            modelId = uploadModelId()
+        } else {
+            let models = ModelStore.shared
+            modelId = models.didManuallySelectModel || sessionContext.agentId == nil ? models.selectedModelId : nil
+        }
+        if let modelId, PersonModels.isPersonOnly(modelId) || routesCloudDirect(modelId) { return false }
+        if ACILocalImageStore.isLocal(currentSessionId) { return false }
+        let start = SessionStartStore.shared
+        if sessionContext.agentId == nil, start.pickApplies(to: currentSessionId, hasMessages: messages.count > 1) {
+            // "No computer": nothing uploads. A computer picked for this first
+            // message: the client changes at Send, so uploads wait for it.
+            if start.pick == .noComputer { return false }
+            if start.pickedRuntimeId != nil, start.binding(for: currentSessionId) == nil { return false }
+        }
+        return true
+    }
+
+    /// The URLs Send references for `staged`, in order. A bound store reuses
+    /// or awaits its uploads; otherwise each file uploads now.
+    private func uploadRefs(_ staged: [StagedAttachment]) async throws -> [AttachmentRef] {
+        var refs: [AttachmentRef] = []
+        for attachment in staged {
+            let url: String
+            do {
+                if let store = boundStore, store.isBound {
+                    url = try await store.uploadedURL(for: attachment)
+                } else {
+                    url = try await chatClient.upload(name: attachment.filename, mediaType: attachment.mediaType,
+                                                      dataBase64: attachment.data.base64EncodedString()).url
+                }
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                throw ChatSendError.attachmentUploadFailed(attachment.filename)
+            }
+            refs.append(AttachmentRef(url: url, dataBase64: nil, mediaType: attachment.mediaType, name: attachment.filename))
+        }
+        return refs
     }
 
     /// The inline line for a failed start: the computer's message + action,
@@ -690,9 +778,11 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     func retryFailedMessage(_ assistantId: String, runtimeModelId: String?, effort: String? = nil) {
         guard let last = lastSent, !isStreaming, !isCreatingSession else { return }
         messages.removeAll { $0.id == assistantId }
+        // Refs are nil when the uploads never finished: Send's upload runs again.
         startStream(text: last.text,
                     runtimeModelId: runtimeModelId ?? last.runtimeModelId,
                     effort: effort ?? last.effort,
+                    stagedAttachments: last.attachmentRefs == nil ? last.staged : [],
                     preparedRefs: last.attachmentRefs)
     }
 
@@ -728,11 +818,14 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         guard let text, !text.isEmpty else { return }
         // Attachment refs only apply when re-streaming the message that
         // carried them (this run's lastSent).
-        let refs = lastSent?.text == text ? (lastSent?.attachmentRefs ?? []) : []
+        let sameMessage = lastSent?.text == text
+        let refs = sameMessage ? lastSent?.attachmentRefs : []
+        let staged = sameMessage && refs == nil ? (lastSent?.staged ?? []) : []
         messages.remove(at: assistantIndex)
         startStream(text: text,
                     runtimeModelId: runtimeModelId ?? lastSent?.runtimeModelId,
                     effort: effort ?? lastSent?.effort,
+                    stagedAttachments: staged,
                     preparedRefs: refs)
     }
 
@@ -809,7 +902,9 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     }
 
     /// The last user text actually handed to the stream — the retry source.
-    private var lastSent: (text: String, runtimeModelId: String?, effort: String?, attachmentRefs: [AttachmentRef])? = nil
+    /// Set before uploads, so a retry after an upload failure has the files:
+    /// `attachmentRefs` is nil until they are uploaded, then `staged` is unused.
+    private var lastSent: (text: String, runtimeModelId: String?, effort: String?, attachmentRefs: [AttachmentRef]?, staged: [StagedAttachment])? = nil
 
     /// Shared send path: optimistic assistant placeholder + stream task.
     /// `userMessageId` is the optimistic user bubble created by the caller
@@ -823,6 +918,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         if let modelId = runtimeModelId, ModelStore.shared.isCloudLocked(modelId) {
             if let userMessageId {
                 messages.removeAll { $0.id == userMessageId }
+                attachmentsToRestore = stagedAttachments.isEmpty ? nil : stagedAttachments
                 draftToRestore = ToolOptionsStore.shared.strippedText(trimmed)
             }
             cloudCreditsRequest = CloudCreditsGate.request(modelId: modelId, reason: nil)
@@ -838,6 +934,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
            SessionStartStore.shared.pickApplies(to: currentSessionId, hasMessages: messages.count > 1) {
             if let userMessageId {
                 messages.removeAll { $0.id == userMessageId }
+                attachmentsToRestore = stagedAttachments.isEmpty ? nil : stagedAttachments
                 draftToRestore = ToolOptionsStore.shared.strippedText(trimmed)
             }
             transientError = "This chat has no computer. Pick a plan model, or pick a computer in + › Computer."
@@ -848,6 +945,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             return
         }
         transientError = nil
+        attachmentsToRestore = nil
         draftToRestore = nil
 
         let assistantId = UUID().uuidString
@@ -855,38 +953,41 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
 
         isStreaming = true
         streamingMessageId = assistantId
+        let uploadsFirst = preparedRefs == nil && !stagedAttachments.isEmpty
+        // Set before the uploads, so the error card can retry an upload failure.
+        lastSent = (trimmed, runtimeModelId, effort, preparedRefs ?? (uploadsFirst ? nil : []), stagedAttachments)
+        // A send waiting on uploads keeps running in the background until the
+        // message is out (its first frame), so leaving the app doesn't lose it.
+        let sendTime = uploadsFirst ? BackgroundUploadTime(name: "Send message") : nil
 
         streamTask = Task { [weak self] in
+            defer { sendTime?.end() }
             guard let self else { return }
             var streamFailed = false
+            // Files that stay with the sent message; a pristine failure hands them back instead.
+            var releasesUploads = true
+            defer { if releasesUploads, uploadsFirst { self.boundStore?.release(stagedAttachments.map(\.id)) } }
             // True only while the first message's session-create POST is in
             // flight — the composer disables send on it (double-send guard).
             self.isCreatingSession = self.currentSessionId == nil
             do {
-                // Upload staged attachments before streaming. An upload
-                // failure fails the send — never silently drop the files and
-                // send a text-only message the user didn't ask for.
+                // Upload staged attachments before streaming: reuse what the
+                // composer already uploaded, wait for uploads in flight, upload
+                // the rest. An upload failure fails the send — never silently
+                // drop the files and send a text-only message the user didn't
+                // ask for.
                 var attachmentRefs = preparedRefs ?? []
-                if preparedRefs == nil, !stagedAttachments.isEmpty {
-                    for attachment in stagedAttachments {
-                        do {
-                            let response = try await self.chatClient.upload(
-                                name: attachment.filename,
-                                mediaType: attachment.mediaType,
-                                dataBase64: attachment.data.base64EncodedString()
-                            )
-                            attachmentRefs.append(AttachmentRef(
-                                url: response.url,
-                                dataBase64: nil,
-                                mediaType: attachment.mediaType,
-                                name: attachment.filename
-                            ))
-                        } catch {
-                            throw ChatSendError.attachmentUploadFailed(attachment.filename)
-                        }
+                if uploadsFirst {
+                    self.sendIsUploading = true
+                    do {
+                        attachmentRefs = try await self.uploadRefs(stagedAttachments)
+                    } catch {
+                        self.sendIsUploading = false
+                        throw error
                     }
+                    self.sendIsUploading = false
+                    if self.lastSent?.text == trimmed { self.lastSent?.attachmentRefs = attachmentRefs }
                 }
-                self.lastSent = (trimmed, runtimeModelId, effort, attachmentRefs)
 
                 let sessionId = try await self.ensureSessionId()
                 self.isCreatingSession = false
@@ -916,6 +1017,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                     skill: ServerSkillsStore.shared.pick(for: trimmed).map { AgentChatClient.SkillPick(id: $0.id, arguments: $0.arguments) }
                 ) {
                     try Task.checkCancellation()
+                    sendTime?.end()
                     if self.apply(event, to: assistantId) {
                         streamFailed = true
                     }
@@ -941,6 +1043,11 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                     // failure): roll back the optimistic pair, hand the draft
                     // back to the composer, and surface one banner.
                     self.messages.removeAll { $0.id == assistantId || $0.id == userMessageId }
+                    if uploadsFirst {
+                        // The files go back with the text; their uploads are kept for the next Send.
+                        releasesUploads = false
+                        self.attachmentsToRestore = stagedAttachments
+                    }
                     self.draftToRestore = ToolOptionsStore.shared.strippedText(trimmed)
                     if let chatError = error as? AgentChatClientError, case .noBrain = chatError {
                         // No brain chosen: keep the draft and open the picker.
@@ -1166,7 +1273,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         isStreaming = true
         streamingMessageId = assistantId
         hasLocalPersonTurns = true
-        lastSent = (text, modelId, nil, [])
+        lastSent = (text, modelId, nil, [], [])
         if PlanThreadClient.isStored(model: modelId), !hasAttachments {
             savePlanTurn(role: "user", content: ToolOptionsStore.shared.strippedText(text), model: modelId)
         }
@@ -1548,24 +1655,45 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         if browserImageTask != nil, hasLocalPersonTurns { return }
         switch phase {
         case .background:
-            streamTask?.cancel()
-            streamTask = nil
-            flushPendingDeltas()
-            // The local consumer is gone; mark the streaming placeholder as
-            // no longer streaming so the UI doesn't stay stuck if the user
-            // never foregrounds. The next reconcile will settle the server
-            // state (or the abort below if the message had landed).
-            if let messageId = streamingMessageId {
-                updateMessage(messageId) { $0.isStreaming = false }
-                streamingMessageId = nil
-                isStreaming = false
+            // A send still uploading its files keeps going (it holds its own
+            // background time); the settle below waits for the foreground.
+            if sendIsUploading {
+                backgroundedWhileUploading = true
+                return
             }
+            detachStreamForBackground()
         case .active:
+            boundStore?.resumeAfterBackground()
+            if backgroundedWhileUploading {
+                backgroundedWhileUploading = false
+                // Still uploading: nothing to settle yet. Otherwise the message
+                // went out while away; settle it as a background return would.
+                if sendIsUploading { return }
+                detachStreamForBackground()
+            }
             Task { [weak self] in
                 await self?.reconcileSession()
             }
         default:
             break
+        }
+    }
+
+    /// The SSE consumer cannot survive the background: cancel it locally (the
+    /// generation keeps running server-side) and let the foreground reconcile
+    /// settle the reply.
+    private func detachStreamForBackground() {
+        streamTask?.cancel()
+        streamTask = nil
+        flushPendingDeltas()
+        // The local consumer is gone; mark the streaming placeholder as
+        // no longer streaming so the UI doesn't stay stuck if the user
+        // never foregrounds. The next reconcile will settle the server
+        // state (or the abort below if the message had landed).
+        if let messageId = streamingMessageId {
+            updateMessage(messageId) { $0.isStreaming = false }
+            streamingMessageId = nil
+            isStreaming = false
         }
     }
 
