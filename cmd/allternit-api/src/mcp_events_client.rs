@@ -1170,6 +1170,8 @@ async fn delivery_h(State(state): State<Arc<AppState>>, auth: RelayedAuth) -> Re
     };
     match ingest(&state, &auth.owner, &body).await {
         Ok(Ingested::Triggered { ticket_id, ledger_id }) => {
+            // A connector watch fired: the ready scan may draft from it (its caps decide).
+            crate::ready_scan::on_connector_event(&state, &auth.owner);
             // Webhook watches tied to a chat session show the event as a line.
             if let (Some(key), Some(event)) = (body.get("subscriptionKey").and_then(Value::as_str), body.get("event")) {
                 if let Ok(Some(row)) = get_row(&state, key).await {

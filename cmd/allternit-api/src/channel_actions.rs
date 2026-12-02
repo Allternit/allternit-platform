@@ -25,8 +25,8 @@
 //!   - Allow (owner only): the inbox item's `contentHash` must still match (else
 //!     `$ca_stage = failed`, "This changed …"), the approval is decided with
 //!     `gateway_runner::respond_approval` (the same call `POST /inbox/:id/approve` makes for
-//!     an `approval` item), then the tool runs through the MCP dispatcher, whose kernel
-//!     check still applies. `$ca_stage = done | failed` and `$ca_note` carry the result;
+//!     an `approval` item), then the tool runs through `card_write::run` (shared with the
+//!     ready scan), whose kernel check still applies. `$ca_stage = done | failed` and `$ca_note` carry the result;
 //!   - Cancel: denies the staged approval and re-renders the original card.
 //!
 //! Private answers go through [`PrivateReply`]. The default answers Slack with an ephemeral
@@ -971,16 +971,7 @@ async fn stage(
                     "tool": tool,
                     "args": a.args.clone().map(Value::Object).unwrap_or_else(|| json!({})),
                 });
-                crate::gateway_runner::create_approval(
-                    &st.db,
-                    &cx,
-                    "tool",
-                    &format!("{server}.{tool}"),
-                    None,
-                    detail,
-                    Some(&corr),
-                )
-                .map_err(|e| e.message)?
+                crate::card_write::stage(&st.db, &cx, &server, &tool, detail, Some(&corr))?
             }
         };
         let hash = inbox_item(&conn, &b.owner, &aid)
@@ -1072,22 +1063,11 @@ async fn approve_and_run(
         .clone()
         .map(Value::Object)
         .unwrap_or_else(|| json!({}));
-    // The kernel check in the dispatcher still applies to the call itself.
-    let ctx = crate::authority::check::CheckCtx::new(st.db.clone(), owner, None);
-    match st
-        .mcp_dispatcher
-        .dispatch_call(&ctx, &format!("{server}.{tool}"), args)
-        .await
-    {
+    // The shared card-write runner; the kernel check still applies to the call itself.
+    match crate::card_write::run(st, owner, server, tool, args).await {
         Ok(_) => Ok(format!("Done: {}.", a.label)),
         Err(e) => {
-            let first: String = e
-                .lines()
-                .next()
-                .unwrap_or("unknown error")
-                .chars()
-                .take(160)
-                .collect();
+            let first = crate::card_write::first_line(&e, 160);
             Err(format!(
                 "Approved, but it didn't run ({first}). Open it in Allternit."
             ))
