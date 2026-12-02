@@ -342,7 +342,7 @@ export namespace ScriptSandbox {
       }); context.setProp(sdk, "call", generic); generic.dispose(); context.setProp(context.global, "functions", sdk)
       const evaluated = context.evalCode(`globalThis.__mcpScriptMain = async function () {\n${input.js}\n};\nglobalThis.__mcpScriptMain();`, "mcp-script.js", { type: "global" })
       if (evaluated.error) { const message = errorText(context, evaluated.error); evaluated.error.dispose(); stop(message); return finish(false, "", message) }
-      const main = evaluated.value; owned.push(main)
+      const main = evaluated.unwrap(); owned.push(main)
       let outcome: Awaited<ReturnType<QuickJSContext["resolvePromise"]>> | undefined
       void context.resolvePromise(main).then(value => { outcome = value; guestDone = true; notify() })
       jobs()
@@ -350,11 +350,11 @@ export namespace ScriptSandbox {
       while (!outcome && !stopped) await new Promise<void>(resolve => { wake = resolve })
       // A returned guest cannot silently abandon already submitted calls. Drain them under the same limits.
       while ((running || queue.length) && !stopped) await new Promise<void>(resolve => { wake = resolve; queueMicrotask(pump) })
-      if (stopped) { if (outcome) (outcome.error ?? outcome.value)?.dispose(); return finish(false, "", stopped) }
+      if (stopped) { outcome?.dispose(); return finish(false, "", stopped) }
       if (!outcome) return finish(false, "", "The script did not settle.")
       if (outcome.error) { const message = errorText(context, outcome.error); outcome.error.dispose(); return finish(false, "", message) }
       let value: unknown
-      try { value = context.dump(outcome.value) } finally { outcome.value.dispose() }
+      const handle = outcome.unwrap(); try { value = context.dump(handle) } finally { handle.dispose() }
       return finish(true, capResult(value, limits.resultBytes))
     } catch (error) {
       const message = (error instanceof Error ? error.message : String(error)).slice(0, 500)
