@@ -93,6 +93,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1760,6 +1761,17 @@ internal data class AtItem(val tab: AtTab, val id: String, val name: String, val
     }
 }
 
+/** Web atItemPicture: the Artifacts tile for a make-kind name; null keeps the row's own icon. */
+private fun atItemPicture(kind: String): Int? = when (kind.trim().lowercase()) {
+    "image" -> DesignR.drawable.deck_image
+    "video" -> DesignR.drawable.deck_video
+    "slides" -> DesignR.drawable.deck_slides
+    "website" -> DesignR.drawable.deck_page
+    "research" -> DesignR.drawable.deck_research
+    "data" -> DesignR.drawable.deck_sheets
+    else -> null
+}
+
 /** The "@query" typed right before the caret (an @ at the start, or after a space or a pill, then no spaces), and its range. */
 internal fun mentionQuery(value: TextFieldValue): Pair<String, TextRange>? {
     val sel = value.selection
@@ -1897,16 +1909,23 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(DesignR.drawable.ph_x), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(12.dp)) }
         }
-        Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
+        Column(Modifier.fillMaxWidth().height(240.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
             when {
                 rows == null -> Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
                     Text("Loading…", color = c.textSecondary, fontSize = 13.sp)
                 }
-                rows.isEmpty() -> Text(
-                    if (query.isNotBlank() && !all.isNullOrEmpty()) "Nothing matches “$query”." else sources.notes[tab] ?: "Nothing here yet.",
-                    color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                )
+                rows.isEmpty() -> Column(
+                    Modifier.fillMaxWidth().height(228.dp).padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    // Animated magnifier (EmptyArt stills itself under reduce motion).
+                    com.allternit.core.design.EmptyArt(com.allternit.core.design.EmptyArtKind.Search, size = 64.dp, paper = c.bgPanel)
+                    Text(
+                        if (query.isNotBlank() && !all.isNullOrEmpty()) "Nothing matches “$query”." else sources.notes[tab] ?: "Nothing here yet.",
+                        color = c.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 else -> rows.forEach { item ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -1915,7 +1934,11 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+                        // Web atItemPicture: only skill and plugin rows named image, video, slides, website, research or data get the Artifacts tile.
+                        val pic = if (item.tab == AtTab.Skills || item.tab == AtTab.Connectors) atItemPicture(item.name) else null
+                        if (pic != null) {
+                            androidx.compose.foundation.Image(painterResource(pic), contentDescription = null, modifier = Modifier.size(28.dp))
+                        } else Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
                             Icon(painterResource(item.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
                         }
                         Column(Modifier.weight(1f)) {
