@@ -48,19 +48,32 @@ struct BotSessionsScreen: View {
 
     private var searchOpen: Bool { searching || !query.isEmpty }
 
+    /// The window's top safe-area inset: the docking title's layer starts at the
+    /// status bar, and the header row (44 pt) sits right under it.
+    private var windowSafeTop: CGFloat {
+        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
+    }
+
     var body: some View {
+        // The block title BOT SESSIONS docks into the header, 12 pt after ‹, and stops
+        // left of the capsule (same setup as Code sessions).
         BotThreadsOverview(botId: nil, title: "Bot sessions", showsTitleRow: false,
-                           externalQuery: query, statusFilter: status)
+                           externalQuery: query, statusFilter: status,
+                           dockChrome: .overlay(barCenter: windowSafeTop + PhoneHeaderMetrics.barHeight / 2,
+                                                leading: CodeGlassRoundButton.dockLeading))
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: searchOpen ? 0 : PhoneHeaderMetrics.barHeight + 4) }
+            .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
             .background(Color("BgPrimary").ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             // One header: this screen's own back + capsule row, no system back button above it.
             .navigationBarBackButtonHidden(true)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            .overlay(alignment: .top) {
                 // The top search field takes this row's place while it is open.
                 if !searchOpen {
-                    PhoneHeader(title: "Bot sessions", sectionStyle: true, leading: {
+                    // No bar fill: the docked title is drawn behind this row, as in Code sessions.
+                    HStack(spacing: 8) {
                         PhoneBackButton(label: "Back to Bots") { dismiss() }
-                    }) {
+                        Spacer()
                         PhoneHeaderCapsule {
                             PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search bot sessions") { searching = true }
                             Menu {
@@ -84,6 +97,7 @@ struct BotSessionsScreen: View {
                             PhoneViewButton(raw: $layoutRaw, fallback: .list)
                         }
                     }
+                    .padding(.horizontal, 12)
                 }
             }
             .phoneTopSearch(active: $searching, query: $query, placeholder: "Search bot sessions")
@@ -104,6 +118,9 @@ struct BotThreadsOverview: View {
     /// Only threads in this group ("waiting", "working", ...); nil = all open.
     var statusFilter: String? = nil
     var onOpen: ((BotThread) -> Void)? = nil
+    /// Bot sessions: the big block title that docks into the header row as the
+    /// list scrolls (same setup as Code sessions). nil = a plain ScrollView.
+    var dockChrome: DockChrome? = nil
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var colors = BotColorStore.shared
@@ -157,8 +174,36 @@ struct BotThreadsOverview: View {
         if let onOpen { onOpen(thread) } else { navigator.openThread(thread) }
     }
 
+    private var waitingLine: String {
+        let waiting = botId.map { store.waitingCount(for: $0) } ?? store.waitingCount
+        return waiting == 0 ? "Nothing is waiting on you."
+            : waiting == 1 ? "1 thread is waiting on you." : "\(waiting) threads are waiting on you."
+    }
+
     var body: some View {
-        ScrollView {
+        Group {
+            if let dockChrome {
+                DockingTitleScrollView(title: title, description: waitingLine, chrome: dockChrome) {
+                    VStack(spacing: 0) { content }
+                }
+            } else {
+                ScrollView { content }
+            }
+        }
+        .refreshable { await store.refreshThreads() }
+        .sheet(isPresented: $isConnectPresented) { ConnectComputerSheet() }
+        .task {
+            await store.refreshThreads()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                await store.refreshThreads()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        Group {
             let waiting = botId.map { store.waitingCount(for: $0) } ?? store.waitingCount
             if showsTitleRow {
             HStack(alignment: .bottom) {
@@ -183,7 +228,7 @@ struct BotThreadsOverview: View {
             if searching || !query.isEmpty {
                 ProjectsSearchField(query: $query, placeholder: "Search threads")
             }
-            } else {
+            } else if dockChrome == nil {
                 // Bot sessions: what waits on you, under the header.
                 Text(waiting == 0 ? "Nothing is waiting on you."
                      : waiting == 1 ? "1 thread is waiting on you." : "\(waiting) threads are waiting on you.")
@@ -245,15 +290,6 @@ struct BotThreadsOverview: View {
                     if let thread = store.threads.first(where: { $0.id == item.id }) { open(thread) }
                 }
                 .padding(.vertical, 8)
-            }
-        }
-        .refreshable { await store.refreshThreads() }
-        .sheet(isPresented: $isConnectPresented) { ConnectComputerSheet() }
-        .task {
-            await store.refreshThreads()
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
-                await store.refreshThreads()
             }
         }
     }
