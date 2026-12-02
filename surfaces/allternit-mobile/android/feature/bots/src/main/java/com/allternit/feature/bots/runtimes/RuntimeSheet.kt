@@ -109,6 +109,8 @@ fun RuntimeSheet(
     top: (@Composable () -> Unit)? = null,
     /** When set, the sheet shows this page (the shared device list) instead of the layers. */
     page: (@Composable () -> Unit)? = null,
+    /** A Code terminal that can't switch its model (Claude Code, Codex): brain rows show but don't change. */
+    brainsReadOnly: Boolean = false,
 ) {
     val c = AllternitTheme.colors
     val registry by RuntimeRegistry.state.collectAsState()
@@ -199,7 +201,7 @@ fun RuntimeSheet(
                             brains.forEach { b ->
                                 BrainRow(
                                     b, selected = b.key == model.brainKey, levels = thinkingTable?.thinking(b.modelId), effort = effort,
-                                    onPick = { onChange(model.pickBrain(b)) }, onEffort = ::setEffort,
+                                    onPick = { if (!brainsReadOnly) onChange(model.pickBrain(b)) }, onEffort = ::setEffort,
                                 )
                             }
                         }
