@@ -705,22 +705,25 @@ struct GroupChatView: View {
             hasActiveSession: true,
             playGamesAnytime: true,
             deck: .compact,
-            onSend: { _ in send(group, text: draft) },
+            onSend: { staged in send(group, text: draft, staged: staged) },
             onStop: { runner.cancel() },
             onVoiceMode: {},
             placeholderOverride: "Message #\(group.name) · @ a bot to start a thread",
             showsPermission: false,
             showsVoice: false,
-            showsAttach: false
+            showsAttach: true
         )
+        .onAppear { BotAttachmentUpload.bind(attachments) }
         .padding(.horizontal, 14)
         .padding(.top, 6)
         .padding(.bottom, 8)
     }
 
-    private func send(_ group: BotGroupChat, text raw: String) {
+    /// Files upload first; if that fails they come back into the strip with
+    /// the text. The composer empties its strip as this returns.
+    private func send(_ group: BotGroupChat, text raw: String, staged: [StagedAttachment] = []) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isRunning else { return }
+        guard !text.isEmpty, !isRunning else { Task { attachments.restore(staged) }; return }
         draft = ""
         runError = nil
         tail.sent()
@@ -733,10 +736,22 @@ struct GroupChatView: View {
         room.updatedAt = ISO8601DateFormatter().string(from: Date())
         let start = room
         Task {
+            let refs: [AttachmentRef]
+            do {
+                refs = try await BotAttachmentUpload.refs(for: staged, store: attachments)
+            } catch {
+                attachments.restore(staged)
+                draft = text
+                runError = (error as? BotAttachmentUpload.Failure)?.errorDescription ?? "Couldn't upload the files."
+                isRunning = false
+                return
+            }
+            attachments.release(staged.map(\.id))
             await store.saveGroup(start)
             let finished = await runner.run(
                 room: start,
                 userText: text,
+                attachments: refs,
                 bots: store.bots,
                 onSpeaker: { speakingBotId = $0 },
                 onReply: { updated in
@@ -912,7 +927,7 @@ final class GroupTurnRunner {
 
     func cancel() { cancelled = true }
 
-    func run(room start: BotGroupChat, userText: String, bots: [AgentRecord],
+    func run(room start: BotGroupChat, userText: String, attachments: [AttachmentRef] = [], bots: [AgentRecord],
              onSpeaker: (String?) -> Void, onReply: (BotGroupChat) -> Void) async -> Outcome {
         cancelled = false
         var room = start
@@ -933,7 +948,8 @@ final class GroupTurnRunner {
                     onSpeaker(member.botId)
                     let outcome = await VendorGroupTurn.run(
                         room: room, member: member,
-                        prompt: Self.prompt(for: member, in: room, userText: userText),
+                        prompt: Self.prompt(for: member, in: room, userText: userText)
+                            + Self.attachedLine(attachments),
                         isCancelled: { [weak self] in self?.cancelled ?? true }
                     )
                     if let problem = outcome.problem { problems.append(problem) }
@@ -941,7 +957,7 @@ final class GroupTurnRunner {
                 } else {
                     guard let bot = bots.first(where: { $0.id == member.botId }) else { continue }
                     onSpeaker(member.botId)
-                    answer = await reply(as: member, bot: bot, in: room, userText: userText)
+                    answer = await reply(as: member, bot: bot, in: room, userText: userText, attachments: attachments)
                 }
                 guard let text = answer else { continue }
                 let message = GroupChatMessage(id: UUID().uuidString, from: "bot", botId: member.botId,
@@ -985,7 +1001,14 @@ final class GroupTurnRunner {
         return prompt
     }
 
-    private func reply(as member: GroupChatMember, bot: AgentRecord, in room: BotGroupChat, userText: String) async -> String? {
+    /// Vendor-bound members take text only: name the files instead of dropping them silently.
+    static func attachedLine(_ attachments: [AttachmentRef]) -> String {
+        guard !attachments.isEmpty else { return "" }
+        return "\n\nThe user attached: " + attachments.compactMap(\.name).joined(separator: ", ")
+    }
+
+    private func reply(as member: GroupChatMember, bot: AgentRecord, in room: BotGroupChat, userText: String,
+                       attachments: [AttachmentRef]) async -> String? {
         let prompt = Self.prompt(for: member, in: room, userText: userText)
         let system = ["You are \(member.displayName). You must ALWAYS identify yourself as \(member.displayName).",
                       bot.systemPrompt ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -1003,7 +1026,8 @@ final class GroupTurnRunner {
             sessionId = session.id
             var text = ""
             for try await event in chatClient.sendMessageStream(sessionId: session.id, text: prompt,
-                                                                agentId: bot.id, systemPrompt: system) {
+                                                                agentId: bot.id, systemPrompt: system,
+                                                                attachments: attachments.isEmpty ? nil : attachments) {
                 if cancelled { break }
                 if case .textDelta(let delta) = event { text += delta.text }
             }
