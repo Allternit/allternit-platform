@@ -84,6 +84,9 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
                 Color("BgPrimary").ignoresSafeArea(edges: .top)
             }
         }
+        // Drawn above the page so the glass buttons' soft shadow fades over it
+        // instead of being cut off in a hard line at the bar's bottom edge.
+        .zIndex(1)
     }
 }
 
