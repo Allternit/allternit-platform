@@ -917,11 +917,11 @@ async fn decide_gateway(
     approval_id: &str,
     approve: bool,
 ) -> Result<Value, Response> {
-    let tx = crate::gateway_runner::transport(state);
     let gate = crate::authority::adapters::gate(state, headers, user, api_credential).await;
-    let mut v = crate::gateway_runner::respond_approval(
-        &state.db,
-        tx.as_ref(),
+    // A write the ready scan staged runs now, once, inside the shared decide function
+    // (`respond_approval_and_run`); deny runs nothing.
+    crate::gateway_runner::respond_approval_and_run(
+        state,
         &user.user_id,
         approval_id,
         if approve { "approve" } else { "deny" },
@@ -929,14 +929,7 @@ async fn decide_gateway(
         &gate,
     )
     .await
-    .map_err(|e| e.into_response())?;
-    // A write the ready scan staged runs now, once (`ready_scan::run_staged`); deny runs nothing.
-    if approve {
-        if let Some(run) = crate::ready_scan::run_staged(state, &user.user_id, approval_id).await {
-            v["run"] = run;
-        }
-    }
-    Ok(v)
+    .map_err(|e| e.into_response())
 }
 
 /// Approve a `peer_held` item: the held A2A message goes to the bot as a stranger-trust turn

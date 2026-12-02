@@ -1184,6 +1184,29 @@ pub async fn respond_approval(
     finish_respond(db, tx, owner, approval_id, decision, actor, ap).await
 }
 
+/// [`respond_approval`], then, on approve, the write a ready draft staged behind this approval
+/// (`ready_scan::run_staged`). Every decide path that has the app state goes through here, so a
+/// staged write runs whichever inbox the person answered in. Exactly once: `run_staged` claims
+/// the approval's `consumed` flag, so a second decide (or a racing one) runs nothing. Deny runs
+/// nothing; an approval that is not a ready draft's is untouched.
+pub(crate) async fn respond_approval_and_run(
+    state: &Arc<AppState>,
+    owner: &str,
+    approval_id: &str,
+    decision: &str,
+    actor: (&str, &str),
+    gate: &crate::authority::adapters::Gate,
+) -> Result<Value, RunErr> {
+    let tx = transport(state);
+    let mut v = respond_approval(&state.db, tx.as_ref(), owner, approval_id, decision, actor, gate).await?;
+    if decision == "approve" {
+        if let Some(run) = crate::ready_scan::run_staged(state, owner, approval_id).await {
+            v["run"] = run;
+        }
+    }
+    Ok(v)
+}
+
 /// The kernel inbox resolved this approval (`authority::adapters::gateway::write_back`): finish
 /// it like [`respond_approval`]. Never calls the kernel, so a kernel decision cannot loop back.
 /// `owner` is the person who resolved it in the kernel (the row's owner).
@@ -1511,7 +1534,8 @@ async fn respond_h(
         }
         return RunErr::new(503, "GATEWAY_OFFLINE", "the agent gateway is not connected").into_response();
     };
-    match respond_approval(&state.db, rt.tx.as_ref(), &user.user_id, &aid, &b.decision, (&kind, &actor_id), &gate).await {
+    let _ = rt;
+    match respond_approval_and_run(&state, &user.user_id, &aid, &b.decision, (&kind, &actor_id), &gate).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => e.into_response(),
     }

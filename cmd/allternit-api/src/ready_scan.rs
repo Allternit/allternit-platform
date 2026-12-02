@@ -1138,6 +1138,52 @@ mod tests {
         assert_eq!(meta["card"]["answerLine"], "Done: Assign Dana.");
     }
 
+    /// Approved through the approvals route's decide function (not `/inbox`): the staged write
+    /// still runs, once. A second decide is refused and a direct re-run claims nothing.
+    #[tokio::test]
+    async fn an_approval_decided_through_the_other_path_runs_the_staged_write_once() {
+        let st = setup().await;
+        let (_, aid) = drafted(&st).await;
+        let (calls, fake) = recorder();
+        let gate = crate::authority::adapters::Gate::Person;
+        let v = crate::card_write::FAKE_WRITE
+            .scope(
+                fake.clone(),
+                crate::gateway_runner::respond_approval_and_run(
+                    &st,
+                    "user-a",
+                    &aid,
+                    "approve",
+                    ("user", "user-a"),
+                    &gate,
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(v["state"], "approved");
+        assert_eq!(v["run"]["answerLine"], "Done: Assign Dana.");
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        let again = crate::card_write::FAKE_WRITE
+            .scope(
+                fake.clone(),
+                crate::gateway_runner::respond_approval_and_run(
+                    &st,
+                    "user-a",
+                    &aid,
+                    "approve",
+                    ("user", "user-a"),
+                    &gate,
+                ),
+            )
+            .await;
+        assert!(again.is_err());
+        let rerun = crate::card_write::FAKE_WRITE
+            .scope(fake, run_staged(&st, "user-a", &aid))
+            .await;
+        assert_eq!(rerun, None);
+        assert_eq!(calls.lock().unwrap().len(), 1);
+    }
+
     #[tokio::test]
     async fn a_stale_hash_or_a_deny_runs_nothing() {
         let st = setup().await;
