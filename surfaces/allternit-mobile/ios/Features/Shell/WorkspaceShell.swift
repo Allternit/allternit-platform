@@ -185,6 +185,11 @@ struct MainWorkspaceView: View {
             )
             .environmentObject(modeStore)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .shellModeReset)) { _ in
+            selectedSessionId = nil
+            artifactSession = nil
+            isOverviewPresented = false
+        }
         .onReceive(NotificationCenter.default.publisher(for: .shellOpenOverview)) { _ in
             Task { await ShellSessionsStore.shared.load() }
             isOverviewPresented = true
