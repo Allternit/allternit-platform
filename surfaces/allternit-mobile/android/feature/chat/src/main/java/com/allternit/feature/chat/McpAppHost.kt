@@ -8,7 +8,10 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -95,6 +98,7 @@ import com.allternit.core.design.R as DesignR
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -144,6 +148,11 @@ private const val TAG = "McpAppHost"
  * [content]. [onReply] sends a chat turn (a `reply` button, an app's `ui/message`); [onInbox] handles `inbox`
  * buttons; [approve] replaces the direct tool call for an allowed `mutation` (the inbox approve path with
  * `contentHash`, used by the Ready sequence). Changing [resetKey] (another chat) destroys every app view.
+ *
+ * [onFeedDrag] / [onFeedFling]: a vertical drag that starts on a collapsed app the page can't scroll that way
+ * scrolls the screen's list instead (delta and velocity in px, positive = toward the end; the drag returns what
+ * the list consumed). [floating] draws over the collapsed apps but under the dim and sheet, inside the feed's
+ * bounds ([McpAppHost.feedRect]): the list's floating controls (jump to latest) go there.
  */
 @Composable
 fun McpAppHostLayer(
@@ -153,6 +162,9 @@ fun McpAppHostLayer(
     onReply: ((String) -> Unit)? = null,
     onInbox: ((AnswerAction) -> Unit)? = null,
     approve: (suspend (AnswerAction) -> Unit)? = null,
+    onFeedDrag: ((Float) -> Float)? = null,
+    onFeedFling: ((Float) -> Unit)? = null,
+    floating: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -165,6 +177,8 @@ fun McpAppHostLayer(
     host.onReply = onReply
     host.onInbox = onInbox
     host.approve = approve
+    host.feedDrag = onFeedDrag
+    host.feedFling = onFeedFling
     host.reducedMotion = remember(context) { animationsOff(context) }
     host.dark = AllternitTheme.colors.bgPrimary.luminance() < 0.5f
     host.density = LocalDensity.current.density
@@ -178,6 +192,15 @@ fun McpAppHostLayer(
     ) {
         CompositionLocalProvider(LocalMcpAppHost provides host) { content() }
         McpAppOverlay(host)
+        if (floating != null) {
+            // Above the collapsed apps (zIndex 0.5), under the dim (1): the jump button is never covered by an app.
+            Box(
+                Modifier
+                    .zIndex(0.75f)
+                    .matchParentSize()
+                    .placeRect { (host.feedRect ?: host.layerRect()).translate(-host.layerOrigin) },
+            ) { floating() }
+        }
     }
 }
 
@@ -192,6 +215,8 @@ class McpAppHost internal constructor(internal val backend: ChatBackend) {
     internal var onReply: ((String) -> Unit)? = null
     internal var onInbox: ((AnswerAction) -> Unit)? = null
     internal var approve: (suspend (AnswerAction) -> Unit)? = null
+    internal var feedDrag: ((Float) -> Float)? = null
+    internal var feedFling: ((Float) -> Unit)? = null
     internal var reducedMotion = false
     internal var dark = false
     internal var density = 1f
@@ -818,6 +843,92 @@ internal sealed interface AppStatus {
     data class Failed(val message: String) : AppStatus
 }
 
+/**
+ * The card's WebView. Collapsed, a vertical drag the page can't scroll that way (`canScrollVertically`) goes to the
+ * chat list (the host's feedDrag/feedFling) and the page gets a cancel, so a card app never traps the chat's scroll.
+ * Horizontal drags, taps and drags the page can scroll stay with the app; expanded, the app keeps every gesture.
+ * Raw coordinates: the view moves with its slot while the list scrolls.
+ */
+@SuppressLint("ViewConstructor")
+private class AppWebView(context: Context, private val outOfSlot: () -> Boolean, private val host: McpAppHost) : WebView(context) {
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var lastY = 0f
+    /** 0 = not decided yet, 1 = the app's gesture, 2 = the chat list's gesture. */
+    private var mode = 0
+    private var tracker: VelocityTracker? = null
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (outOfSlot() || host.feedDrag == null) {
+            mode = 0
+            return super.onTouchEvent(event)
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.rawX
+                downY = event.rawY
+                lastY = event.rawY
+                mode = 0
+                tracker?.recycle()
+                tracker = VelocityTracker.obtain()
+                track(event)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                track(event)
+                if (mode == 0) {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (abs(dy) > slop && abs(dy) > abs(dx)) {
+                        // Finger up (dy < 0) reads further down the page: direction 1.
+                        mode = if (canScrollVertically(if (dy < 0f) 1 else -1)) 1 else 2
+                        if (mode == 2) {
+                            val cancel = MotionEvent.obtain(event)
+                            cancel.action = MotionEvent.ACTION_CANCEL
+                            super.onTouchEvent(cancel)
+                            cancel.recycle()
+                            lastY = event.rawY
+                        }
+                    } else if (abs(dx) > slop) {
+                        mode = 1
+                    }
+                }
+                if (mode == 2) {
+                    host.feedDrag?.invoke(lastY - event.rawY)
+                    lastY = event.rawY
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                track(event)
+                val handOff = mode == 2
+                mode = 0
+                if (handOff) {
+                    val t = tracker
+                    t?.computeCurrentVelocity(1000)
+                    val velocity = -(t?.yVelocity ?: 0f)
+                    t?.recycle()
+                    tracker = null
+                    if (event.actionMasked == MotionEvent.ACTION_UP) host.feedFling?.invoke(velocity)
+                    return true
+                }
+                tracker?.recycle()
+                tracker = null
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun track(event: MotionEvent) {
+        val t = tracker ?: return
+        val raw = MotionEvent.obtain(event)
+        raw.setLocation(event.rawX, event.rawY)
+        t.addMovement(raw)
+        raw.recycle()
+    }
+}
+
 /** The JavaScript interface; held weakly so a leaked WebView never keeps the session alive. */
 private class McpAppJsBridge(session: McpAppSession) {
     private val ref = WeakReference(session)
@@ -915,7 +1026,7 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
             (w.parent as? ViewGroup)?.removeView(w)
             return w
         }
-        val w = WebView(context)
+        val w: WebView = AppWebView(context, outOfSlot = { host.flyingKey == key }, host = host)
         w.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = false
