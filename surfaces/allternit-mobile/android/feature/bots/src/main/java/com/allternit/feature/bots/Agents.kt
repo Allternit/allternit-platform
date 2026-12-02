@@ -198,12 +198,11 @@ private fun AgentGroup(list: List<BotRecord>, store: BotModeStore, nav: BotNavig
  * suggested prompts; the model (Pick a Brain); workspace files; webhook triggers; behavior; Publish.
  */
 @Composable
-internal fun AgentDetailView(bot: BotRecord, store: BotModeStore, nav: BotNavigator) {
+internal fun AgentDetailView(bot: BotRecord, store: BotModeStore, nav: BotNavigator, host: BotsHost? = null) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var promptOpen by remember { mutableStateOf(false) }
     var greetingOpen by remember { mutableStateOf(false) }
-    var brainOpen by remember { mutableStateOf(false) }
     var filesOpen by remember { mutableStateOf(false) }
     var webhooksOpen by remember { mutableStateOf(false) }
     var publishOpen by remember { mutableStateOf(false) }
@@ -225,7 +224,7 @@ internal fun AgentDetailView(bot: BotRecord, store: BotModeStore, nav: BotNaviga
         }
         Text("Both prompt sources are active: the platform layers the persona and instruction files with the system prompt — neither overrides the other.", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
         SectionHeader("Model")
-        RowGroup { NavRow("Brain", DesignR.drawable.ph_cpu, if (bot.model.isEmpty()) "Default" else "${bot.provider}/${bot.modelShort}", "agentModel") { brainOpen = true } }
+        RowGroup { BotModelRow(bot, host?.backend, nav, onChanged = { scope.launch { store.refreshAgents() } }, testTag = "agentModel", onOpenConnections = host?.openConnections) }
         SectionHeader("Workspace files")
         RowGroup { NavRow("Workspace files", com.allternit.core.design.R.drawable.ph_folder, null, "agentWorkspaceFiles") { filesOpen = true } }
         SectionHeader("Behavior")
@@ -243,7 +242,6 @@ internal fun AgentDetailView(bot: BotRecord, store: BotModeStore, nav: BotNaviga
         (r as? BotsResult.Failed)?.message
     }
     if (greetingOpen) GreetingEditorSheet(bot, onDismiss = { greetingOpen = false }) { greetingOpen = false; scope.launch { store.refreshAgents() } }
-    if (brainOpen) BotBrainPickerSheet(bot, null, onDismiss = { brainOpen = false }) { brainOpen = false; scope.launch { store.refreshAgents() } }
     if (filesOpen) BotWorkspaceFilesSheet(bot, nav, onDismiss = { filesOpen = false })
     if (webhooksOpen) BotWebhooksSheet(onDismiss = { webhooksOpen = false })
     if (publishOpen) PublishAgentSheet(bot, onDismiss = { publishOpen = false })
@@ -343,8 +341,8 @@ internal fun BotHomeScreen(bot: BotRecord, host: BotsHost, store: BotModeStore, 
     }
     LaunchedEffect(bot.id) { load() }
     val accent = bot.accentHex?.let { hexColor(it) } ?: c.accentPrimary
-    BotScreen(bot.name, nav, testTag = "botHome") {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    BotScreen(bot.displayName, nav, testTag = "botHome", dock = true) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberDockSourceScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             HomeCard("Welcome", accent) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     BotAvatar(bot, 48.dp, live = true)
@@ -471,7 +469,7 @@ internal fun MarketplaceScreen(nav: BotNavigator) {
     var query by remember { mutableStateOf("") }
     suspend fun load() {
         loading = true
-        when (val r = BotsApi.listListings(query)) { is BotsResult.Ok -> { listings = r.value; error = null }; is BotsResult.Failed -> error = r.message }
+        when (val r = BotsApi.listListings(query)) { is BotsResult.Ok -> { listings = r.value; error = null }; is BotsResult.Failed -> if (r.status == 404) { files = emptyList(); error = null } else error = r.message }
         loading = false
     }
     LaunchedEffect(query) { load() }

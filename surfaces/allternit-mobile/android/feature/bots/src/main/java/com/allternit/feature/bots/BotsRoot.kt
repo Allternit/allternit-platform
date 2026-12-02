@@ -1127,11 +1127,11 @@ private fun BotRouteDestination(route: BotRoute, host: BotsHost, store: BotModeS
         is BotRoute.Project -> BotProjectPage(route.project, host, store, nav)
         is BotRoute.ProjectThread -> BotProjectThreadPage(route.thread, store, nav)
         is BotRoute.Tasks -> withBot(route.botId) { b -> BotScreen("Tasks", nav, subtitle = b.displayName, testTag = "botTasksScreen", dock = true) { BotThreadTasks(store, b, null, showTitle = false) { nav.openThread(it) } } }
-        is BotRoute.Channels -> withBot(route.botId) { b -> BotScreen("Channels", nav, testTag = "botChannelsScreen") { BotChannelsView(b) } }
+        is BotRoute.Channels -> withBot(route.botId) { b -> BotScreen("Channels", nav, subtitle = b.displayName, testTag = "botChannelsScreen", dock = true) { BotChannelsView(b) } }
         is BotRoute.Computer -> withBot(route.botId) { b -> BotComputerScreen(b, nav) }
         is BotRoute.Stage -> withBot(route.botId) { BotLiveStageScreen(it, host, store, nav) }
         is BotRoute.Home -> withBot(route.botId) { BotHomeScreen(it, host, store, nav) }
-        is BotRoute.Settings -> withBot(route.botId) { b -> BotScreen(b.name, nav, testTag = "agentDetailScreen") { AgentDetailView(b, store, nav) } }
+        is BotRoute.Settings -> withBot(route.botId) { b -> BotScreen(b.displayName, nav, testTag = "agentDetailScreen", dock = true) { AgentDetailView(b, store, nav, host) } }
         is BotRoute.BotHome -> withBot(route.botId) { BotHomeTabsScreen(it, route.tab, host, store, nav) }
         is BotRoute.Group -> GroupRoomScreen(route.groupId, host, store, nav)
         BotRoute.Groups -> GroupsListScreen(store, nav)
