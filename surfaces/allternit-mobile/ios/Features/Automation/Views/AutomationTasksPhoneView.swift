@@ -50,16 +50,18 @@ struct AutomationTasksPhoneView: View {
         let kind: AutomationTaskItem.Kind
         var cron: String? = nil
         var targetDate: String? = nil
+        var template: AutomationStarter? = nil
     }
 
     private struct RoutineSelection: Identifiable { let id: String }
 
     enum TaskTab: String, CaseIterable {
-        case all, goal, routine, loop, heartbeat
+        case all, goal, routine, loop, heartbeat, templates
 
         var label: String {
             switch self {
             case .all: return "All"
+            case .templates: return "Templates"
             case .goal: return "Goals"
             case .routine: return "Routines"
             case .loop: return "Loops"
@@ -75,6 +77,7 @@ struct AutomationTasksPhoneView: View {
             case .routine: return "clock"
             case .loop: return "repeat"
             case .heartbeat: return "cpu"
+            case .templates: return "square.on.square"
             }
         }
     }
@@ -244,11 +247,17 @@ struct AutomationTasksPhoneView: View {
                     hero: { AutomationIntroHero() }
                 ) {
                     VStack(alignment: .leading, spacing: 12) {
-                        statusPills
+                        if activeTab != .templates { statusPills }
                         if noComputer { computerLine }
                         if let error { errorBanner(error) }
                         if let actionError = store.actionError { errorBanner(actionError) }
                         mainContent
+                        // Web: the same panel shows under the list while search is empty.
+                        if activeTab != .templates, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Start from a template").font(.system(size: 13))
+                                .foregroundColor(Color("TextSecondary")).padding(.top, 14)
+                            templatesList
+                        }
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -333,7 +342,8 @@ struct AutomationTasksPhoneView: View {
         .sheet(item: $newTask, onDismiss: { Task { await loadAll() } }) { new in
             AutomationWizardSheet(
                 store: store,
-                draft: AutomationTaskDraft(kind: new.kind, slotCron: new.cron, targetDate: new.targetDate)
+                draft: new.template?.draft()
+                    ?? AutomationTaskDraft(kind: new.kind, slotCron: new.cron, targetDate: new.targetDate)
             )
         }
         .sheet(item: $selectedTask) { task in
@@ -485,6 +495,8 @@ struct AutomationTasksPhoneView: View {
     @ViewBuilder
     private var mainContent: some View {
         switch (layout, activeTab) {
+        case (_, .templates):
+            templatesList
         case (.graph, .routine):
             AutomationRoutinesGraph(
                 routines: scheduledRoutines,
@@ -544,6 +556,44 @@ struct AutomationTasksPhoneView: View {
             routineList
         case (.list, _):
             taskCards
+        }
+    }
+
+    /// Templates tab: starter automations that open the wizard prefilled.
+    private var templatesList: some View {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rows = AutomationStarter.all.filter {
+            query.isEmpty || $0.name.lowercased().contains(query) || $0.summary.lowercased().contains(query)
+        }
+        return VStack(spacing: 0) {
+            if rows.isEmpty {
+                emptyState(title: "No templates match your search", message: "Try another word.")
+                    .padding(.vertical, 40)
+            } else {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, starter in
+                    if index > 0 { Divider().background(Color("BorderSubtle")) }
+                    Button {
+                        Haptics.light()
+                        newTask = NewTask(kind: starter.kind, template: starter)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: starter.icon).font(.system(size: 16))
+                                .foregroundColor(Color("TextSecondary")).frame(width: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(starter.name).font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(Color("TextPrimary"))
+                                Text(starter.summary).font(.system(size: 13))
+                                    .foregroundColor(Color("TextSecondary")).lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(starter.name), template")
+                }
+            }
         }
     }
 
@@ -1564,4 +1614,48 @@ private struct AutomationDeckCard: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+
+/// A starter automation shown on the Templates tab. Picking one opens the
+/// new-task wizard with these fields filled in; nothing runs until Save.
+struct AutomationStarter: Identifiable {
+    let id: String
+    let name: String
+    let summary: String
+    let icon: String
+    let prompt: String
+    /// Web: picking one opens a routine pre-filled with name, description, prompt.
+    var kind: AutomationTaskItem.Kind { .routine }
+
+    func draft() -> AutomationTaskDraft {
+        var d = AutomationTaskDraft(kind: .routine)
+        d.name = name
+        d.description = summary
+        d.prompt = prompt
+        return d
+    }
+
+    /// TASK_TEMPLATES from the web's CronJobWizard.tsx (custom-task left out, as
+    /// the web Templates panel does): name, description and prompt word for word.
+    static let all: [AutomationStarter] = [
+        .init(id: "code-review", name: "Review Recent Code", summary: "Review recent commits and provide feedback",
+              icon: "chevron.left.forwardslash.chevron.right", prompt: "Review the recent code changes and provide constructive feedback:"),
+        .init(id: "generate-docs", name: "Update Documentation", summary: "Generate or update docs from code changes",
+              icon: "doc.text", prompt: "Review recent code changes and update the documentation accordingly:"),
+        .init(id: "dependency-check", name: "Check Dependencies", summary: "Check for outdated or vulnerable dependencies",
+              icon: "gearshape", prompt: "Check the project dependencies and report on status:"),
+        .init(id: "summarize-activity", name: "Summarize Activity", summary: "Summarize recent project activity for stakeholders",
+              icon: "doc.text", prompt: "Summarize the recent project activity for stakeholders:"),
+        .init(id: "monitor-alerts", name: "Monitor & Alert", summary: "Monitor metrics/logs and alert on conditions",
+              icon: "terminal", prompt: "Monitor the specified metrics and report any issues:"),
+        .init(id: "organize-files", name: "Organize Files", summary: "Auto-organize files based on rules",
+              icon: "doc.text", prompt: "Organize files according to the specified rules:"),
+        .init(id: "content-curation", name: "Content Curation", summary: "Find and summarize relevant content",
+              icon: "globe", prompt: "Search for and summarize relevant content on the topic:"),
+        .init(id: "pr-prep", name: "Prepare PR Summary", summary: "Generate PR description from branch changes",
+              icon: "chevron.left.forwardslash.chevron.right", prompt: "Review the branch changes and prepare a comprehensive PR summary:"),
+        .init(id: "smart-backup", name: "Smart Project Backup", summary: "Intelligent backup of important project files",
+              icon: "externaldrive", prompt: "Create a backup of the project, prioritizing important files:"),
+    ]
 }

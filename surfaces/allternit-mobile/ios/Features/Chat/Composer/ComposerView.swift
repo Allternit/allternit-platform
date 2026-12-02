@@ -1841,6 +1841,20 @@ extension Notification.Name {
 enum MentionPickerTab: String, CaseIterable, Identifiable {
     case all = "All", connectors = "Connectors", skills = "Skills", plugins = "Plugins", artifacts = "Artifacts", bots = "Bots"
     var id: String { rawValue }
+
+    /// Web `atItemPicture`: only skill and plugin rows whose name is one of the
+    /// Make-something tiles get that tile picture; every other row keeps its icon.
+    static func tileAsset(forName name: String) -> String? {
+        switch name.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "image": return "deck-image"
+        case "video": return "deck-video"
+        case "slides": return "deck-slides"
+        case "website": return "deck-page"
+        case "research": return "deck-research"
+        case "data": return "deck-sheets"
+        default: return nil
+        }
+    }
 }
 
 struct MentionPickerItem: Identifiable {
@@ -1963,7 +1977,10 @@ struct MentionPickerRow: View {
                 if item.tab == .connectors {
                     AppLogoView(id: item.key, name: item.title, url: item.connectorURL, size: 28)
                 } else if let kind = item.artifactKind {
-                    Image(ArtifactV2Kind.iconAsset(for: kind)).resizable().scaledToFit().frame(width: 20, height: 20)
+                    Image(ArtifactV2Kind.iconAsset(for: kind)).resizable().scaledToFit().frame(width: 22, height: 22)
+                } else if item.tab == .skills || item.tab == .plugins, let asset = MentionPickerTab.tileAsset(forName: item.title) {
+                    // Same tile pictures as the Artifacts view (DeckIcons).
+                    Image(asset).resizable().scaledToFit().frame(width: 22, height: 22)
                 } else {
                     Image(systemName: item.symbol).font(.system(size: 15))
                         .foregroundColor(Color("TextSecondary"))
@@ -1984,6 +2001,31 @@ struct MentionPickerRow: View {
     }
 }
 
+/// Animated empty state: a magnifier that sweeps side to side (still under
+/// Reduce Motion).
+private struct MentionEmptyArt: View {
+    let message: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var swing = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image("ph-magnifying-glass").renderingMode(.template).resizable().scaledToFit()
+                .frame(width: 34, height: 34)
+                .foregroundColor(Color("TextTertiary"))
+                .rotationEffect(.degrees(swing ? 14 : -14), anchor: .bottomTrailing)
+                .offset(x: swing ? 5 : -5)
+            Text(message).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { swing = true }
+        }
+    }
+}
+
 /// The card above the composer while an "@" is typed. It grows up from the
 /// composer and stops at 280pt (the list scrolls past that).
 struct AtMentionPicker: View {
@@ -1997,6 +2039,8 @@ struct AtMentionPicker: View {
     @State private var tab: MentionPickerTab = .all
 
     private var tabs: [MentionPickerTab] { MentionPickerTab.allCases }
+    /// Fixed list height: the card does not jump while the query filters.
+    private static let listHeight: CGFloat = 220
 
     var body: some View {
         let rows = source.filtered(tab, query: query)
@@ -2019,10 +2063,8 @@ struct AtMentionPicker: View {
             }
             Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
             if rows.isEmpty {
-                Text(query.isEmpty ? "Nothing here yet" : "No match for “\(query)”")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                MentionEmptyArt(message: query.isEmpty ? "Nothing here yet" : "No match for “\(query)”")
+                    .frame(height: Self.listHeight)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -2033,7 +2075,7 @@ struct AtMentionPicker: View {
                         }
                     }
                 }
-                .frame(height: min(220, CGFloat(rows.count) * 46))
+                .frame(height: Self.listHeight)
             }
         }
         .background(Color("BgPanel"), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
