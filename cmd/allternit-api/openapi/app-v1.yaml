@@ -127,6 +127,47 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/AgentSessionMessage" }
         default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: sendAgentSessionMessage
+      summary: Send a message to a chat session
+      x-base: api
+      x-handler: cmd/allternit-api/src/agent_session_routes.rs send_message
+      tags: [Sessions]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendAgentSessionMessageRequest" }
+      responses:
+        "200":
+          description: The stored message.
+        default: { $ref: "#/components/responses/Error" }
+  /projects/{id}/messages:
+    post:
+      operationId: postProjectMessage
+      summary: Post a message to a project's coordinator
+      x-base: api
+      x-handler: cmd/allternit-api/src/coordinator_routes.rs post_message
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PostProjectMessageRequest" }
+      responses:
+        "201":
+          description: The coordinator's reply.
+        default: { $ref: "#/components/responses/Error" }
   /agent-evals/cases:
     get:
       operationId: listAgentEvalCases
@@ -1348,6 +1389,27 @@ components:
         dataBase64: { type: string }
         mediaType: { type: string }
         name: { type: string }
+    SendAgentSessionMessageRequest:
+      type: object
+      description: agent_session_routes.rs `SendMessageBody`.
+      required: [text]
+      properties:
+        text: { type: string }
+        attachments:
+          type: array
+          description: Files for this message, from POST /api/v1/uploads. Old clients may omit it.
+          items: { $ref: "#/components/schemas/AttachmentRef" }
+    PostProjectMessageRequest:
+      type: object
+      description: coordinator_routes.rs `PostMessageBody`.
+      required: [text]
+      properties:
+        text: { type: string }
+        workdir: { type: string }
+        attachments:
+          type: array
+          description: Files for this message, from POST /api/v1/uploads. Old clients may omit it.
+          items: { $ref: "#/components/schemas/AttachmentRef" }
     AgentChatMetadata:
       type: object
       properties:

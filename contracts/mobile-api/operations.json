@@ -7,7 +7,7 @@
   ],
   "phases": [
     { "name": "account", "step": 6, "operations": ["getMe", "createPersonalOrganization"] },
-    { "name": "sessions", "step": 6, "operations": ["listAgentSessions", "createAgentSession", "getAgentSession", "listAgentSessionMessages"] },
+    { "name": "sessions", "step": 6, "operations": ["listAgentSessions", "createAgentSession", "getAgentSession", "listAgentSessionMessages", "sendAgentSessionMessage", "postProjectMessage"] },
     { "name": "chat", "step": 6, "operations": ["agentChat"] },
     { "name": "models", "step": 6, "operations": ["listModels", "listProviders"] },
     { "name": "push", "step": 6, "operations": ["registerDeviceToken", "unregisterDeviceToken"] },
