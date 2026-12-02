@@ -27,7 +27,13 @@ struct ProjectsListView: View {
     @AppStorage("allternit-overview-layout:phone:projects") private var layoutRaw = LibraryLayout.grid.rawValue
     @State private var searchText = ""
     @State private var category: Category = .all
-    @State private var sortBy: Sort = .recent
+    @State private var sortBy: Sort = .created
+    // G6: Your projects / Organization, per-project visibility, read-only shared summary.
+    @State private var scope: Scope = .mine
+    @State private var orgList: OrgProjectList? = nil
+    @State private var visibilityOverride: [String: ProjectVisibility] = [:]
+    @State private var visibilityMessage: [String: String] = [:]
+    @State private var sharedSummary: SharedProjectSummary? = nil
     @State private var showArchived = false
     @State private var detailProject: CoworkProject? = nil
     @State private var codeDetail: WorkspaceLibraryProject? = nil
@@ -81,6 +87,8 @@ struct ProjectsListView: View {
     }
 
     /// PROJECT_SORT_OPTIONS.
+    private enum Scope: String, CaseIterable { case mine = "Your projects", org = "Organization" }
+
     private enum Sort: String, CaseIterable {
         case recent, name, created
 
@@ -217,7 +225,7 @@ struct ProjectsListView: View {
             // Only on the list itself: hidden on a pushed page and while searching.
             if onRoot && !introShowing && !(isSearching || !searchText.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, activeIcon: category == .all ? nil : category.icon,
-                                dot: pinnedOnly || sortBy != .recent || showArchived,
+                                dot: pinnedOnly || sortBy != .created || showArchived,
                                 accessibilityLabelText: "Filter projects") { filterMenuRows }
             }
         }
@@ -258,6 +266,11 @@ struct ProjectsListView: View {
             Text(deleting.map { "Delete \"\($0.title)\"? This cannot be undone." } ?? "")
         }
         .task { await library.load() }
+        .task { await loadOrg() }
+        .onAppear { UserDefaults.standard.set(true, forKey: ModeHubSpec.projectsNewBadgeKey) }
+        .sheet(item: $sharedSummary) { shared in
+            SharedProjectSheet(project: shared) { try await makeCopy(shared) }
+        }
         #if DEBUG
         .onAppear {
             // `-open-project-detail` (DEBUG only): deep-links into the first
@@ -375,7 +388,10 @@ struct ProjectsListView: View {
     private var pageContent: some View {
         let projects = filteredProjects
         errors
-        if projectStore.isLoading && allProjects.isEmpty {
+        scopePicker
+        if scope == .org && orgList?.noOrg == false {
+            orgContent
+        } else if projectStore.isLoading && allProjects.isEmpty {
             ProgressView()
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 60)
@@ -425,10 +441,104 @@ struct ProjectsListView: View {
         }
     }
 
+    // MARK: - Sharing (G6)
+
+    /// The org list carries the user's own shared projects too, so a row there with our id counts as shared.
+    private func visibility(of project: LibraryProject) -> ProjectVisibility {
+        if let v = visibilityOverride[project.id] { return v }
+        if project.account?.visibility == "org" { return .org }
+        let ids = Set([project.nativeId, project.canonicalProjectId, project.account?.id].compactMap { $0 })
+        if orgList?.projects.contains(where: { ids.contains($0.id) && $0.visibility == "org" }) == true { return .org }
+        return .private
+    }
+
+    private func setVisibility(_ project: LibraryProject, _ next: ProjectVisibility) {
+        guard next != visibility(of: project) else { return }
+        visibilityMessage[project.id] = nil
+        Task {
+            do {
+                if let account = project.account {
+                    _ = try await AccountProjectsClient.shared.setVisibility(id: account.id, visibility: next)
+                } else {
+                    _ = try await BotProjectClient.shared.setVisibility(projectId: project.canonicalProjectId, visibility: next)
+                }
+                visibilityOverride[project.id] = next
+                orgList = try? await AccountProjectsClient.shared.listOrg()
+            } catch {
+                visibilityMessage[project.id] = ProjectsGapError.shareMessage(for: error)
+            }
+        }
+    }
+
+    private func loadOrg() async {
+        orgList = try? await AccountProjectsClient.shared.listOrg()
+        if orgList?.noOrg != false { scope = .mine }
+    }
+
+    private func makeCopy(_ shared: SharedProjectSummary) async throws {
+        switch try await AccountProjectsClient.shared.copy(id: shared.id) {
+        case .cloud:
+            projectStore.fetchProjectsIfNeeded(force: true)
+            await library.load()
+        case .computer(let summary):
+            _ = try await projectStore.createProject(title: "\(summary.title) (copy)", description: summary.description)
+        }
+    }
+
+    @ViewBuilder
+    private var scopePicker: some View {
+        if orgList?.noOrg == false {
+            Picker("Projects", selection: $scope) {
+                ForEach(Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.bottom, 8)
+        }
+    }
+
+    @ViewBuilder
+    private var orgContent: some View {
+        let rows = (orgList?.projects ?? []).filter { row in
+            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return q.isEmpty || row.title.lowercased().contains(q)
+        }
+        if rows.isEmpty {
+            Text("Nothing is shared with your organization yet.")
+                .font(.system(size: 13))
+                .foregroundColor(Color("TextTertiary"))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+        } else {
+            LazyVStack(spacing: 8) {
+                ForEach(rows) { row in
+                    Button { Haptics.light(); sharedSummary = row } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title).font(.subheadline.weight(.semibold))
+                                .foregroundColor(Color("TextPrimary")).lineLimit(1)
+                            Text("Shared by \(row.ownerName ?? "a teammate")").font(.footnote)
+                                .foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12).padding(.vertical, 10)
+                        .frame(minHeight: 60)
+                        .background(Color("BgPanel"))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     private func card(_ project: LibraryProject, variant: LibraryLayout) -> some View {
         ProjectOverviewCard(
             project: project,
             variant: variant,
+            visibility: visibility(of: project),
+            visibilityMessage: visibilityMessage[project.id],
+            onVisibility: { setVisibility(project, $0) },
             menu: { menuItems(project) },
             onOpen: { open(project) }
         )
@@ -589,6 +699,9 @@ final class ProjectLooksCache: ObservableObject {
 private struct ProjectOverviewCard<Menu: View>: View {
     let project: LibraryProject
     let variant: LibraryLayout
+    let visibility: ProjectVisibility
+    let visibilityMessage: String?
+    let onVisibility: (ProjectVisibility) -> Void
     @ViewBuilder let menu: () -> Menu
     let onOpen: () -> Void
 
@@ -685,6 +798,33 @@ private struct ProjectOverviewCard<Menu: View>: View {
         .accessibilityLabel("More for \(project.title)")
     }
 
+    /// G6 pick A: the visibility line under the title; tapping it opens a menu.
+    private var visibilityLine: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            SwiftUI.Menu {
+                Button { onVisibility(.private) } label: {
+                    Label("Only you", systemImage: visibility == .private ? "checkmark" : "lock")
+                }
+                Button { onVisibility(.org) } label: {
+                    Label("Your organization", systemImage: visibility == .org ? "checkmark" : "building.2")
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: visibility == .org ? "building.2" : "lock").font(.system(size: 10))
+                    Text(visibility == .org ? "Your organization" : "Only you").lineLimit(1)
+                }
+                .font(.caption)
+                .foregroundColor(Color("TextSecondary"))
+                .frame(minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Sharing: \(visibility == .org ? "Your organization" : "Only you")")
+            if let visibilityMessage {
+                Text(visibilityMessage).font(.caption2).foregroundColor(Color("TextSecondary"))
+            }
+        }
+    }
+
     private var note: some View {
         HStack(spacing: 4) {
             if project.isFavorite {
@@ -744,6 +884,7 @@ private struct ProjectOverviewCard<Menu: View>: View {
                         .foregroundColor(Color("TextPrimary"))
                         .lineLimit(1)
                 }
+                visibilityLine
                 note
                 Text(preview)
                     .font(.footnote)
@@ -782,6 +923,7 @@ private struct ProjectOverviewCard<Menu: View>: View {
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 8)
+            visibilityLine
             note.padding(.top, 2)
             Text(preview)
                 .font(deck ? .subheadline : .footnote)
@@ -799,6 +941,54 @@ private struct ProjectOverviewCard<Menu: View>: View {
         .padding(variant == .grid ? 12 : 16)
         .frame(width: deck ? OverviewDeck.width : nil, height: deck ? OverviewDeck.height : nil)
         .frame(minHeight: deck ? nil : 250, alignment: .top)
+    }
+}
+
+// MARK: - Shared project summary (G6)
+
+/// Read-only summary of a project shared by the organization, with "Make a copy".
+private struct SharedProjectSheet: View {
+    let project: SharedProjectSummary
+    let onCopy: () async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var busy = false
+    @State private var error: String? = nil
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(project.title).font(.title2)
+                    Text("Shared by \(project.ownerName ?? "a teammate")").font(.footnote)
+                        .foregroundColor(Color("TextSecondary"))
+                    if let d = project.description, !d.isEmpty { Text(d).font(.subheadline) }
+                    if let i = project.instructions, !i.isEmpty {
+                        Text("INSTRUCTIONS").font(.caption2.weight(.semibold)).foregroundColor(Color("TextTertiary"))
+                        Text(i).font(.subheadline)
+                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color("BgPanel"))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    Button {
+                        busy = true; error = nil
+                        Task {
+                            do { try await onCopy(); dismiss() } catch { self.error = "Could not make a copy. Try again." }
+                            busy = false
+                        }
+                    } label: {
+                        Text(busy ? "Copying\u{2026}" : "Make a copy").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy)
+                    if let error { Text(error).font(.footnote).foregroundColor(Color("TextSecondary")) }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Color("BgPrimary").ignoresSafeArea())
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

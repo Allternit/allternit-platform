@@ -316,3 +316,11 @@ enum ProjectCopyResult: Sendable {
     /// Create the copy on the user's own computer from this summary.
     case computer(ProjectCopySummary)
 }
+
+extension ProjectsGapError {
+    /// The line shown when sharing fails (G6): the no-org case matches the web text.
+    static func shareMessage(for error: Error) -> String {
+        if let gap = error as? ProjectsGapError, gap == .noOrg { return "Join or create an organization to share" }
+        return "Could not change sharing. Try again."
+    }
+}
