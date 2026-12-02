@@ -145,7 +145,7 @@ fun ChatRuntimeChip(
         dot = if (current.id == "allternit") RuntimeDot.Ready
         else runCatching { ChatRuntime.check?.invoke(current) }.getOrElse { RuntimeCheck.Failed(it.message ?: "Check failed") }.toDot()
     }
-    val openSheet = { blocked = null; computerPage = false; open = true; terminalSwitch?.refresh() }
+    val openSheet: () -> Unit = { blocked = null; computerPage = false; open = true; terminalSwitch?.refresh() }
     // The terminal's own model wins over the shell's selection while a Code terminal is attached.
     val shownBrain = if (terminalSwitch?.switching == true) "Switching…" else terminalSwitch?.currentKey?.let { k -> brains.firstOrNull { it.key == k }?.name ?: k.substringAfter('/') } ?: model.brainName
     terminalSwitch?.error?.let { err -> LaunchedEffect(err) { android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show() } }

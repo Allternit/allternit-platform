@@ -1,5 +1,6 @@
 package com.allternit.feature.bots
 
+import androidx.compose.animation.core.animateFloat
 import com.allternit.core.design.AllternitSerif
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background

@@ -469,7 +469,7 @@ internal fun MarketplaceScreen(nav: BotNavigator) {
     var query by remember { mutableStateOf("") }
     suspend fun load() {
         loading = true
-        when (val r = BotsApi.listListings(query)) { is BotsResult.Ok -> { listings = r.value; error = null }; is BotsResult.Failed -> if (r.status == 404) { files = emptyList(); error = null } else error = r.message }
+        when (val r = BotsApi.listListings(query)) { is BotsResult.Ok -> { listings = r.value; error = null }; is BotsResult.Failed -> if (r.status == 404) { listings = emptyList(); error = null } else error = r.message }
         loading = false
     }
     LaunchedEffect(query) { load() }

@@ -66,6 +66,8 @@ dependencies {
     implementation(project(":feature:bar"))
     // The drawer and home list GET /agent-sessions (also reaches us through :core:auth's api()).
     implementation(project(":core:api"))
+    // ChatPage: a Code terminal's model_switch frames (ChatStreamEvent.ModelSwitch) settle the brain chip.
+    implementation(project(":core:stream"))
     // Gap run GS-B: FilesSession (the Files drive signs in with the native session).
     implementation(project(":core:files"))
     // Gap run GS-D: the brain picker lists the models on this phone (:ondevice PhoneModels).

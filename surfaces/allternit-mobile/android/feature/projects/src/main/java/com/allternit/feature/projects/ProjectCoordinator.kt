@@ -702,7 +702,7 @@ private fun DelegateDetailSheet(
     var asking by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
-    val deps = thread?.dependsOn.orEmpty().map { id -> threads.firstOrNull { it.id == id }?.title ?: "Another step" to (thread?.dependencyConditions?.get(id) ?: "result") }
+    val deps = thread?.dependsOn.orEmpty().map { id -> (threads.firstOrNull { it.id == id }?.title ?: "Another step") to (thread?.dependencyConditions?.get(id) ?: "result") }
     val waitsFor = deps.map { (title, cond) -> if (cond == "approval") "$title (once you approve it)" else "$title (once it is done)" }
     val result = thread?.statusLine
     LibrarySheet(card.title.take(40), "delegateDetailSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {

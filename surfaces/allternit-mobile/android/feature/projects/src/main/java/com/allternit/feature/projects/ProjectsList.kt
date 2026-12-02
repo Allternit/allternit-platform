@@ -483,7 +483,7 @@ fun ProjectsListScreen(
             when (mode) {
                 ProjectMode.Chat -> store.createChat(title, description).map { open(it) }
                 ProjectMode.Code, ProjectMode.Design -> store.createWorkspace(mode, title, description).map { open(it, asksForFolder = mode == ProjectMode.Code) }
-                ProjectMode.Bot -> store.createBotProject(title, description)
+                ProjectMode.Bot -> store.createBotProject(title, description).map { open(it) }
             }
         }
     }

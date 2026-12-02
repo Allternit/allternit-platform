@@ -373,12 +373,6 @@ fun ArtifactsLibraryScreen(
         V2ArtifactScreen(artifactId = id, onClose = { openId = null; reload() }, onOpenChat = onOpenChat, onSignIn = onSignIn)
         return
     }
-    if (makeAppPage) { MakeAnApp(onBuild = ::buildApp, onClose = { makeAppPage = false }, busy = launching != null); return }
-    studio?.let { s ->
-        ArtifactStudioScreen(session = s, chatPane = studioChat, onClose = { studio = null; reload() }, onOpenArtifact = { openId = it })
-        return
-    }
-
     fun startSession(kind: StudioKind, sessionKind: String? = null) {
         if (launching != null) return
         launching = kind
@@ -415,6 +409,13 @@ fun ArtifactsLibraryScreen(
     fun launchMode(e: com.allternit.core.api.gen.AgentModeEntry) {
         if (e.launchType == com.allternit.core.api.gen.AgentModeLaunchType.PICK) { pdfPicker(); return }
         StudioKind.forMode(e.id)?.let { startSession(it, sessionKind = e.id.takeIf { m -> m == "app" }) }
+    }
+
+    // Declared after the local functions above: Kotlin local functions must be defined before use.
+    if (makeAppPage) { MakeAnApp(onBuild = ::buildApp, onClose = { makeAppPage = false }, busy = launching != null); return }
+    studio?.let { s ->
+        ArtifactStudioScreen(session = s, chatPane = studioChat, onClose = { studio = null; reload() }, onOpenArtifact = { openId = it })
+        return
     }
 
     Box(Modifier.fillMaxSize()) {

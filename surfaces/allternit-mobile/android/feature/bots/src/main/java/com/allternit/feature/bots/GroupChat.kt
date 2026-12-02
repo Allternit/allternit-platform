@@ -1,5 +1,6 @@
 package com.allternit.feature.bots
 
+import com.allternit.feature.artifacts.LibraryNewPill
 import com.allternit.core.api.gen.AttachmentRef
 import android.content.Context
 import androidx.compose.animation.core.Animatable
@@ -654,7 +655,7 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
         }
     }
     }
-    com.allternit.feature.artifacts.LibraryNewPill("New group chat", "groupsNewPill", hidden = false) { creating = true }
+    LibraryNewPill("New group chat", "groupsNewPill", hidden = false) { creating = true }
     }
     if (creating) NewGroupChatSheet(store, onDismiss = { creating = false }) { room -> creating = false; nav.open(BotRoute.Group(room.id)) }
     confirmDelete?.let { g ->

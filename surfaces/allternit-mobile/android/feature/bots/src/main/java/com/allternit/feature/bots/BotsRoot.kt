@@ -1,5 +1,6 @@
 package com.allternit.feature.bots
 
+import androidx.compose.foundation.layout.ime
 import com.allternit.core.design.AllternitSerif
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
