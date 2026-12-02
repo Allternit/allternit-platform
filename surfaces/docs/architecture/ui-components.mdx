@@ -74,6 +74,33 @@ The production build loads Arc styles after Tailwind, so Arc's colours, borders 
 
 Arc's free set has no switch, checkbox, slider or tooltip, so `switch.tsx`, `checkbox.tsx`, `slider.tsx` and `tooltip.tsx` stay as they are.
 
+## The view toolbar
+
+Standard views draw `ViewToolbar` (`src/components/ui/polish/`): **Search · Filter · Layout · New**, in that order.
+
+- **Search** starts as a round button. Click it to open the field; Escape or the x closes it.
+- **Filter** is the sliders icon (Phosphor `SlidersHorizontal`) on every view, from `FilterMenu.tsx` and `ViewToolbar.tsx`. When a filter is set, the `filterAttention` prop marks the button so you can see it without opening the menu.
+- **Layout** is one plain tap that cycles the dotted List, then Grid, then Deck B. The optional `layoutOptions` prop changes the list of views; the default is List, Grid and Deck. See [One view button](/architecture/view-switch).
+- **New** opens the view's create action. A view can pass `renderNew` to draw it.
+
+Projects, Connections, Automation and the Sessions overview all use this toolbar, so they read the same as Artifacts.
+
+## Menus that stay in the pane
+
+`usePopoverEdge` is the shared hook that places a menu. It picks left or right and up or down by the room in the nearest clipping pane and the window, then clamps the menu inside. `FilterMenu` and the anchored `GlassMenu` (the Connections toolbar and other glass toolbars) use it. A menu that used to open off the edge of a narrow pane, such as Filter in Settings, now opens toward the side with room. Before the first measure it falls back to the old position. Phone placement does not change.
+
+## The docked title on short pages
+
+Every view's large title shrinks into the top bar as the page scrolls. The title needs `DOCK` (170 px, in `src/design/polish/contract.ts`) of scroll to finish. A short page, such as Artifacts with a few items, has less scroll than that, so the title used to stop half way, with clipped letters.
+
+`dock-math.ts` now holds two pure functions. `dockSpan(maxScroll)` returns `min(DOCK, maxScroll)`. `dockY(y, span)` stretches the real scroll over that span, so the title finishes at the end of the page. On a long page the span is `DOCK` and the mapping changes nothing. Under `DOCK_MIN_SPAN` (24 px) there is no dock at all. `DockingBlockTitle` exports `useDockY`, and the letters, the band, the subtitle, the description and the hysteresis all read it. `CodeDockTitle`, the Freeweights (Model Lab) title, Automation and Projects read `useDockY` too, not the raw scroll. A new view that reads `useDockScrollY` for dock timing is a bug.
+
+The docked title bar has no hairline under it on any view. It ends in a soft edge.
+
+## Focus ring and input modality
+
+`src/lib/input-modality.ts` sets `html[data-modality]` to `keyboard` or `pointer`, and every focus ring in the app is drawn only under `keyboard`. In a text field (input, textarea, select, contenteditable, or a textbox or combobox role), typing never switches to `keyboard`: only Tab does. That removes the heavy black outline from the composer while you type, and Tab into the composer still shows the ring. No outline style was removed, so keyboard access is the same. The test is `src/lib/input-modality.test.ts`.
+
 ## Deleting from a rail menu
 
 Conversations delete with `RailHoldDelete` (`src/shell/rail/RailHoldDelete.tsx`), the Arc hold-to-confirm button sized to menu rows. Holding it is the confirmation, so no dialog opens. It is in the **⋯** menus of rail rows (recent chats, Code sessions, items inside a project), the Code threads list, the Cowork and Code session headers, the floating Code session menu, the phone pane menu (`PhonePaneAction.hold`) and the phone Code sheet. Bot Hub cards use it for Delete bot, the same as the bot's own menu.

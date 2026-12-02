@@ -3,7 +3,9 @@ title: One view button
 description: Every page that changes how a list is shown uses one List, Grid or Deck button, and two guard scripts keep it that way.
 ---
 
-Every overview that offers more than one way to look at a list has exactly one control for it: a single icon button. The icon is the view a tap gives you, and each tap goes to the next view in order: List, then Grid, then Deck, then back to List. A page with two views (Pad and List, or Grid and List) cycles between those two. There are no pills, segmented controls, "Layout" menu sections or second switches next to it.
+Every overview that offers more than one way to look at a list has exactly one control for it: a single icon button. The icon is the view a tap gives you, and each tap goes to the next view in order: List, then Grid, then Deck, then back to List.
+
+The icons are the same on every page and every surface: List is the dotted list (Phosphor `ListBullets`), Grid is `SquaresFour`, and Deck is two side-by-side panels (`SquareSplitHorizontal`, called Deck B). The button is plain: a bare icon, with no ring, tile, border or fill in any state, the same as Search and Filter beside it. A page with two views (Pad and List, or Grid and List) cycles between those two. There are no pills, segmented controls, "Layout" menu sections or second switches next to it.
 
 The choice is remembered per page. The same button is on the web app (Desktop, ai.allternit.com, the phone layout and the m.allternit.com app), iOS and Android.
 
@@ -11,11 +13,15 @@ The choice is remembered per page. The same button is on the web app (Desktop, a
 
 | Surface | The control |
 | --- | --- |
-| Web | `ViewSwitchButton` in `src/components/view-switch/ViewSwitchButton.tsx` in allternit-ai. Option lists: `VIEW_OPTIONS_LIST_GRID_DECK`, `VIEW_OPTIONS_PAD_LIST`, `VIEW_OPTIONS_GRID_LIST`. `OverviewLayoutSwitch` is an alias of it. |
+| Web | `ViewSwitchButton` in `src/components/view-switch/ViewSwitchButton.tsx` in allternit-ai. Option lists: `VIEW_OPTIONS_LIST_GRID_DECK`, `VIEW_OPTIONS_PAD_LIST`, `VIEW_OPTIONS_GRID_LIST`. `OverviewLayoutSwitch` is an alias of it, and the Sessions overview uses `VIEW_OPTIONS_LIST_GRID_DECK` directly. `view-layout.ts` takes its cycle from these lists. |
 | iOS | `OverviewLayoutSwitch.swift` in `surfaces/allternit-mobile/ios/Features/Shell`. |
 | Android | `LayoutCycleButton`, with Phosphor icons and a haptic tap. |
 
 A new screen that lets people change its view imports the shared button. It does not draw its own.
+
+## In the view toolbar
+
+On the web, the button is the Layout slot of `ViewToolbar` (Search · Filter · Layout · New). The toolbar's optional `layoutOptions` prop sets which views the button cycles. It defaults to List, Grid and Deck. Automation passes List, Grid, Deck, Graph and Calendar, so Graph and Calendar are reached with the same one tap and the Filter menu has no View group. Connections, Projects, Catalog, Artifacts, Recents and the Sessions overview use the default. See [UI components](/architecture/ui-components#the-view-toolbar).
 
 ## The guard scripts
 
