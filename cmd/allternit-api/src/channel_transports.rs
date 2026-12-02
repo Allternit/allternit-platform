@@ -1051,9 +1051,15 @@ pub async fn accept_events_with<R: crate::thread_routes::ThreadRuntime>(
                 continue;
             }
         }
-        // Factory approval answers on Slack / SMS: checked against the owner's
-        // verified identity and a one-time code, never routed to a bot.
-        if matches!(tx.provider(), "slack" | "sms") && e.kind == InboundKind::Message && !e.own && e.text.as_deref().is_some_and(crate::factory_approvals_channels::is_answer) {
+        // Factory approval answers on Slack / SMS, and `verify <code>` owner pairing there and
+        // on Discord / Teams / WhatsApp (the card-press owner check): checked against the
+        // owner's verified identity and a one-time code, never routed to a bot.
+        if e.kind == InboundKind::Message
+            && !e.own
+            && e.text
+                .as_deref()
+                .is_some_and(|t| crate::factory_approvals_channels::owns_text(tx.provider(), t))
+        {
             let ans = crate::factory_approvals_channels::Answer { channel: tx.provider(), account: acct, sender: e.user.as_deref(), text: e.text.as_deref().unwrap_or(""), message_id: &e.message_id, forwarded: false };
             if let Some(reply) = crate::factory_approvals_channels::handle_answer(st, ans).await.filter(|r| !r.is_empty()) {
                 let out = Outbound { workspace: e.workspace.clone(), channel: e.channel.clone(), thread: e.thread.clone(), text: reply, identity: None };
@@ -1362,7 +1368,13 @@ async fn notify_cloud_paired(st: &Arc<AppState>, notify: PairingNotify) {
 }
 
 async fn webhook_h(State(state): State<Arc<AppState>>, Path(provider): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
-    if provider == "slack" || !PROVIDERS.contains(&provider.as_str()) {
+    // Slack events have their own routes; here only interactivity (a card press, form body
+    // `payload=`) for a legacy signing-secret install. The shared app's presses come through
+    // the cloud relay (`channel_actions::slack_interaction`).
+    if provider == "slack" {
+        return slack_interactivity(&state, &headers, &body).await;
+    }
+    if !PROVIDERS.contains(&provider.as_str()) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let candidates = accounts(&state.db, &provider, None);
@@ -1397,6 +1409,10 @@ async fn webhook_h(State(state): State<Arc<AppState>>, Path(provider): Path<Stri
     let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_json" }))).into_response();
     };
+    // Card presses (OpenUI channels step 7): acked now, handled in the background.
+    if let Some(resp) = card_presses(&state, &acct, &tx, &provider, &payload) {
+        return resp;
+    }
     // Factory approval answers (buttons, `approve <node> <code>`, `verify <code>`)
     // are read from the raw update (forwarding lives there) and never routed to a bot.
     if provider == "telegram" && crate::factory_approvals_channels::telegram_is_factory(&payload) {
@@ -1406,8 +1422,100 @@ async fn webhook_h(State(state): State<Arc<AppState>>, Path(provider): Path<Stri
     }
     let events = tx.normalize(&payload);
     let files = crate::channel_attachments::inbound_files(&provider, &payload);
+    // WhatsApp batches: button replies (handled in the background) next to normal messages.
+    if provider == "whatsapp" {
+        let presses = crate::channel_actions::parse_whatsapp_buttons(&payload);
+        if !presses.is_empty() {
+            let _ =
+                crate::channel_actions::spawn_presses(&state, &acct, tx.clone(), presses, &payload);
+        }
+    }
     // Recorded before the platform hears back; the turns run after.
     accept_and_ack(&state, &acct, tx, events, files).await
+}
+
+/// A card press (or Discord's PING) on Discord, Teams or Telegram: the platform's answer,
+/// with the press handled in the background. `None` = not a press; route normally.
+/// (WhatsApp presses ride in a batch with messages; `webhook_h` handles them inline.)
+fn card_presses(
+    state: &Arc<AppState>,
+    acct: &Account,
+    tx: &Arc<dyn ChannelTransport>,
+    provider: &str,
+    payload: &Value,
+) -> Option<Response> {
+    use crate::channel_actions as ca;
+    let press = match provider {
+        // The interactions endpoint must answer PING to be saved in the developer portal.
+        "discord" if payload["type"].as_i64() == Some(1) => {
+            return Some(Json(json!({ "type": 1 })).into_response())
+        }
+        // Any other component press (not ours) still needs an answer inside 3 s.
+        "discord" if payload["type"].as_i64() == Some(3) => {
+            match ca::parse_discord_component(payload) {
+                Some(p) => p,
+                None => return Some(Json(ca::discord_ack()).into_response()),
+            }
+        }
+        "teams" => ca::parse_teams_action(payload)?,
+        "telegram" => ca::parse_telegram_callback(payload)?,
+        _ => return None,
+    };
+    Some(ca::spawn_presses(
+        state,
+        acct,
+        tx.clone(),
+        vec![press],
+        payload,
+    ))
+}
+
+/// `POST /webhooks/channels/slack`: Slack interactivity for a legacy (custom app) install,
+/// verified with the runtime's Slack signing secret. Events and slash commands stay on their
+/// own routes, so anything other than a `payload=` form is refused.
+async fn slack_interactivity(state: &Arc<AppState>, headers: &HeaderMap, body: &Bytes) -> Response {
+    let Some(payload) = crate::channel_actions::slack_form_payload(body) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(secret) = crate::config::AppConfig::load()
+        .slack_signing_secret()
+        .filter(|s| !s.is_empty())
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if crate::slack_webhook_routes::verify_slack_signature(&secret, headers, body).is_err() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid_signature" })),
+        )
+            .into_response();
+    }
+    let team = payload
+        .pointer("/team/id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let slack = accounts(&state.db, "slack", None);
+    // The connection for this team, else the legacy one (no team id is stored for it).
+    let acct = slack.iter().find(|a| !team.is_empty() && pick(&a.secret, "teamId") == team).cloned().or_else(|| {
+        let conn = state.db.connect().ok()?;
+        conn.query_row(
+            "SELECT id, owner FROM provider_account_bindings WHERE vendor = 'slack' AND auth_type = 'channel_oauth' AND external_account_id = 'legacy' ORDER BY created_at LIMIT 1",
+            [],
+            |r| Ok(Account { id: r.get(0)?, owner: r.get(1)?, restricted_bot: None, secret: String::new() }),
+        )
+        .ok()
+    });
+    let Some(acct) = acct else {
+        return Json(json!({ "ok": true, "ignored": true })).into_response();
+    };
+    let Some(tx) = build_transport("slack", &acct.secret, Arc::new(ReqwestSend)) else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "slack_not_configured" })),
+        )
+            .into_response();
+    };
+    crate::channel_actions::slack_interaction(state, &acct, tx, &payload)
 }
 
 // ---------------------------------------------------------------- Muse control lane

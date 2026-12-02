@@ -452,6 +452,8 @@ export interface ChannelCardRenderInput {
   /** The stored $state; CHANNEL_STATE_KEYS carry the Allow step. */
   state?: Record<string, JsonValue>;
   interaction?: ChannelCardInteraction;
+  /** Web app base URL for the "Open in Allternit" link; the compiler defaults to https://ai.allternit.com. */
+  webUrl?: string;
 }
 
 /** @openuidev/channels ChartSpec; allternit-api draws the PNG and drops the package's placeholder URL. */

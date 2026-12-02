@@ -190,6 +190,109 @@ pub trait ChannelTransport: Send + Sync {
     async fn fetch_since(&self, _channel: &str, _thread: Option<&str>, _cursor: Option<&str>) -> Result<Vec<Inbound>, String> {
         Err(HISTORY_UNSUPPORTED.into())
     }
+    /// Card capability (OpenUI channels, `channel_cards`). Default: none, so a reply that
+    /// holds an answer card goes out as text and gizzi is never spawned. An adapter that
+    /// returns `post: true` must implement [`ChannelTransport::post_card`]; `edit: true`
+    /// also [`ChannelTransport::update_card`].
+    fn card_support(&self) -> crate::channel_cards::CardSupport {
+        crate::channel_cards::CardSupport::NONE
+    }
+    /// Post a compiled card. `card.render.output` is the provider payload (Block Kit,
+    /// Components V2, Adaptive Card, Telegram message, WhatsApp interactive), `card.prose`
+    /// the reply's text outside the card, and `out.text` the whole reply as plain text
+    /// (notification / fallback text). Default: post the text.
+    async fn post_card(
+        &self,
+        out: &Outbound,
+        _card: &crate::channel_cards::ChannelCard,
+    ) -> Result<Receipt, PostError> {
+        self.post(out).await
+    }
+    /// Replace the posted card `message_id` with a re-render. Called only when
+    /// `card_support().edit` and the provider edits messages (never WhatsApp); otherwise
+    /// the gateway posts the re-render as a follow-up with `post_card`.
+    async fn update_card(
+        &self,
+        _out: &Outbound,
+        _message_id: &str,
+        _card: &crate::channel_cards::ChannelCard,
+    ) -> Result<Receipt, PostError> {
+        Err(PostError::Rejected("card_update_unsupported".into()))
+    }
+}
+
+/// Post a card; a definite refusal of the card payload falls back to the plain text
+/// (nothing was posted, so that is safe). `Ok(true)` = the card itself went out.
+async fn post_card_or_text(
+    tx: &dyn ChannelTransport,
+    out: &Outbound,
+    card: &crate::channel_cards::ChannelCard,
+) -> Result<(Receipt, bool), PostError> {
+    match tx.post_card(out, card).await {
+        Ok(r) => Ok((r, true)),
+        Err(PostError::Rejected(why)) => {
+            tracing::warn!(provider = tx.provider(), reason = %why, "channel card refused; sending text");
+            tx.post(out).await.map(|r| (r, false))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The card to send for this reply, or None for text (no adapter support, no envelope,
+/// the owner's pref is `text`, WhatsApp outside 24 h, or the compiler failed).
+async fn card_for(
+    db: &DbHandle,
+    tx: &dyn ChannelTransport,
+    b: &BindingRow,
+    text: &str,
+) -> Option<crate::channel_cards::ChannelCard> {
+    let plan =
+        crate::channel_cards::plan_card(db, &b.owner, &b.id, &b.provider, tx.card_support(), text)?;
+    crate::channel_cards::build_card(plan).await
+}
+
+/// How a re-rendered card was shown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardDelivery {
+    pub mode: crate::channel_cards::CardUpdateMode,
+    pub receipt: Receipt,
+}
+
+/// Show a re-rendered card (press flow, CONTRACT.md §4 steps 4 and 6–7). Edits the
+/// posted message when the provider and adapter can; otherwise (WhatsApp, or an adapter
+/// without edit) posts the re-render as a follow-up message. The card row keeps its
+/// original message id either way and gets the new `$state` and Lang source.
+pub async fn deliver_card_update(
+    db: &DbHandle,
+    tx: &dyn ChannelTransport,
+    b: &BindingRow,
+    card: &crate::channel_cards::ChannelCard,
+    message_id: &str,
+) -> Result<CardDelivery, PostError> {
+    let mode = crate::channel_cards::update_mode(card.provider, tx.card_support());
+    let out = Outbound {
+        workspace: b.workspace.clone(),
+        channel: b.channel.clone().unwrap_or_default(),
+        thread: b.external_thread.clone(),
+        text: card.render.text.clone(),
+        identity: None,
+    };
+    let receipt = match mode {
+        crate::channel_cards::CardUpdateMode::Edit => {
+            tx.update_card(&out, message_id, card).await?
+        }
+        crate::channel_cards::CardUpdateMode::FollowUp => {
+            let follow = crate::channel_cards::ChannelCard {
+                follow_up: true,
+                ..card.clone()
+            };
+            post_card_or_text(tx, &out, &follow).await?.0
+        }
+    };
+    if let Ok(conn) = db.connect() {
+        let _ = crate::channel_cards::save_render(&conn, &card.card_id, &card.render);
+    }
+    Ok(CardDelivery { mode, receipt })
 }
 
 // ---------------------------------------------------------------- bindings
@@ -734,6 +837,10 @@ pub async fn send(db: &DbHandle, tx: &dyn ChannelTransport, owner: &str, thread_
     }
 
     let identity = tx.identity(req.posting_identity_id.as_deref().or(b.posting_identity.as_deref()));
+    // An answer card goes out as the provider's own card when the adapter, the owner's
+    // card pref and the compiler allow; otherwise as text. Compiled before the pending
+    // row so a slow compiler never leaves a send looking interrupted.
+    let card = if req.files.is_empty() { card_for(db, tx, &b, req.text.trim()).await } else { None };
     conn.execute(
         "INSERT OR REPLACE INTO channel_message_log (id, owner, binding_id, thread_id, direction, kind, remote_id, correlation_id, state, detail_json, created_at, updated_at)
          VALUES (?1,?2,?3,?4,'outbound','message',NULL,?5,'pending',?6,?7,?7)",
@@ -741,7 +848,16 @@ pub async fn send(db: &DbHandle, tx: &dyn ChannelTransport, owner: &str, thread_
     )
     .map_err(|e| e.to_string())?;
     let out = Outbound { workspace: b.workspace.clone(), channel: b.channel.clone().unwrap_or_default(), thread: b.external_thread.clone(), text: text.to_string(), identity: identity.id.clone() };
-    let result = if req.files.is_empty() { tx.post(&out).await } else { tx.post_files(&out, &req.files).await };
+    let mut carded = false;
+    let result = match &card {
+        Some(c) => post_card_or_text(tx, &out, c).await.map(|(r, posted)| {
+            carded = posted;
+            r
+        }),
+        None if req.files.is_empty() => tx.post(&out).await,
+        None => tx.post_files(&out, &req.files).await,
+    };
+    let card = card.filter(|_| carded);
     // Kept before `set` borrows the connection: nothing non-Send may live across this await.
     let kept = if result.is_ok() { crate::channel_attachments::sent_entries_prod(&req.files).await } else { vec![] };
     let set = |state: &str, remote: Option<&str>| {
@@ -754,6 +870,11 @@ pub async fn send(db: &DbHandle, tx: &dyn ChannelTransport, owner: &str, thread_
         Ok(r) => {
             set("confirmed", Some(&r.remote_id));
             advance(&conn, &b.id, "last_outbound_cursor", &r.remote_id);
+            if let Some(c) = &card {
+                if let Err(e) = crate::channel_cards::insert_card(&conn, &b.id, &b.conversation, Some(&r.remote_id), c) {
+                    tracing::warn!(card_id = %c.card_id, error = %e, "channel card posted but not stored");
+                }
+            }
             crate::autonomy::finish(db, &act, aut.as_ref(), "sent", &corr, text, "", Some(thread_id), json!({ "correlationId": corr, "remoteId": r.remote_id }));
             if let Some(a) = consume {
                 let _ = conn.execute("UPDATE gateway_approvals SET consumed = 1 WHERE id = ?1", params![a]);
@@ -765,7 +886,7 @@ pub async fn send(db: &DbHandle, tx: &dyn ChannelTransport, owner: &str, thread_
                 None,
                 "channel.message.sent",
                 ("bot", &bot_id),
-                json!({ "provider": b.provider, "bindingId": b.id, "remoteId": r.remote_id, "correlationId": corr, "text": text, "state": "confirmed", "delivery": "sent", "relayed": r.relayed, "postingIdentityId": identity.id, "attachments": crate::channel_files::names(&req.files), "files": kept }),
+                json!({ "provider": b.provider, "bindingId": b.id, "remoteId": r.remote_id, "correlationId": corr, "text": text, "state": "confirmed", "delivery": "sent", "relayed": r.relayed, "postingIdentityId": identity.id, "attachments": crate::channel_files::names(&req.files), "files": kept, "cardId": card.as_ref().map(|c| c.card_id.as_str()) }),
                 Some(format!("chan:{}:out:{corr}", b.id)),
             );
             Ok(SendOutcome::Sent { remote_id: r.remote_id, relayed: r.relayed, correlation_id: corr })
@@ -1569,7 +1690,9 @@ pub fn bind_slack_turn(db: &DbHandle, tx: &dyn ChannelTransport, session_id: &st
 /// Post a bot reply into the bound Slack thread and record it as an outbound
 /// (idempotent per inbound message: correlation `reply:<thread ts>:<n>`).
 pub async fn post_reply(db: &DbHandle, tx: &dyn ChannelTransport, b: &BindingRow, thread_ts: &str, reply: &str) -> Result<(), String> {
-    // Channels can't draw interactive cards: ```openui fences go out as text.
+    // An answer card goes out as the provider's card when it can (`card_for`); the
+    // text below (```openui fences as text) is its fallback and notification text.
+    let card = card_for(db, tx, b, reply).await;
     let converted = crate::openui_text::to_plain_text(reply);
     let reply = converted.as_str();
     let out = Outbound { workspace: b.workspace.clone(), channel: b.channel.clone().unwrap_or_default(), thread: Some(thread_ts.to_string()), text: reply.to_string(), identity: None };
@@ -1580,12 +1703,22 @@ pub async fn post_reply(db: &DbHandle, tx: &dyn ChannelTransport, b: &BindingRow
          VALUES (?1,?2,?3,?4,'outbound','message',NULL,?5,'pending',?6,?7,?7)",
         params![id("cml"), b.owner, b.id, b.thread_id, corr, json!({ "text": reply }).to_string(), now()],
     );
-    match tx.post(&out).await {
-        Ok(r) => {
+    let posted = match &card {
+        Some(c) => post_card_or_text(tx, &out, c).await,
+        None => tx.post(&out).await.map(|r| (r, false)),
+    };
+    match posted {
+        Ok((r, carded)) => {
             let _ = conn.execute("UPDATE channel_message_log SET state='confirmed', remote_id=?1, updated_at=?2 WHERE binding_id=?3 AND direction='outbound' AND correlation_id=?4", params![r.remote_id, now(), b.id, corr]);
             advance(&conn, &b.id, "last_outbound_cursor", &r.remote_id);
+            let card = card.filter(|_| carded);
+            if let Some(c) = &card {
+                if let Err(e) = crate::channel_cards::insert_card(&conn, &b.id, &b.conversation, Some(&r.remote_id), c) {
+                    tracing::warn!(card_id = %c.card_id, error = %e, "channel card posted but not stored");
+                }
+            }
             if let Some(bot) = bot_of_thread(db, &b.thread_id) {
-                led(db, &bot, &b.thread_id, None, "channel.message.sent", ("bot", &bot), json!({ "provider": b.provider, "bindingId": b.id, "remoteId": r.remote_id, "correlationId": corr, "text": reply, "state": "confirmed", "delivery": "sent", "relayed": r.relayed }), Some(format!("chan:{}:out:{corr}", b.id)));
+                led(db, &bot, &b.thread_id, None, "channel.message.sent", ("bot", &bot), json!({ "provider": b.provider, "bindingId": b.id, "remoteId": r.remote_id, "correlationId": corr, "text": reply, "state": "confirmed", "delivery": "sent", "relayed": r.relayed, "cardId": card.as_ref().map(|c| c.card_id.as_str()) }), Some(format!("chan:{}:out:{corr}", b.id)));
             }
             Ok(())
         }
@@ -1622,6 +1755,8 @@ mod tests {
         pub mode: Mutex<&'static str>,
         pub history: Mutex<Vec<Inbound>>,
         pub own: Option<String>,
+        /// Card capability; default none (text only).
+        pub cards: crate::channel_cards::CardSupport,
     }
 
     #[async_trait]
@@ -1631,6 +1766,9 @@ mod tests {
         }
         fn capabilities(&self) -> Capabilities {
             Capabilities { history: true, ..Capabilities::TEXT_ONLY }
+        }
+        fn card_support(&self) -> crate::channel_cards::CardSupport {
+            self.cards
         }
         fn verify(&self, _s: &str, _h: &HeaderMap, _b: &[u8]) -> Result<(), String> {
             Ok(())
@@ -1729,6 +1867,95 @@ mod tests {
         assert_eq!(events(&st, "channel.message.edited"), 1);
         assert_eq!(events(&st, "channel.message.deleted"), 1);
         assert_eq!(events(&st, "channel.reaction.updated"), 1);
+    }
+
+    const CARD_REPLY: &str = "Done.\n```openui\n{\"version\":1,\"template\":\"plan\",\"title\":\"ALT-218 needs an owner\",\"data\":{\"items\":[\"Assign Dana Kim\"]}}\n```\n";
+
+    fn card_rows(st: &Arc<AppState>) -> i64 {
+        st.db
+            .connect()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM channel_cards", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_text_only_adapter_sends_an_answer_card_as_text_and_stores_no_card() {
+        let st = setup("card-text").await;
+        let f = Fake {
+            own: Some("UBOT".into()),
+            ..Default::default()
+        };
+        bound(&st, &f);
+        let r = send(
+            &st.db,
+            &f,
+            "user-a",
+            "th-1",
+            &SendReq {
+                text: CARD_REPLY.into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(r, SendOutcome::Sent { .. }), "{r:?}");
+        let posted = f.posted.lock().unwrap()[0].text.clone();
+        assert_eq!(posted, crate::openui_text::to_plain_text(CARD_REPLY.trim()));
+        assert!(
+            posted.contains("ALT-218 needs an owner") && !posted.contains("```"),
+            "{posted}"
+        );
+        assert_eq!(card_rows(&st), 0);
+    }
+
+    #[tokio::test]
+    async fn a_whatsapp_card_update_is_a_follow_up_message_never_an_edit() {
+        let st = setup("card-follow").await;
+        // The adapter can edit, but WhatsApp messages can't be edited: the gateway must not call update_card
+        // (its default refuses, which would fail this delivery).
+        let f = Fake {
+            own: Some("UBOT".into()),
+            cards: crate::channel_cards::CardSupport {
+                post: true,
+                edit: true,
+            },
+            ..Default::default()
+        };
+        let b = bound(&st, &f);
+        let card = crate::channel_cards::ChannelCard {
+            card_id: crate::channel_cards::new_card_id(),
+            provider: crate::answer_contract::ChannelProvider::Whatsapp,
+            envelope: json!({}),
+            render: crate::answer_contract::ChannelCardRenderOutput {
+                output: json!({}),
+                text: "Applied: ALT-218 now belongs to Dana Kim.".into(),
+                action_map: Default::default(),
+                charts: vec![],
+                forms: Default::default(),
+                state: Default::default(),
+                lang_source: String::new(),
+            },
+            prose: String::new(),
+            follow_up: false,
+        };
+        let d = deliver_card_update(&st.db, &f, &b, &card, "wamid.1")
+            .await
+            .unwrap();
+        assert_eq!(d.mode, crate::channel_cards::CardUpdateMode::FollowUp);
+        assert_eq!(
+            f.posted.lock().unwrap()[0].text,
+            "Applied: ALT-218 now belongs to Dana Kim."
+        );
+        // Slack with an editing adapter edits (the Fake keeps update_card's default refusal).
+        let slack = crate::channel_cards::ChannelCard {
+            provider: crate::answer_contract::ChannelProvider::Slack,
+            ..card
+        };
+        assert_eq!(
+            deliver_card_update(&st.db, &f, &b, &slack, "1700000100.000001").await,
+            Err(PostError::Rejected("card_update_unsupported".into()))
+        );
     }
 
     #[tokio::test]
