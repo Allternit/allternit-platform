@@ -359,6 +359,9 @@ struct MessageRow: View {
 
             .frame(maxWidth: message.role == "user" ? UIScreen.main.bounds.width * 0.8 : .infinity,
                    alignment: message.role == "user" ? .trailing : .leading)
+            // Answer cards in this reply (lookup and ```openui): a `reply`
+            // button or the card's MCP App's `ui/message` sends the next turn.
+            .environment(\.answerCardHost, AnswerCardHost(sendPrompt: onSendPrompt))
         }
         .padding(.horizontal, 16)
         // What's on screen, for capture_screen_context (ScreenContextResponder).
