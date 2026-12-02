@@ -924,11 +924,11 @@ mod tests {
     fn card_blocks_replace_the_chart_placeholder_and_lead_with_the_prose() {
         let output = json!({ "blocks": [
             { "type": "header", "text": { "type": "plain_text", "text": "Report" } },
-            { "type": "image", "image_url": "https://example.invalid/chart/c1.png", "alt_text": "chart" }
+            { "type": "image", "image_url": "https://placehold.co/1x1.png", "alt_text": "chart" }
         ]});
         let blocks = card_blocks(&slack_card(output, vec![], "Here you go"), true).unwrap();
         let text = blocks.to_string();
-        assert!(!text.contains("example.invalid"), "placeholder chart url is gone");
+        assert!(!text.contains("placehold.co"), "placeholder chart url is gone");
         assert_eq!(blocks[0]["text"]["text"], "Here you go");
         assert_eq!(blocks.as_array().unwrap().len(), 2);
         // A bare array works as well; no blocks at all is not a card.
@@ -943,7 +943,7 @@ mod tests {
         let t = SlackAppTransport { http: http.clone(), cloud: Some("https://cloud.test".into()), token: Some("tok".into()), team_id: "T1".into(), db: None };
         assert_eq!(t.card_support(), crate::channel_cards::CardSupport { post: true, edit: true });
         let chart = crate::answer_contract::ChannelChartSpec { id: "c1".into(), kind: "bar".into(), labels: vec!["a".into(), "b".into()], values: vec![1.0, 2.0], title: None, series: None, x_label: None, y_label: None };
-        let output = json!({ "blocks": [{ "type": "image", "image_url": "https://example.invalid/chart/c1.png", "alt_text": "c" }, { "type": "divider" }] });
+        let output = json!({ "blocks": [{ "type": "image", "image_url": "https://placehold.co/1x1.png", "alt_text": "c" }, { "type": "divider" }] });
         let out = Outbound { workspace: Some("T1".into()), channel: "C1".into(), thread: None, text: "fallback".into(), identity: None };
         let r = t.post_card(&out, &slack_card(output, vec![chart], "")).await.unwrap();
         assert_eq!(r.remote_id, "1700000009.000900", "remote_id is Slack's ts");

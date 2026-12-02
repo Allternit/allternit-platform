@@ -76,6 +76,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v1/channels/slack/events", post(events_h))
         .route("/api/v1/channels/slack/commands", post(commands_h))
         .route("/api/v1/channels/slack/send", post(send_h).layer(axum::extract::DefaultBodyLimit::max(30 * 1024 * 1024)))
+        .route("/api/v1/channels/slack/update", post(update_h).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)))
         .route("/api/v1/channels/slack/file", post(fetch_file_h))
         .route("/api/v1/channels/slack/installs", get(list_installs_h))
         .route("/api/v1/channels/slack/installs/:team_id/claim", post(claim_h))
@@ -842,6 +843,34 @@ pub struct SendBody {
     /// Files to upload into the message's thread after it posts.
     #[serde(default)]
     pub files: Vec<SendFile>,
+    /// Block Kit blocks (a card); `text` stays as the notification / fallback text. Optional:
+    /// a runtime that predates cards omits it.
+    #[serde(default)]
+    pub blocks: Option<Value>,
+}
+
+/// `chat.update` for a posted card: the message `ts` in `channel`, new `blocks`, fallback `text`.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateBody {
+    pub channel: String,
+    pub ts: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub blocks: Option<Value>,
+}
+
+/// Slack takes 50 blocks per message; bodies are also capped by the route's body limit.
+const MAX_BLOCKS: usize = 50;
+
+/// `blocks` must be an array of at most 50 objects; anything else is refused before Slack sees it.
+fn check_blocks(blocks: &Option<Value>) -> Result<(), ApiError> {
+    match blocks {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::Array(list)) if list.len() <= MAX_BLOCKS && list.iter().all(Value::is_object) => Ok(()),
+        Some(_) => Err(ApiError::BadRequest("invalid_blocks".to_string())),
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -871,6 +900,18 @@ pub fn build_post_message(b: &SendBody) -> Value {
     }
     if let Some(i) = &b.icon_url {
         body["icon_url"] = json!(i);
+    }
+    if let Some(blocks) = b.blocks.as_ref().filter(|v| v.is_array()) {
+        body["blocks"] = blocks.clone();
+    }
+    body
+}
+
+/// The `chat.update` body for an [`UpdateBody`].
+pub fn build_update_message(b: &UpdateBody) -> Value {
+    let mut body = json!({ "channel": b.channel, "ts": b.ts, "text": b.text });
+    if let Some(blocks) = b.blocks.as_ref().filter(|v| v.is_array()) {
+        body["blocks"] = blocks.clone();
     }
     body
 }
@@ -931,31 +972,66 @@ async fn maybe_refresh(state: &ApiState, http: &dyn SlackHttp, cfg: &SlackAppCon
     .await;
 }
 
-/// POST one message as the user's install. Shared by the route and tests.
-pub async fn send_message(state: &ApiState, http: &dyn SlackHttp, cfg: &SlackAppConfig, user_id: &str, body: &SendBody) -> Result<Value, ApiError> {
+/// The install's bot token, refreshed when it has expired.
+async fn fresh_install_token(state: &ApiState, http: &dyn SlackHttp, cfg: &SlackAppConfig, team_id: &str) -> Result<InstallToken, ApiError> {
+    let Some(mut token) = install_token(state, team_id).await? else {
+        return Err(ApiError::BadRequest("slack_not_installed".to_string()));
+    };
+    maybe_refresh(state, http, cfg, team_id, &token).await;
+    if let Some(fresh) = install_token(state, team_id).await? {
+        token = fresh;
+    }
+    Ok(token)
+}
+
+/// The workspace of the caller's most recent install.
+async fn caller_team(state: &ApiState, user_id: &str) -> Result<String, ApiError> {
     let team: Option<(String,)> = sqlx::query_as(
         "SELECT team_id FROM slack_installs WHERE user_id = $1 ORDER BY installed_at DESC LIMIT 1",
     )
     .bind(user_id)
     .fetch_optional(&state.db)
     .await?;
-    let Some((team_id,)) = team else {
-        return Err(ApiError::BadRequest("slack_not_installed".to_string()));
-    };
+    team.map(|(t,)| t).ok_or_else(|| ApiError::BadRequest("slack_not_installed".to_string()))
+}
+
+/// POST one message as the user's install. Shared by the route and tests.
+pub async fn send_message(state: &ApiState, http: &dyn SlackHttp, cfg: &SlackAppConfig, user_id: &str, body: &SendBody) -> Result<Value, ApiError> {
+    let team_id = caller_team(state, user_id).await?;
     send_message_as_team(state, http, cfg, &team_id, body).await
+}
+
+/// `chat.update` as the user's install. The install's bot token is the ownership check: Slack
+/// only lets that token edit messages the app posted in that workspace (an unknown channel or
+/// a message from another workspace comes back as an error), so one user's install can never
+/// edit another workspace's messages.
+pub async fn update_message(state: &ApiState, http: &dyn SlackHttp, cfg: &SlackAppConfig, user_id: &str, body: &UpdateBody) -> Result<Value, ApiError> {
+    check_blocks(&body.blocks)?;
+    if body.channel.trim().is_empty() || body.ts.is_empty() || !body.ts.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return Err(ApiError::BadRequest("invalid_message".to_string()));
+    }
+    let team_id = caller_team(state, user_id).await?;
+    let token = fresh_install_token(state, http, cfg, &team_id).await?;
+    let (status, resp) = http
+        .post_json("https://slack.com/api/chat.update", Some(&token.token), &build_update_message(body))
+        .await
+        .map_err(|e| ApiError::ServiceUnavailable(format!("chat.update failed: {e}")))?;
+    match (status, resp.get("ok").and_then(Value::as_bool)) {
+        (200..=299, Some(true)) => Ok(json!({ "ok": true, "ts": resp.get("ts").and_then(Value::as_str).unwrap_or(&body.ts), "teamId": team_id })),
+        (429, _) => Err(ApiError::TooManyRequests(match resp.get("retryAfter").and_then(Value::as_u64) {
+            Some(secs) => format!("{}{RETRY_AFTER_MARK}{secs}", resp.get("error").and_then(Value::as_str).unwrap_or("ratelimited")),
+            None => resp.get("error").and_then(Value::as_str).unwrap_or("ratelimited").to_string(),
+        })),
+        _ => Err(ApiError::ServiceUnavailable(format!("chat.update failed: {}", resp.get("error").and_then(Value::as_str).unwrap_or("unknown")))),
+    }
 }
 
 /// POST one message as one workspace's install (the caller already checked the install is theirs).
 pub async fn send_message_as_team(state: &ApiState, http: &dyn SlackHttp, cfg: &SlackAppConfig, team_id: &str, body: &SendBody) -> Result<Value, ApiError> {
     let files = decode_files(&body.files)?;
+    check_blocks(&body.blocks)?;
     let team_id = team_id.to_string();
-    let Some(mut token) = install_token(state, &team_id).await? else {
-        return Err(ApiError::BadRequest("slack_not_installed".to_string()));
-    };
-    maybe_refresh(state, http, cfg, &team_id, &token).await;
-    if let Some(fresh) = install_token(state, &team_id).await? {
-        token = fresh;
-    }
+    let token = fresh_install_token(state, http, cfg, &team_id).await?;
     let (status, resp) = http
         .post_json("https://slack.com/api/chat.postMessage", Some(&token.token), &build_post_message(body))
         .await
@@ -1110,6 +1186,16 @@ async fn send_h(State(state): State<Arc<ApiState>>, headers: HeaderMap, Json(bod
     match send_message(&state, &ReqwestSlackHttp, &cfg, &user.id, &body).await {
         Ok(result) => Ok(Json(result).into_response()),
         // Nothing was posted; tell the runtime how long Slack asked it to wait.
+        Err(ApiError::TooManyRequests(msg)) => Ok(rate_limited_response(&msg)),
+        Err(e) => Err(e),
+    }
+}
+
+async fn update_h(State(state): State<Arc<ApiState>>, headers: HeaderMap, Json(body): Json<UpdateBody>) -> Result<Response, ApiError> {
+    let Some(cfg) = app_config() else { return Ok(not_configured()) };
+    let user = resolve_user_scoped(&state.db, &headers, "compute").await?;
+    match update_message(&state, &ReqwestSlackHttp, &cfg, &user.id, &body).await {
+        Ok(result) => Ok(Json(result).into_response()),
         Err(ApiError::TooManyRequests(msg)) => Ok(rate_limited_response(&msg)),
         Err(e) => Err(e),
     }
@@ -1284,6 +1370,24 @@ mod tests {
     }
 
     #[test]
+    fn card_fields_deserialize_and_old_bodies_still_do() {
+        let old: SendBody = serde_json::from_value(json!({ "channel": "C1", "text": "hi" })).unwrap();
+        assert!(old.blocks.is_none() && old.files.is_empty());
+        assert!(build_post_message(&old).get("blocks").is_none());
+        let card: SendBody = serde_json::from_value(json!({ "channel": "C1", "text": "hi", "threadTs": "1.1", "blocks": [{ "type": "divider" }] })).unwrap();
+        assert_eq!(build_post_message(&card)["blocks"][0]["type"], "divider");
+        assert!(check_blocks(&card.blocks).is_ok());
+        assert!(check_blocks(&Some(json!({ "type": "divider" }))).is_err(), "blocks must be an array");
+        assert!(check_blocks(&Some(json!(vec![json!({}); 51]))).is_err(), "at most 50 blocks");
+        let up: UpdateBody = serde_json::from_value(json!({ "channel": "C1", "ts": "1700000009.000900", "text": "t", "blocks": [{ "type": "divider" }] })).unwrap();
+        let sent = build_update_message(&up);
+        assert_eq!((sent["channel"].as_str(), sent["ts"].as_str(), sent["text"].as_str()), (Some("C1"), Some("1700000009.000900"), Some("t")));
+        assert_eq!(sent["blocks"][0]["type"], "divider");
+        let bare: UpdateBody = serde_json::from_value(json!({ "channel": "C1", "ts": "1.1" })).unwrap();
+        assert!(build_update_message(&bare).get("blocks").is_none());
+    }
+
+    #[test]
     fn chat_post_message_carries_the_bot_identity_and_thread() {
         let body = SendBody {
             channel: "C1".into(),
@@ -1362,7 +1466,7 @@ mod tests {
             &http,
             &cfg,
             "user-1",
-            &SendBody { channel: "C1".into(), text: "hi".into(), thread_ts: Some("1700000001.000100".into()), username: Some("Scout".into()), icon_url: None, files: vec![] },
+            &SendBody { channel: "C1".into(), text: "hi".into(), thread_ts: Some("1700000001.000100".into()), username: Some("Scout".into()), icon_url: None, files: vec![], blocks: None },
         )
         .await
         .unwrap();
@@ -1374,10 +1478,10 @@ mod tests {
 
         // Slack saying no is a definite rejection, surfaced as an error.
         *http.reply.lock().unwrap() = Some((200, json!({ "ok": false, "error": "channel_not_found" })));
-        let err = send_message(&state, &http, &cfg, "user-1", &SendBody { channel: "C1".into(), text: "x".into(), thread_ts: None, username: None, icon_url: None, files: vec![] }).await.unwrap_err();
+        let err = send_message(&state, &http, &cfg, "user-1", &SendBody { channel: "C1".into(), text: "x".into(), thread_ts: None, username: None, icon_url: None, files: vec![], blocks: None }).await.unwrap_err();
         assert!(err.to_string().contains("channel_not_found"), "{err}");
         // A user with no install gets a clear 400.
-        assert!(send_message(&state, &http, &cfg, "user-2", &SendBody { channel: "C1".into(), text: "x".into(), thread_ts: None, username: None, icon_url: None, files: vec![] }).await.is_err());
+        assert!(send_message(&state, &http, &cfg, "user-2", &SendBody { channel: "C1".into(), text: "x".into(), thread_ts: None, username: None, icon_url: None, files: vec![], blocks: None }).await.is_err());
     }
 
     #[test]

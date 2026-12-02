@@ -668,7 +668,7 @@ mod tests {
         let t = transport(http.clone(), None);
         assert_eq!(t.card_support(), crate::channel_cards::CardSupport { post: true, edit: true });
         let chart = crate::answer_contract::ChannelChartSpec { id: "c1".into(), kind: "line".into(), labels: vec!["a".into(), "b".into()], values: vec![1.0, 4.0], title: None, series: None, x_label: None, y_label: None };
-        let output = json!([{ "type": 17, "components": [{ "type": 12, "items": [{ "media": { "url": "https://example.invalid/chart/c1.png" } }] }] }]);
+        let output = json!([{ "type": 17, "components": [{ "type": 12, "items": [{ "media": { "url": "attachment://c1.png" } }] }] }]);
         let out = Outbound { workspace: Some("g1".into()), channel: "c1".into(), thread: None, text: "fallback".into(), identity: Some("Finance".into()) };
         let r = t.post_card(&out, &discord_card(output, vec![chart], "Summary")).await.unwrap();
         assert_eq!(r.remote_id, "m-100", "remote_id is the Discord message id");
@@ -677,7 +677,7 @@ mod tests {
         assert_eq!(sent.body["flags"], 32768);
         assert_eq!(sent.body["components"][0], json!({ "type": 10, "content": "Summary" }));
         let comps = sent.body["components"].to_string();
-        assert!(comps.contains("attachment://chart-c1.png") && !comps.contains("example.invalid"), "placeholder replaced by the attachment");
+        assert!(comps.contains("attachment://chart-c1.png") && comps.matches("attachment://chart-c1.png").count() == 1, "placeholder replaced by the attachment");
         assert_eq!(sent.body["files"][0]["filename"], "chart-c1.png");
         // The card is refused when the compiler gave no components.
         assert!(matches!(t.post_card(&out, &discord_card(json!({ "x": 1 }), vec![], "")).await, Err(PostError::Rejected(_))));

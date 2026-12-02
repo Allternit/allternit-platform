@@ -229,11 +229,27 @@ pub fn chart_files(charts: &[ChannelChartSpec]) -> Vec<(String, ChannelFile)> {
         .collect()
 }
 
-/// A URL the compiler put where a chart image goes (not an `attachment://` we wrote, not
-/// Slack/Discord-hosted media): any image whose URL mentions "chart" or "placeholder".
+/// The placeholder `@openuidev/channels@0.3.0` puts where a Slack chart image goes
+/// (`CHART_PLACEHOLDER_URL`, `src/slack/charts.ts`).
+const SLACK_PLACEHOLDER_URL: &str = "https://placehold.co/1x1.png";
+/// The Teams chart marker prefix (`https://openui-chart.invalid/<chartId>`); the same
+/// compiler family, accepted so a shared card shape never leaves a dead image.
+const MARKER_PREFIX: &str = "https://openui-chart.invalid/";
+
+/// A URL the compiler put where a chart image goes: exactly the Slack placeholder URL or the
+/// chart marker host. Real image URLs that merely mention "chart" are left alone.
 fn is_placeholder(url: &str) -> bool {
-    let u = url.to_ascii_lowercase();
-    !u.starts_with("attachment://") && (u.contains("chart") || u.contains("placeholder"))
+    let u = url.trim();
+    u.eq_ignore_ascii_case(SLACK_PLACEHOLDER_URL)
+        || u.to_ascii_lowercase().starts_with(MARKER_PREFIX)
+}
+
+/// Discord's compiler already writes `attachment://<chartId>.png`; we upload the file as
+/// `chart-<chartId>.png`. The attachment name to use when `url` is one of those references.
+fn attachment_for(url: &str, names: &[String]) -> Option<String> {
+    let id = url.strip_prefix("attachment://")?.strip_suffix(".png")?;
+    let want = format!("chart-{id}.png");
+    names.iter().find(|n| **n == want).cloned()
 }
 
 /// Slack: drop top-level `image` blocks (and the accessory images) that point at the chart
@@ -270,7 +286,10 @@ pub fn point_media_at_attachments(components: &mut Value, names: &[String]) -> u
         match v {
             Value::Object(m) => {
                 if let Some(url) = m.get("url").and_then(Value::as_str).map(str::to_string) {
-                    if m.get("url").is_some() && is_placeholder(&url) {
+                    if let Some(name) = attachment_for(&url, names) {
+                        m.insert("url".into(), Value::String(format!("attachment://{name}")));
+                        done += 1;
+                    } else if is_placeholder(&url) {
                         if let Some(name) = names.get(*next) {
                             m.insert("url".into(), Value::String(format!("attachment://{name}")));
                             *next += 1;
@@ -339,12 +358,12 @@ mod tests {
     fn slack_placeholder_image_blocks_are_dropped() {
         let mut blocks = json!([
             { "type": "section", "text": { "type": "mrkdwn", "text": "x" } },
-            { "type": "image", "image_url": "https://example.invalid/chart/c1.png", "alt_text": "c" },
+            { "type": "image", "image_url": "https://placehold.co/1x1.png", "alt_text": "c" },
             { "type": "image", "image_url": "https://files.example/real.png", "alt_text": "r" }
         ]);
         assert_eq!(take_placeholder_images(&mut blocks), 1);
         let urls = blocks.to_string();
-        assert!(!urls.contains("/chart/"), "placeholder url gone");
+        assert!(!urls.contains("placehold.co"), "placeholder url gone");
         assert!(urls.contains("real.png"));
         assert_eq!(blocks.as_array().unwrap().len(), 2);
     }
@@ -352,13 +371,32 @@ mod tests {
     #[test]
     fn discord_placeholder_media_points_at_the_attachment() {
         let mut comps = json!([{ "type": 17, "components": [
-            { "type": 12, "items": [{ "media": { "url": "https://example.invalid/chart/c1.png" } }] }
+            { "type": 12, "items": [{ "media": { "url": "https://placehold.co/1x1.png" } }] }
         ]}]);
         let files = chart_files(&[spec("bar")]);
         let names: Vec<String> = files.iter().map(|(_, f)| f.filename.clone()).collect();
         assert_eq!(names, vec!["chart-c1.png".to_string()]);
         assert_eq!(point_media_at_attachments(&mut comps, &names), 1);
         assert!(comps.to_string().contains("attachment://chart-c1.png"));
-        assert!(!comps.to_string().contains("example.invalid"));
+        assert!(!comps.to_string().contains("placehold.co"));
+    }
+
+    #[test]
+    fn the_compilers_own_attachment_name_maps_to_the_uploaded_file() {
+        let names = vec!["chart-c1.png".to_string()];
+        let mut comps =
+            json!([{ "type": 12, "items": [{ "media": { "url": "attachment://c1.png" } }] }]);
+        assert_eq!(point_media_at_attachments(&mut comps, &names), 1);
+        assert!(comps.to_string().contains("attachment://chart-c1.png"));
+    }
+
+    #[test]
+    fn only_the_real_placeholders_match() {
+        assert!(is_placeholder("https://placehold.co/1x1.png"));
+        assert!(is_placeholder("https://openui-chart.invalid/c1"));
+        assert!(!is_placeholder(
+            "https://cdn.example.com/chart-of-the-week.png"
+        ));
+        assert!(!is_placeholder("https://example.com/placeholder.png"));
     }
 }
