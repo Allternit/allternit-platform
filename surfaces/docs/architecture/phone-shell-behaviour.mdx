@@ -67,16 +67,22 @@ Every phone header is one row. On the left is **☰**, or **‹** on a detail vi
 
 - **No Search or Filter on mode homes.** The composer starts work there.
 - **Pages icon.** A stacked-pages glyph. It opens the mode's pages with the current page highlighted. Pick one and the highlight slides to it, the menu closes and the page opens. Home: Chat, Projects, Artifacts, Automation Tasks, Catalog, Phones, Meetings. Bots: Bots home, Projects, Artifacts. Code: Code home, Projects, Artifacts, Automation Tasks. ACI: ACI home, MCP Apps, Extensions, Computers, Teach.
-- **Sessions icon.** On Home, Bots and Code it opens that mode's sessions view: the same cards, tabs and header as Code sessions.
+- **Sessions icon.** On Home, Bots and Code it opens that mode's sessions view: the same cards, tabs and header as Code sessions. Every sessions view (chat sessions, the Code overview and the Bots threads overview) has the dot-word title **SESSIONS**, and it docks as you scroll.
 - **View button.** One button. Each tap cycles the layout: List, Grid, Deck. The icon shows the next layout. Artifacts starts on Grid. Automation Tasks cycles List, Grid, Calendar.
 - **Filter.** The menu for that view (see Artifacts filter).
 - **Menus close.** Every menu option closes its menu, including iOS **Run on my phone** and async web handlers.
 - **New.** On list pages, New is a dark pill at the bottom right: **+ New project**, **+ New artifact**, **+ New task**. It hides while you scroll down and returns when you scroll up. Mode homes have no pill.
+- **New pill.** Every floating "New ..." pill is the shared PhoneNewPill, centred on the mode orb line, with no extra bottom padding. It stays centred with search open and with the keyboard up, and is never clipped. Group chats has no header pill; it uses this one, **New group chat**.
+- **Code New session.** A new empty Code session uses the standard header: a round **‹** and the docking title **New session**. There is no **⋯** until the session exists, and the capsule has only the Code or Terminal switch. Sessions that exist keep **⋯**.
 - **Chat actions.** Share, Pin and Archive are in the chat's own menu, on the title.
+
+## Composer deck
+
+Every composer except Code's has the same deck, drawn as one tray tucked behind the text box. The card has a 1pt outline and a corner radius of 18 on every corner, and the model chip sits on its top edge at the right. The bottom tray shows 34pt (42pt on the Home full composer) and holds **Agent mode ⌃**, the mode's description, a thin divider and **Templates ⌃**; both chips open upward. In an open bot session a top tray shows 38pt and holds **Main chat**, **Threads**, **Tasks** and **Bot**. **Templates** opens the Bots home gallery on Bots home and that mode's templates elsewhere.
 
 ## Bots home and New project
 
-The Bots home puts the main bot (Gizzi) large at the top. Below it are grouped bot sessions, or "No bot sessions yet" with the templates section. **New project** in Bots opens the same New project sheet as Projects, through one shared create function. On the web phone that function is exported for `ProjectView`. See [Bots home on a phone](/guides/bot-home-screen#bots-home-on-a-phone).
+The Bots home puts the main bot (Gizzi) large at the top. Under it are up to 3 promoted bots as round avatars with names. Tapping a row opens a computer bot's session; an account bot opens its page; the Gizzi placeholder with no main bot record opens the main bot setup sheet. Below it are grouped bot sessions, or "No bot sessions yet" with the templates section. **New project** in Bots opens the same New project sheet as Projects, through one shared create function. On the web phone that function is exported for `ProjectView`. See [Bots home on a phone](/guides/bot-home-screen#bots-home-on-a-phone).
 
 ## Automation Tasks
 
