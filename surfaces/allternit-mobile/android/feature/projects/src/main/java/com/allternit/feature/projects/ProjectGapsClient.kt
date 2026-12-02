@@ -212,7 +212,7 @@ data class ProjectGapMessage(
     companion object {
         fun from(o: JsonObject): ProjectGapMessage? {
             val id = o.str("id") ?: return null
-            val kind = o.str("kind")
+            val kind = o.child("payload")?.str("kind") ?: o.str("kind")
             val payload = o.child("payload")
             return ProjectGapMessage(
                 id, o.str("role") ?: "coordinator", o.str("text") ?: "", o.str("createdAt") ?: "", kind,
