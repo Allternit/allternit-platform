@@ -14,8 +14,42 @@
  * - a stale-but-unexpired token is returned immediately and refreshed in the
  *   background (stale-while-revalidate);
  * - with no usable token, a caller waits at most `maxWaitMs` for a refresh;
- * - failures back off exponentially (60s → 15min) and reset on success.
+ * - failures back off exponentially (30s → 5min) and reset on success; when
+ *   `retryInBackground` allows it, the retry runs on its own timer, so the
+ *   session recovers without a caller having to ask at the right moment;
+ * - `snapshot()` + `cloudSessionState()` say whether the cloud session is
+ *   usable, renewing, or needs a reconnect, instead of a silent null.
  */
+
+/** The renderer-facing cloud (Clerk) sign-in state of a Desktop app. */
+export type CloudSessionState = 'signed_in' | 'renewing' | 'reconnect' | 'signed_out';
+
+/** Consecutive failed refreshes after which the session needs a visible reconnect. */
+export const RECONNECT_AFTER_FAILURES = 2;
+
+export interface ClerkTokenSnapshot {
+  /** An unexpired token is cached. */
+  usable: boolean;
+  refreshing: boolean;
+  /** Consecutive failed refreshes since the last success. */
+  failures: number;
+  /** When the next refresh may run (epoch ms), or null outside a backoff. */
+  retryAt: number | null;
+}
+
+/**
+ * - not paired: signed_out;
+ * - an unexpired token: signed_in;
+ * - paired, no token, refresh failed RECONNECT_AFTER_FAILURES times in a row:
+ *   reconnect (stays there through later background retries, so a prompt
+ *   does not flicker; a success goes straight back to signed_in);
+ * - otherwise paired with no token yet: renewing.
+ */
+export function cloudSessionState(input: { paired: boolean } & Pick<ClerkTokenSnapshot, 'usable' | 'failures'>): CloudSessionState {
+  if (!input.paired) return 'signed_out';
+  if (input.usable) return 'signed_in';
+  return input.failures >= RECONNECT_AFTER_FAILURES ? 'reconnect' : 'renewing';
+}
 
 export interface ClerkTokenBrokerOptions {
   /** Performs one refresh; resolves the new token or rejects. */
@@ -31,18 +65,26 @@ export interface ClerkTokenBrokerOptions {
   maxBackoffMs?: number;
   /** Called after each failed refresh (for logging / window cleanup). */
   onFailure?: (error: unknown, retryInMs: number) => void;
+  /** Called with every token stored (to keep its session id across restarts). */
+  onToken?: (token: string) => void;
+  /** Called whenever the snapshot may have changed. */
+  onChange?: () => void;
+  /** When set, a failed refresh retries on a timer after its backoff while this returns true. */
+  retryInBackground?: () => boolean;
 }
 
 const DEFAULT_SKEW_MS = 10_000;
 const DEFAULT_LIFETIME_MS = 50_000;
-const DEFAULT_BASE_BACKOFF_MS = 60_000;
-const DEFAULT_MAX_BACKOFF_MS = 15 * 60_000;
+// 30s, 1m, 2m, 4m, then every 5m.
+const DEFAULT_BASE_BACKOFF_MS = 30_000;
+const DEFAULT_MAX_BACKOFF_MS = 5 * 60_000;
 
 export class ClerkTokenBroker {
   private cache: { token: string; expiresAt: number } | null = null;
   private inFlight: Promise<string | null> | null = null;
   private failureUntil = 0;
   private failures = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly now: () => number;
 
   constructor(private readonly options: ClerkTokenBrokerOptions) {
@@ -54,9 +96,31 @@ export class ClerkTokenBroker {
     if (!token) return;
     this.failures = 0;
     this.failureUntil = 0;
+    this.clearRetryTimer();
     this.cache = {
       token,
       expiresAt: this.options.expiresAt(token) ?? this.now() + (this.options.defaultLifetimeMs ?? DEFAULT_LIFETIME_MS),
+    };
+    this.options.onToken?.(token);
+    this.options.onChange?.();
+  }
+
+  /** Forget the token, failures and any scheduled retry (sign-out / revoke). */
+  reset(): void {
+    this.cache = null;
+    this.failures = 0;
+    this.failureUntil = 0;
+    this.clearRetryTimer();
+    this.options.onChange?.();
+  }
+
+  snapshot(): ClerkTokenSnapshot {
+    const now = this.now();
+    return {
+      usable: Boolean(this.cache && this.cache.expiresAt > now),
+      refreshing: this.inFlight !== null,
+      failures: this.failures,
+      retryAt: this.failureUntil > now ? this.failureUntil : null,
     };
   }
 
@@ -91,6 +155,7 @@ export class ClerkTokenBroker {
   private startRefresh(): Promise<string | null> | null {
     if (this.inFlight) return this.inFlight;
     if (this.now() < this.failureUntil) return null;
+    this.clearRetryTimer();
     this.inFlight = this.options
       .refresh()
       .then((token) => {
@@ -104,11 +169,29 @@ export class ClerkTokenBroker {
         const retryInMs = Math.min(base * 2 ** (this.failures - 1), max);
         this.failureUntil = this.now() + retryInMs;
         this.options.onFailure?.(error, retryInMs);
+        this.scheduleRetry(retryInMs);
         return null;
       })
       .finally(() => {
         this.inFlight = null;
+        this.options.onChange?.();
       });
+    this.options.onChange?.();
     return this.inFlight;
+  }
+
+  private scheduleRetry(retryInMs: number): void {
+    if (!this.options.retryInBackground) return;
+    this.clearRetryTimer();
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.options.retryInBackground?.()) void this.startRefresh();
+    }, retryInMs);
+    (this.retryTimer as { unref?: () => void }).unref?.();
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
   }
 }

@@ -330,7 +330,24 @@ const authAPI = {
     ipcRenderer.invoke('auth:forget-account', userId),
   signOut: (): Promise<void> => ipcRenderer.invoke('auth:sign-out'),
   hardSignOut: (): Promise<void> => ipcRenderer.invoke('auth:sign-out'),
-  getClerkToken: (): Promise<string | null> => ipcRenderer.invoke('auth:get-clerk-token'),
+  /** Clerk JWT for cloud calls; `maxWaitMs` (capped at 25 s) waits out one refresh when there is none yet. */
+  getClerkToken: (options?: { maxWaitMs?: number }): Promise<string | null> =>
+    ipcRenderer.invoke('auth:get-clerk-token', options),
+  /**
+   * Cloud (Clerk) sign-in state, read by allternit-ai `cloudSessionState()`:
+   * 'signed_in' | 'renewing' (paired, a refresh is pending) | 'reconnect'
+   * (refresh keeps failing: call reconnectCloud) | 'signed_out' (not paired).
+   */
+  getCloudState: (): Promise<'signed_in' | 'renewing' | 'reconnect' | 'signed_out'> =>
+    ipcRenderer.invoke('auth:get-cloud-state'),
+  /** Fires with the new state whenever it changes. */
+  onCloudStateChanged: (
+    handler: (state: 'signed_in' | 'renewing' | 'reconnect' | 'signed_out') => void,
+  ): (() => void) => {
+    const listener = (_: IpcRendererEvent, state: 'signed_in' | 'renewing' | 'reconnect' | 'signed_out') => handler(state);
+    ipcRenderer.on('auth:cloud-state-changed', listener);
+    return () => ipcRenderer.removeListener('auth:cloud-state-changed', listener);
+  },
   /** Sign in to the cloud again (same account) when the Clerk session has ended. */
   reconnectCloud: (): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('auth:reconnect-cloud'),
   onSessionUpdated: (handler: (session: { userId: string; userEmail: string }) => void): (() => void) => {
