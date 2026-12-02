@@ -85,15 +85,17 @@ struct AutomationTasksPhoneView: View {
         var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
     }
 
-    /// View cycles List → Grid → Calendar.
+    /// View cycles List → Grid → Deck → Graph → Calendar.
     enum AutomationLayout: String, CaseIterable {
-        case list, grid, calendar
+        case list, grid, deck, graph, calendar
         var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
         /// Phosphor List / SquaresFour / CalendarBlank.
         var icon: String {
             switch self {
             case .list: return "list.bullet"
             case .grid: return "square.grid.2x2"
+            case .deck: return "rectangle.stack"
+            case .graph: return "point.3.connected.trianglepath.dotted"
             case .calendar: return "calendar"
             }
         }
@@ -237,7 +239,7 @@ struct AutomationTasksPhoneView: View {
         ZStack(alignment: .bottom) {
             NavigationStack {
                 PolishedTabPage(
-                    title: "Automation",
+                    title: "Automation Tasks",
                     introKey: .automation,
                     hero: { AutomationIntroHero() }
                 ) {
@@ -262,7 +264,7 @@ struct AutomationTasksPhoneView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         // The capsule: Search, Filter (its menu is the overlay
-                        // below and drops from the capsule), then View (List → Grid → Calendar).
+                        // below and drops from the capsule), then View (List → Grid → Deck → Graph → Calendar).
                         HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
@@ -279,7 +281,7 @@ struct AutomationTasksPhoneView: View {
                             .accessibilityLabel("Search automation tasks")
                             PhoneFilterSlotButton(open: $filterOpen, dot: filtersOn,
                                                   accessibilityLabelText: "Filter automation tasks")
-                            PhoneCapsuleIcon(systemName: layout.next.icon, label: "Show as \(layout.next.label.lowercased())") {
+                            PhoneCapsuleIcon(systemName: layout.icon, label: "Show as \(layout.next.label.lowercased())") {
                                 withAnimation(.easeOut(duration: 0.16)) { layoutRaw = layout.next.rawValue }
                             }
                             .accessibilityValue(layout.label)
@@ -483,10 +485,37 @@ struct AutomationTasksPhoneView: View {
     @ViewBuilder
     private var mainContent: some View {
         switch (layout, activeTab) {
+        case (.graph, .routine):
+            AutomationRoutinesGraph(
+                routines: scheduledRoutines,
+                isLoaded: !isLoading,
+                selectedId: selectedRoutine?.id,
+                onSelect: { selectedRoutine = RoutineSelection(id: $0.id) },
+                onRunNow: { routine in Task { await runRoutineNow(routine) } },
+                onNew: { newTask = NewTask(kind: .routine) }
+            )
+        case (.calendar, .routine):
+            AutomationRoutinesCalendar(
+                routines: scheduledRoutines,
+                store: store,
+                onNew: { cron, day in newTask = NewTask(kind: .routine, cron: cron, targetDate: Self.ymd(day)) }
+            )
+        case (.graph, _):
+            AutomationTasksGraph(
+                tasks: filteredTasks,
+                allTasks: tasks,
+                kind: activeKind,
+                isLoaded: !isLoading || !tasks.isEmpty,
+                runningId: runningTaskId,
+                onOpen: { selectedTask = $0 },
+                onRunNow: { task in Task { await runNow(task) } }
+            )
         case (.calendar, _):
-            AutomationMonthCalendar(tasks: filteredTasks, onOpen: { selectedTask = $0 })
+            AutomationTasksCalendar(tasks: filteredTasks, kind: activeKind, runningId: runningTaskId, actions: actions)
         case (.grid, _):
             taskGrid
+        case (.deck, _):
+            taskDeck
         case (.list, .heartbeat):
             if let id = selectedHeartbeatAgent, let agent = agentHub.agent(withId: id) {
                 HeartbeatSchedulerView(agent: agent, onClose: { selectedHeartbeatAgent = nil })
@@ -610,6 +639,35 @@ struct AutomationTasksPhoneView: View {
                     )
                 }
             }
+        }
+    }
+
+    /// Deck: paged cards, one task each (320 × 384 at 402pt).
+    @ViewBuilder
+    private var taskDeck: some View {
+        let shown = filteredTasks
+        if shown.isEmpty {
+            taskCards
+        } else {
+            let width = min(UIScreen.main.bounds.width - 64, 320)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(shown, id: \.key) { task in
+                        AutomationDeckCard(
+                            task: task,
+                            isRunning: runningTaskId == task.id || task.status == "running",
+                            onOpen: { selectedTask = task },
+                            onRunNow: { Task { await runNow(task) } },
+                            onToggle: { active in Task { await setActive(task, active) } }
+                        )
+                        .frame(width: width, height: (width * 1.2).rounded())
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, 16)
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .padding(.horizontal, -16)
         }
     }
 
@@ -826,11 +884,13 @@ struct AutomationTaskCard: View {
     var body: some View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top) {
+                HStack(alignment: .top, spacing: 4) {
                     HStack(spacing: 8) {
                         Text(task.type.label.uppercased())
                             .font(.system(size: 10, weight: .bold))
                             .tracking(0.5)
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundColor(task.type.tint)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 2)
@@ -840,12 +900,16 @@ struct AutomationTaskCard: View {
                             Text(task.frequency)
                                 .font(.system(size: 11))
                                 .foregroundColor(Color("TextTertiary"))
+                                .lineLimit(1)
+                                .layoutPriority(-1)
                         }
                     }
                     Spacer()
                     HStack(spacing: 6) {
                         Text(task.isActive ? "Active" : "Paused")
                             .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundColor(task.isActive ? Color(hex: "#059669") : Color("TextTertiary"))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
@@ -1418,132 +1482,86 @@ private struct AutomationIntroHero: View {
 }
 
 
-// MARK: - Month calendar (View → Calendar)
+// MARK: - Deck card
 
-/// A simple month grid: a dot marks each day a task runs (its schedule's
-/// occurrences, a goal's target day, or, with no schedule, its next-run day).
-/// Tapping a day lists that day's tasks under the grid.
-private struct AutomationMonthCalendar: View {
-    let tasks: [AutomationTaskItem]
-    let onOpen: (AutomationTaskItem) -> Void
+/// One task as a deck page: mark, name, status pill, schedule, next run, last
+/// result, and Run now / Pause. Tapping the card opens the task's detail.
+private struct AutomationDeckCard: View {
+    let task: AutomationTaskItem
+    let isRunning: Bool
+    let onOpen: () -> Void
+    let onRunNow: () -> Void
+    let onToggle: (Bool) -> Void
 
-    @State private var month = Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: Date())) ?? Date()
-    @State private var picked: Date? = nil
-    private let cal = Calendar.current
-
-    private var monthEnd: Date { cal.date(byAdding: .month, value: 1, to: month) ?? month }
-
-    /// Tasks by the first instant of each day they run in this month.
-    private var byDay: [Date: [AutomationTaskItem]] {
-        var out: [Date: [AutomationTaskItem]] = [:]
-        for task in tasks {
-            var days = Set<Date>()
-            for at in AutomationScheduleLogic.occurrences(task, from: month, to: monthEnd, limit: 200) {
-                days.insert(cal.startOfDay(for: at))
-            }
-            if days.isEmpty, let day = AutomationScheduleLogic.goalDay(task) { days.insert(cal.startOfDay(for: day)) }
-            if days.isEmpty, let next = libraryParseDate(task.nextRun) { days.insert(cal.startOfDay(for: next)) }
-            for day in days where day >= month && day < monthEnd { out[day, default: []].append(task) }
-        }
-        return out
+    private var scheduleText: String {
+        let raw = (task.schedule ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if task.type == .goal { return task.targetDate.map { "Due \($0)" } ?? "No target date" }
+        return raw.isEmpty ? "Manual" : task.frequency.capitalized
     }
 
-    private var cells: [Date?] {
-        let first = cal.component(.weekday, from: month) - cal.firstWeekday
-        let lead = (first + 7) % 7
-        let count = cal.range(of: .day, in: .month, for: month)?.count ?? 30
-        return Array(repeating: nil, count: lead) + (0..<count).map { cal.date(byAdding: .day, value: $0, to: month) }
+    private func line(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.system(size: 11, weight: .medium)).foregroundColor(Color("TextTertiary"))
+            Text(value).font(.system(size: 13)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+        }
+    }
+
+    private func whenText(_ raw: String?) -> String? {
+        libraryParseDate(raw).map { AutomationScheduleLogic.when($0) }
     }
 
     var body: some View {
-        let marks = byDay
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(month.formatted(.dateTime.month(.wide).year()))
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(Color("TextPrimary"))
+            HStack(alignment: .center) {
+                AutomationTaskMark(agentId: task.agentId, kind: task.type, size: 28)
                 Spacer()
-                stepButton("chevron.left", "Previous month", -1)
-                stepButton("chevron.right", "Next month", 1)
+                Text(isRunning ? "Running" : (task.isActive ? "Active" : "Paused"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundColor(task.isActive ? Color(hex: "#059669") : Color("TextTertiary"))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(task.isActive ? Color(hex: "#10B981").opacity(0.1) : Color(hex: "#71717A").opacity(0.1)))
             }
-            HStack(spacing: 0) {
-                ForEach(Array(cal.veryShortWeekdaySymbols.enumerated()), id: \.offset) { _, name in
-                    Text(name)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Color("TextTertiary"))
-                        .frame(maxWidth: .infinity)
-                }
+            Text(task.name)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 10) {
+                line("Schedule", scheduleText)
+                line("Next run", whenText(task.nextRun) ?? "None scheduled")
+                line("Last result", whenText(task.lastRun).map { "Ran \($0)" } ?? "Not run yet")
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 4) {
-                ForEach(Array(cells.enumerated()), id: \.offset) { _, day in
-                    if let day { dayCell(day, marks: marks[day]?.count ?? 0) } else { Color.clear.frame(height: 44) }
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                if task.type != .goal {
+                    deckButton(isRunning ? "Running…" : "Run now", icon: "play", action: onRunNow).disabled(isRunning)
                 }
-            }
-            if let picked {
-                let list = marks[picked] ?? []
-                Text(picked.formatted(.dateTime.weekday(.wide).month().day()))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
-                    .padding(.top, 4)
-                if list.isEmpty {
-                    Text("Nothing scheduled")
-                        .font(.system(size: 14))
-                        .foregroundColor(Color("TextTertiary"))
-                }
-                ForEach(list, id: \.key) { task in
-                    Button { onOpen(task) } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: task.type.icon).foregroundColor(task.type.tint).frame(width: 20)
-                            Text(task.name).font(.system(size: 15)).foregroundColor(Color("TextPrimary")).lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PolishTokens.neutralFill))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
+                deckButton(task.isActive ? "Pause" : "Resume", icon: task.isActive ? "pause" : "play.circle") { onToggle(!task.isActive) }
             }
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onTapGesture(perform: onOpen)
+        .accessibilityElement(children: .contain)
     }
 
-    private func stepButton(_ icon: String, _ label: String, _ delta: Int) -> some View {
+    private func deckButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.light()
-            month = cal.date(byAdding: .month, value: delta, to: month) ?? month
-            picked = nil
+            action()
         } label: {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
+            Label(title, systemImage: icon)
+                .font(.system(size: 13, weight: .medium))
                 .foregroundColor(Color("TextPrimary"))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PolishTokens.neutralFill))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
-
-    private func dayCell(_ day: Date, marks: Int) -> some View {
-        let isToday = cal.isDateInToday(day)
-        let on = picked.map { cal.isDate($0, inSameDayAs: day) } ?? false
-        return Button {
-            Haptics.selection()
-            picked = on ? nil : day
-        } label: {
-            VStack(spacing: 3) {
-                Text("\(cal.component(.day, from: day))")
-                    .font(.system(size: 15, weight: isToday ? .bold : .regular))
-                    .foregroundColor(on ? Color("BgPrimary") : Color("TextPrimary"))
-                Circle()
-                    .fill(marks > 0 ? (on ? Color("BgPrimary") : Color("AccentPrimary")) : Color.clear)
-                    .frame(width: 5, height: 5)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(Circle().fill(on ? Color("TextPrimary") : Color.clear).frame(width: 40, height: 40))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(day.formatted(.dateTime.month().day()) + (marks > 0 ? ", \(marks) scheduled" : ""))
     }
 }

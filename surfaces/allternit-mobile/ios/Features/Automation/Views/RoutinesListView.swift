@@ -317,6 +317,8 @@ struct RoutinesListView: View {
         Text(state.capitalized)
             .font(.caption2)
             .fontWeight(.semibold)
+            .lineLimit(1)
+            .fixedSize()
             .foregroundColor(statusColor(state))
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
