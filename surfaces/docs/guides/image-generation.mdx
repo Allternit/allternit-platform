@@ -35,9 +35,17 @@ A request that may already have been sent is never retried automatically. If a r
 
 When the phone is locked or the app is suspended, the app does not promise to keep working. On return it checks the existing conversation before it continues.
 
+## While it draws
+
+The frame starts as a field of dots. When a preview arrives, it goes from big squares to grays to colour dots to the picture, following the real progress. A thin line wipes down the frame at each change, and the progress bar has a pixel edge. The finished picture crossfades in. With Reduce Motion on, you see one still look. When the finished picture downloads, the look follows the real bytes received. For the full description, see [The dot field while you wait](/guides/agent-steps#the-dot-field-while-you-wait).
+
+On Desktop, ai.allternit.com and m.allternit.com, a picture you attach in the composer shows the same reveal on its thumbnail until it is ready to send. The iPhone and Android composers do not show upload progress.
+
 ## Gizzi terminal
 
 Type `/image <brief>` in Gizzi. It saves a PNG in the current folder. GIFs are not available in the terminal.
+
+After the PNG is saved, Gizzi shows a short reveal of the picture in half-block characters. This needs a terminal with truecolor support. Otherwise Gizzi prints plain text only. That also holds when output is not a terminal, when `NO_COLOR` is set or when `TERM` is `dumb`. If your system is set to reduce motion, Gizzi shows one still thumbnail instead of the reveal.
 
 ## Where it is not available
 
