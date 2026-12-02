@@ -161,6 +161,12 @@ fun LibraryHeader(
     titleContent: (@Composable () -> Unit)? = null,
     /** The docked bar subtitle (CONTRACT A1, D1): explicit only, never [subtitle]. One line, at most 24 characters. */
     barSubtitle: String? = null,
+    /**
+     * Opt-in (default none, every other screen unchanged): content centred in the bar while the page is at rest, in the
+     * docking path only (a view with a [LocalDockOffset]), e.g. the bot chat's bot pill. The caller drops it once docked,
+     * so the docked title has the bar to itself.
+     */
+    centerContent: (@Composable () -> Unit)? = null,
     /** The view's icons (at most 3, SPEC batch 2 table 2). They sit in one white capsule on the right. */
     trailing: @Composable () -> Unit = {},
 ) {
@@ -174,7 +180,7 @@ fun LibraryHeader(
                 title, offset, label = if (subtitle.isNullOrEmpty()) null else "$title, $subtitle",
                 description = subtitle, barSubtitle = barSubtitle,
             )
-            LibraryHeaderRow(title, null, onBack, backTag, leading, glass, trailing, showTitle = false)
+            LibraryHeaderRow(title, null, onBack, backTag, leading, glass, trailing, showTitle = false, centerContent = centerContent)
         }
     } else {
         LibraryHeaderRow(title, subtitle, onBack, backTag, leading, glass, trailing)
@@ -196,6 +202,7 @@ private fun LibraryHeaderRow(
     trailing: @Composable () -> Unit,
     showTitle: Boolean = true,
     titleContent: (@Composable () -> Unit)? = null,
+    centerContent: (@Composable () -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     // SPEC batch 2 (the iOS Artifacts standard): the menu (or back) in a round glass button on the left, the title /
@@ -209,6 +216,7 @@ private fun LibraryHeaderRow(
         }
         Column(Modifier.weight(1f).padding(start = 10.dp), horizontalAlignment = Alignment.Start) {
             if (titleContent != null) Box(Modifier.semantics(mergeDescendants = true) { heading() }) { titleContent() }
+            else if (centerContent != null) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { centerContent() }
             else if (showTitle) Text(
                 title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },

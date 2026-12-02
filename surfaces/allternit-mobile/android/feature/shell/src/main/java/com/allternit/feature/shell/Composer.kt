@@ -1000,7 +1000,7 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
 
 /**
  * The bottom half of the deck tray (Desktop ComposerDeck DECK_TRAY_SURFACE): card width, the card's fill and
- * border, rounded bottom 18, no top border, tucked 1.5 radii (27) under the card with 34 showing (42 on the
+ * border, rounded bottom 18, no top border, tucked 1.5 radii (27) under the card with DeckVisible (40 dp) showing (the same on the
  * full Home composer). Row: "Agent mode" + its description | "Templates", both opening upward.
  */
 @Composable
@@ -1103,7 +1103,7 @@ private fun DeckBand(
 
 /**
  * The top half of the tray (Desktop TOP_DECK_JOIN), only in an open bot session: card width, the card's fill and
- * border, rounded top 18, no bottom border, tucked 27 behind the card's top with 38 showing.
+ * border, rounded top 18, no bottom border, tucked 27 behind the card's top with DeckVisible (40 dp) showing.
  * Padding 6 bottom, 8 sides, 6 top.
  */
 @Composable
