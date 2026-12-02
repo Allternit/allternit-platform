@@ -43,11 +43,69 @@ An approval covers one result. If the bot changes the result after you approve i
 
 If planning is unavailable or returns an invalid plan, the coordinator falls back to one thread for the best-matching bot. A project with no available team can return a no-team response. Follow-up routing is restricted to open threads in that project.
 
+## The steps graph
+
+<Warning>
+The steps graph is part of the Projects work views change under implementation review. It is not yet available in a released app.
+</Warning>
+
+Open a project's graph to see its plan as steps.
+
+- **Columns by depth.** A step with no dependencies is in the first column. A step that waits on others sits one column right of the deepest one it waits on.
+- **Edges.** A line joins a step to the steps it waits on. A dot travels along the line into a step that is working.
+- **Approval steps.** A step that waits for your approval is joined by a dashed line with a lock. The lock turns into a check when you approve.
+- **Hover.** Hover a step to light its chain, up and down. The rest dims.
+- **Actions on the step.** A short result shows **Approve** on the step. A document or file result shows **Review**, which opens the detail view.
+
+On a phone the graph is a vertical list, in the same order, with the same marks. It works the same on Desktop, the phone layout, the PWA, iOS and Android. In Gizzi Code, `/projects steps <project>` lists the steps.
+
 ## Steer and inspect
 
 Project messages carry receipts for fan-out, routing, completion, blockers, and synthesis. Follow-up messages can go to an existing thread rather than starting a fresh plan. The thread list shows server status and checklist progress, so reopening Project home exposes work that started elsewhere.
 
 For Chat and Code project workspaces, the registered project settings include context and directory. The project folder is supplied as the session work directory; choosing a project should give the agent the project context it will actually use.
+
+## API
+
+These shapes are for developers. Routes are authenticated and private. The Delegate board and thread view gained fields. Everything that was there before is unchanged.
+
+### GET `/api/v1/projects/:project_id/delegate`
+
+Added to the board:
+
+- `canStartSubagent`: true when the project has Al's project worker with a workspace.
+- `workers[]`: every field a `bots[]` row has (`id`, `name`, `running`, `costPerTaskCents`, `busyMinutes`, `queue[]` and so on), plus:
+  - `kind`: `"bot"`, `"subagent"`, `"terminal"` or `"vendor"`.
+  - `kindLabel`: for example "Subagent of Al" or "Terminal agent · Codex". Show it as it is.
+  - `onTeam`: false for your other bots and agents that aren't on this project yet.
+  - `assignable` and `unavailableReason`: when `assignable` is false, show the reason and don't offer Assign.
+  - `costBasis`: `"measured"`, `"plan"` or `"none"`, and `planName`. When it is `"plan"`, show "your plan name plan" instead of a cost per task.
+  - Order: the team first, then off-team workers.
+
+### POST `/api/v1/projects/:project_id/delegate/tasks/:task_id/assign`
+
+The body is exactly one of:
+
+| Body | Meaning |
+| --- | --- |
+| `{ "workerId": "<agent id>" }` | Hand the task to this worker. Use this. |
+| `{ "botId": "<agent id>" }` | The old name for `workerId`. Still accepted. |
+| `{ "startSubagent": { "name": "Researcher" } }` | Al makes a new subagent for the project and hands it the task. |
+
+The response is the board plus `thread`, and `worker` (a full `workers[]` entry) when a subagent was made. Assigning an off-team worker adds it to the team.
+
+Errors: 409 `{ "error", "code": "worker_unavailable", "reason" }`; the existing 409 for a task that is already assigned; 400 for a bad body.
+
+### Terminal agents
+
+A terminal worker is assignable when its binding names a Factory pane. On assign, the API sends the task to the running Factory engine (`POST /api/factory/terminal-tasks` with `threadId`, `projectId`, `agent`, `paneId`, `text`); it never runs the task on the native model. The engine types the task into the pane, waits until the pane is idle, reads the reply and posts it to `/api/v1/threads/:thread_id/terminal-result`. Pending tasks survive an engine restart.
+
+### Thread view
+
+Each thread adds:
+
+- `workerKind`: the same values as `kind`.
+- `resultKind`: `"short"`, `"document"` or null. `"short"` means show **Approve** on the card or row. `"document"` means show **Review**, which opens the detail view. Null means no result yet. The server decides this. Clients never measure text length.
 
 ## Runtime API
 
@@ -58,6 +116,7 @@ These are authenticated private data-plane routes, not a promise of public Cloud
 | GET / POST | `/api/v1/projects/:project_id/messages` | Read project chat or send a coordinator request. |
 | POST | `/api/v1/projects/:project_id/start` | Start existing project threads. |
 | POST | `/api/v1/threads/:thread_id/approve-result` | Approve a thread's current result (`{ resultRevision }`). Signed-in owner only; a stale revision returns 409. |
+| POST | `/api/v1/threads/:thread_id/terminal-result` | The Factory engine reports a terminal agent's reply (`{ status: "done" \| "failed", text, artifacts? }`). The thread owner or the internal service only; 409 `not_terminal` when the worker has no terminal binding, 409 `thread_closed` unless the thread is working, planning or blocked. Artifacts make the result a document. |
 | GET / PUT | `/api/v1/projects/:project_id/bots` | Read or set project team membership. |
 | GET / POST / PUT / DELETE | `/api/v1/projects/:project_id/delegate…` | The [Delegate](/guides/project-delegate) board: tasks, assignment and Auto. |
 | GET | `/api/v1/project-workspaces` | List registered workspaces with `projectId`, `key` and status page `status`. |

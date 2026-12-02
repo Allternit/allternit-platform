@@ -54,6 +54,7 @@ pub fn coordinator_router() -> Router<Arc<AppState>> {
         .route("/project-workspaces/:project_key/threads", post(create_workspace_thread))
         .route("/projects/:project_id/messages", get(list_messages).post(post_message))
         .route("/projects/:project_id/start", post(start_project))
+        .route("/threads/:id/terminal-result", post(terminal_result))
 }
 
 // ─── Runtime seam ───────────────────────────────────────────────────────────
@@ -216,6 +217,20 @@ pub struct TeamBot {
     pub id: String,
     pub name: String,
     pub about: String,
+    /// `bot` | `subagent` | `terminal` | `vendor` (see [`worker_kind`]).
+    pub kind: &'static str,
+}
+
+/// What kind of worker an agent row is, with no migration: the execution
+/// binding's type wins (`terminal`, `vendor`), then a project subagent row,
+/// otherwise a plain bot.
+pub fn worker_kind(agent_type: Option<&str>, binding_type: Option<&str>) -> &'static str {
+    match binding_type {
+        Some("terminal") => "terminal",
+        Some("vendor") => "vendor",
+        _ if matches!(agent_type, Some("project-worker" | "project-subagent")) => "subagent",
+        _ => "bot",
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -428,17 +443,19 @@ fn project_title(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Re
 pub fn load_team(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Result<Vec<TeamBot>> {
     let conn = db.connect()?;
     let sql_team = "SELECT a.id, COALESCE(json_extract(a.config, '$.botProfile.displayName'), a.name),
-                           TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, ''))
+                           TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, '')),
+                           a.type, (SELECT b.type FROM bot_execution_bindings b WHERE b.bot_id = a.id)
                     FROM project_bots p JOIN agents a ON a.id = p.bot_id
                     WHERE p.project_id = ?1 AND a.user_id = ?2 ORDER BY p.added_at";
-    let map = |r: &rusqlite::Row<'_>| Ok(TeamBot { id: r.get(0)?, name: r.get(1)?, about: r.get(2)? });
+    let map = |r: &rusqlite::Row<'_>| Ok(TeamBot { id: r.get(0)?, name: r.get(1)?, about: r.get(2)?, kind: worker_kind(r.get::<_, Option<String>>(3)?.as_deref(), r.get::<_, Option<String>>(4)?.as_deref()) });
     let team: Vec<TeamBot> = conn.prepare(sql_team)?.query_map(params![project_id, user_id], map)?.filter_map(Result::ok).collect();
     if !team.is_empty() {
         return Ok(team);
     }
     // No team yet: the user's bots are the pool; the ones Al uses join the team.
     let sql_all = "SELECT a.id, COALESCE(json_extract(a.config, '$.botProfile.displayName'), a.name),
-                          TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, ''))
+                          TRIM(COALESCE(json_extract(a.config, '$.botProfile.tagline'), '') || ' ' || COALESCE(a.description, '')),
+                          a.type, (SELECT b.type FROM bot_execution_bindings b WHERE b.bot_id = a.id)
                    FROM agents a
                    WHERE a.user_id = ?1 AND (a.is_bot = 1 OR json_extract(a.config, '$.isBot') = 1)
                    ORDER BY a.created_at";
@@ -481,7 +498,10 @@ pub fn interrupt_orphaned_turns(db: &DbHandle) -> usize {
         "UPDATE bot_threads SET status = 'blocked',
              status_line = 'Stopped when Allternit restarted. Send a message in this thread to pick it up again.',
              last_activity_at = ?1, updated_at = ?1
-         WHERE status = 'working'",
+         WHERE status = 'working'
+           -- A terminal worker's task runs in its pane, not in this process; the
+           -- Factory engine still reports it after a restart.
+           AND NOT EXISTS (SELECT 1 FROM bot_execution_bindings b WHERE b.bot_id = bot_threads.bot_id AND b.type = 'terminal')",
         params![now()],
     )
     .unwrap_or(0)
@@ -690,6 +710,9 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
     Ok(Outcome { reply: msg, start })
 }
 
+/// Native brains have the project_status tool; terminal panes don't, so delivery to a pane drops this line.
+pub const PROJECT_STATUS_LINE: &str = "\n\nRead the project status page in your instructions first. When you finish, update the section you changed with the project_status tool; a done state needs a proof link.";
+
 pub fn kickoff_text(project_title: &str, t: &ThreadView) -> String {
     let mut s = format!("[coordinator: {project_title}] {}\n\nObjective: {}", t.title, t.objective.as_deref().unwrap_or(&t.title));
     if !t.todo.is_empty() {
@@ -699,7 +722,7 @@ pub fn kickoff_text(project_title: &str, t: &ThreadView) -> String {
         }
     }
     s.push_str("\n\nStay within this objective; do not take on other threads' work or promise what another bot will do. Start your report with the outcome in one line, then the evidence, then what is left.");
-    s.push_str("\n\nRead the project status page in your instructions first. When you finish, update the section you changed with the project_status tool; a done state needs a proof link.");
+    s.push_str(PROJECT_STATUS_LINE);
     if !t.todo.is_empty() {
         s.push_str("\n\nEnd your report with this checklist, marking [x] only for steps you actually finished:\nChecklist:");
         for (n, i) in t.todo.iter().enumerate() {
@@ -794,9 +817,36 @@ async fn run_kickoff<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str
     } else { return vec![]; }
     let Some(session) = t.current_session_id.clone() else { return vec![] };
     move_thread(db, rt, &t.id, "working", Some("Working on it"), None).await;
-    match rt.send_turn(&session, &t.bot_id, &text).await.and_then(|reply| {
+    // A terminal-bound worker never runs on a native brain: the task goes to
+    // its pane, and the engine posts the reply to `/threads/:id/terminal-result`.
+    if crate::bot_routing::terminal_binding(db, &t.bot_id).is_some() {
+        return match crate::bot_routing::deliver_terminal_task(db, &t.id, &text).await {
+            Ok(_) => vec![],
+            Err(e) => finish_turn(db, rt, user_id, project_id, &t, &session, Err(e), "blocked").await,
+        };
+    }
+    let result = rt.send_turn(&session, &t.bot_id, &text).await.and_then(|reply| {
         if reply.trim().is_empty() { Err("the worker finished without a result".to_string()) } else { Ok(reply) }
-    }) {
+    });
+    finish_turn(db, rt, user_id, project_id, &t, &session, result, "blocked").await
+}
+
+/// Record a worker's finished turn on its thread: the reply moves it to
+/// `review` with its status line and summary (and ticks its plan); a failure
+/// moves it to `failed_status` with the reason. Returns the dependents (and
+/// the worker's next delegated task) that can start now.
+#[allow(clippy::too_many_arguments)]
+async fn finish_turn<R: CoordinatorRuntime>(
+    db: &DbHandle,
+    rt: &R,
+    user_id: &str,
+    project_id: &str,
+    t: &ThreadView,
+    session: &str,
+    result: Result<String, String>,
+    failed_status: &str,
+) -> Vec<(String, String)> {
+    match result {
         Ok(reply) => {
             let line = status_line_of(&reply);
             if !t.todo.is_empty() {
@@ -816,18 +866,152 @@ async fn run_kickoff<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str
             next
         }
         Err(e) => {
-            move_thread(db, rt, &t.id, "blocked", Some(&truncate(&e, 140)), None).await;
+            move_thread(db, rt, &t.id, failed_status, Some(&truncate(&e, 140)), None).await;
+            let verb = if failed_status == "failed" { "failed" } else { "is blocked" };
             let _ = add_message(
                 db,
                 project_id,
                 user_id,
                 "coordinator",
-                &format!("The {} thread is blocked: {}", t.title, truncate(&e, 200)),
-                json!({"kind": "blocked", "threadId": t.id, "threadTitle": t.title}),
+                &format!("The {} thread {verb}: {}", t.title, truncate(&e, 200)),
+                json!({"kind": failed_status, "threadId": t.id, "threadTitle": t.title}),
             );
             // The bot is free again: its next delegated task can start.
             crate::delegate_routes::pump(db, project_id, &t.bot_id)
         }
+    }
+}
+
+// ─── Terminal results (work views T1) ───────────────────────────────────────
+
+/// `POST /threads/:id/terminal-result` body, sent by the Factory engine when a
+/// terminal worker's pane finished the thread's task.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalResultBody {
+    /// `done` | `failed`.
+    pub status: String,
+    #[serde(default)]
+    pub text: String,
+    /// Optional result files; any makes the result a `document`.
+    #[serde(default)]
+    pub artifacts: Option<Vec<Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalResultError {
+    /// No such thread for this caller.
+    NotFound,
+    /// The thread's worker is not bound to a terminal.
+    NotTerminal,
+    /// The thread is not waiting on a pane (finished, archived, or never sent).
+    Closed,
+    Bad(&'static str),
+}
+
+impl TerminalResultError {
+    fn into_response(self) -> Response {
+        let (status, code, msg) = match self {
+            Self::NotFound => (StatusCode::NOT_FOUND, "not_found", "No such thread."),
+            Self::NotTerminal => (StatusCode::CONFLICT, "not_terminal", "That thread's worker isn't a terminal agent."),
+            Self::Closed => (StatusCode::CONFLICT, "thread_closed", "That thread isn't waiting on a terminal pane."),
+            Self::Bad(m) => (StatusCode::BAD_REQUEST, "bad_request", m),
+        };
+        (status, Json(json!({ "error": msg, "code": code }))).into_response()
+    }
+}
+
+/// Record a terminal pane's result on its thread exactly as a finished kickoff
+/// turn is recorded ([`finish_turn`]): `done` moves it to `review` with the
+/// summary and status line, `failed` moves it to `failed`. Only the thread's
+/// owner (or the internal service) may report, and only for a thread whose
+/// worker is bound to a terminal. Returns the thread, the work that can start
+/// now, and the owner.
+pub async fn record_terminal_result<R: CoordinatorRuntime>(
+    db: &DbHandle,
+    rt: &R,
+    caller: &str,
+    thread_id: &str,
+    body: &TerminalResultBody,
+) -> Result<(ThreadView, Vec<(String, String)>, String), TerminalResultError> {
+    if !matches!(body.status.as_str(), "done" | "failed") {
+        return Err(TerminalResultError::Bad("status must be done or failed"));
+    }
+    let owner: String = db
+        .connect()
+        .ok()
+        .and_then(|c| c.query_row("SELECT user_id FROM bot_threads WHERE id = ?1", params![thread_id], |r| r.get(0)).optional().ok().flatten())
+        .ok_or(TerminalResultError::NotFound)?;
+    if owner != caller && caller != crate::auth::INTERNAL_SERVICE_USER_ID {
+        return Err(TerminalResultError::NotFound);
+    }
+    let t = thread_routes::load_view(db, thread_id).ok().flatten().ok_or(TerminalResultError::NotFound)?;
+    if crate::bot_routing::terminal_binding(db, &t.bot_id).is_none() {
+        return Err(TerminalResultError::NotTerminal);
+    }
+    if t.archived || !matches!(t.status.as_str(), "working" | "planning" | "blocked") {
+        return Err(TerminalResultError::Closed);
+    }
+    if let Some(files) = body.artifacts.as_ref().filter(|a| !a.is_empty()) {
+        let mut checkpoint = t.checkpoint.clone().filter(Value::is_object).unwrap_or_else(|| json!({}));
+        checkpoint["artifacts"] = json!(files);
+        if let Ok(conn) = db.connect() {
+            let _ = conn.execute("UPDATE bot_threads SET checkpoint = ?2 WHERE id = ?1", params![t.id, checkpoint.to_string()]);
+        }
+    }
+    let text = body.text.trim();
+    let result = match (body.status.as_str(), text.is_empty()) {
+        ("done", false) => Ok(text.to_string()),
+        ("done", true) => Err("The terminal agent finished without a result.".to_string()),
+        (_, false) => Err(text.to_string()),
+        (_, true) => Err("The terminal agent's task failed.".to_string()),
+    };
+    let session = t.current_session_id.clone().unwrap_or_default();
+    let next = match t.project_id.clone() {
+        Some(project) => finish_turn(db, rt, &owner, &project, &t, &session, result, "failed").await,
+        None => {
+            match &result {
+                Ok(reply) => move_thread(db, rt, &t.id, "review", status_line_of(reply).as_deref(), Some(&truncate(reply, 1200))).await,
+                Err(e) => move_thread(db, rt, &t.id, "failed", Some(&truncate(e, 140)), None).await,
+            }
+            vec![]
+        }
+    };
+    let view = thread_routes::load_view(db, &t.id).ok().flatten().unwrap_or(t);
+    Ok((view, next, owner))
+}
+
+/// `POST /threads/:id/terminal-result`: the Factory engine reports what a
+/// terminal worker's pane produced for the thread (`{ status, text, artifacts? }`).
+/// It authenticates as the owner the way its other calls here do (the Desktop
+/// access-token pair, or its configured API token).
+async fn terminal_result(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    Json(body): Json<TerminalResultBody>,
+) -> Response {
+    let rt = GizziCoordinator { state: state.clone() };
+    match record_terminal_result(&state.db, &rt, &user.user_id, &id, &body).await {
+        Ok((view, next, owner)) => {
+            // The whole reply in the thread's session, so "Open thread" shows it
+            // (the summary is capped at 1200 characters).
+            if let (Some(session), "done", false) = (view.current_session_id.clone(), body.status.as_str(), body.text.trim().is_empty()) {
+                let meta = json!({ "source": "terminal", "vendor": "terminal", "adapter": "terminal", "remote_event_id": format!("terminal:{}:{}", view.id, view.result_revision) });
+                if let Err(e) = crate::agent_session_routes::append_vendor_message(&state.db, &session, body.text.trim(), meta).await {
+                    warn!(thread = %view.id, error = %e, "couldn't add the terminal reply to the thread's session");
+                }
+            }
+            if let Some(project) = view.project_id.clone() {
+                let st = state.clone();
+                tokio::spawn(async move {
+                    let rt = GizziCoordinator { state: st.clone() };
+                    start_threads(&st.db, &rt, &owner, &project, next).await;
+                });
+            }
+            Json(view).into_response()
+        }
+        Err(e) => e.into_response(),
     }
 }
 
@@ -1508,8 +1692,8 @@ mod tests {
 
     fn team() -> Vec<TeamBot> {
         vec![
-            TeamBot { id: "scout".into(), name: "Scout".into(), about: "Researcher".into() },
-            TeamBot { id: "ledger".into(), name: "Ledger".into(), about: "Finance analyst".into() },
+            TeamBot { id: "scout".into(), name: "Scout".into(), about: "Researcher".into(), kind: "bot" },
+            TeamBot { id: "ledger".into(), name: "Ledger".into(), about: "Finance analyst".into(), kind: "bot" },
         ]
     }
 
@@ -1887,4 +2071,120 @@ mod tests {
         assert!(ready_dependents(&state.db, "p1", &a.id).is_empty(), "queued work must be claimed once");
     }
 
+    /// A working project thread for `bot`, as a pane-delivered task leaves it.
+    async fn working_thread(state: &AppState, rt: &Fake, bot: &str) -> ThreadView {
+        let body = CreateThreadBody {
+            bot_id: bot.into(),
+            title: "Run the migration".into(),
+            project_id: Some("p1".into()),
+            parent_thread_id: None,
+            kind: "task".into(),
+            incognito: false,
+            objective: None,
+            success_criteria: None,
+            status: Some("working".into()),
+            todo: vec![],
+            created_by: Some("user".into()),
+            origin: None,
+            session_id: None,
+            depends_on: vec![],
+            dependency_conditions: Default::default(),
+        };
+        thread_routes::create(&state.db, rt, "u", body).await.unwrap()
+    }
+
+    fn bind_terminal(state: &AppState, bot: &str) {
+        state
+            .db
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO bot_execution_bindings (id, owner, bot_id, type, harness, pane_id) VALUES (?1, 'u', ?2, 'terminal', 'codex', 'w1:p2')",
+                params![format!("eb-{bot}"), bot],
+            )
+            .unwrap();
+    }
+
+    fn result(status: &str, text: &str) -> TerminalResultBody {
+        TerminalResultBody { status: status.into(), text: text.into(), artifacts: None }
+    }
+
+    #[tokio::test]
+    async fn a_terminal_result_is_taken_only_from_the_owner_for_a_terminal_worker() {
+        let state = setup("term-owner").await;
+        let rt = Fake::default();
+        let plain = working_thread(&state, &rt, "ledger").await;
+        bind_terminal(&state, "scout");
+        let t = working_thread(&state, &rt, "scout").await;
+        let done = result("done", "Migrated.");
+        assert_eq!(record_terminal_result(&state.db, &rt, "someone-else", &t.id, &done).await.unwrap_err(), TerminalResultError::NotFound);
+        assert_eq!(record_terminal_result(&state.db, &rt, "u", "no-such-thread", &done).await.unwrap_err(), TerminalResultError::NotFound);
+        assert_eq!(
+            record_terminal_result(&state.db, &rt, "u", &plain.id, &done).await.unwrap_err(),
+            TerminalResultError::NotTerminal,
+            "a thread whose worker isn't bound to a terminal can't be finished from a pane"
+        );
+        assert_eq!(record_terminal_result(&state.db, &rt, "u", &t.id, &result("maybe", "x")).await.unwrap_err(), TerminalResultError::Bad("status must be done or failed"));
+        assert_eq!(thread_routes::load_view(&state.db, &t.id).unwrap().unwrap().status, "working", "refused reports change nothing");
+        assert!(rt.turns.lock().unwrap().is_empty(), "no brain turn ran");
+    }
+
+    #[tokio::test]
+    async fn a_terminal_result_moves_the_thread_to_review_like_a_finished_turn() {
+        let state = setup("term-review").await;
+        let rt = Fake::default();
+        bind_terminal(&state, "scout");
+        let t = working_thread(&state, &rt, "scout").await;
+        let report = "Migrated the orders table.\n\nRan V301 on a copy first; 0 rows lost.";
+        let (view, _next, owner) = record_terminal_result(&state.db, &rt, "u", &t.id, &result("done", report)).await.unwrap();
+        assert_eq!(owner, "u");
+        assert_eq!(view.status, "review");
+        assert_eq!(view.summary.as_deref(), Some(report));
+        assert_eq!(view.status_line.as_deref(), Some("Migrated the orders table."));
+        assert_eq!(view.worker_kind, "terminal");
+        assert_eq!(view.result_kind, Some("document"), "two paragraphs open as a document");
+        let completed: i64 = state
+            .db
+            .connect()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM project_messages WHERE project_id = 'p1' AND json_extract(payload, '$.kind') = 'completed' AND json_extract(payload, '$.threadId') = ?1", params![t.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(completed, 1, "Al says the update is ready, as for any finished thread");
+        assert_eq!(
+            record_terminal_result(&state.db, &rt, "u", &t.id, &result("done", "again")).await.unwrap_err(),
+            TerminalResultError::Closed,
+            "a second report for a thread already in review is refused"
+        );
+        assert_eq!(thread_routes::load_view(&state.db, &t.id).unwrap().unwrap().summary.as_deref(), Some(report));
+    }
+
+    #[tokio::test]
+    async fn a_failed_terminal_task_fails_the_thread_and_artifacts_make_a_document() {
+        let state = setup("term-failed").await;
+        let rt = Fake::default();
+        bind_terminal(&state, "scout");
+        let t = working_thread(&state, &rt, "scout").await;
+        let (view, _, _) = record_terminal_result(&state.db, &rt, "u", &t.id, &result("failed", "The terminal pane closed before the task finished.")).await.unwrap();
+        assert_eq!(view.status, "failed");
+        assert_eq!(view.status_line.as_deref(), Some("The terminal pane closed before the task finished."));
+        assert_eq!(view.result_kind, None);
+
+        let t2 = working_thread(&state, &rt, "scout").await;
+        let body = TerminalResultBody { status: "done".into(), text: "Done.".into(), artifacts: Some(vec![json!({ "name": "report.md" })]) };
+        let (view, _, _) = record_terminal_result(&state.db, &rt, "u", &t2.id, &body).await.unwrap();
+        assert_eq!(view.status, "review");
+        assert_eq!(view.result_kind, Some("document"));
+    }
+
+    #[tokio::test]
+    async fn a_restart_leaves_terminal_threads_working() {
+        let state = setup("term-restart").await;
+        let rt = Fake::default();
+        bind_terminal(&state, "scout");
+        let term = working_thread(&state, &rt, "scout").await;
+        let plain = working_thread(&state, &rt, "ledger").await;
+        assert_eq!(interrupt_orphaned_turns(&state.db), 1);
+        assert_eq!(thread_routes::load_view(&state.db, &term.id).unwrap().unwrap().status, "working", "the pane still has it");
+        assert_eq!(thread_routes::load_view(&state.db, &plain.id).unwrap().unwrap().status, "blocked");
+    }
 }

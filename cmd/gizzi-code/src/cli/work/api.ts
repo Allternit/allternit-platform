@@ -929,3 +929,114 @@ export async function approveThreadCurrent(projectId: string, threadId: string):
 export function approvalLines(threads: ProjectThread[]): string[] {
   return threadsNeedingApproval(threads).map((t) => `Needs your approval: ${t.title} (${t.id}) — /projects approve PROJECT ${t.id}`)
 }
+
+// Work views: delegate board, assign, and dependency steps (allternit-api delegate_routes + thread_routes).
+export type DelegateQueueItem = { threadId?: string; taskId?: string | null; title: string; status: string }
+export type DelegateWorker = {
+  id: string
+  name: string
+  kindLabel: string
+  onTeam: boolean
+  assignable: boolean
+  unavailableReason: string | null
+  costBasis: "measured" | "plan" | "none"
+  planName: string | null
+  costPerTaskCents: number | null
+  busyMinutes: number
+  queue: DelegateQueueItem[]
+}
+export type DelegateTask = { id: string; title: string }
+export type DelegateBoard = { tasks: DelegateTask[]; workers: DelegateWorker[]; canStartSubagent: boolean }
+
+export async function getDelegateBoard(projectId: string): Promise<DelegateBoard> {
+  const b = await gateway<Partial<DelegateBoard>>(`/api/v1/projects/${encodeURIComponent(projectId)}/delegate`)
+  return { tasks: b.tasks ?? [], workers: b.workers ?? [], canStartSubagent: b.canStartSubagent === true }
+}
+
+/** Assign by worker id, or ask Al to start a subagent. The server rejects an unassignable worker with 409. */
+export function assignDelegateTask(
+  projectId: string,
+  taskId: string,
+  target: { workerId: string } | { startSubagent: { name?: string } },
+): Promise<{ worker?: DelegateWorker }> {
+  return gateway(`/api/v1/projects/${encodeURIComponent(projectId)}/delegate/tasks/${encodeURIComponent(taskId)}/assign`, {
+    method: "POST", body: JSON.stringify(target),
+  })
+}
+
+function workerCost(w: DelegateWorker): string {
+  if (w.costBasis === "plan") return `your ${w.planName ?? "plan"} plan`
+  if (w.costBasis === "measured" && w.costPerTaskCents != null) return `${(w.costPerTaskCents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" })}/task`
+  return "no cost data"
+}
+
+/** The board as lines: "Not handed out" first, then one block per worker. */
+export function delegateLines(b: DelegateBoard): string[] {
+  const out: string[] = [`Not handed out (${b.tasks.length})`]
+  if (b.tasks.length) out.push(...b.tasks.map((t) => `  ${t.title} (${t.id})`))
+  else out.push("  Nothing waiting.")
+  for (const w of b.workers) {
+    const load = w.queue.length ? `${w.queue.length} open, ${w.busyMinutes} min` : "idle"
+    out.push("", `${w.kindLabel.startsWith(w.name) ? w.kindLabel : `${w.name} · ${w.kindLabel}`}${w.onTeam ? "" : " · not on team"} · ${load} · ${workerCost(w)}`)
+    if (!w.assignable) out.push(`  Can't take tasks: ${w.unavailableReason ?? "unavailable"}`)
+    out.push(...w.queue.map((q) => `  [${q.status}] ${q.title}`))
+  }
+  return out
+}
+
+/** Match a worker by id, then exact name, then a unique case-insensitive name. */
+export function findWorker(workers: DelegateWorker[], key: string): DelegateWorker | undefined {
+  const k = key.toLowerCase()
+  return workers.find((w) => w.id === key) ?? workers.find((w) => w.name.toLowerCase() === k)
+}
+
+export async function assignTaskLine(projectId: string, taskKey: string, workerKey: string | null, subagentName?: string): Promise<string> {
+  const board = await getDelegateBoard(projectId)
+  const task = board.tasks.find((t) => t.id === taskKey) ?? board.tasks.find((t) => t.title.toLowerCase() === taskKey.toLowerCase())
+  if (!task) return `No unassigned task "${taskKey}" in project ${projectId}. Run /projects delegate ${projectId} to see what is not handed out.`
+  if (workerKey === null) {
+    if (!board.canStartSubagent) return "This project has no worker with a workspace, so Al can't start a subagent here."
+    const r = await assignDelegateTask(projectId, task.id, { startSubagent: subagentName ? { name: subagentName } : {} })
+    return `Al started ${r.worker?.name ?? subagentName ?? "a subagent"} and gave it "${task.title}".`
+  }
+  const w = findWorker(board.workers, workerKey)
+  if (!w) return `No worker "${workerKey}" in project ${projectId}. Workers: ${board.workers.map((x) => x.name).join(", ") || "none"}.`
+  if (!w.assignable) return `${w.name} can't take this task: ${(w.unavailableReason ?? "unavailable").replace(/\.$/, "")}.`
+  try {
+    await assignDelegateTask(projectId, task.id, { workerId: w.id })
+  } catch (e) {
+    if (/ failed: 409\b|\b409\b/.test(String((e as Error)?.message))) return `Not assigned: ${w.name} is unavailable or the task is already handed out. Run /projects delegate ${projectId} and retry.`
+    throw e
+  }
+  return `Gave "${task.title}" to ${w.name}${w.onTeam ? "" : " (added to the team)"}.`
+}
+
+/** Dependency steps as an indented list. Depth = longest chain of threads this one waits for. */
+export function stepsLines(threads: ProjectThread[]): string[] {
+  const byId = new Map(threads.map((t) => [t.id, t]))
+  const memo = new Map<string, number>()
+  const depth = (id: string, seen: Set<string>): number => {
+    if (memo.has(id)) return memo.get(id)!
+    if (seen.has(id)) return 0
+    seen.add(id)
+    const t = byId.get(id)
+    const d = t ? Math.max(-1, ...t.dependsOn.filter((x) => byId.has(x)).map((x) => depth(x, seen))) + 1 : 0
+    seen.delete(id)
+    memo.set(id, d)
+    return d
+  }
+  const rows = threads.map((t) => ({ t, d: depth(t.id, new Set()) }))
+  rows.sort((a, b) => a.d - b.d)
+  if (!rows.length) return ["No steps yet."]
+  const out: string[] = []
+  for (const { t, d } of rows) {
+    const pad = "  ".repeat(d)
+    out.push(`${pad}${d}. [${t.status ?? "unknown"}] ${t.title} (${t.id})`)
+    for (const dep of t.dependsOn) {
+      const up = byId.get(dep)
+      const cond = t.dependencyConditions[dep] === "approval" ? "your approval of" : "the result of"
+      out.push(`${pad}   waits for ${cond} ${up ? up.title : dep}`)
+    }
+  }
+  return out
+}

@@ -6,4 +6,5 @@ pub mod bus;
 pub mod mail;
 pub mod observer;
 pub mod send;
+pub mod terminal_tasks;
 pub mod steer;
