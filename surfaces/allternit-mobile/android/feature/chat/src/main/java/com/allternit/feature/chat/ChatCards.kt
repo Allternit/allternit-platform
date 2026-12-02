@@ -738,13 +738,26 @@ internal fun UploadFileCard(f: RunFile, backend: ChatBackend) {
 
 // MARK: - Answer cards (iOS AnswerCardView: lookup metadata.card, or an ```openui fence)
 
+/**
+ * The same answer card for other features (the Inbox Ready sequence). Wrap the screen in [McpAppHostLayer] so the
+ * card's app region runs and its buttons reach your hooks; [cardKey] must be stable and unique per card.
+ */
 @Composable
-internal fun AnswerCard(card: JsonObject, fallbackText: String?, backend: ChatBackend) {
+fun AnswerEnvelopeCard(card: JsonObject, backend: ChatBackend, cardKey: String) = AnswerCard(card, null, backend, cardKey)
+
+/**
+ * [cardKey] keys the card's app view in the host layer (message id + position); envelopes with `app`,
+ * `answerLine` or `actions` (CONTRACT §1) get the tail under the body, older ones render as before.
+ */
+@Composable
+internal fun AnswerCard(card: JsonObject, fallbackText: String?, backend: ChatBackend, cardKey: String? = null) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val template = card.str("template") ?: "other"
     val data = card.obj("data") ?: JsonObject(emptyMap())
     val title = card.str("title")
+    val extras = remember(card) { AnswerContract.decode(card) }
+    val key = cardKey ?: "card:${card.hashCode()}"
     fun credit(): (@Composable () -> Unit)? {
         val text = data.str("credit") ?: return null
         val url = data.str("creditUrl")?.takeIf { it.startsWith("https://") }
@@ -758,7 +771,10 @@ internal fun AnswerCard(card: JsonObject, fallbackText: String?, backend: ChatBa
         }
     }
     if (template == "writing") {
-        WritingDraftCard(data)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            WritingDraftCard(data)
+            if (extras.hasTail) AnswerCardTail(extras, key, backend)
+        }
         return
     }
     CardChrome {
@@ -862,6 +878,7 @@ internal fun AnswerCard(card: JsonObject, fallbackText: String?, backend: ChatBa
             }
         }
         credit()?.invoke()
+        if (extras.hasTail) AnswerCardTail(extras, key, backend)
     }
 }
 

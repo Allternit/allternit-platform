@@ -44,6 +44,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -251,9 +253,22 @@ fun ChatScreen(
         }
     }
 
-    Column(modifier.fillMaxSize()) {
+    // Answer-card apps (McpAppHost): one WebView per card in a layer over the whole page, so a card's app can
+    // expand into the sheet (over the composer too) without being recreated. Another chat resets the layer.
+    McpAppHostLayer(
+        backend = backend,
+        modifier = modifier.fillMaxSize(),
+        resetKey = viewModel.currentSessionId,
+        onReply = { text ->
+            val (model, effort) = callbacks.currentModel()
+            viewModel.send(ChatSendRequest(text = text, runtimeModelId = model, effort = effort, personTurn = true))
+        },
+    ) {
+    val appHost = LocalMcpAppHost.current
+    Column(Modifier.fillMaxSize()) {
         viewModel.transientError?.let { TransientBanner(it) { viewModel.transientError = null } }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        // Collapsed card apps are clipped to the feed, so they never draw over the banner or composer.
+        Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { appHost?.feedRect = it.boundsInRoot() }) {
             val gate = viewModel.computeGate
             if (messages.isEmpty() && gate == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -361,6 +376,7 @@ fun ChatScreen(
         RunningStrip()
         BrowserImageControls(viewModel)
         composer()
+    }
     }
 }
 
