@@ -32,6 +32,10 @@ struct MainWorkspaceView: View {
     @State private var artifactSession: ArtifactStudioSession?
     /// A Recents row from another install, while the server says what it opens as.
     @State private var sessionLookup: SessionLookupState? = nil
+    /// The section last drawn. `.shellModeReset` arrives inside
+    /// `setShellMode`, before this follows `activeTab`, so the reset can tell
+    /// a re-pick of the mode on screen from an arrival from elsewhere.
+    @State private var shownTab: ModeBarItem? = nil
 
     /// PhoneShell DRAWER_FRACTION / DRAWER_MAX.
     private var sidebarWidth: CGFloat { min(screenWidth * 0.80, 360) }
@@ -189,7 +193,10 @@ struct MainWorkspaceView: View {
             selectedSessionId = nil
             artifactSession = nil
             isOverviewPresented = false
+            resetModeHome(was: shownTab)
         }
+        .onAppear { shownTab = modeStore.activeTab }
+        .onChange(of: modeStore.activeTab) { _, tab in shownTab = tab }
         .onReceive(NotificationCenter.default.publisher(for: .shellOpenOverview)) { _ in
             Task { await ShellSessionsStore.shared.load() }
             isOverviewPresented = true
@@ -295,6 +302,30 @@ struct MainWorkspaceView: View {
         }
     }
 
+    /// Item 60: picking a mode, the one on screen included, lands on that
+    /// mode's home. `setShellMode` already puts the mode's root section back
+    /// (that undoes a shared page such as Artifacts); this also clears what a
+    /// root section pushed inside itself, which the root tab alone never
+    /// reset: ACI's Apps / Computers / Extensions pane and Teach
+    /// (ACINavStore), the Bots stack, a just-sent Home chat. Code clears its
+    /// own thread on the same notification (CodeModeView).
+    private func resetModeHome(was previous: ModeBarItem?) {
+        switch modeStore.shellMode {
+        case .aci:
+            ACINavStore.shared.goHome()
+        case .bots:
+            // Only when the Bots stack is on screen: a stale flag would pop a
+            // bot the drawer opens later, when Bots mounts.
+            if previous == .agents { hubBots.pendingHome = true }
+        case .home:
+            // A just-sent chat has no selection to clear; start fresh as the
+            // drawer's New chat does (ChatView is only there on Chats).
+            if previous == .chats { NotificationCenter.default.post(name: .shellNewChat, object: nil) }
+        case .code:
+            break
+        }
+    }
+
     private func selectHubMode(_ mode: ShellMode) {
         let from = modeStore.shellMode
         modeStore.setShellMode(mode)
@@ -341,6 +372,9 @@ struct MainWorkspaceView: View {
             isMeetingsPresented = true
         case .bots(let part):
             modeStore.selectBarItem(.agents)
+            // The mode pick above asked for the Bots home; this row's own
+            // target wins (openPendingBot pops home after opening a bot).
+            hubBots.pendingHome = false
             switch part {
             case .mainBot:
                 if let bot = hubBots.bots.first(where: \.isMainBot) {
@@ -511,6 +545,9 @@ struct MainWorkspaceView: View {
                         ShellOrbLine()
                     }
                 }
+                // PhoneNewPill centres on the orb line under these (ACI's
+                // panes sit over ACI's own line).
+                .environment(\.phoneOrbLineBelow, shellOwnsOrb || modeStore.activeTab == .aci)
                 .onPreferenceChange(TerminalChromeKey.self) { terminalChrome = $0 }
         }
         // Edge to edge, so the pushed page carries its own status bar and
@@ -627,15 +664,40 @@ enum ShellOrbLineMetrics {
     static let bottom: CGFloat = 6
 }
 
-/// The shell's orb for views that have no composer.
+/// The shell's orb for views that have no composer. It reports the orb's
+/// on-screen centre to `ShellOrbLineTracker` so `PhoneNewPill` can sit on
+/// the same line whatever its own container's bottom edge is.
 struct ShellOrbLine: View {
+    @State private var id = UUID()
+
     var body: some View {
         HStack {
             ShellModeOrb()
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: {
+                    ShellOrbLineTracker.shared.report(id, centerY: $0)
+                }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, ShellOrbLineMetrics.horizontal)
         .padding(.bottom, ShellOrbLineMetrics.bottom)
+        .onDisappear { ShellOrbLineTracker.shared.report(id, centerY: nil) }
+    }
+}
+
+/// Where the shell's orb line is on screen (global y of the orb's centre),
+/// or nil when no `ShellOrbLine` is drawn. Keyed per line so a tab
+/// crossfade (the shell's line leaving as ACI's arrives) never clears the
+/// one still showing.
+@MainActor @Observable
+final class ShellOrbLineTracker {
+    static let shared = ShellOrbLineTracker()
+
+    private var lines: [UUID: CGFloat] = [:]
+
+    var centerY: CGFloat? { lines.values.max() }
+
+    func report(_ id: UUID, centerY: CGFloat?) {
+        if lines[id] != centerY { lines[id] = centerY }
     }
 }
 

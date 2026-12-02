@@ -29,6 +29,13 @@ final class ACINavStore: ObservableObject {
         tab = .agent
         isTeachOpen = true
     }
+
+    /// ACI's home: the Agent view, nothing over it. Picking ACI on the mode
+    /// switcher lands here, from another ACI page too (item 60).
+    func goHome() {
+        if tab != .agent { tab = .agent }
+        if isTeachOpen { isTeachOpen = false }
+    }
 }
 
 /// A suggestion shown until it's dismissed once (useOnceNudge.ts): same
