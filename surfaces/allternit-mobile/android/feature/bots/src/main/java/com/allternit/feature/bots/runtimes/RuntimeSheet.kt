@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -177,6 +178,16 @@ fun RuntimeSheet(
                             repeat(4 - rowTiles.size) { Box(Modifier.weight(1f)) }
                         }
                     }
+                    // N19: the CLI requirement, said once for the group.
+                    if (choices.any { it.kind == ChoiceKind.Cli }) Row(
+                        Modifier.fillMaxWidth().testTag("runtimeSheetCliCaption"), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("CLI runtimes run on your computer", color = c.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (onOpenConnections != null) Text(
+                            " · Connect", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).clickable(role = Role.Button) { onOpenConnections() },
+                        )
+                    }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle("Brain")
@@ -251,7 +262,8 @@ private fun ChoiceTile(ch: RuntimeChoice, readiness: ChoiceReadiness, selected: 
     val needs = (readiness as? ChoiceReadiness.Needs)?.action
     val desc = "${ch.name}, ${kindLabel(ch.kind)}" + (needs?.let { ", $it" } ?: "")
     Column(
-        modifier.heightIn(min = 48.dp).alpha(if (readiness.isReady) 1f else 0.55f)
+        // N19: only CLI tiles with no computer are muted; a plan tile that needs Connect looks tappable.
+        modifier.heightIn(min = 48.dp).alpha(if (readiness.isReady || ch.kind != ChoiceKind.Cli) 1f else 0.55f)
             .clip(RoundedCornerShape(14.dp)).background(c.fillNeutral)
             .border(1.5.dp, if (selected) Coral else Color.Transparent, RoundedCornerShape(14.dp))
             .clickable(role = Role.Button) { Haptics.perform(view, Haptics.Kind.Tap); onClick() }
@@ -262,7 +274,8 @@ private fun ChoiceTile(ch: RuntimeChoice, readiness: ChoiceReadiness, selected: 
         ChoiceMark(ch, 34.dp)
         Text(ch.name, color = c.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         KindBadge(ch.kind)
-        needs?.let { Text(it, color = c.textTertiary, fontSize = 9.5.sp, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 2.dp)) }
+        // "Needs a computer" is said once as a group caption under the grid, not in every CLI tile.
+        if (ch.kind != ChoiceKind.Cli) needs?.let { Text(it, color = c.textTertiary, fontSize = 9.5.sp, maxLines = 1, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 2.dp)) }
     }
 }
 

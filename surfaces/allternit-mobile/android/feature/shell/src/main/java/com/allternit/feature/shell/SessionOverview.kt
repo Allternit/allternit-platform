@@ -202,8 +202,7 @@ internal fun SessionOverviewScreen(
         else -> "Sessions"
     }
     val newLabel = when (mode) {
-        ShellMode.Code -> "New thread"
-        ShellMode.Aci -> "New session"
+        ShellMode.Code, ShellMode.Aci -> "New session"
         else -> "New chat"
     }
     // The floating New bar hides while the list scrolls down and returns on scroll up (UI feedback 11-25 A10).

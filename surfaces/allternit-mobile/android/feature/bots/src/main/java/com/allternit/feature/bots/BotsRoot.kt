@@ -622,7 +622,9 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
             NewBotRow { newBotPicker = bots.isEmpty(); newBotOpen = true }
         }
         // One small chip above the composer, never a second full-width banner (the composer's own no-computer card is off on this page).
-        if (store.agentsError?.isNotBlank() == true || host.noComputer()) ComputerChip("Can't reach your computer")
+        // N14: hidden while the keyboard is up (the composer is focused) so it never covers content.
+        val imeUp = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        if (!imeUp && (store.agentsError?.isNotBlank() == true || host.noComputer())) ComputerChip("Can't reach your computer")
         // The launch composer (iOS BotLaunchComposer): the To: line, the card, the hint.
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

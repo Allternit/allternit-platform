@@ -351,7 +351,8 @@ internal fun Composer(
     val armedMode = DeckModes.firstOrNull { it.id == agentMode }
     // Tools opens only from the sliders button, regardless of typing/focus.
     val deckOpen = deck != ComposerDeck.None && !deckFolded
-    val chipVisible = noComputer && !chipDismissed
+    // N14: the card sits in the layout above the field and steps aside while the field is focused.
+    val chipVisible = noComputer && !chipDismissed && !focused
     val canSend = hasDraft && !sendDisabled
 
     fun setDeckFolded(folded: Boolean) {
@@ -753,8 +754,8 @@ internal fun Composer(
                     Haptics.perform(view, Haptics.Kind.Tap)
                     startVoice()
                 }
-                // Play (the waiting games) sits beside Stop; it stays composed so it can tell an open game the reply is ready.
-                com.allternit.feature.chat.games.WaitingGamesPlayButton(busy = isStreaming, anytime = playGamesAnytime, hidden = hasDraft)
+                // The waiting games' Play button is never drawn (N20); it stays composed so it can tell an open game the reply is ready.
+                com.allternit.feature.chat.games.WaitingGamesPlayButton(busy = isStreaming, anytime = false, hidden = true) // N20: no gamepad button on any composer (Home's composer is the standard)
                 if (isStreaming) {
                     StreamingBars()
                     // Stop while a reply runs (iOS: square.fill on the neutral circle, label "Stop").
@@ -1266,7 +1267,7 @@ internal fun CodeLaunchComposer(
             .padding(horizontal = 10.dp)
             .testTag("codeComposer"),
     ) {
-        AnimatedVisibility(visible = noComputer && !chipDismissed, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = noComputer && !chipDismissed && !focused, enter = fadeIn(), exit = fadeOut()) {
             NoticeCard(
                 icon = DesignR.drawable.ph_desktop,
                 title = NoComputerCopy.TITLE,

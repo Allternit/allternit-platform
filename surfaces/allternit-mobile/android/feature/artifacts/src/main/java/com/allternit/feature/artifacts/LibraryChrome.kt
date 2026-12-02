@@ -593,6 +593,14 @@ fun LibrarySheet(
                         Spacer(Modifier.height(SHEET_DOCK_BAR_CENTER.dp * 2))
                         content()
                     }
+                    // N15: a solid page-colour bar behind the grabber, actions and docked title, with a hairline once
+                    // the content has scrolled, so scrolled content never shows through the X / title row.
+                    Box(Modifier.fillMaxWidth().height((SHEET_DOCK_BAR_CENTER * 2).dp).background(c.bgPrimary)) {
+                        Box(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(c.borderSubtle)
+                                .graphicsLayer { alpha = (dockScroll() / 12f).coerceIn(0f, 1f) },
+                        )
+                    }
                     DockTitleLayer(
                         title, dockScroll, barCenter = SHEET_DOCK_BAR_CENTER.dp, top = (SHEET_DOCK_BAR_CENTER * 2 + 10).dp,
                         barSubtitle = barSubtitle,
