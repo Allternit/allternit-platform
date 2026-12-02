@@ -264,6 +264,7 @@ pub async fn refresh_thread(state: &Arc<AppState>, thread_id: &str) {
     };
     let ci = crate::github_ci::CiService::new(state.db.clone());
     let mut merged = false;
+    let mut green: Vec<(String, i64)> = vec![];
     for (repo, number) in stale {
         let snap = match ci.snapshot(&token, &repo, number.max(0) as u64).await {
             Ok(s) => s,
@@ -282,8 +283,18 @@ pub async fn refresh_thread(state: &Arc<AppState>, thread_id: &str) {
             .connect()
             .and_then(|c| apply_snapshot(&c, thread_id, &repo, number, st, ck, sha.as_deref()))
         {
-            Ok(flipped) => merged |= flipped,
+            Ok(flipped) => {
+                merged |= flipped;
+                if ck == "passing" && st == "open" {
+                    green.push((repo.clone(), number));
+                }
+            }
             Err(e) => warn!(thread = %thread_id, error = %e, "failed to store PR snapshot"),
+        }
+    }
+    if !project_id.is_empty() {
+        for (repo, number) in green {
+            crate::project_actions::on_pr_green(&state.db, &user_id, &project_id, &repo, number).await;
         }
     }
     if merged && !project_id.is_empty() {
@@ -403,6 +414,24 @@ pub fn apply_webhook_event(state: &Arc<AppState>, owner: &str, gh_event: &str, p
             if !project.is_empty() {
                 release_merged(state, &user, &project, &thread);
             }
+        }
+        // Checks just went green on an open PR: re-ask about a merge the person
+        // skipped (`project_actions::on_pr_green` asks at most once per PR).
+        let green: Vec<String> = state
+            .db
+            .connect()
+            .ok()
+            .and_then(|c| {
+                c.prepare("SELECT DISTINCT COALESCE(project_id, '') FROM bot_thread_prs WHERE user_id = ?1 AND repo = ?2 AND number = ?3 AND state = 'open' AND checks = 'passing'")
+                    .and_then(|mut q| q.query_map(params![owner, repo, number], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>())
+                    .ok()
+            })
+            .unwrap_or_default();
+        for project in green.into_iter().filter(|p| !p.is_empty()) {
+            let (db, owner, repo) = (state.db.clone(), owner.to_string(), repo.to_string());
+            tokio::spawn(async move {
+                crate::project_actions::on_pr_green(&db, &owner, &project, &repo, number).await;
+            });
         }
     }
 }
