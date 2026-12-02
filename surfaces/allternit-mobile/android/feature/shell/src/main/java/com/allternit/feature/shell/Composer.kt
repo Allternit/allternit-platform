@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -204,7 +205,7 @@ internal data class DeckMode(
     /** The deck's one-line detail and the tag for the artifact the mode makes (iOS ChatDeckMode.deckLine). */
     val deckLine: Pair<String, String>
         get() = when (id) {
-            "agent" -> "picks the format" to "Any"
+            "agent" -> "Picks the right tools for the job" to "Any"
             "swarms" -> "many agents, one job" to "Report"
             "docs" -> "a written document" to "Doc"
             "sheets" -> "a spreadsheet" to "Sheet"
@@ -303,6 +304,10 @@ internal fun Composer(
     watchSessionId: String? = null,
     /** A Code thread running a terminal: the runtime chip's brain pick switches the terminal's model. */
     terminalSwitch: com.allternit.feature.chat.TerminalBrainSwitch? = null,
+    /** The bot-session top deck row (Main chat, Threads, Tasks, Bot): the top half of the tray, tucked behind the card. Null = no top half. */
+    topDeck: (@Composable () -> Unit)? = null,
+    /** The deck's Templates button (Bots home opens the templates gallery); null opens the in-place menu. */
+    onTemplates: (() -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -323,7 +328,7 @@ internal fun Composer(
             runCatching { inputFocus.requestFocus() }
         }
     }
-    var deckFolded by remember { mutableStateOf(true) }
+    var deckFolded by remember { mutableStateOf(false) }
     val bannerDismissal = com.allternit.core.design.rememberComputerBannerDismissed(noComputer)
     val chipDismissed = bannerDismissal.dismissed
     var agentMode by rememberSaveable { mutableStateOf<String?>(null) }
@@ -621,28 +626,41 @@ internal fun Composer(
         // Rest is one line. Focus or a draft opens the field without a pointer-focus ring.
         val cardCorner = composerCardCornerDp(rest)
         val cardBorderColor = if (focused && inputMode.inputMode == InputMode.Keyboard) c.borderStrong else c.borderSubtle
-        // With the deck showing, the card's bottom edge is square and has no border line, so the band joins it seamlessly.
-        val cardShape = if (deckOpen) RoundedCornerShape(topStart = cardCorner.dp, topEnd = cardCorner.dp) else RoundedCornerShape(cardCorner.dp)
+        // The card is a full rounded card with a full border; the tray halves sit behind it (Desktop ComposerDeck).
+        val cardShape = RoundedCornerShape(cardCorner.dp)
+        if (deckOpen && topDeck != null) DeckTopTray(cardCorner = cardCorner, content = topDeck)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(if (deckOpen) 0.dp else 2.dp, cardShape, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
-                .clip(cardShape)
-                .background(c.bgPanel)
-                .then(if (deckOpen) Modifier.drawBehindTopOutline(cardBorderColor, cardCorner.dp) else Modifier.border(BorderStroke(1.dp, cardBorderColor), cardShape))
+                .shadow(if (deckOpen) 0.dp else 2.dp, cardShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
+                .background(c.bgPanel, cardShape)
+                .border(BorderStroke(1.dp, cardBorderColor), cardShape)
                 .zIndex(1f)
                 .testTag("composerCard"),
         ) {
-            // Expanded chips stay at the top right; scrolling keeps long model/bot names reachable.
+            // The model chip sits on the card's top border at the right (zero layout height, centred on the border).
             if (!rest) Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), reverseScrolling = true)
-                    .padding(start = 12.dp, end = 8.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                Modifier.fillMaxWidth()
+                    .layout { m, cs ->
+                        val p = m.measure(cs.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
+                        layout(p.width, 0) { p.place(0, -p.height / 2) }
+                    }
+                    .padding(end = 16.dp),
+                horizontalArrangement = Arrangement.End,
             ) {
-                if (agentChips != null) agentChips(false) else {
-                    PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
-                    ModelChip(models = models, open = pickerOpen, iconOnly = false) { pickerOpen = true }
+                Row(
+                    Modifier.height(24.dp).background(c.bgPanel, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(Modifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (agentChips != null) agentChips(false) else {
+                                PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
+                                ModelChip(models = models, open = pickerOpen, iconOnly = false) { pickerOpen = true }
+                            }
+                        }
+                    }
                 }
             }
             // No chip row: toggles, attachments and mentions are pills inside the text (A16).
@@ -805,8 +823,9 @@ internal fun Composer(
         if (deckOpen) {
             DeckBand(
                 onHide = { setDeckFolded(true) },
-                compact = deck == ComposerDeck.Compact,
+                full = deck == ComposerDeck.Full,
                 cardCorner = cardCorner,
+                onTemplates = onTemplates,
                 armed = armedMode,
                 showPdf = onPickPdf != null,
                 onPickMode = { m ->
@@ -988,35 +1007,36 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
 }
 
 /**
- * The deck band under the card (iOS ComposerDeckBand): just the current mode, its one-line detail and the tag
- * for the artifact it makes, tucked 8dp under the card (its top padding clears it). Same fill and border as the
- * card, outlined on the sides and bottom. Plugins and Artifacts live in + and @. Full: 16 side padding; Compact: 12.
- * Item 61 (11-30): the Desktop dock look: 18dp bottom radius, about 34dp showing, "◆ Agent mode ⌃" at 13 medium,
- * a 12dp gap, then the mode's description at 13 secondary and the artifact tag.
+ * The bottom half of the deck tray (Desktop ComposerDeck DECK_TRAY_SURFACE): card width, the card's fill and
+ * border, rounded bottom 18, no top border, tucked 1.5 radii (27) under the card with 34 showing (42 on the
+ * full Home composer). Row: "Agent mode" + its description | "Templates", both opening upward.
  */
 @Composable
 private fun DeckBand(
     /** With no tab while open, TalkBack folds the band from here (iOS accessibilityAction "Hide tools"). */
     onHide: () -> Unit,
-    compact: Boolean,
+    /** The Home full composer: 42 showing and a 16 inset (else 34 and 12). */
+    full: Boolean,
     /** The live card corner in dp; the band's tuck derives from it. */
     cardCorner: Int,
     armed: DeckMode?,
     onPickMode: (DeckMode?) -> Unit,
+    onTemplates: (() -> Unit)?,
     /** PDF opens a file picker; hidden when the host cannot provide one. */
     showPdf: Boolean,
 ) {
     val c = AllternitTheme.colors
     var menu by remember { mutableStateOf(false) }
+    var templates by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
     val border = c.borderSubtle
     val tuck = deckTuckDp(cardCorner)
     // With no mode armed the deck shows Agent (auto), what a send uses.
     val shown = armed ?: DeckModes.firstOrNull { it.id == "agent" } ?: DeckModes.firstOrNull()
+    val inset = if (full) 16.dp else 12.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = deckBandHorizontalInsetDp.dp)
             .layout { m, cs ->
                 val t = tuck.dp.roundToPx()
                 val p = m.measure(cs)
@@ -1025,42 +1045,97 @@ private fun DeckBand(
             .zIndex(0f)
             .clip(shape)
             .background(c.bgPanel)
-            .drawBehindOutline(border)
-            .heightIn(min = tuck.dp + 34.dp)
-            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 12.dp else 16.dp, top = tuck.dp + 3.dp, bottom = 3.dp)
+            .drawBehindOutline(border, 18.dp)
+            .heightIn(min = tuck.dp + (if (full) 42.dp else 34.dp))
+            .padding(start = inset, end = inset, top = tuck.dp + 8.dp)
             .semantics { customActions = listOf(CustomAccessibilityAction("Hide tools") { onHide(); true }) }
             .testTag("composerDeck"),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (shown != null) {
             val (detail, tag) = shown.deckLine
             Box(Modifier.weight(1f, fill = false)) {
                 Row(
                     modifier = Modifier
-                        .heightIn(min = 28.dp)
+                        .heightIn(min = 26.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .testTag("deckMode")
                         .clickable(role = Role.Button, onClickLabel = "Change mode") { menu = true }
                         .semantics(mergeDescendants = true) { contentDescription = "Agent mode: ${shown.label}, $detail, makes $tag. Change mode" }
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    androidx.compose.foundation.Image(painterResource(shown.icon), contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text(if (shown.id == "agent") "Agent mode" else shown.label, color = if (armed == null) c.textPrimary else (armed.color ?: c.textPrimary), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    if (shown.id == "agent") Icon(painterResource(DesignR.drawable.ph_diamond_fill), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(12.dp))
+                    else androidx.compose.foundation.Image(painterResource(shown.icon), contentDescription = null, modifier = Modifier.size(14.dp))
+                    Text(if (shown.id == "agent") "Agent mode" else shown.label, color = if (armed == null) c.textPrimary else (armed.color ?: c.textPrimary), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Icon(painterResource(DesignR.drawable.ph_caret_up), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.6f), modifier = Modifier.size(8.dp))
-                    // 12dp from the caret (6 from the row's spacing, 6 here), as on the Desktop dock.
-                    Text(detail, color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp).weight(1f, fill = false))
-                    // The artifact tag sits right after the detail; the detail shrinks first so the tag is never clipped.
-                    Text(
-                        tag, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
-                        modifier = Modifier.border(1.dp, border, RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
+                    Text(detail, color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 }
                 if (menu) DeckModeMenu(armed, showPdf, onDismiss = { menu = false }, onPickMode = onPickMode)
             }
+            Text("|", color = c.textSecondary.copy(alpha = 0.4f), fontSize = 11.sp, modifier = Modifier.heightIn(min = 26.dp).wrapContentHeight(Alignment.CenterVertically))
+            Box {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 26.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .testTag("deckTemplates")
+                        .clickable(role = Role.Button, onClickLabel = "Templates") { if (onTemplates != null) onTemplates() else templates = true }
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(painterResource(DesignR.drawable.ph_squares_four), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(12.dp))
+                    Text("Templates", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    Icon(painterResource(DesignR.drawable.ph_caret_up), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.6f), modifier = Modifier.size(8.dp))
+                }
+                if (templates) androidx.compose.ui.window.Popup(
+                    popupPositionProvider = DeckMenuUp,
+                    onDismissRequest = { templates = false },
+                    properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+                ) {
+                    val menuShape = RoundedCornerShape(16.dp)
+                    Column(
+                        Modifier.padding(bottom = 6.dp).width(240.dp).shadow(8.dp, menuShape).clip(menuShape)
+                            .background(c.bgPrimary).border(1.dp, c.borderSubtle, menuShape).padding(16.dp).testTag("deckTemplatesMenu"),
+                    ) {
+                        Text("No templates for ${shown.label} yet", color = c.textSecondary, fontSize = 13.sp)
+                    }
+                }
+            }
         }
     }
+}
+
+/**
+ * The top half of the tray (Desktop TOP_DECK_JOIN), only in an open bot session: card width, the card's fill and
+ * border, rounded top 18, no bottom border, tucked 27 behind the card's top with 38 showing.
+ * Padding 6 bottom, 8 sides, 6 top.
+ */
+@Composable
+private fun DeckTopTray(cardCorner: Int, content: @Composable () -> Unit) {
+    val c = AllternitTheme.colors
+    val tuck = deckTuckDp(cardCorner)
+    val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .layout { m, cs ->
+                val t = tuck.dp.roundToPx()
+                val p = m.measure(cs)
+                layout(p.width, (p.height - t).coerceAtLeast(0)) { p.place(0, 0) }
+            }
+            .zIndex(0f)
+            .clip(shape)
+            .background(c.bgPanel)
+            .drawBehindTopOutline(c.borderSubtle, 18.dp)
+            .heightIn(min = tuck.dp + 38.dp)
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = tuck.dp + 6.dp)
+            .testTag("composerTopDeck"),
+        contentAlignment = Alignment.CenterStart,
+    ) { content() }
 }
 
 /** Opens the popup above its anchor (the chip), kept inside the window. */
@@ -1155,9 +1230,9 @@ private fun Modifier.drawBehindTopOutline(color: Color, corner: androidx.compose
 )
 
 /** The band's outline: both sides and the rounded bottom, no top edge (iOS DeckOutline). */
-private fun Modifier.drawBehindOutline(color: Color): Modifier = this.then(
+private fun Modifier.drawBehindOutline(color: Color, radius: androidx.compose.ui.unit.Dp): Modifier = this.then(
     Modifier.drawBehind {
-        val r = 16.dp.toPx()
+        val r = radius.toPx()
         val w = 1.dp.toPx()
         val path = androidx.compose.ui.graphics.Path().apply {
             moveTo(w / 2, 0f)
