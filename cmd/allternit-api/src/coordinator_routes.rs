@@ -451,7 +451,7 @@ pub fn add_message(db: &DbHandle, project_id: &str, user_id: &str, role: &str, t
     Ok(json!({ "id": id, "role": role, "text": text, "payload": payload, "createdAt": ts }))
 }
 
-fn project_title(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Result<Option<String>> {
+pub(crate) fn project_title(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Result<Option<String>> {
     db.connect()?
         .query_row(
             "SELECT title FROM cowork_projects WHERE id = ?1 AND user_id = ?2",
@@ -1394,6 +1394,28 @@ fn err(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
 }
 
+/// Al's first message in an empty project: its role in words plus three
+/// starters (`kind: "greeting"`). Fixed id + INSERT OR IGNORE so concurrent
+/// readers never make two.
+pub(crate) fn ensure_greeting(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Result<()> {
+    let conn = db.connect()?;
+    let any: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM project_messages WHERE project_id = ?1)", params![project_id], |r| r.get(0))?;
+    if any {
+        return Ok(());
+    }
+    let text = "I am Al, the coordinator for this project. Ask me anything and I answer here. For bigger work I start threads and hand them to a bot or an agent. When a thread finishes I post an update in this chat. You can change my instructions, add repos, or ask me for scheduled updates.";
+    let payload = json!({ "kind": "greeting", "starters": [
+        { "id": "add_repo", "title": "Add a repo for Al to work in", "hint": "Connect a repo so threads can open branches" },
+        { "id": "start_thread", "title": "Start a thread", "hint": "Al hands it to the right worker and reports back here" },
+        { "id": "weekly_update", "title": "Set a weekly update", "hint": "Every Friday Al posts what moved" },
+    ] });
+    conn.execute(
+        "INSERT OR IGNORE INTO project_messages (id, project_id, user_id, role, text, payload, created_at) VALUES (?1, ?2, ?3, 'coordinator', ?4, ?5, ?6)",
+        params![format!("greet-{project_id}"), project_id, user_id, text, payload.to_string(), now()],
+    )?;
+    Ok(())
+}
+
 async fn list_messages(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
@@ -1405,6 +1427,7 @@ async fn list_messages(
         if project_title(&db, &project_id, &uid)?.is_none() {
             return Ok(None);
         }
+        ensure_greeting(&db, &project_id, &uid)?;
         let conn = db.connect()?;
         let mut stmt = conn.prepare(
             "SELECT id, role, text, payload, created_at FROM project_messages WHERE project_id = ?1 ORDER BY created_at LIMIT 500",
