@@ -128,12 +128,13 @@ type ProjectRow = (
     Option<DateTime<Utc>>,
     DateTime<Utc>,
     DateTime<Utc>,
+    String,
 );
 
 const COLUMNS: &str =
-    "id::text, kind, title, description, instructions, metadata, adopted_computer_id, deleted_at, created_at, updated_at";
+    "id::text, kind, title, description, instructions, metadata, adopted_computer_id, deleted_at, created_at, updated_at, visibility";
 
-fn project((id, kind, title, description, instructions, metadata, adopted, deleted, created, updated): ProjectRow) -> Value {
+fn project((id, kind, title, description, instructions, metadata, adopted, deleted, created, updated, visibility): ProjectRow) -> Value {
     json!({
         "id": id,
         "kind": kind,
@@ -145,6 +146,7 @@ fn project((id, kind, title, description, instructions, metadata, adopted, delet
         "created_at": rfc3339(created),
         "updated_at": rfc3339(updated),
         "deleted_at": deleted.map(rfc3339),
+        "visibility": visibility,
     })
 }
 
