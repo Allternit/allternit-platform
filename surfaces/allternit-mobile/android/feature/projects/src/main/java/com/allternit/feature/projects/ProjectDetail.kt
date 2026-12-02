@@ -113,6 +113,52 @@ internal fun Breadcrumb(title: String, onBack: () -> Unit) {
 
 private enum class DetailTab(val label: String) { Overview("Overview"), Delegate("Delegate"), Board("Board"), Details("Details") }
 
+/** Views that "+ Add view" can add (iOS ProjectPaneScreen.addable; Android has no Flow pane). */
+private val AddableViews = listOf(DetailTab.Delegate, DetailTab.Board)
+
+private fun viewsKey(projectId: String) = "project.views.$projectId"
+
+/** The added views saved for a project; a project that never saved keeps Delegate and Board, as before. */
+private fun loadAddedViews(context: android.content.Context, projectId: String): List<DetailTab> {
+    val raw = try { context.getSharedPreferences("allternit_projects", android.content.Context.MODE_PRIVATE).getString(viewsKey(projectId), null) } catch (_: Exception) { null }
+        ?: return AddableViews
+    return raw.split(",").mapNotNull { n -> AddableViews.firstOrNull { it.name == n } }.distinct()
+}
+
+private fun saveAddedViews(context: android.content.Context, projectId: String, views: List<DetailTab>) {
+    try { context.getSharedPreferences("allternit_projects", android.content.Context.MODE_PRIVATE).edit().putString(viewsKey(projectId), views.joinToString(",") { it.name }).apply() } catch (_: Exception) { }
+}
+
+/**
+ * The 14-day activity line (iOS ProjectActivitySparkline, web ActivitySparkline): fetched here,
+ * hidden on error, with fewer than two days, or when every day is zero.
+ */
+@Composable
+fun ProjectActivitySparkline(projectId: String, modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    var counts by remember(projectId) { mutableStateOf<List<Int>>(emptyList()) }
+    LaunchedEffect(projectId) {
+        counts = try { ProjectGapsClient.activity(projectId).days.map { it.count } }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { emptyList() }
+    }
+    if (counts.size < 2 || counts.none { it > 0 }) return
+    val total = counts.sum()
+    val ink = c.textTertiary
+    androidx.compose.foundation.Canvas(
+        modifier.size(width = 72.dp, height = 20.dp).semantics { contentDescription = "$total updates in the last 14 days" }.testTag("projectActivitySparkline"),
+    ) {
+        val peak = maxOf(counts.max(), 1).toFloat()
+        val path = androidx.compose.ui.graphics.Path()
+        counts.forEachIndexed { i, n ->
+            val x = size.width * i / maxOf(counts.size - 1, 1)
+            val y = size.height * (1f - n / peak)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    }
+}
+
 /**
  * The chat project detail (iOS ProjectDetailView): the StageBackdrop behind everything, the
  * breadcrumb, the hero (cover, serif title that opens the details sheet, description, pin and
@@ -138,6 +184,8 @@ fun ProjectDetailScreen(
     val pad = remember(project.id) { ProjectPadStore(context, padScope, project.mode) }
     var tab by remember { mutableStateOf(DetailTab.Overview) }
     var pane by remember { mutableStateOf<DetailTab?>(null) }
+    var added by remember(project.id) { mutableStateOf(loadAddedViews(context, project.id)) }
+    var viewMenu by remember { mutableStateOf(false) }
     var customizeOpen by remember { mutableStateOf(false) }
     var detailsOpen by remember { mutableStateOf(false) }
     var padEditOpen by remember { mutableStateOf(false) }
@@ -269,8 +317,28 @@ fun ProjectDetailScreen(
                         modifier = Modifier.clip(CircleShape).background(c.fillNeutral).testTag("projectCustomize").clickable { customizeOpen = true }.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
                 }
-                PillRow(DetailTab.entries, tab, { it.label }, { "projectTab${it.name}" }) { t ->
+                // Overview and Details always; Delegate and Board are views added with "+ Add view" (saved per project).
+                PillRow(listOf(DetailTab.Overview, DetailTab.Details) + added, tab, { it.label }, { "projectTab${it.name}" }) { t ->
                     if (t == DetailTab.Delegate || t == DetailTab.Board) openPane(t) else tab = t
+                }
+                Box {
+                    Text(
+                        "+ Add view", color = c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.testTag("projectAddView").clickable(role = Role.Button) { viewMenu = true }.padding(vertical = 12.dp),
+                    )
+                    androidx.compose.material3.DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
+                        AddableViews.filter { it !in added }.forEach { v ->
+                            androidx.compose.material3.DropdownMenuItem(text = { Text("Add ${v.label}", color = c.textPrimary) }, onClick = {
+                                added = added + v; saveAddedViews(context, project.id, added); viewMenu = false; openPane(v)
+                            })
+                        }
+                        added.forEach { v ->
+                            androidx.compose.material3.DropdownMenuItem(text = { Text("Remove ${v.label}", color = AllternitStatic.StatusError) }, onClick = {
+                                added = added - v; saveAddedViews(context, project.id, added); viewMenu = false
+                                if (tab == v) tab = DetailTab.Overview
+                            })
+                        }
+                    }
                 }
                 error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = Modifier.clickable { error = null }) }
                 if (tab == DetailTab.Overview) {
@@ -287,6 +355,7 @@ fun ProjectDetailScreen(
                     if (messages.isNotEmpty()) ProjectConversation(messages, serverThreads) { t -> t.sessionId?.let { nav.openSession(it, "chat") } }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Threads (${threads.size + serverThreads.size})", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        ProjectActivitySparkline(project.canonicalProjectId, Modifier.padding(end = 10.dp))
                         Text(
                             "New chat", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clip(CircleShape).background(c.fillNeutral).testTag("projectNewChat").clickable(enabled = !starting, onClick = ::newChat).padding(horizontal = 12.dp, vertical = 9.dp),

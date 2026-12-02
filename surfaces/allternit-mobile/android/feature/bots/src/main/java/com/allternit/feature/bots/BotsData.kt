@@ -115,7 +115,13 @@ data class BotThread(
     val workerKind: String? = null,
     /** "short" (Approve on the row) or "document" (Review opens the thread). */
     val resultKind: String? = null,
+    /** Projects gaps (older servers omit these): worktree branch, linked PRs, artifact count. */
+    val branch: String? = null,
+    val prs: List<com.allternit.feature.projects.ThreadPrRef>? = null,
+    val artifactCount: Int? = null,
 ) {
+    /** The list group: threads in review (not resolved) get their own "Ready for review" group. */
+    val listGroup: String get() = if (status == "review" && group != "resolved") "review" else group
     val waitingOnYou: Boolean get() = group == "waiting" || needsApproval
     val approvalDependencyIds: List<String> get() = dependsOn.filter { dependencyConditions[it] == "approval" }
 
@@ -123,12 +129,13 @@ data class BotThread(
     val displayTitle: String
         get() = if (title.startsWith("[bot:")) title.substringAfter("]").trim() else title
     val isMainChat: Boolean get() = kind == "standing" && createdBy == "import" && title == "Main chat"
-    val groupOrder: Int get() = listOf("waiting", "working", "queued", "idle", "resolved").indexOf(group).let { if (it < 0) 3 else it }
+    val groupOrder: Int get() = listOf("waiting", "review", "working", "queued", "idle", "resolved").indexOf(listGroup).let { if (it < 0) 4 else it }
     val progressLabel: String? get() = if (progress.size == 2 && progress[1] > 0) "${progress[0]}/${progress[1]}" else null
 
     companion object {
         fun from(o: JsonObject): BotThread? {
             val id = o.str("id") ?: return null
+            val adds = com.allternit.feature.projects.ThreadGapAdds.from(o)
             return BotThread(
                 id = id,
                 botId = o.str("botId").orEmpty(),
@@ -152,6 +159,7 @@ data class BotThread(
                 dependencyConditions = (o["dependencyConditions"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
                 workerKind = o.str("workerKind"),
                 resultKind = o.str("resultKind"),
+                branch = adds.branch, prs = adds.prs, artifactCount = adds.artifactCount,
             )
         }
 
@@ -163,6 +171,7 @@ data class BotThread(
 /** iOS BotThreadGroup. */
 enum class BotThreadGroup(val raw: String, val title: String) {
     Waiting("waiting", "Waiting on you"),
+    Review("review", "Ready for review"),
     Working("working", "Working"),
     Queued("queued", "Queued"),
     Idle("idle", "Idle"),
