@@ -59,6 +59,82 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v1/channel-inbound-routes", get(list_routes).post(create_route))
         .route("/api/v1/channel-inbound-routes/:id", delete(revoke_route))
         .route("/channels/in/:key", get(inbound).post(inbound))
+        // The shared Slack app's interactivity URL (card button presses).
+        .route(SLACK_INTERACTIVITY_PATH, axum::routing::post(slack_interactivity))
+}
+
+/// Slack's "Interactivity Request URL" for the shared Allternit app.
+pub const SLACK_INTERACTIVITY_PATH: &str = "/api/v1/channels/slack/interactivity";
+
+/// What the shared-app relay carries for one Slack interactivity post.
+#[derive(Debug, PartialEq)]
+pub struct SlackInteraction {
+    pub team_id: String,
+    pub api_app_id: String,
+    pub event_id: String,
+    /// The queue payload (`slack_event_queue.payload`): the parsed `payload=` JSON in `event`
+    /// and the exact form body Slack signed in `rawBody`.
+    pub envelope: serde_json::Value,
+}
+
+/// A signed interactivity body (`payload=<urlencoded json>`) as a relay envelope. `None` when
+/// the body is not a form carrying a JSON `payload` with a team.
+pub fn slack_interaction_envelope(body: &[u8]) -> Option<SlackInteraction> {
+    let text = std::str::from_utf8(body).ok()?;
+    let raw = text.split('&').find_map(|kv| kv.strip_prefix("payload="))?;
+    let plus_decoded = raw.replace('+', " ");
+    let decoded = urlencoding::decode(&plus_decoded).ok()?;
+    let payload: serde_json::Value = serde_json::from_str(&decoded).ok()?;
+    let team_id = ["/team/id", "/user/team_id", "/enterprise/id"]
+        .iter()
+        .find_map(|p| payload.pointer(p).and_then(|v| v.as_str()))
+        .filter(|t| !t.is_empty())?
+        .to_string();
+    let api_app_id = payload.get("api_app_id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let unique = payload
+        .pointer("/actions/0/action_ts")
+        .or_else(|| payload.get("trigger_id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let event_id = format!("act:{unique}");
+    let envelope = serde_json::json!({
+        "teamId": team_id,
+        "apiAppId": api_app_id,
+        "eventId": event_id,
+        "kind": "interaction",
+        "event": payload,
+        "rawBody": text,
+    });
+    Some(SlackInteraction { team_id, api_app_id, event_id, envelope })
+}
+
+/// Slack posts button presses here as `application/x-www-form-urlencoded`, signed like every
+/// Slack request, and wants a 200 inside 3 seconds. After the signature check the press is
+/// queued for the installing user's runtime (raw body kept) and delivered in the background
+/// like a shared-app event; the runtime runs the card press flow.
+async fn slack_interactivity(State(state): State<Arc<ApiState>>, headers: HeaderMap, body: Bytes) -> Response {
+    let Some(cfg) = super::slack_app::app_config() else {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({ "error": "slack_not_configured" }))).into_response();
+    };
+    if super::slack_app::verify_signature(&cfg.signing_secret, &headers, &body, Utc::now().timestamp()).is_err() {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "invalid_signature" }))).into_response();
+    }
+    let Some(act) = slack_interaction_envelope(&body) else {
+        // Shortcuts, view submissions and the like: not ours yet. A 200 keeps Slack quiet.
+        return StatusCode::OK.into_response();
+    };
+    tokio::spawn(async move {
+        match super::slack_app::enqueue_payload(&state, &act.team_id, &act.api_app_id, &act.event_id, &act.envelope).await {
+            Ok(true) => {
+                if let Err(e) = super::slack_app::deliver_team(&state, &act.team_id).await {
+                    tracing::warn!(team = %act.team_id, "slack interaction delivery pass failed: {e}");
+                }
+            }
+            Ok(false) => tracing::warn!(team = %act.team_id, "slack interaction from an unknown team dropped"),
+            Err(e) => tracing::warn!("slack interaction enqueue failed: {e}"),
+        }
+    });
+    StatusCode::OK.into_response()
 }
 
 /// The runtime path a provider's events go to. Unknown providers are refused.
@@ -786,6 +862,21 @@ mod tests {
         assert_eq!(kept.get("x-telegram-bot-api-secret-token").map(String::as_str), Some("s"));
         assert_eq!(kept.get("x-email-platform-signature").map(String::as_str), Some("sig"));
         assert!(!kept.contains_key(QUEUED_AT_HEADER), "a public caller can't claim a queue time");
+    }
+
+    #[test]
+    fn a_slack_press_is_relayed_with_the_raw_body_kept() {
+        let payload = r#"{"type":"block_actions","api_app_id":"A1","team":{"id":"T1"},"trigger_id":"tr1","actions":[{"action_id":"ca:abc","action_ts":"1700000001.5"}]}"#;
+        let body = format!("payload={}", urlencoding::encode(payload));
+        let act = slack_interaction_envelope(body.as_bytes()).expect("a press");
+        assert_eq!((act.team_id.as_str(), act.api_app_id.as_str(), act.event_id.as_str()), ("T1", "A1", "act:1700000001.5"));
+        assert_eq!(act.envelope["kind"], "interaction");
+        assert_eq!(act.envelope["rawBody"], body.as_str(), "the body Slack signed is passed on untouched");
+        assert_eq!(act.envelope["event"]["actions"][0]["action_id"], "ca:abc");
+        // Not a press: no payload, bad JSON, no team.
+        assert!(slack_interaction_envelope(b"text=hi").is_none());
+        assert!(slack_interaction_envelope(b"payload=%7Bnope").is_none());
+        assert!(slack_interaction_envelope(format!("payload={}", urlencoding::encode(r#"{"type":"block_actions"}"#)).as_bytes()).is_none());
     }
 
     #[test]

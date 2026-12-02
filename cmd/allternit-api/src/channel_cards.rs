@@ -548,6 +548,141 @@ pub fn save_render(
     Ok(())
 }
 
+// ---------------------------------------------------------------- button keys
+
+/// The `ca:<cardId8>:<token>` id a compiler button key stands for. The compiler names buttons
+/// `a0`..`a3`, `allow`, `cancel` (its actionMap keys); none of those is a callback id, so every
+/// transport maps them here before posting. `open` (the link button) and unknown keys: `None`.
+pub fn callback_for_key(card: &ChannelCard, key: &str) -> Option<String> {
+    answer_contract::channel_callback_token(key)
+        .map(|t| answer_contract::channel_callback_id(&card.card_id, t))
+}
+
+/// The URL of the compiler's `Open in Allternit` button (its `open` actionMap entry). The engine
+/// emits that button like any other (a `custom_id` / `action_id` / `callback_data` of `open`), so a
+/// transport turns it into a real link button with this URL.
+pub fn open_url(card: &ChannelCard) -> Option<String> {
+    card.render
+        .action_map
+        .get("open")?
+        .pointer("/plan/steps")?
+        .as_array()?
+        .iter()
+        .find(|s| s["type"].as_str() == Some("open_url"))?
+        .get("url")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Call `f` on every JSON object under `node`, parents first.
+pub fn walk_objects(node: &mut Value, f: &mut dyn FnMut(&mut Map<String, Value>)) {
+    match node {
+        Value::Object(m) => {
+            f(m);
+            for v in m.values_mut() {
+                walk_objects(v, f);
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|v| walk_objects(v, f)),
+        _ => {}
+    }
+}
+
+/// Real `@openuidev/channels@0.3.0` output (rendered through step 10's compiler) pinned as fixtures:
+/// one status-report card with fields, an app region and four actions (`fields`), a chart card
+/// (`chart`) and the Allow step (`confirm`). Tests of every transport parse these.
+#[cfg(test)]
+pub mod fixtures {
+    use super::*;
+
+    pub fn output(provider: &str, name: &str) -> Value {
+        let raw = match (provider, name) {
+            ("slack", "fields") => include_str!("channel_card_fixtures/slack.fields.json"),
+            ("slack", "chart") => include_str!("channel_card_fixtures/slack.chart.json"),
+            ("slack", "confirm") => include_str!("channel_card_fixtures/slack.confirm.json"),
+            ("discord", "fields") => include_str!("channel_card_fixtures/discord.fields.json"),
+            ("discord", "chart") => include_str!("channel_card_fixtures/discord.chart.json"),
+            ("discord", "confirm") => include_str!("channel_card_fixtures/discord.confirm.json"),
+            ("teams", "fields") => include_str!("channel_card_fixtures/teams.fields.json"),
+            ("teams", "chart") => include_str!("channel_card_fixtures/teams.chart.json"),
+            ("teams", "confirm") => include_str!("channel_card_fixtures/teams.confirm.json"),
+            ("telegram", "fields") => include_str!("channel_card_fixtures/telegram.fields.json"),
+            ("telegram", "chart") => include_str!("channel_card_fixtures/telegram.chart.json"),
+            ("telegram", "confirm") => include_str!("channel_card_fixtures/telegram.confirm.json"),
+            ("whatsapp", "fields") => include_str!("channel_card_fixtures/whatsapp.fields.json"),
+            ("whatsapp", "chart") => include_str!("channel_card_fixtures/whatsapp.chart.json"),
+            ("whatsapp", "confirm") => include_str!("channel_card_fixtures/whatsapp.confirm.json"),
+            _ => panic!("no fixture {provider}.{name}"),
+        };
+        serde_json::from_str(raw).expect("fixture is JSON")
+    }
+
+    fn action_map(provider: &str) -> Map<String, Value> {
+        let raw = match provider {
+            "slack" => include_str!("channel_card_fixtures/slack.actions.json"),
+            "discord" => include_str!("channel_card_fixtures/discord.actions.json"),
+            "teams" => include_str!("channel_card_fixtures/teams.actions.json"),
+            "telegram" => include_str!("channel_card_fixtures/telegram.actions.json"),
+            "whatsapp" => include_str!("channel_card_fixtures/whatsapp.actions.json"),
+            _ => panic!("no fixture for {provider}"),
+        };
+        let v: Value = serde_json::from_str(raw).expect("fixture is JSON");
+        v["actionMap"].as_object().cloned().unwrap_or_default()
+    }
+
+    /// A card whose `render.output` is the real fixture. Card id `abcdef0123...` so callback ids are `ca:abcdef01:<token>`.
+    pub fn card(provider: ChannelProvider, name: &str) -> ChannelCard {
+        let p = provider.as_str();
+        let mut action_map = action_map(p);
+        if p == "whatsapp" {
+            // The WhatsApp fixture has no `open` button (no URL button on WhatsApp); keep the map as rendered.
+            action_map.remove("open");
+        }
+        ChannelCard {
+            card_id: "abcdef0123456789abcdef0123456789".into(),
+            provider,
+            envelope: serde_json::json!({}),
+            render: ChannelCardRenderOutput {
+                output: output(p, name),
+                text: String::new(),
+                action_map,
+                charts: vec![],
+                forms: Default::default(),
+                state: Default::default(),
+                lang_source: String::new(),
+            },
+            prose: String::new(),
+            follow_up: false,
+        }
+    }
+
+    pub const CARD8: &str = "abcdef01";
+
+    /// Every string under `key`, anywhere in `node`, in document order.
+    pub fn collect(node: &Value, key: &str) -> Vec<String> {
+        fn go(v: &Value, key: &str, out: &mut Vec<String>) {
+            match v {
+                Value::Object(m) => {
+                    if let Some(s) = m.get(key).and_then(Value::as_str) {
+                        out.push(s.to_string());
+                    }
+                    m.values().for_each(|x| go(x, key, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| go(x, key, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        go(node, key, &mut out);
+        out
+    }
+
+    /// `ca:abcdef01:<t>` for each token.
+    pub fn ids(tokens: &[&str]) -> Vec<String> {
+        tokens.iter().map(|t| format!("ca:{CARD8}:{t}")).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
