@@ -71,6 +71,28 @@ fn store_visibility(
     .map_err(|e| e.to_string())
 }
 
+/// The project's cover image URL from its look in `runtime_settings`
+/// (key `appearance:["project",<mode>,<projectId>]`; the mode is not known
+/// here, so any mode matches). Only an https URL is sent: the web stores the
+/// image as a `data:` URL (never a remote URL), and a data URL or a local path
+/// must not reach the cloud, so those give `None`.
+fn cover_url(db: &DbHandle, project_id: &str, user_id: &str) -> Option<String> {
+    let conn = db.connect().ok()?;
+    let id_json = serde_json::to_string(project_id).ok()?;
+    let pattern = format!("appearance:[\"project\",%,{id_json}]");
+    let raw: String = conn
+        .query_row(
+            "SELECT value FROM runtime_settings WHERE user_id = ?1 AND key LIKE ?2 ORDER BY updated_at DESC LIMIT 1",
+            params![user_id, pattern],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()??;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    let img = v.get("image").and_then(Value::as_str)?;
+    img.starts_with("https://").then(|| img.to_string())
+}
+
 /// Push one listing to cloud-api. `Ok(true)` = listed, `Err("no_org")` = the
 /// account has no org, any other `Err` = the cloud could not be reached or refused.
 pub async fn push_listing(
@@ -138,7 +160,7 @@ pub async fn apply_visibility(
                 .await,
         )
     } else {
-        // No cover image is stored on the cowork row (appearance lives in runtime_settings), so none is sent.
+        let cover = cover_url(db, project_id, user_id);
         push_listing(
             cloud,
             project_id,
@@ -146,7 +168,7 @@ pub async fn apply_visibility(
             &project.title,
             project.description.as_deref(),
             project.instructions.as_deref(),
-            None,
+            cover.as_deref(),
         )
         .await
     };
