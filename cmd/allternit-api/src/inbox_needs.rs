@@ -22,6 +22,7 @@
 //! | `attention`   | `attention_items` unresolved (failed or missed routine, no bot, lost run record …) | retry / dismiss |
 //! | `kernel_approval` | `approval_requests` open + unexpired, assigned to the caller (AllternitOS kernel) | snooze only; decide via `POST /kernel/approvals/resolve` |
 //! | `memory_import` | active `memory_facts` not yet in the Memory Drive (no import yet) | open Settings → Memory |
+//! | `ready_action` | `inbox_items` `ready_action` rows a ready scan drafted (Ready for you) | approve / deny (contentHash) |
 //!
 //! `inbox_state` (V232) only remembers dismissals and snoozes. Routes live in
 //! `inbox_routes::inbox_router` (`GET /inbox` carries `needsYou`).
@@ -38,6 +39,14 @@
 //! actionClass, actionSummary, actionHash, deadline, humanOnly}` (CONTRACT 6.4). Approve and
 //! dismiss on it answer 409 `USE_KERNEL_ROUTE`: only `/api/v1/kernel/approvals/resolve`
 //! decides it (human session + presence). Snooze hides it; its deadline still applies.
+//!
+//! Ready for you (CONTRACT §7): a `ready_action` row (id `ready:<inbox_items.id>`) carries
+//! `ready: true`, `readySeq` (monotonic per owner, never reused below the seen marker) and,
+//! when the scan drew one, `card` (answer envelope v1, checked by `answer_contract::validate`
+//! on write). [`insert_ready_action`] is the only writer. `GET /inbox?scope=ready` answers
+//! [`ready_response`]; `POST /inbox/ready/seen {seq}` moves `inbox_ready_seen` (V314) forward
+//! only. Approve runs through the same handler and `contentHash` check as every other kind;
+//! a draft whose write is staged as a gateway approval (`approvalId`) decides that approval.
 
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
@@ -50,6 +59,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+use crate::answer_contract::{ReadyCounts, ReadySeenRequest};
 use crate::auth::AuthUser;
 use crate::AppState;
 
@@ -61,6 +71,9 @@ const PER_SOURCE: i64 = 50;
 pub const INLINE_MAX: usize = 300;
 /// Kinds the owner approves from a notification; each carries `contentHash`.
 pub const APPROVAL_KINDS: &[&str] = &["approval", "held_send", "email_draft", "factory_approval", "gizzi_permission"];
+/// Ready for you drafts: the inbox kind and the `inbox_items.type` they are stored under.
+pub const READY_KIND: &str = "ready_action";
+const READY_ID_PREFIX: &str = "ready:";
 
 /// Stable hash over exactly what the owner approves. `parts` are joined with
 /// NUL, so ("ab","c") and ("a","bc") differ. 32 hex characters.
@@ -139,6 +152,7 @@ pub fn needs_router() -> Router<Arc<AppState>> {
         .route("/inbox/:id/approve", post(approve))
         .route("/inbox/:id/dismiss", post(dismiss))
         .route("/inbox/:id/snooze", post(snooze))
+        .route("/inbox/ready/seen", post(ready_seen))
 }
 
 fn parse_ts(s: &str) -> Option<DateTime<Utc>> {
@@ -184,6 +198,80 @@ fn with_provenance(it: &mut Value, detail: &Value) {
     if let Some(p) = detail.get("provenance").filter(|p| p.is_object()) {
         it["provenance"] = p.clone();
     }
+}
+
+/// One open `ready_action` row as an inbox item. `meta` is the row's `metadata`
+/// (`readySeq`, `card`, `source`, `threadId`, `person`, `approvalId`, `provenance`).
+fn ready_item(
+    id: &str,
+    bot: &str,
+    bot_name: &str,
+    title: &str,
+    body: &str,
+    meta: &Value,
+    at: &str,
+) -> Value {
+    let seq = meta["readySeq"].as_i64().unwrap_or(0);
+    let card = meta.get("card").filter(|c| c.is_object()).cloned();
+    let label = card
+        .as_ref()
+        .and_then(|c| c["actions"].as_array())
+        .and_then(|a| a.iter().find(|x| x["role"] == "primary"))
+        .and_then(|x| x["label"].as_str())
+        .unwrap_or("Approve")
+        .to_string();
+    let summary = if body.trim().is_empty() {
+        title.to_string()
+    } else {
+        format!("{title}: {}", snippet(body, 120))
+    };
+    let source = meta["source"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ready");
+    let mut it = item(
+        format!("{READY_ID_PREFIX}{id}"),
+        READY_KIND,
+        source,
+        bot,
+        bot_name,
+        meta["threadId"].as_str(),
+        meta["person"].as_str().map(str::to_string),
+        summary,
+        at,
+        ("approve", label.as_str()),
+        true,
+    );
+    with_provenance(&mut it, meta);
+    it["title"] = json!(title);
+    it["ready"] = json!(true);
+    it["readySeq"] = json!(seq);
+    let approval = meta["approvalId"].as_str().unwrap_or("");
+    if !approval.is_empty() {
+        it["approvalId"] = json!(approval);
+    }
+    let card_s = card.as_ref().map(Value::to_string).unwrap_or_default();
+    if let Some(c) = card {
+        it["card"] = c;
+    }
+    // The owner approves what the card shows: never inline from a notification.
+    let text = if body.is_empty() {
+        title.to_string()
+    } else {
+        format!("{title}\n\n{body}")
+    };
+    approvable(
+        &mut it,
+        content_hash(
+            READY_KIND,
+            &[id, &seq.to_string(), title, body, &card_s, approval],
+        ),
+        None,
+        None,
+        &text,
+        false,
+    );
+    it
 }
 
 /// Every open item for `user_id`, newest first, with dismissed and snoozed ones removed.
@@ -451,6 +539,32 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
         out.push(item(format!("draft:{id}"), "draft", &source, &bot, &bot_name, meta["threadId"].as_str(), person, summary, &at, ("open", "Review"), false));
     }
 
+    // Ready for you: actions a ready scan drafted from the owner's connected apps.
+    let mut st = conn.prepare(
+        "SELECT i.id, COALESCE(i.agent_id, ''), COALESCE(i.title, ''), COALESCE(i.body, ''), i.metadata, COALESCE(i.created_at, ''), COALESCE(a.name, '')
+         FROM inbox_items i LEFT JOIN agents a ON a.id = i.agent_id
+         WHERE i.user_id = ?1 AND i.type = ?2 AND i.status = 'unread'
+         ORDER BY i.created_at DESC LIMIT ?3",
+    )?;
+    let mut staged: Vec<String> = vec![];
+    for r in st.query_map(params![user_id, READY_KIND, PER_SOURCE], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?))
+    })? {
+        let (id, bot, title, body, meta, at, bot_name) = r?;
+        if parse_ts(&at).is_some_and(|d| d < draft_cutoff) {
+            continue;
+        }
+        let meta: Value = meta.and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null);
+        if let Some(a) = meta["approvalId"].as_str().filter(|a| !a.is_empty()) {
+            staged.push(format!("approval:{a}"));
+        }
+        out.push(ready_item(&id, &bot, &bot_name, &title, &body, &meta, &at));
+    }
+    // A gateway approval that stages a ready draft's write shows once, as the draft.
+    if !staged.is_empty() {
+        out.retain(|i| i["kind"] == READY_KIND || !staged.iter().any(|s| i["id"] == s.as_str()));
+    }
+
     // Factory nodes waiting on the owner (wait-gates and judge NEEDS_HUMAN).
     for a in crate::factory_approvals::inbox_items(conn, user_id)? {
         let bot = a.bot_id.clone().unwrap_or_default();
@@ -714,10 +828,8 @@ async fn approve(
         }
         "approval" | "held_send" => {
             let aid = id.trim_start_matches("approval:").to_string();
-            let tx = crate::gateway_runner::transport(&state);
-            let gate = crate::authority::adapters::gate(&state, &headers, &user, credential.is_some()).await;
-            match crate::gateway_runner::respond_approval(&state.db, tx.as_ref(), &user.user_id, &aid, if approve { "approve" } else { "deny" }, ("user", &user.user_id), &gate).await {
-                Err(e) => Err(e.into_response()),
+            match decide_gateway(&state, &headers, &user, credential.is_some(), &aid, approve).await {
+                Err(e) => Err(e),
                 Ok(v) if approve && it["kind"] == "held_send" => {
                     // A held iMessage already ran its send inside respond_approval.
                     let send = match v.get("send") {
@@ -760,6 +872,22 @@ async fn approve(
             let rid = id.trim_start_matches("permission:");
             crate::cowork_routes::decide_from_inbox(&state, &user, credential.clone(), &headers, rid, approve).await
         }
+        READY_KIND => {
+            // A staged write is decided as the gateway approval it is; the draft then closes.
+            let staged = match it["approvalId"].as_str().filter(|a| !a.is_empty()) {
+                Some(aid) => match decide_gateway(&state, &headers, &user, credential.is_some(), aid, approve).await {
+                    Ok(v) => Some(v),
+                    Err(r) => return r,
+                },
+                None => None,
+            };
+            let rid = id.trim_start_matches(READY_ID_PREFIX);
+            match close_ready(&state, &user.user_id, rid, if approve { "approved" } else { "denied" }) {
+                Ok(true) => Ok(json!({ "state": if approve { "approved" } else { "denied" }, "approval": staged })),
+                Ok(false) => Err(err(StatusCode::NOT_FOUND, "NOT_FOUND", "this item is already resolved")),
+                Err(e) => Err(err(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", &e.to_string())),
+            }
+        }
         _ => Err(err(StatusCode::BAD_REQUEST, "NOT_APPROVABLE", "open this item to deal with it, or dismiss it")),
     };
     match result {
@@ -769,6 +897,31 @@ async fn approve(
         }
         Err(r) => r,
     }
+}
+
+/// Approve or deny a pending gateway approval as the signed-in person (the `approval`,
+/// `held_send` and staged `ready_action` paths share it).
+async fn decide_gateway(
+    state: &Arc<AppState>,
+    headers: &axum::http::HeaderMap,
+    user: &AuthUser,
+    api_credential: bool,
+    approval_id: &str,
+    approve: bool,
+) -> Result<Value, Response> {
+    let tx = crate::gateway_runner::transport(state);
+    let gate = crate::authority::adapters::gate(state, headers, user, api_credential).await;
+    crate::gateway_runner::respond_approval(
+        &state.db,
+        tx.as_ref(),
+        &user.user_id,
+        approval_id,
+        if approve { "approve" } else { "deny" },
+        ("user", &user.user_id),
+        &gate,
+    )
+    .await
+    .map_err(|e| e.into_response())
 }
 
 /// Approve a `peer_held` item: the held A2A message goes to the bot as a stranger-trust turn
@@ -848,6 +1001,11 @@ async fn dismiss(State(state): State<Arc<AppState>>, Extension(user): Extension<
         changed(&state, &it, "dismiss");
         return Json(json!({ "id": id, "state": "dismissed" })).into_response();
     }
+    if let Some(rid) = id.strip_prefix(READY_ID_PREFIX) {
+        if let Err(e) = close_ready(&state, &user.user_id, rid, "dismissed") {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", &e.to_string());
+        }
+    }
     if let Err(e) = remember(&state, &user.user_id, &it, "dismissed", None) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", &e.to_string());
     }
@@ -867,6 +1025,146 @@ async fn snooze(State(state): State<Arc<AppState>>, Extension(user): Extension<A
     }
     changed(&state, &it, "snooze");
     Json(json!({ "id": id, "state": "snoozed", "until": until })).into_response()
+}
+
+/// A Ready for you draft, as the ready scan (step 13) writes it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReadyDraft<'a> {
+    pub bot_id: Option<&'a str>,
+    pub title: &'a str,
+    /// What the draft would do, in plain words.
+    pub body: &'a str,
+    /// The connected app or channel it came from (the item's `source`).
+    pub source: &'a str,
+    pub thread_id: Option<&'a str>,
+    pub person: Option<&'a str>,
+    /// Answer envelope v1 JSON; refused unless `answer_contract::validate` accepts it.
+    pub card: Option<&'a str>,
+    /// A pending gateway approval that stages the draft's write; approving the item decides it.
+    pub approval_id: Option<&'a str>,
+}
+
+/// Store a `ready_action` row and give it the owner's next `readySeq`: one past both the
+/// highest seq ever given and the seen marker, so a new draft always shows. Answers `(id, seq)`;
+/// the inbox id is `ready:<id>`.
+pub fn insert_ready_action(
+    conn: &Connection,
+    owner: &str,
+    d: &ReadyDraft,
+) -> Result<(String, i64), String> {
+    let card = d.card.map(crate::answer_contract::validate).transpose()?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let meta = json!({ "source": d.source, "threadId": d.thread_id, "person": d.person, "card": card, "approvalId": d.approval_id });
+    let now = Utc::now().to_rfc3339();
+    // One statement, so two writers cannot take the same seq.
+    conn.execute(
+        "INSERT INTO inbox_items (id, user_id, agent_id, type, title, body, severity, status, metadata, created_at, updated_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'info', 'unread',
+                json_set(?7, '$.readySeq', 1 + MAX(
+                    COALESCE((SELECT MAX(CAST(json_extract(x.metadata, '$.readySeq') AS INTEGER)) FROM inbox_items x WHERE x.user_id = ?2 AND x.type = ?4), 0),
+                    COALESCE((SELECT s.seen_seq FROM inbox_ready_seen s WHERE s.owner = ?2), 0))),
+                ?8, ?8",
+        params![id, owner, d.bot_id, READY_KIND, d.title, d.body, meta.to_string(), now],
+    )
+    .map_err(|e| e.to_string())?;
+    let seq: i64 = conn
+        .query_row("SELECT CAST(json_extract(metadata, '$.readySeq') AS INTEGER) FROM inbox_items WHERE id = ?1", params![id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    Ok((id, seq))
+}
+
+/// The owner's seen marker (0 before the first skip or all-answered).
+pub fn ready_seen_seq(conn: &Connection, owner: &str) -> rusqlite::Result<i64> {
+    Ok(conn
+        .query_row(
+            "SELECT seen_seq FROM inbox_ready_seen WHERE owner = ?1",
+            params![owner],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+/// Move the seen marker forward to `seq` (never back, never past the highest seq given).
+/// Answers the stored marker.
+pub fn mark_ready_seen(conn: &Connection, owner: &str, seq: i64) -> rusqlite::Result<i64> {
+    let newest: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(CAST(json_extract(metadata, '$.readySeq') AS INTEGER)), 0) FROM inbox_items WHERE user_id = ?1 AND type = ?2",
+        params![owner, READY_KIND],
+        |r| r.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO inbox_ready_seen (owner, seen_seq, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(owner) DO UPDATE SET seen_seq = MAX(inbox_ready_seen.seen_seq, excluded.seen_seq), updated_at = excluded.updated_at",
+        params![owner, seq.min(newest).max(0), Utc::now().to_rfc3339()],
+    )?;
+    ready_seen_seq(conn, owner)
+}
+
+/// The counts for `items` (already the owner's open inbox) against the seen marker.
+pub fn ready_counts(
+    conn: &Connection,
+    owner: &str,
+    items: &[Value],
+) -> rusqlite::Result<ReadyCounts> {
+    let ready: Vec<&Value> = items.iter().filter(|i| i["kind"] == READY_KIND).collect();
+    Ok(ReadyCounts {
+        count: ready.len() as u32,
+        newest_seq: ready
+            .iter()
+            .filter_map(|i| i["readySeq"].as_i64())
+            .max()
+            .unwrap_or(0),
+        seen_seq: ready_seen_seq(conn, owner)?,
+    })
+}
+
+/// `GET /inbox?scope=ready`: the open `ready_action` items from `all` (the owner's
+/// [`collect`] output) and `ready {count, newestSeq, seenSeq}` (`ReadyInboxResponse`).
+pub fn ready_response(conn: &Connection, owner: &str, all: Vec<Value>) -> rusqlite::Result<Value> {
+    let items: Vec<Value> = all
+        .into_iter()
+        .filter(|i| i["kind"] == READY_KIND)
+        .collect();
+    let ready = ready_counts(conn, owner, &items)?;
+    Ok(json!({ "items": items, "ready": ready }))
+}
+
+/// Close an open ready draft (`approved`, `denied` or `dismissed`). False when it was already closed.
+/// A dismissed draft with a staged write stops hiding that approval, so the write is never left
+/// pending out of sight.
+fn close_ready(
+    state: &AppState,
+    owner: &str,
+    row_id: &str,
+    status: &str,
+) -> rusqlite::Result<bool> {
+    let conn = state.db.connect()?;
+    let n = conn.execute(
+        "UPDATE inbox_items SET status = ?1, updated_at = ?2 WHERE id = ?3 AND user_id = ?4 AND type = ?5 AND status = 'unread'",
+        params![status, Utc::now().to_rfc3339(), row_id, owner, READY_KIND],
+    )?;
+    Ok(n > 0)
+}
+
+/// `POST /inbox/ready/seen {seq}`: skip and all-answered both send the newest seq shown.
+async fn ready_seen(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Json(b): Json<ReadySeenRequest>,
+) -> Response {
+    let seen = state
+        .db
+        .connect()
+        .and_then(|c| mark_ready_seen(&c, &user.user_id, b.seq));
+    match seen {
+        Ok(seen) => Json(json!({ "seenSeq": seen })).into_response(),
+        Err(e) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "DB_ERROR",
+            &e.to_string(),
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -1436,5 +1734,259 @@ mod tests {
         assert_eq!(state, "pending");
         let approved: i64 = c.query_row("SELECT COUNT(*) FROM approval_requests WHERE source_store = 'gateway' AND source_ref = ?1 AND status = 'approved'", params![aid], |r| r.get(0)).unwrap();
         assert_eq!(approved, 0);
+    }
+
+    fn ready_card() -> String {
+        json!({"version":1,"template":"quick-answer","title":"ALT-218","data":{"text":"Needs an owner."},
+            "answerLine":"Assign Dana and set Thursday?",
+            "actions":[
+                {"id":"apply","label":"Apply changes","role":"primary","kind":"mutation","serverId":"linear","tool":"update_issue","args":{"id":"ALT-218"}},
+                {"id":"later","label":"Later","role":"later","kind":"inbox"}
+            ]})
+        .to_string()
+    }
+
+    fn draft<'a>(title: &'a str, card: Option<&'a str>) -> ReadyDraft<'a> {
+        ReadyDraft {
+            bot_id: Some("bot-a"),
+            title,
+            body: "Assign Dana",
+            source: "linear",
+            card,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn ready_seq_is_monotonic_per_owner_and_past_the_seen_marker() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        let seqs: Vec<i64> = (0..3)
+            .map(|n| {
+                insert_ready_action(&c, "user-a", &draft(&format!("d{n}"), None))
+                    .unwrap()
+                    .1
+            })
+            .collect();
+        assert_eq!(seqs, [1, 2, 3]);
+        // Another owner counts on its own.
+        assert_eq!(
+            insert_ready_action(&c, "user-b", &draft("b", None))
+                .unwrap()
+                .1,
+            1
+        );
+        // A closed draft keeps its seq taken.
+        c.execute("UPDATE inbox_items SET status = 'approved' WHERE type = 'ready_action' AND user_id = 'user-a'", []).unwrap();
+        assert_eq!(
+            insert_ready_action(&c, "user-a", &draft("d3", None))
+                .unwrap()
+                .1,
+            4
+        );
+        // Even with the rows gone, a new draft lands past the seen marker.
+        mark_ready_seen(&c, "user-a", 4).unwrap();
+        c.execute(
+            "DELETE FROM inbox_items WHERE type = 'ready_action' AND user_id = 'user-a'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            insert_ready_action(&c, "user-a", &draft("d4", None))
+                .unwrap()
+                .1,
+            5
+        );
+    }
+
+    #[tokio::test]
+    async fn seen_marker_never_moves_back() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        assert_eq!(ready_seen_seq(&c, "user-a").unwrap(), 0);
+        for n in 0..3 {
+            insert_ready_action(&c, "user-a", &draft(&format!("d{n}"), None)).unwrap();
+        }
+        assert_eq!(mark_ready_seen(&c, "user-a", 2).unwrap(), 2);
+        assert_eq!(mark_ready_seen(&c, "user-a", 1).unwrap(), 2);
+        assert_eq!(mark_ready_seen(&c, "user-a", -5).unwrap(), 2);
+        // Never past the highest seq given (a bogus seq cannot hide later drafts).
+        assert_eq!(mark_ready_seen(&c, "user-a", i64::MAX).unwrap(), 3);
+        assert_eq!(ready_seen_seq(&c, "user-b").unwrap(), 0);
+        // The route answers the stored marker.
+        let app = needs_router().with_state(st.clone());
+        let (s, v) = call(&app, "user-a", "/inbox/ready/seen", json!({ "seq": 1 })).await;
+        assert_eq!((s, v["seenSeq"].as_i64()), (StatusCode::OK, Some(3)));
+    }
+
+    #[tokio::test]
+    async fn ready_shows_only_when_something_new_arrived() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        let counts =
+            |c: &Connection| ready_counts(c, "user-a", &collect(c, "user-a", 30).unwrap()).unwrap();
+        assert!(!counts(&c).should_show());
+        insert_ready_action(&c, "user-a", &draft("d1", None)).unwrap();
+        insert_ready_action(&c, "user-a", &draft("d2", None)).unwrap();
+        assert_eq!(
+            counts(&c),
+            ReadyCounts {
+                count: 2,
+                newest_seq: 2,
+                seen_seq: 0
+            }
+        );
+        assert!(counts(&c).should_show());
+        // Skip: seen moves to the newest shown, the sequence hides with items still open.
+        mark_ready_seen(&c, "user-a", 2).unwrap();
+        assert_eq!(counts(&c).count, 2);
+        assert!(!counts(&c).should_show());
+        // Something new arrives: it shows again.
+        insert_ready_action(&c, "user-a", &draft("d3", None)).unwrap();
+        assert!(counts(&c).should_show());
+        // All answered: nothing open, nothing shows even below the marker.
+        mark_ready_seen(&c, "user-a", 3).unwrap();
+        c.execute(
+            "UPDATE inbox_items SET status = 'approved' WHERE type = 'ready_action'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            counts(&c),
+            ReadyCounts {
+                count: 0,
+                newest_seq: 0,
+                seen_seq: 3
+            }
+        );
+        assert!(!counts(&c).should_show());
+    }
+
+    #[tokio::test]
+    async fn scope_ready_keeps_only_ready_items_with_card_and_seq() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        thread(&c, "t1", "bot-a", "user-a", "needs_you", "decide");
+        let card = ready_card();
+        let (rid, seq) =
+            insert_ready_action(&c, "user-a", &draft("Assign ALT-218", Some(&card))).unwrap();
+        let all = collect(&c, "user-a", 30).unwrap();
+        assert_eq!(kinds(&all), ["ready_action", "thread"]);
+        let v = ready_response(&c, "user-a", all).unwrap();
+        let items = v["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        let it = &items[0];
+        assert_eq!(it["id"], format!("ready:{rid}"));
+        assert_eq!(
+            (it["ready"].as_bool(), it["readySeq"].as_i64()),
+            (Some(true), Some(seq))
+        );
+        assert_eq!(it["card"]["actions"][0]["tool"], "update_issue");
+        assert_eq!(it["primary"]["label"], "Apply changes");
+        assert_eq!(it["approveInline"], false);
+        assert!(it["contentHash"].as_str().is_some_and(|h| h.len() == 32));
+        assert_eq!(
+            v["ready"],
+            json!({ "count": 1, "newestSeq": seq, "seenSeq": 0 })
+        );
+        // The whole inbox still lists it (older clients see one more kind, nothing else changes).
+        assert!(collect(&c, "user-b", 30)
+            .unwrap()
+            .iter()
+            .all(|i| i["kind"] != READY_KIND));
+    }
+
+    #[tokio::test]
+    async fn a_card_the_contract_refuses_is_not_stored() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        assert!(insert_ready_action(&c, "user-a", &draft("bad", Some("{\"version\":9}"))).is_err());
+        assert!(insert_ready_action(&c, "user-a", &draft("bad", Some("not json"))).is_err());
+        let n: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM inbox_items WHERE type = 'ready_action'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[tokio::test]
+    async fn approve_ready_checks_the_content_hash_and_closes_it() {
+        let st = setup().await;
+        let card = ready_card();
+        let (rid, hash) = {
+            let c = st.db.connect().unwrap();
+            let (rid, _) =
+                insert_ready_action(&c, "user-a", &draft("Assign ALT-218", Some(&card))).unwrap();
+            let h = collect(&c, "user-a", 30).unwrap()[0]["contentHash"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            (rid, h)
+        };
+        let app = needs_router().with_state(st.clone());
+        let path = format!("/inbox/ready:{rid}/approve");
+        let (s, v) = call(&app, "user-b", &path, json!({ "contentHash": hash })).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+        let (s, v) = call(&app, "user-a", &path, json!({ "contentHash": "stale" })).await;
+        assert_eq!(
+            (s, v["code"].as_str()),
+            (StatusCode::CONFLICT, Some("CHANGED"))
+        );
+        let (s, v) = call(&app, "user-a", &path, json!({ "contentHash": hash })).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["result"]["state"], "approved");
+        let c = st.db.connect().unwrap();
+        let status: String = c
+            .query_row(
+                "SELECT status FROM inbox_items WHERE id = ?1",
+                params![rid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "approved");
+        assert!(collect(&c, "user-a", 30).unwrap().is_empty());
+        let (s, _) = call(&app, "user-a", &path, json!({})).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_staged_write_shows_once_and_comes_back_when_the_draft_is_dismissed() {
+        let st = setup().await;
+        let rid = {
+            let c = st.db.connect().unwrap();
+            thread(&c, "t1", "bot-a", "user-a", "idle", "");
+            c.execute("INSERT INTO gateway_approvals (id, owner, thread_id, bot_id, authority, action, detail_json, state, created_at) VALUES ('ap1','user-a','t1','bot-a','allternit','update_issue','{}','pending',?1)", params![ago(2)]).unwrap();
+            let d = ReadyDraft {
+                approval_id: Some("ap1"),
+                ..draft("Assign ALT-218", None)
+            };
+            let (rid, _) = insert_ready_action(&c, "user-a", &d).unwrap();
+            let ids: Vec<_> = collect(&c, "user-a", 30)
+                .unwrap()
+                .iter()
+                .map(|i| i["id"].as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(ids, [format!("ready:{rid}")]);
+            rid
+        };
+        let app = needs_router().with_state(st.clone());
+        let (s, _) = call(
+            &app,
+            "user-a",
+            &format!("/inbox/ready:{rid}/dismiss"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let c = st.db.connect().unwrap();
+        let ids: Vec<_> = collect(&c, "user-a", 30)
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(ids, ["approval:ap1"]);
     }
 }

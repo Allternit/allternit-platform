@@ -29,7 +29,9 @@ struct ListQuery {
     #[serde(rename = "type")]
     item_type: Option<String>,
     limit: Option<i64>,
-    /// `needs_you` returns only the aggregated owner inbox (`needsYou`).
+    /// `needs_you` returns only the aggregated owner inbox (`needsYou`); `ready` returns
+    /// the Ready for you drafts and their counts (`inbox_needs::ready_response`). Any other
+    /// value answers the full list, as before.
     scope: Option<String>,
     /// How long an inbound message may sit before it counts as unanswered.
     minutes: Option<i64>,
@@ -95,6 +97,18 @@ async fn list_inbox(
             StatusCode::OK,
             Json(json!({"needsYou": needs_you, "needsYouCount": needs_you.len()})),
         );
+    }
+    if params.scope.as_deref() == Some("ready") {
+        return match crate::inbox_needs::ready_response(&conn, &user.user_id, needs_you) {
+            Ok(v) => (StatusCode::OK, Json(v)),
+            Err(e) => {
+                tracing::error!("inbox: ready scope failed: {e}");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"items": [], "ready": {"count": 0, "newestSeq": 0, "seenSeq": 0}})),
+                )
+            }
+        };
     }
 
     let limit = params.limit.unwrap_or(50);
@@ -253,6 +267,16 @@ async fn create_inbox(
         }
     };
 
+    // Ready drafts get their seq and a checked card only from `inbox_needs::insert_ready_action`.
+    if body.item_type == crate::inbox_needs::READY_KIND {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "ready_action items are written by the ready scan",
+                "code": "RESERVED_TYPE"
+            })),
+        );
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let metadata_str = body.metadata.map(|m| m.to_string());
 
