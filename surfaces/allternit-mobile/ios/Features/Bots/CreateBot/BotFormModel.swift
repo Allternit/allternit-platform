@@ -60,8 +60,10 @@ final class BotFormModel: ObservableObject {
     // Computer & runtime
     @Published var desktopEnabled = true
     @Published var desktopPresetId = "small"
-    /// Empty until the user picks one: there is no default brain.
+    /// Starts empty; `applyDefaultBrainIfNeeded` fills Allternit Cloud's first listed brain once the catalog loads.
     @Published var brainMode = ""
+    /// Set when Create is tapped with no brain: only then does the form show its red line.
+    @Published var brainErrorShown = false
     @Published var harnessId = "codex"
     @Published var nativeSessionId = ""
     @Published var uhpHarnessId = ""
@@ -130,7 +132,7 @@ final class BotFormModel: ObservableObject {
     var nameValid: Bool { displayName.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 }
     var derivedHandle: String { Self.deriveHandle(displayName) }
     var canSave: Bool {
-        nameValid && !saving && !look.busy && !look.blocked && !loading && loadError == nil && (isEditing || !brainMissing)
+        nameValid && !saving && !look.busy && !look.blocked && !loading && loadError == nil
     }
     /// Create asks the user to pick a brain: a mode, and for Allternit cloud a model.
     var brainMissing: Bool {
@@ -283,6 +285,24 @@ final class BotFormModel: ObservableObject {
             provider = ""
             modelId = ""
         }
+    }
+
+    /// N16: a new bot starts on Allternit Cloud with its default brain, so Create is enabled.
+    /// If the catalog has no Cloud brain yet, nothing changes and the form stays neutral.
+    func applyDefaultBrainIfNeeded() {
+        guard !isEditing, brainMode.isEmpty, !layersEdited else { return }
+        let pick = ModelStore.shared.automationModels
+            .filter { !$0.isHidden && $0.provider == "allternit" }
+            .sorted { ($0.isDefault ? 0 : 1, $0.rank ?? 999) < ($1.isDefault ? 0 : 1, $1.rank ?? 999) }
+            .first
+        guard let m = pick else { return }
+        let brain: [String: JSONValue] = [
+            "runtime": .string("allternit"),
+            "modelRef": .object(["providerID": .string(m.provider), "modelID": .string(m.shortName)]),
+            "access": .string(BrainAccess.credits.rawValue),
+        ]
+        readLayers(brain: RuntimeRegistry.resolveRuntime(brain, in: RuntimeRegistryStore.shared.runtimes))
+        storedBrain = brain
     }
 
     /// "Codex · GPT-5" for the form's summary row.
@@ -635,9 +655,10 @@ final class BotFormModel: ObservableObject {
 
     /// Create bot: the bot, a template's routines (paused), the avatar asset. The caller opens its chat.
     func create() async -> BotSetupOutcome? {
+        // N16: Create stays tappable with no brain; the tap is what shows the red line.
+        if brainMissing { error = "Pick a brain first."; brainErrorShown = true; return nil }
         guard canSave, !uhpMissing else {
             if uhpMissing { error = "Add the UHP harness id, or pick another brain." }
-            else if brainMissing { error = "Pick a brain first." }
             return nil
         }
         saving = true
