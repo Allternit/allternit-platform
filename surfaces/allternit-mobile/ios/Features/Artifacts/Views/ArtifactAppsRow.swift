@@ -2,29 +2,36 @@ import SwiftUI
 import UIKit
 
 /// "Your apps" shelf on the Artifacts page (web src/views/library/parts/YourAppsRow.tsx;
-/// look R2-C-phone.png): a dashed "Make an app" card first (starts App mode), then
-/// one card per app from the apps shelf client. Artifact apps read
-/// "Updated <time> · shared with a link / private" from the artifact list; vendor
-/// rows keep their provenance. States: loading, error with Retry, empty (the Make
-/// card alone). Signed out hides the row.
+/// look R2-C-phone.png): one card per app from the apps shelf client. Artifact
+/// apps read "Updated <time> · shared with a link / private" from the artifact
+/// list; vendor rows keep their provenance. States: loading, error with Retry;
+/// with no apps the row hides, since "Make an app" (MakeAnAppView) sits above
+/// it (FEEDBACK 71 replaced the dashed Make card with that hero). Signed out
+/// hides the row.
 struct ArtifactAppsRow: View {
     @ObservedObject var model: AppsShelfModel
     /// updated date and visibility by artifact id, from the artifact list.
     let meta: [String: (updated: Date?, visibility: String)]
-    let busy: Bool
-    let onMakeApp: () -> Void
     let onOpen: (AppsShelfRow) -> Void
 
     private static let cardWidth: CGFloat = 232
 
     var body: some View {
+        // A real container (an empty Group never runs .task), so the shelf
+        // loads even while it is hidden (no apps yet).
+        VStack(alignment: .leading, spacing: 0) {
+            if !model.loaded || model.failure != nil || !model.yours.isEmpty { shelf }
+        }
+        .task { await model.refresh() }
+    }
+
+    private var shelf: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Your apps")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(Color("TextTertiary"))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    makeCard
                     if !model.loaded && model.failure == nil {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(Color("FillNeutral"))
@@ -45,32 +52,6 @@ struct ArtifactAppsRow: View {
                 .accessibilityLabel("Couldn’t load your apps. \(failure)")
             }
         }
-        .task { await model.refresh() }
-    }
-
-    private var makeCard: some View {
-        Button(action: onMakeApp) {
-            HStack(spacing: 12) {
-                Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color("TextPrimary"))
-                    .frame(width: 34, height: 34)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color("FillNeutral")))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Make an app").font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextPrimary"))
-                    Text("Describe it, Gizzi builds it").font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .frame(width: Self.cardWidth, height: 64)
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color("BorderStrong"), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(busy)
-        .accessibilityLabel("Make an app")
     }
 
     private func appCard(_ row: AppsShelfRow) -> some View {
