@@ -90,8 +90,9 @@ struct ProjectMessage: Decodable, Identifiable, Hashable, Sendable {
         // `working` / `action` messages may carry no text.
         text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
         createdAt = (try? c.decodeIfPresent(String.self, forKey: .createdAt)) ?? ""
-        kind = try? c.decodeIfPresent(String.self, forKey: .kind)
         payload = try? c.decodeIfPresent(ProjectMessagePayload.self, forKey: .payload)
+        // The API writes the kind inside the payload; accept a top-level one too.
+        kind = payload?.kind ?? (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? nil
         // Typed payloads decode only for their own kind; a failure leaves nil.
         switch kind {
         case "working": working = try? c.decodeIfPresent(ProjectWorkingPayload.self, forKey: .payload)
