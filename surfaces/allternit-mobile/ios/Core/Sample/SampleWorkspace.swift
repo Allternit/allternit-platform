@@ -17,6 +17,7 @@ enum SampleWorkspace {
     static let isEnabled: Bool = {
         #if DEBUG
         launchArgumentEnabled(LaunchArgument.sampleWorkspace)
+            || launchArgumentEnabled(LaunchArgument.openBotDetail)
         #else
         false
         #endif

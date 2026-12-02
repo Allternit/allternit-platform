@@ -139,6 +139,11 @@ struct ComposerView: View {
     /// so Home and Bots never showed "◆ Agent mode ⌃". Its own key: the old
     /// one was written while the band started folded and is never read.
     @State private var launchDeckFolded = UserDefaults.standard.bool(forKey: launchDeckFoldedKey)
+    /// The bottom deck is collapsed to its thin handle (item 88). Remembered
+    /// per host (Home, a chat thread, a bot chat); the handle always shows, so
+    /// the deck is never unreachable. Loaded in onAppear (the host key reads
+    /// the bot environment).
+    @State private var deckCollapsed = false
     /// The Runtime·Brain chip's width: the gap it leaves in the top border.
     @State private var chipWidth: CGFloat = 0
     /// One of the deck's sheets is up: keeps the band open under it.
@@ -178,6 +183,18 @@ struct ComposerView: View {
     /// coming back.
     private var deckBandOpen: Bool {
         deck != .none
+    }
+
+    /// Where the collapse choice is remembered: one key per host.
+    private var deckCollapsedKey: String {
+        let host = chatBot != nil ? "bot" : (deck == .full ? "launch" : "chat")
+        return "allternit.composer.deckCollapsed.v1.\(host)"
+    }
+
+    private func setDeckCollapsed(_ collapsed: Bool) {
+        Haptics.selection()
+        UserDefaults.standard.set(collapsed, forKey: deckCollapsedKey)
+        withAnimation(reduceMotion ? nil : Motion.deck) { deckCollapsed = collapsed }
     }
 
     private var forcedDeckOpen: Bool {
@@ -308,7 +325,7 @@ struct ComposerView: View {
                             // rest pill has no tools button to bring it back.
                             // Folding is the tools button's job (item 64).
                             guard next, !deckBandOpen else { return }
-                            setDeckFolded(false)
+                            if deckCollapsed { setDeckCollapsed(false) }
                         }
                 )
 
@@ -316,7 +333,8 @@ struct ComposerView: View {
                 ComposerDeckBand(
                     variant: deck, inputText: $inputText, sessionKind: artifactKind,
                     onAllArtifacts: onAllArtifacts, onSheetActive: { deckSheetActive = $0 },
-                    onTemplates: onTemplates, border: trayBorder
+                    onTemplates: onTemplates, border: trayBorder,
+                    collapsed: deckCollapsed, onToggleCollapse: { setDeckCollapsed(!deckCollapsed) }
                 )
                     .zIndex(0)
                     .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
@@ -330,6 +348,8 @@ struct ComposerView: View {
             .environment(\.deckShellDrawn, decked)
         }
         .animation(reduceMotion ? nil : Motion.deck, value: deckBandOpen || forcedDeckOpen)
+        .animation(reduceMotion ? nil : Motion.deck, value: deckCollapsed)
+        .onAppear { deckCollapsed = UserDefaults.standard.bool(forKey: deckCollapsedKey) }
         .animation(reduceMotion ? nil : DeckMotion.animation, value: deck)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: dictation.isRecording)
         .onChange(of: dictation.isRecording) { _, recording in
@@ -679,6 +699,9 @@ struct ComposerView: View {
         HStack(spacing: 6) {
             if showsAttach { plusButton(size: 44) }
             // Permission (Auto · Ask · Read-only) lives in the + sheet (C2).
+            if deck != .none, !isTerminal {
+                toolsButton
+            }
             // Play lives in the + sheet now; the button stays mounted, hidden.
             gamesButton
                 .opacity(0)
@@ -690,6 +713,20 @@ struct ComposerView: View {
 
             sendSlot
         }
+    }
+
+    /// Collapses or expands the bottom deck (item 88). Collapsed, the deck
+    /// leaves its thin handle, which also reopens it at rest.
+    private var toolsButton: some View {
+        Button { setDeckCollapsed(!deckCollapsed) } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(Color("TextSecondary"))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(deckCollapsed ? "Tools" : "Hide tools")
     }
 
     /// Play (the waiting games): beside Tools when expanded, hidden at rest.
