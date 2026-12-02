@@ -124,7 +124,7 @@ An app can send context back with `ui/update-model-context`. It is added to your
 
 The same card goes to Slack, Teams, Discord, Telegram and WhatsApp as a native card. See [Messaging channels](/guides/messaging-channels). An app never draws inside a channel; it becomes an **Open in Allternit** button.
 
-Your connected apps can also show these cards in Claude and ChatGPT through the Allternit connector at mcp.allternit.com. The connector serves a card as a `ui://` resource, and the server re-checks your sign-in on every write, so a button there is as strict as one in Allternit. The tools are `list_answer_cards`, `show_answer_card` and an app-only `run_card_action`. A button that changes something asks Allow or Cancel first and needs the `connectors:use` scope. See [Let your connected bots use your bot's phone](/guides/connected-bots-use-your-phone#answer-cards-in-claude-and-chatgpt).
+Your connected apps can also show these cards in other AI apps that host MCP Apps, through the Allternit connector at mcp.allternit.com. The connector serves a card as a `ui://` resource, and the server re-checks your sign-in on every write, so a button there is as strict as one in Allternit. The tools are `list_answer_cards`, `show_answer_card` and an app-only `run_card_action`. A button that changes something asks Allow or Cancel first and needs the `connectors:use` scope. See [Let your connected bots use your bot's phone](/guides/connected-bots-use-your-phone).
 
 ## How long answers are laid out
 

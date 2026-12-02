@@ -159,6 +159,8 @@ for (const mdxPath of collectMdxFiles(DOCS_DIR)) {
       if (['code/teleport.mdx', 'api/teleports.mdx'].some((p) => mdxPath.endsWith(p))) continue;
       // CLI brain pages name the subscription CLIs and their model ids (claude-cli/…, codex-cli/…).
       if (['cli/models.mdx', 'cli/output.mdx', 'cli/keyboard-shortcuts.mdx', 'cli/continue-anywhere.mdx', 'architecture/live-terminal-sessions.mdx'].some((p) => mdxPath.endsWith(p))) continue;
+      // Project Delegate names its worker kinds: terminal agents and vendor agents by their CLI or vendor.
+      if (['guides/project-delegate.mdx', 'guides/project-coordination.mdx'].some((p) => mdxPath.endsWith(p))) continue;
       // Factory swarms and commands run named CLI agents as workers.
       if (['factory/swarms.mdx', 'factory/commands.mdx'].some((p) => mdxPath.endsWith(p))) continue;
       // The chat composer explains which installed CLI brains ask questions with the same card.

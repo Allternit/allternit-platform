@@ -926,6 +926,7 @@ mod tests {
         sqlx::raw_sql(include_str!("../../migrations_pg/141_plan_threads.sql")).execute(&state.db).await.expect("141 applies");
         sqlx::raw_sql(include_str!("../../migrations_pg/149_account_projects.sql")).execute(&state.db).await.expect("149 applies");
         sqlx::raw_sql(include_str!("../../migrations_pg/149_account_projects.sql")).execute(&state.db).await.expect("149 re-applies");
+        sqlx::raw_sql(include_str!("../../migrations_pg/172_account_project_sharing.sql")).execute(&state.db).await.expect("172 applies");
         let db = state.db.clone();
         (routes().with_state(state), db)
     }
@@ -1036,6 +1037,7 @@ mod tests {
         let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
         sqlx::raw_sql(include_str!("../../migrations_pg/141_plan_threads.sql")).execute(&state.db).await.expect("141 applies");
         sqlx::raw_sql(include_str!("../../migrations_pg/149_account_projects.sql")).execute(&state.db).await.expect("149 applies");
+        sqlx::raw_sql(include_str!("../../migrations_pg/172_account_project_sharing.sql")).execute(&state.db).await.expect("172 applies");
         let db = state.db.clone();
         let router = routes().merge(crate::routes::plan_threads::routes()).with_state(state);
         let plan = router.clone();

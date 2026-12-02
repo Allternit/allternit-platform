@@ -90,7 +90,7 @@ The tool result carries `metadata.mcpScript`. Older fields (`script`, `lang`, `s
 
 A client shows success only for `completed` (run) or `succeeded` (call). Any other or unknown value is shown as not completed. Metadata without `status` keeps the old meaning of `ok`.
 
-When a CLI brain (Claude Code, Codex and others) runs a session, `mcp_script` is offered to it through the session's tool broker only when two or more script tools are connected. Code Mode governs the calls made through that broker. Tools the CLI runs natively follow the CLI's own permission mode, and Gizzi logs that mode for each launch.
+When a CLI brain runs a session, `mcp_script` is offered to it through the session's tool broker only when two or more script tools are connected. Code Mode governs the calls made through that broker. Tools the CLI runs natively follow the CLI's own permission mode, and Gizzi logs that mode for each launch.
 
 ## Related pages
 
