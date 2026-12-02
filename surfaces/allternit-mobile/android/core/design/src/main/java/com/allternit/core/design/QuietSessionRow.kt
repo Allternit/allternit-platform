@@ -173,19 +173,20 @@ object SessionCardChips {
     }
 }
 
-/** The runtime's logo (Gizzi's mascot), or its initial on a soft tile. */
+/** The runtime's official logo (Gizzi's mascot for Gizzi), else a neutral glyph on a white tile with a hairline ring. Never a letter. */
 @Composable
 fun SessionRuntimeMark(runtime: String?, size: androidx.compose.ui.unit.Dp = 24.dp) {
     val c = AllternitTheme.colors
-    Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(c.bgTertiary).clearAndSetSemantics { },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (runtime?.lowercase() == "gizzi") {
+    if (runtime?.lowercase() == "gizzi") {
+        val shape = RoundedCornerShape(size * 0.24f)
+        Box(
+            Modifier.size(size).clip(shape).background(androidx.compose.ui.graphics.Color.White).border(1.dp, c.borderSubtle, shape).clearAndSetSemantics { },
+            contentAlignment = Alignment.Center,
+        ) {
             androidx.compose.foundation.Image(painterResource(R.drawable.gizzi_mascot), contentDescription = null, modifier = Modifier.size(size * 0.76f))
-        } else {
-            Text((runtime ?: "chat").take(1).uppercase(), color = c.textSecondary, fontSize = (size.value * 0.5f).sp, fontWeight = FontWeight.SemiBold)
         }
+    } else {
+        Box(Modifier.clearAndSetSemantics { }) { ProviderLogoMark(runtime ?: "", size) }
     }
 }
 
