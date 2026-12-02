@@ -39,7 +39,7 @@ Env names are namespaced (`ALLTERNIT_<CHANNEL>_*`). The old bare names (`APP_ID`
 
 ## Slack (about 15 minutes; Marketplace review optional)
 
-- Portal: https://api.slack.com/apps, Create New App, From a manifest, paste `docs/channel-apps/slack-app-manifest.json` (events, `/allternit` command, OAuth redirect and scopes including `files:write` (bots send files) and `files:read` (files people share are kept in their Allternit files) are in it; interactivity is off because the cloud has no block-action handler yet).
+- Portal: https://api.slack.com/apps, Create New App, From a manifest, paste `docs/channel-apps/slack-app-manifest.json` (events, `/allternit` command, OAuth redirect and scopes including `files:write` (bots send files) and `files:read` (files people share are kept in their Allternit files) are in it; interactivity is on, request URL `https://api.allternit.com/api/v1/channels/slack/interactivity`, so card buttons reach the cloud; an app created before this change needs the manifest pasted again (App Manifest, Save) so Slack starts sending presses).
 - Basic Information: copy Client ID, Client Secret, Signing Secret. Manage Distribution: activate public distribution so other workspaces can install.
 - Keychain fields: `client_id`, `client_secret`, `signing_secret`; optional `bot_token` (a test install's `xoxb-` token) lets setup.mjs run `auth.test`.
 - Env: `ALLTERNIT_SLACK_CLIENT_ID`, `ALLTERNIT_SLACK_CLIENT_SECRET`, `ALLTERNIT_SLACK_SIGNING_SECRET`.
