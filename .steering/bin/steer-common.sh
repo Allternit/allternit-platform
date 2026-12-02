@@ -9,6 +9,9 @@ steer_parse_payload() {
   STEER_CWD=$(printf '%s' "$payload" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("cwd",""))' 2>/dev/null)
   STEER_SESSION_ID=$(printf '%s' "$payload" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("session_id","unknown"))' 2>/dev/null)
   STEER_SESSION_ID=$(printf '%s' "${STEER_SESSION_ID:-unknown}" | tr -cd 'A-Za-z0-9_-')
+  # Claude Code and Codex set stop_hook_active when this stop was already
+  # blocked once by a Stop hook; a hook that blocks again loops forever.
+  STEER_STOP_ACTIVE=$(printf '%s' "$payload" | python3 -c 'import json,sys; print("1" if json.load(sys.stdin).get("stop_hook_active") else "")' 2>/dev/null)
   # Fallback: some CLIs' payloads omit cwd; hook commands run in the session dir.
   [ -n "$STEER_CWD" ] || STEER_CWD="$PWD"
 }
