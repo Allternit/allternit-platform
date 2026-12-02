@@ -133,47 +133,75 @@ struct SessionOverviewView: View {
         }
     }
 
+    private var searchOpen: Bool { searching || !query.isEmpty }
+
+    /// The window's top safe-area inset: the overview is a full-screen cover,
+    /// so the docking title's layer starts at the status bar and the header
+    /// row (44 pt) sits right under it (same setup as Bot sessions).
+    private var windowSafeTop: CGFloat {
+        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
+    }
+
+    /// Room the scroll keeps above its content for the row drawn over it.
+    private var headerRoom: CGFloat {
+        if select.selecting { return 52 }
+        return searchOpen ? 0 : PhoneHeaderMetrics.barHeight + 4
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .bottom) {
+            // FEEDBACK 47: the dot-word block title (SESSIONS, CODE...) docks
+            // into the header row, 12 pt after ‹, as the list scrolls, and
+            // stops left of the capsule (same as Code sessions / Bot sessions).
+            DockingTitleScrollView(title: title,
+                                   chrome: .overlay(barCenter: windowSafeTop + PhoneHeaderMetrics.barHeight / 2,
+                                                    leading: CodeGlassRoundButton.dockLeading)) {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("\(shown.count) \(select.view == .archived ? "ARCHIVED" : (select.view == .pinned ? "PINNED" : "OPEN"))")
+                            .font(.system(size: 12, weight: .semibold))
+                            .tracking(0.72)
+                            .foregroundColor(Color("TextTertiary"))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    content
+                        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: shown.map(\.id))
+                }
+                // The scroll insets its content 14 pt; the cards keep their own 16 pt.
+                .padding(.horizontal, -14)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: headerRoom) }
+            .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
+            .scrollDismissesKeyboard(.interactively)
+            if select.selecting {
+                selectBar
+            } else {
+                PhoneNewPill(title: newLabel, hidden: barHidden, action: onNew)
+            }
+        }
+        .tracksScrollForHide($barHidden)
+        .overlay(alignment: .top) {
             if select.selecting {
                 selectHeader
-            } else {
-                // ‹ back, the title, and the capsule (Search · Filter · View).
-                // The top search field takes this row's place while open.
-                if !(searching || !query.isEmpty) {
-                    PhoneHeader(title: title, sectionStyle: true, leading: {
-                        PhoneBackButton(label: "Back") { dismiss() }
-                    }) {
-                        PhoneHeaderCapsule {
-                            PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search \(title.lowercased())") {
-                                searching = true
-                            }
-                            filterMenu
-                            PhoneViewButton(raw: $layoutRaw, fallback: .grid)
+            } else if !searchOpen {
+                // ‹ back and the capsule (Search · Filter · View). No bar fill:
+                // the docked title is drawn behind this row. The top search
+                // field takes this row's place while it is open.
+                HStack(spacing: 8) {
+                    PhoneBackButton(label: "Back") { dismiss() }
+                    Spacer()
+                    PhoneHeaderCapsule {
+                        PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search \(title.lowercased())") {
+                            searching = true
                         }
+                        filterMenu
+                        PhoneViewButton(raw: $layoutRaw, fallback: .grid)
                     }
                 }
+                .padding(.horizontal, 12)
             }
-            HStack {
-                Text("\(shown.count) \(select.view == .archived ? "ARCHIVED" : (select.view == .pinned ? "PINNED" : "OPEN"))")
-                    .font(.system(size: 12, weight: .semibold))
-                    .tracking(0.72)
-                    .foregroundColor(Color("TextTertiary"))
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            ZStack(alignment: .bottom) {
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(.spring(response: 0.35, dampingFraction: 0.86), value: shown.map(\.id))
-                if select.selecting {
-                    selectBar
-                } else {
-                    PhoneNewPill(title: newLabel, hidden: barHidden, action: onNew)
-                }
-            }
-            .tracksScrollForHide($barHidden)
         }
         .phoneTopSearch(active: $searching, query: $query, placeholder: "Search \(title.lowercased())")
         .onChange(of: shown.map(\.id)) { _, ids in
@@ -271,7 +299,9 @@ struct SessionOverviewView: View {
     @ViewBuilder
     private var content: some View {
         if !store.hasLoaded && store.isLoading {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 80)
         } else if shown.isEmpty {
             VStack(spacing: 8) {
                 EmptyArt(kind: .search, size: .panel)
@@ -281,42 +311,38 @@ struct SessionOverviewView: View {
                     .multilineTextAlignment(.center)
             }
             .padding(.horizontal, 32)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.vertical, 48)
+            .frame(maxWidth: .infinity)
         } else {
             switch layout {
             case .list:
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        ForEach(shown) { session in
-                            sessionCard(session, layout: .list)
-                                .onTapGesture { if editingId != session.id { tap(session) } }
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
+                LazyVStack(spacing: 10) {
+                    ForEach(shown) { session in
+                        sessionCard(session, layout: .list)
+                            .onTapGesture { if editingId != session.id { tap(session) } }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    .padding(.top, 4)
-                    .padding(.bottom, 96)
-                    .reportsScrollOffset()
                 }
+                .padding(.top, 4)
+                .padding(.bottom, 96)
             case .grid:
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        ForEach(shown) { session in
-                            sessionCard(session, layout: .grid)
-                                .onTapGesture { if editingId != session.id { tap(session) } }
-                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                        }
+                // 2 columns, 16 inset, 12 gap, 200 tall (PLAN-1130 decision 1).
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(shown) { session in
+                        sessionCard(session, layout: .grid)
+                            .onTapGesture { if editingId != session.id { tap(session) } }
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 96)
-                    .reportsScrollOffset()
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 96)
             case .deck:
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
                         ForEach(shown) { session in
                             sessionCard(session, layout: .deck)
-                                .frame(width: OverviewDeck.width, height: OverviewDeck.height)
+                                .frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight)
                                 .onTapGesture { if editingId != session.id { tap(session) } }
                                 .offset(y: swipeId == session.id ? swipeOffset : 0)
                                 .opacity(swipeId == session.id ? Double(1 + swipeOffset / 400) : 1)
@@ -326,9 +352,10 @@ struct SessionOverviewView: View {
                     .scrollTargetLayout()
                     .padding(.horizontal, 24)
                     .padding(.top, 8)
-                    .padding(.bottom, 96)
+                    .padding(.bottom, 24)
                 }
                 .scrollTargetBehavior(.viewAligned)
+                .padding(.bottom, 72)
             }
         }
     }
@@ -355,16 +382,36 @@ struct SessionOverviewView: View {
     private func sessionCard(_ session: AgentSession, layout: Layout) -> some View {
         HStack(spacing: 10) {
             if select.selecting { checkbox(session) }
-            SessionCardView(
-                model: cardModel(session),
-                layout: layout,
-                working: store.isStreaming(session.id),
-                accent: Self.coral,
-                title: { titleView(session, size: layout == .deck ? 15.5 : 15, weight: .semibold, lines: 2) },
-                menu: {
-                    if editable { moreMenu(session, deck: layout == .deck) }
-                }
-            )
+            if layout == .list {
+                SessionCardView(
+                    model: cardModel(session),
+                    layout: layout,
+                    working: store.isStreaming(session.id),
+                    accent: Self.coral,
+                    title: { titleView(session, size: 15, weight: .semibold, lines: 2) },
+                    menu: {
+                        if editable { moreMenu(session, deck: false) }
+                    }
+                )
+            } else {
+                // FEEDBACK 45: Grid and Deck show the session's latest lines
+                // as a mini chat, never a blank "No output yet" card.
+                let working = store.isStreaming(session.id)
+                SessionChatCard(
+                    sessionId: session.id,
+                    version: session.updatedAt,
+                    mode: mode,
+                    time: ShellSessionsStore.relativeTime(ShellSessionsStore.timestamp(of: session)),
+                    dot: working ? Self.coral : (store.isUnread(session) ? Color("AccentPrimary") : nil),
+                    working: working,
+                    deck: layout == .deck,
+                    accent: Self.coral,
+                    title: { titleView(session, size: 15, weight: .semibold, lines: 2) },
+                    menu: {
+                        if editable { moreMenu(session, deck: layout == .deck) }
+                    }
+                )
+            }
         }
         .sessionHold(id: session.id, title: session.displayTitle, actions: holdActions(session))
         .padding(.horizontal, layout == .list ? 16 : 0)
