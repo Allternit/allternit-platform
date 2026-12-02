@@ -289,6 +289,11 @@ struct ChatContentView: View {
     var composerTopDeck: AnyView? = nil
     /// The composer's hint in place of "Reply…" ("Message Goldie…").
     var composerPlaceholder: String? = nil
+    /// A bot thread's stage (face, status, Needs you, Plan): the first rows of
+    /// the one transcript scroll, so it scrolls with the page.
+    var transcriptHeader: AnyView? = nil
+    /// The stage already shows cards: no empty-chat hint under them.
+    var hidesStageHint: Bool = false
     /// The artifact session this chat belongs to. Its context and composer come
     /// from the session, never from what's picked on the home screen.
     var artifactStudio: ArtifactStudioSession? = nil
@@ -678,6 +683,7 @@ struct ChatContentView: View {
             ScrollViewReader { scrollProxy in
                 ScrollView {
                     LazyVStack(spacing: 20) {
+                        if let transcriptHeader { transcriptHeader }
                         let runHosts = isTerminal ? [:] : phoneRunHosts
                         if viewModel.messages.isEmpty {
                             if isTerminal {
@@ -692,9 +698,11 @@ struct ChatContentView: View {
                             } else if let artifactStudio {
                                 ArtifactSessionEmptyState(kind: artifactStudio.kind)
                                     .padding(.top, 60)
+                            } else if transcriptHeader != nil && hidesStageHint {
+                                EmptyView()
                             } else {
                                 ChatLaunchGreeting()
-                                    .padding(.top, 60)
+                                    .padding(.top, transcriptHeader != nil ? 0 : 60)
                             }
                         } else {
                             if !isTerminal, let parts = AnswerRoom.split(viewModel.messages, anchor: answerAnchorId) {
@@ -736,7 +744,11 @@ struct ChatContentView: View {
                     .padding(.vertical, 16)
                     .keyboardTapOffPage()
                 }
-                .scrollDismissesKeyboard(.interactively)
+                // A thread with a stage above it scrolls from the start, and the
+                // keyboard rising moves that offset: .interactively read it as a
+                // drag and put the keyboard away at once. .immediately waits for
+                // the reader's own drag.
+                .scrollDismissesKeyboard(.immediately)
                 .background(GeometryReader { Color.clear.preference(key: AnswerRoomViewportKey.self, value: $0.size.height) })
                 .onPreferenceChange(AnswerRoomViewportKey.self) { answerViewport = $0 }
                 .onPreferenceChange(AnswerRoomTurnHeightKey.self) { answerTurnHeight = $0 }

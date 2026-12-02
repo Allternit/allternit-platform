@@ -226,59 +226,10 @@ struct BotChatSessionView: View {
     private var chat: some View {
         if let sessionId {
             VStack(spacing: 0) {
-                if onStage {
-                    // Many cards: the stage scrolls on its own and leaves room
-                    // for the chat, instead of pushing the header off screen.
-                    ViewThatFits(in: .vertical) {
-                        BotChatStage(
-                            bot: bot,
-                            statusLine: stageStatus,
-                            working: status.isWorking(for: bot.id) || viewModel.isStreaming,
-                            needs: store.threads(for: bot.id).filter { $0.group == "waiting" && $0.currentSessionId != sessionId },
-                            suggestions: store.threads(for: bot.id).filter { $0.status == "proposed" },
-                            onOpen: { open($0) },
-                            onApprove: { act($0, .approve) },
-                            onDecline: { act($0, .decline) },
-                            onHandoff: { text, files in viewModel.sendMessage(text, attachments: files) },
-                            onDock: dock,
-                            sessionId: sessionId,
-                            liveSteps: viewModel.isStreaming
-                                ? BotStageLiveModel.liveSteps(viewModel.messages.last { $0.role == "assistant" })
-                                : [],
-                            onStop: viewModel.isStreaming ? { viewModel.stopStreaming() } : nil,
-                            // Take over: the bot's computer, as the web opens its computer pane.
-                            onTakeOver: { navigator.open(.botComputer(bot.id)) }
-                        )
-                        ScrollView(showsIndicators: false) {
-                            BotChatStage(
-                                bot: bot,
-                                statusLine: stageStatus,
-                                working: status.isWorking(for: bot.id) || viewModel.isStreaming,
-                                needs: store.threads(for: bot.id).filter { $0.group == "waiting" && $0.currentSessionId != sessionId },
-                                suggestions: store.threads(for: bot.id).filter { $0.status == "proposed" },
-                                onOpen: { open($0) },
-                                onApprove: { act($0, .approve) },
-                                onDecline: { act($0, .decline) },
-                                onHandoff: { text, files in viewModel.sendMessage(text, attachments: files) },
-                                onDock: dock,
-                                sessionId: sessionId,
-                                liveSteps: viewModel.isStreaming
-                                    ? BotStageLiveModel.liveSteps(viewModel.messages.last { $0.role == "assistant" })
-                                    : [],
-                                onStop: viewModel.isStreaming ? { viewModel.stopStreaming() } : nil,
-                                // Take over: the bot's computer, as the web opens its computer pane.
-                                onTakeOver: { navigator.open(.botComputer(bot.id)) }
-                            )
-                        }
-                    }
-                    .frame(maxHeight: UIScreen.main.bounds.height * 0.58)
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.2, anchor: .top).combined(with: .opacity),
-                        removal: .scale(scale: 0.15, anchor: .top).combined(with: .opacity)
-                    ))
-                }
                 ChatContentView(sessionId: sessionId, viewModel: viewModel,
-                                composerTopDeck: AnyView(deck), composerPlaceholder: placeholder)
+                                composerTopDeck: AnyView(deck), composerPlaceholder: placeholder,
+                                transcriptHeader: onStage ? AnyView(stage(sessionId: sessionId)) : nil,
+                                hidesStageHint: stageHasCards(sessionId: sessionId))
                     .environment(\.chatBot, bot)
                     .environment(\.chatBotOnStage, onStage)
                     .environment(\.chatBotOpen, { other in navigator.open(.chat(botId: other.id, sessionId: nil)) })
@@ -326,6 +277,38 @@ struct BotChatSessionView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// The bot's stage: hero, status, Needs you, Plan. It is the top of the
+    /// chat's own scroll, so the plan shows in full and scrolls with the page.
+    private func stage(sessionId: String) -> some View {
+        BotChatStage(
+            bot: bot,
+            statusLine: stageStatus,
+            working: status.isWorking(for: bot.id) || viewModel.isStreaming,
+            needs: store.threads(for: bot.id).filter { $0.group == "waiting" && $0.currentSessionId != sessionId },
+            suggestions: store.threads(for: bot.id).filter { $0.status == "proposed" },
+            onOpen: { open($0) },
+            onApprove: { act($0, .approve) },
+            onDecline: { act($0, .decline) },
+            onHandoff: { text, files in viewModel.sendMessage(text, attachments: files) },
+            onDock: dock,
+            sessionId: sessionId,
+            liveSteps: viewModel.isStreaming
+                ? BotStageLiveModel.liveSteps(viewModel.messages.last { $0.role == "assistant" })
+                : [],
+            onStop: viewModel.isStreaming ? { viewModel.stopStreaming() } : nil,
+            // Take over: the bot's computer, as the web opens its computer pane.
+            onTakeOver: { navigator.open(.botComputer(bot.id)) }
+        )
+    }
+
+    /// Needs-you, suggestions or a plan are showing: the empty-chat hint stays out.
+    private func stageHasCards(sessionId: String) -> Bool {
+        let threads = store.threads(for: bot.id)
+        if threads.contains(where: { ($0.group == "waiting" && $0.currentSessionId != sessionId) || $0.status == "proposed" }) { return true }
+        let thread = threads.first { $0.currentSessionId == sessionId }
+        return !BotStageLiveModel.visibleSteps(thread?.todo).isEmpty
     }
 
     /// Under the bot on its stage: what it is doing, or nothing when idle.
@@ -525,7 +508,6 @@ struct BotChatSessionView: View {
         .padding(.top, 4)
         .padding(.bottom, 6)
         .overlay(alignment: .bottom) { folderLabel.offset(y: 14).allowsHitTesting(false) }
-        .background { BotWashedBackground(color: .some(colors.hex(for: bot))).ignoresSafeArea(edges: .top) }
     }
 
     private var botChip: some View {
