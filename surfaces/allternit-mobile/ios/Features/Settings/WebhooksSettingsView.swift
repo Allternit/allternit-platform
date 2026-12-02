@@ -18,6 +18,8 @@ struct WebhooksSettingsView: View {
     @StateObject private var hubStore = AgentHubStore.shared
 
     @State private var searchText = ""
+    /// The top search field is open (item 51).
+    @State private var searching = false
     /// Sheet state: nil = hidden, .some(nil) = create, .some(trigger) = edit.
     @State private var editorTrigger: WebhookTrigger? = nil
     @State private var isEditorPresented = false
@@ -124,13 +126,38 @@ struct WebhooksSettingsView: View {
         }
         .navigationTitle("Webhooks")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchText, prompt: "Search triggers")
+        // Item 51 (11-30): the standard top search (Catalog, Bots), not the
+        // system .searchable bar that iOS 26 puts at the bottom of the screen.
+        .phoneTopSearch(active: $searching, query: $searchText, placeholder: "Search triggers")
+        // The docked title stops before the Search + New capsule.
+        .phoneToolbarDock(icons: 2)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(action: startCreate) {
-                    Image(systemName: "plus")
+                HStack(spacing: 8) {
+                    Button {
+                        Haptics.light()
+                        searching = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 17))
+                            .foregroundColor(Color("TextPrimary"))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Search triggers")
+                    Button(action: startCreate) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 17))
+                            .foregroundColor(Color("TextPrimary"))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(bots.isEmpty)
+                    .opacity(bots.isEmpty ? 0.4 : 1)
+                    .accessibilityLabel("Create trigger")
                 }
-                .disabled(bots.isEmpty)
             }
         }
         .refreshable { await store.refresh() }

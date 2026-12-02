@@ -24,7 +24,16 @@ final class MeetingsStore: ObservableObject {
         case signedOut
         case paidPlan
         case forbidden(String)
+        /// The account's `meetings` flag is off (item 55): the sheet says so
+        /// with the reason instead of loading.
+        case disabled(String)
     }
+
+    /// How long the agenda may take before the sheet shows "Couldn't load
+    /// meetings · Retry" (item 55: never a skeleton forever).
+    nonisolated static let loadTimeout: Double = 15
+    /// The reason line under "Meetings isn't on for this account" (same copy as Android MeetingsData.kt).
+    nonisolated static let offReason = "Meetings is turned on per account while it's in preview. Ask your admin, or write to support to have it turned on."
 
     /// The `meetings` flag from `GET /me/flags` (cached so the entry shows
     /// at once on the next launch; a failed read keeps the cached value).
@@ -70,18 +79,22 @@ final class MeetingsStore: ObservableObject {
 
     // MARK: - Flag
 
-    func refreshFlag() async {
+    /// Reads the flag. Returns false when the read failed (the cached value stays).
+    @discardableResult
+    func refreshFlag() async -> Bool {
         #if DEBUG
-        if SampleWorkspace.isEnabled || launchArgumentEnabled("meetings") { isEnabled = true; return }
+        if SampleWorkspace.isEnabled || launchArgumentEnabled("meetings") { isEnabled = true; return true }
         #endif
         guard AuthManager.shared.isSignedIn else {
             setFlag(false)
-            return
+            return true
         }
         do {
             setFlag(try await AccountFlagsClient.shared.string("meetings") != nil)
+            return true
         } catch {
             // Unreachable: keep what we had.
+            return false
         }
     }
 
@@ -114,23 +127,34 @@ final class MeetingsStore: ObservableObject {
     }
 
     private func performLoad(quiet: Bool) async {
-        guard isEnabled else { return }
-        lastLoadedAt = Date()
+        // Item 55 (11-30): with the flag off this used to return with the
+        // phase still .idle, and the sheet drew its skeleton forever. Now
+        // every path ends in a phase the sheet can show.
         guard AuthManager.shared.isSignedIn else {
             phase = .signedOut
             clearRows()
             return
         }
+        if !isEnabled {
+            // The cached flag may be stale: read it once before saying no.
+            if phase != .loaded { phase = .loading }
+            let read = await refreshFlag()
+            guard isEnabled else {
+                clearRows()
+                phase = read
+                    ? .disabled(Self.offReason)
+                    : .failed("We couldn't check whether Meetings is on for your account.")
+                return
+            }
+        }
+        lastLoadedAt = Date()
         if !quiet || phase != .loaded { phase = .loading }
 
         async let settingsLoad: Void = loadSettings()
         async let calendarsLoad: Void = loadConnections()
         async let runnerLoad: Void = loadRunner()
         do {
-            async let nowRows = client.list(range: "now")
-            async let upcomingRows = client.list(range: "upcoming")
-            async let pastRows = client.list(range: "past", limit: 30)
-            let (now, next, done) = try await (nowRows, upcomingRows, pastRows)
+            let (now, next, done) = try await Self.agenda(client, timeout: Self.loadTimeout)
             apply(now: now, upcoming: next, past: done)
             phase = .loaded
             await loadSessions()
@@ -143,12 +167,37 @@ final class MeetingsStore: ObservableObject {
                 // Keep rows already shown on a failed background refresh.
                 if !(quiet && phase == .loaded) { phase = .failed(error.localizedDescription) }
             }
+        } catch is MeetingsLoadTimeout {
+            if !(quiet && phase == .loaded) {
+                phase = .failed("Meetings didn't answer. Check your connection and try again.")
+            }
         } catch {
             if !(quiet && phase == .loaded) { phase = .failed(FriendlyErrorMessage.from(error.localizedDescription)) }
         }
         _ = await (settingsLoad, calendarsLoad, runnerLoad)
         syncSystemSurfaces()
         ensureWatching()
+    }
+
+    /// The three agenda lists, or `MeetingsLoadTimeout` after `timeout` seconds.
+    nonisolated private static func agenda(
+        _ client: MeetingsClient, timeout: Double
+    ) async throws -> ([Meeting], [Meeting], [Meeting]) {
+        try await withThrowingTaskGroup(of: ([Meeting], [Meeting], [Meeting]).self) { group in
+            group.addTask {
+                async let nowRows = client.list(range: "now")
+                async let upcomingRows = client.list(range: "upcoming")
+                async let pastRows = client.list(range: "past", limit: 30)
+                return try await (nowRows, upcomingRows, pastRows)
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                throw MeetingsLoadTimeout()
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw MeetingsLoadTimeout() }
+            return first
+        }
     }
 
     private func clearRows() {
@@ -658,3 +707,6 @@ extension MeetingsWebAuth: ASWebAuthenticationPresentationContextProviding {
         return scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first ?? UIWindow()
     }
 }
+
+/// The agenda took longer than `MeetingsStore.loadTimeout`.
+struct MeetingsLoadTimeout: Error {}
