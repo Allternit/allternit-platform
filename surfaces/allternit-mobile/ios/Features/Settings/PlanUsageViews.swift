@@ -299,22 +299,9 @@ struct UsageNote: View {
 struct UsagePageView: View {
     @ObservedObject private var usage = UsageStore.shared
     @ObservedObject private var plan = AccountPlanStore.shared
-    @ObservedObject private var storefront = StorefrontGate.shared
     @ObservedObject private var auth = AuthManager.shared
-    @State private var isStoreSheetPresented = false
-    /// `windows` + `pace` from `/me/usage`; nil until read or on an old server.
-    @State private var limits: CloudUsageLimits?
-
-    private var cloudWindows: [ProviderLimitWindow] { sortUsageWindows(cloudUsageWindows(usage.snapshot)) }
-    private var limitWindows: [CloudUsageWindow] { sortCloudWindows(limits?.windows ?? []) }
-
-    /// The store sheet or nothing: this page never links out to pay.
-    private var buyRoute: BuyCreditsRoute {
-        BuyCreditsRoute.resolve(
-            storeSellsPacks: storefront.showsStoreButtons(for: .pack),
-            allowsPurchaseLinks: false
-        )
-    }
+    @StateObject private var hybrid = UsageHybridModel()
+    private var limits: CloudUsageLimits? { hybrid.limits }
 
     var body: some View {
         PhoneSettingsPage(title: "Usage") {
@@ -328,163 +315,23 @@ struct UsagePageView: View {
                     .padding(EdgeInsets(top: 2, leading: 4, bottom: 10, trailing: 4))
                     .accessibilityAddTraits(.isHeader)
             }
-            UsageCard { cloudBody }
-
-            if auth.isSignedIn {
-                UsageSectionLabel(title: "Credits")
-                UsageCard { creditsBody }
-            }
+            // C-H: the C1 card (credits, meters, breakdown, telemetry); tap for the rings.
+            UsageHybridCard(model: hybrid)
 
             // Kept and visible (plan decision 5).
             UsageSectionLabel(title: "Connected accounts")
             AccountUsageCardsView()
 
-            Text(UsageThresholds.footerText)
-                .font(.system(size: 12))
-                .foregroundColor(Color("TextTertiary"))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(EdgeInsets(top: 14, leading: 4, bottom: 0, trailing: 4))
         }
         .refreshable { await reload(force: true) }
         .task { await reload(force: true) }
-        .sheet(isPresented: $isStoreSheetPresented) { StorePurchaseSheet(focus: .pack) }
-    }
-
-    // MARK: Allternit Cloud
-
-    @ViewBuilder
-    private var cloudBody: some View {
-        let rows = limitWindows
-        let windows = rows.isEmpty ? cloudWindows : []
-        let hours = plan.cloudHoursFraction
-        if !auth.isSignedIn {
-            UsageNote(text: "Sign in to see your plan usage.")
-        } else if rows.isEmpty && windows.isEmpty && hours == nil && (usage.isLoading || plan.isLoading || usage.availability == .unknown) {
-            placeholderBars(2)
-        } else if rows.isEmpty && windows.isEmpty && hours == nil {
-            // Unmetered, metering off on this server, or a read the server
-            // refused: one plain line, never the server's status.
-            UsageNote(text: "No plan limits to show. Allternit Cloud reports them once your plan has an allowance.")
-        } else if windows.isEmpty, (hours ?? 0) == 0, rows.allSatisfy({ $0.usedUsd == 0 }) {
-            // The wiring is real (`GET /me/usage` sums `inference_usage.cost_usd`);
-            // an account with no Cloud usage reads $0 everywhere, so say so once.
-            VStack(alignment: .leading, spacing: 4) {
-                Text("No usage yet this month")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color("TextPrimary"))
-                UsageNote(text: "Allternit Cloud model use counts here, in the current session, this week and this month. Your own API keys and Cloud computer time do not.")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 8)
-        } else {
-            ForEach(rows) { w in
-                if let fraction = w.barFraction {
-                    UsageWindowBar(label: cloudWindowTitle(w), fraction: fraction, reset: usageResetsText(w.resetDate))
-                } else {
-                    UsageSpendRow(label: cloudWindowTitle(w), usedUsd: w.usedUsd, reset: usageResetsText(w.resetDate))
-                }
-            }
-            // Older server: the monthly window from `UsageStore`.
-            ForEach(windows) { w in
-                UsageWindowBar(label: usageWindowTitle(w), fraction: w.usedRatio, reset: usageResetsText(w.resetDate))
-            }
-            if let hours, let entitlement = plan.entitlement {
-                UsageWindowBar(
-                    label: "Cloud computer · this month",
-                    fraction: hours,
-                    reset: [
-                        usageHoursText(usedSeconds: entitlement.usedSecondsMonthly, maxHours: entitlement.maxHoursMonthly),
-                        usageResetsText(usageNextMonthStart()),
-                    ].compactMap { $0 }.joined(separator: " · ")
-                )
-            }
-        }
-    }
-
-    // MARK: Credits
-
-    @ViewBuilder
-    private var creditsBody: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                if let credits = plan.credits {
-                    Text(Self.usd(credits.balanceUsd))
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(Color("TextPrimary"))
-                        .monospacedDigit()
-                    Text("\(Self.usd(credits.monthToDateUsageUsd)) used this month")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
-                } else if let balance = usage.snapshot?.credits {
-                    // Older servers: the balance rides on `/me/usage` only.
-                    Text(Self.usd(balance))
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(Color("TextPrimary"))
-                        .monospacedDigit()
-                } else if plan.isLoading {
-                    Text("$00.00")
-                        .font(.system(size: 22, weight: .semibold))
-                        .redacted(reason: .placeholder)
-                        .accessibilityLabel("Loading your credits")
-                } else if plan.lastError == nil {
-                    EmptyArt(kind: .coins, size: EmptyArtSize.inline.points)
-                    UsageNote(text: "No credit balance yet.")
-                } else {
-                    UsageNote(text: "Couldn't load your credits. Pull down to try again.")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if buyRoute != .hidden {
-                Button(action: buyCredits) {
-                    Label("Buy credits", systemImage: "plus")
-                        .labelStyle(.titleAndIcon)
-                        .frame(minHeight: 44)
-                }
-                .buttonStyle(SettingsQuietButtonStyle())
-                .accessibilityHint("Shows the credit packs")
-            }
-        }
-        .padding(.vertical, 6)
-    }
-
-    private func buyCredits() {
-        Haptics.light()
-        switch buyRoute {
-        case .storeSheet: isStoreSheetPresented = true
-        case .web, .hidden: break
-        }
-    }
-
-    // MARK: Helpers
-
-    private func placeholderBars(_ count: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(0..<count, id: \.self) { _ in
-                UsageWindowBar(label: "This month", fraction: 0.4, reset: "Resets soon")
-            }
-        }
-        .redacted(reason: .placeholder)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Loading usage")
     }
 
     private func reload(force: Bool) async {
-        UsageStore.shared.fetchUsageIfNeeded(force: force)
-        if auth.isSignedIn {
-            // The additive `windows` / `pace` fields; an older server (or a
-            // failed read) keeps the UsageStore fallback.
-            if let fetched: CloudUsageLimits = try? await APIClient.shared.get(path: "me/usage") {
-                limits = fetched
-            }
-        } else {
-            limits = nil
-        }
-        if auth.isSignedIn { AccountPlanStore.shared.load(force: force) }
+        await hybrid.load()
         if force { ProviderQuotaStore.shared.refreshAll() }
         StorefrontGate.shared.refresh()
         // Sets which items the App Store sells here (Buy credits route).
         await StorePurchaseManager.shared.loadCatalog()
     }
-
-    private static func usd(_ value: Double) -> String { String(format: "$%.2f", value) }
 }

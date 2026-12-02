@@ -170,14 +170,9 @@ struct CodeLaunchComposer: View {
             NavigationStack {
                 List {
                     if let context = contextState.breakdown { CodeContextRows(breakdown: context) }
-                    PlanUsageRows()
-                    Section("Context bar") {
-                        Picker("Position", selection: $contextBarRaw) {
-                            Text("Bottom").tag(CodeContextBarPosition.bottom.rawValue)
-                            Text("Above").tag(CodeContextBarPosition.above.rawValue)
-                        }
-                        .pickerStyle(.segmented)
-                    }
+                    UsageHybridSheetContent()
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowBackground(Color.clear)
                 }
                 .navigationTitle(contextState.breakdown == nil ? "Usage" : "Context and usage")
                 .navigationBarTitleDisplayMode(.inline)

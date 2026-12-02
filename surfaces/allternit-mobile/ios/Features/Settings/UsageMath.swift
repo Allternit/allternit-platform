@@ -180,9 +180,13 @@ struct CloudUsageWindow: Decodable, Equatable, Identifiable {
     let usedRatio: Double?
     let resetsAt: String
     let enforced: Bool
+    /// Billed Cloud requests in this window (`runs`); nil when absent.
+    let runs: Int?
+    /// Mean latency in ms (`avgLatencyMs`); nil when nothing was recorded.
+    let avgLatencyMs: Double?
 
     enum CodingKeys: String, CodingKey {
-        case id, label, enforced
+        case id, label, enforced, runs, avgLatencyMs
         case usedUsd = "used_usd"
         case limitUsd = "limit_usd"
         case usedRatio = "used_ratio"
@@ -198,9 +202,12 @@ struct CloudUsageWindow: Decodable, Equatable, Identifiable {
         usedRatio = try? c.decodeIfPresent(Double.self, forKey: .usedRatio)
         resetsAt = (try? c.decode(String.self, forKey: .resetsAt)) ?? ""
         enforced = (try? c.decode(Bool.self, forKey: .enforced)) ?? false
+        runs = try? c.decodeIfPresent(Int.self, forKey: .runs)
+        avgLatencyMs = try? c.decodeIfPresent(Double.self, forKey: .avgLatencyMs)
     }
 
-    init(id: String, label: String, usedUsd: Double, limitUsd: Double?, usedRatio: Double?, resetsAt: String, enforced: Bool = false) {
+    init(id: String, label: String, usedUsd: Double, limitUsd: Double?, usedRatio: Double?, resetsAt: String, enforced: Bool = false, runs: Int? = nil, avgLatencyMs: Double? = nil) {
+        self.runs = runs; self.avgLatencyMs = avgLatencyMs
         self.id = id; self.label = label; self.usedUsd = usedUsd; self.limitUsd = limitUsd
         self.usedRatio = usedRatio; self.resetsAt = resetsAt; self.enforced = enforced
     }
