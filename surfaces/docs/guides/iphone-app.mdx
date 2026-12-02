@@ -74,6 +74,8 @@ The rail lists sessions only. It has:
 
 Home's composer is the same as the web's: **+** to add files and more, the model, the context meter, and voice. The context meter is five small blocks beside the model. They fill as you use your plan, or as the chat's context fills, and the number next to them is how full the context is. Tap it to see what fills the context and how much of your plan is left. Under it, **Agent mode**, **Plugins** and **Artifacts** open their decks, with the same custom icons as Allternit Desktop. **Agent mode** lists Agent Swarm, Deep Research, Build, Docs, Sheets, Slides, Image and Video, then **Artifact** last: Allternit picks the format that fits (a doc, deck, sheet, site, image or video), says which in one line, and makes it. A new chat starts without templates. Pick **Docs**, **Slides**, **Sites** or **Sheets** in **Agent mode**, and that kind's templates open below the composer; tap one to start from it. The Bots home uses the same composer, with a **To:** row to send to your main bot as a new project or to one bot.
 
+The strip under the composer card looks like Desktop's: **◆ Agent mode ⌃** with a short description. Tap it to change mode. Plugins and Artifacts are in the **+** sheet. If the "Can't reach your computer" banner is in the way, tap outside it to dismiss it.
+
 The composer is quieter than before:
 
 - **The deck sits under the text box.** The bar with Agent mode, Plugins and Artifacts is joined to the bottom of the text box. Swipe the text box down to fold it away. While it is folded, a small grey **tools** tab shows under the text box: tap it, or swipe the text box up, to open the bar again. The tab is hidden while the bar is open. The phone remembers your choice. With VoiceOver, the bar has a **Hide tools** action.
@@ -299,7 +301,7 @@ Not on the phone: WhatsApp personal. Use Desktop or ai.allternit.com for it.
 
 Every artifact session opens on its own editor or pane, and its chat follows that session's kind: a Sheets session shows Sheets, whatever mode was last picked on Home. The composer is the same one as Home, with the same + menu, model picker, permissions, voice and sending while a reply runs. The only difference is that the mode menu becomes a fixed label for the session's kind.
 
-Cards show a preview of the real content, including motion artifacts and a frame from each video. Rows under **Your artifacts** have a **…** button with **Delete**, which removes the row, its chat and the artifact if it's yours. PDFs you can only view open in a reader where you can zoom, save and sign.
+The Layout button changes the item size: **List** has a small thumbnail, **Grid** is two columns, and **Deck** is wide paged cards. Cards show a preview of the real content, including motion artifacts and a frame from each video. Rows under **Your artifacts** have a **…** button with **Delete**, which removes the row, its chat and the artifact if it's yours. PDFs you can only view open in a reader where you can zoom, save and sign.
 
 When you chat with an agent in a Docs, Sheets, Slides or Design session, it works directly on the open file with the same tools as the web, and you don't need to keep the editor on screen. Its changes save to the file, and in Docs they show as tracked changes under the agent's name. If a change fails or can't be saved, a banner says so and the agent is told. Your computer needs to be reachable, as it does for chat.
 
@@ -344,11 +346,12 @@ A bot project opens on the same page as on the web:
 
 - **List:** one card per task, with its status and a run button.
 - **Graph:** each task with its next and last run, and **Run now**.
-- **Calendar:** Day, Week or Month. Tap an empty time to add a task and tap a task to open it. Press and hold a task, then drag to move it.
+- **Deck:** paged task cards with the schedule, next run, last result, **Run now** and **Pause**.
+- **Calendar:** Day, Week or Month. Tap a day to open it with an hour grid, and press and hold a day to peek at its runs. Tap an empty time to add a task and tap a task to open it. Press and hold a task, then drag to move it.
 
 Schedules run in the timezone the task was saved with, whichever computer or server runs them.
 
-Type tabs and the **List**, **Graph** and **Calendar** switch sit on the screen, as on Desktop.
+The title reads **AUTOMATION TASKS**, and one View button cycles List, Grid, Deck, Graph and Calendar. See [Automation Tasks](/architecture/phone-shell-behaviour#automation-tasks) for the calendar gestures.
 
 **New task** creates a goal, routine, loop or heartbeat, and a goal can also set up a routine and a monitoring loop in one step. To change a task, open it and tap **Edit**.
 

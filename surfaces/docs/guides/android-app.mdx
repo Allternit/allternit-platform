@@ -337,7 +337,8 @@ Pick **ACI** in the Shelves hub to open ACI mode. The drawer's ACI rows pick the
 The drawer's **Automation Tasks** row opens the hub (in Home and Code). **Scheduled** and **Board** sit at the top.
 
 - **Scheduled:** tabs for **All**, **Goals**, **Routines**, **Loops** and **Agent Heartbeats**, each with a count, and a **List / Graph / Calendar** switch. The list has search and a Date, Name or Type sort, and pull to refresh. Each card shows its type, schedule in words, the next run (or the live step while it runs), the last 14 runs as dots, **Run now** (and **Stop** while a routine runs) and an on/off switch. Tap a card for the detail: instructions, run history, **Run now**, **Pause**, **Change time** (the same time editor the Bots routines use), **Mark done** for a goal, and **Delete** (asks first).
-- **Calendar:** Day, Week and Month over the next runs. Tap a run to open it, then **Change time** to move it; there is no dragging. Tap an empty day to start a task at 9:00 AM.
+- **Deck and Grid:** the view switch also offers **Grid** and **Deck** (paged task cards).
+- **Calendar:** Day, Week and Month over the next runs. Tap a day to open it, and press and hold a day to peek at its runs. Tap a run to open it, then **Change time** to move it; there is no dragging. Tap an empty day to start a task at 9:00 AM.
 - **Graph:** goals with the routines and loops that serve them, then everything else, each with its recent runs.
 - **New task (+):** pick Routine, Loop, Goal or Heartbeat, then fill the name, what it should do, which bot runs it, the goal it serves, and **When**. Nothing is created until you tap **Create**. A routine needs a bot.
 - **On this computer:** the routines (a named list of commands) and loops (a command repeated until it exits clean) your computer runs itself, with their detail, **Run Now / Restart**, **Delete**, and **New routine** and **New loop**.
@@ -401,6 +402,8 @@ When the reply lands, the window says **Reply ready** and pauses the game: tap *
 For developers: `feature/chat/.../games/` in `surfaces/allternit-mobile/android`. `WaitingGamesEngine.kt` is a line-for-line port of the iPhone's eight canvas games, drawn on a Compose canvas; `WaitingGamesStore.kt` holds the store (switch `allternit.waitingGames` in `allternit_settings`) and the Play button; `WaitingGamesWindow.kt` is the window, mounted once in `WorkspaceShell`, and the site-game `WebView`.
 
 ### Switching modes
+
+Picking the mode you are already in returns to that mode's home. The **+ New** pill sits on the orb's line, and the composer strip and pages menu follow [the same behaviour as iPhone](/architecture/phone-shell-behaviour).
 
 Two ways, the same as the iPhone app:
 

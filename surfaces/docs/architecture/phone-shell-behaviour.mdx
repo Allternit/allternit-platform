@@ -34,7 +34,7 @@ The mode orb is the one control for switching mode. It sits on the bottom line o
 - **Hold and slide.** Press the orb and slide to switch mode in one move; lift to pick. A clear glass lens follows your finger, magnifies the item under it and stretches with speed. It overshoots a little and settles, gives one haptic per mode, and selects on release. There is no blur anywhere: the text behind the pill and the lens stays sharp.
 - **Glyphs.** Each mode has its own animated glyph, from one shared spec (`glyphs-mode.json`). The web phone uses `ModeGlyph`, iOS uses `ModeGlyphView`, and Android draws it on a Canvas in `AnimatedGlyph.kt`.
 - **Wordmark spell-in.** On a mode switch the wordmark (A://TERNIT, A://BOTS, GIZZI CODE, A://ACI) spells in one letter at a time, about 35 ms per letter. With reduced motion it appears at once.
-- **Picking a mode.** Picking any mode, including the one you are in, goes to that mode's home. Pushed pages and the open session are cleared.
+- **Picking a mode.** Picking any mode, including the one you are in, goes to that mode's home. Pushed pages and the open session are cleared. This holds for all four modes: open a page from the pages icon, then tap ACI (or Home, Bots or Code) on the switcher, and you land on that mode's home view.
 - **Reduced motion.** The lens does not swell, stretch or magnify, and the glyphs hold still.
 
 On the web phone and PWA, views with no composer get the orb from `PhoneOrbDock`, which opens the hub through the `allternit:open-mode-hub` event. It hides while the composer's own orb row is on screen.
@@ -80,7 +80,43 @@ The Bots home puts the main bot (Gizzi) large at the top. Below it are grouped b
 
 ## Automation Tasks
 
-Automation Tasks uses the Artifacts layout. One row of pills reads All, Scheduled, Running and Paused. When N is above 0, one line reads "N tasks need a computer · Connect". It is hidden at 0. The metadata line is gone, the list starts right under the pills, and search is in the capsule. **+ New task** is the dark pill at the bottom right. The View button cycles List, Grid and Calendar.
+Automation Tasks uses the Artifacts layout. The title reads **AUTOMATION TASKS**. One row of pills reads All, Scheduled, Running and Paused. When N is above 0, one line reads "N tasks need a computer · Connect". It is hidden at 0. The metadata line is gone, the list starts right under the pills, and search is in the capsule. **+ New task** is the dark pill at the bottom right and follows the New pill rule below.
+
+One View button cycles five layouts: List, Grid, Deck, Graph and Calendar. Its icon shows the current layout. Deck is paged cards, each with a mark, the name, a status pill, the schedule, the next run, the last result, and **Run now** and **Pause**. Graph shows each task with its next and last run.
+
+**Calendar** has Day, Week and Month. Coloured marks show tasks, and an Upcoming list sits below.
+
+- **Tap** a month cell or a week day header to open that day. Day mode has an hour grid with status-coloured chips and a **‹ Month** chip to go back.
+- **Press and hold** a day cell. It lifts, and a card lists up to 4 runs, such as "9:00 · Daily digest · Scheduled". Lift your finger on it to open Day mode.
+- **An empty day** reads "Nothing on" and the date, with **+ New task** for that day.
+
+The web phone and Android have the same tap and hold.
+
+## New pill
+
+The **+ New** pill at the bottom right of a view sits on the same line as the mode orb, centred with it. When the keyboard or search opens, the orb rises and the pill rises with it, so they stay level. Views with their own pill, such as **+ New task**, use the same one.
+
+## Standard pages
+
+Webhooks, MCP Servers, Catalog, Catalog Sources and the Phones sheet ("Your bots' phones") follow one standard. Search is the field at the top, as in Catalog, and not at the bottom of the screen. The title is the big dot-word block title that docks as you scroll, with the round **‹** button on pushed pages and the white capsule at the top right. Catalog's own title docks as one piece, and Sources gets the same title, scroll docking and capsule.
+
+**Meetings** never shows grey boxes for ever. While it loads you see placeholders for at most 15 seconds. After that it shows one of three states: "Meetings isn't on for this account" with the reason, "Couldn't load meetings" with **Retry**, or "No meetings yet".
+
+## Sessions view
+
+The detailed Sessions view (Recents › **View all**) has the dot-word block title, and the title docks as you scroll, as the Code sessions view does. Its cards show a mini chat. A grid card shows up to 3 lines and a deck card up to 6. Your lines are small right-hand bubbles and the agent's lines sit on the left, cut to 2 lines (grid) or 4 (deck), with a soft fade at the bottom. A card still loading shows two grey bars, and a session with no messages reads "No messages yet". The Deck card is wide and squarer, about 320 by 384 points on a 402-point screen. Grid is 2 columns. The hold preview still shows the last 3 messages.
+
+## Pages menu
+
+In every pages menu (Home, Bots, and the others), the selected row is the same liquid-glass highlight the mode switcher's lens uses: a capsule that slides to the row you pick. The text stays the normal dark colour, with no black fill. With reduced motion the highlight cross-fades.
+
+## Computer banner
+
+The "Can't reach your computer · Fix" banner has a full thin outline on all four sides and sits above the composer's top fade, with a small gap to the **To:** row. Tap anywhere outside it to dismiss it, using the same remembered choice as its close button. The composer's one-line hint ends with "…" before the mic, and what you type keeps clear of the buttons on the right, so no text is cut off.
+
+## Main composer dock
+
+The strip under the Home and Bots composer card matches the Desktop composer: one tucked strip with the card's fill and a thin border, rounded at the bottom. It reads **◆ Agent mode ⌃** and the mode's description, such as "Picks the right tools for the job", with the artifact tag at the end. Tap **Agent mode** to open the mode picker upward. Plugins and Artifacts are in the **+** sheet. The Code composer is not changed.
 
 ## Sign-in state
 
@@ -89,6 +125,18 @@ One auth state feeds the rail, Bots onboarding and the lists. An expired session
 ## Search
 
 Search uses one placement everywhere: the field drops in at the very top under the status bar, the page slides down one row, the keyboard comes up, and **Cancel** closes it. It covers Bots, Projects, Artifacts, Code sessions, Settings, Catalog, Computers, MCP Apps and ACI Extensions. The rail uses the same field inside the rail. The Search icon in the capsule opens the same top field on every view that has one, with no floating bottom search. On Android every screen in this list uses the top field.
+
+## Artifacts layouts
+
+The Layout button changes item size as on Desktop. **List** is a row with a small 58-point thumbnail, **Grid** is 2 columns with 110-point thumbnails, and **Deck** is paged cards 280 wide with 180-point thumbnails.
+
+## Detail views
+
+Every detail page opens from its list on the phone: a bot (you can create one from **New bot** or a template, and pick one in **To:**), a project, an artifact, an automation task, and the Artifacts pane with its mode editor.
+
+## Code What's new
+
+In Code, the **What's new** note sits lower, clear of the top-right capsule.
 
 ## Artifacts filter
 
