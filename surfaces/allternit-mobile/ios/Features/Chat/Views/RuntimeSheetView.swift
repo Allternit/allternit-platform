@@ -38,6 +38,9 @@ struct RuntimeSheetView: View {
     /// The "Set up" tile and a not-ready plan or cloud tile.
     var onSetUp: (() -> Void)? = nil
     var onDone: (() -> Void)? = nil
+    /// A Code session running Gizzi in a terminal: a brain pick switches the
+    /// terminal's model (platform #3470) when the pane allows it.
+    var terminalSessionId: String? = nil
 
     @ObservedObject private var registry = RuntimeRegistryStore.shared
     @ObservedObject private var chatRuntime = ChatRuntimeStore.shared
@@ -45,6 +48,7 @@ struct RuntimeSheetView: View {
     @ObservedObject private var connections = ConnectionsStore.shared
     @ObservedObject private var auth = AuthManager.shared
     @ObservedObject private var hubStore = AgentHubStore.shared
+    @ObservedObject private var terminal = TerminalModelStore.shared
     @EnvironmentObject private var agentModeStore: AgentModeStore
     @Environment(\.dismiss) private var dismiss
 
@@ -90,7 +94,14 @@ struct RuntimeSheetView: View {
     }
 
     /// The picked brain's full catalog id (`provider/model`).
+    /// Terminal session whose brain rows can't switch (Claude Code, Codex, or not attached).
+    private var terminalMode: Bool { terminalSessionId != nil && terminal.sessionID == terminalSessionId && terminal.isTerminal }
+    private var terminalReadOnly: Bool { terminalMode && !terminal.canSwitch }
+
     private var currentModelId: String? {
+        if terminalMode, let ref = terminal.current {
+            return brains.first { $0.provider == ref.providerID && ($0.shortName == ref.modelID || $0.id == ref.modelID) }?.id
+        }
         guard agent != nil else { return modelStore.selectedModelId }
         guard let ref = agentBrain["modelRef"]?.jObject,
               let p = ref["providerID"]?.jString, let m = ref["modelID"]?.jString, !p.isEmpty, !m.isEmpty else { return nil }
@@ -102,6 +113,11 @@ struct RuntimeSheetView: View {
     }
 
     private func setBrain(_ model: RuntimeModel) {
+        if terminalMode {
+            guard terminal.canSwitch, !terminal.switching, model.id != currentModelId else { return }
+            Task { await terminal.pick(providerID: model.provider, modelID: model.shortName) }
+            return
+        }
         if agent == nil { modelStore.selectedModelId = model.id; return }
         agentBrain.removeValue(forKey: "autoSwitchedFrom")
         agentBrain["modelRef"] = .object(["providerID": .string(model.provider), "modelID": .string(model.shortName)])
@@ -219,6 +235,9 @@ struct RuntimeSheetView: View {
             }
         }
         .background(Color("BgPrimary"))
+        .task(id: terminalSessionId) {
+            if let terminalSessionId { await terminal.load(sessionID: terminalSessionId) }
+        }
         .onAppear {
             registry.refreshThinking()
             if let agent, !agentLoaded {
@@ -475,6 +494,16 @@ struct RuntimeSheetView: View {
     private var brainSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle("Brain")
+            if terminalMode {
+                if terminal.switching {
+                    Text("Switching…").font(.system(size: 12.5)).foregroundColor(Color("TextSecondary"))
+                } else if let error = terminal.error {
+                    Text(error).font(.system(size: 12.5)).foregroundColor(Theme.statusWarning)
+                } else if terminalReadOnly {
+                    Text("Change the model with /model in the terminal.")
+                        .font(.system(size: 12.5)).foregroundColor(Color("TextSecondary"))
+                }
+            }
             if brains.isEmpty {
                 Text("No brains for this runtime yet.")
                     .font(.system(size: 13))
@@ -513,8 +542,9 @@ struct RuntimeSheetView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(terminalReadOnly || terminal.switching && terminalMode)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            if selected, let levels = thinking(for: model) {
+            if selected, !terminalMode, let levels = thinking(for: model) {
                 ThinkingSliderView(thinking: levels, value: levels.level(currentEffort), onChange: { level in
                     setEffort(level)
                 }, costLine: model.effortCostLine)

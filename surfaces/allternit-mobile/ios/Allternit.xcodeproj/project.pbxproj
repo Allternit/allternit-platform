@@ -713,6 +713,7 @@
 		A7846C5ABD81DC26528ED1AF /* ChatGPTOAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 239FCBB65388CB8EC3F92C78 /* ChatGPTOAuth.swift */; };
 		A791DDD0F8E9E6AC885E3F47 /* TeamNodeDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6948F03B4B4155A7D0C13B3B /* TeamNodeDetailView.swift */; };
 		A7CBE1CF548F349674847F10 /* SessionDiffClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D32A152B8E7658FE8E4F00 /* SessionDiffClient.swift */; };
+		A7CBE1CF548F349674847F11 /* TerminalModelClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D32A152B8E7658FE8E4F01 /* TerminalModelClient.swift */; };
 		A7D5C1304D9D381A8FF675F1 /* ModeArrivalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31F59AFBAC6D9F4B90BDD926 /* ModeArrivalView.swift */; };
 		A8287A1A89AF823FAEBA4E73 /* AppsShelfModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10CB34724BD45D29120D52A8 /* AppsShelfModels.swift */; };
 		A8617FB11A410A8BA6511CA1 /* SessionOverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D67DA49FC0BE293248CD0D62 /* SessionOverviewView.swift */; };
@@ -1583,6 +1584,7 @@
 		661BF5E8E41C87A785B613A9 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		66C69E9837A8CFB56C20C19E /* SetupSignals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupSignals.swift; sourceTree = "<group>"; };
 		66D32A152B8E7658FE8E4F00 /* SessionDiffClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDiffClient.swift; sourceTree = "<group>"; };
+		66D32A152B8E7658FE8E4F01 /* TerminalModelClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalModelClient.swift; sourceTree = "<group>"; };
 		66FD35F18B3062FF97F7BF10 /* InboxSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxSheet.swift; sourceTree = "<group>"; };
 		6705087F95CB65F4CAFDBB53 /* BotActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotActivityAttributes.swift; sourceTree = "<group>"; };
 		6743296740D6A1D6EC4A6EF3 /* AllternitFilesKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AllternitFilesKit; path = Packages/AllternitFilesKit; sourceTree = SOURCE_ROOT; };
@@ -2820,6 +2822,7 @@
 				C0D4BEE0701D19103CFFAD85 /* RuntimeRelayClient.swift */,
 				A53E5D952D2DC84BA53B7559 /* ServerSkillsClient.swift */,
 				66D32A152B8E7658FE8E4F00 /* SessionDiffClient.swift */,
+				66D32A152B8E7658FE8E4F01 /* TerminalModelClient.swift */,
 				D69E57DEB3EBC24AA259D043 /* SessionStart.swift */,
 				F6E25CC6CABCAF3ECE92B87A /* SignRequestsClient.swift */,
 				50D82FD8AABF7FA6BC2E6191 /* SSHConnectionsClient.swift */,
@@ -5577,6 +5580,7 @@
 				0EEDD4E37ADDF3B273A060F5 /* ServerSkillsClient.swift in Sources */,
 				A1A79C414C888E6993B8AC67 /* ServerSkillsSection.swift in Sources */,
 				A7CBE1CF548F349674847F10 /* SessionDiffClient.swift in Sources */,
+				A7CBE1CF548F349674847F11 /* TerminalModelClient.swift in Sources */,
 				F6BC3BAE7280B794444FFCF3 /* SessionDiffListView.swift in Sources */,
 				A8617FB11A410A8BA6511CA1 /* SessionOverviewView.swift in Sources */,
 				B2820447BC3702BC89EC3224 /* SessionStart.swift in Sources */,
