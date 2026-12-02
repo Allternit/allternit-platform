@@ -52,6 +52,22 @@ Under **Use the phone** you can see each app that has used the connector and whe
 
 Everything works the same on Desktop, the ai.allternit.com phone layout and the m.allternit.com app.
 
+## Answer cards in Claude and ChatGPT
+
+The agents server at `mcp.allternit.com` (scope `agents:read`) can show your [answer cards](/guides/interactive-answers) inside Claude and ChatGPT. It needs a connected computer and a ready card in your inbox.
+
+| Tool | What it does |
+| --- | --- |
+| `list_answer_cards` | Lists the ready cards in your inbox. |
+| `show_answer_card` with `cardId` | Draws the card in the app, using the `ui://allternit/answer-card` page. It has an **Open in Allternit** link. |
+| `run_card_action` with `cardId`, `actionId` and `contentHash` | Runs a button. The app calls it from the card, and it is hidden from the model. |
+
+**Scopes.** Reading cards, **Later** and **Dismiss** work with `agents:read`. A button that changes something needs `connectors:use`, or a Clerk `profile` client you have approved as owner. Without one, the call gets `403 insufficient_scope` with a `scope="connectors:use"` hint, so the app can ask you to sign in again with that scope.
+
+**Checks on a write.** The card shows **Allow** and **Cancel** first. When you press **Allow**, the server reads the card from your own inbox, so another person's card id is not found. It compares `contentHash` with the card's current hash and refuses with `card_changed` if they differ. The runtime's inbox approve then checks the hash again.
+
+Set `ALLTERNIT_WEB_URL` on cloud-api if the **Open in Allternit** link should point somewhere other than the default. It is optional, and only an `https://` address is used.
+
 ## For developers
 
 **Endpoint.** `POST /mcp/bots/:vendorBotId` (MCP Streamable HTTP, JSON-RPC; stateless protocol `2026-07-28` with `server/discover`, plus `initialize` for 2025-11-25 and earlier, see [protocol versions](/api/mcp-servers#protocol-versions)) is served in two places:
