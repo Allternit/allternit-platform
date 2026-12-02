@@ -235,6 +235,11 @@ internal fun ShellHome(
     onStartArtifact: ((DeckMode, ComposerDraft, Map<String, Boolean>) -> Unit)? = null,
     onPickPdf: (() -> Unit)? = null,
     onOpenArtifactId: ((String) -> Unit)? = null,
+    /** The shell chat's upload states and callbacks: attachments on the home composer upload on attach. */
+    attachmentUploads: Map<String, com.allternit.feature.chat.AttachmentUploadState> = emptyMap(),
+    onStageAttachment: (ComposerAttachment, String?) -> Unit = { _, _ -> },
+    onRemoveAttachment: (String) -> Unit = {},
+    onRetryAttachment: (String) -> Unit = {},
 ) {
     // "Run on my phone" (the old Home ⋯ item) lives under Home's Pages menu while no chat is open.
     var phoneArmed by remember { mutableStateOf(false) }
@@ -311,6 +316,10 @@ internal fun ShellHome(
                 onStartArtifact = if (mode == ShellMode.Home) onStartArtifact else null,
                 onPickPdf = if (mode == ShellMode.Home) onPickPdf else null,
                 onOpenArtifactId = onOpenArtifactId,
+                attachmentUploads = attachmentUploads,
+                onStageAttachment = onStageAttachment,
+                onRemoveAttachment = onRemoveAttachment,
+                onRetryAttachment = onRetryAttachment,
             )
         } else {
             Spacer(Modifier.navigationBarsPadding())
