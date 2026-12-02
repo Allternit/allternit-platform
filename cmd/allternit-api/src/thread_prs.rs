@@ -291,6 +291,122 @@ pub async fn refresh_thread(state: &Arc<AppState>, thread_id: &str) {
     }
 }
 
+/// A webhook says PR `repo#number` is now `state` / `head_sha` / `checks`
+/// (each optional, `None` keeps the stored value) for rows owned by `owner`.
+/// Returns `(user_id, project_id, thread_id)` of every row that just became
+/// merged, for [`release_merged`].
+pub fn apply_webhook(
+    db: &DbHandle,
+    owner: &str,
+    repo: &str,
+    number: i64,
+    state: Option<&str>,
+    head_sha: Option<&str>,
+    checks: Option<&str>,
+) -> Vec<(String, String, String)> {
+    let Ok(conn) = db.connect() else {
+        return vec![];
+    };
+    let rows: Vec<(String, String)> = conn
+        .prepare("SELECT thread_id, COALESCE(project_id, '') FROM bot_thread_prs WHERE user_id = ?1 AND repo = ?2 AND number = ?3")
+        .and_then(|mut s| {
+            s.query_map(params![owner, repo, number], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap_or_default();
+    let mut merged = vec![];
+    for (thread_id, project_id) in rows {
+        let stored: Option<(String, String)> = conn
+            .query_row(
+                "SELECT state, checks FROM bot_thread_prs WHERE thread_id = ?1 AND repo = ?2 AND number = ?3",
+                params![thread_id, repo, number],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let Some((old_state, old_checks)) = stored else {
+            continue;
+        };
+        match apply_snapshot(
+            &conn,
+            &thread_id,
+            repo,
+            number,
+            state.unwrap_or(&old_state),
+            checks.unwrap_or(&old_checks),
+            head_sha,
+        ) {
+            Ok(true) => merged.push((owner.to_string(), project_id, thread_id)),
+            Ok(false) => {}
+            Err(e) => warn!(thread = %thread_id, error = %e, "failed to apply PR webhook"),
+        }
+    }
+    merged
+}
+
+/// A signed GitHub `pull_request` / `check_suite` / `check_run` delivery:
+/// update matching thread PR rows and release dependents of any that merged.
+pub fn apply_webhook_event(state: &Arc<AppState>, owner: &str, gh_event: &str, payload: &Value) {
+    let Some(repo) = payload
+        .pointer("/repository/full_name")
+        .and_then(Value::as_str)
+    else {
+        return;
+    };
+    let mut hits: Vec<(i64, Option<&str>, Option<&str>, Option<&str>)> = vec![];
+    let checks_for = |c: &Value| -> &'static str {
+        match (c["status"].as_str(), c["conclusion"].as_str()) {
+            (Some("completed"), Some("success" | "neutral" | "skipped")) => "passing",
+            (Some("completed"), Some(_)) => "failing",
+            _ => "running",
+        }
+    };
+    match gh_event {
+        "pull_request" => {
+            let pr = &payload["pull_request"];
+            let Some(number) = pr["number"].as_i64() else {
+                return;
+            };
+            let st = if pr["state"] == "closed" {
+                if pr["merged"] == true {
+                    "merged"
+                } else {
+                    "closed"
+                }
+            } else if pr["draft"] == true {
+                "draft"
+            } else {
+                "open"
+            };
+            hits.push((
+                number,
+                Some(st),
+                pr.pointer("/head/sha").and_then(Value::as_str),
+                None,
+            ));
+        }
+        "check_suite" | "check_run" => {
+            let obj = &payload[gh_event];
+            let ck = checks_for(obj);
+            let sha = obj["head_sha"].as_str();
+            for pr in obj["pull_requests"].as_array().into_iter().flatten() {
+                if let Some(n) = pr["number"].as_i64() {
+                    hits.push((n, None, sha, Some(ck)));
+                }
+            }
+        }
+        _ => return,
+    }
+    for (number, st, sha, ck) in hits {
+        for (user, project, thread) in apply_webhook(&state.db, owner, repo, number, st, sha, ck) {
+            if !project.is_empty() {
+                release_merged(state, &user, &project, &thread);
+            }
+        }
+    }
+}
+
 /// A PR of `thread_id` merged: start dependents whose gates are now met (the
 /// same path as `approve-result` in `project_session_routes.rs`).
 pub fn release_merged(state: &Arc<AppState>, user_id: &str, project_id: &str, thread_id: &str) {
@@ -426,6 +542,62 @@ mod tests {
         )
         .unwrap();
         state
+    }
+
+    #[tokio::test]
+    async fn webhook_merge_flips_row_for_owner_only() {
+        let state = state("webhook").await;
+        record_receipts(
+            &state.db,
+            "t1",
+            None,
+            "Opened PR: https://github.com/acme/web/pull/42",
+        )
+        .unwrap();
+        assert!(apply_webhook(
+            &state.db,
+            "user-b",
+            "acme/web",
+            42,
+            Some("merged"),
+            None,
+            None
+        )
+        .is_empty());
+        let flipped = apply_webhook(
+            &state.db,
+            "user-a",
+            "acme/web",
+            42,
+            Some("merged"),
+            Some("abc123"),
+            Some("passing"),
+        );
+        assert_eq!(
+            flipped,
+            vec![("user-a".to_string(), "p1".to_string(), "t1".to_string())]
+        );
+        // Merged once: a repeat delivery does not release again.
+        assert!(apply_webhook(
+            &state.db,
+            "user-a",
+            "acme/web",
+            42,
+            Some("merged"),
+            None,
+            None
+        )
+        .is_empty());
+        let prs = prs_for_thread(&state.db.connect().unwrap(), "t1").unwrap();
+        assert_eq!(
+            (
+                prs[0].state.as_str(),
+                prs[0].checks.as_str(),
+                prs[0].head_sha.as_str()
+            ),
+            ("merged", "passing", "abc123")
+        );
+        // release_merged(flipped) -> ready_dependents starts waiting dependents (same path as refresh_thread).
     }
 
     #[tokio::test]

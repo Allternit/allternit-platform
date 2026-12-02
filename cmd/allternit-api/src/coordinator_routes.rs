@@ -1048,6 +1048,10 @@ async fn terminal_result(
     let rt = GizziCoordinator { state: state.clone() };
     match record_terminal_result(&state.db, &rt, &user.user_id, &id, &body).await {
         Ok((view, next, owner)) => {
+            // A terminal pane's `Opened PR:` receipt links the PR to the thread.
+            if body.status == "done" {
+                crate::thread_prs::capture_reply(&state.db, &view.id, None, body.text.trim());
+            }
             // The whole reply in the thread's session, so "Open thread" shows it
             // (the summary is capped at 1200 characters).
             if let (Some(session), "done", false) = (view.current_session_id.clone(), body.status.as_str(), body.text.trim().is_empty()) {
