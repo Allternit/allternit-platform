@@ -64,14 +64,15 @@ The sequence has a **seen** marker. It shows only when there is at least one rea
 
 ### Prepare things for me
 
-The cards come from a background scan. It is a setting, **Settings → Response style → Prepare things for me**, on by default for Desktop and paid computers. The same row is in Settings on iPhone and Android. The row is hidden when your runtime is older than this feature.
+The cards come from a background scan. It is a setting, **Settings → Response style → Prepare things for me**, on by default for Desktop and cloud computers. On a self-hosted server it is off by default, and the owner can turn it on. The same row is in Settings on iPhone and Android. The row is hidden when your runtime is older than this feature or cannot run the scan.
 
 | Rule | Value |
 | --- | --- |
 | How often | At most one scan every 30 minutes. It runs when your runtime starts and when a connector watch fires. |
 | How many | At most 20 drafts a day. |
-| What it can do | Read-only tools, and it writes drafts only. A draft that would change something is staged as an approval and waits for your **Allow**. |
-| Where it runs | On your own runtime (Desktop or your paid computer), with your own model. It spends your model tokens. It does not run on Allternit's servers. |
+| What it can read | Only connector tools marked read-only that do not need confirmation. Any other tool is refused before it is called. |
+| What it can do | It writes drafts only. A draft that would change something is staged as an approval and waits for your **Allow**. When you approve, Allternit runs exactly the call that was staged, once, and the card shows a one-line result. Deny and dismiss run nothing. |
+| Where it runs | On your own runtime (Desktop, your cloud computer or your self-hosted server), with your own model. It spends your model tokens. It does not run on Allternit's servers. |
 
 If you use plan chat with no computer, nothing scans for you. You see the sequence only for drafts that are already in your Inbox. The scan needs the matching runtime release; until then the setting is not offered.
 
@@ -81,4 +82,4 @@ On Allternit Desktop a new item raises the same system notification as before (n
 
 ## For developers
 
-The inbox is computed on read from the tables that already hold each kind of work, so it can't drift. Routes and JSON are in the [Inbox API](/api/inbox). The ready list is `GET /api/v1/inbox?scope=ready`, which answers `{ items, ready: { count, newestSeq, seenSeq } }`, and `POST /api/v1/inbox/ready/seen` with `{ seq }` moves the seen marker forward (it never moves back). Ready items are `ready_action` rows; each carries `readySeq` and an answer envelope in `card`. Only the runtime writes them, so `POST /api/v1/inbox` refuses that type. Approve uses the normal `POST /api/v1/inbox/{id}/approve` with the item's `contentHash`. The setting is `GET/PUT /api/v1/settings/runtime` with `{ ready_scan_enabled }`. The client is `src/lib/inbox/` (API client and store) and `src/components/inbox/` (panel and rail button) in `allternit-ai`; the bot phone banner is in `PhoneOS.tsx`. Desktop refreshes the list from the [notification feed](/api/event-stream#notification-feed) (`inbox_changed` and every other kind).
+The inbox is computed on read from the tables that already hold each kind of work, so it can't drift. Routes and JSON are in the [Inbox API](/api/inbox). The ready list is `GET /api/v1/inbox?scope=ready`, which answers `{ items, ready: { count, newestSeq, seenSeq } }`, and `POST /api/v1/inbox/ready/seen` with `{ seq }` moves the seen marker forward (it never moves back). Ready items are `ready_action` rows; each carries `readySeq` and an answer envelope in `card`. Only the runtime writes them, so `POST /api/v1/inbox` refuses that type. Approve uses the normal `POST /api/v1/inbox/{id}/approve` with the item's `contentHash`. The setting is `GET/PUT /api/v1/runtime/settings` with `{ ready_scan_enabled }`. The client is `src/lib/inbox/` (API client and store) and `src/components/inbox/` (panel and rail button) in `allternit-ai`; the bot phone banner is in `PhoneOS.tsx`. Desktop refreshes the list from the [notification feed](/api/event-stream#notification-feed) (`inbox_changed` and every other kind).
