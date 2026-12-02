@@ -121,7 +121,8 @@ fn is_ca(id: &str) -> bool {
 pub fn slack_form_payload(body: &[u8]) -> Option<Value> {
     let text = std::str::from_utf8(body).ok()?;
     let raw = text.split('&').find_map(|kv| kv.strip_prefix("payload="))?;
-    let decoded = urlencoding::decode(&raw.replace('+', " ")).ok()?;
+    let plus_decoded = raw.replace('+', " ");
+    let decoded = urlencoding::decode(&plus_decoded).ok()?;
     serde_json::from_str(&decoded).ok()
 }
 
