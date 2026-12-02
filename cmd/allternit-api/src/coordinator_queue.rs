@@ -124,11 +124,12 @@ pub async fn coordinate_serialized<R: CoordinatorRuntime>(
     project_id: &str,
     message: &str,
     workdir: Option<&str>,
+    attachments: Option<&Value>,
 ) -> Result<Outcome, String> {
     sweep_once(db);
     let lock = slot(user_id, project_id).lock.clone();
     let _held = lock.lock_owned().await;
-    coordinate_in_folder(db, rt, user_id, project_id, message, workdir).await
+    coordinate_in_folder(db, rt, user_id, project_id, message, workdir, attachments).await
 }
 
 /// A batched request: store the user message now, join the open batch.

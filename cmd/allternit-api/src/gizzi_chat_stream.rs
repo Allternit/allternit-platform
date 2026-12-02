@@ -740,7 +740,7 @@ mod tests {
 
 /// Most attachments one message may carry, and their total inline size.
 const MAX_MESSAGE_ATTACHMENTS: usize = 10;
-const MAX_INLINE_ATTACHMENT_CHARS: usize = 24 * 1024 * 1024;
+pub(crate) const MAX_INLINE_ATTACHMENT_CHARS: usize = 24 * 1024 * 1024;
 
 /// Composer attachments → gizzi file parts. Shape (shared by `/agent-chat`
 /// and the Desktop `/ai/chat` bridge):

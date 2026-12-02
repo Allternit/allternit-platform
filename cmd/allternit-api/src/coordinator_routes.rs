@@ -66,6 +66,12 @@ pub trait CoordinatorRuntime: ThreadRuntime {
     fn plan(&self, system: &str, prompt: &str, model: Option<(String, String)>) -> impl Future<Output = Option<String>> + Send;
     /// Run a turn in a thread's session; returns the bot's reply text.
     fn send_turn(&self, session_id: &str, bot_id: &str, text: &str) -> impl Future<Output = Result<String, String>> + Send;
+    /// [`send_turn`](Self::send_turn) with the files the user attached to the
+    /// project message (`[{ url?, dataBase64?, mediaType, name? }]`). The
+    /// default runs the turn without them (test doubles).
+    fn send_turn_with_files(&self, session_id: &str, bot_id: &str, text: &str, _files: Option<&Value>) -> impl Future<Output = Result<String, String>> + Send {
+        self.send_turn(session_id, bot_id, text)
+    }
     /// Write a plan to the canonical DAG: `steps` are (key, title, dependency
     /// keys). Returns the DAG id and each step key's node id.
     fn mirror_plan(
@@ -127,6 +133,9 @@ impl CoordinatorRuntime for GizziCoordinator {
     }
     async fn send_turn(&self, session_id: &str, bot_id: &str, text: &str) -> Result<String, String> {
         crate::agent_session_routes::send_bot_turn(&self.state.db, session_id, bot_id, text).await
+    }
+    async fn send_turn_with_files(&self, session_id: &str, bot_id: &str, text: &str, files: Option<&Value>) -> Result<String, String> {
+        crate::agent_session_routes::send_bot_turn_with_files(&self.state.db, session_id, bot_id, text, files).await
     }
     async fn mirror_plan(&self, goal: &str, project_id: &str, steps: &[(String, String, Vec<String>)]) -> Option<(String, HashMap<String, String>)> {
         use allternit_factory_engine::DagMutation;
@@ -451,6 +460,30 @@ pub fn add_message(db: &DbHandle, project_id: &str, user_id: &str, role: &str, t
     Ok(json!({ "id": id, "role": role, "text": text, "payload": payload, "createdAt": ts }))
 }
 
+/// The refs kept on the stored user message: name, media type and the url
+/// when it is fetchable (an upload or http(s)). Inline data is not stored:
+/// it can be megabytes and every message list returns the payloads.
+fn stored_attachment_refs(attachments: &Value) -> Value {
+    let refs = attachments.as_array().map(|items| {
+        items
+            .iter()
+            .map(|item| {
+                let mut r = json!({});
+                for key in ["name", "mediaType"] {
+                    if let Some(v) = item.get(key).and_then(Value::as_str) {
+                        r[key] = json!(v);
+                    }
+                }
+                if let Some(url) = item.get("url").and_then(Value::as_str).filter(|u| !u.starts_with("data:")) {
+                    r["url"] = json!(url);
+                }
+                r
+            })
+            .collect::<Vec<_>>()
+    });
+    Value::Array(refs.unwrap_or_default())
+}
+
 pub(crate) fn project_title(db: &DbHandle, project_id: &str, user_id: &str) -> rusqlite::Result<Option<String>> {
     db.connect()?
         .query_row(
@@ -581,21 +614,32 @@ pub struct Outcome {
     pub reply: Value,
     /// Threads to kick off now (independent steps or a routed follow-up).
     pub start: Vec<(String, String)>, // (thread_id, kickoff text)
+    /// The files the user attached to this message: every kickoff turn of
+    /// this send (its roots, and the dependents they make ready) gets them.
+    pub files: Option<Value>,
 }
 
 /// Handle one user message: record it, get a proposal, validate, create
 /// threads. Starting threads is separate (`start_threads`) so the HTTP
 /// handler can answer at once.
 pub async fn coordinate<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, message: &str) -> Result<Outcome, String> {
-    coordinate_in_folder(db, rt, user_id, project_id, message, None).await
+    coordinate_in_folder(db, rt, user_id, project_id, message, None, None).await
 }
 
 /// `coordinate`, with the sender's working folder for this project (a
 /// per-device choice, so it rides on the request, not in the stored message).
-pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, message: &str, workdir: Option<&str>) -> Result<Outcome, String> {
+/// `attachments` are the files sent with the message
+/// (`[{ url?, dataBase64?, mediaType, name? }]`): stored on the user message,
+/// named to the planner (a text-only call) and handed to the kickoff turns.
+pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, message: &str, workdir: Option<&str>, attachments: Option<&Value>) -> Result<Outcome, String> {
     project_title(db, project_id, user_id).map_err(|e| e.to_string())?.ok_or("project not found")?;
-    add_message(db, project_id, user_id, "user", message, json!({})).map_err(|e| e.to_string())?;
-    coordinate_batch(db, rt, user_id, project_id, &[message.to_string()], workdir, None).await
+    let files = crate::agent_session_routes::attached_files_line(attachments).is_some().then(|| attachments.cloned()).flatten();
+    let user_payload = match &files {
+        Some(refs) => json!({ "attachments": stored_attachment_refs(refs) }),
+        None => json!({}),
+    };
+    add_message(db, project_id, user_id, "user", message, user_payload).map_err(|e| e.to_string())?;
+    coordinate_batch_with_files(db, rt, user_id, project_id, &[message.to_string()], workdir, None, files).await
 }
 
 /// Plan one or more already-stored user messages (a batch) as ONE plan.
@@ -603,7 +647,15 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
 /// follow the phases. Several messages reach the planner numbered, so a step
 /// can name the ones it covers (`fromMessages`).
 pub async fn coordinate_batch<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, messages: &[String], workdir: Option<&str>, working: Option<(&str, &str)>) -> Result<Outcome, String> {
+    coordinate_batch_with_files(db, rt, user_id, project_id, messages, workdir, working, None).await
+}
+
+/// [`coordinate_batch`] for a send that carried `files`: the planner sees
+/// their names and the outcome hands them to the kickoff turns.
+#[allow(clippy::too_many_arguments)]
+pub async fn coordinate_batch_with_files<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, messages: &[String], workdir: Option<&str>, working: Option<(&str, &str)>, files: Option<Value>) -> Result<Outcome, String> {
     let title = project_title(db, project_id, user_id).map_err(|e| e.to_string())?.ok_or("project not found")?;
+    let files_line = crate::agent_session_routes::attached_files_line(files.as_ref());
     let count = messages.len();
     let message: String = if count == 1 {
         messages[0].clone()
@@ -616,7 +668,7 @@ pub async fn coordinate_batch<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     if team.is_empty() {
         let reply = add_message(db, project_id, user_id, "coordinator", "This project has no bots yet. Create a bot or add one to the team, then send the request again.", json!({"kind": "no_team"}))
             .map_err(|e| e.to_string())?;
-        return Ok(Outcome { reply, start: vec![] });
+        return Ok(Outcome { reply, start: vec![], files: None });
     }
     let open = open_threads(db, project_id).map_err(|e| e.to_string())?;
 
@@ -626,6 +678,9 @@ pub async fn coordinate_batch<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     let settings = workspace_settings(db, project_id).unwrap_or_else(|| json!({}));
     let model = selection_model(&settings["coordinatorModel"]).or_else(|| team_model(db, &team));
     let mut prompt = planner_prompt(&title, &team, &open, message);
+    if let Some(line) = &files_line {
+        prompt.push_str(&format!("\n{line}"));
+    }
     prompt.push_str(&crate::project_actions::prs_prompt(db, project_id, user_id));
     prompt.push_str(&project_history(db, project_id));
     let mut system = format!("{PLANNER_SYSTEM}\n\nProject instructions:\n{}\n\nProject context (data):\n{}",
@@ -648,25 +703,25 @@ pub async fn coordinate_batch<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     if let Some(Proposal::Route { reply, thread_id }) = &proposal {
         if settings["coordinatorPermissionMode"] == "plan" {
             let msg = add_message(db, project_id, user_id, "coordinator", "Plan only is enabled. This follow-up was not sent to a worker.", json!({ "kind": "plan_only" })).map_err(|e| e.to_string())?;
-            return Ok(Outcome { reply: msg, start: vec![] });
+            return Ok(Outcome { reply: msg, start: vec![], files: None });
         }
         if let Some(t) = open.iter().find(|t| &t.id == thread_id) {
             let text = truncate(reply, REPLY_CAP);
             let msg = add_message(db, project_id, user_id, "coordinator", &text, json!({"kind": "routed", "threadId": t.id, "threadTitle": t.title}))
                 .map_err(|e| e.to_string())?;
             let kickoff = format!("[forwarded from project chat] {message}");
-            return Ok(Outcome { reply: msg, start: vec![(t.id.clone(), kickoff)] });
+            return Ok(Outcome { reply: msg, start: vec![(t.id.clone(), kickoff)], files });
         }
     }
     if let Some(Proposal::Answer { reply }) = &proposal {
         let msg = add_message(db, project_id, user_id, "coordinator", &truncate(reply, REPLY_CAP), json!({"kind": "answer"})).map_err(|e| e.to_string())?;
-        return Ok(Outcome { reply: msg, start: vec![] });
+        return Ok(Outcome { reply: msg, start: vec![], files: None });
     }
     // G1: pending action cards (merge / watch). Nothing runs until the person approves,
     // so Plan only mode allows them.
     if let Some(Proposal::Act { reply, act }) = &proposal {
         let msg = crate::project_actions::act_from_planner(db, user_id, project_id, &truncate(reply, REPLY_CAP), act).await?;
-        return Ok(Outcome { reply: msg, start: vec![] });
+        return Ok(Outcome { reply: msg, start: vec![], files: None });
     }
 
     if settings["coordinatorPermissionMode"] == "plan" {
@@ -675,7 +730,7 @@ pub async fn coordinate_batch<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
             _ => "Plan only is enabled. No threads were started. The coordinator could not produce a valid plan; try again with a clearer objective.".into(),
         };
         let msg = add_message(db, project_id, user_id, "coordinator", &text, json!({ "kind": "plan_only" })).map_err(|e| e.to_string())?;
-        return Ok(Outcome { reply: msg, start: vec![] });
+        return Ok(Outcome { reply: msg, start: vec![], files: None });
     }
 
     let (mut steps, reply_text, planned) = match &proposal {
@@ -773,7 +828,7 @@ pub async fn coordinate_batch<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     };
     let msg = add_message(db, project_id, user_id, "coordinator", &text, json!({"kind": "fanout", "threads": ids, "planned": planned, "tasks": tasks, "kept": kept_ids, "placement": placement.iter().map(|n| n.to_json()).collect::<Vec<_>>(), "dagId": graph.as_ref().map(|g| g.0.clone())}))
         .map_err(|e| e.to_string())?;
-    Ok(Outcome { reply: msg, start })
+    Ok(Outcome { reply: msg, start, files })
 }
 
 /// Native brains have the project_status tool; terminal panes don't, so delivery to a pane drops this line.
@@ -854,26 +909,37 @@ fn set_todo(db: &DbHandle, thread_id: &str, todo: &[TodoItem]) {
 /// Poll all runnable turns together; enqueue each newly-ready dependent as
 /// soon as its predecessor returns, without waiting for unrelated turns.
 pub async fn start_threads<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, start: Vec<(String, String)>) {
+    start_threads_with_files(db, rt, user_id, project_id, start, None).await
+}
+
+/// [`start_threads`] for a send that carried files: the kickoff turns in
+/// `start`, and the dependents they make ready (the same plan), get `files`.
+/// Delegated tasks a finished bot picks up next run without them.
+pub async fn start_threads_with_files<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, start: Vec<(String, String)>, files: Option<Value>) {
     use futures::stream::{FuturesUnordered, StreamExt};
+    let has_files = files.is_some();
+    let files = files.as_ref();
     let mut pending = FuturesUnordered::new();
     let mut seen = std::collections::HashSet::new();
     for (id, text) in start {
         if seen.insert(id.clone()) {
-            pending.push(run_kickoff(db, rt, user_id, project_id, id, text));
+            pending.push(run_kickoff(db, rt, user_id, project_id, id, text, files.filter(|_| has_files)));
         }
     }
     while let Some(ready) = pending.next().await {
-        for (id, text) in ready {
+        for (id, text, with_files) in ready {
             if seen.insert(id.clone()) {
-                pending.push(run_kickoff(db, rt, user_id, project_id, id, text));
+                pending.push(run_kickoff(db, rt, user_id, project_id, id, text, files.filter(|_| with_files)));
             }
         }
     }
     maybe_synthesize(db, rt, user_id, project_id).await;
 }
 
-/// One thread's kickoff turn; returns the dependents it made ready.
-async fn run_kickoff<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, thread_id: String, text: String) -> Vec<(String, String)> {
+/// One thread's kickoff turn; returns the threads it made ready, each marked
+/// whether it carries this send's files (its dependents yes, the bot's next
+/// delegated task no).
+async fn run_kickoff<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, thread_id: String, text: String, files: Option<&Value>) -> Vec<(String, String, bool)> {
     let Ok(Some(t)) = thread_routes::load_view(db, &thread_id) else { return vec![] };
     if let Ok(c) = db.connect() {
         if !dependencies_satisfied(&c, &t.id, project_id) {
@@ -882,19 +948,22 @@ async fn run_kickoff<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str
         }
     } else { return vec![]; }
     let Some(session) = t.current_session_id.clone() else { return vec![] };
+    let with_files = files.is_some();
     move_thread(db, rt, &t.id, "working", Some("Working on it"), None).await;
     // A terminal-bound worker never runs on a native brain: the task goes to
     // its pane, and the engine posts the reply to `/threads/:id/terminal-result`.
+    // A pane takes text only, so it gets the file names (never a silent drop).
     if crate::bot_routing::terminal_binding(db, &t.bot_id).is_some() {
-        return match crate::bot_routing::deliver_terminal_task(db, &t.id, &text).await {
+        let pane_text = crate::agent_session_routes::with_attached_files_line(&text, files);
+        return match crate::bot_routing::deliver_terminal_task(db, &t.id, &pane_text).await {
             Ok(_) => vec![],
-            Err(e) => finish_turn(db, rt, user_id, project_id, &t, &session, Err(e), "blocked").await,
+            Err(e) => finish_turn_tagged(db, rt, user_id, project_id, &t, &session, Err(e), "blocked", with_files).await,
         };
     }
-    let result = rt.send_turn(&session, &t.bot_id, &text).await.and_then(|reply| {
+    let result = rt.send_turn_with_files(&session, &t.bot_id, &text, files).await.and_then(|reply| {
         if reply.trim().is_empty() { Err("the worker finished without a result".to_string()) } else { Ok(reply) }
     });
-    finish_turn(db, rt, user_id, project_id, &t, &session, result, "blocked").await
+    finish_turn_tagged(db, rt, user_id, project_id, &t, &session, result, "blocked", with_files).await
 }
 
 /// Record a worker's finished turn on its thread: the reply moves it to
@@ -912,6 +981,29 @@ async fn finish_turn<R: CoordinatorRuntime>(
     result: Result<String, String>,
     failed_status: &str,
 ) -> Vec<(String, String)> {
+    finish_turn_tagged(db, rt, user_id, project_id, t, session, result, failed_status, false)
+        .await
+        .into_iter()
+        .map(|(id, text, _)| (id, text))
+        .collect()
+}
+
+/// [`finish_turn`], with each thread it made ready marked whether it carries
+/// this send's files (`with_files` for its dependents; never the bot's next
+/// delegated task).
+#[allow(clippy::too_many_arguments)]
+async fn finish_turn_tagged<R: CoordinatorRuntime>(
+    db: &DbHandle,
+    rt: &R,
+    user_id: &str,
+    project_id: &str,
+    t: &ThreadView,
+    session: &str,
+    result: Result<String, String>,
+    failed_status: &str,
+    with_files: bool,
+) -> Vec<(String, String, bool)> {
+    let tag = |v: Vec<(String, String)>, f: bool| v.into_iter().map(move |(id, text)| (id, text, f));
     match result {
         Ok(reply) => {
             // `Opened PR:` receipts link the PR to this thread (`bot_thread_prs`).
@@ -932,8 +1024,8 @@ async fn finish_turn<R: CoordinatorRuntime>(
                 &format!("The {} thread has an update ready for you{}", t.title, line.as_ref().map(|l| format!(": {l}")).unwrap_or_else(|| ".".into())),
                 json!({"kind": "completed", "threadId": t.id, "threadTitle": t.title, "resultAvailable": true, "status": "review", "result": {"sessionId": session, "summary": truncate(&reply, 1200)}}),
             );
-            let mut next = ready_dependents(db, project_id, &t.id);
-            next.extend(crate::delegate_routes::pump(db, project_id, &t.bot_id));
+            let mut next: Vec<(String, String, bool)> = tag(ready_dependents(db, project_id, &t.id), with_files).collect();
+            next.extend(tag(crate::delegate_routes::pump(db, project_id, &t.bot_id), false));
             next
         }
         Err(e) => {
@@ -948,7 +1040,7 @@ async fn finish_turn<R: CoordinatorRuntime>(
                 json!({"kind": failed_status, "threadId": t.id, "threadTitle": t.title}),
             );
             // The bot is free again: its next delegated task can start.
-            crate::delegate_routes::pump(db, project_id, &t.bot_id)
+            tag(crate::delegate_routes::pump(db, project_id, &t.bot_id), false).collect()
         }
     }
 }
@@ -1459,6 +1551,10 @@ struct PostMessageBody {
     /// Join the project's open batch and answer 202 at once.
     #[serde(default)]
     batch: bool,
+    /// Files sent with the message: `[{ url?, dataBase64?, mediaType, name? }]`
+    /// (the `/api/agent-chat` AttachmentRef shape). Absent on older clients.
+    #[serde(default)]
+    attachments: Option<Value>,
 }
 
 async fn post_message(
@@ -1467,19 +1563,24 @@ async fn post_message(
     Path(project_id): Path<String>,
     Json(body): Json<PostMessageBody>,
 ) -> Response {
-    if body.text.trim().is_empty() {
-        return err(StatusCode::BAD_REQUEST, "text is required");
-    }
-    if body.batch {
+    // A send with files and no words is allowed: the files are the message.
+    let has_files = body.attachments.as_ref().and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let text = match body.text.trim() {
+        "" if has_files => "Here are the attached files.",
+        "" => return err(StatusCode::BAD_REQUEST, "text is required"),
+        t => t,
+    };
+    // A batch carries text only, so a send with files is planned on its own (never a silent drop).
+    if body.batch && !has_files {
         let rt = Arc::new(GizziCoordinator { state: state.clone() });
-        return match crate::coordinator_queue::enqueue(&state.db, rt, &user.user_id, &project_id, body.text.trim(), body.workdir.clone(), crate::coordinator_queue::Window::DEFAULT).await {
+        return match crate::coordinator_queue::enqueue(&state.db, rt, &user.user_id, &project_id, text, body.workdir.clone(), crate::coordinator_queue::Window::DEFAULT).await {
             Ok((user_message, batch_id)) => (StatusCode::ACCEPTED, Json(json!({ "userMessage": user_message, "batchId": batch_id }))).into_response(),
             Err(e) if e.contains("not found") => err(StatusCode::NOT_FOUND, e),
             Err(e) => err(StatusCode::BAD_GATEWAY, e),
         };
     }
     let rt = GizziCoordinator { state: state.clone() };
-    match crate::coordinator_queue::coordinate_serialized(&state.db, &rt, &user.user_id, &project_id, body.text.trim(), body.workdir.as_deref()).await {
+    match crate::coordinator_queue::coordinate_serialized(&state.db, &rt, &user.user_id, &project_id, text, body.workdir.as_deref(), body.attachments.as_ref()).await {
         Ok(outcome) => {
             if !outcome.start.is_empty() {
                 let state2 = state.clone();
@@ -1487,7 +1588,7 @@ async fn post_message(
                 let pid = project_id.clone();
                 tokio::spawn(async move {
                     let rt = GizziCoordinator { state: state2.clone() };
-                    start_threads(&state2.db, &rt, &uid, &pid, outcome.start).await;
+                    start_threads_with_files(&state2.db, &rt, &uid, &pid, outcome.start, outcome.files).await;
                 });
             }
             (StatusCode::CREATED, Json(json!({ "message": outcome.reply }))).into_response()
@@ -1503,7 +1604,7 @@ async fn post_message(
 /// When the threads it started finish, a report lands in the asking chat.
 pub async fn send_from_bot(state: &Arc<AppState>, user_id: &str, project_id: &str, title: &str, text: &str, report_session: &str) -> Result<Value, String> {
     let rt = GizziCoordinator { state: state.clone() };
-    let outcome = crate::coordinator_queue::coordinate_serialized(&state.db, &rt, user_id, project_id, text, None).await?;
+    let outcome = crate::coordinator_queue::coordinate_serialized(&state.db, &rt, user_id, project_id, text, None, None).await?;
     let reply = outcome.reply;
     // A fan-out lists every thread, queued ones too; a routed follow-up has only its start entry.
     let mut threads: Vec<String> = reply["payload"]["threads"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -1761,6 +1862,9 @@ mod tests {
         rendezvous: Option<Arc<tokio::sync::Barrier>>,
         held: Option<(String, Arc<tokio::sync::Notify>)>,
         started: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+        /// The planner prompts and each kickoff turn's files, as received.
+        prompts: Mutex<Vec<String>>,
+        files: Mutex<Vec<Option<Value>>>,
     }
 
     impl ThreadRuntime for Fake {
@@ -1778,9 +1882,14 @@ mod tests {
     }
 
     impl CoordinatorRuntime for Fake {
-        async fn plan(&self, _s: &str, _p: &str, _m: Option<(String, String)>) -> Option<String> {
+        async fn plan(&self, _s: &str, p: &str, _m: Option<(String, String)>) -> Option<String> {
             *self.plan_calls.lock().unwrap() += 1;
+            self.prompts.lock().unwrap().push(p.into());
             self.plan.lock().unwrap().clone()
+        }
+        async fn send_turn_with_files(&self, s: &str, b: &str, t: &str, files: Option<&Value>) -> Result<String, String> {
+            self.files.lock().unwrap().push(files.cloned());
+            self.send_turn(s, b, t).await
         }
         async fn send_turn(&self, s: &str, _b: &str, t: &str) -> Result<String, String> {
             if self.fail_turns {
@@ -1925,6 +2034,68 @@ mod tests {
         // The fallback never surfaces a transcript placeholder.
         assert_eq!(status_line_of("[Tool Bash]\n[Tool Bash]"), None);
         assert_eq!(status_line_of("[File a.png]\n[No text content]\nOk"), Some("Ok".into()));
+    }
+
+    #[test]
+    fn post_message_body_takes_the_old_shape_and_attachments() {
+        let old: PostMessageBody = serde_json::from_value(json!({ "text": "Draft the notes" })).unwrap();
+        assert_eq!(old.text, "Draft the notes");
+        assert!(old.attachments.is_none() && old.workdir.is_none());
+        let new: PostMessageBody = serde_json::from_value(json!({
+            "text": "Use this",
+            "attachments": [{ "url": "/api/v1/uploads/abc", "mediaType": "image/png", "name": "a.png" }]
+        }))
+        .unwrap();
+        assert_eq!(new.attachments.unwrap()[0]["name"], "a.png");
+    }
+
+    #[tokio::test]
+    async fn attached_files_reach_every_kickoff_of_the_send_and_the_planner_sees_their_names() {
+        let state = setup("files").await;
+        let rt = Fake::default();
+        *rt.plan.lock().unwrap() = Some(json!({
+            "action": "plan",
+            "reply": "Two threads.",
+            "steps": [
+                {"key": "read", "title": "Read the menu photo", "objective": "List the prices", "bot": "Scout"},
+                {"key": "price", "title": "Reprice the menu", "objective": "New prices", "bot": "Ledger", "dependsOn": ["read"]}
+            ]
+        }).to_string());
+        let files = json!([
+            { "url": "/api/v1/uploads/abc123", "mediaType": "image/png", "name": "menu.png" },
+            { "dataBase64": "JVBERi0=", "mediaType": "application/pdf", "name": "costs.pdf" }
+        ]);
+        let out = coordinate_in_folder(&state.db, &rt, "u", "p1", "Reprice from these", None, Some(&files)).await.unwrap();
+        assert_eq!(out.files.as_ref(), Some(&files));
+        assert!(rt.prompts.lock().unwrap()[0].contains("Attached files: menu.png, costs.pdf"));
+
+        start_threads_with_files(&state.db, &rt, "u", "p1", out.start, out.files).await;
+        // The root and the dependent it made ready both ran with the files.
+        let got = rt.files.lock().unwrap().clone();
+        assert_eq!(got, vec![Some(files.clone()), Some(files.clone())]);
+
+        // The stored user message names the files; inline data is not stored.
+        let payload: String = state.db.connect().unwrap()
+            .query_row("SELECT payload FROM project_messages WHERE project_id = 'p1' AND role = 'user'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&payload).unwrap()["attachments"],
+            json!([
+                { "url": "/api/v1/uploads/abc123", "mediaType": "image/png", "name": "menu.png" },
+                { "mediaType": "application/pdf", "name": "costs.pdf" }
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_send_without_files_runs_its_kickoffs_without_files() {
+        let state = setup("no-files").await;
+        let rt = Fake::default();
+        let out = coordinate(&state.db, &rt, "u", "p1", "Chase the flour supplier").await.unwrap();
+        assert!(out.files.is_none());
+        start_threads_with_files(&state.db, &rt, "u", "p1", out.start, out.files).await;
+        assert_eq!(*rt.files.lock().unwrap(), vec![None]);
+        assert!(!rt.prompts.lock().unwrap()[0].contains("Attached files"));
     }
 
     #[tokio::test]
