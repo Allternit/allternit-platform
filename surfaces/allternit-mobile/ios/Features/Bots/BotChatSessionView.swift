@@ -29,6 +29,10 @@ struct BotChatSessionView: View {
     @ObservedObject private var folders = ProjectFolderStore.shared
     @ObservedObject private var registry = RuntimeRegistryStore.shared
     @ObservedObject private var hubStore = AgentHubStore.shared
+    /// People who joined through this bot's invite (BotCallButton); the ⋯
+    /// menu's Call on the Threads and Tasks tabs.
+    @ObservedObject private var calls = InappCallStore.shared
+    @State private var isCallChooserPresented = false
     /// The View switch (Allternit / Runtime) and the look (terminal /
     /// desktop), saved to `config.agentView`; nil until changed here.
     @State private var viewChoice: String? = nil
@@ -551,7 +555,9 @@ struct BotChatSessionView: View {
                             .transition(.opacity)
                         Spacer(minLength: 0)
                         HStack(spacing: 6) {
-                            BotCallButton(botId: bot.id, style: .round)
+                            // Threads and Tasks rest exactly as ‹ · pill · ⋯;
+                            // Call moves into ⋯ there.
+                            if !isListTab { BotCallButton(botId: bot.id, style: .round) }
                             threadMenu
                         }
                         .frame(minWidth: 40, alignment: .trailing)
@@ -735,6 +741,12 @@ struct BotChatSessionView: View {
     /// Not now on a suggestion, Resolve, bot settings.
     private var threadMenu: some View {
         Menu {
+            if isListTab && !callContacts.isEmpty {
+                Button { isCallChooserPresented = true } label: {
+                    Label("Call…", systemImage: "phone")
+                }
+                .disabled(calls.active != nil)
+            }
             Button { navigator.open(.botComputer(bot.id)) } label: {
                 Label(desktop.entry(for: bot.id)?.status?.status == .running ? "Computer · running" : "Computer",
                       systemImage: "desktopcomputer")
@@ -775,7 +787,20 @@ struct BotChatSessionView: View {
         }
         .disabled(isActing)
         .accessibilityLabel("Thread actions")
+        // The same chooser as BotCallButton: who to ring, over the free in-app path.
+        .confirmationDialog("Call on Allternit", isPresented: $isCallChooserPresented, titleVisibility: .visible) {
+            ForEach(callContacts) { contact in
+                Button(contact.label) {
+                    Task { await calls.call(contact, botId: bot.id) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Free calls with people who joined through this bot's invite.")
+        }
     }
+
+    private var callContacts: [InappCallsClient.Contact] { calls.callableContacts[bot.id] ?? [] }
 
     private func deleteBot() {
         isActing = true

@@ -190,7 +190,9 @@ struct DockPageOptions {
     /// A control at the trailing end of the title's rest row (the Search ·
     /// Filter · Layout · New capsule), centred on the big title. It scrolls
     /// with the page and fades out as the title starts to dock; once faded it
-    /// takes no touches. The screen pads it from the edge.
+    /// takes no touches. The screen pads it from the edge. The big title then
+    /// keeps clear of `dockTrailingReserve` too (shrinking, never under half
+    /// size), so on a narrow phone it never runs under the control.
     var restTrailing: AnyView? = nil
     /// Called with true once the title starts leaving its rest spot (the
     /// header should make room: show its docked controls), false when it is
@@ -224,7 +226,9 @@ private struct DockTrailingReserveKey: EnvironmentKey {
 extension EnvironmentValues {
     /// Width at the bar's trailing edge the docked title keeps clear of (the
     /// header capsule plus its inset). nil: measured from the nav bar's
-    /// trailing items (`.navigationBar` chrome), else none.
+    /// trailing items (`.navigationBar` chrome), else none. A page with a
+    /// rest-row control (`DockPageOptions.restTrailing`) keeps its big title
+    /// clear of the same width.
     var dockTrailingReserve: CGFloat? {
         get { self[DockTrailingReserveKey.self] }
         set { self[DockTrailingReserveKey.self] = newValue }
@@ -385,6 +389,20 @@ struct DockingTitleScrollView<Content: View>: View {
         let g = barGeometry(safeTop: safeTop, layerTop: layerTop)
         let bandH = (layout.titleHeight + PolishTokens.bandPad) * f.bandFactor
         return g.barBottom - g.lift + bandH * 0.8
+    }
+
+    /// Smallest scale of the big title beside a rest-row control.
+    private static var restTitleMinScale: CGFloat { 0.5 }
+
+    /// The big title's scale beside a rest-row control: it ends 12 pt before
+    /// the trailing reserve. 1 without a control or a reserve, or when it fits.
+    private func restTitleScale(width: CGFloat) -> CGFloat {
+        guard options.restTrailing != nil, trailReserve > 0, !centered,
+              let cols = layout.lineCols.max(), cols > 0 else { return 1 }
+        let natural = CGFloat(cols) * PolishTokens.bigHeight / 5
+        let available = width - 14 - trailReserve - PolishTokens.dockLeadGap
+        guard natural > available else { return 1 }
+        return max(Self.restTitleMinScale, available / natural)
     }
 
     /// The fade under the clear part: the band's own fade, never under 12 pt.
@@ -595,7 +613,7 @@ struct DockingTitleScrollView<Content: View>: View {
             let g = barGeometry(safeTop: safeTop, layerTop: layerTop)
             let fade = 1 - DockMath.clamp(Double(offset / DockPageOptions.restFade))
             accessory
-                .frame(width: width, height: layout.titleHeight, alignment: .trailing)
+                .frame(width: width, height: layout.titleHeight * restTitleScale(width: width), alignment: .trailing)
                 .offset(y: g.titleTop - g.lift - offset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .ignoresSafeArea()
@@ -619,7 +637,8 @@ struct DockingTitleScrollView<Content: View>: View {
         let barBottom = g.barBottom
         let top = g.titleTop
         let titleH = layout.titleHeight
-        let bigH = PolishTokens.bigHeight
+        // Beside a rest-row control the big title may shrink (restTitleScale).
+        let bigH = PolishTokens.bigHeight * restTitleScale(width: width)
         ZStack(alignment: .topLeading) {
             // Over a backdrop (`DockPageOptions.showsBackdrop`) the page is
             // faded under the bar and the band instead (DockBackdropFade).
