@@ -20,7 +20,7 @@ struct ACIPhoneHeader: View {
             // Tap opens the drawer; hold fans the modes out (C8).
             PhoneMenuButton(onOpen: onMenu)
             if showsWordmark {
-                PhoneWordmarkPages(mode: .aci)
+                PhoneWordmarkPages(mode: .aci).padding(.leading, 10)
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 0)

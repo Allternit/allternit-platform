@@ -327,31 +327,55 @@ struct BotLaunchpadView: View {
                 .font(.system(size: 15))
                 .foregroundColor(Color("TextSecondary"))
                 .padding(.bottom, 6)
-            ForEach(hub.templates.prefix(3)) { template in
-                Button { createFromTemplate(template) } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "square.stack.3d.up")
-                            .frame(width: 44, height: 44)
-                            .background(Circle().fill(Color("FillNeutral")))
-                            .foregroundColor(Color("TextSecondary"))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(template.name).font(.system(size: 16, weight: .medium))
-                                .foregroundColor(Color("TextPrimary")).lineLimit(1)
-                            if let d = template.description, !d.isEmpty {
-                                Text(d).font(.system(size: 14)).foregroundColor(Color("TextSecondary")).lineLimit(1)
-                            }
-                        }
-                        Spacer()
-                    }
-                    .frame(minHeight: 60)
-                    .contentShape(Rectangle())
+            if hub.templates.isEmpty {
+                // Offline or still loading: the templates the app ships.
+                ForEach(MeetBotCatalog.shared.templates.prefix(3)) { template in
+                    templateRow(name: template.name, detail: template.tagline) { createFromBundled(template) }
                 }
-                .buttonStyle(.plain)
+            } else {
+                ForEach(hub.templates.prefix(3)) { template in
+                    templateRow(name: template.name, detail: template.description) { createFromTemplate(template) }
+                }
             }
             newBotRow
         }
         .padding(.top, 24)
         .task { hub.fetchTemplatesIfNeeded() }
+    }
+
+    private func templateRow(name: String, detail: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: "square.stack.3d.up")
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(Color("FillNeutral")))
+                    .foregroundColor(Color("TextSecondary"))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.system(size: 16, weight: .medium))
+                        .foregroundColor(Color("TextPrimary")).lineLimit(1)
+                    if let d = detail, !d.isEmpty {
+                        Text(d).font(.system(size: 14)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    }
+                }
+                Spacer()
+            }
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func createFromBundled(_ template: MeetBotTemplate) {
+        Task {
+            do {
+                let id = try await MeetTemplateCreate.create(template, makeMain: false)
+                hub.fetchAgentsIfNeeded(force: true)
+                await refresh()
+                store.pendingOpenBotId = id
+            } catch {
+                templateError = FriendlyErrorMessage.from(error.localizedDescription)
+            }
+        }
     }
 
     // MARK: - Actions
@@ -756,7 +780,8 @@ struct BotLaunchComposer: View {
             placeholderOverride: placeholder,
             accentBorder: colors.hex(for: selectedBot).map { Color(hex: $0).opacity(0.6) },
             orbRowTrailing: AnyView(toRow),
-            showsPermission: false
+            showsPermission: false,
+            showsComputerChip: false   // the one chip sits above the composer (ComputerChipSlot)
         )
     }
 
