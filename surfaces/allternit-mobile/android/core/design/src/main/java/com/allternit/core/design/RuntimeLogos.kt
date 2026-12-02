@@ -4,7 +4,7 @@ import androidx.annotation.DrawableRes
 
 /**
  * The official runtime / provider / model-vendor logos (`rl_*.png`, rendered from allternit-ai
- * `public/assets/runtime-logos/*.svg`). Mirrors the web mapping in `src/lib/providers/provider-registry.ts`
+ * `public/assets/runtime-logos/<name>.svg`). Mirrors the web mapping in `src/lib/providers/provider-registry.ts`
  * (provider and runtime ids) and `src/dev/fixtures/runtimes-catalog.json` (tool ids), plus the choice ids
  * (`cloud`, `plan:<vendor>`, `cli:<runtime>`) and model-vendor prefixes. Null = no official logo; callers
  * draw the neutral glyph, never a letter.

@@ -1,5 +1,6 @@
 package com.allternit.feature.shell
 
+import com.allternit.feature.artifacts.LibraryNewPill
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -514,7 +515,7 @@ internal fun SessionOverviewScreen(
                 }
             } else {
                 // SPEC batch 2: list pages get the dark New pill bottom-right; it hides while the list scrolls down.
-                com.allternit.feature.artifacts.LibraryNewPill(newLabel, "overviewNew", hidden = barHidden, onClick = onNew)
+                LibraryNewPill(newLabel, "overviewNew", hidden = barHidden, onClick = onNew)
             }
         }
     }

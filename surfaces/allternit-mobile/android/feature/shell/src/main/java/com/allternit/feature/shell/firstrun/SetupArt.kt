@@ -301,12 +301,12 @@ internal fun SetupGraph(state: SetupState, orb: ThinkingOrbState, orbWord: Strin
             }
             if (kitBrainLabel != null) {
                 Box(Modifier.centerAt(kitBrainAt.x, kitBrainAt.y)) {
-                    BrainChip(kitBrainLabel.take(1), kitBrainLabel, true, "Brain", false, Modifier.popIn(0))
+                    BrainChip(kitBrainLabel, true, "Brain", false, Modifier.popIn(0))
                 }
             }
             if (showPhone) {
                 Box(Modifier.centerAt(phoneAt.x, phoneAt.y)) {
-                    BrainChip("P", phoneOutcome?.label ?: "Your phone", phoneOn, if (phoneOn) "Connected" else null, false, Modifier.popIn(100))
+                    BrainChip(phoneOutcome?.label ?: "Your phone", phoneOn, if (phoneOn) "Connected" else null, false, Modifier.popIn(100))
                 }
             }
             Box(Modifier.centerAt(center.x, center.y)) {
