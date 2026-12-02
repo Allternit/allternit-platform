@@ -219,13 +219,15 @@ struct ComposerDeckBand: View {
         return HStack(spacing: 10) {
             modeMenu(list: list, shown: shown)
             if let line {
-                // The details truncate first, so the tag is never clipped.
-                Text(line.detail)
-                    .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(-1)
+                // The details give way first: full size if they fit, else
+                // shrunk to 85% (11 pt), else dropped. Never a "Picks the
+                // rig…" stub on a narrow phone, and the tag is never clipped.
+                ViewThatFits(in: .horizontal) {
+                    detailText(line.detail, size: 13)
+                    detailText(line.detail, size: 13 * 0.85)
+                    Color.clear.frame(width: 0, height: 0)
+                }
+                .layoutPriority(-1)
                 if let tag = line.tag {
                     Text(tag)
                         .font(.system(size: 11, weight: .semibold))
@@ -238,6 +240,16 @@ struct ComposerDeckBand: View {
                 }
             }
         }
+    }
+
+    /// The mode's one-line details at an exact size: unscaled and on one line,
+    /// so ViewThatFits can tell whether it fits whole.
+    private func detailText(_ detail: String, size: CGFloat) -> some View {
+        Text(detail)
+            .font(.system(size: size))
+            .foregroundColor(Color("TextSecondary"))
+            .lineLimit(1)
+            .fixedSize()
     }
 
     private func modeMenu(list: [ChatDeckMode], shown: ChatDeckMode?) -> some View {
@@ -458,26 +470,68 @@ struct DeckTrayChrome: ViewModifier {
     /// chip's room above the card).
     var cardInset: CGFloat = 0
     var border: Color = Color("BorderSubtle")
+    /// The composer draws one DeckShell behind the trays and the card, so the
+    /// tray draws no fill or walls of its own (they were lost past the card's
+    /// corners, so the tray looked cut off from the card).
+    @Environment(\.deckShellDrawn) private var shellDrawn
 
     func body(content: Content) -> some View {
         let under = edge == .bottom
         let r = DeckGeometry.radius
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                UnevenRoundedRectangle(topLeadingRadius: under ? 0 : r, bottomLeadingRadius: under ? r : 0,
-                                       bottomTrailingRadius: under ? r : 0, topTrailingRadius: under ? 0 : r)
-                    .fill(Color("BgPanel"))
-            )
-            .overlay(
-                DeckOutline(radius: r)
-                    .rotation(.degrees(under ? 0 : 180))
-                    .stroke(border, lineWidth: 1)
-            )
+            .background {
+                if !shellDrawn {
+                    UnevenRoundedRectangle(topLeadingRadius: under ? 0 : r, bottomLeadingRadius: under ? r : 0,
+                                           bottomTrailingRadius: under ? r : 0, topTrailingRadius: under ? 0 : r)
+                        .fill(Color("BgPanel"))
+                }
+            }
+            .overlay {
+                if !shellDrawn {
+                    DeckOutline(radius: r)
+                        .rotation(.degrees(under ? 0 : 180))
+                        .stroke(border, lineWidth: 1)
+                }
+            }
             .anchorPreference(key: DeckJoinProbeKey.self, value: .bounds) {
                 [under ? .bottomTray : .topTray: DeckJoinProbe(bounds: $0)]
             }
             .padding(under ? .top : .bottom, -(DeckGeometry.tuck + cardInset))
+    }
+}
+
+/// The composer's one outer tray (Desktop DECK_TRAY_SURFACE + TOP_DECK_JOIN as
+/// one shape): card-width, the card's fill and border, 18 pt corners, drawn
+/// behind the top row, the card and the bottom row. The card's own full border
+/// sits on top of it, so the shell's walls run straight past the card's
+/// corners like Desktop screenshot 14.
+struct DeckShell: View {
+    /// Room in the frame above the drawn top (the chip's room over the card).
+    var topInset: CGFloat = 0
+    var border: Color = Color("BorderSubtle")
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: DeckGeometry.radius, style: .circular)
+            .fill(Color("BgPanel"))
+            .overlay(
+                RoundedRectangle(cornerRadius: DeckGeometry.radius, style: .circular)
+                    .stroke(border, lineWidth: 1)
+            )
+            .padding(.top, topInset)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct DeckShellDrawnKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True inside a composer that draws one DeckShell behind its trays.
+    var deckShellDrawn: Bool {
+        get { self[DeckShellDrawnKey.self] }
+        set { self[DeckShellDrawnKey.self] = newValue }
     }
 }
 

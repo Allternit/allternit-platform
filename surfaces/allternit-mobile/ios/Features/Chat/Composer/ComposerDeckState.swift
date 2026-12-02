@@ -8,7 +8,9 @@ import Foundation
 let deckSwipeDistance: CGFloat = 24
 
 /// UserDefaults key for the person's choice (per device, Eoj 2026-11-18).
-let deckFoldedDefaultsKey = "allternit.composer.deckFolded"
+/// v2 (item 64): folds saved by earlier builds, often from a stray swipe
+/// down, hid the deck at rest with no visible way back, so they reset once.
+let deckFoldedDefaultsKey = "allternit.composer.deckFolded.v2"
 
 /// The band is OPEN at rest. Only the "tools" tab (or a swipe) folds it, and
 /// the choice persists. Focus, typing and armed modes never change it.

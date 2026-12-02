@@ -20,7 +20,8 @@ enum ComposerDeckVariant: Equatable {
 
 /// UserDefaults key: the person folded the launch composers' strip (Home,
 /// Bots) with the sliders button or a swipe down. Unset = open (item 61).
-private let launchDeckFoldedKey = "allternit.composer.launchDeckFolded"
+/// v2 (item 64): resets folds saved by earlier builds (see deckFoldedDefaultsKey).
+private let launchDeckFoldedKey = "allternit.composer.launchDeckFolded.v2"
 
 /// The phone composer (web ChatComposer, phone branch): one quiet card — the
 /// text line on top, then the controls row (+ · tools · voice/send) — with
@@ -171,9 +172,12 @@ struct ComposerView: View {
         !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachmentStore.attachments.isEmpty
     }
 
-    /// The deck band shows (it is folded at rest). Hosts with no deck never.
+    /// The deck band always shows on a host with a deck, as on Desktop (item
+    /// 64): it no longer folds. A saved fold hid it with no way back from the
+    /// rest pill, which is why "the deck doesn't connect / is missing" kept
+    /// coming back.
     private var deckBandOpen: Bool {
-        deckOpen(folded: deck == .full ? launchDeckFolded : deckFolded)
+        deck != .none
     }
 
     private var forcedDeckOpen: Bool {
@@ -279,6 +283,10 @@ struct ComposerView: View {
 
             modeOrbRow
 
+            // One outer tray (Desktop screenshot 14): the top row, the card and
+            // the bottom row share one shell drawn behind them, so the tray's
+            // walls run straight past the card's corners and always meet it.
+            VStack(spacing: 0) {
             // The tray above the card sits right on it, tucked under its top
             // edge past the corners (the bottom deck mirrored).
             if let topDeck {
@@ -295,8 +303,12 @@ struct ComposerView: View {
                         .onEnded { value in
                             guard deck != .none, !isTerminal else { return }
                             let next = nextSwipedOpen(current: deckBandOpen, startY: value.startLocation.y, endY: value.location.y)
-                            guard next != deckBandOpen else { return }
-                            setDeckFolded(!next)
+                            // A swipe only opens the deck. A swipe down (often
+                            // just dismissing the keyboard) never folds it: the
+                            // rest pill has no tools button to bring it back.
+                            // Folding is the tools button's job (item 64).
+                            guard next, !deckBandOpen else { return }
+                            setDeckFolded(false)
                         }
                 )
 
@@ -307,10 +319,15 @@ struct ComposerView: View {
                     onTemplates: onTemplates, border: trayBorder
                 )
                     .zIndex(0)
-                    // With no tab while open, VoiceOver folds it from here.
-                    .accessibilityAction(named: Text("Hide tools")) { setDeckFolded(true) }
                     .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
             }
+            }
+            .background {
+                if decked {
+                    DeckShell(topInset: hasTopTray ? 0 : cardTopInset, border: trayBorder)
+                }
+            }
+            .environment(\.deckShellDrawn, decked)
         }
         .animation(reduceMotion ? nil : Motion.deck, value: deckBandOpen || forcedDeckOpen)
         .animation(reduceMotion ? nil : DeckMotion.animation, value: deck)
@@ -587,6 +604,11 @@ struct ComposerView: View {
         return deckBandOpen || forcedDeckOpen
     }
 
+    /// A tray shows above the card (bot session top row or the "It can" row).
+    private var hasTopTray: Bool {
+        !isTerminal && (topDeck != nil || launchModeTrayOpen)
+    }
+
     /// A tray shows above or below the card right now.
     private var decked: Bool {
         !isTerminal && (topDeck != nil || launchModeTrayOpen || trayOpen)
@@ -657,9 +679,6 @@ struct ComposerView: View {
         HStack(spacing: 6) {
             if showsAttach { plusButton(size: 44) }
             // Permission (Auto · Ask · Read-only) lives in the + sheet (C2).
-            if deck != .none, !isTerminal {
-                toolsButton
-            }
             // Play lives in the + sheet now; the button stays mounted, hidden.
             gamesButton
                 .opacity(0)
@@ -671,18 +690,6 @@ struct ComposerView: View {
 
             sendSlot
         }
-    }
-
-    private var toolsButton: some View {
-        Button { setDeckFolded(deckBandOpen) } label: {
-            Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(deckBandOpen ? "Hide tools" : "Tools")
     }
 
     /// Play (the waiting games): beside Tools when expanded, hidden at rest.

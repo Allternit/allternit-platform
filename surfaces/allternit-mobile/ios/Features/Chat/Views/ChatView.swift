@@ -827,7 +827,8 @@ struct ChatContentView: View {
                 // home: `❯` line, dashed rules, the full status row).
                 codeComposer(terminal: false)
             } else {
-                composer(deck: launchStyle || composerTopDeck != nil || artifactStudio != nil ? .compact : .none)
+                // Every non-Code thread gets the Desktop deck (item 64).
+                composer(deck: .compact)
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
                     .padding(.bottom, 8)
