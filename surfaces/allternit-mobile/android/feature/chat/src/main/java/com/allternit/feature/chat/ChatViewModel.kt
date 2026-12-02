@@ -445,7 +445,8 @@ class ChatViewModel(
         val userId = UUID.randomUUID().toString()
         messages = messages + MessageRecord(id = userId, role = "user", content = trimmed, attachmentNames = request.attachments.map { it.name })
         startStream(
-            text = enrichedText(trimmed, request.webSearch),
+            // Open MCP Apps' `ui/update-model-context` rides the stream text only; the bubble shows what was typed.
+            text = AppModelContextStore.wrap(enrichedText(trimmed, request.webSearch)),
             runtimeModelId = request.runtimeModelId,
             effort = request.effort,
             tools = toolOptions(request),
@@ -1317,7 +1318,8 @@ class ChatViewModel(
 
         /** The text without the leading tool markers (what goes back to the composer). */
         fun strippedText(text: String): String {
-            var body = text
+            // The app-context block (AppModelContextStore.wrap) never goes back to the composer or into a saved turn.
+            var body = AppModelContextStore.strip(text)
             var changed = true
             while (changed) {
                 changed = false
