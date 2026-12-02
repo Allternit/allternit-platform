@@ -247,6 +247,22 @@ struct AutomationTasksPhoneView: View {
                     hero: { AutomationIntroHero() }
                 ) {
                     VStack(alignment: .leading, spacing: 12) {
+                        // B-H: the hero sits at the top; the list and its own templates stay below.
+                        if activeTab != .templates, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            AutomateTaskHero(
+                                onCreate: { text in
+                                    newTask = NewTask(kind: .routine, template: AutomationStarter(id: "typed", name: text, summary: "", icon: "clock", prompt: text))
+                                },
+                                onTemplate: { id in
+                                    if let starter = AutomationStarter.all.first(where: { $0.id == id }) {
+                                        newTask = NewTask(kind: starter.kind, template: starter)
+                                    } else {
+                                        newTask = NewTask(kind: .routine)
+                                    }
+                                }
+                            )
+                            .padding(.bottom, 8)
+                        }
                         if activeTab != .templates { statusPills }
                         if noComputer { computerLine }
                         if let error { errorBanner(error) }

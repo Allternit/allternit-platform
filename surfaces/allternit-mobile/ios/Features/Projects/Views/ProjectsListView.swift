@@ -54,6 +54,8 @@ struct ProjectsListView: View {
     /// Bot picked in New project with a computer: the bot form opens next.
     @State private var opensBotForm = false
     @State private var isNewBotPresented = false
+    /// The Start a project hero is creating (A-H): Start waits.
+    @State private var heroBusy = false
 
     /// The Show menu (ProjectView CATEGORY_CONFIG, the kinds iOS has).
     private enum Category: String, CaseIterable {
@@ -377,6 +379,13 @@ struct ProjectsListView: View {
     @ViewBuilder
     private var pageContent: some View {
         let projects = filteredProjects
+        // A-H: the hero sits at the top; everything below stays as it was.
+        if onRoot && searchText.isEmpty {
+            MakeAProjectHero(busy: heroBusy) { title, templateId in
+                createProject(mode: .chat, title: title, description: nil, fromHero: true, templateId: templateId)
+            }
+            .padding(.bottom, 8)
+        }
         errors
         if projectStore.isLoading && allProjects.isEmpty {
             ProgressView()
@@ -489,13 +498,15 @@ struct ProjectsListView: View {
     }
 
     /// New projects open straight into their project page (Claude parity).
-    private func createProject(mode: LibraryProject.Mode, title: String, description: String?, opensLook: Bool = false) {
+    private func createProject(mode: LibraryProject.Mode, title: String, description: String?, opensLook: Bool = false, fromHero: Bool = false, templateId: String? = nil) {
         // Bot with a computer: the bot form takes over once this sheet closes.
         if mode == .bot && !noComputer {
             opensBotForm = true
             return
         }
         Task {
+            if fromHero { heroBusy = true }
+            defer { if fromHero { heroBusy = false } }
             do {
                 createError = nil
                 let outcome = try await library.createProject(
@@ -507,6 +518,7 @@ struct ProjectsListView: View {
                 case .account(let created):
                     if created.mode == .chat, let row = library.projects(from: projectStore.projects).first(where: { $0.account?.id == created.id }) {
                         if opensLook { openLookProjectId = created.id }
+                        if let templateId, let cowork = row.cowork { ProjectPadStore.seedPad(templateId: templateId, projectId: cowork.id) }
                         detailProject = row.cowork
                     }
                 case .code(let created):
@@ -517,6 +529,7 @@ struct ProjectsListView: View {
                     designCanvas = created
                 case .chat(let created):
                     if opensLook { openLookProjectId = created.id }
+                    if let templateId { ProjectPadStore.seedPad(templateId: templateId, projectId: created.id) }
                     detailProject = created
                 }
             } catch {
