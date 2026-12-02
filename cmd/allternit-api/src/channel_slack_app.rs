@@ -144,10 +144,100 @@ impl ChannelTransport for SlackAppTransport {
     async fn post_files(&self, out: &Outbound, files: &[crate::channel_files::ChannelFile]) -> Result<Receipt, PostError> {
         self.send_via_cloud(out, files).await
     }
+
+    fn card_support(&self) -> crate::channel_cards::CardSupport {
+        crate::channel_cards::CardSupport { post: true, edit: true }
+    }
+
+    /// Block Kit through the cloud (`blocks` next to the fallback `text`); chart PNGs are drawn
+    /// here and uploaded into the message's thread through the same `files` path as any file.
+    /// The receipt's `remote_id` is Slack's `ts`.
+    async fn post_card(&self, out: &Outbound, card: &crate::channel_cards::ChannelCard) -> Result<Receipt, PostError> {
+        let Some(blocks) = card_blocks(card, true) else {
+            return Err(PostError::Rejected("slack_card_payload_missing".into()));
+        };
+        let files: Vec<crate::channel_files::ChannelFile> = crate::channel_charts::chart_files(&card.render.charts).into_iter().map(|(_, f)| f).collect();
+        self.send_via_cloud_with(out, &files, Some(blocks)).await
+    }
+
+    /// `chat.update` through the cloud. The original thread upload of a chart stays as it was.
+    async fn update_card(&self, out: &Outbound, message_id: &str, card: &crate::channel_cards::ChannelCard) -> Result<Receipt, PostError> {
+        let Some(blocks) = card_blocks(card, true) else {
+            return Err(PostError::Rejected("slack_card_payload_missing".into()));
+        };
+        let (base, token) = self.cloud_target()?;
+        let body = update_body(out, message_id, blocks);
+        let resp = self
+            .http
+            .post_json(HttpReq {
+                url: format!("{}/api/v1/channels/slack/update", base.trim_end_matches('/')),
+                headers: vec![("authorization".into(), format!("Bearer {token}"))],
+                body,
+            })
+            .await
+            .map_err(|e| PostError::Uncertain(format!("cloud slack update failed: {e}")))?;
+        match slack_update_result(resp.status, &resp.body) {
+            Ok(()) => Ok(Receipt { remote_id: message_id.to_string(), relayed: false }),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// The Block Kit blocks of a card: the compiler's `output` (an array, or `{blocks}`), the
+/// reply's prose as a leading mrkdwn section, and chart placeholder images removed (the PNG
+/// is uploaded instead). `None` when the output holds no blocks.
+fn card_blocks(card: &crate::channel_cards::ChannelCard, with_prose: bool) -> Option<Value> {
+    let mut blocks = match &card.render.output {
+        Value::Array(_) => card.render.output.clone(),
+        v => v.get("blocks").cloned().filter(Value::is_array)?,
+    };
+    crate::channel_charts::take_placeholder_images(&mut blocks);
+    let prose = card.prose.trim();
+    if with_prose && !prose.is_empty() {
+        let text: String = prose.chars().take(3000).collect();
+        if let Some(list) = blocks.as_array_mut() {
+            list.insert(0, json!({ "type": "section", "text": { "type": "mrkdwn", "text": text } }));
+        }
+    }
+    // Slack takes 50 blocks per message.
+    if let Some(list) = blocks.as_array_mut() {
+        list.truncate(50);
+    }
+    Some(blocks)
+}
+
+/// Body of the cloud's `slack/update` (`chat.update`): the same channel, the message `ts`.
+fn update_body(out: &Outbound, ts: &str, blocks: Value) -> Value {
+    json!({ "channel": out.channel, "ts": ts, "text": out.text, "blocks": blocks })
+}
+
+/// The answer to an update. A cloud that has no update route yet (404/405) is "not supported",
+/// so the gateway can show the re-render some other way.
+fn slack_update_result(status: u16, body: &Value) -> Result<(), PostError> {
+    match status {
+        200..=299 if body.get("ok").and_then(Value::as_bool) == Some(true) => Ok(()),
+        404 | 405 => Err(PostError::Rejected("card_update_unsupported".into())),
+        429 => Err(PostError::rate_limited(body)),
+        500..=599 => Err(PostError::Uncertain(format!("cloud slack update returned {status}"))),
+        _ => Err(PostError::Rejected(format!("cloud slack update refused: {}", body.get("error").and_then(Value::as_str).unwrap_or("unknown")))),
+    }
+}
+
+/// Slack's `ts` from the cloud's send answer.
+fn slack_send_result(status: u16, body: &Value) -> Result<Receipt, PostError> {
+    match status {
+        200..=299 if body.get("ok").and_then(Value::as_bool) == Some(true) => {
+            let ts = body.get("ts").and_then(Value::as_str).unwrap_or_default().to_string();
+            Ok(Receipt { remote_id: ts, relayed: false })
+        }
+        429 => Err(PostError::rate_limited(body)),
+        500..=599 => Err(PostError::Uncertain(format!("cloud slack send returned {status}"))),
+        _ => Err(PostError::Rejected(format!("cloud slack send refused: {}", body.get("error").and_then(Value::as_str).unwrap_or("unknown")))),
+    }
 }
 
 impl SlackAppTransport {
-    async fn send_via_cloud(&self, out: &Outbound, files: &[crate::channel_files::ChannelFile]) -> Result<Receipt, PostError> {
+    fn cloud_target(&self) -> Result<(String, String), PostError> {
         let base = self
             .cloud
             .clone()
@@ -156,6 +246,16 @@ impl SlackAppTransport {
             .token
             .clone()
             .ok_or_else(|| PostError::Rejected(format!("{CLOUD_TOKEN_ENV} is not set; the runtime cannot ask the cloud to send")))?;
+        Ok((base, token))
+    }
+
+    async fn send_via_cloud(&self, out: &Outbound, files: &[crate::channel_files::ChannelFile]) -> Result<Receipt, PostError> {
+        self.send_via_cloud_with(out, files, None).await
+    }
+
+    /// The cloud's send body. `blocks` (a card) rides next to `text`, which stays as the
+    /// notification / fallback text; a cloud that predates cards ignores it and posts the text.
+    fn send_body(&self, out: &Outbound, files: &[crate::channel_files::ChannelFile], blocks: Option<Value>) -> Value {
         let (username, icon_url) = self.bot_identity(out.identity.as_deref());
         let mut body = json!({ "channel": out.channel, "text": out.text });
         if let Some(t) = &out.thread {
@@ -167,9 +267,18 @@ impl SlackAppTransport {
         if let Some(i) = icon_url {
             body["iconUrl"] = json!(i);
         }
+        if let Some(b) = blocks {
+            body["blocks"] = b;
+        }
         if !files.is_empty() {
             body["files"] = json!(crate::channel_files::to_json(files));
         }
+        body
+    }
+
+    async fn send_via_cloud_with(&self, out: &Outbound, files: &[crate::channel_files::ChannelFile], blocks: Option<Value>) -> Result<Receipt, PostError> {
+        let (base, token) = self.cloud_target()?;
+        let body = self.send_body(out, files, blocks);
         let resp = self
             .http
             .post_json(HttpReq {
@@ -179,18 +288,7 @@ impl SlackAppTransport {
             })
             .await
             .map_err(|e| PostError::Uncertain(format!("cloud slack send failed: {e}")))?;
-        match resp.status {
-            200..=299 if resp.body.get("ok").and_then(Value::as_bool) == Some(true) => {
-                let ts = resp.body.get("ts").and_then(Value::as_str).unwrap_or_default().to_string();
-                Ok(Receipt { remote_id: ts, relayed: false })
-            }
-            429 => Err(PostError::rate_limited(&resp.body)),
-            500..=599 => Err(PostError::Uncertain(format!("cloud slack send returned {}", resp.status))),
-            _ => Err(PostError::Rejected(format!(
-                "cloud slack send refused: {}",
-                resp.body.get("error").and_then(Value::as_str).unwrap_or("unknown")
-            ))),
-        }
+        slack_send_result(resp.status, &resp.body)
     }
 }
 
@@ -225,14 +323,34 @@ pub fn rewrite_slack_mentions(text: &str, member_names: &[String]) -> String {
 /// allternit-cloud-api `slack_app`).
 #[derive(Deserialize)]
 struct RelayEnvelope {
+    // The cloud queues camelCase keys (`slack_app::enqueue_event`).
+    #[serde(alias = "teamId")]
     team_id: Option<String>,
     #[allow(dead_code)]
+    #[serde(alias = "apiAppId")]
     api_app_id: Option<String>,
+    #[allow(dead_code)]
+    #[serde(alias = "eventId")]
     event_id: Option<String>,
     event: Option<Value>,
     /// Slash commands are queued with kind "command" (their payload shape is
-    /// the command form, not an event_callback event).
+    /// the command form, not an event_callback event); card button presses
+    /// with kind "interaction".
     kind: Option<String>,
+    /// For kind "interaction": Slack's raw `payload=<json>` form body, kept
+    /// exactly as received (the fallback when `event` is not the parsed payload).
+    #[serde(default, alias = "rawBody")]
+    raw_body: Option<String>,
+}
+
+/// The `block_actions` payload of a relayed interactivity delivery: the parsed payload the
+/// cloud put in `event`, else the raw form body it kept.
+fn interaction_payload(envelope: &RelayEnvelope) -> Option<Value> {
+    if let Some(ev) = envelope.event.as_ref().filter(|e| e.get("type").is_some()) {
+        return Some(ev.clone());
+    }
+    let raw = envelope.raw_body.as_deref()?;
+    crate::channel_actions::slack_form_payload(raw.as_bytes())
 }
 
 pub fn slack_app_webhook_router() -> Router<Arc<AppState>> {
@@ -368,6 +486,14 @@ async fn shared_events_h(State(state): State<Arc<AppState>>, auth: crate::relay_
     let Some(tx) = transport_for_account(&state, &acct) else {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "slack_not_configured" }))).into_response();
     };
+    // A card button press (Slack `block_actions`): the cloud verified Slack's signature and
+    // relayed it; the press flow acks at once and runs in the background.
+    if envelope.kind.as_deref() == Some("interaction") {
+        let Some(payload) = interaction_payload(&envelope) else {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_interaction" }))).into_response();
+        };
+        return crate::channel_actions::slack_interaction(&state, &acct, tx, &payload);
+    }
     let mut events: Vec<crate::channel_gateway::Inbound> = match envelope.kind.as_deref() {
         Some("command") => envelope.event.as_ref().and_then(|cmd| command_inbound(team_id, cmd)).into_iter().collect(),
         _ => {
@@ -752,6 +878,89 @@ mod tests {
         c.execute_batch(v216).unwrap();
         let n2: i64 = c.query_row("SELECT COUNT(*) FROM channel_account_bots", [], |r| r.get(0)).unwrap();
         assert_eq!(n2, 3);
+    }
+
+    fn slack_card(output: Value, charts: Vec<crate::answer_contract::ChannelChartSpec>, prose: &str) -> crate::channel_cards::ChannelCard {
+        crate::channel_cards::ChannelCard {
+            card_id: "c".repeat(32),
+            provider: crate::answer_contract::ChannelProvider::Slack,
+            envelope: json!({}),
+            render: crate::answer_contract::ChannelCardRenderOutput {
+                output,
+                text: "fallback".into(),
+                action_map: Default::default(),
+                charts,
+                forms: Default::default(),
+                state: Default::default(),
+                lang_source: String::new(),
+            },
+            prose: prose.into(),
+            follow_up: false,
+        }
+    }
+
+    #[test]
+    fn card_blocks_replace_the_chart_placeholder_and_lead_with_the_prose() {
+        let output = json!({ "blocks": [
+            { "type": "header", "text": { "type": "plain_text", "text": "Report" } },
+            { "type": "image", "image_url": "https://example.invalid/chart/c1.png", "alt_text": "chart" }
+        ]});
+        let blocks = card_blocks(&slack_card(output, vec![], "Here you go"), true).unwrap();
+        let text = blocks.to_string();
+        assert!(!text.contains("example.invalid"), "placeholder chart url is gone");
+        assert_eq!(blocks[0]["text"]["text"], "Here you go");
+        assert_eq!(blocks.as_array().unwrap().len(), 2);
+        // A bare array works as well; no blocks at all is not a card.
+        assert!(card_blocks(&slack_card(json!([{ "type": "divider" }]), vec![], ""), true).is_some());
+        assert!(card_blocks(&slack_card(json!({ "text": "x" }), vec![], ""), true).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_card_posts_blocks_and_chart_files_and_returns_the_ts() {
+        let http = Arc::new(FakeHttp::default());
+        *http.reply.lock().unwrap() = Some(Ok(crate::channel_transports::HttpResp { status: 200, body: json!({ "ok": true, "ts": "1700000009.000900" }) }));
+        let t = SlackAppTransport { http: http.clone(), cloud: Some("https://cloud.test".into()), token: Some("tok".into()), team_id: "T1".into(), db: None };
+        assert_eq!(t.card_support(), crate::channel_cards::CardSupport { post: true, edit: true });
+        let chart = crate::answer_contract::ChannelChartSpec { id: "c1".into(), kind: "bar".into(), labels: vec!["a".into(), "b".into()], values: vec![1.0, 2.0], title: None, series: None, x_label: None, y_label: None };
+        let output = json!({ "blocks": [{ "type": "image", "image_url": "https://example.invalid/chart/c1.png", "alt_text": "c" }, { "type": "divider" }] });
+        let out = Outbound { workspace: Some("T1".into()), channel: "C1".into(), thread: None, text: "fallback".into(), identity: None };
+        let r = t.post_card(&out, &slack_card(output, vec![chart], "")).await.unwrap();
+        assert_eq!(r.remote_id, "1700000009.000900", "remote_id is Slack's ts");
+        let sent = http.sent.lock().unwrap()[0].clone();
+        assert_eq!(sent.url, "https://cloud.test/api/v1/channels/slack/send");
+        assert_eq!(sent.body["text"], "fallback");
+        assert_eq!(sent.body["blocks"].as_array().unwrap().len(), 1, "placeholder image block removed");
+        assert_eq!(sent.body["files"][0]["filename"], "chart-c1.png");
+        assert_eq!(sent.body["files"][0]["mimeType"], "image/png");
+        assert!(!sent.body["files"][0]["dataBase64"].as_str().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_update_edits_the_message_and_an_old_cloud_is_not_supported() {
+        let http = Arc::new(FakeHttp::default());
+        *http.reply.lock().unwrap() = Some(Ok(crate::channel_transports::HttpResp { status: 200, body: json!({ "ok": true }) }));
+        let t = SlackAppTransport { http: http.clone(), cloud: Some("https://cloud.test".into()), token: Some("tok".into()), team_id: "T1".into(), db: None };
+        let out = Outbound { workspace: Some("T1".into()), channel: "C1".into(), thread: None, text: "fallback".into(), identity: None };
+        let card = slack_card(json!([{ "type": "divider" }]), vec![], "");
+        let r = t.update_card(&out, "1700000009.000900", &card).await.unwrap();
+        assert_eq!(r.remote_id, "1700000009.000900");
+        let sent = http.sent.lock().unwrap()[0].clone();
+        assert_eq!(sent.url, "https://cloud.test/api/v1/channels/slack/update");
+        assert_eq!((sent.body["channel"].as_str(), sent.body["ts"].as_str()), (Some("C1"), Some("1700000009.000900")));
+        *http.reply.lock().unwrap() = Some(Ok(crate::channel_transports::HttpResp { status: 404, body: json!({}) }));
+        assert!(matches!(t.update_card(&out, "1.1", &card).await, Err(PostError::Rejected(m)) if m == "card_update_unsupported"));
+    }
+
+    #[test]
+    fn the_relayed_interaction_keeps_the_payload_and_the_raw_form_body() {
+        let payload = json!({ "type": "block_actions", "team": { "id": "T1" }, "actions": [] });
+        let parsed: RelayEnvelope = serde_json::from_value(json!({ "teamId": "T1", "kind": "interaction", "event": payload })).unwrap();
+        assert_eq!(parsed.team_id.as_deref(), Some("T1"), "the cloud's camelCase keys are read");
+        assert_eq!(interaction_payload(&parsed).unwrap()["type"], "block_actions");
+        // Only the raw body was kept: the payload is read back out of the form.
+        let raw = format!("payload={}", urlencoding::encode(&payload.to_string()));
+        let parsed: RelayEnvelope = serde_json::from_value(json!({ "teamId": "T1", "kind": "interaction", "event": null, "rawBody": raw })).unwrap();
+        assert_eq!(interaction_payload(&parsed).unwrap()["team"]["id"], "T1");
     }
 
     #[tokio::test]
