@@ -110,6 +110,7 @@ pub mod teams_auth;
 pub mod discord_gateway;
 pub mod channel_discord_app;
 pub mod channel_gateway;
+pub mod channel_cards;
 pub mod openui_text;
 pub mod answer_contract;
 pub mod answer_policy;
