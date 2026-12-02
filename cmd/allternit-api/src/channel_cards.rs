@@ -273,6 +273,7 @@ pub async fn compile_card(
         envelope: envelope.clone(),
         state,
         interaction,
+        web_url: None,
     };
     let bin = crate::cloud_worker::gizzi_bin();
     compile_card_with(
@@ -285,7 +286,7 @@ pub async fn compile_card(
     .await
 }
 
-/// The stdin JSON: [`ChannelCardRenderInput`] plus `webUrl` (not in the Rust struct yet).
+/// The stdin JSON: [`ChannelCardRenderInput`] with `webUrl` set to the runtime's web URL.
 fn render_stdin(input: &ChannelCardRenderInput, web_url: &str) -> Result<Vec<u8>, CompileError> {
     let mut value = serde_json::to_value(input).map_err(|e| CompileError::Spawn(e.to_string()))?;
     if let Some(obj) = value.as_object_mut() {
@@ -575,6 +576,7 @@ mod tests {
             envelope: envelope(),
             state: None,
             interaction: None,
+            web_url: None,
         }
     }
 
