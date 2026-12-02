@@ -31,10 +31,30 @@ enum ProjectPaneKind: String, CaseIterable, Hashable {
 struct ProjectPaneScreen: View {
     let context: ProjectPaneContext
     @State private var kind: ProjectPaneKind
+    /// Optional views added with "+ Add view", saved per project.
+    @State private var added: [ProjectPaneKind]
+
+    private static let addable: [ProjectPaneKind] = [.delegate, .board, .flow]
+    private static func defaultsKey(_ id: String) -> String { "project.views.\(id)" }
 
     init(context: ProjectPaneContext, initialKind: ProjectPaneKind) {
         self.context = context
         _kind = State(initialValue: initialKind)
+        let saved = (UserDefaults.standard.stringArray(forKey: Self.defaultsKey(context.id)) ?? [])
+            .compactMap(ProjectPaneKind.init(rawValue:)).filter { Self.addable.contains($0) }
+        _added = State(initialValue: saved)
+    }
+
+    private var shownKinds: [ProjectPaneKind] {
+        var base: [ProjectPaneKind] = [.threads, .library, .routines]
+        base += added
+        // A pane opened directly (e.g. team graph) stays reachable.
+        if !base.contains(kind) { base.append(kind) }
+        return base
+    }
+
+    private func saveAdded() {
+        UserDefaults.standard.set(added.map(\.rawValue), forKey: Self.defaultsKey(context.id))
     }
 
     var body: some View {
@@ -55,7 +75,7 @@ struct ProjectPaneScreen: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Menu {
-                    ForEach(ProjectPaneKind.allCases, id: \.self) { option in
+                    ForEach(shownKinds, id: \.self) { option in
                         Button {
                             kind = option
                         } label: {
@@ -63,6 +83,28 @@ struct ProjectPaneScreen: View {
                                 Label(option.label, systemImage: "checkmark")
                             } else {
                                 Text(option.label)
+                            }
+                        }
+                    }
+                    Divider()
+                    Menu("+ Add view") {
+                        ForEach(Self.addable.filter { !added.contains($0) }, id: \.self) { option in
+                            Button(option.label) {
+                                added.append(option)
+                                saveAdded()
+                                kind = option
+                            }
+                        }
+                    }
+                    .disabled(Self.addable.allSatisfy { added.contains($0) })
+                    if !added.isEmpty {
+                        Menu("Remove view") {
+                            ForEach(added, id: \.self) { option in
+                                Button(option.label, role: .destructive) {
+                                    added.removeAll { $0 == option }
+                                    saveAdded()
+                                    if kind == option { kind = .threads }
+                                }
                             }
                         }
                     }
@@ -93,11 +135,15 @@ struct ProjectThreadsPane: View {
     @State private var isLoading = true
     @State private var error: String?
     @State private var graphOpen = false
+    @State private var activity: [Int] = []
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
+                    if activity.count > 1, activity.contains(where: { $0 > 0 }), error == nil {
+                        ProjectActivitySparkline(counts: activity)
+                    }
                     Spacer()
                     Button { graphOpen = true } label: {
                         HStack(spacing: 4) {
@@ -155,10 +201,36 @@ struct ProjectThreadsPane: View {
         do {
             threads = try await BotModeClient.shared.listProjectThreads(projectId: projectId)
             error = nil
+            if let a = try? await BotProjectClient.shared.activity(projectId: projectId) {
+                activity = a.days.map(\.count)
+            }
         } catch is CancellationError {
         } catch {
             self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }
+    }
+}
+
+/// 14-day activity line (web ActivitySparkline). Hidden by the caller on error/empty.
+struct ProjectActivitySparkline: View {
+    let counts: [Int]
+
+    var body: some View {
+        let total = counts.reduce(0, +)
+        GeometryReader { geo in
+            let peak = CGFloat(max(counts.max() ?? 1, 1))
+            Path { path in
+                for (i, c) in counts.enumerated() {
+                    let x = geo.size.width * CGFloat(i) / CGFloat(max(counts.count - 1, 1))
+                    let y = geo.size.height * (1 - CGFloat(c) / peak)
+                    if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+                }
+            }
+            .stroke(Color("TextTertiary"), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 72, height: 20)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(total) updates in the last 14 days")
     }
 }
 
@@ -170,6 +242,12 @@ struct BotProjectThreadPage: View {
     @EnvironmentObject private var navigator: BotNavigator
     @State private var reopenError: String?
     @State private var siblings: [BotThread] = []
+    @State private var environment: ThreadEnvironment?
+    @State private var showEnvironment = false
+    @State private var barDismissed = false
+    @State private var barNote: String?
+    @State private var barNoteIsError = false
+    @State private var barBusy = false
 
     init(thread: BotThread) {
         _thread = State(initialValue: thread)
@@ -177,6 +255,8 @@ struct BotProjectThreadPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            environmentItem
+            branchBar
             if thread.awaitsApproval {
                 ThreadApprovalBar(thread: thread, siblings: siblings) { await reloadThread() }
                     .padding(.horizontal, 16)
@@ -200,11 +280,135 @@ struct BotProjectThreadPage: View {
         .task {
             await reloadThread()
         }
+        .task(id: thread.id) {
+            barDismissed = UserDefaults.standard.bool(forKey: Self.dismissKey(thread.id))
+            environment = try? await ThreadsClient.shared.environment(threadId: thread.id)
+        }
+        .sheet(isPresented: $showEnvironment) {
+            if let environment { ThreadEnvironmentSheet(environment: environment) }
+        }
         .task {
             while !Task.isCancelled, thread.currentSessionId == nil {
                 if let fresh = try? await BotProjectClient.shared.thread(id: thread.id) { thread = fresh }
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
+        }
+    }
+
+    private static func dismissKey(_ id: String) -> String { "thread.branchBar.dismissed.\(id)" }
+
+    @ViewBuilder private var environmentItem: some View {
+        if let env = environment, env.runsOn != nil || ThreadEnvironmentSheet.hasTools(env) {
+            Button { showEnvironment = true } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label("Runs on \(env.runsOn?.label ?? "this thread")", systemImage: "desktopcomputer")
+                    Image(systemName: "desktopcomputer")
+                }
+                .font(.system(size: 12.5))
+                .foregroundColor(Color("TextSecondary"))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .padding(.horizontal, 16)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(Color("BgPrimary"))
+            .accessibilityLabel(env.runsOn.map { "Runs on \($0.label). Show tools" } ?? "Show tools")
+        }
+    }
+
+    @ViewBuilder private var branchBar: some View {
+        let pr = thread.prs?.first
+        let branch = thread.branch?.trimmingCharacters(in: .whitespaces) ?? ""
+        if !barDismissed, !branch.isEmpty || pr != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    if !branch.isEmpty {
+                        Label(branch, systemImage: "arrow.triangle.branch")
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .foregroundColor(Color("TextPrimary"))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    if let pr {
+                        prMark(pr)
+                    } else {
+                        Menu {
+                            Button("Create PR") { createPR(draft: false) }
+                            Button("Create draft PR") { createPR(draft: true) }
+                        } label: {
+                            Label("Create PR", systemImage: "chevron.down")
+                                .labelStyle(.titleAndIcon)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                                .background(.thinMaterial, in: Capsule())
+                        }
+                        .disabled(barBusy)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        UserDefaults.standard.set(true, forKey: Self.dismissKey(thread.id))
+                        barDismissed = true
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 12, weight: .medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(Color("TextTertiary"))
+                    .accessibilityLabel("Dismiss branch bar")
+                }
+                if let barNote {
+                    Text(barNote)
+                        .font(.system(size: 12))
+                        .foregroundColor(barNoteIsError ? Theme.statusError : Color("TextSecondary"))
+                }
+            }
+            .padding(.leading, 16).padding(.trailing, 4)
+            .padding(.vertical, 2)
+            .background(Color("BgPrimary"))
+        }
+    }
+
+    @ViewBuilder private func prMark(_ pr: ThreadPrRef) -> some View {
+        let label = HStack(spacing: 5) {
+            Image(systemName: "arrow.triangle.pull")
+            Text("#\(pr.number)")
+            if let state = pr.state, !state.isEmpty { Text(state.capitalized) }
+            if let checks = pr.checks, checks != "none", !checks.isEmpty {
+                Image(systemName: checks == "passing" ? "checkmark.circle.fill" : checks == "failing" ? "xmark.circle.fill" : "circle.dotted")
+                    .foregroundColor(checks == "passing" ? Theme.statusSuccess : checks == "failing" ? Theme.statusError : Color("TextTertiary"))
+            }
+        }
+        .font(.system(size: 12.5, weight: .medium))
+        .padding(.horizontal, 10)
+        .frame(minHeight: 32)
+        .background(.thinMaterial, in: Capsule())
+        if let urlString = pr.url, let url = URL(string: urlString) {
+            Link(destination: url) { label }.foregroundColor(Color("TextPrimary"))
+        } else {
+            label.foregroundColor(Color("TextPrimary"))
+        }
+    }
+
+    private func createPR(draft: Bool) {
+        barBusy = true
+        Task {
+            do {
+                _ = try await ThreadsClient.shared.createPullRequest(threadId: thread.id, draft: draft)
+                barNote = "Asked the thread to open a PR"; barNoteIsError = false
+            } catch let error as ProjectsGapError {
+                barNoteIsError = true
+                switch error {
+                case .noBranch: barNote = "No branch yet"
+                case .turnRunning: barNote = "Wait for the current turn to finish"
+                default: barNote = error.errorDescription
+                }
+            } catch {
+                barNote = "Couldn't ask the thread. Try again."; barNoteIsError = true
+            }
+            barBusy = false
         }
     }
 
@@ -283,6 +487,61 @@ struct BotProjectThreadPage: View {
         .background(Color("BgPrimary").ignoresSafeArea())
         .navigationTitle("Thread")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// "Runs on" detail (G8): skills, memory and connectors; rows without data hide.
+struct ThreadEnvironmentSheet: View {
+    let environment: ThreadEnvironment
+    @Environment(\.dismiss) private var dismiss
+
+    static func hasTools(_ env: ThreadEnvironment) -> Bool {
+        guard let t = env.tools else { return false }
+        return !(t.skills ?? []).isEmpty || t.memory != nil || !(t.connectors ?? []).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let on = environment.runsOn {
+                    Section("Runs on") {
+                        HStack {
+                            Text(on.label)
+                            if let online = on.online {
+                                Spacer()
+                                Text(online ? "Online" : "Offline").foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+                if let skills = environment.tools?.skills, !skills.isEmpty {
+                    Section("Skills") { ForEach(skills, id: \.id) { Text($0.name) } }
+                }
+                if let memory = environment.tools?.memory {
+                    Section("Memory") {
+                        HStack {
+                            Text(memory.scope.capitalized)
+                            if let count = memory.count { Spacer(); Text("\(count)").foregroundColor(.secondary) }
+                        }
+                    }
+                }
+                if let connectors = environment.tools?.connectors, !connectors.isEmpty {
+                    Section("Connectors") {
+                        ForEach(connectors, id: \.id) { c in
+                            HStack {
+                                Text(c.name)
+                                Spacer()
+                                Text(c.connected ? "Connected" : "Not connected").foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Environment")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

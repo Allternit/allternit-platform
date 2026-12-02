@@ -555,6 +555,7 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SectionHeader("Threads", Modifier.weight(1f))
+                com.allternit.feature.projects.ProjectActivitySparkline(project.id)
                 // The Steps list: the plan in dependency order (iOS opens its graph sheet from the same spot).
                 Row(
                     Modifier.heightIn(min = 44.dp).clickable(enabled = threads.isNotEmpty(), role = androidx.compose.ui.semantics.Role.Button) { stepsOpen = true }
@@ -636,6 +637,10 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
     }
 }
 
+/** "feature/very-lo…-name": keeps the start and end of a long branch (iOS truncationMode(.middle)). */
+internal fun middleTruncate(s: String, max: Int = 34): String =
+    if (s.length <= max) s else s.take((max - 1) / 2) + "…" + s.takeLast(max - 1 - (max - 1) / 2)
+
 /** A project thread with no chat yet (iOS BotProjectThreadPage): its status, steps, and it opens once it has a session. */
 @Composable
 internal fun BotProjectThreadPage(thread: BotThread, store: BotModeStore, nav: BotNavigator) {
@@ -651,8 +656,87 @@ internal fun BotProjectThreadPage(thread: BotThread, store: BotModeStore, nav: B
         }
     }
     val bot = store.bot(current.botId)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    val dismissKey = "thread.branchBar.dismissed.${thread.id}"
+    val prefs = remember { context.getSharedPreferences("allternit_bots", android.content.Context.MODE_PRIVATE) }
+    var barDismissed by remember(thread.id) { mutableStateOf(runCatching { prefs.getBoolean(dismissKey, false) }.getOrDefault(false)) }
+    var barNote by remember(thread.id) { mutableStateOf<String?>(null) }
+    var barNoteError by remember(thread.id) { mutableStateOf(false) }
+    var barBusy by remember(thread.id) { mutableStateOf(false) }
+    var prMenu by remember { mutableStateOf(false) }
+    var environment by remember(thread.id) { mutableStateOf<com.allternit.feature.projects.ThreadEnvironment?>(null) }
+    var envOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(thread.id) {
+        environment = try { com.allternit.feature.projects.ProjectGapsClient.environment(thread.id) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+    fun createPr(draft: Boolean) {
+        barBusy = true; prMenu = false
+        scope.launch {
+            try {
+                com.allternit.feature.projects.ProjectGapsClient.createPullRequest(thread.id, draft)
+                barNote = "Asked the thread to open a PR"; barNoteError = false
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: com.allternit.feature.projects.ProjectsGapError) {
+                barNoteError = true
+                barNote = when (e) {
+                    is com.allternit.feature.projects.ProjectsGapError.NoBranch -> "No branch yet"
+                    is com.allternit.feature.projects.ProjectsGapError.TurnRunning -> "Wait for the current turn to finish"
+                    else -> e.message ?: "Couldn't ask the thread. Try again."
+                }
+            } catch (_: Exception) { barNote = "Couldn't ask the thread. Try again."; barNoteError = true }
+            barBusy = false
+        }
+    }
     BotScreen(current.displayTitle.ifEmpty { "Thread" }, nav, testTag = "botProjectThread") {
         Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // "Runs on <label>": opens the environment sheet (skills, memory, connectors).
+            environment?.takeIf { it.runsOn != null || threadEnvironmentHasTools(it) }?.let { env ->
+                Text(
+                    env.runsOn?.let { "Runs on ${it.label}" } ?: "Show tools", color = c.textSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).testTag("threadRunsOn").clickable(role = androidx.compose.ui.semantics.Role.Button) { envOpen = true }.padding(vertical = 8.dp),
+                )
+            }
+            // Branch bar: the branch (middle-truncated), Create PR menu or the PR mark, dismiss.
+            val pr = current.prs?.firstOrNull()
+            val branch = current.branch?.trim().orEmpty()
+            if (!barDismissed && (branch.isNotEmpty() || pr != null)) Column(Modifier.testTag("threadBranchBar"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (branch.isNotEmpty()) Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(DesignR.drawable.ph_git_branch), null, tint = c.textPrimary, modifier = Modifier.size(14.dp))
+                        Text(middleTruncate(branch), color = c.textPrimary, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, modifier = Modifier.testTag("threadBranchName"))
+                    }
+                    if (pr != null) {
+                        val label = "#${pr.number}" + (pr.state?.takeIf { it.isNotEmpty() }?.let { " " + it.replaceFirstChar { ch -> ch.uppercase() } } ?: "") +
+                            (pr.checks?.takeIf { it.isNotEmpty() && it != "none" }?.let { " " + (if (it == "passing") "✓" else if (it == "failing") "✕" else "…") } ?: "")
+                        Text(
+                            label, color = c.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(50)).background(c.fillNeutral)
+                                .semantics { contentDescription = prLabel(pr) }.testTag("threadPrMark")
+                                .let { m -> pr.url?.let { u -> m.clickable(role = androidx.compose.ui.semantics.Role.Button) { runCatching { uriHandler.openUri(u) } } } ?: m }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    } else Box {
+                        Text(
+                            if (barBusy) "Create PR…" else "Create PR ▾", color = if (barBusy) c.textTertiary else c.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(50)).background(c.fillNeutral).testTag("threadCreatePr")
+                                .clickable(enabled = !barBusy, role = androidx.compose.ui.semantics.Role.Button) { prMenu = true }.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                        androidx.compose.material3.DropdownMenu(expanded = prMenu, onDismissRequest = { prMenu = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
+                            androidx.compose.material3.DropdownMenuItem(text = { Text("Create PR", color = c.textPrimary) }, onClick = { createPr(false) })
+                            androidx.compose.material3.DropdownMenuItem(text = { Text("Create draft PR", color = c.textPrimary) }, onClick = { createPr(true) })
+                        }
+                    }
+                    if (branch.isEmpty() || pr != null) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    LibraryIconButton(DesignR.drawable.ph_x, "Dismiss branch bar", "threadBranchDismiss", iconSize = 12) {
+                        runCatching { prefs.edit().putBoolean(dismissKey, true).apply() }
+                        barDismissed = true
+                    }
+                }
+                barNote?.let { Text(it, color = if (barNoteError) AllternitStatic.StatusError else c.textSecondary, fontSize = 12.sp) }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 bot?.let { BotAvatar(it, 40.dp, live = true) }
                 Column {
@@ -679,6 +763,7 @@ internal fun BotProjectThreadPage(thread: BotThread, store: BotModeStore, nav: B
             current.todo.forEach { (text, state) -> Text((if (state == "done") "✓ " else "○ ") + text, color = c.textPrimary, fontSize = 13.5.sp) }
         }
     }
+    environment?.let { if (envOpen) ThreadEnvironmentSheet(it) { envOpen = false } }
 }
 
 // MARK: - Steps list (iOS ProjectThreadGraphSheet, as a list)

@@ -449,6 +449,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             backgroundEditor = { scopeId -> ProjectBackgroundEditor(scopeId) },
             // The no-computer card's Connect opens Computers, the same place ChatRuntime.onPair and Meetings go.
             onConnect = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
+            openConnections = { settingsStart = "subscriptions"; page = ShellPage.Settings },
+            openRoutines = { page = ShellPage.Section(RailRow("automation-tasks", "Automation Tasks", DesignR.drawable.ph_clock)) },
             openBotProject = { id ->
                 mode = ShellMode.Bots
                 ShellModePrefs.save(context, ShellMode.Bots)

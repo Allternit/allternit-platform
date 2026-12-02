@@ -337,7 +337,8 @@ struct BotThreadsPanel: View {
 
     var body: some View {
         let rows = threads
-        let grouped = Dictionary(grouping: rows, by: \.group)
+        // Review-status threads get their own "Ready for review" group.
+        let grouped = Dictionary(grouping: rows) { $0.status == "review" && $0.group != "resolved" ? "review" : $0.group }
         VStack(alignment: .leading, spacing: 0) {
             if let greeting {
                 VStack(alignment: .leading, spacing: 2) {
@@ -459,11 +460,12 @@ struct BotThreadsPanel: View {
 }
 
 enum BotThreadGroup: String, CaseIterable {
-    case waiting, working, queued, idle, resolved
+    case waiting, review, working, queued, idle, resolved
 
     var title: String {
         switch self {
         case .waiting: return "Waiting on you"
+        case .review: return "Ready for review"
         case .working: return "Working"
         case .queued: return "Queued"
         case .idle: return "Idle"
@@ -474,6 +476,7 @@ enum BotThreadGroup: String, CaseIterable {
     var color: Color {
         switch self {
         case .waiting: return Theme.statusWarning
+        case .review: return Theme.statusInfo
         case .working: return Theme.statusSuccess
         case .queued: return Theme.statusInfo
         case .idle, .resolved: return Color("TextTertiary")
@@ -492,6 +495,14 @@ struct BotThreadRow: View {
     var waits: [String] = []
 
     @ObservedObject private var store = BotModeStore.shared
+
+    /// "Pull request 123, merged, checks passing" for VoiceOver.
+    static func prLabel(_ pr: ThreadPrRef) -> String {
+        var parts = ["Pull request \(pr.number)"]
+        if let state = pr.state { parts.append(state) }
+        if let checks = pr.checks, checks != "none" { parts.append("checks \(checks)") }
+        return parts.joined(separator: ", ")
+    }
 
     /// The status badge on the avatar: a check when done, a hand when it needs
     /// you, a dotted ring while it works. Nothing for idle.
@@ -576,6 +587,17 @@ struct BotThreadRow: View {
                         .frame(width: 13, height: 13)
                         Text(progress)
                     }
+                }
+                if let pr = thread.prs?.first {
+                    HStack(spacing: 2) {
+                        Image(systemName: "arrow.triangle.pull")
+                        Text("#\(pr.number)")
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Self.prLabel(pr))
+                }
+                if let files = thread.artifactCount, files > 0 {
+                    Text(files == 1 ? "1 file" : "\(files) files")
                 }
                 Text(BotTime.relative(thread.lastActivityAt))
             }

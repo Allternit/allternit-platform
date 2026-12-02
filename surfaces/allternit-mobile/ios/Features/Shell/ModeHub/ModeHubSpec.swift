@@ -141,8 +141,17 @@ enum ModeHubSpec {
     static func sections(for mode: ShellMode, enabledFlags: Set<String> = ["meetings"]) -> [ModeHubSection] {
         sections.filter {
             $0.mode == mode && $0.isAvailableOnIOS && ($0.requires.map(enabledFlags.contains) ?? true)
+        }.map { section in
+            // G6: "New" badge on the Projects entry until Projects is opened once on this device.
+            guard section.id == "projects", !UserDefaults.standard.bool(forKey: projectsNewBadgeKey) else { return section }
+            return ModeHubSection(id: section.id, mode: section.mode, label: section.label, short: "Projects \u{00B7} New",
+                                  phosphor: section.phosphor, symbol: section.symbol, more: section.more,
+                                  requires: section.requires, target: section.target)
         }
     }
+
+    /// Set by the Projects screen on first open; clears the "New" badge.
+    static let projectsNewBadgeKey = "projects.newBadge.seen"
 
     /// A card previews 1 item; an open section lists up to 4, then the More row.
     static let cardPreviewItems = 1

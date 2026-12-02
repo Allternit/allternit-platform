@@ -348,6 +348,19 @@ final class BotModeClient: @unchecked Sendable {
                               body: Body(text: text, workdir: workdir, attachments: attachments?.isEmpty == false ? attachments : nil))
     }
 
+    /// Batched send: `POST projects/:id/messages` with `batch: true`. The server answers
+    /// 202 `{userMessage, batchId}` and plans after a short quiet; a `working` message
+    /// then appears in the project's messages.
+    func sendToCoordinatorBatched(projectId: String, text: String, workdir: String? = nil) async throws -> ProjectBatchAck {
+        struct Body: Encodable {
+            let text: String
+            let batch: Bool
+            let workdir: String?
+        }
+        return try await client.gapRequest("POST", path: "projects/\(Self.escape(projectId))/messages",
+                                           body: Body(text: text, batch: true, workdir: workdir))
+    }
+
     // MARK: Group chats (bot_group_routes.rs)
 
     func listGroups() async throws -> [BotGroupChat] {

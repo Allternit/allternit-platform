@@ -141,7 +141,8 @@ private fun HubPanel(
     val view = LocalView.current
     var browse by remember { mutableStateOf(currentMode) }
     var sectionId by remember { mutableStateOf(ModeHubSpec.sections(currentMode).first().id) }
-    val sections = ModeHubSpec.sections(browse)
+    val projectsSeen = ModeHubSpec.projectsNewSeen(androidx.compose.ui.platform.LocalContext.current)
+    val sections = ModeHubSpec.sections(browse, projectsSeen)
     val section = sections.firstOrNull { it.id == sectionId } ?: sections.first()
     val items = itemsFor(browse, section)
     val shape = RoundedCornerShape(26.dp)

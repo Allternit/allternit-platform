@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
@@ -59,6 +60,7 @@ import com.allternit.core.design.R as DesignR
 @Composable
 internal fun groupColor(g: BotThreadGroup) = when (g) {
     BotThreadGroup.Waiting -> AllternitStatic.StatusWarning
+    BotThreadGroup.Review -> AllternitStatic.StatusInfo
     BotThreadGroup.Working -> AllternitStatic.StatusSuccess
     BotThreadGroup.Queued -> AllternitStatic.StatusInfo
     BotThreadGroup.Idle, BotThreadGroup.Resolved -> AllternitTheme.colors.textTertiary
@@ -258,6 +260,29 @@ internal fun StepInlineActions(t: BotThread, onReview: () -> Unit, onChanged: ((
     }
 }
 
+/** "Pull request 123, merged, checks passing" for TalkBack (iOS BotThreadRow.prLabel). */
+internal fun prLabel(pr: com.allternit.feature.projects.ThreadPrRef): String =
+    listOfNotNull("Pull request ${pr.number}", pr.state?.takeIf { it.isNotEmpty() }, pr.checks?.takeIf { it.isNotEmpty() && it != "none" }?.let { "checks $it" }).joinToString(", ")
+
+/** The PR mark ("#123") and the file count ("N files") on a thread row (iOS BotThreadRow). */
+@Composable
+internal fun ThreadMarks(t: BotThread) {
+    val c = AllternitTheme.colors
+    val pr = t.prs?.firstOrNull()
+    val files = t.artifactCount?.takeIf { it > 0 }
+    if (pr == null && files == null) return
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (pr != null) Row(
+            Modifier.semantics(mergeDescendants = true) { contentDescription = prLabel(pr) }.testTag("botThreadPr${t.id}"),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(painterResource(DesignR.drawable.ph_git_fork), null, tint = c.textTertiary, modifier = Modifier.size(11.dp))
+            Text("#${pr.number}", color = c.textTertiary, fontSize = 11.sp)
+        }
+        if (files != null) Text(if (files == 1) "1 file" else "$files files", color = c.textTertiary, fontSize = 11.sp, modifier = Modifier.testTag("botThreadFiles${t.id}"))
+    }
+}
+
 /**
  * A grouped list row (iOS BotThreadRow): face (with a working or waiting badge) or dot, TASK tag, title,
  * time; when the step waits on others, "Waits for" lines; when its result needs you, Approve or Review.
@@ -280,6 +305,7 @@ internal fun BotThreadRow(t: BotThread, store: BotModeStore, showsBot: Boolean, 
             },
             status = {
                 if (t.kind == "task") Text("TASK", color = c.textTertiary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
+                ThreadMarks(t)
             },
         )
         if (t.dependsOn.isNotEmpty() || t.needsApproval) Column(Modifier.padding(start = 52.dp, end = 16.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -290,7 +316,7 @@ internal fun BotThreadRow(t: BotThread, store: BotModeStore, showsBot: Boolean, 
 }
 
 /**
- * Grouped threads with folding sections (iOS BotThreadsPanel): Waiting on you, Working, Queued,
+ * Grouped threads with folding sections (iOS BotThreadsPanel): Waiting on you, Ready for review, Working, Queued,
  * Idle, Resolved (folded by default, with Reopen when the caller can).
  */
 @Composable
@@ -307,7 +333,7 @@ internal fun BotThreadsPanel(store: BotModeStore, threads: List<BotThread>, botI
             com.allternit.core.design.EmptyArt(com.allternit.core.design.EmptyArtKind.Envelope)
             Text("No threads yet. Start one from the composer.", color = c.textSecondary, fontSize = 14.sp)
         }
-        val grouped = rows.groupBy { it.group }
+        val grouped = rows.groupBy { it.listGroup }
         BotThreadGroup.entries.forEach { g ->
             val items = grouped[g.raw].orEmpty()
             if (items.isEmpty()) return@forEach

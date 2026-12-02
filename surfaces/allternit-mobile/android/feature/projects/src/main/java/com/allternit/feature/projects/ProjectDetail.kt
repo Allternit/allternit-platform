@@ -113,6 +113,52 @@ internal fun Breadcrumb(title: String, onBack: () -> Unit) {
 
 private enum class DetailTab(val label: String) { Overview("Overview"), Delegate("Delegate"), Board("Board"), Details("Details") }
 
+/** Views that "+ Add view" can add (iOS ProjectPaneScreen.addable; Android has no Flow pane). */
+private val AddableViews = listOf(DetailTab.Delegate, DetailTab.Board)
+
+private fun viewsKey(projectId: String) = "project.views.$projectId"
+
+/** The added views saved for a project; Delegate and Board are hidden until "+ Add view" saves them. */
+private fun loadAddedViews(context: android.content.Context, projectId: String): List<DetailTab> {
+    val raw = try { context.getSharedPreferences("allternit_projects", android.content.Context.MODE_PRIVATE).getString(viewsKey(projectId), null) } catch (_: Exception) { null }
+        ?: return emptyList()
+    return raw.split(",").mapNotNull { n -> AddableViews.firstOrNull { it.name == n } }.distinct()
+}
+
+private fun saveAddedViews(context: android.content.Context, projectId: String, views: List<DetailTab>) {
+    try { context.getSharedPreferences("allternit_projects", android.content.Context.MODE_PRIVATE).edit().putString(viewsKey(projectId), views.joinToString(",") { it.name }).apply() } catch (_: Exception) { }
+}
+
+/**
+ * The 14-day activity line (iOS ProjectActivitySparkline, web ActivitySparkline): fetched here,
+ * hidden on error, with fewer than two days, or when every day is zero.
+ */
+@Composable
+fun ProjectActivitySparkline(projectId: String, modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    var counts by remember(projectId) { mutableStateOf<List<Int>>(emptyList()) }
+    LaunchedEffect(projectId) {
+        counts = try { ProjectGapsClient.activity(projectId).days.map { it.count } }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { emptyList() }
+    }
+    if (counts.size < 2 || counts.none { it > 0 }) return
+    val total = counts.sum()
+    val ink = c.textTertiary
+    androidx.compose.foundation.Canvas(
+        modifier.size(width = 72.dp, height = 20.dp).semantics { contentDescription = "$total updates in the last 14 days" }.testTag("projectActivitySparkline"),
+    ) {
+        val peak = maxOf(counts.max(), 1).toFloat()
+        val path = androidx.compose.ui.graphics.Path()
+        counts.forEachIndexed { i, n ->
+            val x = size.width * i / maxOf(counts.size - 1, 1)
+            val y = size.height * (1f - n / peak)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    }
+}
+
 /**
  * The chat project detail (iOS ProjectDetailView): the StageBackdrop behind everything, the
  * breadcrumb, the hero (cover, serif title that opens the details sheet, description, pin and
@@ -138,6 +184,8 @@ fun ProjectDetailScreen(
     val pad = remember(project.id) { ProjectPadStore(context, padScope, project.mode) }
     var tab by remember { mutableStateOf(DetailTab.Overview) }
     var pane by remember { mutableStateOf<DetailTab?>(null) }
+    var added by remember(project.id) { mutableStateOf(loadAddedViews(context, project.id)) }
+    var viewMenu by remember { mutableStateOf(false) }
     var customizeOpen by remember { mutableStateOf(false) }
     var detailsOpen by remember { mutableStateOf(false) }
     var padEditOpen by remember { mutableStateOf(false) }
@@ -159,19 +207,23 @@ fun ProjectDetailScreen(
     var serverThreads by remember { mutableStateOf<List<ProjectThread>>(emptyList()) }
     var status by remember { mutableStateOf<ProjectStatus?>(null) }
     var sending by remember { mutableStateOf(false) }
+    var pending by remember(project.id) { mutableStateOf<List<ProjectMessage>>(emptyList()) }
+    var reloadTick by remember { mutableIntStateOf(0) }
+    val alWorking = messages.any { it.kind == "working" || it.gap?.working != null }
     var folder by remember(project.id) { mutableStateOf(ProjectDeviceFolder.get(context, project.nativeId)) }
     BackHandler(enabled = pane == null, onBack = onClose)
 
     LaunchedEffect(project.id) { pad.load() }
-    LaunchedEffect(project.id) {
-        coordinatorId = CoordinatorClient.existing(project)
+    LaunchedEffect(project.id, reloadTick) {
+        if (coordinatorId == null) coordinatorId = CoordinatorClient.existing(project)
         while (true) {
             coordinatorId?.let { id ->
-                CoordinatorClient.messages(id)?.let { messages = it }
+                CoordinatorClient.messages(id)?.let { messages = it; pending = emptyList() }
                 serverThreads = CoordinatorClient.threads(id)
             }
             CoordinatorClient.status(coordinatorId ?: project.nativeId)?.let { status = it }
-            kotlinx.coroutines.delay(5_000)
+            // iOS: 2 s while Al has a working message, else 5 s.
+            kotlinx.coroutines.delay(if (alWorking) 2_000 else 5_000)
         }
     }
     LaunchedEffect(project.id, filesReload) {
@@ -269,8 +321,28 @@ fun ProjectDetailScreen(
                         modifier = Modifier.clip(CircleShape).background(c.fillNeutral).testTag("projectCustomize").clickable { customizeOpen = true }.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
                 }
-                PillRow(DetailTab.entries, tab, { it.label }, { "projectTab${it.name}" }) { t ->
+                // Overview and Details always; Delegate and Board are views added with "+ Add view" (saved per project).
+                PillRow(listOf(DetailTab.Overview, DetailTab.Details) + added, tab, { it.label }, { "projectTab${it.name}" }) { t ->
                     if (t == DetailTab.Delegate || t == DetailTab.Board) openPane(t) else tab = t
+                }
+                Box {
+                    Text(
+                        "+ Add view", color = c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.testTag("projectAddView").clickable(role = Role.Button) { viewMenu = true }.padding(vertical = 12.dp),
+                    )
+                    androidx.compose.material3.DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
+                        AddableViews.filter { it !in added }.forEach { v ->
+                            androidx.compose.material3.DropdownMenuItem(text = { Text("Add ${v.label}", color = c.textPrimary) }, onClick = {
+                                added = added + v; saveAddedViews(context, project.id, added); viewMenu = false; openPane(v)
+                            })
+                        }
+                        added.forEach { v ->
+                            androidx.compose.material3.DropdownMenuItem(text = { Text("Remove ${v.label}", color = AllternitStatic.StatusError) }, onClick = {
+                                added = added - v; saveAddedViews(context, project.id, added); viewMenu = false
+                                if (tab == v) tab = DetailTab.Overview
+                            })
+                        }
+                    }
                 }
                 error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = Modifier.clickable { error = null }) }
                 if (tab == DetailTab.Overview) {
@@ -284,9 +356,24 @@ fun ProjectDetailScreen(
                     if (project.mode == ProjectMode.Bot && nav.openBotProject != null) {
                         LibraryRowButton("Open team and bot threads", DesignR.drawable.ph_plus, "projectOpenTeam") { nav.openBotProject.invoke(project.nativeId) }
                     }
-                    if (messages.isNotEmpty()) ProjectConversation(messages, serverThreads) { t -> t.sessionId?.let { nav.openSession(it, "chat") } }
+                    if (messages.isNotEmpty() || pending.isNotEmpty()) ProjectConversation(
+                        messages + pending, serverThreads,
+                        projectId = coordinatorId ?: project.canonicalProjectId,
+                        onStarter = { id ->
+                            when (id) {
+                                "start_thread" -> newChat()
+                                "add_repo" -> folderOpen = true
+                                "weekly_update" -> nav.openRoutines?.invoke() ?: run { detailsOpen = true }
+                                else -> detailsOpen = true
+                            }
+                        },
+                        onChanged = { reloadTick += 1 },
+                        onConnectGithub = { nav.openConnections?.invoke() ?: run { detailsOpen = true } },
+                        onOpenRoutines = { nav.openRoutines?.invoke() ?: run { detailsOpen = true } },
+                    ) { t -> t.sessionId?.let { nav.openSession(it, "chat") } }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Threads (${threads.size + serverThreads.size})", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        ProjectActivitySparkline(project.canonicalProjectId, Modifier.padding(end = 10.dp))
                         Text(
                             "New chat", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clip(CircleShape).background(c.fillNeutral).testTag("projectNewChat").clickable(enabled = !starting, onClick = ::newChat).padding(horizontal = 12.dp, vertical = 9.dp),
@@ -368,12 +455,14 @@ fun ProjectDetailScreen(
             }
             if (tab == DetailTab.Overview) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Stays enabled while Al works: only the send call itself holds it (a send without files is batched).
                     CoordinatorComposer(sending) { text, files ->
                         sending = true
+                        pending = pending + ProjectMessage("pending-${System.nanoTime()}", "user", text, null, 0, emptyList(), System.currentTimeMillis())
                         val id = coordinatorId ?: CoordinatorClient.ensure(project, folder).also { coordinatorId = it }
                         val ok = id != null && CoordinatorClient.send(context, id, text, files)
-                        if (!ok) error = "Your coordinator didn't get that. Nothing was cleared: try sending it again."
-                        else CoordinatorClient.messages(id!!)?.let { messages = it }
+                        if (!ok) { pending = emptyList(); error = "Your coordinator didn't get that. Nothing was cleared: try sending it again." }
+                        else CoordinatorClient.messages(id!!)?.let { messages = it; pending = emptyList() }
                         sending = false
                         ok
                     }
@@ -551,14 +640,14 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
                 ProjectConversation(messages, serverThreads) { thread ->
                     thread.sessionId?.let { nav.openSession(it, sessions.firstOrNull { session -> session.id == it }?.originSurface ?: "code") }
                 }
-                CoordinatorComposer(sending = sending, onSend = { text ->
-                    if (!sending) {
+                CoordinatorComposer(sending = sending, onSend = { text, files ->
+                    if (sending) false else {
                         sending = true
-                        scope.launch {
-                            if (!CoordinatorClient.send(project.canonicalProjectId, text)) error = "Al did not receive this message. Try again."
-                            else CoordinatorClient.messages(project.canonicalProjectId)?.let { messages = it }
-                            sending = false
-                        }
+                        val ok = CoordinatorClient.send(context, project.canonicalProjectId, text, files)
+                        if (!ok) error = "Al did not receive this message. Try again."
+                        else CoordinatorClient.messages(project.canonicalProjectId)?.let { messages = it }
+                        sending = false
+                        ok
                     }
                 })
                 Text("Sessions", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

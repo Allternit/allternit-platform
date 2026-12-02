@@ -110,7 +110,9 @@ import kotlinx.serialization.json.putJsonObject
 /** A GET on the user's computer through the runtime relay (the shell's ChatBackend.runtimeJson). */
 typealias RuntimeGet = suspend (path: String) -> Result<JsonElement>
 
-data class ProjectMessage(val id: String, val role: String, val text: String, val kind: String?, val threadCount: Int, val threadTitles: List<String>, val at: Long)
+data class ProjectMessage(val id: String, val role: String, val text: String, val kind: String?, val threadCount: Int, val threadTitles: List<String>, val at: Long,
+    /** The same message decoded with the Al kinds (greeting, working, action, watch, synthesis refs); null when it did not decode. */
+    val gap: ProjectGapMessage? = null)
 data class ProjectThread(val id: String, val title: String, val group: String, val statusLine: String?, val sessionId: String?, val at: Long,
     val resultRevision: Int = 0, val approvedRevision: Int? = null, val needsApproval: Boolean = false,
     val dependsOn: List<String> = emptyList(), val dependencyConditions: Map<String, String> = emptyMap(),
@@ -168,6 +170,7 @@ object CoordinatorClient {
                 threads.size.takeIf { it > 0 } ?: payload.num("threads")?.toInt() ?: 0,
                 threads.mapNotNull { it.str("title") } + listOfNotNull(payload.str("threadTitle")),
                 parseTime(o.str("createdAt") ?: o.str("created_at")),
+                gap = ProjectGapMessage.from(o),
             )
         }
 
@@ -177,8 +180,11 @@ object CoordinatorClient {
     /**
      * Uploads [files] (`POST uploads`, as attachProjectFile does) and posts the message with them as `attachments`.
      * False when any upload or the post fails; nothing is sent then, so the caller keeps the text and the files.
+     * With no files the send is batched (202): Al may still be working on an earlier message, so the caller keeps
+     * its composer open. A batch carries text only, so a send with files posts on its own.
      */
     suspend fun send(context: Context, id: String, text: String, files: List<Uri> = emptyList()): Boolean {
+        if (files.isEmpty()) return try { ProjectGapsClient.sendBatched(id, text); true } catch (_: ProjectsGapError) { false }
         val refs = files.take(MAX_FILES).map { uri -> uploadRef(context, uri) ?: return false }
         return LibraryNet.send("POST", "projects/${esc(id)}/messages", buildJsonObject {
             put("text", text); put("workdir", JsonNull)
@@ -249,7 +255,16 @@ private fun dayLabel(t: Long): String {
 }
 
 @Composable
-fun ProjectConversation(messages: List<ProjectMessage>, threads: List<ProjectThread>, onOpenThread: (ProjectThread) -> Unit) {
+fun ProjectConversation(
+    messages: List<ProjectMessage>, threads: List<ProjectThread>,
+    projectId: String? = null,
+    /** `start_thread` | `add_repo` | `weekly_update` from the greeting. */
+    onStarter: (String) -> Unit = {},
+    onChanged: () -> Unit = {},
+    onConnectGithub: () -> Unit = {},
+    onOpenRoutines: () -> Unit = {},
+    onOpenThread: (ProjectThread) -> Unit,
+) {
     val c = AllternitTheme.colors
     Column(Modifier.fillMaxWidth().testTag("projectConversation"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         var lastDay: String? = null
@@ -275,6 +290,8 @@ fun ProjectConversation(messages: List<ProjectMessage>, threads: List<ProjectThr
                         Text("↩ $sent ${timeFmt.format(m.at)}", color = c.textTertiary, fontSize = 11.5.sp)
                     }
                 }
+            } else if (alCard(m, projectId, threads, onStarter, onChanged, onConnectGithub, onOpenRoutines, onOpenThread)) {
+                // An Al card replaced the plain row; day dividers above and waiting cards below are unchanged.
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -308,6 +325,29 @@ fun ProjectConversation(messages: List<ProjectMessage>, threads: List<ProjectThr
             blockedOnApprovalTitle(t, threads)?.let { Text("${t.title}: Waiting for approval of $it", color = c.textTertiary, fontSize = 12.sp) }
         }
     }
+}
+
+/** Draws the Al card for [m] when it has one; false means the plain row is used. */
+@Composable
+private fun alCard(
+    m: ProjectMessage, projectId: String?, threads: List<ProjectThread>, onStarter: (String) -> Unit, onChanged: () -> Unit,
+    onConnectGithub: () -> Unit, onOpenRoutines: () -> Unit, onOpenThread: (ProjectThread) -> Unit,
+): Boolean {
+    val g = m.gap ?: return false
+    when (g.kind ?: m.kind) {
+        "greeting" -> g.greeting?.let { AlGreetingCard(it, onStarter); return true }
+        "working" -> g.working?.let { AlWorkingCard(it); return true }
+        "action" -> if (projectId != null) g.action?.let { AlActionCard(projectId, it, onChanged, onConnectGithub, onOpenRoutines); return true }
+        "watch" -> { AlWatchLine(g.text); return true }
+        "synthesis" -> {
+            val refs = g.gap.threadRefs.orEmpty()
+            if (refs.isNotEmpty()) {
+                AlThreadChips(refs, g.gap.readyForReview.orEmpty().toSet()) { id -> threads.firstOrNull { it.id == id }?.let(onOpenThread) }
+                return true
+            }
+        }
+    }
+    return false
 }
 
 @Composable
