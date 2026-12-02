@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -119,6 +120,9 @@ internal fun AciExtensionsView() {
     var toast by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
+    // SPEC batch 2 (Search · Filter · View): List <-> Grid, saved per view.
+    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.loadListGrid(context, EXT_LAYOUT_KEY)) }
+    val grid = layout == com.allternit.feature.artifacts.LibraryLayout.Grid
     val q = query.trim().lowercase()
     fun match(e: AciExtension) = (q.isEmpty() || e.name.lowercase().contains(q) || e.description.lowercase().contains(q)) && (category == null || e.category == category)
     val mine = store.items.filter(::match)
@@ -145,6 +149,7 @@ internal fun AciExtensionsView() {
                 com.allternit.feature.artifacts.LibraryFilterRow(label, DesignR.drawable.ph_stack, category == id, "aciExtCat-$id") { category = id }
             }
         }
+        com.allternit.feature.artifacts.LibraryListGridButton(layout) { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(context, EXT_LAYOUT_KEY, it) }
     }
     Box(Modifier.fillMaxSize()) {
     // The header lives in the scroll so its title docks as the page scrolls (see the clipping note in the PR).
@@ -159,18 +164,20 @@ internal fun AciExtensionsView() {
                 Text("Extension Marketplace", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text("Install curated browser capabilities into Allternit.", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
                 if (market.isEmpty()) EmptyBox("No extensions found", "Nothing in the marketplace matches.", Modifier.testTag("aciState"), art = EmptyArtKind.Search)
-                else AciRoundedCard {
-                    market.forEach { e ->
+                else {
+                    val marketRow: @Composable (AciExtension) -> Unit = { e ->
                         val installed = store.items.any { it.name == e.name && it.installed }
                         AciListRow("${e.icon}  ${e.name}", "${e.description}\nv${e.version} · ${e.author}", if (installed) "Installed" else "Install", "aciExtMarket-${e.id}") {
                             if (installed) detail = e else { store.installFromMarketplace(e); toast = "Added and enabled ${e.name}" }
                         }
                     }
+                    if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(market) { e -> AciRoundedCard(Modifier.fillMaxHeight()) { marketRow(e) } }
+                    else AciRoundedCard { market.forEach { marketRow(it) } }
                 }
             } else {
                 if (mine.isEmpty()) EmptyBox("No extensions found", "Install one from the Marketplace, or upload your own.", Modifier.testTag("aciState"), onClick = { marketplace = true }, art = EmptyArtKind.Search)
-                else AciRoundedCard {
-                    mine.forEach { e ->
+                else {
+                    val mineRow: @Composable (AciExtension) -> Unit = { e ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 AciListRow("${e.icon}  ${e.name}", "${e.description}\nv${e.version} · ${e.author}", null, "aciExt-${e.id}") { detail = e }
@@ -179,6 +186,8 @@ internal fun AciExtensionsView() {
                             else AciGlassAction("Install", "aciExtInstall-${e.id}") { store.install(e.id); toast = "Added and enabled ${e.name}" }
                         }
                     }
+                    if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(mine) { e -> AciRoundedCard(Modifier.fillMaxHeight()) { mineRow(e) } }
+                    else AciRoundedCard { mine.forEach { mineRow(it) } }
                 }
                 Text("Build your own extensions", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 20.dp))
                 Text("Our SDK allows you to create native ACI extensions that interact with agent context, handle page automation, and surface unique tools.", color = c.textSecondary, fontSize = 13.sp)
@@ -229,3 +238,5 @@ private fun AciUploadExtensionSheet(onDismiss: () -> Unit, onAdd: (String, Strin
         }
     }
 }
+
+private const val EXT_LAYOUT_KEY = "allternit-overview-layout:phone:aci-extensions"

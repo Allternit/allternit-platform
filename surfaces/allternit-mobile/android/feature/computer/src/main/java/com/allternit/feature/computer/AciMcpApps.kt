@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -250,6 +251,9 @@ internal fun AciMcpAppsView(host: AciHost) {
     LaunchedEffect(model.signIn) { model.signIn?.let { openExternal(context, it); model.signIn = null } }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
+    // SPEC batch 2 (Search · Filter · View): List <-> Grid, saved per view.
+    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.loadListGrid(context, MCP_LAYOUT_KEY)) }
+    val grid = layout == com.allternit.feature.artifacts.LibraryLayout.Grid
     fun search(q: String) { query = q; limit = 48; if (q.isNotEmpty() && (tab == McpTab.Build || tab == McpTab.Shelf)) tab = McpTab.Discover }
 
     val scroll = rememberScrollState()
@@ -279,6 +283,7 @@ internal fun AciMcpAppsView(host: AciHost) {
                 }
             }
         }
+        com.allternit.feature.artifacts.LibraryListGridButton(layout) { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(context, MCP_LAYOUT_KEY, it) }
     }
     Box(Modifier.fillMaxSize()) {
     // The header lives in the scroll so its title docks as the page scrolls (see the clipping note in the PR).
@@ -306,8 +311,8 @@ internal fun AciMcpAppsView(host: AciHost) {
                         model.failure != null && !model.loaded -> AciStateCard("Couldn’t load your apps", model.failure.orEmpty(), "Retry", { scope.launch { model.refresh() } })
                         !model.loaded -> AciStateCard("Loading…", "Reading your connected apps.")
                         list.isEmpty() -> EmptyBox("No apps yet", "Find one in Discover, or add one by its address.", Modifier.testTag("aciState"), onClick = { tab = McpTab.Discover }, art = EmptyArtKind.Apps)
-                        else -> AciRoundedCard {
-                            list.forEach { app ->
+                        else -> {
+                            val appRow: @Composable (McpInstalledApp) -> Unit = { app ->
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     AppLogo(app.name, id = app.logoKey ?: app.appId, size = 40.dp)
                                     Box(Modifier.weight(1f)) {
@@ -321,6 +326,8 @@ internal fun AciMcpAppsView(host: AciHost) {
                                     }
                                 }
                             }
+                            if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(list) { app -> AciRoundedCard(Modifier.fillMaxHeight()) { appRow(app) } }
+                            else AciRoundedCard { list.forEach { appRow(it) } }
                         }
                     }
                     if (shelfOn) {
@@ -338,6 +345,9 @@ internal fun AciMcpAppsView(host: AciHost) {
                     val colKeys = mcpCollections.firstOrNull { it.id == collection }?.ids?.toSet()
                     val list = all.filter { (category == null || it.category == category) && (colKeys == null || mcpRankKey(it.id) in colKeys) && (q.isEmpty() || it.name.lowercase().contains(q) || it.description.lowercase().contains(q)) }
                     if (list.isEmpty()) EmptyBox("No apps found", if (q.isEmpty()) "Nothing is listed here yet." else "No apps match your search.", Modifier.testTag("aciState"), art = EmptyArtKind.Search)
+                    else if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(list.take(limit)) { e ->
+                        AciRoundedCard(Modifier.fillMaxHeight()) { AciAppRow(e, if (e.connected) "Connected" else "Add", "aciMcpEntry-${e.id}") { add(e) } }
+                    }
                     else AciRoundedCard {
                         list.take(limit).forEach { e ->
                             AciAppRow(e, if (e.connected) "Connected" else "Add", "aciMcpEntry-${e.id}") { add(e) }
@@ -474,3 +484,5 @@ private fun AciMcpBuildTab(model: McpAppsModel) {
             modifier = Modifier.heightIn(min = 44.dp).clickable { openExternal(context, "https://docs.allternit.com/mini-apps") }.testTag("aciMcpDocs"))
     }
 }
+
+private const val MCP_LAYOUT_KEY = "allternit-overview-layout:phone:aci-mcp-apps"
