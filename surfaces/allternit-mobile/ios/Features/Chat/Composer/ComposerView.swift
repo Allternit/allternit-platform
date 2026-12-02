@@ -18,11 +18,6 @@ enum ComposerDeckVariant: Equatable {
     case none, compact, full
 }
 
-/// UserDefaults key: the person folded the launch composers' strip (Home,
-/// Bots) with the sliders button or a swipe down. Unset = open (item 61).
-/// v2 (item 64): resets folds saved by earlier builds (see deckFoldedDefaultsKey).
-private let launchDeckFoldedKey = "allternit.composer.launchDeckFolded.v2"
-
 /// The phone composer (web ChatComposer, phone branch): one quiet card — the
 /// text line on top, then the controls row (+ · tools · voice/send) — with
 /// the Desktop deck: "◆ Agent mode ⌃ · details | ⊞ Templates ⌃" in the tray
@@ -129,16 +124,6 @@ struct ComposerView: View {
     @Environment(\.openURL) private var openURL
     /// The In-App Purchase sheet, where the App Store sells plans.
     @State private var isStoreSheetPresented = false
-    /// A chat thread's (compact) deck: open at rest like Desktop's
-    /// (deck-open.ts, item 64); the sliders button or a swipe down folds it,
-    /// and the choice is remembered on this device.
-    @State private var deckFolded = UserDefaults.standard.bool(forKey: deckFoldedDefaultsKey)
-    /// The launch composers (Home, Bots: `.full`) show the strip at rest, like
-    /// Desktop's ComposerDeck (deck-open.ts: open at rest, folded only by the
-    /// person's choice). Item 61: since 8492ecc1c every deck started folded,
-    /// so Home and Bots never showed "◆ Agent mode ⌃". Its own key: the old
-    /// one was written while the band started folded and is never read.
-    @State private var launchDeckFolded = UserDefaults.standard.bool(forKey: launchDeckFoldedKey)
     /// The bottom deck is folded: fully gone, no handle (12-01). Remembered
     /// per host (a bot chat, a launch composer, a chat thread); unset means
     /// folded, so every view starts folded. v2 drops the v1 choices, which
@@ -191,8 +176,11 @@ struct ComposerView: View {
     /// Whose fold choice this composer reads: one per host.
     private enum DeckHost { case bot, launch, chat }
 
+    /// A bot chat, or any composer carrying the bot thread's tabs tray (the
+    /// Threads and Tasks tab composers), even if a host drops the chatBot
+    /// environment.
     private var deckHost: DeckHost {
-        chatBot != nil ? .bot : (deck == .full ? .launch : .chat)
+        chatBot != nil || topDeck != nil ? .bot : (deck == .full ? .launch : .chat)
     }
 
     /// This host's fold choice (unset = folded).
@@ -945,16 +933,6 @@ struct ComposerView: View {
         } else {
             dictationBase = inputText.isEmpty || inputText.hasSuffix(" ") ? inputText : inputText + " "
             Task { await dictation.start() }
-        }
-    }
-
-    /// Fold or unfold the deck and remember it on this device.
-    private func setDeckFolded(_ folded: Bool) {
-        Haptics.selection()
-        let launch = deck == .full
-        UserDefaults.standard.set(folded, forKey: launch ? launchDeckFoldedKey : deckFoldedDefaultsKey)
-        withAnimation(reduceMotion ? nil : Motion.deck) {
-            if launch { launchDeckFolded = folded } else { deckFolded = folded }
         }
     }
 
