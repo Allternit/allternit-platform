@@ -46,6 +46,16 @@ struct BotChatSessionView: View {
     @State private var isActing = false
     /// The bot has flown off its stage into the thread top.
     @State private var docked = false
+    /// Threads and Tasks tabs (FEEDBACK 101-102): the dot-word title has
+    /// started docking, so the header shows ‹ · small avatar · title · capsule.
+    @State private var listDocking = false
+    /// The tabs' Search · Filter · Layout · New capsule.
+    @State private var listSearching = false
+    @State private var listQuery = ""
+    @State private var listStatus: String? = nil
+    @State private var tasksFolded = false
+    /// The same stored layout as the other bot thread overviews.
+    @AppStorage("allternit.session-overview.layout.bot-threads") private var threadsLayoutRaw = OverviewLayout.list.rawValue
     @Environment(\.dismiss) private var dismiss
     @ReducedMotion private var reduceMotion
 
@@ -153,6 +163,13 @@ struct BotChatSessionView: View {
                 if streaming { dock() }
             }
             .onChange(of: sessionId) { _, _ in docked = false }
+            .onChange(of: deckTab) { _, _ in
+                // Each tab opens at rest, with no search or filter left over.
+                listDocking = false
+                listSearching = false
+                listQuery = ""
+                listStatus = nil
+            }
             .alert("Something went wrong", isPresented: Binding(
                 get: { actionError != nil }, set: { if !$0 { actionError = nil } }
             )) {
@@ -186,14 +203,26 @@ struct BotChatSessionView: View {
             chat
         case .threads:
             VStack(spacing: 0) {
-                BotThreadsOverview(botId: bot.id) { open($0) }
+                // The standard view frame (FEEDBACK 101): the dot-word THREADS
+                // with the capsule on its rest row, docking into the header.
+                BotThreadsOverview(botId: bot.id, title: "Threads", showsTitleRow: false,
+                                   externalQuery: listQuery, statusFilter: listStatus,
+                                   onOpen: { open($0) },
+                                   dockChrome: listDockChrome, dockOptions: listDockOptions,
+                                   layoutOptions: Self.threadsLayouts)
+                    .dockTrailingReserve(listTrailingReserve)
                 BotTabComposer(placeholder: placeholder, topDeck: AnyView(deck), onSend: startThread)
                     .environment(\.chatBot, bot)
                     .environment(\.chatBotOpen, { other in navigator.open(.chat(botId: other.id, sessionId: nil)) })
             }
         case .tasks:
             VStack(spacing: 0) {
-                BotThreadTasksView(bot: bot, currentSessionId: sessionId) { open($0) }
+                // Same frame as Threads (FEEDBACK 102): dot-word TASKS + capsule.
+                BotThreadTasksView(bot: bot, currentSessionId: sessionId, onOpen: { open($0) },
+                                   dockTitle: "Tasks", dockChrome: listDockChrome, dockOptions: listDockOptions,
+                                   showsProgressLine: true, query: listQuery, statusFilter: listStatus,
+                                   stepsFolded: tasksFolded)
+                    .dockTrailingReserve(listTrailingReserve)
                 BotTabComposer(placeholder: placeholder, topDeck: AnyView(deck)) { text in
                     // A task asked for here goes into this thread's chat.
                     deckTab = .thread
@@ -492,29 +521,162 @@ struct BotChatSessionView: View {
     }
 
     /// Round Back, the bot chip in the middle (avatar, name, what it is
-    /// doing; a tap opens the Bot tab), and ⋯ with everything else.
+    /// doing; a tap opens the Bot tab), and ⋯ with everything else. On the
+    /// Threads and Tasks tabs, once the title docks: ‹ · small avatar · the
+    /// docked title (drawn by the page) · the tab's capsule. Search takes the
+    /// row's place while it is open.
     private var threadTop: some View {
-        HStack(spacing: 8) {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .bold))
-                    .modifier(ThreadRoundButton())
+        Group {
+            if isListTab && (listSearching || !listQuery.isEmpty) {
+                listSearchRow
+            } else {
+                HStack(spacing: 8) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .modifier(ThreadRoundButton())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                    if listDocked {
+                        BotAvatarView(bot: bot, size: Self.dockAvatar)
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                        Spacer(minLength: 0)
+                        listCapsule
+                            .transition(.opacity)
+                    } else {
+                        Spacer(minLength: 0)
+                        botChip
+                            .transition(.opacity)
+                        Spacer(minLength: 0)
+                        HStack(spacing: 6) {
+                            BotCallButton(botId: bot.id, style: .round)
+                            threadMenu
+                        }
+                        .frame(minWidth: 40, alignment: .trailing)
+                        .transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: listDocked)
+                .overlay(alignment: .bottom) {
+                    // The open thread's folder; the Threads and Tasks lists are not one thread.
+                    if !isListTab { folderLabel.offset(y: 14).allowsHitTesting(false) }
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Back")
-            Spacer(minLength: 0)
-            botChip
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                BotCallButton(botId: bot.id, style: .round)
-                threadMenu
-            }
-            .frame(minWidth: 40, alignment: .trailing)
         }
-        .padding(.horizontal, 12)
+    }
+
+    // MARK: - Threads / Tasks frame
+
+    private var isListTab: Bool { deckTab == .threads || deckTab == .tasks }
+    private var listDocked: Bool { isListTab && listDocking }
+
+    /// Threads tab layouts: no Deck (FEEDBACK 101, a lone card filled the tab).
+    private static let threadsLayouts: [OverviewLayout] = [.list, .grid]
+    /// The small avatar before the docked title.
+    private static let dockAvatar: CGFloat = 24
+    /// Search · Filter · Layout · New.
+    private static let listCapsuleIcons = 4
+
+    /// The window's top safe-area inset: the docking title's layer starts at
+    /// the status bar, and the header row sits right under it.
+    private var windowSafeTop: CGFloat {
+        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
+    }
+
+    /// The header row is drawn by this view (no nav bar), so the title docks
+    /// as an overlay: centred on the row's 44 pt controls (4 pt top padding),
+    /// starting 12 pt after ‹ (12 + 44) and the small avatar (8 + 24).
+    private var listDockChrome: DockChrome {
+        .overlay(barCenter: windowSafeTop + 4 + PhoneHeaderMetrics.barHeight / 2,
+                 leading: 12 + 44 + 8 + Self.dockAvatar + PolishTokens.dockLeadGap)
+    }
+
+    /// The docked title stops left of the capsule (its 12 pt inset included).
+    private var listTrailingReserve: CGFloat {
+        PhoneHeaderMetrics.capsuleWidth(icons: Self.listCapsuleIcons) + 12
+    }
+
+    /// The capsule on the title's rest row, the header swap and the bot's
+    /// backdrop running on under the header.
+    private var listDockOptions: DockPageOptions {
+        DockPageOptions(restTrailing: AnyView(listCapsule.padding(.trailing, 12)),
+                        onDocking: { listDocking = $0 },
+                        showsBackdrop: true)
+    }
+
+    private var listNoun: String { deckTab == .tasks ? "tasks" : "threads" }
+
+    /// The tab's capsule: Search · Filter · Layout · New.
+    private var listCapsule: some View {
+        PhoneHeaderCapsule {
+            PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search \(listNoun)") { listSearching = true }
+            Menu {
+                ForEach(BotSessionsScreen.statuses, id: \.label) { option in
+                    Button { listStatus = option.id } label: {
+                        if listStatus == option.id { Label(option.label, systemImage: "checkmark") }
+                        else { Label(option.label, systemImage: option.icon) }
+                    }
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 17))
+                    .foregroundColor(Color("TextPrimary"))
+                    .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                    .overlay(alignment: .topTrailing) {
+                        if listStatus != nil { PhoneRoundDot().offset(x: -7, y: 9) }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Filter \(listNoun)")
+            if deckTab == .tasks {
+                // Tasks have one layout; this folds or shows every thread's steps.
+                PhoneCapsuleIcon(systemName: tasksFolded ? "list.bullet.indent" : "list.bullet",
+                                 label: tasksFolded ? "Show all steps" : "Fold all steps") {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { tasksFolded.toggle() }
+                }
+            } else {
+                PhoneViewButton(raw: $threadsLayoutRaw, fallback: .list, options: Self.threadsLayouts)
+            }
+            PhoneCapsuleIcon(systemName: "plus", label: "New thread") { newThread() }
+                .disabled(isActing)
+        }
+    }
+
+    /// Search in the header row's place (the Bots pattern), the same height.
+    private var listSearchRow: some View {
+        HStack(spacing: 0) {
+            ProjectsSearchField(query: $listQuery, placeholder: "Search \(listNoun)")
+            Button("Cancel") {
+                listQuery = ""
+                listSearching = false
+            }
+            .font(.system(size: 16))
+            .foregroundColor(Color("TextPrimary"))
+            .frame(minHeight: 44)
+            .padding(.trailing, 16)
+            .padding(.bottom, 6)
+        }
         .padding(.top, 4)
-        .padding(.bottom, 6)
-        .overlay(alignment: .bottom) { folderLabel.offset(y: 14).allowsHitTesting(false) }
+    }
+
+    /// New: an empty thread for this bot, opened in its own chat.
+    private func newThread() {
+        isActing = true
+        Task {
+            defer { isActing = false }
+            do {
+                let id = try await store.newThreadSession(for: bot)
+                navigator.open(.chat(botId: bot.id, sessionId: id))
+                await store.refreshThreads()
+            } catch {
+                actionError = "Couldn't start a thread. Try again."
+            }
+        }
     }
 
     private var botChip: some View {

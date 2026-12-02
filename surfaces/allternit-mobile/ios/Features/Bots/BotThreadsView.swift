@@ -40,7 +40,8 @@ struct BotSessionsScreen: View {
     @State private var status: String? = nil
     @AppStorage("allternit.session-overview.layout.bot-threads") private var layoutRaw = OverviewLayout.list.rawValue
 
-    private static let statuses: [(id: String?, label: String, icon: String)] = [
+    /// The Filter menu's thread groups; the bot chat's Threads and Tasks tabs use them too.
+    static let statuses: [(id: String?, label: String, icon: String)] = [
         (nil, "All", "tray.full"), ("waiting", "Waiting on you", "hand.raised"),
         ("working", "Working", "circle.dashed"), ("queued", "Queued", "clock"), ("idle", "Idle", "moon"),
     ]
@@ -120,6 +121,13 @@ struct BotThreadsOverview: View {
     /// Bot sessions: the big block title that docks into the header row as the
     /// list scrolls (same setup as Code sessions). nil = a plain ScrollView.
     var dockChrome: DockChrome? = nil
+    /// With `dockChrome`: the rest-row capsule, the docking callback and the
+    /// backdrop (a bot chat's Threads tab). Default: none.
+    var dockOptions = DockPageOptions()
+    /// The layouts this screen offers; a stored layout outside them shows as
+    /// Grid (else the first). The bot chat's Threads tab offers List and Grid:
+    /// a Deck card is 384 pt tall, so a lone thread filled the tab (FEEDBACK 101).
+    var layoutOptions: [OverviewLayout] = OverviewLayout.allCases
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var colors = BotColorStore.shared
@@ -127,7 +135,11 @@ struct BotThreadsOverview: View {
     /// List · Grid · Deck, like the web's Threads tab (BotThreadsOverview).
     @AppStorage("allternit.session-overview.layout.bot-threads") private var layoutRaw = OverviewLayout.list.rawValue
 
-    private var layout: OverviewLayout { OverviewLayout(stored: layoutRaw) ?? .list }
+    private var layout: OverviewLayout {
+        let stored = OverviewLayout(stored: layoutRaw) ?? .list
+        if layoutOptions.contains(stored) { return stored }
+        return layoutOptions.contains(.grid) ? .grid : (layoutOptions.first ?? .list)
+    }
     @State private var searching = false
     @State private var query = ""
     @State private var isConnectPresented = false
@@ -182,7 +194,8 @@ struct BotThreadsOverview: View {
     var body: some View {
         Group {
             if let dockChrome {
-                DockingTitleScrollView(title: title, description: waitingLine, chrome: dockChrome) {
+                DockingTitleScrollView(title: title, description: waitingLine, chrome: dockChrome,
+                                       options: dockOptions) {
                     VStack(spacing: 0) { content }
                 }
             } else {
@@ -513,14 +526,34 @@ struct BotThreadTasksView: View {
     var onOpen: ((BotThread) -> Void)? = nil
     /// Set when the page is its own screen: the dot-word title that docks.
     var dockTitle: String? = nil
+    /// With `dockTitle`: where it docks (default the nav bar) and the
+    /// opt-in extras (a bot chat's Tasks tab: overlay header, capsule, backdrop).
+    var dockChrome: DockChrome = .navigationBar
+    var dockOptions = DockPageOptions()
+    /// With `dockTitle`: "k of n steps done." under the title.
+    var showsProgressLine = false
+    /// Search text: a thread's title or any of its steps.
+    var query: String = ""
+    /// Only threads in this group ("waiting", "working", ...); nil = all.
+    var statusFilter: String? = nil
+    /// The Tasks tab's Layout control: every thread's steps folded (true) or
+    /// shown. A tap on one thread's chevron still flips just that one.
+    var stepsFolded = false
 
     @ObservedObject private var store = BotModeStore.shared
     @EnvironmentObject private var navigator: BotNavigator
-    @State private var folded: Set<String> = []
+    /// Threads whose fold differs from `stepsFolded`.
+    @State private var flipped: Set<String> = []
 
     private var threads: [BotThread] {
-        store.threads
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return store.threads
             .filter { $0.botId == bot.id && !$0.incognito && $0.group != "resolved" && !($0.todo ?? []).isEmpty }
+            .filter { statusFilter == nil || $0.group == statusFilter }
+            .filter { thread in
+                needle.isEmpty || thread.displayTitle.lowercased().contains(needle)
+                    || (thread.todo ?? []).contains { $0.text.lowercased().contains(needle) }
+            }
             .sorted { a, b in
                 let aOpen = a.currentSessionId != nil && a.currentSessionId == currentSessionId
                 let bOpen = b.currentSessionId != nil && b.currentSessionId == currentSessionId
@@ -536,13 +569,23 @@ struct BotThreadTasksView: View {
     var body: some View {
         Group {
             if let dockTitle {
-                DockingTitleScrollView(title: dockTitle) { tasksColumn }
+                DockingTitleScrollView(title: dockTitle, description: showsProgressLine ? progressLine : nil,
+                                       chrome: dockChrome, options: dockOptions) { tasksColumn }
             } else {
                 ScrollView { tasksColumn }
             }
         }
         .refreshable { await store.refreshThreads() }
         .task { await store.refreshThreads() }
+        .onChange(of: stepsFolded) { _, _ in flipped = [] }
+    }
+
+    /// "k of n steps done." over the threads shown; nil when there are none.
+    private var progressLine: String? {
+        let steps = threads.flatMap { $0.todo ?? [] }
+        guard !steps.isEmpty else { return nil }
+        let done = steps.filter { $0.state == "done" }.count
+        return "\(done) of \(steps.count) steps done."
     }
 
     private var tasksColumn: some View {
@@ -572,13 +615,13 @@ struct BotThreadTasksView: View {
     private func taskGroup(_ thread: BotThread) -> some View {
         let steps = thread.todo ?? []
         let done = steps.filter { $0.state == "done" }.count
-        let isFolded = folded.contains(thread.id)
+        let isFolded = stepsFolded != flipped.contains(thread.id)
         let group = BotThreadGroup(rawValue: thread.group) ?? .idle
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Button {
                     withAnimation(.easeOut(duration: 0.16)) {
-                        if isFolded { folded.remove(thread.id) } else { folded.insert(thread.id) }
+                        if flipped.contains(thread.id) { flipped.remove(thread.id) } else { flipped.insert(thread.id) }
                     }
                 } label: {
                     Image(systemName: "chevron.down")
