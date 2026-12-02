@@ -90,6 +90,7 @@ pub fn thread_router() -> Router<Arc<AppState>> {
         .route("/threads/:id/usage", post(report_usage))
         .route("/threads/:id/handoff", post(handoff))
         .route("/threads/:id/deps", put(set_deps))
+        .route("/threads/:id/pull-request", post(crate::thread_prs::create_pull_request))
         .route("/threads/:id/events", get(thread_events))
         .route("/projects/:project_id/bots", get(get_team).put(put_team))
         .route("/bot-projects", get(bot_projects))
@@ -176,6 +177,15 @@ pub struct ThreadView {
     /// `short` | `document` | `null`: how a client shows the result (inline or opened).
     pub result_kind: Option<&'static str>,
     pub created_at: String,
+    /// The worker's git branch: session metadata `worktree.branch` on a
+    /// single-thread read, else the branch stored with its PRs. Omitted when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// PRs this thread opened (`bot_thread_prs`, V314).
+    pub prs: Vec<crate::thread_prs::PrRef>,
+    /// Files in the thread's result (`checkpoint.artifacts`). Omitted without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact_count: Option<usize>,
 }
 
 /// `document` when the result has artifacts, runs past 280 characters or spans
@@ -344,9 +354,21 @@ fn default_reason() -> String {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum DependencyCondition { #[default] Result, Approval }
+pub enum DependencyCondition { #[default] Result, Approval, Merged }
 impl DependencyCondition {
-    pub fn as_str(self) -> &'static str { match self { Self::Result => "result", Self::Approval => "approval" } }
+    pub fn as_str(self) -> &'static str { match self { Self::Result => "result", Self::Approval => "approval", Self::Merged => "merged" } }
+}
+
+/// Store one dependency edge. `bot_thread_deps.condition` only allows
+/// `result`/`approval` (V313 CHECK), so a `merged` edge is a `result` edge plus
+/// a `bot_thread_dep_merged` row (V314).
+fn insert_dep(conn: &rusqlite::Connection, thread_id: &str, dep: &str, condition: DependencyCondition) -> rusqlite::Result<()> {
+    let column = if condition == DependencyCondition::Approval { "approval" } else { "result" };
+    conn.execute("INSERT OR IGNORE INTO bot_thread_deps (thread_id, depends_on, condition) VALUES (?1, ?2, ?3)", params![thread_id, dep, column])?;
+    if condition == DependencyCondition::Merged {
+        conn.execute("INSERT OR IGNORE INTO bot_thread_dep_merged (thread_id, depends_on) VALUES (?1, ?2)", params![thread_id, dep])?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -438,6 +460,9 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             worker_kind: "bot",
             result_kind: None,
             created_at: row.get(18)?,
+            branch: None,
+            prs: vec![],
+            artifact_count: None,
         },
         user_id: row.get(19)?,
     })
@@ -509,6 +534,16 @@ fn enrich(conn: &rusqlite::Connection, v: &mut ThreadView) -> rusqlite::Result<(
         let condition: String = r.get(1)?;
         Ok((r.get(0)?, if condition == "approval" { DependencyCondition::Approval } else { DependencyCondition::Result }))
     })?.collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare("SELECT depends_on FROM bot_thread_dep_merged WHERE thread_id = ?1")?;
+    let merged: Vec<String> = stmt.query_map(params![v.id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for dep in merged {
+        if let Some(c) = v.dependency_conditions.get_mut(&dep) {
+            *c = DependencyCondition::Merged;
+        }
+    }
+    v.prs = crate::thread_prs::prs_for_thread(conn, &v.id)?;
+    v.branch = crate::thread_prs::stored_branch(conn, &v.id)?;
+    v.artifact_count = v.checkpoint.as_ref().and_then(|c| c.get("artifacts")).and_then(Value::as_array).map(Vec::len);
     Ok(())
 }
 
@@ -938,8 +973,7 @@ pub async fn create<R: ThreadRuntime>(db: &DbHandle, rt: &R, user_id: &str, mut 
         )
         .map_err(|e| e.to_string())?;
         for dep in &body.depends_on {
-            conn.execute("INSERT OR IGNORE INTO bot_thread_deps (thread_id, depends_on, condition) VALUES (?1, ?2, ?3)", params![id, dep, body.dependency_conditions.get(dep).copied().unwrap_or_default().as_str()])
-                .map_err(|e| e.to_string())?;
+            insert_dep(&conn, &id, dep, body.dependency_conditions.get(dep).copied().unwrap_or_default()).map_err(|e| e.to_string())?;
         }
         if let Some(p) = &body.project_id {
             conn.execute(
@@ -1421,10 +1455,17 @@ async fn get_thread(
     if let Err(e) = sync_lineage(&state.db, &rt, &id).await {
         warn!(error = %e, thread = %id, "thread lineage sync failed");
     }
-    let t = match owned(&state, &user, &id).await {
+    // PR state and checks (snapshot, at most once a minute per PR).
+    crate::thread_prs::refresh_thread(&state, &id).await;
+    let mut t = match owned(&state, &user, &id).await {
         Ok(t) => t,
         Err(r) => return r,
     };
+    if let Some(session) = t.current_session_id.clone() {
+        if let Some(branch) = crate::agent_session_routes::session_branch(&session).await {
+            t.branch = Some(branch);
+        }
+    }
     let db = state.db.clone();
     match blocking(move || generations(&db, &id)).await {
         Ok(gens) => Json(json!({ "thread": t, "generations": gens })).into_response(),
@@ -1836,8 +1877,9 @@ async fn set_deps(
         let project: Option<String> = conn.query_row("SELECT project_id FROM bot_threads WHERE id = ?1 AND user_id = ?2", params![tid, user.user_id], |r| r.get(0))?;
         if !valid_dependencies(&conn, &user.user_id, project.as_deref(), &tid, &body.depends_on, &body.dependency_conditions)? { return Ok(None); }
         conn.execute("DELETE FROM bot_thread_deps WHERE thread_id = ?1", params![tid])?;
+        conn.execute("DELETE FROM bot_thread_dep_merged WHERE thread_id = ?1", params![tid])?;
         for dep in &body.depends_on {
-            conn.execute("INSERT OR IGNORE INTO bot_thread_deps (thread_id, depends_on, condition) VALUES (?1, ?2, ?3)", params![tid, dep, body.dependency_conditions.get(dep).copied().unwrap_or_default().as_str()])?;
+            insert_dep(&conn, &tid, dep, body.dependency_conditions.get(dep).copied().unwrap_or_default())?;
         }
         conn.commit()?;
         load(&db, &tid)

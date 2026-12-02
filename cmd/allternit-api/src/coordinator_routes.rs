@@ -248,7 +248,7 @@ pub const PLANNER_SYSTEM: &str = "You are Al, the coordinator of a team of bots.
 Reply with ONE JSON object and nothing else. Choose one:\n\
 1. A new request: {\"action\":\"plan\",\"reply\":\"<one or two plain sentences to the user>\",\"steps\":[{\"key\":\"<short-id>\",\"title\":\"<3-6 words>\",\"objective\":\"<what done looks like>\",\"bot\":\"<exact bot name from the team>\",\"dependsOn\":[\"<key of a step that must finish first>\"],\"todo\":[\"<2-4 short steps>\"],\"budgetUsd\":<optional spend cap, only if the user gave one>,\"fromMessages\":[<1-based numbers of the user messages this step comes from>]}]}\n\
    When the user sent several numbered messages, merge related intents into ONE step and list every message number it covers in fromMessages. A follow-up you keep for yourself (for example drafting a changelog once other work is merged) is a step with bot \"Al\" and dependsOn the steps it waits for.\n\
-   dependencyConditions may map a dependsOn key to result (default) or approval (explicit human approval of its current result). Review is never approval. Use the fewest steps that let independent work run in parallel (max 6). Only use bots from the team list.\n\
+   dependencyConditions may map a dependsOn key to result (default), approval (explicit human approval of its current result) or merged (its pull request is merged). Review is never approval. Use the fewest steps that let independent work run in parallel (max 6). Only use bots from the team list.\n\
 2. A follow-up that belongs to one open thread: {\"action\":\"route\",\"reply\":\"<one sentence>\",\"threadId\":\"<id from the open threads>\"}\n\
 3. A question you can answer from what you already know about the project: {\"action\":\"answer\",\"reply\":\"<answer>\"}";
 
@@ -290,7 +290,7 @@ pub fn proposal_schema() -> Value {
                     "objective": { "type": "string" },
                     "bot": { "type": "string", "minLength": 1 },
                     "dependsOn": { "type": "array", "items": { "type": "string" } },
-                    "dependencyConditions": { "type": "object", "additionalProperties": { "type": "string", "enum": ["result", "approval"] } },
+                    "dependencyConditions": { "type": "object", "additionalProperties": { "type": "string", "enum": ["result", "approval", "merged"] } },
                     "todo": { "type": "array", "items": { "type": "string" } },
                     "budgetUsd": { "type": "number", "minimum": 0 },
                     "requires": { "type": "array", "items": { "type": "string" } },
@@ -897,6 +897,11 @@ async fn finish_turn<R: CoordinatorRuntime>(
 ) -> Vec<(String, String)> {
     match result {
         Ok(reply) => {
+            // `Opened PR:` receipts link the PR to this thread (`bot_thread_prs`).
+            if reply.contains("Opened PR:") {
+                let branch = crate::agent_session_routes::session_branch(session).await;
+                crate::thread_prs::capture_reply(db, &t.id, branch.as_deref(), &reply);
+            }
             let line = status_line_of(&reply);
             if !t.todo.is_empty() {
                 set_todo(db, &t.id, &tick_todo(&t.todo, &reply));
@@ -1071,19 +1076,21 @@ and anything still open or needing their call. 3-8 short lines, plain text, no h
 /// When every task thread in the project is back (review or done), Al posts
 /// one synthesis of what came back (P5.4). Again only after newer results.
 pub async fn maybe_synthesize<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str) -> Option<Value> {
-    let (threads, last_synthesis): (Vec<(String, String, Option<String>, String)>, Option<String>) = {
+    #[allow(clippy::type_complexity)]
+    let (threads, last_synthesis): (Vec<(String, String, Option<String>, String, String, String, String)>, Option<String>) = {
         let conn = db.connect().ok()?;
         let mut stmt = conn
             .prepare(
                 // An archived thread counts as back (closed): it never holds up the wrap-up.
                 "SELECT CASE WHEN archived_at IS NOT NULL THEN title || ' (closed)' ELSE title END,
-                        CASE WHEN archived_at IS NOT NULL THEN 'done' ELSE status END, summary, updated_at
+                        CASE WHEN archived_at IS NOT NULL THEN 'done' ELSE status END, summary, updated_at,
+                        id, bot_id, title
                  FROM bot_threads
                  WHERE project_id = ?1 AND kind = 'task' AND incognito = 0",
             )
             .ok()?;
         let rows = stmt
-            .query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
             .ok()?
             .filter_map(Result::ok)
             .collect::<Vec<_>>();
@@ -1107,7 +1114,7 @@ pub async fn maybe_synthesize<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     let title = project_title(db, project_id, user_id).ok().flatten().unwrap_or_default();
     let team = load_team(db, project_id, user_id).unwrap_or_default();
     let mut prompt = format!("Project: {title}\n\nWhat each thread reported:\n");
-    for (t, _, summary, _) in &threads {
+    for (t, _, summary, ..) in &threads {
         prompt.push_str(&format!("\n## {t}\n{}\n", summary.as_deref().unwrap_or("(no report)")));
     }
     let settings = workspace_settings(db, project_id).unwrap_or_else(|| json!({}));
@@ -1116,12 +1123,30 @@ pub async fn maybe_synthesize<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     if text.is_empty() {
         return None;
     }
-    add_message(db, project_id, user_id, "coordinator", text, json!({ "kind": "synthesis", "threads": threads.len() })).ok()
+    // Each thread with its PRs, and the threads waiting on the owner's review.
+    let conn = db.connect().ok();
+    let thread_refs: Vec<Value> = threads
+        .iter()
+        .map(|(_, status, _, _, id, bot_id, title)| {
+            let prs = conn.as_ref().and_then(|c| crate::thread_prs::prs_for_thread(c, id).ok()).unwrap_or_default();
+            json!({ "id": id, "title": title, "botId": bot_id, "status": status, "prs": prs })
+        })
+        .collect();
+    let ready_for_review: Vec<&str> = threads.iter().filter(|t| t.1 == "review").map(|t| t.4.as_str()).collect();
+    add_message(
+        db,
+        project_id,
+        user_id,
+        "coordinator",
+        text,
+        json!({ "kind": "synthesis", "threads": threads.len(), "threadRefs": thread_refs, "readyForReview": ready_for_review }),
+    )
+    .ok()
 }
 
 /// Both scheduler and explicit start paths honor typed dependency gates.
 fn dependencies_satisfied(conn: &rusqlite::Connection, id: &str, project: &str) -> bool {
-    conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM bot_thread_deps d LEFT JOIN bot_threads t ON t.id = d.depends_on JOIN bot_threads child ON child.id = d.thread_id WHERE d.thread_id = ?1 AND (t.id IS NULL OR t.user_id <> child.user_id OR t.project_id IS NOT ?2 OR t.status NOT IN ('review', 'done') OR t.summary IS NULL OR length(trim(t.summary)) = 0 OR (d.condition = 'approval' AND NOT EXISTS(SELECT 1 FROM project_thread_approvals a WHERE a.thread_id = t.id AND a.user_id = t.user_id AND a.result_revision = t.result_revision))))", params![id, project], |r| r.get::<_, bool>(0)).unwrap_or(false)
+    conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM bot_thread_deps d LEFT JOIN bot_threads t ON t.id = d.depends_on JOIN bot_threads child ON child.id = d.thread_id WHERE d.thread_id = ?1 AND (t.id IS NULL OR t.user_id <> child.user_id OR t.project_id IS NOT ?2 OR t.status NOT IN ('review', 'done') OR t.summary IS NULL OR length(trim(t.summary)) = 0 OR (d.condition = 'approval' AND NOT EXISTS(SELECT 1 FROM project_thread_approvals a WHERE a.thread_id = t.id AND a.user_id = t.user_id AND a.result_revision = t.result_revision)) OR (EXISTS(SELECT 1 FROM bot_thread_dep_merged m WHERE m.thread_id = d.thread_id AND m.depends_on = d.depends_on) AND NOT EXISTS(SELECT 1 FROM bot_thread_prs p WHERE p.thread_id = t.id AND p.user_id = t.user_id AND p.state = 'merged'))))", params![id, project], |r| r.get::<_, bool>(0)).unwrap_or(false)
 }
 
 /// Queued threads in the project whose dependencies are all in review/done.
