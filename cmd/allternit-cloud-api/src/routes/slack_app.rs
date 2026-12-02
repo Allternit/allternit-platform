@@ -75,7 +75,6 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v1/channels/slack/install/callback", get(install_callback_h))
         .route("/api/v1/channels/slack/events", post(events_h))
         .route("/api/v1/channels/slack/commands", post(commands_h))
-        .route("/api/v1/channels/slack/interactivity", post(interactivity_h))
         .route("/api/v1/channels/slack/send", post(send_h).layer(axum::extract::DefaultBodyLimit::max(30 * 1024 * 1024)))
         .route("/api/v1/channels/slack/update", post(update_h).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)))
         .route("/api/v1/channels/slack/file", post(fetch_file_h))
@@ -588,57 +587,6 @@ async fn commands_h(State(state): State<Arc<ApiState>>, headers: HeaderMap, body
         }
     });
     // An empty 200: the real answer arrives as a normal bot message.
-    StatusCode::OK.into_response()
-}
-
-/// The relay payload of one Slack interactivity delivery (`payload=<json>` form body): the
-/// parsed payload in `event`, the form body kept as received in `rawBody`. `None` when the form
-/// has no valid JSON payload or no team.
-pub fn interaction_relay(body: &[u8]) -> Option<(String, Value)> {
-    let form = parse_form(body).ok()?;
-    let event: Value = serde_json::from_str(form.get("payload")?).ok()?;
-    let team_id = event.pointer("/team/id").and_then(Value::as_str).filter(|t| !t.is_empty())?.to_string();
-    let api_app_id = event.get("api_app_id").and_then(Value::as_str).unwrap_or_default();
-    let trigger = event.get("trigger_id").and_then(Value::as_str).unwrap_or_default();
-    let event_id = format!("int:{trigger}");
-    let payload = json!({
-        "teamId": team_id,
-        "apiAppId": api_app_id,
-        "eventId": event_id,
-        "kind": "interaction",
-        "event": event,
-        "rawBody": String::from_utf8_lossy(body),
-    });
-    Some((team_id, payload))
-}
-
-/// Card button presses (`block_actions`) POST form-encoded, signed like every Slack request.
-/// Verified here, queued like an event with `kind: "interaction"`, delivered to the runtime that
-/// owns the team; the runtime acks and runs the press itself.
-async fn interactivity_h(State(state): State<Arc<ApiState>>, headers: HeaderMap, body: Bytes) -> Response {
-    let Some(cfg) = app_config() else { return not_configured() };
-    if verify_signature(&cfg.signing_secret, &headers, &body, unix_now()).is_err() {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid_signature" }))).into_response();
-    }
-    let Some((team_id, payload)) = interaction_relay(&body) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_interaction" }))).into_response();
-    };
-    let api_app_id = payload["apiAppId"].as_str().unwrap_or_default().to_string();
-    let event_id = payload["eventId"].as_str().unwrap_or_default().to_string();
-    tokio::spawn(async move {
-        match enqueue_payload(&state, &team_id, &api_app_id, &event_id, &payload).await {
-            Ok(true) => {
-                let state2 = state.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = deliver_team(&state2, &team_id).await {
-                        tracing::warn!(%team_id, "slack interaction delivery pass failed: {e}");
-                    }
-                });
-            }
-            Ok(false) => tracing::warn!(%team_id, "slack interaction from an unknown team dropped"),
-            Err(e) => tracing::warn!("slack interaction enqueue failed: {e}"),
-        }
-    });
     StatusCode::OK.into_response()
 }
 
@@ -1419,19 +1367,6 @@ mod tests {
         assert!(decode_files(&[send_file("empty", b"")]).is_err());
         assert!(decode_files(&[send_file("big", &vec![0u8; MAX_FILE_BYTES + 1])]).is_err());
         assert_eq!(decode_files(&[SendFile { filename: "  ".into(), mime_type: None, data_base64: "aGk=".into() }]).unwrap()[0].1, "application/octet-stream");
-    }
-
-    #[test]
-    fn an_interaction_form_becomes_a_relay_payload() {
-        let payload = json!({ "type": "block_actions", "team": { "id": "T1" }, "api_app_id": "A1", "trigger_id": "tr.1", "actions": [] });
-        let body = format!("payload={}", urlencoding::encode(&payload.to_string()));
-        let (team, relay) = interaction_relay(body.as_bytes()).unwrap();
-        assert_eq!(team, "T1");
-        assert_eq!((relay["kind"].as_str(), relay["eventId"].as_str()), (Some("interaction"), Some("int:tr.1")));
-        assert_eq!(relay["event"]["type"], "block_actions");
-        assert_eq!(relay["rawBody"], body.as_str());
-        assert!(interaction_relay(b"payload=not-json").is_none());
-        assert!(interaction_relay(b"other=1").is_none());
     }
 
     #[test]
