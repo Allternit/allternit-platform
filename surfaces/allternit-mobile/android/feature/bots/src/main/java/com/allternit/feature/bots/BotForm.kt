@@ -391,7 +391,14 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
                 val makeMain = BotFormData.needsMain()
                 when (val r = BotsApi.createAgent(createBody(makeMain))) {
                     is BotsResult.Ok -> { look.syncAsset(r.value); onDone(listOf(r.value)) }
-                    is BotsResult.Failed -> error = "Couldn’t create the bot: ${r.message}"
+                    is BotsResult.Failed -> if (r.status == 428 || isNoComputerMessage(r.message)) {
+                        // No computer: save the bot to the account; it runs when a computer connects.
+                        val brief = description.trim().ifEmpty { systemPrompt.trim() }
+                        when (val a = BotsApi.saveAccountBot(displayName.trim(), brief)) {
+                            is BotsResult.Ok -> onDone(emptyList())
+                            is BotsResult.Failed -> error = "Couldn’t save the bot: ${a.message}"
+                        }
+                    } else error = "Couldn’t create the bot: ${r.message}"
                 }
             }
             saving = false
