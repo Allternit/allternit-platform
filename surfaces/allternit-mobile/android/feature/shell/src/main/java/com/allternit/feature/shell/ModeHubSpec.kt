@@ -105,12 +105,21 @@ internal object ModeHubSpec {
     )
 
     /** The sections shown on Android for [mode]; a section with no native screen would be filtered here (none today). */
-    fun sections(mode: ShellMode): List<HubSection> = when (mode) {
+    fun sections(mode: ShellMode, projectsNewSeen: Boolean = true): List<HubSection> = when (mode) {
         ShellMode.Home -> home
         ShellMode.Bots -> bots
         ShellMode.Code -> code
         ShellMode.Aci -> aci
+    }.map { s ->
+        // G6: "New" badge on the Projects entry until Projects is opened once on this device.
+        if (s.id == "projects" && !projectsNewSeen) s.copy(short = "Projects \u00b7 New") else s
     }
+
+    /** Set by the Projects screen on first open (SharedPreferences `allternit_projects`); clears the "New" badge. */
+    const val PROJECTS_NEW_BADGE_KEY = "projects.newBadge.seen"
+
+    fun projectsNewSeen(context: android.content.Context): Boolean =
+        context.getSharedPreferences("allternit_projects", android.content.Context.MODE_PRIVATE).getBoolean(PROJECTS_NEW_BADGE_KEY, false)
 
     /** New orb main item per mode (CONTRACT.md "New orb"). Same strings as [ShellMode.newLabel]. */
     fun newItem(mode: ShellMode): String = mode.newLabel
