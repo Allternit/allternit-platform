@@ -362,6 +362,7 @@
 		598B5136C7317B6C302C4E9F /* SecondOpinionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9915E0C994E40A11AF077BF5 /* SecondOpinionCard.swift */; };
 		5A0DDF90358B339B17A6FAC3 /* VoiceCaptionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81DDEAFDFF4EF41715B9819C /* VoiceCaptionsView.swift */; };
 		5A1972A355710FB2F70DF9C4 /* InappCallStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29FE97B3BD68DC40DE53819F /* InappCallStore.swift */; };
+		7D2F1A0B3C4E5F60718293A5 /* FlipPlanCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D2F1A0B3C4E5F60718293A4 /* FlipPlanCardView.swift */; };
 		5A1B80EC84635C16BB4FC329 /* PlanCardViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41F892137D2ECA218AF0EF05 /* PlanCardViews.swift */; };
 		5A25412F48C5BB9F69886BC0 /* CloudInstancesClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD574C98131DFBECE1E91F54 /* CloudInstancesClient.swift */; };
 		5AA14012332514A0777AEFF8 /* SetupSignals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66C69E9837A8CFB56C20C19E /* SetupSignals.swift */; };
@@ -1454,6 +1455,7 @@
 		413838BDCD889A927EE99EC9 /* SettingsPageKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPageKit.swift; sourceTree = "<group>"; };
 		41811AE09D34178A111BBC64 /* CodeComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeComposer.swift; sourceTree = "<group>"; };
 		41E758C5D594CCBDB28AC87F /* AutomationScheduleGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationScheduleGraphView.swift; sourceTree = "<group>"; };
+		7D2F1A0B3C4E5F60718293A4 /* FlipPlanCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlipPlanCardView.swift; sourceTree = "<group>"; };
 		41F892137D2ECA218AF0EF05 /* PlanCardViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanCardViews.swift; sourceTree = "<group>"; };
 		42B4F66E24727D9D4960110E /* CatalogClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogClient.swift; sourceTree = "<group>"; };
 		436B6969DB4C176B2552F0D0 /* MeetYourBotsVisuals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetYourBotsVisuals.swift; sourceTree = "<group>"; };
@@ -4145,6 +4147,7 @@
 				B0130D06C46D350745CBB3E0 /* OpenModelsViews.swift */,
 				BD73566138019C8E36A7C3E3 /* OrganizationAccessView.swift */,
 				4F3231708C0334B13ACA2FC5 /* PhoneActionsSettingsSection.swift */,
+				7D2F1A0B3C4E5F60718293A4 /* FlipPlanCardView.swift */,
 				41F892137D2ECA218AF0EF05 /* PlanCardViews.swift */,
 				1BBC678E465D3B17E1016460 /* PlanUsageViews.swift */,
 				7F1CF8BF1B118A14501CAF25 /* PlatformSettingsView.swift */,
@@ -5487,6 +5490,7 @@
 				ADB1B64FF6E91E1EE2CF24D9 /* PhonesSheet.swift in Sources */,
 				98B5AF5844E5E9492C40DFC9 /* PickerCatalogClient.swift in Sources */,
 				BEC0A6C05EB644F147E6E5F4 /* PixelWordmark.swift in Sources */,
+				7D2F1A0B3C4E5F60718293A5 /* FlipPlanCardView.swift in Sources */,
 				5A1B80EC84635C16BB4FC329 /* PlanCardViews.swift in Sources */,
 				2346529B63A748FD42A5FE69 /* PlanSheetView.swift in Sources */,
 				EC861DF3232DC6396042B706 /* PlanThreadClient.swift in Sources */,

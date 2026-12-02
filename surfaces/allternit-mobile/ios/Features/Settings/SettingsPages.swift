@@ -43,6 +43,7 @@ struct ProfileSettingsPage: View {
     /// Closes the whole Settings sheet (after the account is deleted).
     var onClose: () -> Void = {}
     @State private var isDeletePresented = false
+    @State private var creditsRequest: CloudCreditsRequest?
     @ObservedObject private var plan = AccountPlanStore.shared
     @ObservedObject private var usageStore = UsageStore.shared
 
@@ -154,6 +155,15 @@ struct ProfileSettingsPage: View {
 
             SettingsSectionHeading(text: "Your plan")
                 .padding(.top, 16)
+            FlipPlanCardView(
+                member: memberCardName,
+                width: 320,
+                canBuy: authManager.isSignedIn && StorefrontGate.shared.allowsPurchaseLinks
+            ) { focus in
+                creditsRequest = CloudCreditsRequest(reason: nil, focus: focus)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
             SettingsCardBox {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Allternit Cloud")
@@ -186,6 +196,12 @@ struct ProfileSettingsPage: View {
         .navigationDestination(isPresented: $isDeletePresented) {
             DeleteAccountView(onDeleted: onClose)
         }
+        .sheet(item: $creditsRequest, onDismiss: {
+            UsageStore.shared.fetchUsageIfNeeded(force: true)
+            AccountPlanStore.shared.load(force: true)
+        }) { request in
+            CloudCreditsSheet(request: request)
+        }
         .task { await load() }
     }
 
@@ -194,6 +210,11 @@ struct ProfileSettingsPage: View {
     private var displayName: String {
         let name = [draft.preferredName, draft.fullName, authManager.fullName ?? ""].first { !$0.isEmpty }
         return name ?? "You"
+    }
+
+    private var memberCardName: String {
+        let first = AuthManager.shared.currentSession?.user?.firstName?.trimmingCharacters(in: .whitespaces) ?? ""
+        return first.isEmpty ? "Member" : first
     }
 
     private var planDetail: String {
