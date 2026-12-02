@@ -495,6 +495,89 @@ impl ChannelTransport for WhatsAppTransport {
         judge(self.http.post_json(HttpReq { url, headers: vec![("Authorization".into(), format!("Bearer {token}"))], body }).await, |b| b.pointer("/messages/0/id").and_then(Value::as_str).map(str::to_string))
             .map(|remote_id| Receipt { remote_id, relayed })
     }
+
+    fn card_support(&self) -> crate::channel_cards::CardSupport {
+        // No edit: a WhatsApp message can't be changed, so a press result is a follow-up message.
+        crate::channel_cards::CardSupport {
+            post: true,
+            edit: false,
+        }
+    }
+
+    /// An interactive reply-button message. Any chart PNG goes first as an image message (media
+    /// upload, then `type:image`); the compiler sends no chart slot on WhatsApp today, so this is
+    /// usually empty. `remote_id` is the wamid, which a press names in `context.id`.
+    async fn post_card(
+        &self,
+        out: &Outbound,
+        card: &crate::channel_cards::ChannelCard,
+    ) -> Result<Receipt, PostError> {
+        let token = self
+            .access_token
+            .clone()
+            .ok_or_else(|| PostError::Rejected("no WhatsApp access token configured".into()))?;
+        let to = out.thread.clone().ok_or_else(|| {
+            PostError::Rejected("no WhatsApp recipient for this conversation".into())
+        })?;
+        let relayed = !self.identity(out.identity.as_deref()).exact;
+        let speaker = if relayed {
+            out.identity.as_deref()
+        } else {
+            None
+        };
+        let interactive = crate::channel_whatsapp_app::whatsapp_interactive(card, speaker)
+            .ok_or_else(|| PostError::Rejected("whatsapp_card_payload_missing".into()))?;
+        let auth = vec![("Authorization".to_string(), format!("Bearer {token}"))];
+        let messages = format!("https://graph.facebook.com/v20.0/{}/messages", out.channel);
+        for (_, file) in crate::channel_charts::chart_files(&card.render.charts) {
+            let media = format!("https://graph.facebook.com/v20.0/{}/media", out.channel);
+            let fields = vec![
+                ("messaging_product".to_string(), "whatsapp".to_string()),
+                ("type".to_string(), file.mime.clone()),
+            ];
+            // A chart that won't go out never blocks the card.
+            let Ok(r) = self
+                .http
+                .post_multipart(&media, fields, "file", &file)
+                .await
+            else {
+                continue;
+            };
+            let Some(media_id) = r
+                .body
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|_| (200..300).contains(&r.status))
+            else {
+                continue;
+            };
+            let body = json!({ "messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "image", "image": { "id": media_id } });
+            let _ = self
+                .http
+                .post_json(HttpReq {
+                    url: messages.clone(),
+                    headers: auth.clone(),
+                    body,
+                })
+                .await;
+        }
+        let body = json!({ "messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "interactive", "interactive": interactive });
+        judge(
+            self.http
+                .post_json(HttpReq {
+                    url: messages,
+                    headers: auth,
+                    body,
+                })
+                .await,
+            |b| {
+                b.pointer("/messages/0/id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            },
+        )
+        .map(|remote_id| Receipt { remote_id, relayed })
+    }
 }
 
 // ---------------------------------------------------------------- Telegram
@@ -588,6 +671,137 @@ impl ChannelTransport for TelegramTransport {
         .map(|remote_id| Receipt { remote_id, relayed })
     }
 
+    fn card_support(&self) -> crate::channel_cards::CardSupport {
+        crate::channel_cards::CardSupport {
+            post: true,
+            edit: true,
+        }
+    }
+
+    /// `sendMessage` with the compiler's inline keyboard (https://core.telegram.org/bots/api#inlinekeyboardmarkup).
+    /// Order: the reply's prose (plain text), one `sendPhoto` per chart PNG, then the card. The
+    /// receipt's `remote_id` is `<chat>:<message_id>` of the card message.
+    async fn post_card(
+        &self,
+        out: &Outbound,
+        card: &crate::channel_cards::ChannelCard,
+    ) -> Result<Receipt, PostError> {
+        let token = self
+            .bot_token
+            .clone()
+            .ok_or_else(|| PostError::Rejected("no Telegram bot token configured".into()))?;
+        let body = telegram_card_body(card)
+            .ok_or_else(|| PostError::Rejected("telegram_card_payload_missing".into()))?;
+        let relayed = !self.identity(out.identity.as_deref()).exact;
+        let topic = out.thread.as_deref().and_then(|t| t.parse::<i64>().ok());
+        let chat = out.channel.clone();
+        let mut sent_any = false;
+        let lead = telegram_lead_text(out, relayed, card);
+        if !lead.is_empty() {
+            let mut b = json!({ "chat_id": out.channel, "text": lead });
+            if let Some(t) = topic {
+                b["message_thread_id"] = json!(t);
+            }
+            let url = format!("https://api.telegram.org/bot{token}/sendMessage");
+            judge(
+                self.http
+                    .post_json(HttpReq {
+                        url,
+                        headers: vec![],
+                        body: b,
+                    })
+                    .await,
+                |b| telegram_remote_id(&chat, b),
+            )?;
+            sent_any = true;
+        }
+        for (_, file) in crate::channel_charts::chart_files(&card.render.charts) {
+            let mut fields = vec![("chat_id".to_string(), out.channel.clone())];
+            if let Some(t) = topic {
+                fields.push(("message_thread_id".into(), t.to_string()));
+            }
+            let url = format!("https://api.telegram.org/bot{token}/sendPhoto");
+            match judge(
+                self.http.post_multipart(&url, fields, "photo", &file).await,
+                |b| telegram_remote_id(&chat, b),
+            ) {
+                Ok(_) => sent_any = true,
+                // A chart that won't go out never blocks the card: its table/text carry the numbers.
+                Err(e) => tracing::warn!(error = ?e, "telegram chart photo not sent"),
+            }
+        }
+        let mut body = body;
+        body["chat_id"] = json!(out.channel);
+        if let Some(t) = topic {
+            body["message_thread_id"] = json!(t);
+        }
+        let url = format!("https://api.telegram.org/bot{token}/sendMessage");
+        match judge(
+            self.http
+                .post_json(HttpReq {
+                    url,
+                    headers: vec![],
+                    body,
+                })
+                .await,
+            |b| telegram_remote_id(&chat, b),
+        ) {
+            Ok(remote_id) => Ok(Receipt { remote_id, relayed }),
+            // Prose or a chart already went out: a text fallback would repeat it.
+            Err(PostError::Rejected(why)) if sent_any => Err(PostError::Uncertain(format!(
+                "the card was refused after other parts were sent: {why}"
+            ))),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `editMessageText` on `<chat>:<message_id>` (the receipt `remote_id` of `post_card`): text and
+    /// inline keyboard replaced. Charts stay as posted. Telegram's "message is not modified" is success.
+    async fn update_card(
+        &self,
+        _out: &Outbound,
+        message_id: &str,
+        card: &crate::channel_cards::ChannelCard,
+    ) -> Result<Receipt, PostError> {
+        let token = self
+            .bot_token
+            .clone()
+            .ok_or_else(|| PostError::Rejected("no Telegram bot token configured".into()))?;
+        let (chat, mid) = telegram_split_remote_id(message_id)
+            .ok_or_else(|| PostError::Rejected("card_update_unsupported".into()))?;
+        let mut body = telegram_card_body(card)
+            .ok_or_else(|| PostError::Rejected("telegram_card_payload_missing".into()))?;
+        body["chat_id"] = json!(chat);
+        body["message_id"] = json!(mid);
+        let url = format!("https://api.telegram.org/bot{token}/editMessageText");
+        let resp = self
+            .http
+            .post_json(HttpReq {
+                url,
+                headers: vec![],
+                body,
+            })
+            .await
+            .map_err(PostError::Uncertain)?;
+        if resp.status == 400
+            && resp
+                .body
+                .get("description")
+                .and_then(Value::as_str)
+                .is_some_and(|d| d.contains("message is not modified"))
+        {
+            return Ok(Receipt {
+                remote_id: message_id.to_string(),
+                relayed: false,
+            });
+        }
+        let id = message_id.to_string();
+        judge(Ok(resp), move |_| Some(id.clone())).map(|remote_id| Receipt {
+            remote_id,
+            relayed: false,
+        })
+    }
+
     /// `sendPhoto` for a JPEG/PNG, `sendDocument` for the rest (https://core.telegram.org/bots/api#senddocument).
     /// A single file carries the text as its caption when it fits Telegram's 1024 characters; otherwise the
     /// text goes first as its own message, then each file.
@@ -618,6 +832,63 @@ impl ChannelTransport for TelegramTransport {
             }
         }
         first.map(|remote_id| Receipt { remote_id, relayed }).ok_or_else(|| PostError::Rejected("nothing to send".into()))
+    }
+}
+
+/// Telegram's `<chat>:<message_id>` remote id (the same form `telegram_normalize` uses).
+pub fn telegram_remote_id(chat: &str, resp: &Value) -> Option<String> {
+    resp.pointer("/result/message_id")
+        .and_then(Value::as_i64)
+        .map(|m| format!("{chat}:{m}"))
+}
+
+/// `(chat, message_id)` from a `<chat>:<message_id>` remote id. The chat may be negative
+/// (`-100123:9`), so the split is at the last colon.
+pub fn telegram_split_remote_id(id: &str) -> Option<(String, i64)> {
+    let (chat, mid) = id.rsplit_once(':')?;
+    (!chat.is_empty()).then_some(())?;
+    Some((chat.to_string(), mid.parse().ok()?))
+}
+
+/// The `sendMessage` / `editMessageText` body of a card from the compiler's Telegram payload
+/// (`{text, parse_mode?, entities?, reply_markup?}`, or a bare string). Telegram caps text at
+/// 4096 characters. `None` when the payload holds no text.
+pub fn telegram_card_body(card: &crate::channel_cards::ChannelCard) -> Option<Value> {
+    let out = &card.render.output;
+    let text = out
+        .get("text")
+        .and_then(Value::as_str)
+        .or_else(|| out.as_str())
+        .filter(|t| !t.trim().is_empty())?;
+    let mut body = json!({ "text": text.chars().take(4096).collect::<String>() });
+    for key in [
+        "parse_mode",
+        "entities",
+        "link_preview_options",
+        "reply_markup",
+    ] {
+        if let Some(v) = out.get(key).filter(|v| !v.is_null()) {
+            body[key] = v.clone();
+        }
+    }
+    Some(body)
+}
+
+/// The plain message ahead of a card: the speaking bot's name when the reply is relayed, then the
+/// reply's prose. Empty for a follow-up card (its prose went out with the first card).
+fn telegram_lead_text(
+    out: &Outbound,
+    relayed: bool,
+    card: &crate::channel_cards::ChannelCard,
+) -> String {
+    if card.follow_up {
+        return String::new();
+    }
+    let prose = card.prose.trim();
+    match (&out.identity, relayed, prose.is_empty()) {
+        (Some(who), true, false) => format!("{who}: {prose}"),
+        (_, _, false) => prose.chars().take(4096).collect(),
+        _ => String::new(),
     }
 }
 
@@ -1687,6 +1958,138 @@ mod tests {
         assert!(http.sent.lock().unwrap().is_empty());
         let err = telegram_set_webhook(&http, "t", "https://x", "s").await.unwrap_err();
         assert!(err.contains("bad webhook"), "{err}");
+    }
+
+    fn tg_card(output: Value, prose: &str) -> crate::channel_cards::ChannelCard {
+        crate::channel_cards::ChannelCard {
+            card_id: "e".repeat(32),
+            provider: crate::answer_contract::ChannelProvider::Telegram,
+            envelope: json!({}),
+            render: crate::answer_contract::ChannelCardRenderOutput {
+                output,
+                text: "fallback".into(),
+                action_map: Default::default(),
+                charts: vec![],
+                forms: Default::default(),
+                state: Default::default(),
+                lang_source: String::new(),
+            },
+            prose: prose.into(),
+            follow_up: false,
+        }
+    }
+
+    #[test]
+    fn telegram_remote_ids_are_chat_colon_message() {
+        assert_eq!(
+            telegram_remote_id("-100123", &json!({ "result": { "message_id": 9 } })).as_deref(),
+            Some("-100123:9")
+        );
+        assert_eq!(telegram_remote_id("5", &json!({ "result": true })), None);
+        assert_eq!(
+            telegram_split_remote_id("-100123:9"),
+            Some(("-100123".to_string(), 9))
+        );
+        assert_eq!(telegram_split_remote_id("nope"), None);
+        assert_eq!(telegram_split_remote_id("5:x"), None);
+    }
+
+    #[tokio::test]
+    async fn a_telegram_card_posts_the_keyboard_and_returns_chat_colon_message() {
+        let http = Arc::new(FakeHttp {
+            sent: Mutex::default(),
+            reply: Mutex::new(reply(
+                200,
+                json!({ "ok": true, "result": { "message_id": 77 } }),
+            )),
+            uploads: Mutex::default(),
+        });
+        let t = TelegramTransport {
+            http: http.clone(),
+            bot_token: Some("1:abc".into()),
+            own_identity: None,
+        };
+        assert_eq!(
+            t.card_support(),
+            crate::channel_cards::CardSupport {
+                post: true,
+                edit: true
+            }
+        );
+        let kb = json!({ "inline_keyboard": [[{ "text": "Approve", "callback_data": "ca:eeeeeeee:0" }]] });
+        let card = tg_card(
+            json!({ "text": "Ticket 12", "parse_mode": "HTML", "reply_markup": kb }),
+            "",
+        );
+        let out = Outbound {
+            workspace: None,
+            channel: "-100123".into(),
+            thread: None,
+            text: "fallback".into(),
+            identity: None,
+        };
+        let r = t.post_card(&out, &card).await.unwrap();
+        assert_eq!(r.remote_id, "-100123:77");
+        let sent = http.sent.lock().unwrap();
+        assert_eq!(
+            sent.len(),
+            1,
+            "no prose and no chart: only the card message"
+        );
+        assert_eq!(sent[0].url, "https://api.telegram.org/bot1:abc/sendMessage");
+        assert_eq!(sent[0].body["reply_markup"], kb);
+        assert_eq!(sent[0].body["chat_id"], "-100123");
+        drop(sent);
+        // No text in the payload: refused, the gateway sends text instead.
+        assert!(matches!(
+            t.post_card(&out, &tg_card(json!({ "x": 1 }), "")).await,
+            Err(PostError::Rejected(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_telegram_update_edits_the_message_and_not_modified_is_success() {
+        let http = Arc::new(FakeHttp {
+            sent: Mutex::default(),
+            reply: Mutex::new(reply(200, json!({ "ok": true, "result": true }))),
+            uploads: Mutex::default(),
+        });
+        let t = TelegramTransport {
+            http: http.clone(),
+            bot_token: Some("1:abc".into()),
+            own_identity: None,
+        };
+        let out = Outbound {
+            workspace: None,
+            channel: "-100123".into(),
+            thread: None,
+            text: String::new(),
+            identity: None,
+        };
+        let card = tg_card(json!({ "text": "Done" }), "");
+        let r = t.update_card(&out, "-100123:77", &card).await.unwrap();
+        assert_eq!(r.remote_id, "-100123:77");
+        let sent = http.sent.lock().unwrap()[0].clone();
+        assert_eq!(
+            sent.url,
+            "https://api.telegram.org/bot1:abc/editMessageText"
+        );
+        assert_eq!(
+            (
+                sent.body["chat_id"].as_str(),
+                sent.body["message_id"].as_i64()
+            ),
+            (Some("-100123"), Some(77))
+        );
+        *http.reply.lock().unwrap() = reply(
+            400,
+            json!({ "ok": false, "description": "Bad Request: message is not modified" }),
+        );
+        assert!(t.update_card(&out, "-100123:77", &card).await.is_ok());
+        assert!(matches!(
+            t.update_card(&out, "garbage", &card).await,
+            Err(PostError::Rejected(_))
+        ));
     }
 
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {

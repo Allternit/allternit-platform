@@ -34,7 +34,7 @@ use std::sync::Arc;
 
 use crate::channel_gateway::{Identity, Inbound, Outbound, PostError, Receipt};
 use crate::channel_gateway::ChannelTransport;
-use crate::channel_transports::{teams_normalize, Account, HttpReq, HttpSend};
+use crate::channel_transports::{teams_normalize, Account, HttpReq, HttpResp, HttpSend};
 use crate::db::DbHandle;
 use crate::relay_auth::{RelaySecret, RelayedAuth};
 use crate::AppState;
@@ -44,6 +44,11 @@ use crate::AppState;
 const CLOUD_TOKEN_ENV: &str = "ALLTERNIT_CLOUD_TOKEN";
 
 pub fn teams_app_router() -> Router<Arc<AppState>> {
+    // "Ask <owner>" goes to the presser alone (a 1:1 chat), not to the whole conversation.
+    crate::channel_actions::set_private_reply(
+        crate::answer_contract::ChannelProvider::Teams,
+        Arc::new(TeamsPrivateReply::from_process()),
+    );
     teams_app_router_with(crate::relay_auth::process_secret())
 }
 
@@ -62,6 +67,10 @@ async fn teams_app_webhook(State(state): State<Arc<AppState>>, auth: RelayedAuth
     let (Some(acct), Some(tx)) = (ensure_account(&state.db, owner), cloud_transport(&state, owner)) else {
         return Json(json!({ "ok": true, "ignored": true })).into_response();
     };
+    // An Adaptive Card button press (invoke / submit with a `ca:` id) is not a chat message.
+    if let Some(press) = crate::channel_actions::parse_teams_action(&activity) {
+        return crate::channel_actions::spawn_presses(&state, &acct, tx, vec![press], &activity);
+    }
     let names: Vec<String> = crate::channel_transports::member_bots(&state.db, &acct).iter().map(|b| b.name.clone()).collect();
     let events = normalize_activity(&activity, &names);
     crate::channel_transports::accept_and_ack(&state, &acct, tx, events, Default::default()).await
@@ -281,11 +290,300 @@ impl ChannelTransport for TeamsAppCloudTransport {
             body,
         };
         let resp = self.http.post_json(req).await.map_err(PostError::Uncertain)?;
-        match resp.status {
-            200..=299 => Ok(Receipt { remote_id: resp.body["id"].as_str().unwrap_or_default().to_string(), relayed: false }),
-            429 => Err(PostError::rate_limited(&resp.body)),
-            500..=599 => Err(PostError::Uncertain(format!("cloud teams send returned {}", resp.status))),
-            s => Err(PostError::Rejected(format!("cloud teams send returned {s}: {}", resp.body))),
+        teams_cloud_result(resp, false)
+    }
+
+    fn card_support(&self) -> crate::channel_cards::CardSupport {
+        crate::channel_cards::CardSupport {
+            post: true,
+            edit: true,
+        }
+    }
+
+    /// An Adaptive Card through the cloud (`attachments` next to the prose `text`). Chart PNGs
+    /// are drawn here and sit inline in the card as data URIs. `remote_id` is the posted activity
+    /// id; a press names it in `replyToId`, and each button's `data.ca` carries the callback id.
+    async fn post_card(
+        &self,
+        out: &Outbound,
+        card: &crate::channel_cards::ChannelCard,
+    ) -> Result<Receipt, PostError> {
+        self.send_card(out, card, None).await
+    }
+
+    /// Replace the posted activity (`PUT .../activities/{id}` through the cloud).
+    async fn update_card(
+        &self,
+        out: &Outbound,
+        message_id: &str,
+        card: &crate::channel_cards::ChannelCard,
+    ) -> Result<Receipt, PostError> {
+        self.send_card(out, card, Some(message_id)).await
+    }
+}
+
+impl TeamsAppCloudTransport {
+    fn cloud_headers(&self, token: &str) -> Vec<(String, String)> {
+        vec![
+            ("authorization".into(), format!("Bearer {token}")),
+            ("x-allternit-user-id".into(), self.owner.clone()),
+            ("content-type".into(), "application/json".into()),
+        ]
+    }
+
+    async fn send_card(
+        &self,
+        out: &Outbound,
+        card: &crate::channel_cards::ChannelCard,
+        update: Option<&str>,
+    ) -> Result<Receipt, PostError> {
+        if out.channel.is_empty() {
+            return Err(PostError::Rejected(
+                "no Teams conversation for this outbound".into(),
+            ));
+        }
+        let token = self.token.clone().ok_or_else(|| {
+            PostError::Rejected(format!(
+                "{CLOUD_TOKEN_ENV} is not set; the runtime cannot ask the cloud to send"
+            ))
+        })?;
+        let attachments = teams_card_attachments(card, out.identity.as_deref())
+            .ok_or_else(|| PostError::Rejected("teams_card_payload_missing".into()))?;
+        let prose = if card.follow_up {
+            ""
+        } else {
+            card.prose.trim()
+        };
+        let mut body = json!({ "conversationId": out.channel, "text": prose, "summary": card.render.text, "attachments": attachments });
+        if let Some(service_url) = &out.workspace {
+            body["serviceUrl"] = json!(service_url);
+        }
+        if let Some(id) = update {
+            body["updateActivityId"] = json!(id);
+        }
+        let req = HttpReq {
+            url: format!(
+                "{}/api/v1/channels/teams/send",
+                self.base.trim_end_matches('/')
+            ),
+            headers: self.cloud_headers(&token),
+            body,
+        };
+        let resp = self
+            .http
+            .post_json(req)
+            .await
+            .map_err(PostError::Uncertain)?;
+        let mut receipt = teams_cloud_result(resp, true)?;
+        if let Some(id) = update {
+            receipt.remote_id = id.to_string();
+        }
+        Ok(receipt)
+    }
+}
+
+/// What the cloud's `/channels/teams/send` answer means. A card needs the activity id back
+/// (`need_id`): without it no press could find the card.
+fn teams_cloud_result(resp: HttpResp, need_id: bool) -> Result<Receipt, PostError> {
+    match resp.status {
+        200..=299 => {
+            let id = resp.body["id"].as_str().unwrap_or_default().to_string();
+            if need_id && id.is_empty() {
+                return Err(PostError::Uncertain(
+                    "the cloud accepted the Teams card but returned no activity id".into(),
+                ));
+            }
+            Ok(Receipt {
+                remote_id: id,
+                relayed: false,
+            })
+        }
+        429 => Err(PostError::rate_limited(&resp.body)),
+        500..=599 => Err(PostError::Uncertain(format!(
+            "cloud teams send returned {}",
+            resp.status
+        ))),
+        s => Err(PostError::Rejected(format!(
+            "cloud teams send returned {s}: {}",
+            resp.body
+        ))),
+    }
+}
+
+/// The Adaptive Card of a compiled Teams payload: the card itself, or wrapped as
+/// `{content}` / `{card}` / `{attachments:[{content}]}`.
+fn adaptive_card_of(output: &Value) -> Option<Value> {
+    let is_card = |v: &Value| v.get("type").and_then(Value::as_str) == Some("AdaptiveCard");
+    [
+        Some(output),
+        output.get("content"),
+        output.get("card"),
+        output.pointer("/attachments/0/content"),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|v| is_card(v))
+    .cloned()
+}
+
+fn is_chart_placeholder(url: &str) -> bool {
+    let u = url.to_ascii_lowercase();
+    !u.starts_with("data:") && (u.contains("chart") || u.contains("placeholder"))
+}
+
+/// Swap each placeholder `Image` (the compiler's chart slot) for the next chart PNG as a data URI.
+fn inline_chart_images(node: &mut Value, pngs: &mut std::vec::IntoIter<String>) -> usize {
+    let mut n = 0;
+    match node {
+        Value::Object(map) => {
+            let placeholder = map.get("type").and_then(Value::as_str) == Some("Image")
+                && map
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_chart_placeholder);
+            if placeholder {
+                if let Some(uri) = pngs.next() {
+                    map.insert("url".into(), Value::String(uri));
+                    n += 1;
+                }
+            }
+            for v in map.values_mut() {
+                n += inline_chart_images(v, pngs);
+            }
+        }
+        Value::Array(list) => {
+            for v in list {
+                n += inline_chart_images(v, pngs);
+            }
+        }
+        _ => {}
+    }
+    n
+}
+
+fn png_data_uri(data: &[u8]) -> String {
+    use base64::Engine as _;
+    format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(data)
+    )
+}
+
+/// The activity attachments of a card: the Adaptive Card (with the speaking bot's name as a
+/// header when given, and chart PNGs inline), plus an inline `image/png` attachment for any chart
+/// the card had no slot for. `None` when the payload holds no Adaptive Card.
+pub fn teams_card_attachments(
+    card: &crate::channel_cards::ChannelCard,
+    speaker: Option<&str>,
+) -> Option<Vec<Value>> {
+    let mut content = adaptive_card_of(&card.render.output)?;
+    if let Some(name) = speaker.filter(|n| !n.trim().is_empty()) {
+        if let Some(body) = content.get_mut("body").and_then(Value::as_array_mut) {
+            body.insert(
+                0,
+                json!({ "type": "TextBlock", "text": name, "weight": "Bolder", "size": "Medium" }),
+            );
+        }
+    }
+    let charts = crate::channel_charts::chart_files(&card.render.charts);
+    let uris: Vec<String> = charts.iter().map(|(_, f)| png_data_uri(&f.data)).collect();
+    let mut iter = uris.clone().into_iter();
+    let used = inline_chart_images(&mut content, &mut iter);
+    let mut out = vec![
+        json!({ "contentType": "application/vnd.microsoft.card.adaptive", "content": content }),
+    ];
+    for ((_, file), uri) in charts.iter().zip(uris).skip(used) {
+        out.push(json!({ "contentType": "image/png", "contentUrl": uri, "name": file.filename }));
+    }
+    Some(out)
+}
+
+/// Every `data.ca` callback id on a card's actions (what a press sends back).
+pub fn teams_callback_ids(content: &Value) -> Vec<String> {
+    fn walk(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(ca) = m
+                    .get("data")
+                    .and_then(|d| d.get("ca"))
+                    .and_then(Value::as_str)
+                {
+                    out.push(ca.to_string());
+                }
+                m.values().for_each(|x| walk(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(content, &mut out);
+    out
+}
+
+/// The private "Ask <owner>" reply on Teams: a 1:1 chat with the person who pressed, opened by the
+/// bot through the cloud (`privateTo` on `/channels/teams/send`), so the rest of the conversation
+/// never sees it. The card does not change. Needs the app installed for that user (personal scope);
+/// when Teams refuses, nothing is posted in the conversation either.
+pub struct TeamsPrivateReply {
+    pub http: Arc<dyn HttpSend>,
+    /// Cloud base and bearer; `None` = resolve from the signed-in runtime at call time.
+    pub base: Option<String>,
+    pub token: Option<String>,
+}
+
+impl TeamsPrivateReply {
+    pub fn from_process() -> Self {
+        Self {
+            http: Arc::new(crate::channel_transports::ReqwestSend),
+            base: None,
+            token: None,
+        }
+    }
+}
+
+#[async_trait]
+impl crate::channel_actions::PrivateReply for TeamsPrivateReply {
+    async fn tell(
+        &self,
+        acct: &Account,
+        press: &crate::channel_actions::RawPress,
+        text: &str,
+    ) -> Result<(), String> {
+        let base = self
+            .base
+            .clone()
+            .unwrap_or_else(crate::phone_sync::cloud_base);
+        let token = self
+            .token
+            .clone()
+            .or_else(|| {
+                std::env::var(CLOUD_TOKEN_ENV)
+                    .ok()
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(crate::phone_sync::runtime_bearer)
+            .ok_or_else(|| {
+                format!("{CLOUD_TOKEN_ENV} is not set; the runtime cannot ask the cloud to send")
+            })?;
+        let mut body = json!({ "conversationId": press.channel, "text": text, "privateTo": press.actor.platform_user_id });
+        if let Some(service_url) = &press.workspace {
+            body["serviceUrl"] = json!(service_url);
+        }
+        let req = HttpReq {
+            url: format!("{}/api/v1/channels/teams/send", base.trim_end_matches('/')),
+            headers: vec![
+                ("authorization".into(), format!("Bearer {token}")),
+                ("x-allternit-user-id".into(), acct.owner.clone()),
+                ("content-type".into(), "application/json".into()),
+            ],
+            body,
+        };
+        let r = self.http.post_json(req).await?;
+        if (200..300).contains(&r.status) {
+            Ok(())
+        } else {
+            Err(format!("private Teams reply refused ({})", r.status))
         }
     }
 }
@@ -415,6 +713,199 @@ mod tests {
         assert!(text.contains("hello"));
         let binding = routed.binding.unwrap();
         assert_eq!(binding.provider, "teams");
+    }
+
+    fn teams_card(
+        charts: Vec<crate::answer_contract::ChannelChartSpec>,
+    ) -> crate::channel_cards::ChannelCard {
+        let output = json!({ "type": "AdaptiveCard", "version": "1.4", "body": [
+            { "type": "TextBlock", "text": "Ticket 12" },
+            { "type": "Image", "url": "https://example.invalid/chart/c1.png" }
+        ], "actions": [
+            { "type": "Action.Execute", "title": "Approve", "verb": "a0", "data": { "ca": "ca:aaaaaaaa:0" } },
+            { "type": "Action.Execute", "title": "Dismiss", "data": { "ca": "ca:aaaaaaaa:1" } }
+        ] });
+        crate::channel_cards::ChannelCard {
+            card_id: "a".repeat(32),
+            provider: crate::answer_contract::ChannelProvider::Teams,
+            envelope: json!({}),
+            render: crate::answer_contract::ChannelCardRenderOutput {
+                output,
+                text: "Ticket 12".into(),
+                action_map: Default::default(),
+                charts,
+                forms: Default::default(),
+                state: Default::default(),
+                lang_source: String::new(),
+            },
+            prose: "Two things need you.".into(),
+            follow_up: false,
+        }
+    }
+    fn chart() -> crate::answer_contract::ChannelChartSpec {
+        crate::answer_contract::ChannelChartSpec {
+            id: "c1".into(),
+            kind: "line".into(),
+            labels: vec!["a".into(), "b".into()],
+            values: vec![1.0, 4.0],
+            title: None,
+            series: None,
+            x_label: None,
+            y_label: None,
+        }
+    }
+    fn cloud_tx(http: Arc<FakeHttp>) -> TeamsAppCloudTransport {
+        TeamsAppCloudTransport {
+            http,
+            base: "https://api.allternit.com".into(),
+            owner: "user-a".into(),
+            token: Some("dev-token".into()),
+        }
+    }
+    fn card_out() -> Outbound {
+        Outbound {
+            workspace: Some("https://smba.test/amer/".into()),
+            channel: "19:abc@thread.tacv2".into(),
+            thread: None,
+            text: "fallback".into(),
+            identity: Some("Scout".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_teams_card_posts_attachments_and_the_press_finds_it_by_the_activity_id() {
+        let http = Arc::new(FakeHttp::default());
+        let t = cloud_tx(http.clone());
+        assert_eq!(
+            t.card_support(),
+            crate::channel_cards::CardSupport {
+                post: true,
+                edit: true
+            }
+        );
+        let r = t
+            .post_card(&card_out(), &teams_card(vec![chart()]))
+            .await
+            .unwrap();
+        assert_eq!(
+            r.remote_id, "1700000000999",
+            "remote_id is the posted activity id"
+        );
+        let sent = http.sent.lock().unwrap()[0].clone();
+        assert_eq!(
+            sent.url,
+            "https://api.allternit.com/api/v1/channels/teams/send"
+        );
+        assert_eq!(sent.body["text"], "Two things need you.");
+        assert!(sent.body.get("updateActivityId").is_none());
+        let att = sent.body["attachments"].as_array().unwrap();
+        assert_eq!(
+            att.len(),
+            1,
+            "the chart sits inline in the card, no extra attachment"
+        );
+        let content = &att[0]["content"];
+        assert_eq!(
+            content["body"][0]["text"], "Scout",
+            "the speaking bot heads the card"
+        );
+        assert!(
+            content["body"][2]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,"),
+            "chart placeholder replaced by the PNG"
+        );
+        // Buttons carry the callback id in data.ca ...
+        let ids = teams_callback_ids(content);
+        assert_eq!(
+            ids,
+            vec!["ca:aaaaaaaa:0".to_string(), "ca:aaaaaaaa:1".to_string()]
+        );
+        // ... and a press (Action.Execute invoke replying to that activity) parses back to this card.
+        let press = json!({ "type": "invoke", "name": "adaptiveCard/action", "id": "p1", "replyToId": r.remote_id, "serviceUrl": "https://smba.test/amer/",
+            "from": { "id": "29:user", "name": "Sam" }, "conversation": { "id": "19:abc@thread.tacv2" },
+            "value": { "action": { "type": "Action.Execute", "data": { "ca": ids[0] } } } });
+        let raw = crate::channel_actions::parse_teams_action(&press).expect("a press");
+        assert_eq!(
+            (raw.message_id.as_str(), raw.callback.as_str()),
+            ("1700000000999", "ca:aaaaaaaa:0")
+        );
+        // A payload that is no Adaptive Card is refused (the gateway sends text).
+        let mut bad = teams_card(vec![]);
+        bad.render.output = json!({ "x": 1 });
+        assert!(matches!(
+            t.post_card(&card_out(), &bad).await,
+            Err(PostError::Rejected(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_chart_with_no_slot_goes_as_an_inline_image_attachment_and_an_update_names_the_activity(
+    ) {
+        let http = Arc::new(FakeHttp::default());
+        let t = cloud_tx(http.clone());
+        let mut card = teams_card(vec![chart()]);
+        card.render.output["body"] = json!([{ "type": "TextBlock", "text": "Ticket 12" }]);
+        t.post_card(&card_out(), &card).await.unwrap();
+        let att = http.sent.lock().unwrap()[0].body["attachments"].clone();
+        assert_eq!(att[1]["contentType"], "image/png");
+        assert!(att[1]["contentUrl"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+        let r = t
+            .update_card(&card_out(), "1700000000555", &teams_card(vec![]))
+            .await
+            .unwrap();
+        assert_eq!(r.remote_id, "1700000000555");
+        assert_eq!(
+            http.sent.lock().unwrap()[1].body["updateActivityId"],
+            "1700000000555"
+        );
+    }
+
+    #[tokio::test]
+    async fn ask_owner_goes_to_the_presser_alone() {
+        use crate::channel_actions::PrivateReply;
+        let http = Arc::new(FakeHttp::default());
+        let reply = TeamsPrivateReply {
+            http: http.clone(),
+            base: Some("https://api.allternit.com".into()),
+            token: Some("dev-token".into()),
+        };
+        let press = crate::channel_actions::parse_teams_action(&json!({ "type": "invoke", "name": "adaptiveCard/action", "id": "p1", "replyToId": "9", "serviceUrl": "https://smba.test/amer/",
+            "from": { "id": "29:user" }, "conversation": { "id": "19:abc@thread.tacv2" },
+            "value": { "action": { "data": { "ca": "ca:aaaaaaaa:0" } } } })).unwrap();
+        let acct = Account {
+            id: "teams-app:user-a".into(),
+            owner: "user-a".into(),
+            restricted_bot: None,
+            secret: "{}".into(),
+        };
+        reply
+            .tell(&acct, &press, "Ask Sam to approve this.")
+            .await
+            .unwrap();
+        let sent = http.sent.lock().unwrap()[0].clone();
+        assert_eq!(
+            sent.url,
+            "https://api.allternit.com/api/v1/channels/teams/send"
+        );
+        assert_eq!(sent.body["privateTo"], "29:user");
+        assert_eq!(sent.body["text"], "Ask Sam to approve this.");
+        assert!(sent
+            .headers
+            .iter()
+            .any(|(k, v)| k == "x-allternit-user-id" && v == "user-a"));
+        *http.reply.lock().unwrap() = Some(Ok(crate::channel_transports::HttpResp {
+            status: 403,
+            body: json!({}),
+        }));
+        assert!(
+            reply.tell(&acct, &press, "x").await.is_err(),
+            "a refusal is an error, never a public fallback"
+        );
     }
 
     #[tokio::test]

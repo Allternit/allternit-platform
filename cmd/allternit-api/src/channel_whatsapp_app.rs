@@ -175,6 +175,90 @@ pub fn speaker_text(speaker: Option<&str>, text: &str) -> String {
     }
 }
 
+/// The WhatsApp Cloud API `interactive` object of a card, from the compiler's payload (the
+/// object itself, `{interactive}` or `{type:"interactive",interactive}`). The reply's prose and the
+/// speaking bot's name lead the body text (WhatsApp caps it at 1024 characters). `None` when the
+/// payload holds no interactive message, so the gateway sends text. The compiler already holds
+/// the card to 3 buttons with labels clipped to 20 characters.
+pub fn whatsapp_interactive(
+    card: &crate::channel_cards::ChannelCard,
+    speaker: Option<&str>,
+) -> Option<Value> {
+    let out = &card.render.output;
+    let mut i = match out.get("interactive") {
+        Some(v) if v.is_object() => v.clone(),
+        _ if matches!(out["type"].as_str(), Some("button" | "list" | "cta_url")) => out.clone(),
+        _ => return None,
+    };
+    let body = i
+        .get("body")?
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let prose = if card.follow_up {
+        ""
+    } else {
+        card.prose.trim()
+    };
+    let mut lead = String::new();
+    if let Some(name) = speaker
+        .map(|s| s.replace('*', ""))
+        .filter(|s| !s.trim().is_empty())
+    {
+        lead.push_str(&format!("*{}*\n", name.trim()));
+    }
+    if !prose.is_empty() {
+        lead.push_str(prose);
+        lead.push_str("\n\n");
+    }
+    if lead.is_empty() {
+        return Some(i);
+    }
+    i["body"]["text"] = json!(format!("{lead}{body}")
+        .chars()
+        .take(1024)
+        .collect::<String>());
+    Some(i)
+}
+
+/// What the cloud's `/channels/whatsapp/send` answer means for the post.
+fn cloud_send_result(resp: HttpResp) -> Result<Receipt, PostError> {
+    match resp.status {
+        200..=299 => resp
+            .body
+            .get("messageId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|id| Receipt {
+                remote_id: id.to_string(),
+                relayed: true,
+            })
+            .ok_or_else(|| {
+                PostError::Uncertain(
+                    "the cloud accepted the send but returned no message id".into(),
+                )
+            }),
+        409 => Err(PostError::Rejected(
+            "outside_24h_window: WhatsApp only allows a template message after 24 hours of silence"
+                .into(),
+        )),
+        429 => Err(PostError::rate_limited(&resp.body)),
+        // The cloud's "not set up here" answer is definite; any other 503 may be an outage.
+        503 if crate::channel_transports::not_configured(&resp.body) => {
+            Err(PostError::Rejected("whatsapp_not_configured".into()))
+        }
+        500..=599 => Err(PostError::Uncertain(format!(
+            "cloud returned {}",
+            resp.status
+        ))),
+        s => Err(PostError::Rejected(format!(
+            "cloud returned {s}: {}",
+            resp.body
+        ))),
+    }
+}
+
 #[async_trait]
 impl ChannelTransport for WhatsAppBusinessTransport {
     fn provider(&self) -> &'static str {
@@ -199,21 +283,44 @@ impl ChannelTransport for WhatsAppBusinessTransport {
         let body = json!({ "phoneNumberId": out.channel, "to": to, "text": speaker_text(out.identity.as_deref(), &out.text) });
         let url = format!("{}/api/v1/channels/whatsapp/send", self.cloud_url);
         let resp = self.http.post_json(HttpReq { url, headers: vec![("Authorization".into(), format!("Bearer {token}"))], body }).await.map_err(PostError::Uncertain)?;
-        match resp.status {
-            200..=299 => resp
-                .body
-                .get("messageId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(|id| Receipt { remote_id: id.to_string(), relayed: true })
-                .ok_or_else(|| PostError::Uncertain("the cloud accepted the send but returned no message id".into())),
-            409 => Err(PostError::Rejected("outside_24h_window: WhatsApp only allows a template message after 24 hours of silence".into())),
-            429 => Err(PostError::rate_limited(&resp.body)),
-            // The cloud's "not set up here" answer is definite; any other 503 may be an outage.
-            503 if crate::channel_transports::not_configured(&resp.body) => Err(PostError::Rejected("whatsapp_not_configured".into())),
-            500..=599 => Err(PostError::Uncertain(format!("cloud returned {}", resp.status))),
-            s => Err(PostError::Rejected(format!("cloud returned {s}: {}", resp.body))),
+        cloud_send_result(resp)
+    }
+
+    /// Interactive buttons (never an edit: `edit` is false, so a press result is a follow-up
+    /// message). The cloud send route takes the `interactive` object next to `to`; it enforces the
+    /// 24-hour window. `remote_id` is the wamid, which a press names in `context.id`. The compiler
+    /// sends no chart slot on WhatsApp (charts are text lines), so there is no image to upload.
+    fn card_support(&self) -> crate::channel_cards::CardSupport {
+        crate::channel_cards::CardSupport {
+            post: true,
+            edit: false,
         }
+    }
+    async fn post_card(
+        &self,
+        out: &Outbound,
+        card: &crate::channel_cards::ChannelCard,
+    ) -> Result<Receipt, PostError> {
+        let token = self.cloud_token.clone().ok_or_else(|| {
+            PostError::Rejected("no Allternit cloud token configured for WhatsApp".into())
+        })?;
+        let to = out.thread.clone().ok_or_else(|| {
+            PostError::Rejected("no WhatsApp recipient for this conversation".into())
+        })?;
+        let interactive = whatsapp_interactive(card, out.identity.as_deref())
+            .ok_or_else(|| PostError::Rejected("whatsapp_card_payload_missing".into()))?;
+        let body = json!({ "phoneNumberId": out.channel, "to": to, "interactive": interactive });
+        let url = format!("{}/api/v1/channels/whatsapp/send", self.cloud_url);
+        let resp = self
+            .http
+            .post_json(HttpReq {
+                url,
+                headers: vec![("Authorization".into(), format!("Bearer {token}"))],
+                body,
+            })
+            .await
+            .map_err(PostError::Uncertain)?;
+        cloud_send_result(resp)
     }
 }
 
@@ -266,6 +373,102 @@ mod tests {
         assert_eq!(sent[0].url, "https://cloud.test/api/v1/channels/whatsapp/send");
         assert_eq!(sent[0].headers, vec![("Authorization".to_string(), "Bearer allternit_tok".to_string())]);
         assert_eq!(sent[0].body, json!({ "phoneNumberId": "PN1", "to": "15551234567", "text": "*Muse*: hello" }));
+    }
+
+    fn wa_card(output: Value, prose: &str) -> crate::channel_cards::ChannelCard {
+        crate::channel_cards::ChannelCard {
+            card_id: "f".repeat(32),
+            provider: crate::answer_contract::ChannelProvider::Whatsapp,
+            envelope: json!({}),
+            render: crate::answer_contract::ChannelCardRenderOutput {
+                output,
+                text: "fallback".into(),
+                action_map: Default::default(),
+                charts: vec![],
+                forms: Default::default(),
+                state: Default::default(),
+                lang_source: String::new(),
+            },
+            prose: prose.into(),
+            follow_up: false,
+        }
+    }
+    fn buttons() -> Value {
+        json!({ "type": "button", "body": { "text": "Ticket 12" }, "action": { "buttons": [{ "type": "reply", "reply": { "id": "ca:ffffffff:0", "title": "Approve" } }] } })
+    }
+
+    #[test]
+    fn the_interactive_object_is_found_in_every_payload_shape_and_led_by_prose() {
+        let wrapped = json!({ "type": "interactive", "interactive": buttons() });
+        assert_eq!(
+            whatsapp_interactive(&wa_card(buttons(), ""), None),
+            Some(buttons())
+        );
+        assert_eq!(
+            whatsapp_interactive(&wa_card(wrapped, ""), None),
+            Some(buttons())
+        );
+        assert_eq!(
+            whatsapp_interactive(&wa_card(json!({ "text": "x" }), ""), None),
+            None
+        );
+        let led = whatsapp_interactive(&wa_card(buttons(), "Two things need you."), Some("Muse"))
+            .unwrap();
+        assert_eq!(
+            led["body"]["text"],
+            "*Muse*\nTwo things need you.\n\nTicket 12"
+        );
+        let long = whatsapp_interactive(&wa_card(buttons(), &"x".repeat(2000)), None).unwrap();
+        assert_eq!(long["body"]["text"].as_str().unwrap().chars().count(), 1024);
+    }
+
+    #[tokio::test]
+    async fn a_whatsapp_card_posts_through_the_cloud_and_returns_the_wamid() {
+        let http = Arc::new(FakeHttp::default());
+        *http.reply.lock().unwrap() = Some(HttpResp {
+            status: 200,
+            body: json!({ "messageId": "wamid.CARD", "windowOpen": true }),
+        });
+        let t = transport(http.clone());
+        assert_eq!(
+            t.card_support(),
+            crate::channel_cards::CardSupport {
+                post: true,
+                edit: false
+            }
+        );
+        let r = t
+            .post_card(&out(None), &wa_card(buttons(), ""))
+            .await
+            .unwrap();
+        assert_eq!(
+            r.remote_id, "wamid.CARD",
+            "a press names this id in context.id"
+        );
+        let sent = http.sent.lock().unwrap()[0].clone();
+        assert_eq!(
+            sent.body,
+            json!({ "phoneNumberId": "PN1", "to": "15551234567", "interactive": buttons() })
+        );
+        assert!(matches!(
+            t.post_card(&out(None), &wa_card(json!({ "x": 1 }), ""))
+                .await,
+            Err(PostError::Rejected(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_press_result_is_a_follow_up_message_never_an_edit() {
+        let t = transport(Arc::new(FakeHttp::default()));
+        let mode = crate::channel_cards::update_mode(
+            crate::answer_contract::ChannelProvider::Whatsapp,
+            t.card_support(),
+        );
+        assert_eq!(mode, crate::channel_cards::CardUpdateMode::FollowUp);
+        // Even if a caller tried, the transport has no edit.
+        assert!(
+            matches!(t.update_card(&out(None), "wamid.CARD", &wa_card(buttons(), "")).await, Err(PostError::Rejected(m)) if m == "card_update_unsupported")
+        );
     }
 
     #[tokio::test]

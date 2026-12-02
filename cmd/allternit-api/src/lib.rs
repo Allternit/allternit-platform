@@ -112,6 +112,7 @@ pub mod channel_discord_app;
 pub mod channel_gateway;
 pub mod channel_actions;
 pub mod channel_cards;
+pub mod channel_card_prefs_routes;
 pub mod openui_text;
 pub mod answer_contract;
 pub mod answer_policy;

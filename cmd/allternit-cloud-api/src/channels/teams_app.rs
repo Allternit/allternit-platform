@@ -132,6 +132,15 @@ pub(crate) trait TeamsHttp: Send + Sync {
     async fn post_json(&self, url: &str, headers: &[(&str, &str)], body: &Value) -> Result<(u16, Value), String>;
     async fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<(u16, Value), String>;
     async fn post_bytes(&self, url: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<(u16, Value), String>;
+    /// `PUT` JSON (Bot Connector update activity). Fakes that never edit keep this refusal.
+    async fn put_json(
+        &self,
+        _url: &str,
+        _headers: &[(&str, &str)],
+        _body: &Value,
+    ) -> Result<(u16, Value), String> {
+        Err("PUT is not supported by this client".into())
+    }
 }
 
 pub(crate) struct ReqwestTeamsHttp;
@@ -154,6 +163,23 @@ impl TeamsHttp for ReqwestTeamsHttp {
     }
     async fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<(u16, Value), String> {
         let resp = crate::net_client::client().post(url).timeout(Duration::from_secs(15)).form(form).send().await.map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        Ok((status, resp.json::<Value>().await.unwrap_or(Value::Null)))
+    }
+    async fn put_json(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &Value,
+    ) -> Result<(u16, Value), String> {
+        let mut r = crate::net_client::client()
+            .put(url)
+            .timeout(Duration::from_secs(15))
+            .json(body);
+        for (k, v) in headers {
+            r = r.header(*k, *v);
+        }
+        let resp = r.send().await.map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
         Ok((status, resp.json::<Value>().await.unwrap_or(Value::Null)))
     }
@@ -467,7 +493,54 @@ fn is_routable_activity(activity: &Value) -> bool {
     matches!(
         activity["type"].as_str(),
         Some("message") | Some("messageUpdate") | Some("messageDelete") | Some("messageReaction")
-    )
+    ) || is_card_press(activity)
+}
+
+/// An Adaptive Card `Action.Execute` press: a Teams `invoke` named `adaptiveCard/action`.
+/// (An `Action.Submit` press arrives as a plain `message` with a `value`.)
+fn is_card_press(activity: &Value) -> bool {
+    activity["type"].as_str() == Some("invoke")
+        && activity["name"].as_str() == Some("adaptiveCard/action")
+}
+
+/// The HTTP answer Teams waits for after a card `invoke`: an empty message result. Without it
+/// the button shows "Unable to reach app".
+fn invoke_ack() -> Value {
+    json!({ "statusCode": 200, "type": "application/vnd.microsoft.activity.message", "value": "" })
+}
+
+/// A Bot Connector activity that carries ready-made attachments (a runtime's Adaptive Card and
+/// inline chart images). `text` is the reply's prose, `summary` the notification text.
+fn build_card_activity(
+    text: &str,
+    attachments: &[Value],
+    summary: Option<&str>,
+    reply_to_id: Option<&str>,
+) -> Value {
+    let mut activity = json!({ "type": "message", "attachments": attachments });
+    if !text.trim().is_empty() {
+        activity["text"] = json!(text);
+    }
+    if let Some(sum) = summary.filter(|s| !s.is_empty()) {
+        activity["summary"] = json!(sum.chars().take(200).collect::<String>());
+    }
+    if let Some(id) = reply_to_id.filter(|s| !s.is_empty()) {
+        activity["replyToId"] = json!(id);
+    }
+    activity
+}
+
+/// The body of a Bot Connector "create conversation" call that opens a 1:1 chat with `user` and
+/// posts `activity` in it, so the message is visible to that person only.
+fn private_conversation_body(app_id: &str, tenant_id: &str, user: &str, activity: &Value) -> Value {
+    json!({
+        "bot": { "id": format!("28:{app_id}") },
+        "members": [{ "id": user }],
+        "isGroup": false,
+        "tenantId": tenant_id,
+        "channelData": { "tenant": { "id": tenant_id } },
+        "activity": activity,
+    })
 }
 
 /// Build the Bot Connector reply activity. The answering bot's name rides in
@@ -624,6 +697,9 @@ async fn messages_h(State(state): State<Arc<ApiState>>, headers: HeaderMap, body
     {
         tracing::warn!("teams app: queue insert failed: {e}");
     }
+    if is_card_press(&activity) {
+        return Json(invoke_ack()).into_response();
+    }
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -642,6 +718,37 @@ struct SendBody {
     bot_name: Option<String>,
     reply_to_id: Option<String>,
     proactive: Option<bool>,
+    /// Optional, additive (answer cards): ready-made attachments (the runtime's Adaptive Card,
+    /// inline images). With them `text` is the prose above the card and `botName` is ignored.
+    #[serde(default)]
+    attachments: Option<Vec<Value>>,
+    /// Notification text of a card message.
+    #[serde(default)]
+    summary: Option<String>,
+    /// Replace this activity (an edit) instead of posting a new one.
+    #[serde(default)]
+    update_activity_id: Option<String>,
+    /// Teams user id (`29:...`): send in a new 1:1 chat with that person instead of the
+    /// conversation, so only they see it (the private "Ask <owner>" reply).
+    #[serde(default)]
+    private_to: Option<String>,
+}
+
+/// Teams user ids (`29:<id>` or `8:orgid:<guid>`) are short and never hold path characters.
+fn valid_teams_user_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))
+}
+
+/// Attachments are the runtime's own card JSON: at most a handful, each an object with a `contentType`.
+fn valid_attachments(a: &[Value]) -> bool {
+    !a.is_empty()
+        && a.len() <= 6
+        && a.iter()
+            .all(|x| x.get("contentType").and_then(Value::as_str).is_some())
 }
 
 /// Reply to a stored conversation reference. Proactive send is a separate,
@@ -666,19 +773,79 @@ async fn send_h(State(state): State<Arc<ApiState>>, headers: HeaderMap, Json(bod
     .bind(&user)
     .fetch_optional(&state.db)
     .await?;
-    let (service_url, _tenant) = row.ok_or_else(|| ApiError::NotFound("conversation reference not found".to_string()))?;
+    let (service_url, tenant) =
+        row.ok_or_else(|| ApiError::NotFound("conversation reference not found".to_string()))?;
     let tokens = production_tokens(cfg);
     let token = tokens.access_token().await?;
-    let activity = build_reply_activity(&body.text, body.bot_name.as_deref(), body.reply_to_id.as_deref());
-    let url = format!("{}/v3/conversations/{}/activities", service_url.trim_end_matches('/'), body.conversation_id);
-    let (status, resp) = ReqwestTeamsHttp
-        .post_json(&url, &[("Authorization", &format!("Bearer {token}"))], &activity)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Bot Connector unreachable: {e}")))?;
+    let auth = format!("Bearer {token}");
+    let activity = match body.attachments.as_deref() {
+        Some(a) if valid_attachments(a) => build_card_activity(
+            &body.text,
+            a,
+            body.summary.as_deref(),
+            body.reply_to_id.as_deref(),
+        ),
+        Some(_) => {
+            return Err(ApiError::BadRequest(
+                "attachments must be 1-6 objects with a contentType".to_string(),
+            ))
+        }
+        None => build_reply_activity(
+            &body.text,
+            body.bot_name.as_deref(),
+            body.reply_to_id.as_deref(),
+        ),
+    };
+    let base = service_url.trim_end_matches('/');
+    if let Some(user) = body.private_to.as_deref() {
+        if !valid_teams_user_id(user) {
+            return Err(ApiError::BadRequest(
+                "privateTo is not a Teams user id".to_string(),
+            ));
+        }
+        let create = private_conversation_body(&cfg.app_id, &tenant, user, &activity);
+        let (status, resp) = ReqwestTeamsHttp
+            .post_json(
+                &format!("{base}/v3/conversations"),
+                &[("Authorization", &auth)],
+                &create,
+            )
+            .await
+            .map_err(|e| ApiError::Internal(format!("Bot Connector unreachable: {e}")))?;
+        if !(200..300).contains(&status) {
+            return Err(ApiError::Internal(format!(
+                "Bot Connector returned {status}"
+            )));
+        }
+        return Ok(Json(json!({ "id": resp["activityId"].as_str().unwrap_or_default(), "conversationId": resp["id"].as_str().unwrap_or_default(), "ok": true })).into_response());
+    }
+    let (status, resp) = match body.update_activity_id.as_deref().filter(|s| !s.is_empty()) {
+        Some(id) => {
+            let mut edited = activity;
+            edited["id"] = json!(id);
+            let url = format!(
+                "{base}/v3/conversations/{}/activities/{id}",
+                body.conversation_id
+            );
+            ReqwestTeamsHttp
+                .put_json(&url, &[("Authorization", &auth)], &edited)
+                .await
+        }
+        None => {
+            let url = format!(
+                "{base}/v3/conversations/{}/activities",
+                body.conversation_id
+            );
+            ReqwestTeamsHttp
+                .post_json(&url, &[("Authorization", &auth)], &activity)
+                .await
+        }
+    }
+    .map_err(|e| ApiError::Internal(format!("Bot Connector unreachable: {e}")))?;
     if !(200..300).contains(&status) {
         return Err(ApiError::Internal(format!("Bot Connector returned {status}")));
     }
-    Ok(Json(json!({ "id": resp["id"].as_str().unwrap_or_default(), "ok": true })).into_response())
+    Ok(Json(json!({ "id": resp["id"].as_str().or(body.update_activity_id.as_deref()).unwrap_or_default(), "ok": true })).into_response())
 }
 
 /// Activity ids in the path tolerate `:` and `@` unencoded by the Connector;
@@ -1047,6 +1214,63 @@ async fn retry_or_dead(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn card_presses_are_routed_and_answered_as_invokes() {
+        let invoke = json!({ "type": "invoke", "name": "adaptiveCard/action", "value": { "action": { "data": { "ca": "ca:abcd1234:0" } } } });
+        assert!(super::is_routable_activity(&invoke));
+        assert!(!super::is_routable_activity(
+            &json!({ "type": "invoke", "name": "task/fetch" })
+        ));
+        assert_eq!(super::invoke_ack()["statusCode"], 200);
+    }
+
+    #[test]
+    fn card_sends_carry_attachments_and_the_additive_fields_are_checked() {
+        let a = vec![
+            json!({ "contentType": "application/vnd.microsoft.card.adaptive", "content": { "type": "AdaptiveCard" } }),
+        ];
+        let act = super::build_card_activity("prose", &a, Some("sum"), Some("r1"));
+        assert_eq!(
+            (
+                act["text"].as_str(),
+                act["summary"].as_str(),
+                act["replyToId"].as_str()
+            ),
+            (Some("prose"), Some("sum"), Some("r1"))
+        );
+        assert_eq!(act["attachments"], json!(a));
+        assert!(super::build_card_activity("", &a, None, None)
+            .get("text")
+            .is_none());
+        assert!(
+            super::valid_attachments(&a)
+                && !super::valid_attachments(&[])
+                && !super::valid_attachments(&[json!({ "x": 1 })])
+        );
+        assert!(
+            super::valid_teams_user_id("29:1abc-DEF")
+                && !super::valid_teams_user_id("../x")
+                && !super::valid_teams_user_id("")
+        );
+    }
+
+    #[test]
+    fn a_private_reply_opens_a_one_to_one_chat_with_the_presser() {
+        let body = super::private_conversation_body(
+            "app-1",
+            "t-1",
+            "29:user",
+            &json!({ "type": "message", "text": "Ask Sam" }),
+        );
+        assert_eq!(body["bot"]["id"], "28:app-1");
+        assert_eq!(body["members"][0]["id"], "29:user");
+        assert_eq!(
+            (body["isGroup"].as_bool(), body["tenantId"].as_str()),
+            (Some(false), Some("t-1"))
+        );
+        assert_eq!(body["activity"]["text"], "Ask Sam");
+    }
+
     #[tokio::test]
     async fn the_sign_in_state_is_stored_and_installs_are_listed_per_user() {
         let pool = crate::routes::test_support::test_pool().await;
