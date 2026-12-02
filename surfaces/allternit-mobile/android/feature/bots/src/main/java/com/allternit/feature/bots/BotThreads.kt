@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.dockDescription
 import com.allternit.core.design.rememberDockSourceLazyListState
 import com.allternit.core.design.Haptics
 import com.allternit.feature.artifacts.LibraryIconButton
@@ -77,13 +80,18 @@ internal fun waitingLine(n: Int) = when (n) {
  * layout switch, then the open threads (not resolved, not the main chat) as cards. Polls every 15 s.
  */
 @Composable
-internal fun BotThreadsOverview(store: BotModeStore, botId: String?, title: String = "Threads", modifier: Modifier = Modifier, showTitle: Boolean = true, onOpen: (BotThread) -> Unit) {
+internal fun BotThreadsOverview(store: BotModeStore, botId: String?, title: String = "Threads", modifier: Modifier = Modifier, showTitle: Boolean = true, frame: BotFrameState? = null, onNew: () -> Unit = {}, onOpen: (BotThread) -> Unit) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var searching by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var layout by remember { mutableStateOf(threadsLayout(context)) }
+    var localSearching by remember { mutableStateOf(false) }
+    var localQuery by remember { mutableStateOf("") }
+    var localLayout by remember { mutableStateOf(threadsLayout(context)) }
+    // In the bot chat's Threads/Tasks frame the header owns search, filter and layout ([frame]); elsewhere the list does.
+    val searching = frame?.searching ?: localSearching
+    val query = frame?.query ?: localQuery
+    val layout = frame?.layout ?: localLayout
+    val statusFilter = frame?.status
     LaunchedEffect(Unit) {
         while (true) {
             store.refreshThreads()
@@ -93,25 +101,29 @@ internal fun BotThreadsOverview(store: BotModeStore, botId: String?, title: Stri
     val all = botId?.let { id -> store.threads.filter { it.botId == id } } ?: store.threads
     val needle = query.trim().lowercase()
     val cards = all.filter { !it.incognito && it.group != "resolved" && !it.isMainChat }
+        .filter { statusFilter == null || it.group == statusFilter }
         .filter { needle.isEmpty() || it.displayTitle.lowercase().contains(needle) }
         .sortedWith(BotThread.order)
     val waiting = botId?.let { store.waitingCount(it) } ?: store.waitingCount
 
-    LazyColumn(modifier.fillMaxWidth().testTag("botThreadsOverview"), state = rememberDockSourceLazyListState(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
-        item {
+    LazyColumn(modifier.fillMaxWidth().testTag("botThreadsOverview"), state = rememberDockSourceLazyListState(), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = if (frame != null && !searching) 48.dp else 0.dp, bottom = 24.dp)) {
+        if (frame != null) {
+            // The dock title (THREADS) and the waiting line are drawn by the header; the capsule rests on the title row.
+            if (!searching) item(key = "frameRow") { BotFrameRestRow(frame, tasks = false, onNew = onNew) }
+        } else item {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (showTitle) Text(title, color = c.textPrimary, fontSize = 26.sp, fontFamily = AllternitSerif)
                     Text(waitingLine(waiting), color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("botThreadsWaiting"))
                 }
-                LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search threads", "botThreadsSearch") { searching = !searching }
+                LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search threads", "botThreadsSearch") { localSearching = !localSearching }
                 com.allternit.feature.artifacts.LayoutCycleButton(RosterLayout.entries, layout, { it.label }, tag = "botThreadsLayoutCycle", onPick = {
-                    layout = it
+                    localLayout = it
                     context.getSharedPreferences("allternit_bots", android.content.Context.MODE_PRIVATE).edit().putString("bot-threads", it.raw).apply()
                 })
             }
         }
-        if (searching || query.isNotEmpty()) item { LibrarySearchField(query, "Search threads", "botThreadsSearchField", Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { query = it } }
+        if (frame == null && (searching || query.isNotEmpty())) item { LibrarySearchField(query, "Search threads", "botThreadsSearchField", Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { localQuery = it } }
         if (cards.isEmpty()) item {
             val err = store.threadsError
             if (isNoComputerMessage(err) && !store.isLoadingThreads) {
@@ -360,16 +372,24 @@ internal fun BotThreadsPanel(store: BotModeStore, threads: List<BotThread>, botI
 
 /** The bot's plans as task groups (iOS BotThreadTasksView): each thread with steps, foldable, the open one first. */
 @Composable
-internal fun BotThreadTasks(store: BotModeStore, bot: BotRecord, currentSessionId: String?, showTitle: Boolean = true, onOpen: (BotThread) -> Unit) {
+internal fun BotThreadTasks(store: BotModeStore, bot: BotRecord, currentSessionId: String?, showTitle: Boolean = true, frame: BotFrameState? = null, onNew: () -> Unit = {}, onOpen: (BotThread) -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var folded by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(Unit) { store.refreshThreads() }
+    val needle = frame?.query?.trim()?.lowercase().orEmpty()
+    val statusFilter = frame?.status
+    // The frame's Layout button: List shows every task's steps, Grid folds them to one line each.
+    val compact = frame?.layout == RosterLayout.Grid
     val rows = store.threads.filter { it.botId == bot.id && !it.incognito && it.group != "resolved" && it.todo.isNotEmpty() }
+        .filter { statusFilter == null || it.group == statusFilter }
+        .filter { needle.isEmpty() || it.displayTitle.lowercase().contains(needle) }
         .sortedWith(compareByDescending<BotThread> { it.currentSessionId != null && it.currentSessionId == currentSessionId }.then(BotThread.order))
-    LazyColumn(Modifier.fillMaxSize().testTag("botTasks"), state = rememberDockSourceLazyListState(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize().testTag("botTasks"), state = rememberDockSourceLazyListState(), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = if (frame != null && !frame.searching) 48.dp else 0.dp, bottom = 24.dp)) {
         // Same title spot and count line as Threads (UI feedback 11-25 C2).
-        item {
+        if (frame != null) {
+            if (!frame.searching) item(key = "frameRow") { BotFrameRestRow(frame, tasks = true, onNew = onNew) }
+        } else item {
             Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (showTitle) Text("Tasks", color = c.textPrimary, fontSize = 26.sp, fontFamily = AllternitSerif)
                 Text(waitingLine(store.waitingCount(bot.id)), color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("botTasksWaiting"))
@@ -380,7 +400,7 @@ internal fun BotThreadTasks(store: BotModeStore, bot: BotRecord, currentSessionI
         }
         items(rows, key = { it.id }) { t ->
             val done = t.todo.count { it.second == "done" }
-            val isFolded = t.id in folded
+            val isFolded = (t.id in folded) != compact
             val g = BotThreadGroup.of(t.group)
             Column(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(14.dp))) {
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -409,6 +429,103 @@ internal fun BotThreadTasks(store: BotModeStore, bot: BotRecord, currentSessionI
             }
         }
     }
+}
+
+/**
+ * What the bot chat's Threads and Tasks frame shares between its header and its list: search, the status filter and
+ * the layout. One object for both tabs; the chat clears search and filter when the tab changes.
+ */
+@androidx.compose.runtime.Stable
+internal class BotFrameState(layout: RosterLayout) {
+    var searching by mutableStateOf(false)
+    var query by mutableStateOf("")
+    var layout by mutableStateOf(layout)
+    /** A [BotThreadGroup.raw] to show, or null for all. */
+    var status by mutableStateOf<String?>(null)
+    var filterOpen by mutableStateOf(false)
+    fun closeSearch() { query = ""; searching = false }
+    fun reset() { closeSearch(); status = null; filterOpen = false }
+}
+
+@Composable
+internal fun rememberBotFrameState(): BotFrameState {
+    val context = LocalContext.current
+    return remember { BotFrameState(threadsLayout(context)) }
+}
+
+/** The Search · Filter · Layout · New icons (iOS's frame capsule); the caller puts them in a [com.allternit.feature.artifacts.HeaderCapsule]. */
+@Composable
+private fun BotFrameIcons(frame: BotFrameState, tasks: Boolean, onNew: () -> Unit) {
+    val context = LocalContext.current
+    val noun = if (tasks) "tasks" else "threads"
+    val tag = if (tasks) "botTasks" else "botThreads"
+    LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search $noun", "${tag}Search") { frame.searching = true }
+    com.allternit.feature.artifacts.LibraryFilterMenu(
+        open = frame.filterOpen, onOpenChange = { frame.filterOpen = it }, label = "Filter $noun", testTag = "${tag}Filter", dot = frame.status != null,
+    ) {
+        com.allternit.feature.artifacts.LibraryFilterTitle("Status")
+        com.allternit.feature.artifacts.LibraryFilterRow("All", DesignR.drawable.ph_list_bullets, frame.status == null, "${tag}FilterAll") { frame.status = null }
+        listOf(BotThreadGroup.Waiting to DesignR.drawable.ph_bell, BotThreadGroup.Working to DesignR.drawable.ph_clock, BotThreadGroup.Queued to DesignR.drawable.ph_hourglass).forEach { (g, icon) ->
+            com.allternit.feature.artifacts.LibraryFilterRow(g.title, icon, frame.status == g.raw, "${tag}Filter${g.raw}") { frame.status = g.raw }
+        }
+    }
+    com.allternit.feature.artifacts.LayoutCycleButton(
+        if (tasks) listOf(RosterLayout.List, RosterLayout.Grid) else RosterLayout.entries, frame.layout, { it.label },
+        tag = "${tag}LayoutCycle", onPick = {
+            frame.layout = it
+            context.getSharedPreferences("allternit_bots", android.content.Context.MODE_PRIVATE).edit().putString("bot-threads", it.raw).apply()
+        },
+    )
+    LibraryIconButton(DesignR.drawable.ph_plus, "New thread", "${tag}New", onClick = onNew)
+}
+
+/** The capsule on the resting title row; it fades and drifts with the page like the description and is gone by the time the bar's capsule takes over. */
+@Composable
+private fun BotFrameRestRow(frame: BotFrameState, tasks: Boolean, onNew: () -> Unit) {
+    val scroll = com.allternit.core.design.LocalDockOffset.current
+    val visible by remember(scroll) { androidx.compose.runtime.derivedStateOf { (scroll?.invoke() ?: 0f) < com.allternit.core.design.DockSpec.DOCK / 2f } }
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 84.dp).padding(end = 10.dp)
+            .then(if (scroll != null) Modifier.dockDescription(scroll) else Modifier),
+    ) {
+        if (visible) com.allternit.feature.artifacts.HeaderCapsule(Modifier.align(Alignment.TopEnd).offset(y = (-6).dp)) { BotFrameIcons(frame, tasks, onNew) }
+    }
+}
+
+/**
+ * The header of the bot chat's Threads and Tasks tabs (iOS bot chat, panel C of the frame mockup), built on the shared
+ * docking header. At rest: ‹ · bot pill · ⋯, the dot-word title with the waiting line under it and the capsule on the
+ * title row. Scrolled: ‹ · small bot avatar · the title docked · the capsule.
+ */
+@Composable
+internal fun BotFrameHeader(
+    bot: BotRecord, tasks: Boolean, frame: BotFrameState, waiting: Int,
+    onBack: () -> Unit, onNew: () -> Unit, botPill: @Composable () -> Unit, more: @Composable () -> Unit,
+) {
+    val tag = if (tasks) "botTasks" else "botThreads"
+    if (frame.searching) {
+        com.allternit.feature.artifacts.LibraryTopSearch(true, frame.query, if (tasks) "Search tasks" else "Search threads", "${tag}SearchField", onCancel = { frame.closeSearch() }) { frame.query = it }
+        return
+    }
+    val offset = com.allternit.core.design.LocalDockOffset.current
+    val docked by remember(offset) { androidx.compose.runtime.derivedStateOf { (offset?.invoke() ?: 0f) >= com.allternit.core.design.DockSpec.DOCK / 2f } }
+    com.allternit.feature.artifacts.LibraryHeader(
+        title = if (tasks) "Tasks" else "Threads",
+        subtitle = waitingLine(waiting),
+        onBack = onBack, backTag = "botsBack",
+        leading = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                com.allternit.feature.artifacts.PhoneBackButton("botsBack", onBack)
+                // The small avatar fades in as the title docks; its slot is always there so the title's start never moves.
+                Box(Modifier.padding(start = 8.dp).size(26.dp).graphicsLayer {
+                    val t = (offset?.invoke() ?: 0f) / com.allternit.core.design.DockSpec.DOCK
+                    alpha = ((t - 0.45f) / 0.4f).coerceIn(0f, 1f)
+                }) { BotAvatar(bot, 26.dp) }
+            }
+        },
+        centerContent = if (docked) null else botPill,
+        trailing = { if (docked) BotFrameIcons(frame, tasks, onNew) else more() },
+    )
 }
 
 private enum class SessionPill(val label: String) { All("All bots"), Unread("Unread"), Running("Running") }

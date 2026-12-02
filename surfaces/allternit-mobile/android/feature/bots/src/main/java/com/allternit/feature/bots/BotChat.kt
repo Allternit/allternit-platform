@@ -21,6 +21,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -252,27 +253,43 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
         }
     }
 
-    Box(Modifier.fillMaxSize().testTag("botChatScreen")) {
-        host.backdrop(bot.id, bot.accentHex)
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    // The Threads and Tasks tabs share one frame (docked title, capsule, small avatar), built on the dock frame.
+    val framed = deck == DeckTab.Threads || deck == DeckTab.Tasks
+    val frame = rememberBotFrameState()
+    LaunchedEffect(deck) { frame.reset() }
+    // The bot chip (iOS bot pill): the face opens the stage, the name opens the bot page.
+    val botPill: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.clip(CircleShape).clickable(enabled = !onStage, onClickLabel = "Show ${bot.displayName}") { deck = DeckTab.Thread; docked = false }.testTag("botChipFace")) {
+                BotStatusAvatar(bot, 28.dp, working = live.third && !live.second, waiting = live.second)
+            }
+            Column(Modifier.clickable(onClickLabel = "Open the bot page") { deck = DeckTab.Bot }.testTag("botChip")) {
+                com.allternit.core.design.BotNameText(bot.displayName, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (live.third) Dot(if (live.second) AllternitStatic.StatusWarning else AllternitStatic.StatusSuccess, 6.dp)
+                    Text(live.first, color = c.textSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+                }
+            }
+        }
+    }
+    val moreButton: @Composable () -> Unit = {
+        LibraryIconButton(com.allternit.core.design.R.drawable.ph_dots_three, "Thread options", "botThreadMenu", enabled = !acting) { menuOpen = true }
+    }
+    val startNewThread = { prefill = ""; deck = DeckTab.Threads }
+    // The chat column; on Threads and Tasks it runs inside BotDockFrame, which gives the header the list's scroll.
+    val chatColumn: @Composable ColumnScope.(Modifier) -> Unit = { dockMod ->
+            if (framed) BotFrameHeader(
+                bot, tasks = deck == DeckTab.Tasks, frame = frame, waiting = store.waitingCount(bot.id),
+                onBack = nav::back, onNew = startNewThread, botPill = botPill, more = moreButton,
+            ) else {
             // The thread top (iOS threadTop): back, the bot chip, ⋯.
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 LibraryIconButton(DesignR.drawable.ph_caret_left, "Back", "botsBack", onClick = nav::back)
                 Spacer(Modifier.weight(1f))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.clip(CircleShape).clickable(enabled = !onStage, onClickLabel = "Show ${bot.displayName}") { deck = DeckTab.Thread; docked = false }.testTag("botChipFace")) {
-                        BotStatusAvatar(bot, 28.dp, working = live.third && !live.second, waiting = live.second)
-                    }
-                    Column(Modifier.clickable(onClickLabel = "Open the bot page") { deck = DeckTab.Bot }.testTag("botChip")) {
-                        com.allternit.core.design.BotNameText(bot.displayName, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (live.third) Dot(if (live.second) AllternitStatic.StatusWarning else AllternitStatic.StatusSuccess, 6.dp)
-                            Text(live.first, color = c.textSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
-                        }
-                    }
-                }
+                botPill()
                 Spacer(Modifier.weight(1f))
-                LibraryIconButton(com.allternit.core.design.R.drawable.ph_dots_three, "Thread options", "botThreadMenu", enabled = !acting) { menuOpen = true }
+                moreButton()
+            }
             }
             // View: Allternit / Runtime (plan D9; Split is desktop-only). Shown for a runtime with a look of its own.
             val lookRuntime = agentRuntime.runtime?.takeIf { it.tokens(agentRuntime.look) != null }
@@ -283,7 +300,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                 }
             }
             agent.error?.let { ErrorLine(it) }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.weight(1f).fillMaxWidth().then(dockMod)) {
                 when (deck) {
                     DeckTab.Thread -> {
                         val sid = sessionId
@@ -328,11 +345,11 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                         }
                     }
                     DeckTab.Threads -> Column(Modifier.fillMaxSize()) {
-                        BotThreadsOverview(store, bot.id, modifier = Modifier.weight(1f)) { open(it) }
+                        BotThreadsOverview(store, bot.id, modifier = Modifier.weight(1f), frame = frame, onNew = startNewThread) { open(it) }
                         composer(false) { startThread(it.text) }
                     }
                     DeckTab.Tasks -> Column(Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f)) { BotThreadTasks(store, bot, sessionId) { open(it) } }
+                        Box(Modifier.weight(1f)) { BotThreadTasks(store, bot, sessionId, frame = frame, onNew = startNewThread) { open(it) } }
                         composer(false) { req -> deck = DeckTab.Thread; vm.send(req) }
                     }
                     DeckTab.Bot -> Column(Modifier.fillMaxSize()) {
@@ -341,7 +358,11 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                     }
                 }
             }
-        }
+    }
+    Box(Modifier.fillMaxSize().testTag("botChatScreen")) {
+        host.backdrop(bot.id, bot.accentHex)
+        if (framed) BotDockFrame { dockMod -> Column(Modifier.fillMaxSize().statusBarsPadding()) { chatColumn(this, dockMod) } }
+        else Column(Modifier.fillMaxSize().statusBarsPadding()) { chatColumn(this, Modifier) }
         // Full-screen voice mode on the bot stage (iOS fullScreenCover), over the whole bot chat.
         VoiceFullSlot(voiceHost, onEnd = endVoice, bot = voiceBot)
     }
