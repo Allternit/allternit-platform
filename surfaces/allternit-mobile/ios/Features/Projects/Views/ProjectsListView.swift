@@ -21,6 +21,7 @@ struct ProjectsListView: View {
     @StateObject private var projectStore = ProjectStore.shared
     @State private var barHidden = false
     @StateObject private var library = ProjectsLibraryStore.shared
+    @ObservedObject private var auth = AuthManager.shared
     @StateObject private var navigator = BotNavigator()
     @Environment(\.dismiss) private var dismiss
 
@@ -358,6 +359,18 @@ struct ProjectsListView: View {
     @ViewBuilder
     private var errors: some View {
         let noComputer = self.noComputer
+        if !auth.isSignedIn && !SampleWorkspace.isEnabled {
+            // Signed out: the normal sign-in prompt, never the error card.
+            FriendlyInlineStateView(
+                style: .empty,
+                icon: "person.crop.circle",
+                title: "Sign in to see your projects",
+                message: "Your projects live in your account.",
+                actionTitle: "Sign in",
+                action: { auth.isPresentingAuth = true }
+            )
+            .padding(.top, 8)
+        } else {
         let botError = (category == .all || category == .bot) && !noComputer ? library.botProjectsError : nil
         let codeError = (category == .all || category == .code || category == .design) && !noComputer ? library.workspaceProjectsError : nil
         let loadError = projectStore.loadError.flatMap { message in
@@ -386,6 +399,7 @@ struct ProjectsListView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 12)
                 .padding(.horizontal, 4)
+        }
         }
     }
 

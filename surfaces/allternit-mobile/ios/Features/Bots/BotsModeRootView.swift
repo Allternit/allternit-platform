@@ -243,6 +243,9 @@ struct BotsModeRootView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color("BgPrimary"))
+            // The launchpad owns the orb; without it the shell's orb line
+            // keeps the mode button on screen.
+            .safeAreaInset(edge: .bottom, spacing: 0) { ShellOrbLine() }
         } else {
             BotLaunchpadView(searchQuery: "")
         }

@@ -64,6 +64,11 @@ struct AllternitApp: App {
             LoginGateView(onSkipAuth: {
                 skipAuthRequested = true
             })
+            // Signed out (launch or sign-out): start from Home, never the
+            // last mode (a signed-out Bots/Code tab is a dead end).
+            .onAppear {
+                if modeStore.shellMode != .home { modeStore.setShellMode(.home) }
+            }
         }
     }
 

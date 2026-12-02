@@ -150,6 +150,11 @@ final class ProjectsLibraryStore: ObservableObject {
     }
 
     func loadBotProjects() async {
+        guard SampleWorkspace.isEnabled || AuthManager.shared.isSignedIn else {
+            botProjects = []
+            botProjectsError = nil
+            return
+        }
         do {
             botProjects = try await BotModeClient.shared.listBotProjects()
             botProjectsError = nil
@@ -243,6 +248,10 @@ final class ProjectsLibraryStore: ObservableObject {
     func loadWorkspaceProjects() async {
         // The sample workspace has none of these.
         guard !SampleWorkspace.isEnabled else { return }
+        guard AuthManager.shared.isSignedIn else {
+            workspaceProjectsError = nil
+            return
+        }
         do {
             let list: WorkspaceList = try await APIClient.shared.get(path: "project-workspaces")
             var code: [WorkspaceLibraryProject] = []
