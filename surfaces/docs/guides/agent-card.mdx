@@ -51,6 +51,8 @@ Every chat has the chips, so you can see and change how a chat works even with n
 - **A plain chat** shows two: runtime (Allternit unless the chat runs on another runtime) and brain (the model picker).
 - **The Code composer** shows the same two chips, with the Coding runtimes listed first.
 
+The chips open the same tile sheet as the [runtime and brain selector](/guides/runtimes#the-runtime-and-brain-selector): every runtime as a logo tile, a not-ready tile runs its own action, and **Done** closes it. In a Code session held by a Gizzi terminal the chip shows the terminal's model, and a pick switches it (**Switching…** until confirmed). Claude Code and Codex panes stay read-only.
+
 Picking another runtime starts a new chat (or Code session) on it and carries over what you had typed. Allternit never quietly falls back to another runtime. If the runtime can't start, the list stays open with one line and a button:
 
 | What's wrong | What you see |
