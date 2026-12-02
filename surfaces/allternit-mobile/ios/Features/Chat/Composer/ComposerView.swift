@@ -23,9 +23,9 @@ enum ComposerDeckVariant: Equatable {
 private let launchDeckFoldedKey = "allternit.composer.launchDeckFolded"
 
 /// The phone composer (web ChatComposer, phone branch): one quiet card — the
-/// text line on top, then a hairline and the controls row (+ · permissions ·
-/// model · voice/send) — with the Agent mode ▾ | Plugins ▾ | Artifacts ▾
-/// band tucked behind its bottom edge.
+/// text line on top, then the controls row (+ · tools · voice/send) — with
+/// the Desktop deck: "◆ Agent mode ⌃ · details | ⊞ Templates ⌃" in the tray
+/// under the card and, in a bot session, the tabs tray above it (item 64).
 struct ComposerView: View {
     @Binding var inputText: String
     /// The text after a typed "@" (nil = no @ at the caret): drives the @ picker.
@@ -87,6 +87,9 @@ struct ComposerView: View {
     var artifactKind: ArtifactStudioKind? = nil
     /// Artifacts ▾ → All artifacts, in an artifact session.
     var onAllArtifacts: (() -> Void)? = nil
+    /// The deck's Templates ⌃ on a host with its own gallery (Bots home: the
+    /// bot templates marketplace). Nil = the mode's templates in a sheet.
+    var onTemplates: (() -> Void)? = nil
     /// "Run on my phone" (chat ⋯ menu, or the + sheet when the host has no
     /// ⋯ menu), and the "On <phone>" chip while armed.
     var allowsPhoneRun: Bool = false
@@ -125,9 +128,10 @@ struct ComposerView: View {
     @Environment(\.openURL) private var openURL
     /// The In-App Purchase sheet, where the App Store sells plans.
     @State private var isStoreSheetPresented = false
-    /// A chat thread's (compact) tools start folded; the sliders button
-    /// opens the band.
-    @State private var deckFolded = true
+    /// A chat thread's (compact) deck: open at rest like Desktop's
+    /// (deck-open.ts, item 64); the sliders button or a swipe down folds it,
+    /// and the choice is remembered on this device.
+    @State private var deckFolded = UserDefaults.standard.bool(forKey: deckFoldedDefaultsKey)
     /// The launch composers (Home, Bots: `.full`) show the strip at rest, like
     /// Desktop's ComposerDeck (deck-open.ts: open at rest, folded only by the
     /// person's choice). Item 61: since 8492ecc1c every deck started folded,
@@ -136,9 +140,6 @@ struct ComposerView: View {
     @State private var launchDeckFolded = UserDefaults.standard.bool(forKey: launchDeckFoldedKey)
     /// The Runtime·Brain chip's width: the gap it leaves in the top border.
     @State private var chipWidth: CGFloat = 0
-    /// The card's drawn height, for the rest pill's shorter corner reach
-    /// (DeckTuck). Unknown (tall) until the first layout.
-    @State private var cardHeight: CGFloat = .infinity
     /// One of the deck's sheets is up: keeps the band open under it.
     @State private var deckSheetActive = false
     /// Dictation (C3): the mic left of the voice button.
@@ -303,7 +304,7 @@ struct ComposerView: View {
                 ComposerDeckBand(
                     variant: deck, inputText: $inputText, sessionKind: artifactKind,
                     onAllArtifacts: onAllArtifacts, onSheetActive: { deckSheetActive = $0 },
-                    cardRadius: cardRadius, cardHeight: cardHeight, border: trayBorder
+                    onTemplates: onTemplates, border: trayBorder
                 )
                     .zIndex(0)
                     // With no tab while open, VoiceOver folds it from here.
@@ -406,9 +407,9 @@ struct ComposerView: View {
     /// Rest = one pill; focused, drafting, attached or recording = the open
     /// card (chips line, text, then the controls row).
     private var isExpanded: Bool {
-        // A thread's band opens the card; the launch strip (open at rest)
-        // sits under the rest pill instead, so the calm pill stays.
-        isFocused || hasDraft || attachedStore.attached != nil || dictation.isRecording || isStreaming || dictation.errorMessage != nil || ((deckBandOpen || forcedDeckOpen) && deck == .compact && !isTerminal)
+        // The deck (open at rest on every composer) sits under the rest pill,
+        // so the calm pill stays until focus or a draft opens the card.
+        isFocused || hasDraft || attachedStore.attached != nil || dictation.isRecording || isStreaming || dictation.errorMessage != nil
     }
 
     /// Tokens that sit at the start of the text (I17): the Turn on toggles
@@ -523,12 +524,11 @@ struct ComposerView: View {
                     .padding(.horizontal, 8)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
-        // Fill, continuous corners, border (touch keeps the quiet border,
-        // hardware focus gets a visible cue) and shadow. A joined tray's edge
-        // has no border line, and no shadow falls across the join.
+        // Fill, corners, a full border (touch keeps the quiet border,
+        // hardware focus gets a visible cue) and shadow. With a deck showing
+        // the card keeps its whole border and drops the shadow (item 64).
         .modifier(ComposerCardChrome(
-            radius: cardRadius, join: deckJoin, height: cardHeight,
+            radius: cardRadius, decked: decked,
             border: keyboardFocused ? Color("TextPrimary") : trayBorder,
             lineWidth: keyboardFocused ? 2 : 1, dash: isTerminal ? [4, 4] : [],
             gapWidth: isTerminal ? 0 : chipWidth, gapTrailingInset: chipInset
@@ -566,9 +566,14 @@ struct ComposerView: View {
         deck != .none && !isTerminal && (deckBandOpen || forcedDeckOpen)
     }
 
-    /// The card's live corner radius: open 22, rest pill 26, square on the
-    /// terminal. The trays tuck under it from this (DeckTuck).
-    private var cardRadius: CGFloat { isTerminal ? 0 : (isExpanded ? 22 : 26) }
+    /// The card's corner radius: 18 wherever a deck shows (Desktop
+    /// --composer-card-radius, item 64), else open 22 / rest pill 26; square
+    /// on the terminal.
+    private var cardRadius: CGFloat {
+        if isTerminal { return 0 }
+        if decked { return DeckGeometry.radius }
+        return isExpanded ? 22 : 26
+    }
 
     /// Room in the card's frame above its drawn top edge, for the chip.
     private var cardTopInset: CGFloat { isTerminal ? 0 : 10 }
@@ -582,17 +587,14 @@ struct ComposerView: View {
         return deckBandOpen || forcedDeckOpen
     }
 
-    /// The edges of the card a tray is joined to right now.
-    private var deckJoin: DeckJoin {
-        var join: DeckJoin = []
-        if topDeck != nil || launchModeTrayOpen { join.insert(.top) }
-        if trayOpen { join.insert(.bottom) }
-        return join
+    /// A tray shows above or below the card right now.
+    private var decked: Bool {
+        !isTerminal && (topDeck != nil || launchModeTrayOpen || trayOpen)
     }
 
-    /// The tray above the card, sized from the card's live radius and height.
+    /// The tray above the card, tucked behind its top edge.
     private func topTray<Content: View>(@ViewBuilder _ content: @escaping () -> Content) -> some View {
-        ComposerTopDeckTray(cardRadius: cardRadius, cardHeight: cardHeight, cardInset: cardTopInset,
+        ComposerTopDeckTray(cardInset: cardTopInset,
                             chipClearance: isTerminal ? 0 : chipRise + 2,
                             border: trayBorder, content: content)
             .zIndex(0)

@@ -435,28 +435,33 @@ struct BotChatSessionView: View {
         return "Thread"
     }
 
-    /// The thread's tabs (BotThreadTopDeck, phone: labels only), in the
-    /// tray above the composer card.
+    /// The thread's tabs (Desktop BotThreadTopDeck, item 64), in the tray
+    /// above the composer card: the open thread · Threads · Tasks · Bot, each
+    /// with its icon, 13 pt, 2 pt apart.
     private var deck: some View {
         let waiting = store.waitingCount(for: bot.id)
         return HStack(spacing: 2) {
-            deckButton(.thread, label: deckThreadName, truncates: true)
-            deckButton(.threads, label: "Threads", dot: waiting > 0 ? waiting : nil)
-            deckButton(.tasks, label: "Tasks", meta: thread?.progressLabel)
-            deckButton(.bot, label: "Bot")
+            deckButton(.thread, label: deckThreadName, icon: { Image(systemName: "bubble.left") }, truncates: true)
+            deckButton(.threads, label: "Threads", icon: { Image(systemName: "bubble.left.and.bubble.right") },
+                       dot: waiting > 0 ? waiting : nil)
+            deckButton(.tasks, label: "Tasks", icon: { Image(systemName: "checklist") }, meta: thread?.progressLabel)
+            deckButton(.bot, label: "Bot", icon: { DeckBotGlyph() })
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Bot thread")
     }
 
-    private func deckButton(_ tab: DeckTab, label: String, truncates: Bool = false,
-                            meta: String? = nil, dot: Int? = nil) -> some View {
+    private func deckButton<Icon: View>(_ tab: DeckTab, label: String, @ViewBuilder icon: () -> Icon,
+                                        truncates: Bool = false, meta: String? = nil, dot: Int? = nil) -> some View {
         let on = deckTab == tab
         return Button { deckTab = tab } label: {
             HStack(spacing: 6) {
+                icon()
+                    .font(.system(size: 12, weight: on ? .semibold : .regular))
+                    .frame(width: 14, height: 14)
+                    .accessibilityHidden(true)
                 Text(label)
-                    .font(.system(size: 12.5, weight: on ? .semibold : .regular))
-                    .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                    .font(.system(size: 13, weight: on ? .semibold : .regular))
                     .lineLimit(1)
                     .frame(maxWidth: truncates ? 96 : nil)
                     .fixedSize(horizontal: !truncates, vertical: false)
@@ -470,9 +475,10 @@ struct BotChatSessionView: View {
                         .accessibilityLabel("\(dot) waiting on you")
                 }
             }
+            .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .frame(minHeight: 32)
+            .frame(minHeight: 28)
             .background(RoundedRectangle(cornerRadius: 8).fill(on ? Color("BorderStrong") : .clear))
             .contentShape(Rectangle())
         }
@@ -723,6 +729,26 @@ struct KeepsSwipeBack: UIViewControllerRepresentable {
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             (navigationController?.viewControllers.count ?? 0) > 1
+        }
+    }
+}
+
+/// The Bot tab's robot (Desktop Phosphor Robot): a rounded head with two
+/// eyes and an antenna, drawn in the text colour. SF Symbols has no robot.
+private struct DeckBotGlyph: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let head = CGRect(x: w * 0.1, y: h * 0.3, width: w * 0.8, height: h * 0.62)
+            ctx.stroke(Path(roundedRect: head, cornerRadius: w * 0.16), with: .foreground, lineWidth: 1.1)
+            var antenna = Path()
+            antenna.move(to: CGPoint(x: w / 2, y: head.minY))
+            antenna.addLine(to: CGPoint(x: w / 2, y: h * 0.1))
+            ctx.stroke(antenna, with: .foreground, lineWidth: 1.1)
+            let eye = w * 0.14
+            for x in [w * 0.35, w * 0.65] {
+                ctx.fill(Path(ellipseIn: CGRect(x: x - eye / 2, y: head.midY - eye / 2, width: eye, height: eye)), with: .foreground)
+            }
         }
     }
 }
