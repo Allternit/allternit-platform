@@ -369,6 +369,7 @@ import { useRateLimitWarningNotification } from './../hooks/notifs/useRateLimitW
 import { useDeprecationWarningNotification } from './../hooks/notifs/useDeprecationWarningNotification.tsx';
 import { useNpmDeprecationNotification } from './../hooks/notifs/useNpmDeprecationNotification.tsx';
 import { useSkillGrowthNotification } from '../hooks/notifs/useSkillGrowthNotification.js';
+import { useReadyInboxNotification } from '../hooks/notifs/useReadyInboxNotification.js';
 import { useIDEStatusIndicator } from './../hooks/notifs/useIDEStatusIndicator.tsx';
 import { useModelMigrationNotifications } from './../hooks/notifs/useModelMigrationNotifications.tsx';
 import { useCanSwitchToExistingSubscription } from './../hooks/notifs/useCanSwitchToExistingSubscription.tsx';
@@ -900,6 +901,7 @@ export function REPL({
   useDeprecationWarningNotification(mainLoopModel);
   useNpmDeprecationNotification();
   useSkillGrowthNotification();
+  useReadyInboxNotification();
   useAntOrgWarningNotification();
   useInstallMessages();
   useChromeExtensionNotification();
