@@ -226,8 +226,8 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
 
     val deckRow: @Composable () -> Unit = {
         val waiting = store.waitingCount(bot.id)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            DeckButton(if (isMainChat) "Main chat" else thread?.displayTitle?.takeIf { it.isNotEmpty() } ?: "Thread", deck == DeckTab.Thread, "botDeckThread", DesignR.drawable.ph_chat_circle) { deck = DeckTab.Thread; if (sessionId == null) scope.launch { resolve() } }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            DeckButton(if (isMainChat) "Main chat" else thread?.displayTitle?.takeIf { it.isNotEmpty() } ?: "Thread", deck == DeckTab.Thread, "botDeckThread", DesignR.drawable.ph_chat_circle, modifier = Modifier.weight(1f, fill = false).widthIn(min = 60.dp)) { deck = DeckTab.Thread; if (sessionId == null) scope.launch { resolve() } }
             DeckButton("Threads", deck == DeckTab.Threads, "botDeckThreads", DesignR.drawable.ph_chats_circle, dot = waiting > 0) { deck = DeckTab.Threads }
             DeckButton("Tasks", deck == DeckTab.Tasks, "botDeckTasks", DesignR.drawable.ph_list_checks, meta = thread?.progressLabel) { deck = DeckTab.Tasks }
             DeckButton("Bot", deck == DeckTab.Bot, "botDeckBot", DesignR.drawable.ph_user_circle) { deck = DeckTab.Bot }
@@ -390,17 +390,17 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
 }
 
 @Composable
-private fun DeckButton(label: String, on: Boolean, testTag: String, icon: Int, meta: String? = null, dot: Boolean = false, onClick: () -> Unit) {
+private fun DeckButton(label: String, on: Boolean, testTag: String, icon: Int, meta: String? = null, dot: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     // Desktop top deck: icon + 13sp label, no pill; the open tab reads in the primary colour.
     Row(
-        Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).testTag(testTag)
+        modifier.clip(RoundedCornerShape(8.dp)).testTag(testTag)
             .clickable(role = Role.Tab) { Haptics.perform(view, Haptics.Kind.Tap); onClick() }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = if (on) c.textPrimary else c.textSecondary, modifier = Modifier.size(14.dp))
-        Text(label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
+        Text(label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         meta?.let { Text(it, color = c.textTertiary, fontSize = 11.5.sp) }
         if (dot) Dot(AllternitStatic.StatusWarning, 6.dp)
     }

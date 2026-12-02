@@ -354,7 +354,9 @@ internal fun Composer(
             runCatching { inputFocus.requestFocus() }
         }
     }
-    var deckFolded by remember { mutableStateOf(false) }
+    // The deck starts folded and the choice is remembered per host (bot / launch / chat); v2 drops stale open values.
+    val deckHost = if (topDeck != null) "bot" else if (deck == ComposerDeck.Full) "launch" else "chat"
+    var deckFolded by remember(deckHost) { mutableStateOf(prefs.getBoolean("composer.deckFolded.v2.$deckHost", true)) }
     val bannerDismissal = com.allternit.core.design.rememberComputerBannerDismissed(noComputer)
     val chipDismissed = bannerDismissal.dismissed
     var agentMode by rememberSaveable { mutableStateOf<String?>(null) }
@@ -392,6 +394,7 @@ internal fun Composer(
     fun setDeckFolded(folded: Boolean) {
         Haptics.perform(view, Haptics.Kind.Tap)
         deckFolded = folded
+        prefs.edit().putBoolean("composer.deckFolded.v2.$deckHost", folded).apply()
     }
 
     val placeholders = when {
@@ -657,11 +660,11 @@ internal fun Composer(
         val cardBorderColor = if (focused && inputMode.inputMode == InputMode.Keyboard) c.borderStrong else c.borderSubtle
         // The card is a full rounded card with a full border; the tray halves sit behind it (Desktop ComposerDeck).
         val cardShape = RoundedCornerShape(cardCorner.dp)
-        if (deckOpen && topDeck != null) DeckTopTray(cardCorner = cardCorner, content = topDeck)
+        if (deck != ComposerDeck.None && topDeck != null) DeckTopTray(cardCorner = cardCorner, content = topDeck)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(if (deckOpen) 0.dp else 2.dp, cardShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
+                .shadow(if (deckOpen || topDeck != null) 0.dp else 2.dp, cardShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
                 .background(c.bgPanel, cardShape)
                 .border(BorderStroke(1.dp, cardBorderColor), cardShape)
                 .zIndex(1f)
@@ -1066,7 +1069,7 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
 private fun DeckBand(
     /** With no tab while open, TalkBack folds the band from here (iOS accessibilityAction "Hide tools"). */
     onHide: () -> Unit,
-    /** The Home full composer: 42 showing and a 16 inset (else 34 and 12). */
+    /** The Home full composer: a 16 inset (else 12). Both decks show the same DeckVisible. */
     full: Boolean,
     /** The live card corner in dp; the band's tuck derives from it. */
     cardCorner: Int,
@@ -1097,11 +1100,11 @@ private fun DeckBand(
             .clip(shape)
             .background(c.bgPanel)
             .drawBehindOutline(border, 18.dp)
-            .heightIn(min = tuck.dp + (if (full) 42.dp else 34.dp))
-            .padding(start = inset, end = inset, top = tuck.dp + 8.dp)
+            .height(tuck.dp + DeckVisible)
+            .padding(start = inset, end = inset, top = tuck.dp)
             .semantics { customActions = listOf(CustomAccessibilityAction("Hide tools") { onHide(); true }) }
             .testTag("composerDeck"),
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (shown != null) {
@@ -1182,12 +1185,19 @@ private fun DeckTopTray(cardCorner: Int, content: @Composable () -> Unit) {
             .clip(shape)
             .background(c.bgPanel)
             .drawBehindTopOutline(c.borderSubtle, 18.dp)
-            .heightIn(min = tuck.dp + 38.dp)
-            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = tuck.dp + 6.dp)
+            .height(tuck.dp + DeckVisible)
+            // The tab row sits above the model chip, which rises 12 dp over the card's top edge.
+            .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = tuck.dp + DeckChipRise)
             .testTag("composerTopDeck"),
         contentAlignment = Alignment.CenterStart,
     ) { content() }
 }
+
+/** The one visible height of both tray halves (iOS DeckGeometry.visible); the tuck sits behind the card on top of it. */
+internal val DeckVisible = 40.dp
+
+/** How far the model chip rises over the card's top edge; the top tabs clear it. */
+private val DeckChipRise = 14.dp
 
 /** Opens the popup above its anchor (the chip), kept inside the window. */
 private object DeckMenuUp : androidx.compose.ui.window.PopupPositionProvider {
