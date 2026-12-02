@@ -1,6 +1,7 @@
 package com.allternit.feature.automation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -112,11 +113,12 @@ private enum class TaskTab(val label: String, val type: TaskType?, val icon: Int
     Loops("Loops", TaskType.Loop, DesignR.drawable.ph_repeat),
     Heartbeats("Agent Heartbeats", TaskType.Heartbeat, DesignR.drawable.ph_cpu),
 }
-/** View is one button that cycles List, Grid, Calendar. */
-internal enum class RoutinesView(val label: String) { List("List"), Grid("Grid"), Calendar("Calendar") }
+/** FEEDBACK 48: View is one button that cycles List, Grid, Deck, Graph, Calendar (iOS AutomationTasksPhoneView). */
+internal enum class RoutinesView(val label: String) { List("List"), Grid("Grid"), Deck("Deck"), Graph("Graph"), Calendar("Calendar") }
 private enum class TaskSort(val label: String) { Date("Date"), Name("Name"), Type("Type") }
 
-private const val PAGE_TITLE = "Automation"
+/** FEEDBACK 48: the dot-word title reads AUTOMATION TASKS again. */
+private const val PAGE_TITLE = "Automation Tasks"
 private const val HEADER_HEIGHT = 52
 
 /** The drawer's Automation Tasks row (iOS AutomationTasksPhoneView; the Scheduled / Board pair is iOS's Tasks bar). */
@@ -162,7 +164,6 @@ fun AutomationRoot(host: AutomationHost) {
     val titleLines = remember { wrapLines(PAGE_TITLE).size }
     val titleHeight = (titleLines * DockSpec.BH + (titleLines - 1) * 0.36f * DockSpec.BH).dp
     val newTask = { slotCron = null; creating = true }
-    val listMode = view != RoutinesView.Calendar || tab == TaskTab.Goals
 
     Box(Modifier.fillMaxSize().background(c.bgPrimary).testTag("automationHub")) {
         PullToRefreshBox(
@@ -209,10 +210,16 @@ fun AutomationRoot(host: AutomationHost) {
                             store.noComputer -> item("noComputerEmpty") { NoTasksBox(null, null, null) }
                             store.error != null && store.tasks.isEmpty() -> item("error") { ErrorState("Couldn't load your automations", store.error.orEmpty(), { scope.launch { store.load() } }) }
                             tab == TaskTab.Heartbeats && view == RoutinesView.List -> item("heartbeats") { Box(Modifier.fillParentMaxHeight()) { HeartbeatsTab(store, hbAgent) { hbAgent = it } } }
+                            view == RoutinesView.Graph -> item("graph") {
+                                Box(Modifier.fillParentMaxHeight()) {
+                                    AutomationGraph(store, if (tab == TaskTab.Goals) shown else shown.filter { it.type != TaskType.Goal }, all = tab == TaskTab.All, onOpen = { selected = it })
+                                }
+                            }
                             view == RoutinesView.Calendar && tab != TaskTab.Goals -> item("calendar") { Box(Modifier.fillParentMaxHeight()) { AutomationCalendar(store, shown.filter { it.type != TaskType.Goal }, onOpen = { selected = it }, onNewAt = { cron -> slotCron = cron; creating = true }) } }
                             shown.isEmpty() -> item("empty") { NoTasksBox(tab.type, query.ifBlank { null }, newTask) }
                             else -> {
-                                if (view == RoutinesView.Grid) items(shown.chunked(2), key = { row -> row.first().key }) { row ->
+                                if (view == RoutinesView.Deck) item("deck") { TaskDeck(store, shown, onOpen = { selected = it }) }
+                                else if (view == RoutinesView.Grid) items(shown.chunked(2), key = { row -> row.first().key }) { row ->
                                     Row(Modifier.padding(horizontal = 14.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         row.forEach { t -> Box(Modifier.weight(1f)) { TaskCard(store, t, onOpen = { selected = t }) } }
                                         if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -446,15 +453,17 @@ internal fun AutomationTaskDetailSheet(store: AutomationStore, t: AutoTask, onCl
     }
 }
 
-/** SPEC batch 2: View is one button; each tap cycles List, Grid, Calendar and the icon shows the next layout. */
+/** FEEDBACK 48 (PLAN-1130 decision 3): one button; each tap cycles List, Grid, Deck, Graph, Calendar, and its icon shows the CURRENT layout. */
 @Composable
 private fun AutoViewButton(selected: RoutinesView, onPick: (RoutinesView) -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val next = RoutinesView.entries[(selected.ordinal + 1) % RoutinesView.entries.size]
-    val icon = when (next) {
+    val icon = when (selected) {
+        RoutinesView.List -> DesignR.drawable.ph_list_bullets
         RoutinesView.Grid -> DesignR.drawable.ph_squares_four
+        RoutinesView.Deck -> DesignR.drawable.ph_columns
+        RoutinesView.Graph -> DesignR.drawable.ph_graph
         RoutinesView.Calendar -> DesignR.drawable.ph_calendar_blank
-        RoutinesView.List -> DesignR.drawable.ph_list
     }
     Box(
         Modifier.size(44.dp).testTag("automationViewCycle")
@@ -462,7 +471,89 @@ private fun AutoViewButton(selected: RoutinesView, onPick: (RoutinesView) -> Uni
                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                 onPick(next)
             }
-            .semantics { contentDescription = "Show as ${next.label.lowercase()}" },
+            .semantics { contentDescription = "Layout: ${selected.label}. Show as ${next.label.lowercase()}" },
         contentAlignment = Alignment.Center,
     ) { Icon(painterResource(icon), null, tint = AllternitTheme.colors.textPrimary, modifier = Modifier.size(20.dp)) }
+}
+
+/** The type's mark glyph (iOS TaskTab.icon). */
+private fun typeIcon(type: TaskType): Int = when (type) {
+    TaskType.Goal -> DesignR.drawable.ph_target
+    TaskType.Routine -> DesignR.drawable.ph_clock
+    TaskType.Loop -> DesignR.drawable.ph_repeat
+    TaskType.Heartbeat -> DesignR.drawable.ph_cpu
+}
+
+/**
+ * FEEDBACK 48 Deck (PLAN-1130 decisions 1 + 3): paged task cards, w = min(screen - 64, 320), h = round(w * 1.2).
+ * Each card: a 28 dp mark, the name (16 sp semibold, 2 lines), a status pill, the schedule, next run, last result,
+ * and Run now / Pause through the store's existing actions. A tap opens the task's detail sheet.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TaskDeck(store: AutomationStore, tasks: List<AutoTask>, onOpen: (AutoTask) -> Unit) {
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val w = minOf(screenW - 64, 320)
+    val h = kotlin.math.round(w * 1.2f).toInt()
+    val pager = androidx.compose.foundation.pager.rememberPagerState { tasks.size }
+    androidx.compose.foundation.pager.HorizontalPager(
+        state = pager,
+        pageSize = androidx.compose.foundation.pager.PageSize.Fixed(w.dp),
+        pageSpacing = 12.dp,
+        contentPadding = PaddingValues(horizontal = ((screenW - w) / 2).coerceAtLeast(16).dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("automationDeck"),
+        key = { tasks[it].key },
+    ) { i -> DeckCard(store, tasks[i], Modifier.size(w.dp, h.dp)) { onOpen(tasks[i]) } }
+}
+
+@Composable
+private fun DeckCard(store: AutomationStore, t: AutoTask, modifier: Modifier, onOpen: () -> Unit) {
+    val c = AllternitTheme.colors
+    val scope = rememberCoroutineScope()
+    val live = store.live[t.id]
+    val running = t.key in store.runningKeys || live?.running == true
+    val mark = markColor(t.type)
+    val shape = RoundedCornerShape(18.dp)
+    val status = when {
+        running -> "running"
+        !t.isActive -> "paused"
+        else -> t.status.ifBlank { "active" }
+    }
+    val statusText = when (status) { "running" -> "Running"; "paused" -> "Paused"; "active" -> if (t.type == TaskType.Goal) "Active" else "Scheduled"; else -> status.replaceFirstChar { it.uppercase() } }
+    Column(
+        modifier.clip(shape).background(c.bgPrimary).border(1.dp, c.borderSubtle, shape).testTag("automationDeckCard_${t.id}")
+            .clickable(role = Role.Button, onClickLabel = "Open ${displayName(t.name)}", onClick = onOpen).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(mark.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(typeIcon(t.type)), null, tint = mark, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.clip(CircleShape).background(stateColor(status).copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 3.dp).testTag("automationDeckStatus_${t.id}")) {
+                Text(statusText, color = stateColor(status), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        Text(displayName(t.name), color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (t.type == TaskType.Goal) {
+            LinearProgressIndicator(progress = { ((t.progress ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = c.accentCode, trackColor = c.borderSubtle)
+            Text(listOfNotNull("${(t.progress ?: 0.0).toInt()}%", t.targetDate?.let { "by $it" }).joinToString(" · "), color = c.textSecondary, fontSize = 13.sp)
+        } else {
+            Text(CronWords.of(t), color = c.textSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val next = if (live?.running == true) "Running · " + (live.steps.lastOrNull() ?: "starting") else CronWords.nextLabel(t.nextRunAt)?.let { "Next $it" } ?: "No run scheduled"
+            Text(next, color = if (live?.running == true) stateColor("running") else c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val last = t.runs.firstOrNull()
+            Text(
+                if (last == null) "No runs yet" else "Last run: " + last.status.replaceFirstChar { it.uppercase() } + (parseTime(last.startedAt).takeIf { it > 0 }?.let { " · " + relativeTime(it) } ?: ""),
+                color = if (last == null) c.textTertiary else stateColor(last.status), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (t.runs.isNotEmpty()) RunStrip(t.runs)
+        }
+        Spacer(Modifier.weight(1f))
+        store.botName(t.agentId)?.let { Text("by $it", color = c.textTertiary, fontSize = 12.sp, maxLines = 1) }
+        if (t.canRun) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionPill(if (t.key in store.runningKeys) "Running…" else "Run now", "automationDeckRun_${t.id}", filled = true, enabled = t.isActive && t.key !in store.runningKeys) { scope.launch { store.runNow(t) } }
+            ActionPill(if (t.isActive) "Pause" else "Resume", "automationDeckToggle_${t.id}") { scope.launch { store.toggle(t) } }
+        }
+    }
 }
