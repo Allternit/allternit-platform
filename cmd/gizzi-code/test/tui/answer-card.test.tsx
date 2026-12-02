@@ -8,7 +8,11 @@ import {
   allowSummary,
   barLines,
   keyedActions,
+  cardHint,
+  mutationAsReply,
+  newestActionCard,
   parseActionCard,
+  transcriptKey,
   readyLine,
   shouldShowReady,
 } from "../../src/cli/ui/ink-app/components/answerCardModel"
@@ -78,5 +82,41 @@ describe("card", () => {
     expect(out).toContain("ALT-218 has no owner.")
     expect(out).toContain("[1] Apply")
     expect(out).toContain("[o] Open in Allternit")
+  })
+})
+
+describe("transcript keys", () => {
+  const mk = (actions: unknown[], app?: unknown) =>
+    parseActionCard("openui", JSON.stringify({ version: 1, template: "quick-answer", title: "t", data: { text: "x" }, actions, app }))!
+  const msg = (card: string) => ({ type: "assistant", message: { content: [{ type: "text", text: "```openui\n" + card + "\n```" }] } })
+  const reply = { id: "r", label: "Ask Dana", role: "edit", kind: "reply" }
+  const mut = { id: "m", label: "Apply", role: "primary", kind: "mutation", serverId: "linear", tool: "update_issue" }
+  const inbox = { id: "l", label: "Later", role: "later", kind: "inbox" }
+
+  test("keys are ignored while the prompt has text", () => {
+    const card = mk([mut, reply])
+    expect(transcriptKey(card, "1", "hel", undefined).kind).toBe("ignore")
+    expect(transcriptKey(card, "2", "x", undefined).kind).toBe("ignore")
+    expect(transcriptKey(card, "1", "", undefined).kind).toBe("confirm")
+  })
+  test("reply submits the label; mutation asks y/n then submits mutationAsReply; n cancels", () => {
+    const card = mk([mut, reply])
+    expect(transcriptKey(card, "2", "", undefined)).toEqual({ kind: "submit", text: "Ask Dana" })
+    const pending = (transcriptKey(card, "1", "", undefined) as any).action
+    expect(transcriptKey(card, "y", "", pending)).toEqual({ kind: "submit", text: mutationAsReply(pending) })
+    expect(transcriptKey(card, "n", "", pending).kind).toBe("cancel")
+    expect(transcriptKey(card, "y", "typed", pending).kind).toBe("ignore")
+  })
+  test("o opens only with an app region; inbox actions are hidden from the transcript", () => {
+    const withApp = mk([reply], { serverId: "linear", resourceUri: "ui://x", title: "B" })
+    expect(transcriptKey(withApp, "o", "", undefined)).toEqual({ kind: "open", url: "https://ai.allternit.com" })
+    expect(transcriptKey(mk([reply]), "o", "", undefined).kind).toBe("ignore")
+    const card = newestActionCard([msg(JSON.stringify({ version: 1, template: "quick-answer", title: "t", data: { text: "x" }, actions: [inbox, reply] }))])!
+    expect(card.actions!.map(a => a.id)).toEqual(["r"])
+    expect(transcriptKey(card, "2", "", undefined).kind).toBe("ignore")
+  })
+  test("hint reads press 1–N (empty prompt)", () => {
+    expect(cardHint(mk([mut, reply]))).toBe("press 1–2 (empty prompt)")
+    expect(cardHint(mk([reply]))).toBe("press 1 (empty prompt)")
   })
 })

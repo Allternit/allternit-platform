@@ -121,3 +121,59 @@ export function parseActionCard(lang: string | undefined, code: string): AnswerE
   if (!answer || answer.template === 'writing') return undefined
   return answer.actions?.length || answer.answerLine || answer.app ? answer : undefined
 }
+
+/** Transcript cards have no inbox item, so `inbox` actions are hidden there (numbering follows the filtered list). */
+export function transcriptCard(card: AnswerEnvelope): AnswerEnvelope {
+  const actions = card.actions?.filter(a => a.kind !== 'inbox')
+  return { ...card, actions: actions?.length ? actions : undefined } as AnswerEnvelope
+}
+
+/** The newest action card in the transcript (the last assistant text holding one), already filtered for the transcript. */
+export function newestActionCard(messages: readonly any[]): AnswerEnvelope | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m?.type !== 'assistant') continue
+    const content = m.message?.content
+    const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map((b: any) => (b?.type === 'text' ? b.text : '')).join('\n') : ''
+    let found: AnswerEnvelope | undefined
+    for (const match of text.matchAll(/```openui[^\n]*\n([\s\S]*?)```/g)) {
+      const card = parseActionCard('openui', match[1]!)
+      if (card) found = transcriptCard(card)
+    }
+    if (found) return found
+  }
+  return undefined
+}
+
+export type CardKeyResult =
+  | { kind: 'ignore' }
+  | { kind: 'open'; url: string }
+  | { kind: 'submit'; text: string }
+  | { kind: 'confirm'; action: AnswerAction }
+  | { kind: 'cancel' }
+
+/**
+ * What a single key does to the newest transcript card. Nothing happens unless the prompt is empty
+ * (typing is never captured). `pending` is a mutation waiting on its y/n.
+ */
+export function transcriptKey(card: AnswerEnvelope | undefined, input: string, promptValue: string, pending: AnswerAction | undefined, webUrl = DEFAULT_WEB_URL): CardKeyResult {
+  if (!card || promptValue !== '' || input.length !== 1) return { kind: 'ignore' }
+  if (pending) {
+    if (input === 'y') return { kind: 'submit', text: mutationAsReply(pending) }
+    if (input === 'n') return { kind: 'cancel' }
+    return { kind: 'ignore' }
+  }
+  if (input === 'o' && card.app) return { kind: 'open', url: webUrl }
+  const action = actionForKey(card.actions, input)
+  if (!action) return { kind: 'ignore' }
+  if (action.kind === 'reply') return { kind: 'submit', text: action.label }
+  if (action.kind === 'mutation') return { kind: 'confirm', action }
+  return { kind: 'ignore' }
+}
+
+/** The one-line hint under the newest card: `press 1–N (empty prompt)`. */
+export function cardHint(card: AnswerEnvelope | undefined): string | null {
+  const n = keyedActions(card?.actions).length
+  if (!n) return null
+  return `press ${n === 1 ? '1' : `1–${n}`}${card?.app ? ', o' : ''} (empty prompt)`
+}

@@ -8,7 +8,7 @@ import { configureMarked, formatToken } from '../utils/markdown';
 import { stripPromptXMLTags } from '../utils/syntheticMessages.js';
 import { MarkdownTable } from './MarkdownTable';
 import { parseWritingDraft, WritingDraft } from '../tools/LookupTool/WritingDraft';
-import { parseActionCard } from './answerCardModel';
+import { parseActionCard, transcriptCard } from './answerCardModel';
 import { AnswerCardBox } from './AnswerCardBox';
 // TODO(types): Ansi is still a compiler artifact whose memo-wrapped props
 // don't typecheck; cast to the Props shape it actually accepts at runtime.
@@ -132,7 +132,7 @@ function MarkdownBody(t0) {
       } else if (token.type === "code" && (card = parseActionCard((token as Tokens.Code).lang, (token as Tokens.Code).text))) {
         // An openui fence whose envelope carries actions / answerLine / app draws as a box card with its number keys listed.
         flushNonTableContent();
-        elements.push(<AnswerCardBox key={elements.length} card={card} interactive={false} />);
+        elements.push(<AnswerCardBox key={elements.length} card={transcriptCard(card)} interactive={false} />);
       } else {
         nonTableContent = nonTableContent + formatToken(token, theme, 0, null, null, highlight);
         nonTableContent;
