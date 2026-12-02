@@ -94,6 +94,75 @@ Every inbound webhook (provider webhooks, and the cloud relays for the shared Sl
 ¹ The shared Slack app has no replay, but Allternit's cloud queues Slack events while the runtime is offline and delivers them when it comes back (retries with backoff, given up after a fixed window).
 ² SMS sends files as links to the owner's cloud storage.
 
+## Cards
+
+A reply that holds an [answer envelope](/reference/answer-template-contract#app-answer-line-and-actions) in its `openui` fence can go out as a native card. The gateway decides per send; the text fallback is always available.
+
+### Card capability
+
+`ChannelTransport` has three card hooks. Their defaults are text only, so an adapter that doesn't implement them behaves as before, and the compiler is never started for it.
+
+| Hook | What it does |
+|---|---|
+| `card_support()` | Says whether the adapter can post a card, and whether it can edit one. |
+| `post_card(...)` | Posts the compiled card and returns the platform message id as `remote_id`. |
+| `update_card(...)` | Edits the card in place with a new render. |
+
+`send()` and `post_reply()` post the card when the adapter, the provider's card pref and the compiler all allow. If the platform refuses the card, they send the text instead. They store a `channel_cards` row with the platform message id, and `channel.message.sent` carries `cardId`. `deliver_card_update()` edits the card, or posts a follow-up message on an adapter that can't edit (WhatsApp). `card_by_message`, `card_by_id` and `save_render` read and write the card store.
+
+**Compile.** The runtime runs `gizzi channel-card render --provider <provider>` once per render. Input on stdin is `{ envelope, state?, interaction?, webUrl? }`. Output on stdout is `{ output, text, actionMap, charts, forms, state, langSource }`. It times out after 5 s. If gizzi is missing, exits non-zero, times out or prints bad JSON, the gateway sends `text`. The child runs with `DO_NOT_TRACK=1` and without `OPENUI_RUNTIME_TELEMETRY_ENABLED`. Charts come back as specs and are drawn to PNG by the runtime; the compiler's placeholder image is never fetched.
+
+**Prefs.** A provider whose card pref is `text` skips the compiler. Prefs are `GET/PUT /api/v1/channels/card-prefs`; see [Channels API](/api/platform/channels#card-routes-in-the-runtime).
+
+### The press flow
+
+1. The platform's webhook arrives and its signature is checked as before.
+2. The runtime turns it into a `ChannelAction` and acknowledges within 3 seconds. Everything after that is asynchronous.
+3. The card row is found by `(binding, conversation, message)`. A `cardId8` that doesn't match is a stale button: "This card has changed", and nothing else happens.
+4. `isOwner` is set from the owner's verified identity (`factory_owner_identities`). Allowlisted senders can talk but never approve.
+5. By button kind:
+   - **reply**: the label becomes the next agent turn in that conversation.
+   - **inbox**: later snoozes, dismiss closes; the card re-renders as done.
+   - **write, non-owner**: a private "Ask &lt;owner&gt;" reply. The card is unchanged.
+   - **write, owner**: the write is staged as a gateway approval, pinned by its inbox `contentHash`. The card re-renders with **Allow** and **Cancel**.
+   - **Allow** (owner only): checks the `contentHash` still matches, decides the approval with the owner's verified identity, then runs the tool through the MCP dispatcher (the kernel check still applies). The card shows `done` or `failed` with a one-line note.
+   - **Cancel**: denies the staged approval and shows `cancelled`.
+
+The press payload is:
+
+```json
+{ "v": 1, "provider": "slack", "bindingId": "…", "conversationId": "…", "messageId": "…",
+  "cardId": "…", "actionId": "go", "actor": { "platformUserId": "…" }, "isOwner": true }
+```
+
+`actionId` is an envelope action id, or one of the reserved `ca.allow`, `ca.cancel` and `ca.submit`. `value` and `patch` carry a control's new value or a batched submit.
+
+### Callback ids
+
+Every button carries `ca:<cardId8>:<token>`, so one parser serves every provider.
+
+| Provider | Where the id sits |
+|---|---|
+| Slack | `action_id` |
+| Discord | `custom_id` |
+| Telegram | `callback_data` (64-byte limit; the longest id is 14 bytes) |
+| Teams | `data.ca` on Action.Submit and Action.Execute |
+| WhatsApp | the interactive reply `id` |
+
+`cardId8` is the first 8 characters of the card id (a UUID in simple form), lowercased. The token is `0` to `3` for the card's actions in order, `y` for Allow, `x` for Cancel and `s` for a form submit. The compiler names buttons `a0` to `a3`, `allow`, `cancel` and `submit`, and the runtime maps those engine keys to tokens. Telegram's existing `fa:` ids for Factory approvals keep their own path.
+
+### Per provider
+
+- **Slack.** Presses arrive as `block_actions` forms. The shared app's presses go through the cloud route `POST /api/v1/channels/slack/interactivity`, which verifies the signing secret and queues them to the runtime. The legacy `POST /webhooks/channels/slack` also accepts signed `payload=` forms.
+- **Discord.** Interactions of type 3 get a deferred update (type 6); a PING gets a PING reply.
+- **Teams.** Presses arrive as `invoke adaptiveCard/action` or an Action.Submit message. The cloud queues the invoke and answers it. "Ask &lt;owner&gt;" is sent privately through the cloud (`privateTo`).
+- **Telegram.** `ca:` callback queries are answered with `answerCallbackQuery`; a non-owner gets an alert.
+- **WhatsApp.** Presses arrive as `button_reply` or `list_reply`. At most 3 buttons of 20 characters; `edit` is dropped first. Edits aren't possible, so updates go out as follow-up messages, and outside the 24-hour window the card is sent as text.
+
+### Owner pairing
+
+`verify <code>` pairing works on Discord, Teams and WhatsApp as well as Slack, Telegram and SMS (`PAIRING_CHANNELS`). It is written to `factory_owner_identities`. On those three channels only `verify` texts are intercepted.
+
 ## Routing and isolation
 
 Each external conversation is keyed by provider (for example `telegram:<chat id>`, `slack:<channel>:<thread ts>`). Keys are **not unique across owners or connections**. A Telegram private chat is keyed by the person's user id, so the same person messaging two people's bots, or two bots of one person, produces the same key. The gateway therefore resolves a conversation by owner, connection and key together (`channel_gateway::find_binding_for`). An event that comes in on one connection never joins a conversation bound through another. A conversation bound before connections were recorded joins the first connection it hears from.

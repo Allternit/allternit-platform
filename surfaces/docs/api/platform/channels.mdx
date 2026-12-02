@@ -40,3 +40,35 @@ Inbound messages on a connected channel go to the agent, and to your webhooks as
 ## For contributors
 
 Connection records are the `platform_channel_connections` table (migration `075_platform_channel_connections.sql`). Read live connections with `status = 'connected' AND deleted_at IS NULL`. The runtime side (binding the address or Slack team to the agent) is `cmd/allternit-api/src/platform_twin.rs`.
+
+## Card routes in the runtime
+
+These routes are on the user's own runtime (`allternit-api`) and the Allternit cloud API, not on the `/v1/accounts` platform API above. They carry the answer cards described in [Messaging channels](/guides/messaging-channels) and [Channel gateway API](/guides/channel-gateway-api#cards).
+
+### Card preferences (runtime)
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/api/v1/channels/card-prefs` | The map of provider to `"rich"` or `"text"`, for example `{ "slack": "text" }`. A provider that is missing counts as `rich`. |
+| `PUT` | `/api/v1/channels/card-prefs` | Body is the whole map. Answers the stored map. A bad value is stored as `rich`. |
+
+The keys are `slack`, `teams`, `discord`, `telegram` and `whatsapp`. The prefs belong to the runtime, not to a device. Internally the route is mounted as `/channels/:provider` and answers `404` for any name other than `card-prefs`.
+
+### Slack interactivity (cloud)
+
+`POST https://api.allternit.com/api/v1/channels/slack/interactivity` is the **Interactivity request URL** in the Slack app manifest (`docs/channel-apps/slack-app-manifest.json`, `interactivity.is_enabled: true`). It verifies Slack's signing secret and answers `401` to an unsigned or stale request. A valid request is queued per workspace for the runtime with the parsed payload and the raw form body. Unknown workspaces are dropped. The runtime's own `POST /webhooks/channels/slack` also accepts signed `payload=` forms.
+
+### Send and update (cloud)
+
+All new body fields are optional, so an older runtime keeps working. The same bearer auth as the existing send routes applies.
+
+| Route | New fields or route |
+|---|---|
+| `POST /api/v1/channels/slack/send` | `blocks`: an array of at most 50 Block Kit objects. |
+| `POST /api/v1/channels/slack/update` | New. `chat.update` with `{ channel, ts, text, blocks }`. It edits only messages the app posted in the caller's own install. |
+| `POST /api/v1/channels/discord/send` and `.../discord/dm` | `components`, `flags` (only `IS_COMPONENTS_V2` is kept) and `files` (chart PNGs, sent as multipart). A Components V2 message goes out without `content`. |
+| `POST /api/v1/channels/discord/edit` | New. Edits a webhook message the app posted. It needs the caller's active install of the guild, and the channel must belong to that guild. |
+| `POST /api/v1/channels/teams/send` | `attachments` (Adaptive Cards), `updateActivityId` to edit one, and `privateTo` for a private one-to-one reply. |
+| `POST /api/v1/channels/whatsapp/send` | `interactive`: a validated interactive object. The 24-hour window rule is unchanged. |
+
+Discord send, DM and edit accept bodies up to 30 MB for chart files.
