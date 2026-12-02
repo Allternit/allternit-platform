@@ -48,7 +48,7 @@ final class ReadySequenceModel: ObservableObject {
 
     private let fetch: () async -> ReadyInbox?
     private let markSeen: (Int) async -> Void
-    private let approve: (String, String?) async throws -> Void
+    private let approve: (String, String?) async throws -> String?
     private let snooze: (String) async throws -> Void
     private let dismiss: (String) async throws -> Void
     /// Fires once per sequence, as it starts to glide home.
@@ -57,7 +57,7 @@ final class ReadySequenceModel: ObservableObject {
     init(
         fetch: @escaping () async -> ReadyInbox? = { try? await InboxClient.shared.fetchReady() },
         markSeen: @escaping (Int) async -> Void = { seq in try? await InboxClient.shared.markReadySeen(seq) },
-        approve: @escaping (String, String?) async throws -> Void = { id, hash in
+        approve: @escaping (String, String?) async throws -> String? = { id, hash in
             try await InboxClient.shared.approveReviewed(id, contentHash: hash)
         },
         snooze: @escaping (String) async throws -> Void = { try await InboxClient.shared.snooze($0) },
@@ -109,7 +109,7 @@ final class ReadySequenceModel: ObservableObject {
         error = nil
         defer { busy = false }
         do {
-            try await approve(item.id, item.contentHash)
+            _ = try await approve(item.id, item.contentHash)
             cardAnswered(from: index, settle: false)
         } catch {
             // 409 = the item changed since it was drafted; say so and let the person skip it.
@@ -194,10 +194,10 @@ final class ReadySequenceModel: ObservableObject {
             sendPrompt: nil,
             runMutation: { [weak self] action in
                 guard let self else { return nil }
-                try await self.approve(item.id, action.contentHash ?? item.contentHash)
+                let line = try await self.approve(item.id, action.contentHash ?? item.contentHash)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 self.cardAnswered(from: from)
-                return nil
+                return line
             },
             inbox: { [weak self] action in
                 guard let self else { return }

@@ -324,9 +324,9 @@ private struct ReadyInboxRow: View {
         return AnswerCardHost(
             sendPrompt: nil,
             runMutation: { action in
-                try await InboxClient.shared.approveReviewed(item.id, contentHash: action.contentHash ?? item.contentHash)
+                let line = try await InboxClient.shared.approveReviewed(item.id, contentHash: action.contentHash ?? item.contentHash)
                 InboxStore.shared.removeLocally(item.id)
-                return nil
+                return line
             },
             inbox: { action in
                 if action.role == .later { try await InboxClient.shared.snooze(item.id) } else { try await InboxClient.shared.dismiss(item.id) }

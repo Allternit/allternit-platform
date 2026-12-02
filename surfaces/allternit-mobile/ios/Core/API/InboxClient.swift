@@ -249,14 +249,16 @@ final class InboxClient: @unchecked Sendable {
 
     // MARK: Ready for you setting
 
-    /// `ready_scan_enabled` (Settings, "Prepare things for me"). On unless the runtime says off;
-    /// nil = the runtime has no such setting yet (404 / 503), so the row stays hidden.
+    /// `ready_scan_enabled` (Settings, "Prepare things for me"), `GET /api/v1/runtime/settings`.
+    /// On unless the runtime says off; nil = the row stays hidden: the runtime has no such
+    /// setting (404 / 503) or says `ready_scan_available` is false.
     func readyScanEnabled() async throws -> Bool? {
-        let request = try await client.authorizedRequest(path: "settings/runtime")
+        let request = try await client.authorizedRequest(path: "runtime/settings")
         do {
             let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
             try client.validate(response, data: data)
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            if (object?["ready_scan_available"] as? Bool) == false { return nil }
             return (object?["ready_scan_enabled"] as? Bool) ?? true
         } catch APIError.httpError(let status, _) where status == 404 || status == 503 {
             return nil
@@ -264,7 +266,7 @@ final class InboxClient: @unchecked Sendable {
     }
 
     func setReadyScanEnabled(_ on: Bool) async throws {
-        var request = try await client.authorizedRequest(path: "settings/runtime", method: "PUT")
+        var request = try await client.authorizedRequest(path: "runtime/settings", method: "PUT")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["ready_scan_enabled": on])
         let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
         try client.validate(response, data: data)
@@ -273,10 +275,23 @@ final class InboxClient: @unchecked Sendable {
     func approve(_ id: String) async throws { try await act(id, "approve") }
     /// Approve from the open item (the Review pane): `surface: "app"` and the
     /// hash it showed, so a hold that changed meanwhile answers 409.
-    func approveReviewed(_ id: String, contentHash: String?) async throws {
+    /// Returns the response's `result.answerLine` (a ready card's answer line), if any.
+    @discardableResult
+    func approveReviewed(_ id: String, contentHash: String?) async throws -> String? {
         var body: [String: Any] = ["surface": "app"]
         if let contentHash, !contentHash.isEmpty { body["contentHash"] = contentHash }
-        try await act(id, "approve", body: body)
+        let data = try await act(id, "approve", body: body)
+        return Self.answerLine(in: data)
+    }
+
+    /// `result.answerLine` of an approve response; nil when absent or blank.
+    static func answerLine(in data: Data?) -> String? {
+        guard let data,
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let result = object["result"] as? [String: Any],
+              let line = (result["answerLine"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !line.isEmpty else { return nil }
+        return line
     }
     func deny(_ id: String) async throws { try await act(id, "approve", body: ["decision": "deny"]) }
     /// Also how a held message from an outside agent is refused.
@@ -309,15 +324,18 @@ final class InboxClient: @unchecked Sendable {
         try client.validate(response, data: data)
     }
 
-    private func act(_ id: String, _ verb: String, body: [String: Any] = [:]) async throws {
+    @discardableResult
+    private func act(_ id: String, _ verb: String, body: [String: Any] = [:]) async throws -> Data? {
         let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
         var request = try await client.authorizedRequest(path: "inbox/\(escaped)/\(verb)", method: "POST")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         do {
             let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
             try client.validate(response, data: data)
+            return data
         } catch APIError.httpError(let status, _) where status == 404 {
             // Already handled elsewhere (another device, the bot).
+            return nil
         }
     }
 
