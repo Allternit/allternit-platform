@@ -12,6 +12,7 @@ import type { BridgePermissionCallbacks, BridgePermissionResponse } from '../bri
 import { useAppStateStore } from '../state/AppState'
 import type { Message } from '../types/message'
 import { getCwd } from '../utils/cwd'
+import { isModelAllowed } from '../utils/model/modelAllowlist'
 import { logForDebugging } from '../utils/debug'
 import { enqueue } from '../utils/messageQueueManager'
 import { getTranscriptPath } from '../utils/sessionStorage'
@@ -63,6 +64,7 @@ export function useLiveSession(
   const syncRef = useRef<() => void>(() => {})
   const modelRefCurrent = useRef(mainLoopModel)
   modelRefCurrent.current = mainLoopModel
+  const reportModelRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     if (!liveSessionEnabled()) return
@@ -74,6 +76,9 @@ export function useLiveSession(
     let syncTimer: ReturnType<typeof setTimeout> | undefined
     let retrySync: ReturnType<typeof setTimeout> | undefined
     let lastBusy: boolean | undefined
+    // The model last reported to the engine, and the switch id a surface pick is waiting on.
+    let reportedModel: string | undefined
+    let switchID: string | undefined
     const sent = new Map<string, string>()
     const handlers = new Map<string, (response: BridgePermissionResponse) => void>()
 
@@ -137,8 +142,46 @@ export function useLiveSession(
       },
     }
 
+    /** Tell the engine this terminal's model (after a switch from a surface, or its own /model). */
+    function reportModel() {
+      const model = modelRefCurrent.current
+      const ref = modelRef(model)
+      if (!sessionID || !ref || model === reportedModel) return
+      reportedModel = model
+      const body = { model: ref, ...(switchID ? { switchID } : {}) }
+      switchID = undefined
+      void engineFetch(`/sessions/${sessionID}/model`, body).catch(() => {
+        reportedModel = undefined
+      })
+    }
+    reportModelRef.current = reportModel
+
     function handle(event: LiveInbox) {
       switch (event.type) {
+        case 'model': {
+          // A pick in a surface's runtime sheet: the same state change /model makes, before the next prompt arrives.
+          logForDebugging(`[live] model from a surface: ${event.model}`)
+          if (!isModelAllowed(event.model)) {
+            const ref = modelRef(event.model)
+            if (sessionID && ref)
+              void engineFetch(`/sessions/${sessionID}/model`, {
+                model: ref,
+                switchID: event.id,
+                error: `Model '${event.model}' is not available here. Your organization restricts model selection.`,
+              }).catch(() => {})
+            return
+          }
+          if (event.model === modelRefCurrent.current) {
+            // Already on it (the engine had an older view): report so the switch can confirm.
+            reportedModel = undefined
+            switchID = event.id
+            reportModel()
+            return
+          }
+          switchID = event.id
+          store.setState(prev => ({ ...prev, mainLoopModel: event.model, mainLoopModelForSession: null }))
+          return
+        }
         case 'input':
           logForDebugging(`[live] prompt from a surface: ${event.text.slice(0, 80)}`)
           enqueue({ value: event.text, mode: 'prompt', uuid: event.id as `${string}-${string}-${string}-${string}-${string}`, skipSlashCommands: true, bridgeOrigin: true })
@@ -194,7 +237,8 @@ export function useLiveSession(
       while (!disposed && sessionID === id) {
         inbox = new AbortController()
         try {
-          const params = new URLSearchParams({ host: hostname(), pid: String(process.pid) })
+          // caps=model: this terminal applies `model` events (a surface's model pick).
+          const params = new URLSearchParams({ host: hostname(), pid: String(process.pid), caps: 'model' })
           const res = await engineFetch(`/sessions/${id}/inbox?${params}`, undefined, inbox.signal)
           setLiveSession({ connected: true })
           const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -235,6 +279,7 @@ export function useLiveSession(
         sessionID = body.sessionID
         sent.clear()
         lastBusy = undefined
+        reportedModel = modelRefCurrent.current
         setLiveSession({ sessionID })
         void listen(body.sessionID)
         sync()
@@ -263,6 +308,7 @@ export function useLiveSession(
         sessionID = body.sessionID
         sent.clear()
         lastBusy = undefined
+        reportedModel = modelRefCurrent.current
         setLiveSession({ sessionID })
         store.setState(prev => ({ ...prev, replBridgePermissionCallbacks: permissionCallbacks }))
         void listen(body.sessionID)
@@ -324,6 +370,7 @@ export function useLiveSession(
       if (syncTimer) clearTimeout(syncTimer)
       if (retrySync) clearTimeout(retrySync)
       syncRef.current = () => {}
+      reportModelRef.current = () => {}
       store.setState(prev =>
         prev.replBridgePermissionCallbacks === permissionCallbacks
           ? { ...prev, replBridgePermissionCallbacks: undefined }
@@ -336,4 +383,9 @@ export function useLiveSession(
   useEffect(() => {
     syncRef.current()
   }, [messages, isLoading])
+
+  // The model changed (a surface's pick applied above, or /model typed here): tell the engine.
+  useEffect(() => {
+    reportModelRef.current()
+  }, [mainLoopModel])
 }

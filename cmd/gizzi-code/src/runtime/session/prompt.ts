@@ -285,6 +285,8 @@ export namespace SessionPrompt {
         .filter((part): part is MessageV2.TextPart => part.type === "text" && !(part as MessageV2.TextPart).synthetic)
         .map((part) => part.text)
         .join("\n")
+      // The prompt's model is NOT a switch: clients send the account-wide pick with every prompt.
+      // Only an explicit pick switches the terminal (POST /session/:id/terminal/model, or /model typed there).
       // The terminal echoes the prompt into its transcript, which syncs back as the stored user message.
       // A project attach/detach in progress holds the turn until it lands (MembershipGate).
       if (input.noReply !== true) {

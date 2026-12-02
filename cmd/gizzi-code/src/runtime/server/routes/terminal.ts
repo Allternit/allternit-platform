@@ -45,6 +45,18 @@ export const TerminalRoutes = () =>
       TerminalLive.status(c.req.param("sessionID"), c.req.valid("json").busy)
       return c.json(true)
     })
+    // The terminal's model: after it applied a `model` inbox event (switchID), after its own /model, or a refused switch (error).
+    .post(
+      "/sessions/:sessionID/model",
+      validator(
+        "json",
+        z.object({ model: TerminalLive.ModelRef, switchID: z.string().optional(), error: z.string().optional() }),
+      ),
+      async (c) => {
+        TerminalLive.reportModel(c.req.param("sessionID"), c.req.valid("json"))
+        return c.json(true)
+      },
+    )
     .post(
       "/sessions/:sessionID/permission",
       validator(
@@ -96,6 +108,8 @@ export const TerminalRoutes = () =>
       const session = await Session.get(sessionID)
       const host = c.req.query("host")
       const pid = Number(c.req.query("pid")) || undefined
+      // What the terminal can do beyond the base inbox ("model": it applies `model` events).
+      const caps = (c.req.query("caps") ?? "").split(",").map((cap) => cap.trim()).filter(Boolean)
       c.header("X-Accel-Buffering", "no")
       return streamSSE(c, async (stream) => {
         const detach = TerminalLive.attach({
@@ -103,6 +117,7 @@ export const TerminalRoutes = () =>
           directory: session.directory,
           host,
           pid,
+          caps,
           send: (event) => void stream.writeSSE({ data: JSON.stringify(event) }),
         })
         await stream.writeSSE({ data: JSON.stringify({ type: "attached", sessionID }) })
