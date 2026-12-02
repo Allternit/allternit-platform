@@ -297,6 +297,7 @@ struct HistorySidebarView: View {
                 ) {
                     isInboxPresented = true
                 }
+                .readyBadgePulse(inbox.badgePulse)
                 pullSearchButton
             }
         }

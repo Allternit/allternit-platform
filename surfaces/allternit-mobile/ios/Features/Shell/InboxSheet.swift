@@ -20,6 +20,18 @@ final class InboxStore: ObservableObject {
     @Published private(set) var kernelItems: [KernelApproval] = []
     /// The kernel approval a `allternit://inbox/kernel/...` link asked for (`KernelApproval.id`).
     @Published var focusedKernel: String?
+    /// Ready-for-you drafts (`scope=ready`), listed first and drawn as answer cards.
+    @Published private(set) var readyItems: [InboxItem] = []
+    /// Bumped when the new-chat sequence ends with a skip: the Inbox badge pulses once.
+    @Published private(set) var badgePulse = 0
+
+    func pulseBadge() { badgePulse += 1 }
+
+    /// The rows under the ready cards: a ready item is shown once.
+    var plainItems: [InboxItem] {
+        let ready = Set(readyItems.map(\.id))
+        return items.filter { !ready.contains($0.id) && !$0.isReady }
+    }
 
     /// Answers one kernel approval. The row leaves only after the relay accepts;
     /// a failure returns the plain reason to the detail sheet.
@@ -42,6 +54,7 @@ final class InboxStore: ObservableObject {
     func removeLocally(_ id: String) {
         guard !id.isEmpty else { return }
         items.removeAll { $0.id == id }
+        readyItems.removeAll { $0.id == id }
     }
 
     private let client = InboxClient.shared
@@ -50,6 +63,12 @@ final class InboxStore: ObservableObject {
         // Kernel approvals come from the cloud, not the computer's runtime inbox;
         // a failure here leaves the last list rather than hiding the rest.
         if let kernel = try? await client.kernelApprovals() { kernelItems = kernel }
+        // Ready drafts (an older runtime has none: nil).
+        if let ready = try? await client.fetchReady() {
+            readyItems = ready.items.filter { $0.isReady && $0.answerCard != nil }
+        } else {
+            readyItems = []
+        }
         do {
             if let list = try await client.list() {
                 items = list
@@ -140,7 +159,7 @@ struct InboxSheet: View {
 
     @ViewBuilder
     private var content: some View {
-        if store.hasLoaded, store.isAvailable, !(store.error != nil && store.items.isEmpty && store.kernelItems.isEmpty), !(store.items.isEmpty && store.kernelItems.isEmpty) {
+        if store.hasLoaded, store.isAvailable, !(store.error != nil && store.items.isEmpty && store.readyItems.isEmpty && store.kernelItems.isEmpty), !(store.items.isEmpty && store.readyItems.isEmpty && store.kernelItems.isEmpty) {
             list
         } else {
             DockingTitleScrollView(title: "Needs you", barSubtitle: barSubtitle, chrome: .navigationBar) { state }
@@ -149,7 +168,7 @@ struct InboxSheet: View {
 
     /// "N waiting" in the bar (regular and kernel rows); nil while loading, unavailable, errored or empty.
     private var barSubtitle: String? {
-        let waiting = store.items.count + store.kernelItems.count
+        let waiting = store.items.count + store.kernelItems.count + store.readyItems.filter { r in !store.items.contains { $0.id == r.id } }.count
         guard store.hasLoaded, store.isAvailable, store.error == nil, waiting > 0 else { return nil }
         return "\(waiting) waiting"
     }
@@ -171,7 +190,7 @@ struct InboxSheet: View {
                 scene: .asleep
             )
             .frame(maxWidth: .infinity, minHeight: 360)
-        } else if let error = store.error, store.items.isEmpty, store.kernelItems.isEmpty {
+        } else if let error = store.error, store.items.isEmpty, store.readyItems.isEmpty, store.kernelItems.isEmpty {
             FriendlyStateView(
                 style: .error,
                 icon: "exclamationmark.triangle",
@@ -181,7 +200,7 @@ struct InboxSheet: View {
                 action: { Task { await store.refresh() } }
             )
             .frame(maxWidth: .infinity, minHeight: 360)
-        } else if store.items.isEmpty, store.kernelItems.isEmpty {
+        } else if store.items.isEmpty, store.readyItems.isEmpty, store.kernelItems.isEmpty {
             FriendlyStateView(
                 style: .empty,
                 icon: "bell.slash",
@@ -198,12 +217,28 @@ struct InboxSheet: View {
             ScrollViewReader { proxy in
             DockingTitleList(title: "Needs you", barSubtitle: barSubtitle) {
                 if focusedIsGone { alreadyHandledNote }
+                ForEach(store.readyItems) { item in
+                    ReadyInboxRow(item: item)
+                        .id(item.id)
+                        .listRowBackground(Color("BgPrimary"))
+                        .swipeActions(edge: .trailing) {
+                            Button("Dismiss", role: .destructive) {
+                                store.removeLocally(item.id)
+                                Task { try? await InboxClient.shared.dismiss(item.id) }
+                            }
+                            Button("Snooze") {
+                                store.removeLocally(item.id)
+                                Task { try? await InboxClient.shared.snooze(item.id) }
+                            }
+                            .tint(.gray)
+                        }
+                }
                 ForEach(store.kernelItems) { approval in
                     KernelApprovalRow(approval: approval) { kernelDetail = approval }
                         .id(approval.id)
                         .listRowBackground(approval.id == store.focusedKernel ? Color("AccentPrimary").opacity(0.12) : Color("BgPrimary"))
                 }
-                ForEach(store.items) { item in
+                ForEach(store.plainItems) { item in
                     InboxRow(item: item, onOpen: { open(item) }, onReview: { reviewing = item })
                         .id(item.id)
                         .listRowBackground(item.id == store.focusedId ? Color("AccentPrimary").opacity(0.12) : Color("BgPrimary"))
@@ -263,6 +298,41 @@ struct InboxSheet: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
             DeepLinkRouter.shared.enqueue(link)
         }
+    }
+}
+
+/// A ready draft as its answer card; the card's buttons run through the inbox
+/// (approve pinned by the content hash, later = snooze, dismiss).
+private struct ReadyInboxRow: View {
+    let item: InboxItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(item.person.map { "\(item.botName) · \($0)" } ?? item.botName)
+                .font(.footnote)
+                .foregroundColor(Color("TextSecondary"))
+            if let card = item.answerCard {
+                AnswerCardView(card: card)
+                    .environment(\.answerCardHost, host)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var host: AnswerCardHost {
+        let item = item
+        return AnswerCardHost(
+            sendPrompt: nil,
+            runMutation: { action in
+                try await InboxClient.shared.approveReviewed(item.id, contentHash: action.contentHash ?? item.contentHash)
+                InboxStore.shared.removeLocally(item.id)
+                return nil
+            },
+            inbox: { action in
+                if action.role == .later { try await InboxClient.shared.snooze(item.id) } else { try await InboxClient.shared.dismiss(item.id) }
+                InboxStore.shared.removeLocally(item.id)
+            }
+        )
     }
 }
 

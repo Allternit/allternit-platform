@@ -38,6 +38,23 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     let subkind: String?
     /// A phone hold's `detail.phone` (what the bot wants to do on which phone).
     let detail: Detail?
+    /// Ready for you (CONTRACT.md §7): drafted ahead by the ready scan.
+    let ready: Bool?
+    let readySeq: Int?
+    /// The answer card (envelope v1 with `actions`); an unreadable card is nil, never a lost row.
+    let card: LossyAnswerCard?
+    /// false = Answer must not approve from the sequence (open the item instead).
+    let approveInline: Bool?
+
+    /// A card the app can't read must not hide the item.
+    struct LossyAnswerCard: Decodable, Equatable, Sendable {
+        let envelope: AnswerCardEnvelope?
+        init(from decoder: Decoder) throws { envelope = try? AnswerCardEnvelope(from: decoder) }
+    }
+
+    var answerCard: AnswerCardEnvelope? { card?.envelope }
+    /// In the Ready sequence and at the top of the Inbox.
+    var isReady: Bool { kind == "ready_action" || ready == true }
 
     struct Detail: Decodable, Equatable, Sendable {
         let phone: PhoneHoldDetail?
@@ -50,6 +67,21 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     var isPhoneAction: Bool { subkind == "phone_action" }
     /// The hold id behind an `approval:<id>` item.
     var holdId: String { id.hasPrefix("approval:") ? String(id.dropFirst("approval:".count)) : id }
+}
+
+/// `ready` of `GET /api/v1/inbox?scope=ready`: what the new-chat sequence and its show rule read.
+struct ReadyCounts: Decodable, Equatable, Sendable {
+    let count: Int
+    let newestSeq: Int
+    let seenSeq: Int
+
+    /// Only when something is waiting that was not shown yet (`shouldShowReady`).
+    var shouldShow: Bool { count > 0 && newestSeq > seenSeq }
+}
+
+struct ReadyInbox: Equatable, Sendable {
+    let items: [InboxItem]
+    let counts: ReadyCounts
 }
 
 /// `detail.phone` of a phone approval hold. Every field is optional: the
@@ -176,6 +208,66 @@ final class InboxClient: @unchecked Sendable {
         } catch APIError.httpError(let status, _) where status == 404 || status == 503 {
             return nil
         }
+    }
+
+    /// The ready scan's drafts (`GET /api/v1/inbox?scope=ready`). nil = an older
+    /// runtime with no ready scope (404 / 503); the new-chat state then shows nothing.
+    func fetchReady() async throws -> ReadyInbox? {
+        let request = try await client.authorizedRequest(path: "inbox?scope=ready")
+        do {
+            let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+            try client.validate(response, data: data)
+            struct Lossy: Decodable {
+                let item: InboxItem?
+                init(from decoder: Decoder) throws { item = try? InboxItem(from: decoder) }
+            }
+            struct Body: Decodable { let items: [Lossy]?; let ready: ReadyCounts? }
+            do {
+                let body = try JSONDecoder().decode(Body.self, from: data)
+                let items = (body.items ?? []).compactMap(\.item)
+                let counts = body.ready ?? ReadyCounts(count: items.count, newestSeq: items.compactMap(\.readySeq).max() ?? 0, seenSeq: 0)
+                return ReadyInbox(items: items, counts: counts)
+            } catch {
+                throw APIError.decoding(error)
+            }
+        } catch APIError.httpError(let status, _) where status == 404 || status == 503 {
+            return nil
+        }
+    }
+
+    /// Posts the seen marker (`POST /api/v1/inbox/ready/seen`); the runtime only moves it forward.
+    /// 404 / 503 = an older runtime: nothing to mark, so it counts as done.
+    func markReadySeen(_ seq: Int) async throws {
+        var request = try await client.authorizedRequest(path: "inbox/ready/seen", method: "POST")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["seq": seq])
+        do {
+            let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+            try client.validate(response, data: data)
+        } catch APIError.httpError(let status, _) where status == 404 || status == 503 {
+        }
+    }
+
+    // MARK: Ready for you setting
+
+    /// `ready_scan_enabled` (Settings, "Prepare things for me"). On unless the runtime says off;
+    /// nil = the runtime has no such setting yet (404 / 503), so the row stays hidden.
+    func readyScanEnabled() async throws -> Bool? {
+        let request = try await client.authorizedRequest(path: "settings/runtime")
+        do {
+            let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+            try client.validate(response, data: data)
+            let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            return (object?["ready_scan_enabled"] as? Bool) ?? true
+        } catch APIError.httpError(let status, _) where status == 404 || status == 503 {
+            return nil
+        }
+    }
+
+    func setReadyScanEnabled(_ on: Bool) async throws {
+        var request = try await client.authorizedRequest(path: "settings/runtime", method: "PUT")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["ready_scan_enabled": on])
+        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        try client.validate(response, data: data)
     }
 
     func approve(_ id: String) async throws { try await act(id, "approve") }

@@ -17,7 +17,7 @@ import WebKit
 //   requests       ui/initialize, tools/call (Allow first unless readOnlyHint),
 //                  tools/list, resources/read, ui/message (next chat turn),
 //                  ui/open-link (Allow first, https only), ui/request-display-mode,
-//                  ui/update-model-context (accepted, not forwarded yet), ping
+//                  ui/update-model-context (forwarded to the next turn), ping
 //   notifications  ui/notifications/initialized, ui/notifications/size-changed,
 //                  ui/notifications/request-teardown, notifications/message
 // Host -> View: ui/notifications/tool-input, tool-result (read-only tools only),
@@ -268,7 +268,11 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// Asks the View to tear down, then cuts the message channel. Call once,
     /// when the card goes away for good.
+    private var contextKey: String { "\(app.serverId)|\(app.resourceUri)|\(ObjectIdentifier(self).hashValue)" }
+
     func teardown() {
+        let key = contextKey
+        Task { @MainActor in AppModelContextStore.shared.clear(key: key) }
         loadTask?.cancel()
         initTimeout?.cancel()
         if isInitialized {
@@ -417,8 +421,12 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             return .object(["mode": .string(mode.rawValue)])
 
         case "ui/update-model-context":
-            // Accepted so apps keep working; iOS does not add app context to
-            // the next turn yet (web: setAppModelContext).
+            // Replaces this app's context; the next chat turn carries it
+            // (ChatViewModel.sendMessage wraps the stream text). Web: setAppModelContext.
+            let key = contextKey
+            let name = app.title
+            let text = AppModelContextStore.format(params)
+            await MainActor.run { AppModelContextStore.shared.set(key: key, appName: name, text: text) }
             return .object([:])
 
         default:

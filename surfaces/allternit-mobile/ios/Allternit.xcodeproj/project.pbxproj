@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		38B2E491161AD7EFFACB656B /* ReadySequenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */; };
+		CAE600C5ABA4DAC0F944CA18 /* ReadySequenceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */; };
 		003C9CE96A759EB1EC94861D /* BYOCStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E833C0D51467E65C4A3040EC /* BYOCStore.swift */; };
 		00798A3522A4D670733D87BA /* BrainGitClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EF8244489CC0664EF5D30B3 /* BrainGitClient.swift */; };
 		0079E98776F0118F9A4104B4 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 879AEECFFCCDD7AD3D79A2CA /* AppGroupStore.swift */; };
@@ -1196,6 +1198,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadySequenceTests.swift; sourceTree = "<group>"; };
+		AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadySequenceView.swift; sourceTree = "<group>"; };
 		0024821EF27E7A461509D10C /* MeetingActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingActivityAttributes.swift; sourceTree = "<group>"; };
 		016D2B4BBA74B1288077A913 /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
 		01952C2C099D7536A35E0A3D /* OnYourComputer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnYourComputer.swift; sourceTree = "<group>"; };
@@ -3111,6 +3115,7 @@
 				7E1A0C5D4B2F46A89C3D1E80 /* BotReportCardRulesTests.swift */,
 				031AE953DBEBE86BDC8884BD /* AgentFrameTests.swift */,
 				9ACEF3B1632E6E775E1738D3 /* AnswerCardExtrasTests.swift */,
+				8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */,
 				87918A785F9680BF0238ED4D /* AppearanceClientTests.swift */,
 				45DC9DCDFA78B094CADB5ABF /* ArtifactCollabRulesTests.swift */,
 				E8A1A0ACA5C2BF95BC5DBE9D /* ArtifactTileFilterTests.swift */,
@@ -3932,6 +3937,7 @@
 				5D1BB41C9486743599A146A5 /* ChatErrorCardView.swift */,
 				B59A2B4E3959ADD5D6661B42 /* ChatRuntimeChips.swift */,
 				8EA82180F7A2046DAEA52E6F /* ChatView.swift */,
+				AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */,
 				E0AB84CCFFB3DC864B8E7DB2 /* ComposerPlusModel.swift */,
 				28AD3D2F3D54BC3E1C294C07 /* ComposerPlusSheet.swift */,
 				57C6D606D336906BE9658471 /* ConnectSuggestCardView.swift */,
@@ -4848,6 +4854,7 @@
 				7E1A0C5D4B2F46A89C3D1E81 /* BotReportCardRulesTests.swift in Sources */,
 				EB97D1807803D491A3541887 /* AgentFrameTests.swift in Sources */,
 				1C1912544762A3C933CC3659 /* AnswerCardExtrasTests.swift in Sources */,
+				38B2E491161AD7EFFACB656B /* ReadySequenceTests.swift in Sources */,
 				EB20AD81DCE4D386834E7DBF /* AppearanceClientTests.swift in Sources */,
 				921131E004A2FEBF67F0F012 /* ArtifactCollabRulesTests.swift in Sources */,
 				C5AC61D78B86770BB9A5A030 /* ArtifactTileFilterTests.swift in Sources */,
@@ -5131,6 +5138,7 @@
 				ACEAE3F7B28D19AAC13E710E /* ChatPermission.swift in Sources */,
 				6364B08506C565D18CC6E35A /* ChatRuntimeChips.swift in Sources */,
 				B7B14D04A0FDE61A3A07DAD8 /* ChatView.swift in Sources */,
+				CAE600C5ABA4DAC0F944CA18 /* ReadySequenceView.swift in Sources */,
 				5C96F9899ADE3A7595CD8405 /* ChatViewModel.swift in Sources */,
 				08221804FBD4F83F6C960A88 /* ChiefDockView.swift in Sources */,
 				D2BB004CFCD9B0F3E9DD4B04 /* CloudComputerBackupsView.swift in Sources */,
