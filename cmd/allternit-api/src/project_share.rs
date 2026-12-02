@@ -138,7 +138,7 @@ pub async fn apply_visibility(
                 .await,
         )
     } else {
-        let cover = project.metadata.get("cover").and_then(Value::as_str);
+        // No cover image is stored on the cowork row (appearance lives in runtime_settings), so none is sent.
         push_listing(
             cloud,
             project_id,
@@ -146,7 +146,7 @@ pub async fn apply_visibility(
             &project.title,
             project.description.as_deref(),
             project.instructions.as_deref(),
-            cover,
+            None,
         )
         .await
     };
@@ -274,4 +274,38 @@ mod tests {
         let (status, body) = apply_visibility(&db, &ok, "owner", "p1", "org").await;
         assert_eq!((status, body["listed"].as_bool()), (200, Some(true)));
     }
+}
+
+/// After an edit of title/description/instructions/metadata: if the project is
+/// shared with the org and lives on this computer, refresh its listing.
+/// Fire and forget; the edit never fails because the cloud is down.
+pub fn follow_edit(db: DbHandle, user_id: String, project_id: String) {
+    tokio::spawn(async move {
+        let Ok(Ok(Some(p))) = tokio::task::spawn_blocking({
+            let (db, user_id, project_id) = (db.clone(), user_id.clone(), project_id.clone());
+            move || load_owned(&db, &project_id, &user_id)
+        })
+        .await
+        else {
+            return;
+        };
+        if p.metadata.get("visibility").and_then(Value::as_str) != Some("org")
+            || p.metadata.get("accountProject").is_some()
+        {
+            return;
+        }
+        if let Err(e) = push_listing(
+            &SignedAccountCloud,
+            &project_id,
+            "org",
+            &p.title,
+            p.description.as_deref(),
+            p.instructions.as_deref(),
+            None,
+        )
+        .await
+        {
+            tracing::warn!("project listing refresh failed for {project_id}: {e}");
+        }
+    });
 }

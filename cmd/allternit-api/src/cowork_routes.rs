@@ -1404,6 +1404,8 @@ async fn update_project(
 ) -> impl IntoResponse {
     let db = state.db.clone();
     let user_id = user.user_id;
+    let touches_listing = body.title.is_some() || body.description.is_some() || body.instructions.is_some() || body.metadata.is_some();
+    let (follow_db, follow_user, follow_id) = (state.db.clone(), user_id.clone(), id.clone());
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
@@ -1461,7 +1463,12 @@ async fn update_project(
     .await;
 
     match result {
-        Ok(Ok(())) => Json(json!({"success": true})).into_response(),
+        Ok(Ok(())) => {
+            if touches_listing {
+                crate::project_share::follow_edit(follow_db, follow_user, follow_id);
+            }
+            Json(json!({"success": true})).into_response()
+        }
         Ok(Err(e)) => {
             warn!("DB error updating project: {}", e);
             (
