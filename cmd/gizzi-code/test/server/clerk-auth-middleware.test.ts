@@ -7,10 +7,22 @@
  * add static src/ imports to this file. GIZZI_DEV_CORS is a dynamic getter
  * (see flag.ts), so the dev-CORS tests toggle it per-test.
  */
-import { afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
 
+// bun runs every test file in one process: put these back after this file so
+// later files (e.g. session/membership-gate's Server.App() calls) are not 401'd.
+const savedAuthEnv = {
+  require: process.env.GIZZI_REQUIRE_CLERK_AUTH,
+  password: process.env.GIZZI_SERVER_PASSWORD,
+}
 process.env.GIZZI_REQUIRE_CLERK_AUTH = "true"
 process.env.GIZZI_SERVER_PASSWORD = "test-password"
+afterAll(() => {
+  if (savedAuthEnv.require === undefined) delete process.env.GIZZI_REQUIRE_CLERK_AUTH
+  else process.env.GIZZI_REQUIRE_CLERK_AUTH = savedAuthEnv.require
+  if (savedAuthEnv.password === undefined) delete process.env.GIZZI_SERVER_PASSWORD
+  else process.env.GIZZI_SERVER_PASSWORD = savedAuthEnv.password
+})
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let ClerkAuth: any
