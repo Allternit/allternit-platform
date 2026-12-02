@@ -146,6 +146,16 @@ enum SampleWorkspaceAPI {
                 return SampleProjectState.shared.project(id: p[2], now: now).map { ["project": $0] }
             case let p where p.count == 2 && p[0] == "project-workspaces":
                 return SampleProjectState.shared.workspace(key: p[1])
+            case let p where p.count == 4 && p[0] == "agents" && p[2] == "workspace" && p[3] == "files":
+                // The sample bot's workspace: the identity files a real bot starts with.
+                let stamp = ISO8601DateFormatter().string(from: now)
+                let files: [[String: Any]] = [
+                    ["path": "SOUL.md", "size_bytes": 1_840, "modified_at": stamp],
+                    ["path": "IDENTITY.md", "size_bytes": 620, "modified_at": stamp],
+                    ["path": "USER.md", "size_bytes": 410, "modified_at": stamp],
+                    ["path": "MEMORY.md", "size_bytes": 2_260, "modified_at": stamp],
+                ]
+                return ["files": files]
             case ["memory", "v2", "observations"]:
                 return ["observations": [Any]()]
             case ["memory", "v2", "facts"]:
