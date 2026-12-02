@@ -23,6 +23,64 @@ Interactive replies use a JSON object inside an `openui` or `openui-lang` fence.
 
 The schema source is `allternit-ai/src/lib/openui/answer-contract.ts`. It defines the twelve original answer schemas and imports the extensible registry from `answer-catalog.ts`. The combined catalog has 83 templates, strict Zod schemas, semantic checks, trusted layout compilers and the model manual. `answer-contract.schema.json` is its generated JSON Schema. The compiler alone generates OpenUI programs against the existing component library.
 
+## App, answer line and actions
+
+Every template, core or catalog, accepts three optional fields. Cards saved before they existed still parse, and a card without them renders as before. Models never write `contentHash`; the runtime sets it when it stages a write.
+
+```json
+{
+  "version": 1,
+  "template": "quick-answer",
+  "title": "ALT-218 needs an owner",
+  "data": { "text": "It blocks the pricing launch." },
+  "app": { "serverId": "linear", "resourceUri": "ui://linear/issue", "title": "ALT-218", "height": 280 },
+  "answerLine": "Give ALT-218 to Dana.",
+  "actions": [
+    { "id": "later", "label": "Later", "role": "later", "kind": "inbox" },
+    { "id": "go", "label": "Apply changes", "role": "primary", "kind": "mutation",
+      "serverId": "linear", "tool": "update_issue", "args": { "id": "ALT-218", "assignee": "dana" } }
+  ]
+}
+```
+
+| Field | Rules |
+| --- | --- |
+| `app` | `serverId` matches `^[a-zA-Z0-9_][a-zA-Z0-9._:-]{0,127}$`. `resourceUri` starts with `ui://`, at most 2048 characters. `title` 1 to 240 characters. Optional `toolName` (`^[a-zA-Z0-9_][a-zA-Z0-9._/-]{0,127}$`), `toolInput` (JSON object) and `height`, an integer from 160 to 480; absent means 280. |
+| `answerLine` | 1 to 240 characters. |
+| `actions` | At most 4, at most 1 with role `primary`, ids unique. |
+
+An action has `id` (`^[a-z][a-z0-9_]{0,39}$`), `label` (1 to 40 characters), `role` (`primary`, `later`, `dismiss`, `edit` or `open`) and `kind`:
+
+| `kind` | Press | Extra fields |
+| --- | --- | --- |
+| `mutation` | Calls `serverId` / `tool` with `args`. Always goes through **Allow** and the inbox approve path, pinned by `contentHash` (1 to 128 characters, runtime-set). | `serverId` and `tool` are required. Only a `mutation` may carry `tool` or `args`. |
+| `reply` | The label becomes the next user turn. | None. |
+| `inbox` | Acts on the card's own inbox item: `later` snoozes, `dismiss` closes. | None. |
+
+The parser enforces these rules in TypeScript (`parseAnswerEnvelope`) and in Rust (`answer_contract::validate`). A card that breaks one gets the usual readable fallback. Renderers clamp the height with `answerAppHeight` (TypeScript) or `clamp_app_height` (Rust).
+
+### Shared limits
+
+| Limit | Value |
+| --- | --- |
+| App height | 160 to 480, default 280 |
+| Actions per card / main actions | 4 / 1 |
+| Action label | 40 characters |
+| Answer line | 240 characters |
+| WhatsApp buttons / label / window | 3 / 20 characters / 24 hours |
+| Telegram callback data | 64 bytes |
+| Card id prefix in callbacks | 8 characters |
+
+Channel callback ids are `ca:<cardId8>:<token>`; see [Channel gateway API](/guides/channel-gateway-api#callback-ids). The reserved card-state keys the runtime writes are `$ca_pending`, `$ca_stage` (`confirm`, `running`, `done`, `cancelled` or `failed`) and `$ca_note`.
+
+### Ready items
+
+An inbox item of kind `ready_action` carries `ready: true`, a monotonic `readySeq` and a `card` envelope with `actions`. The runtime checks the card with the same validation when it writes it.
+
+### Sources
+
+The shared TypeScript lives in `allternit-ai/src/lib/openui/answer-contract.ts`. The Rust mirror is `cmd/allternit-api/src/answer_contract.rs`, and Gizzi holds a byte copy of the TypeScript file. `answer-contract.schema.json` is generated from the TypeScript and is never hand-edited. Run `bun scripts/sync-answer-contract.ts --platform <platform checkout>` to update the copies and `--check` to verify them.
+
 ## Enforcement boundaries
 
 | Boundary | Enforcement |

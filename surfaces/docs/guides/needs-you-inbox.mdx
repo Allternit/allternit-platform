@@ -21,6 +21,7 @@ Your bots work on their own until something needs a person. The **Needs you** in
 | **Needs fixing** | A routine failed or was missed, a routine has no bot, or a run's result could not be saved. A red "urgent" tag means it paused itself or was flagged critical. A "Why" line says where the input came from when that matters. | **Retry** (runs the routine now) or **Open** |
 | **Tool changed** | A tool on a connected MCP server is new, or its description, schema or annotations changed since you approved it. The row names the tool and shows one line of what changed (old and new description, up to 200 characters each). The tool stays out of your bots' tool lists until you approve it. | **Approve tool** |
 | **Draft** | A bot wrote a message but kept it as a draft, because its [autonomy level](/guides/bot-autonomy) on that channel is *Draft only*. | **Review** |
+| **Ready for you** | A drafted action your bot prepared from your connected apps, shown as an answer card with its own buttons. See [Ready for you](#ready-for-you). | **Answer** (or **Skip**) |
 
 Send, Approve and Deny act on the real thing. **Send** on a held message posts it right away. **Send** on an email sends it. Nothing is a copy that can fall out of step.
 
@@ -44,10 +45,40 @@ Send, Approve and Deny act on the real thing. **Send** on a held message posts i
 - A dismissed or snoozed item comes back if it changes: a person writes again, a task asks for you again.
 - Handling an item on one device updates the others. Items also leave on their own once they are dealt with somewhere else (you approved it in the thread, the person got an answer).
 
+## Ready for you
+
+**Ready for you** is the short list of things your bots have already prepared, waiting for your yes. Each one is an [answer card](/guides/interactive-answers#cards-with-an-app-an-answer-line-and-buttons) with its buttons. A write inside a card always goes through **Allow** first, and the card is pinned to the content you saw.
+
+### The new-chat sequence
+
+When you start a new chat and something new is ready, the sequence shows above the composer, one card at a time: "1 of 3 ready for you".
+
+- **Answer** runs the card's main button. **Skip** moves to the next card and leaves the item in your Inbox. **Go to home** (or Esc on Desktop and the web) skips the rest.
+- When the last card is answered or skipped, the section says "All caught up" for about a second, then collapses and your greeting and composer glide up into place. With reduced motion on, it fades instead.
+- After a skip, the Inbox button's badge pulses once so you know the skipped items are still there.
+- The same sequence shows in the new-chat state on Desktop, ai.allternit.com, the phone layout, the m.allternit.com PWA, iPhone and Android. There is no new tab or rail item. In Gizzi Code, a session starts with one line, "N ready for you · /inbox to review", and `/inbox` shows the ready cards first.
+
+### When it shows again
+
+The sequence has a **seen** marker. It shows only when there is at least one ready item and the newest item is newer than the marker. Answering the last card, skipping, and **Go to home** all move the marker to the newest item. So a skip does not nag you: the sequence stays away until something new arrives. Ready items also expire after 7 days, like drafts.
+
+### Prepare things for me
+
+The cards come from a background scan. It is a setting, **Settings → Response style → Prepare things for me**, on by default for Desktop and paid computers. The same row is in Settings on iPhone and Android. The row is hidden when your runtime is older than this feature.
+
+| Rule | Value |
+| --- | --- |
+| How often | At most one scan every 30 minutes. It runs when your runtime starts and when a connector watch fires. |
+| How many | At most 20 drafts a day. |
+| What it can do | Read-only tools, and it writes drafts only. A draft that would change something is staged as an approval and waits for your **Allow**. |
+| Where it runs | On your own runtime (Desktop or your paid computer), with your own model. It spends your model tokens. It does not run on Allternit's servers. |
+
+If you use plan chat with no computer, nothing scans for you. You see the sequence only for drafts that are already in your Inbox. The scan needs the matching runtime release; until then the setting is not offered.
+
 ## Notifications
 
 On Allternit Desktop a new item raises the same system notification as before (new message, missed call, something waiting for approval) while the window is hidden, and the Inbox count updates at once. In the browser and on the phone app, the count refreshes every minute and whenever you come back to Allternit. Push notifications for messages and calls on those devices work as described in [Call and message notifications](/guides/call-notifications). **Needs fixing** items are pushed by your Allternit API when they open, again an hour later, and then daily at 9:00 until fixed; see [Notifications](/guides/notifications).
 
 ## For developers
 
-The inbox is computed on read from the tables that already hold each kind of work, so it can't drift. Routes and JSON are in the [Inbox API](/api/inbox). The client is `src/lib/inbox/` (API client and store) and `src/components/inbox/` (panel and rail button) in `allternit-ai`; the bot phone banner is in `PhoneOS.tsx`. Desktop refreshes the list from the [notification feed](/api/event-stream#notification-feed) (`inbox_changed` and every other kind).
+The inbox is computed on read from the tables that already hold each kind of work, so it can't drift. Routes and JSON are in the [Inbox API](/api/inbox). The ready list is `GET /api/v1/inbox?scope=ready`, which answers `{ items, ready: { count, newestSeq, seenSeq } }`, and `POST /api/v1/inbox/ready/seen` with `{ seq }` moves the seen marker forward (it never moves back). Ready items are `ready_action` rows; each carries `readySeq` and an answer envelope in `card`. Only the runtime writes them, so `POST /api/v1/inbox` refuses that type. Approve uses the normal `POST /api/v1/inbox/{id}/approve` with the item's `contentHash`. The setting is `GET/PUT /api/v1/settings/runtime` with `{ ready_scan_enabled }`. The client is `src/lib/inbox/` (API client and store) and `src/components/inbox/` (panel and rail button) in `allternit-ai`; the bot phone banner is in `PhoneOS.tsx`. Desktop refreshes the list from the [notification feed](/api/event-stream#notification-feed) (`inbox_changed` and every other kind).
