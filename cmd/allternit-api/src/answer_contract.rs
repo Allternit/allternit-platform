@@ -984,6 +984,9 @@ pub struct ChannelCardRenderInput {
     pub state: Option<serde_json::Map<String, Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interaction: Option<ChannelCardInteraction>,
+    /// Web app base URL for the "Open in Allternit" link; the compiler defaults to https://ai.allternit.com.
+    #[serde(default, rename = "webUrl", skip_serializing_if = "Option::is_none")]
+    pub web_url: Option<String>,
 }
 
 /// One chart request (@openuidev/channels ChartSpec). allternit-api draws the PNG.
