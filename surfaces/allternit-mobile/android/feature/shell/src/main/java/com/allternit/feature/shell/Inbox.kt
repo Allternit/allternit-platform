@@ -96,6 +96,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -124,7 +125,16 @@ internal data class InboxItem(
     val contentHash: String?,
     val subkind: String?,
     val phone: PhoneHold?,
+    /** Ready for you (CONTRACT.md section 7): drafted ahead by the ready scan. */
+    val ready: Boolean = false,
+    val readySeq: Int? = null,
+    /** The answer card (envelope v1 with `actions`); an unreadable one is null, never a lost row. */
+    val card: JsonObject? = null,
+    /** false = Answer must not approve from the sequence (open the item instead). */
+    val approveInline: Boolean? = null,
 ) {
+    /** In the Ready sequence and at the top of the Inbox. */
+    val isReady: Boolean get() = kind == "ready_action" || ready
     val canApprove: Boolean get() = "approve" in actions
     /** An approval row (not a phone hold, not another agent's held send): the Team map shows who approves it. */
     val isApprovalKind: Boolean get() = !isPhoneAction && !isPeerHeld && (kind == "approval" || canApprove)
@@ -185,12 +195,98 @@ internal data class InboxItem(
                 contentHash = o.s("contentHash"),
                 subkind = o.s("subkind"),
                 phone = phone,
+                ready = (o["ready"] as? JsonPrimitive)?.booleanOrNull == true,
+                readySeq = (o["readySeq"] as? JsonPrimitive)?.intOrNull,
+                card = o["card"] as? JsonObject,
+                approveInline = (o["approveInline"] as? JsonPrimitive)?.booleanOrNull,
             )
         }
     }
 }
 
 private fun JsonObject.s(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+// MARK: - Ready for you (OpenUI channels step 23; iOS InboxClient.fetchReady / markReadySeen)
+
+/** `ready` of `GET /api/v1/inbox?scope=ready`: what the new-chat sequence and its show rule read. */
+internal data class ReadyCounts(val count: Int, val newestSeq: Int, val seenSeq: Int) {
+    /** Only when something waits that was not shown yet (`shouldShowReady`). */
+    val shouldShow: Boolean get() = count > 0 && newestSeq > seenSeq
+}
+
+internal data class ReadyInbox(val items: List<InboxItem>, val counts: ReadyCounts)
+
+/** The ready scan's calls on the user's runtime. Every failure is a quiet "nothing": an older runtime has no ready scope. */
+/** What an inbox approve answered: [failure] null = done, else the plain reason; [answerLine] is `result.answerLine`. */
+internal class ApproveOutcome(val failure: String?, val answerLine: String? = null)
+
+internal class ReadyApi(private val backend: ChatBackend) {
+    /** The scan's drafts, or null (older runtime, no computer, or any error): the new chat then shows nothing. */
+    suspend fun fetch(): ReadyInbox? {
+        val r = backend.runtimeJson("GET", "/api/v1/inbox?scope=ready") as? RuntimeCall.Ok ?: return null
+        return parseReady(r.body)
+    }
+
+    /** Posts the seen marker; the runtime only moves it forward. 404 / 503 and any error end quietly (nothing to mark). */
+    suspend fun markSeen(seq: Int) {
+        backend.runtimeJson("POST", "/api/v1/inbox/ready/seen", buildJsonObject { put("seq", seq) }.toString())
+    }
+
+    /**
+     * Approve pinned by the content hash; a 409 means the item changed since it was drafted. [ApproveOutcome.failure]
+     * null = done, else the plain reason; [ApproveOutcome.answerLine] is the response's `result.answerLine`, if any.
+     */
+    suspend fun approve(id: String, contentHash: String?): ApproveOutcome {
+        val body = buildJsonObject {
+            put("surface", "app")
+            contentHash?.takeIf { it.isNotEmpty() }?.let { put("contentHash", it) }
+        }
+        val escaped = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+        val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString())
+        val line = ((r as? RuntimeCall.Ok)?.body as? JsonObject)?.let { it["result"] as? JsonObject }
+            ?.let { (it["answerLine"] as? JsonPrimitive)?.contentOrNull }?.trim()?.takeIf { it.isNotEmpty() }
+        return ApproveOutcome(failureOf(r, "That changed since it was drafted. Skip it for now."), line)
+    }
+
+    suspend fun snooze(id: String): String? = post(id, "snooze", buildJsonObject { put("minutes", 60) })
+
+    suspend fun dismiss(id: String): String? = post(id, "dismiss", JsonObject(emptyMap()))
+
+    /** `POST /api/v1/inbox/:id/:verb`. A 404 means it was handled elsewhere: not a failure. */
+    private suspend fun post(id: String, verb: String, body: JsonObject, conflict: String? = null): String? {
+        val escaped = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+        return failureOf(backend.runtimeJson("POST", "/api/v1/inbox/$escaped/$verb", body.toString()), conflict)
+    }
+
+    private fun failureOf(r: RuntimeCall, conflict: String?): String? {
+        return when (r) {
+            is RuntimeCall.Ok -> null
+            is RuntimeCall.Http -> when {
+                r.status == 404 -> null
+                r.status == 409 && conflict != null -> conflict
+                else -> statusSentence(r.status) ?: FriendlyErrorMessage.from(r.message ?: "", "update that item")
+            }
+            RuntimeCall.NoComputer -> NoComputerCopy.DETAIL
+            is RuntimeCall.Failed -> r.message
+        }
+    }
+
+    companion object {
+        /** `{ items, ready: { count, newestSeq, seenSeq } }`. A row that does not parse is left out; missing counts are derived. */
+        fun parseReady(body: kotlinx.serialization.json.JsonElement): ReadyInbox? {
+            val root = body as? JsonObject ?: return null
+            val items = (root["items"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(InboxItem::from) }
+            val c = root["ready"] as? JsonObject
+            fun n(key: String) = (c?.get(key) as? JsonPrimitive)?.intOrNull
+            val counts = if (c != null && n("count") != null) {
+                ReadyCounts(n("count") ?: 0, n("newestSeq") ?: 0, n("seenSeq") ?: 0)
+            } else {
+                ReadyCounts(items.size, items.mapNotNull { it.readySeq }.maxOrNull() ?: 0, 0)
+            }
+            return ReadyInbox(items, counts)
+        }
+    }
+}
 
 // MARK: - Store (iOS InboxStore)
 
@@ -199,7 +295,38 @@ private fun JsonObject.s(key: String): String? = (this[key] as? JsonPrimitive)?.
  * An action removes the row at once; a failure puts it back with the reason. Calls go to the
  * user's computer through the relay (iOS InstanceConnection.runtimeAPIData).
  */
-internal class InboxStore(private val backend: ChatBackend) {
+internal class InboxStore(internal val backend: ChatBackend) {
+    /** Ready-for-you drafts (`scope=ready`), listed first and drawn as answer cards. */
+    var readyItems by mutableStateOf<List<InboxItem>>(emptyList())
+        private set
+
+    /** The rows under the ready cards: a ready item is shown once. */
+    val plainItems: List<InboxItem> get() {
+        val ready = readyItems.map { it.id }.toSet()
+        return items.filter { it.id !in ready && !it.isReady }
+    }
+
+    /** What the drawer's badge counts: the needs-you rows plus the ready cards that are not among them. */
+    val badgeCount: Int get() = plainItems.size + readyItems.size
+
+    private val ready = ReadyApi(backend)
+
+    /** The inbox hooks of one ready card: later = snooze, dismiss, and approve pinned by the content hash. */
+    fun readyHooks(item: InboxItem, scope: kotlinx.coroutines.CoroutineScope): AnswerCardHooks = AnswerCardHooks(
+        onInbox = { action ->
+            scope.launch {
+                val later = action.role == "later"
+                val failure = if (later) ready.snooze(item.id) else ready.dismiss(item.id)
+                if (failure == null) removeLocally(item.id) else failures[item.id] = failure
+            }
+        },
+        approve = { action ->
+            val out = ready.approve(item.id, action.contentHash ?: item.contentHash)
+            if (out.failure != null) throw IllegalStateException(out.failure)
+            removeLocally(item.id)
+            out.answerLine
+        },
+    )
     var items by mutableStateOf<List<InboxItem>>(emptyList())
         private set
     var hasLoaded by mutableStateOf(false)
@@ -237,6 +364,8 @@ internal class InboxStore(private val backend: ChatBackend) {
     suspend fun refresh() {
         // Kernel approvals come from the cloud, not the computer's runtime inbox; a failure leaves the last list.
         KernelApprovalClient.list()?.let { kernelItems = it }
+        // Ready drafts (an older runtime has none: null).
+        readyItems = ReadyApi(backend).fetch()?.items.orEmpty().filter { it.isReady && it.card != null }
         when (val r = backend.runtimeJson("GET", "/api/v1/inbox?scope=needs_you")) {
             is RuntimeCall.Ok -> {
                 items = ((r.body as? JsonObject)?.get("needsYou") as? JsonArray).orEmpty()
@@ -304,6 +433,7 @@ internal class InboxStore(private val backend: ChatBackend) {
     /** A notification or the Review pane already answered this item. */
     fun removeLocally(id: String) {
         items = items.filterNot { it.id == id }
+        readyItems = readyItems.filterNot { it.id == id }
     }
 
     // MARK: Phone holds (iOS PhoneTaskClient.hold / crop, PhoneHoldReviewView.decide)
@@ -385,7 +515,7 @@ internal fun inboxLaterOptions(now: java.time.LocalDateTime = java.time.LocalDat
 private const val INBOX_CLAMP_CHARS = 150
 
 @Composable
-private fun rememberReducedMotion(): Boolean {
+internal fun rememberReducedMotion(): Boolean {
     val ctx = LocalContext.current
     return remember { runCatching { android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false) }
 }
@@ -450,8 +580,8 @@ internal fun InboxSheet(
     var known by remember { mutableStateOf<Set<String>?>(null) }
     LaunchedEffect(store.hasLoaded) { if (store.hasLoaded && known == null) known = store.items.map { it.id }.toSet() }
     val knownIds = known
-    val held = if (knownIds == null) emptyList() else store.items.filter { it.id !in knownIds && !it.isCritical && it.id != focusedId }
-    val shownItems = if (held.isEmpty()) store.items else store.items.filterNot { it in held }
+    val held = if (knownIds == null) emptyList() else store.plainItems.filter { it.id !in knownIds && !it.isCritical && it.id != focusedId }
+    val shownItems = if (held.isEmpty()) store.plainItems else store.plainItems.filterNot { it in held }
     val focusedIsGone = store.hasLoaded && store.error == null && when {
         focusedKernel != null -> store.kernelItems.none { it.id == focusedKernel }
         focusedId != null -> store.items.none { it.id == focusedId }
@@ -462,7 +592,7 @@ internal fun InboxSheet(
     // dock, so a list scrolled before it emptied does not leave the title docked over them.
     val listState = rememberLazyListState()
     // Same test as the list branch below: any regular or kernel row, and a computer or kernel rows to show.
-    val waiting = store.items.size + store.kernelItems.size
+    val waiting = store.plainItems.size + store.readyItems.size + store.kernelItems.size
     val listShown = store.hasLoaded && waiting > 0 && (store.isAvailable || store.kernelItems.isNotEmpty())
     val listDock = rememberDockOffset(listState)
     val dockScroll: () -> Float = remember(listShown, listDock) { if (listShown) listDock else ({ 0f }) }
@@ -491,7 +621,12 @@ internal fun InboxSheet(
         dockScroll = dockScroll,
         barSubtitle = barSubtitle,
     ) {
-        Box(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
+        // Ready cards may carry a card app: the layer holds their views and gives each card its own inbox hooks.
+        val hooksFor = remember(store) {
+            { key: String -> store.readyItems.firstOrNull { readyCardKey(it) == key }?.let { store.readyHooks(it, scope) } }
+        }
+        com.allternit.feature.chat.McpAppHostLayer(backend = store.backend, modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f), hooksFor = hooksFor) {
+        Box(Modifier.fillMaxSize()) {
             when {
                 !store.hasLoaded -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = c.textSecondary)
@@ -504,7 +639,7 @@ internal fun InboxSheet(
                     art = if (store.noComputer) com.allternit.core.design.EmptyArtKind.ConnectScene else com.allternit.core.design.EmptyArtKind.Envelope,
                     modifier = Modifier.align(Alignment.Center).padding(20.dp),
                 ) { Icon(painterResource(DesignR.drawable.ph_desktop), contentDescription = null, tint = c.textSecondary) }
-                store.error != null && store.items.isEmpty() && store.kernelItems.isEmpty() -> FriendlyState(
+                store.error != null && store.plainItems.isEmpty() && store.readyItems.isEmpty() && store.kernelItems.isEmpty() -> FriendlyState(
                     style = FriendlyStyle.Error,
                     title = "Couldn't load the inbox",
                     message = store.error.orEmpty(),
@@ -512,7 +647,7 @@ internal fun InboxSheet(
                     onAction = { scope.launch { store.refresh() } },
                     modifier = Modifier.align(Alignment.Center).padding(20.dp),
                 ) { Icon(painterResource(DesignR.drawable.ph_warning), contentDescription = null, tint = c.textSecondary) }
-                store.items.isEmpty() && store.kernelItems.isEmpty() -> {
+                store.plainItems.isEmpty() && store.readyItems.isEmpty() && store.kernelItems.isEmpty() -> {
                     // Team approvals live on the runtime's team store, not in the inbox list,
                     // so they still show when the inbox itself is empty.
                     androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
@@ -564,6 +699,10 @@ internal fun InboxSheet(
                                 }
                             }
                         }
+                        items(store.readyItems, key = { "ready:" + it.id }) { item ->
+                            ReadyInboxRow(item = item, store = store, failure = store.failures[item.id])
+                            HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(start = 20.dp))
+                        }
                         if (teamMapOn) item(key = "teamAsks") { com.allternit.feature.bots.TeamAsksSection(reloadKey = refreshing) }
                         items(store.kernelItems, key = { "kernel:" + it.id }) { approval ->
                             KernelApprovalRow(approval = approval, focused = approval.id == focusedKernel, onOpen = { kernelDetail = approval })
@@ -589,6 +728,7 @@ internal fun InboxSheet(
                 }
             }
         }
+        }
     }
 
     reviewing?.let { item ->
@@ -598,6 +738,24 @@ internal fun InboxSheet(
         KernelApprovalSheet(approval = approval, store = store, onClose = { kernelDetail = null })
     }
     if (teamMapOpen) com.allternit.feature.bots.TeamMapSheet(onDismiss = { teamMapOpen = false })
+}
+
+/** The card key of a ready item in the Inbox sheet's app layer. */
+internal fun readyCardKey(item: InboxItem): String = "inbox-ready:" + item.id
+
+/** A ready draft as its answer card; the card's buttons run through the inbox hooks (approve pinned by the hash, later = snooze, dismiss). */
+@Composable
+private fun ReadyInboxRow(item: InboxItem, store: InboxStore, failure: String?) {
+    val c = AllternitTheme.colors
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).testTag("inboxReady_${item.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            item.person?.let { "${item.botName} · $it" } ?: item.botName,
+            color = c.textSecondary,
+            fontSize = 12.sp,
+        )
+        item.card?.let { com.allternit.feature.chat.AnswerEnvelopeCard(it, store.backend, readyCardKey(item)) }
+        if (failure != null) Text(failure, color = c.textSecondary, fontSize = 12.5.sp)
+    }
 }
 
 // LibrarySheet's docking bar is 78 dp; the big title starts at 88 dp and is one 30 dp line, its resting grey line

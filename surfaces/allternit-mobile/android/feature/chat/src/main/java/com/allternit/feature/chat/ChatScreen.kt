@@ -114,6 +114,8 @@ fun ChatScreen(
     greeting: @Composable () -> Unit,
     composer: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    /** Ready for you (step 23): the inbox hooks of the card the greeting slot shows, by card key. Null elsewhere. */
+    cardHooks: ((cardKey: String) -> AnswerCardHooks?)? = null,
 ) {
     val c = AllternitTheme.colors
     val view = LocalView.current
@@ -264,6 +266,7 @@ fun ChatScreen(
             val (model, effort) = callbacks.currentModel()
             viewModel.send(ChatSendRequest(text = text, runtimeModelId = model, effort = effort, personTurn = true))
         },
+        hooksFor = cardHooks,
         // A drag that starts on a collapsed card app the page can't scroll scrolls the chat (positive = toward the end).
         onFeedDrag = { delta ->
             if (delta < 0f && list.canScrollBackward) tail = tail.userScrolledUp()

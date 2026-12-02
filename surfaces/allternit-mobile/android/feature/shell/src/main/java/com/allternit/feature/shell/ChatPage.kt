@@ -144,6 +144,21 @@ internal fun ChatPage(
             onDispose { owner.lifecycle.removeObserver(obs) }
         }
     }
+    // Ready for you (step 23): the new-chat sequence (iOS ReadySequenceHost), built on the runtime's ready scope.
+    val readyApi = remember(backend) { ReadyApi(backend) }
+    val readyScope = androidx.compose.runtime.rememberCoroutineScope()
+    val ready = remember(readyApi) {
+        ReadySequenceModel(
+            scope = readyScope,
+            fetch = { readyApi.fetch() },
+            markSeen = { seq -> readyApi.markSeen(seq) },
+            approve = { id, hash -> readyApi.approve(id, hash) },
+            snooze = { id -> readyApi.snooze(id) },
+            dismiss = { id -> readyApi.dismiss(id) },
+            onGlide = { _, skipped -> ReadySignals.glided(skipped) },
+        )
+    }
+
     val title = store.sessions.firstOrNull { it.id == chat.currentSessionId }?.title.orEmpty()
     // Wave H2: voice mode (iOS ChatView voiceHost): the bar over the composer, expanding to full screen. Like iOS,
     // the composer's voice button (and the home's, which opens this chat) starts it as the bar.
@@ -223,7 +238,14 @@ internal fun ChatPage(
                 prefill = ""
             },
             // T7: no dock inside the chat thread; its empty state keeps the plain mark greeting.
-            greeting = { if (codeSessionBar != null) com.allternit.feature.code.CodeEmptyState() else LaunchGreeting(showMark = true) },
+            greeting = {
+                // Code threads keep their empty state; the Ready sequence belongs to the new-chat state.
+                if (codeSessionBar != null) com.allternit.feature.code.CodeEmptyState() else {
+                    ReadySequenceHost(ready, backend)
+                    LaunchGreeting(showMark = true)
+                }
+            },
+            cardHooks = { key -> ready.hooksFor(key) },
             composer = {
                 com.allternit.feature.chat.voice.VoiceBarSlot(voiceHost, onEnd = endVoice)
                 Composer(

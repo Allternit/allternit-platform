@@ -130,6 +130,16 @@ import kotlinx.serialization.json.put
 /** The app host of the nearest [McpAppHostLayer]; null outside one (the card then shows a note instead of the app). */
 val LocalMcpAppHost = staticCompositionLocalOf<McpAppHost?> { null }
 
+/**
+ * The inbox hooks of one card (Ready for you, step 23): [onInbox] runs its `inbox` buttons, [approve] replaces the direct
+ * tool call of its `mutation` buttons with the inbox approve path. A card has an inbox item behind it, so the hooks are
+ * per card (looked up by the card key), not per layer.
+ */
+class AnswerCardHooks(
+    val onInbox: ((AnswerAction) -> Unit)? = null,
+    val approve: (suspend (AnswerAction) -> String?)? = null,
+)
+
 /** Web APP_EXPAND_SPRING (stiffness 420, damping 38, mass 1): damping ratio 38 / (2 * sqrt(420)). */
 private val EXPAND_SPRING = spring<Float>(dampingRatio = 0.927f, stiffness = 420f)
 /** At most this many live app views; the least recently placed off-screen one is destroyed first. */
@@ -161,7 +171,8 @@ fun McpAppHostLayer(
     resetKey: Any? = null,
     onReply: ((String) -> Unit)? = null,
     onInbox: ((AnswerAction) -> Unit)? = null,
-    approve: (suspend (AnswerAction) -> Unit)? = null,
+    approve: (suspend (AnswerAction) -> String?)? = null,
+    hooksFor: ((cardKey: String) -> AnswerCardHooks?)? = null,
     onFeedDrag: ((Float) -> Float)? = null,
     onFeedFling: ((Float) -> Unit)? = null,
     floating: (@Composable BoxScope.() -> Unit)? = null,
@@ -177,6 +188,7 @@ fun McpAppHostLayer(
     host.onReply = onReply
     host.onInbox = onInbox
     host.approve = approve
+    host.hooksFor = hooksFor
     host.feedDrag = onFeedDrag
     host.feedFling = onFeedFling
     host.reducedMotion = remember(context) { animationsOff(context) }
@@ -214,7 +226,11 @@ class McpAppHost internal constructor(internal val backend: ChatBackend) {
     internal var view: View? = null
     internal var onReply: ((String) -> Unit)? = null
     internal var onInbox: ((AnswerAction) -> Unit)? = null
-    internal var approve: (suspend (AnswerAction) -> Unit)? = null
+    internal var approve: (suspend (AnswerAction) -> String?)? = null
+    internal var hooksFor: ((String) -> AnswerCardHooks?)? = null
+    /** The `inbox` hook for one card: its own (Ready for you rows) first, then the layer's. */
+    internal fun inboxHook(cardKey: String): ((AnswerAction) -> Unit)? = hooksFor?.invoke(cardKey)?.onInbox ?: onInbox
+    internal fun approveHook(cardKey: String): (suspend (AnswerAction) -> String?)? = hooksFor?.invoke(cardKey)?.approve ?: approve
     internal var feedDrag: ((Float) -> Float)? = null
     internal var feedFling: ((Float) -> Unit)? = null
     internal var reducedMotion = false
@@ -595,9 +611,10 @@ internal fun AppAllowAsk(ask: AllowAsk, foot: CardFootState) {
 private fun AnswerCardFoot(extras: AnswerExtras, foot: CardFootState, host: McpAppHost?, cardKey: String, backend: ChatBackend, scope: CoroutineScope) {
     val c = AllternitTheme.colors
     // No inbox item behind a chat answer: its inbox buttons are left out while the host has no inbox hook (iOS too).
-    val buttons = remember(extras.actions, host?.onInbox != null, extras.app != null) {
+    val onInbox = host?.inboxHook(cardKey)
+    val buttons = remember(extras.actions, onInbox != null, extras.app != null) {
         AnswerContract.footButtons(extras.actions).filter { (a, _) ->
-            a.kind != "inbox" || host?.onInbox != null || (a.role == "open" && extras.app != null && host != null)
+            a.kind != "inbox" || onInbox != null || (a.role == "open" && extras.app != null && host != null)
         }
     }
     val result = foot.result
@@ -633,8 +650,8 @@ private fun AnswerCardFoot(extras: AnswerExtras, foot: CardFootState, host: McpA
                         when {
                             opens -> host?.expand(cardKey)
                             action.kind == "reply" -> host?.onReply?.invoke(action.label)
-                            action.kind == "inbox" -> host?.onInbox?.invoke(action)
-                            action.kind == "mutation" -> (host?.scope ?: scope).launch { runAnswerMutation(action, foot, host, backend) }
+                            action.kind == "inbox" -> onInbox?.invoke(action)
+                            action.kind == "mutation" -> (host?.scope ?: scope).launch { runAnswerMutation(action, foot, host, backend, cardKey) }
                         }
                     }
                 }
@@ -685,11 +702,11 @@ internal fun argsPreview(args: JsonObject): String {
 }
 
 /** A `mutation` button: Allow first, then the host's approve path or the connector's tool through the runtime. */
-internal suspend fun runAnswerMutation(action: AnswerAction, foot: CardFootState, host: McpAppHost?, backend: ChatBackend) {
+internal suspend fun runAnswerMutation(action: AnswerAction, foot: CardFootState, host: McpAppHost?, backend: ChatBackend, cardKey: String) {
     val serverId = action.serverId ?: return
     val tool = action.tool ?: return
     if (foot.ask != null || foot.result?.stage == FootStage.Running) return
-    val approve = host?.approve
+    val approve = host?.approveHook(cardKey)
     // A staged write (the runtime set its contentHash) only runs through the inbox approve path, pinned by that hash.
     if (action.contentHash != null && approve == null) {
         foot.result = FootResult(action.id, FootStage.Failed, "This one waits in your Inbox. Approve it there.")
@@ -700,14 +717,15 @@ internal suspend fun runAnswerMutation(action: AnswerAction, foot: CardFootState
     if (!foot.confirm("Allow $name to ${action.label.lowercase(Locale.getDefault())}?", "$tool ${argsPreview(args)}")) return
     foot.result = FootResult(action.id, FootStage.Running, "${action.label}…")
     foot.result = try {
+        var answerLine: String? = null
         if (approve != null) {
-            approve(action)
+            answerLine = approve(action)
         } else {
             val out = McpAppCalls.bridge(backend, serverId, "tools/call", buildJsonObject { put("name", tool); put("arguments", args) })
             McpAppCalls.toolError(out, name)?.let { throw BridgeError(BridgeError.DENIED, it) }
         }
         host?.view?.let { Haptics.perform(it, Haptics.Kind.Success) }
-        FootResult(action.id, FootStage.Done, "Done in $name.")
+        FootResult(action.id, FootStage.Done, answerLine?.takeIf { it.isNotBlank() }?.take(240) ?: "Done in $name.")
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -1067,9 +1085,13 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
         generation += 1
     }
 
+    /** This card's slot in [AppModelContextStore] (the session key is unique per card). */
+    private val contextKey: String get() = "$key|${app.serverId}|${app.resourceUri}"
+
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        AppModelContextStore.clear(contextKey)
         foot.cancel()
         loadJob?.cancel()
         initTimeout?.cancel()
@@ -1161,8 +1183,11 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
         "ui/message" -> sendMessage(params)
         "ui/open-link" -> openLink(params)
         "ui/request-display-mode" -> requestDisplayMode(params)
-        // Accepted, not kept: the phone chat has no per-app model context yet (not advertised in hostCapabilities).
-        "ui/update-model-context" -> JsonObject(emptyMap())
+        // Replaces this app's context; the next chat turn carries it (ChatViewModel.sendToRuntime wraps the stream text).
+        "ui/update-model-context" -> {
+            AppModelContextStore.set(contextKey, app.title, AppModelContextStore.format(params))
+            JsonObject(emptyMap())
+        }
         else -> throw BridgeError(BridgeError.METHOD_NOT_FOUND, "Method not found: $method")
     }
 
@@ -1179,6 +1204,7 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
             put("serverResources", JsonObject(emptyMap()))
             put("logging", JsonObject(emptyMap()))
             put("message", buildJsonObject { put("text", JsonObject(emptyMap())) })
+            put("updateModelContext", buildJsonObject { put("text", JsonObject(emptyMap())) })
         })
         put("hostContext", hostContext())
     }

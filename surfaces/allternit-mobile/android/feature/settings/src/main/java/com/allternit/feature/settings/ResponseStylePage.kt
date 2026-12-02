@@ -171,6 +171,8 @@ private fun ResponseStyleBody(host: SettingsHost, initialStyle: String, initialI
         onSignIn = { push("profile") },
     )
 
+    PrepareThingsRow(host)
+
     SError(saveError)
     Box(Modifier.padding(top = 12.dp)) {
         SButton(if (saving) "Saving" else "Save", tag = "responseStyleSave", enabled = signedIn && dirty && !saving) {
@@ -182,6 +184,45 @@ private fun ResponseStyleBody(host: SettingsHost, initialStyle: String, initialI
                 saving = false
             }
         }
+    }
+}
+
+// MARK: - Prepare things for me (Ready for you scan, OpenUI channels step 23)
+
+/**
+ * `ready_scan_enabled` on the computer's runtime (`GET/PUT /api/v1/runtime/settings`). The row stays hidden when the
+ * runtime has no such setting (404 / 503) or says `ready_scan_available` is false, there is no computer, or the call fails (iOS ResponseStyleSettingsPage).
+ */
+@Composable
+private fun PrepareThingsRow(host: SettingsHost) {
+    val scope = rememberCoroutineScope()
+    var enabled by remember { mutableStateOf<Boolean?>(null) }
+    val signedIn = host.account != null
+    LaunchedEffect(signedIn) {
+        if (!signedIn) return@LaunchedEffect
+        val r = host.backend.runtimeJson("GET", "/api/v1/runtime/settings")
+        enabled = (r as? com.allternit.feature.chat.RuntimeCall.Ok)?.let { ok ->
+            val body = ok.body as? JsonObject
+            // Hidden when the runtime says the scan is not available; otherwise on unless it says off.
+            if ((body?.get("ready_scan_available") as? JsonPrimitive)?.booleanOrNull == false) null
+            else (body?.get("ready_scan_enabled") as? JsonPrimitive)?.booleanOrNull ?: true
+        }
+    }
+    val on = enabled ?: return
+    SLabel("Ready for you")
+    SCard {
+        SToggleRow(
+            "Prepare things for me", "responseStylePrepare", on,
+            detail = "Your assistant looks ahead (read-only) and drafts replies and tasks. They show in a new chat as \"Ready for you\" and wait for your approval.",
+            onChange = { next ->
+                val before = on
+                enabled = next
+                scope.launch {
+                    val r = host.backend.runtimeJson("PUT", "/api/v1/runtime/settings", buildJsonObject { put("ready_scan_enabled", next) }.toString())
+                    if (r !is com.allternit.feature.chat.RuntimeCall.Ok) enabled = before
+                }
+            },
+        )
     }
 }
 

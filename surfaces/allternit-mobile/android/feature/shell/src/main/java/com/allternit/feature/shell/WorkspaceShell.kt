@@ -211,6 +211,13 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         if (session == null) chat.startNewSession() else chat.loadSession(session.id)
         page = ShellPage.Chat(session = session, draft = ComposerDraft())
     }
+    // A Ready sequence glided home: refresh the Inbox, then pulse its badge once if something was skipped.
+    LaunchedEffect(ReadySignals.refreshTick) {
+        if (ReadySignals.refreshTick > 0 && account != null) {
+            inbox.refresh()
+            ReadySignals.refreshed()
+        }
+    }
     LaunchedEffect(account?.userId) {
         if (account != null) {
             store.load()
@@ -1155,7 +1162,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     onSearch = { openPage(ShellPage.Search) },
                     onViewAll = { openPage(ShellPage.AllChats) },
                     onInbox = { inboxOpen = true },
-                    inboxCount = inbox.items.size,
+                    inboxCount = inbox.badgeCount,
                     newOptions = newOptions(),
                 )
             }

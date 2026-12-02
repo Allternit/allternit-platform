@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -255,6 +256,17 @@ private fun DrawerHeader(mode: ShellMode, onInbox: () -> Unit, inboxCount: Int, 
                 else -> PixelWordmark(height = 16.dp)
             }
         }
+        // A skipped Ready item pulses the badge once (iOS readyBadgePulse); reduced motion dims it instead.
+        val reducedMotion = rememberReducedMotion()
+        val pulse = remember { androidx.compose.animation.core.Animatable(0f) }
+        val pulseTick = ReadySignals.badgePulse
+        LaunchedEffect(pulseTick) {
+            if (pulseTick > 0) {
+                pulse.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 400f))
+                kotlinx.coroutines.delay(350)
+                pulse.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 300f))
+            }
+        }
         Box {
             RoundButton(com.allternit.core.design.R.drawable.ph_tray, if (inboxCount > 0) "Needs you, $inboxCount waiting" else "Needs you", "drawerInbox", onInbox)
             if (inboxCount > 0) {
@@ -266,6 +278,12 @@ private fun DrawerHeader(mode: ShellMode, onInbox: () -> Unit, inboxCount: Int, 
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
+                        .graphicsLayer {
+                            val s = if (reducedMotion) 1f else 1f + 0.18f * pulse.value
+                            scaleX = s
+                            scaleY = s
+                            alpha = if (reducedMotion) 1f - 0.6f * pulse.value else 1f
+                        }
                         .clip(CircleShape)
                         .background(AllternitStatic.AccentChat)
                         .padding(horizontal = 5.dp, vertical = 1.dp)
