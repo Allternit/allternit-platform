@@ -4,8 +4,10 @@ import UIKit
 /// The current mode's open sessions as a list, grid or deck of cards, full
 /// screen (allternit-ai src/fabric-session/phone/screens/PhoneOverviewOverlay.tsx).
 /// Opened from the chat header's count button or "See all" over Recents in
-/// the drawer. Section-screen chrome: ☰ · title · filter, the List · Grid · Deck switch, floating
-/// search + New. Bots have their own (a bot's Threads tab).
+/// the drawer. Batch 2 standard chrome: ‹ back, the title, and the capsule
+/// Search · Filter · View; the top search field and the dark New pill. Home's
+/// Sessions view (the header's Sessions icon and the rail's Recents › View
+/// all, both via `.shellOpenOverview`). Bots have their own (Bot sessions).
 ///
 /// ⋯ ("Recents options", phone calm step 25, web ai #1151): Select chats /
 /// Select threads, then the All · Pinned · Archived views. Select mode swaps
@@ -16,8 +18,10 @@ struct SessionOverviewView: View {
     let mode: ShellMode
     let onOpen: (AgentSession) -> Void
     let onNew: () -> Void
-    /// ☰ leaves the overview for the drawer.
+    /// Kept for callers; ‹ back closes the overview (the shell presents it
+    /// full screen, so `dismiss` returns to the screen it opened from).
     let onMenu: () -> Void
+    @Environment(\.dismiss) private var dismiss
 
     typealias Layout = OverviewLayout
 
@@ -26,8 +30,7 @@ struct SessionOverviewView: View {
     @ObservedObject private var pins = RailPinsStore.shared
     @State private var select = INITIAL_OVERVIEW_SELECT
     @State private var barHidden = false
-    @State private var optionsOpen = false
-    @State private var layoutOpen = false
+    @State private var searching = false
     @State private var seeded = false
     /// The chosen layout, kept across launches (useOverviewLayout).
     @AppStorage("allternit-phone-overview-layout") private var layoutRaw = Layout.grid.rawValue
@@ -62,7 +65,8 @@ struct SessionOverviewView: View {
         switch mode {
         case .code: return "Code"
         case .aci: return "Agent runs"
-        case .home, .bots: return "Chats"
+        case .home: return "Sessions"
+        case .bots: return "Chats"
         }
     }
 
@@ -134,28 +138,31 @@ struct SessionOverviewView: View {
             if select.selecting {
                 selectHeader
             } else {
-                // ☰ leaves the overview and opens the shell drawer.
-                PhoneHeader(title: title, wideSides: groups.count > 1, sectionStyle: true, onMenu: onMenu) {
-                    if groups.count > 1 { filterMenu }
-                    if hasOptions { optionsButton } else { layoutButton }
+                // ‹ back, the title, and the capsule (Search · Filter · View).
+                // The top search field takes this row's place while open.
+                if !(searching || !query.isEmpty) {
+                    PhoneHeader(title: title, sectionStyle: true, leading: {
+                        PhoneBackButton(label: "Back") { dismiss() }
+                    }) {
+                        PhoneHeaderCapsule {
+                            PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search \(title.lowercased())") {
+                                searching = true
+                            }
+                            filterMenu
+                            PhoneViewButton(raw: $layoutRaw, fallback: .grid)
+                        }
+                    }
                 }
             }
-            // The Bots home's List · Grid · Deck switch, on every mode's overview.
             HStack {
                 Text("\(shown.count) \(select.view == .archived ? "ARCHIVED" : (select.view == .pinned ? "PINNED" : "OPEN"))")
                     .font(.system(size: 12, weight: .semibold))
                     .tracking(0.72)
                     .foregroundColor(Color("TextTertiary"))
                 Spacer()
-                // List · Grid · Deck, in view on every mode (select mode is always the list).
-                if !select.selecting {
-                    OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-                        .frame(width: 32, height: 32)
-                        .accessibilityIdentifier("overviewLayoutInline")
-                }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 8)
+            .padding(.vertical, 8)
             ZStack(alignment: .bottom) {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -163,25 +170,18 @@ struct SessionOverviewView: View {
                 if select.selecting {
                     selectBar
                 } else {
-                    PhoneFloatingBar(
-                        query: $query,
-                        placeholder: "Search \(title.lowercased())",
-                        newLabel: newLabel,
-                        wide: .search,
-                        onNew: onNew
-                    )
-                    .hidesOnScroll(barHidden)
+                    PhoneNewPill(title: newLabel, hidden: barHidden, action: onNew)
                 }
             }
             .tracksScrollForHide($barHidden)
         }
+        .phoneTopSearch(active: $searching, query: $query, placeholder: "Search \(title.lowercased())")
         .onChange(of: shown.map(\.id)) { _, ids in
             select = reduceOverviewSelect(select, .visible(ids))
             seedForLaunchArguments()
         }
         .onAppear {
             #if DEBUG
-            if launchArgumentEnabled(LaunchArgument.calmOverviewMenu) { optionsOpen = true }
             seedForLaunchArguments()
             #endif
         }
@@ -207,11 +207,24 @@ struct SessionOverviewView: View {
         }
     }
 
+    /// Filter (native menu, every row closes it): All · Pinned · Archived,
+    /// the project groups, and Select chats / threads (the old ⋯ options).
     private var filterMenu: some View {
         let groupNoun = mode == .code ? "repos" : "projects"
         return Menu {
-            if groups.count > 1 {
+            if hasOptions {
                 Section("Show") {
+                    ForEach(OverviewView.allCases, id: \.self) { view in
+                        Button {
+                            select = reduceOverviewSelect(select, .view(view))
+                        } label: {
+                            checkLabel(view.label, on: select.view == view)
+                        }
+                    }
+                }
+            }
+            if groups.count > 1 {
+                Section(groupNoun.capitalized) {
                     Button {
                         group = nil
                     } label: {
@@ -226,10 +239,28 @@ struct SessionOverviewView: View {
                     }
                 }
             }
+            if hasOptions {
+                Section {
+                    Button {
+                        select = reduceOverviewSelect(select, .start)
+                    } label: {
+                        Label(selectLabel, systemImage: "checkmark.circle")
+                    }
+                    .disabled(shown.isEmpty)
+                }
+            }
         } label: {
-            PhoneFilterButtonLabel(active: group != nil)
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 17))
+                .foregroundColor(Color("TextPrimary"))
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                .overlay(alignment: .topTrailing) {
+                    if group != nil || select.view != .all { PhoneRoundDot().offset(x: -7, y: 9) }
+                }
+                .contentShape(Rectangle())
         }
         .accessibilityLabel("Filter")
+        .accessibilityIdentifier("recentsOptions")
     }
 
     @ViewBuilder
@@ -345,84 +376,6 @@ struct SessionOverviewView: View {
     }
 
     // MARK: - Select mode (OverviewSelect.swift)
-
-    private var optionsButton: some View {
-        Button {
-            Haptics.light()
-            optionsOpen = true
-        } label: {
-            PhoneFilterButtonLabel(active: select.view != .all, systemName: "ellipsis")
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Recents options")
-        .accessibilityIdentifier("recentsOptions")
-        .popover(isPresented: $optionsOpen) {
-            optionsList.presentationCompactAdaptation(.popover)
-        }
-    }
-
-    /// Modes with no select/archive options still get the layout switch,
-    /// in a one-row popover behind a sliders button.
-    private var layoutButton: some View {
-        Button {
-            Haptics.light()
-            layoutOpen = true
-        } label: {
-            PhoneFilterButtonLabel(active: false, systemName: "slider.horizontal.3")
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Layout")
-        .accessibilityIdentifier("overviewLayout")
-        .popover(isPresented: $layoutOpen) {
-            OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-                .padding(12)
-                .presentationCompactAdaptation(.popover)
-        }
-    }
-
-    private var optionsList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            OverviewLayoutSwitch(raw: $layoutRaw, fallback: .grid)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 4)
-            Divider().padding(.vertical, 4)
-            optionRow(selectLabel, icon: "checkmark.circle", on: false, disabled: shown.isEmpty) {
-                optionsOpen = false
-                select = reduceOverviewSelect(select, .start)
-            }
-            Divider().padding(.vertical, 4)
-            ForEach(OverviewView.allCases, id: \.self) { view in
-                optionRow(view.label, icon: nil, on: select.view == view, disabled: false) {
-                    optionsOpen = false
-                    select = reduceOverviewSelect(select, .view(view))
-                }
-            }
-        }
-        .padding(8)
-        .frame(width: 230)
-    }
-
-    private func optionRow(_ text: String, icon: String?, on: Bool, disabled: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.selection()
-            action()
-        } label: {
-            HStack(spacing: 10) {
-                if let icon { Image(systemName: icon).frame(width: 20) }
-                Text(text)
-                Spacer(minLength: 0)
-                if on { Image(systemName: "checkmark") }
-            }
-            .font(.system(size: 16))
-            .foregroundColor(Color("TextPrimary"))
-            .frame(minHeight: 44)
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.4 : 1)
-    }
 
     /// Cancel · "N selected" · Select all / Clear.
     private var selectHeader: some View {

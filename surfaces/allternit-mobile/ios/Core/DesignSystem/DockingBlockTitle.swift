@@ -59,6 +59,27 @@ enum DockMath {
         return CGPoint(x: x, y: y)
     }
 
+    /// How the docked title fits left of the header's trailing icons (batch 2):
+    /// natural size when it fits, else it shrinks (down to 60%), else it
+    /// truncates: whole letters drop and three dots end it. `visibleCols` is
+    /// the last small column drawn; `truncated` adds the dots after it.
+    struct DockFit: Equatable { var cell: CGFloat; var visibleCols: Int; var truncated: Bool }
+
+    nonisolated static let dockMinScale: CGFloat = 0.6
+    /// Columns the ending dots take: gap, dot, gap, dot, gap, dot.
+    nonisolated static let dockDotsCols = 6
+
+    nonisolated static func dockFit(cols: Int, natural: CGFloat, available: CGFloat) -> DockFit {
+        guard cols > 0, available.isFinite, available > 0 else {
+            return DockFit(cell: natural, visibleCols: cols, truncated: false)
+        }
+        if CGFloat(cols) * natural <= available { return DockFit(cell: natural, visibleCols: cols, truncated: false) }
+        let shrunk = max(natural * dockMinScale, available / CGFloat(cols))
+        if CGFloat(cols) * shrunk <= available + 0.5 { return DockFit(cell: shrunk, visibleCols: cols, truncated: false) }
+        let fitCols = Int(floor(available / shrunk)) - dockDotsCols
+        return DockFit(cell: shrunk, visibleCols: max(0, fitCols), truncated: true)
+    }
+
     struct SubtitleFrame: Equatable { var opacity: Double; var blur: CGFloat; var rise: CGFloat }
 
     nonisolated static func barSubtitleFrame(t: Double) -> SubtitleFrame {
@@ -157,6 +178,28 @@ enum DockChrome: Equatable {
     case overlay(barCenter: CGFloat, leading: CGFloat = PolishTokens.dockLeadRoot)
 }
 
+private struct DockTrailingReserveKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    /// Width at the bar's trailing edge the docked title keeps clear of (the
+    /// header capsule plus its inset). nil: measured from the nav bar's
+    /// trailing items (`.navigationBar` chrome), else none.
+    var dockTrailingReserve: CGFloat? {
+        get { self[DockTrailingReserveKey.self] }
+        set { self[DockTrailingReserveKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// The docked block title gets only the width left of the header's
+    /// trailing icons: it shrinks, then truncates, never runs under them.
+    func dockTrailingReserve(_ width: CGFloat?) -> some View {
+        environment(\.dockTrailingReserve, width)
+    }
+}
+
 private struct DockOffsetKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
@@ -200,7 +243,13 @@ struct DockingTitleScrollView<Content: View>: View {
     @State private var contentH: CGFloat = 0
     /// Trailing edge of the bar's leading control, in this view's x (A1).
     @State private var leadEnd: CGFloat = 0
+    /// Width of the nav bar's trailing items from its edge (measured), 0 = none.
+    @State private var measuredTrail: CGFloat = 0
+    @Environment(\.dockTrailingReserve) private var trailingReserveOverride
     @Environment(\.layoutDirection) private var layoutDirection
+
+    /// What the docked title keeps clear of at the trailing edge.
+    private var trailReserve: CGFloat { trailingReserveOverride ?? measuredTrail }
 
     private var subtitle: String? {
         guard let barSubtitle else { return nil }
@@ -289,7 +338,9 @@ struct DockingTitleScrollView<Content: View>: View {
         }
         .modifier(DockNavChrome(enabled: usesNavBar))
         .background {
-            if usesNavBar { DockLeadProbe { leadEnd = $0 } }
+            if usesNavBar {
+                DockLeadProbe(onChange: { leadEnd = $0 }, onTrailing: { measuredTrail = $0 })
+            }
         }
         .onChange(of: frame.landed) { old, new in
             if new == layout.letters, new > 0 { Haptics.soft() }
@@ -480,12 +531,23 @@ struct DockingTitleScrollView<Content: View>: View {
         let lineGap = bigH * 1.36
         return Canvas { ctx, _ in
             let bigB = bigH / 5
-            let smallS = PolishTokens.smallHeight / 5
+            // Batch 2: the docked title gets only the width left of the
+            // trailing icons. It shrinks, then truncates (DockMath.dockFit).
+            let dx = DockMath.dockX(leadEnd: leadEnd)
+            let reserve = trailReserve
+            let available = reserve > 0 ? width - dx - reserve - PolishTokens.dockLeadGap : .infinity
+            let fit = DockMath.dockFit(cols: layout.smallCols, natural: PolishTokens.smallHeight / 5, available: available)
+            let smallS = fit.cell
+            let shownCols = fit.truncated ? fit.visibleCols + DockMath.dockDotsCols : layout.smallCols
             // A1: starts at the leading edge; rises by `raise` (0 to 7) with a subtitle.
-            let origin = DockMath.smallOrigin(width: width, leadEnd: leadEnd, cols: layout.smallCols,
-                                              barCenter: hc, hasSub: false, rtl: rtl)
-            let sx0 = origin.x
-            let sy0 = origin.y - raise
+            let sx0 = rtl ? width - dx - CGFloat(shownCols) * smallS : dx
+            let sy0 = hc - smallS * 2.5 - raise
+            // A letter is drawn docked only when all its cells fit.
+            var letterEnd: [Int: Int] = [:]
+            if fit.truncated {
+                for p in pairs { letterEnd[p.letter] = max(letterEnd[p.letter] ?? 0, p.smallCol) }
+            }
+            var firstCut: Int? = nil
             let ratio = CGFloat(BlockGlyphs.block / BlockGlyphs.cell)
             let radius = CGFloat(BlockGlyphs.radius / BlockGlyphs.cell)
             let scroll = max(0, scrollY - PolishTokens.dock)
@@ -514,12 +576,35 @@ struct DockingTitleScrollView<Content: View>: View {
                 }
                 let side = sz * ratio
                 var c = ctx
+                // Truncated: a letter that does not fit fades out as it docks.
+                if fit.truncated, (letterEnd[p.letter] ?? 0) >= fit.visibleCols {
+                    firstCut = min(firstCut ?? p.letter, p.letter)
+                    c.opacity = max(0, 1 - Double(k))
+                    if c.opacity <= 0.01 { continue }
+                }
                 c.translateBy(x: cx, y: cy)
                 c.rotate(by: .degrees(tilt))
                 let rect = CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
                 let path = Path(roundedRect: rect, cornerSize: CGSize(width: sz * radius, height: sz * radius))
                 c.fill(path, with: .color(ink))
                 if color != ink { c.fill(path, with: .color(color)) }
+            }
+            // The three ending dots, on the bottom row, appear as the cut letters dock.
+            if fit.truncated, let cut = firstCut {
+                let pk = fixed ?? DockMath.progress(t: f.t, n: n, letter: cut)
+                if pk > 0.01 {
+                    var c = ctx
+                    c.opacity = pk
+                    let side = smallS * ratio
+                    for i in 0..<3 {
+                        let col = fit.visibleCols + 1 + i * 2
+                        let x = rtl ? sx0 + CGFloat(shownCols - col - 1) * smallS : sx0 + CGFloat(col) * smallS
+                        let rect = CGRect(x: x + (smallS - side) / 2, y: sy0 + 4 * smallS + (smallS - side) / 2,
+                                          width: side, height: side)
+                        c.fill(Path(roundedRect: rect, cornerSize: CGSize(width: smallS * radius, height: smallS * radius)),
+                               with: .color(ink))
+                    }
+                }
             }
         }
     }
@@ -691,22 +776,28 @@ private struct DockRaiseHost<Content: View>: View, @preconcurrency Animatable {
 /// handoffs/dock-leading-2026-11-28/SPIKE-ios.md.
 private struct DockLeadProbe: UIViewRepresentable {
     var onChange: (CGFloat) -> Void
+    /// Width of the trailing items from the bar's trailing edge (0 = none).
+    var onTrailing: (CGFloat) -> Void = { _ in }
 
     func makeUIView(context: Context) -> ProbeView {
         let v = ProbeView()
         v.isUserInteractionEnabled = false
         v.isAccessibilityElement = false
         v.onChange = onChange
+        v.onTrailing = onTrailing
         return v
     }
     func updateUIView(_ uiView: ProbeView, context: Context) {
         uiView.onChange = onChange
+        uiView.onTrailing = onTrailing
         uiView.schedule()
     }
 
     final class ProbeView: UIView {
         var onChange: ((CGFloat) -> Void)?
+        var onTrailing: ((CGFloat) -> Void)?
         private var last: CGFloat = -1
+        private var lastTrail: CGFloat = -1
         private var pending = 0
 
         override func didMoveToWindow() {
@@ -749,6 +840,8 @@ private struct DockLeadProbe: UIViewRepresentable {
         private func measure() {
             guard window != nil, let bar = navBar() else { return }
             var edge: CGFloat = 0
+            // Leftmost x of the trailing controls, in this view's x.
+            var trailStart: CGFloat = .infinity
             func scan(_ v: UIView) {
                 for s in v.subviews {
                     let name = String(describing: type(of: s))
@@ -760,6 +853,9 @@ private struct DockLeadProbe: UIViewRepresentable {
                         if r.minX < bar.bounds.width / 3, r.maxX < bar.bounds.width * 0.6 {
                             let mx = convert(s.convert(CGPoint(x: s.bounds.maxX, y: 0), to: nil), from: nil).x
                             edge = max(edge, mx)
+                        } else if r.minX > bar.bounds.width * 0.4 {
+                            let mn = convert(s.convert(CGPoint(x: s.bounds.minX, y: 0), to: nil), from: nil).x
+                            trailStart = min(trailStart, mn)
                         }
                     } else {
                         scan(s)
@@ -775,6 +871,19 @@ private struct DockLeadProbe: UIViewRepresentable {
                 let hasBack = nav.viewControllers.count > 1 && !item.hidesBackButton
                 let hasLeading = !(item.leftBarButtonItems ?? []).isEmpty
                 if hasBack || hasLeading { edge = Self.fallbackLeadEnd }
+            }
+            // Trailing items: what the docked title keeps clear of (batch 2).
+            // No control found but the bar has trailing items: assume a
+            // two-icon capsule (the common header) rather than none.
+            var trail: CGFloat = trailStart.isFinite ? max(0, bounds.width - trailStart) : 0
+            if trail == 0, let item = navController()?.topViewController?.navigationItem,
+               !(item.rightBarButtonItems ?? []).isEmpty {
+                trail = 16 + 2 * 42 + 6
+            }
+            let t = trail.rounded()
+            if t != lastTrail {
+                lastTrail = t
+                onTrailing?(t)
             }
             let v = edge.rounded()
             guard v != last else { return }

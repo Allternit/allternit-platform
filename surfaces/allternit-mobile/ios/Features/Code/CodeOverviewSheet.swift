@@ -3,19 +3,26 @@ import SwiftUI
 /// Code threads have one screen: `CodeSessionsOverview`.
 /// The Code header's sessions button: a task list, opening the sessions
 /// overview (open threads, and the way to Terminal and Shell).
+/// Home and Bots use the same icon for their sessions views (batch 2).
 struct CodeSessionsButton: View {
     var tint: Color = Color("TextPrimary")
+    var label: String = "Code sessions"
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
             Image(systemName: "checklist")
                 .font(.system(size: 18))
                 .foregroundColor(tint)
-                .frame(width: 44, height: 44)
+                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Code sessions")
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("phoneSessionsButton")
     }
 }
 
@@ -256,6 +263,8 @@ struct CodeSessionsOverview: View {
                 Color.clear.frame(height: 72).plainCodeRow()
             }
             .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: searchOpen ? 0 : 60) }
+            // The docked title stops left of the capsule (12 pt inset + 3 icons).
+            .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await onRefresh()
@@ -272,7 +281,8 @@ struct CodeSessionsOverview: View {
         }
         .overlay {
             if !searchOpen {
-                PhoneFilterMenu(open: $filterOpen, activeIcon: filterIcon(filter), accessibilityLabelText: "Filter code sessions") {
+                PhoneFilterMenu(open: $filterOpen, activeIcon: filterIcon(filter), accessibilityLabelText: "Filter code sessions",
+                                trailingOffset: PhoneHeaderMetrics.capsuleIcon + 2) {
                     filterMenuRows(counts: result.counts)
                 }
                 .padding(.top, 8)
@@ -381,24 +391,21 @@ struct CodeSessionsOverview: View {
     /// Back, then plain search and an empty 44 pt slot: the Filter button is
     /// the overlay on the screen so its menu can grow out of it (as on
     /// Artifacts).
+    /// Batch 2 standard header: ‹ back, then the capsule Search · Filter ·
+    /// View. The Filter slot is empty: the `PhoneFilterMenu` overlay sits on
+    /// it so its menu can grow out of the button.
     private var header: some View {
         HStack(spacing: 8) {
             CodeGlassRoundButton(icon: "chevron.left", label: "Back to Code", action: onClose)
             Spacer()
-            Button {
-                Haptics.light()
-                filterOpen = false
-                searching = true
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 17))
-                    .foregroundColor(Color("TextPrimary"))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
+            PhoneHeaderCapsule {
+                PhoneCapsuleIcon(systemName: "magnifyingglass", label: "Search code") {
+                    filterOpen = false
+                    searching = true
+                }
+                Color.clear.frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                PhoneViewButton(raw: $layoutRaw, fallback: .list)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Search code")
-            Color.clear.frame(width: 44, height: 44)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
@@ -417,8 +424,8 @@ struct CodeSessionsOverview: View {
         }
     }
 
-    /// The Filter menu's rows: Status (with counts), Show: Scheduled tasks,
-    /// and View (List · Grid · Deck), the old sliders popover's rows.
+    /// The Filter menu's rows: Status (with counts) and Show: Scheduled tasks.
+    /// List · Grid · Deck is the capsule's View button.
     @ViewBuilder
     private func filterMenuRows(counts: CodeSessionFilterCounts) -> some View {
         PhoneFilterGroupTitle(title: "Status")
@@ -431,10 +438,6 @@ struct CodeSessionsOverview: View {
             filterOpen = false
             go(.scheduled)
         }
-        PhoneFilterGroupTitle(title: "View")
-        OverviewLayoutSwitch(raw: $layoutRaw, fallback: .list)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 4)
     }
 
     /// A Grid / Deck card; press and hold the card to delete.
