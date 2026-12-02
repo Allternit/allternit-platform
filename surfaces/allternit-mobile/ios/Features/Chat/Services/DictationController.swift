@@ -182,22 +182,44 @@ final class DictationController: ObservableObject {
         // appended there and ended on the MainActor — Speech's documented
         // producer pattern (Apple's own sample does the same).
         let requestBox = UncheckedSendableBox(value: request)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputNode.outputFormat(forBus: 0)) { buffer, _ in
-            requestBox.value.append(buffer)
-            // Live mode's speaker look follows the mic.
-            VoiceLevels.shared.pushMic(buffer)
-        }
+        Self.installCaptureTap(on: inputNode, requestBox: requestBox)
 
         engine.prepare()
         try engine.start()
 
-        recognitionTask = speechRecognizer.recognitionTask(with: request) { [weak self] result, error in
-            // Nonisolated and @Sendable — extract Sendable values and hop
-            // to the MainActor (SFSpeechRecognitionResult isn't Sendable).
+        recognitionTask = Self.startRecognition(speechRecognizer, request: request) { [weak self] text, isFinal, error in
+            self?.handleResult(text: text, isFinal: isFinal, error: error)
+        }
+    }
+
+    /// The tap block runs on the audio render thread. Built here, outside the
+    /// @MainActor class's isolation: a closure written inside a MainActor
+    /// method inherits that isolation, and the Swift 6 runtime traps when the
+    /// render thread calls it (_dispatch_assert_queue_fail, 12-01 sim crash).
+    nonisolated private static func installCaptureTap(
+        on inputNode: AVAudioInputNode,
+        requestBox: UncheckedSendableBox<SFSpeechAudioBufferRecognitionRequest>
+    ) {
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputNode.outputFormat(forBus: 0)) { @Sendable buffer, _ in
+            requestBox.value.append(buffer)
+            // Live mode's speaker look follows the mic.
+            VoiceLevels.shared.pushMic(buffer)
+        }
+    }
+
+    /// Speech calls its result handler on a background queue; same rule as
+    /// the tap: build it nonisolated, pull out Sendable values, then hop to
+    /// the MainActor (SFSpeechRecognitionResult isn't Sendable).
+    nonisolated private static func startRecognition(
+        _ speechRecognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onResult: @escaping @MainActor @Sendable (String?, Bool, Error?) -> Void
+    ) -> SFSpeechRecognitionTask {
+        speechRecognizer.recognitionTask(with: request) { @Sendable result, error in
             let text = result?.bestTranscription.formattedString
             let isFinal = result?.isFinal ?? false
             Task { @MainActor in
-                self?.handleResult(text: text, isFinal: isFinal, error: error)
+                onResult(text, isFinal, error)
             }
         }
     }
