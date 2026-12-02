@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -169,8 +171,33 @@ object CoordinatorClient {
             )
         }
 
-    suspend fun send(id: String, text: String): Boolean =
-        LibraryNet.send("POST", "projects/${esc(id)}/messages", buildJsonObject { put("text", text); put("workdir", JsonNull) }) is ApiResult.Ok
+    /** Files per message: mirrors MAX_MESSAGE_ATTACHMENTS in cmd/allternit-api gizzi_chat_stream.rs (the server drops the rest). */
+    const val MAX_FILES = 10
+
+    /**
+     * Uploads [files] (`POST uploads`, as attachProjectFile does) and posts the message with them as `attachments`.
+     * False when any upload or the post fails; nothing is sent then, so the caller keeps the text and the files.
+     */
+    suspend fun send(context: Context, id: String, text: String, files: List<Uri> = emptyList()): Boolean {
+        val refs = files.take(MAX_FILES).map { uri -> uploadRef(context, uri) ?: return false }
+        return LibraryNet.send("POST", "projects/${esc(id)}/messages", buildJsonObject {
+            put("text", text); put("workdir", JsonNull)
+            if (refs.isNotEmpty()) put("attachments", kotlinx.serialization.json.JsonArray(refs))
+        }) is ApiResult.Ok
+    }
+
+    private suspend fun uploadRef(context: Context, uri: Uri): kotlinx.serialization.json.JsonObject? = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val name = fileName(context, uri)
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: return@withContext null
+        val up = LibraryNet.send("POST", "uploads", buildJsonObject { put("name", name); put("mediaType", mime); put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP)) })
+        val url = (up as? ApiResult.Ok)?.value.obj.str("url") ?: return@withContext null
+        buildJsonObject { put("url", url); put("mediaType", mime); put("name", name) }
+    }
+
+    fun fileName(context: Context, uri: Uri): String =
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
 
     /** A user message on a thread's chat session: the bots feature's `sendUserMessage` (`POST agent-sessions/<id>/messages`). */
     suspend fun sendToThread(sessionId: String, text: String): Boolean =
@@ -300,21 +327,59 @@ private fun ThreadChip(title: String, thread: ProjectThread?, onOpen: (ProjectTh
     }
 }
 
-/** The coordinator composer (iOS ComposerView on the project page). */
+/**
+ * The coordinator composer (iOS ComposerView on the project page). A paperclip stages files shown as removable chips;
+ * [onSend] gets the text and the files and returns whether the coordinator took them. The draft and the files are
+ * cleared only after it did, so a failed upload or post keeps both.
+ */
 @Composable
-fun CoordinatorComposer(sending: Boolean, onSend: (String) -> Unit) {
+fun CoordinatorComposer(sending: Boolean, onSend: suspend (text: String, files: List<Uri>) -> Boolean) {
     val c = AllternitTheme.colors
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.fillNeutral).border(1.dp, c.borderSubtle, RoundedCornerShape(22.dp)).padding(start = 14.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
-            if (text.isEmpty()) Text("Ask your coordinator a question or start work…", color = c.textTertiary, fontSize = 15.sp)
-            BasicTextField(text, { text = it }, textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp), cursorBrush = SolidColor(c.textPrimary), modifier = Modifier.fillMaxWidth().testTag("projectComposerInput"))
+    var files by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        files = (files + uris.filter { it !in files }).take(CoordinatorClient.MAX_FILES)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Pictures are the same 56 dp thumbnails as the main composer (plain: upload happens at send); other files stay chips.
+        val pictures = files.filter { u -> context.contentResolver.getType(u)?.startsWith("image/") == true }
+        if (pictures.isNotEmpty()) com.allternit.core.design.AttachmentThumbStrip(
+            items = pictures.map { u -> com.allternit.core.design.ThumbItem(u.toString(), CoordinatorClient.fileName(context, u), u.toString(), null) },
+            onRemove = { t -> if (!busy) files = files.filter { it.toString() != t.id } },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        val others = files - pictures.toSet()
+        if (others.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            others.forEach { u ->
+                Row(
+                    Modifier.clip(RoundedCornerShape(14.dp)).background(c.fillNeutral).border(1.dp, c.borderSubtle, RoundedCornerShape(14.dp)).padding(start = 10.dp, end = 4.dp).heightIn(min = 32.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(CoordinatorClient.fileName(context, u), color = c.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
+                    Text("×", color = c.textSecondary, fontSize = 16.sp, modifier = Modifier.clip(CircleShape).clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Remove file") { files = files - u }.padding(horizontal = 8.dp, vertical = 4.dp))
+                }
+            }
         }
-        LibraryIconButton(DesignR.drawable.ph_arrow_up, "Send", "projectComposerSend", enabled = text.isNotBlank() && !sending) {
-            val t = text.trim(); text = ""; onSend(t)
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.fillNeutral).border(1.dp, c.borderSubtle, RoundedCornerShape(22.dp)).padding(start = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LibraryIconButton(DesignR.drawable.ph_paperclip, "Attach files", "projectComposerAttach", enabled = !busy && !sending && files.size < CoordinatorClient.MAX_FILES) { pick.launch(arrayOf("*/*")) }
+            Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                if (text.isEmpty()) Text("Ask your coordinator a question or start work…", color = c.textTertiary, fontSize = 15.sp)
+                BasicTextField(text, { text = it }, textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp), cursorBrush = SolidColor(c.textPrimary), modifier = Modifier.fillMaxWidth().testTag("projectComposerInput"))
+            }
+            LibraryIconButton(DesignR.drawable.ph_arrow_up, "Send", "projectComposerSend", enabled = text.isNotBlank() && !sending && !busy) {
+                val t = text.trim()
+                busy = true
+                scope.launch {
+                    if (onSend(t, files)) { text = ""; files = emptyList() }
+                    busy = false
+                }
+            }
         }
     }
 }

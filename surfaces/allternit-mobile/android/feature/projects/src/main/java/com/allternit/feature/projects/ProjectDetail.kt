@@ -368,14 +368,14 @@ fun ProjectDetailScreen(
             }
             if (tab == DetailTab.Overview) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CoordinatorComposer(sending) { text ->
+                    CoordinatorComposer(sending) { text, files ->
                         sending = true
-                        scope.launch {
-                            val id = coordinatorId ?: CoordinatorClient.ensure(project, folder).also { coordinatorId = it }
-                            if (id == null || !CoordinatorClient.send(id, text)) error = "Your coordinator didn't get that. Try sending it again."
-                            else CoordinatorClient.messages(id)?.let { messages = it }
-                            sending = false
-                        }
+                        val id = coordinatorId ?: CoordinatorClient.ensure(project, folder).also { coordinatorId = it }
+                        val ok = id != null && CoordinatorClient.send(context, id, text, files)
+                        if (!ok) error = "Your coordinator didn't get that. Nothing was cleared: try sending it again."
+                        else CoordinatorClient.messages(id!!)?.let { messages = it }
+                        sending = false
+                        ok
                     }
                 }
             }

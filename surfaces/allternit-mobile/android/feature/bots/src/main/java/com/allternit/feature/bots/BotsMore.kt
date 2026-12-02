@@ -458,6 +458,8 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
     var sending by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
     var prefill by remember { mutableStateOf<String?>(null) }
+    var restoreFiles by remember { mutableStateOf<List<com.allternit.feature.chat.ChatAttachmentInput>?>(null) }
+    val resolver = androidx.compose.ui.platform.LocalContext.current.contentResolver
     var actionsOpen by remember { mutableStateOf(false) }
     var stepsOpen by remember { mutableStateOf(false) }
     var editOpen by remember { mutableStateOf(false) }
@@ -575,13 +577,17 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
         host.composer(BotComposerSpec(
             sessionOpen = true, onNewThread = { nav.reset() },
             placeholder = "Tell the coordinator what you need…", sendDisabled = sending, prefill = prefill, onPrefillConsumed = { prefill = null },
+            restoreAttachments = restoreFiles, onAttachmentsRestored = { restoreFiles = null },
             onSend = { req ->
                 val text = req.text.trim()
                 if (text.isNotEmpty()) {
                     sending = true
                     sendError = null
                     scope.launch {
-                        when (val r = BotsApi.sendToCoordinator(project.id, text)) { is BotsResult.Ok -> load(); is BotsResult.Failed -> { sendError = r.message; prefill = text } }
+                        // A failed upload or send keeps the text and the files in the composer.
+                        val up = BotAttachments.upload(host.backend, resolver, req.attachments)
+                        val r = (up as? BotsResult.Ok)?.let { BotsApi.sendToCoordinator(project.id, text, it.value) } ?: up
+                        when (r) { is BotsResult.Ok -> load(); is BotsResult.Failed -> { sendError = r.message; prefill = text; restoreFiles = req.attachments } }
                         sending = false
                     }
                 }

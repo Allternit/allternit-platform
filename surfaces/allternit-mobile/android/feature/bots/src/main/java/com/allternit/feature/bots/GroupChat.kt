@@ -1,5 +1,6 @@
 package com.allternit.feature.bots
 
+import com.allternit.core.api.gen.AttachmentRef
 import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -231,11 +232,12 @@ internal object BotTurn {
         systemPrompt: String?,
         isCancelled: () -> Boolean,
         onText: (String) -> Unit = {},
+        attachments: List<AttachmentRef> = emptyList(),
     ): BotsResult<String> {
         val out = StringBuilder()
         var failure: String? = null
         try {
-            backend.streamTurn(runtimeId, AgentChatRequest(chatId = sessionId, message = text, agentId = agentId, systemPrompt = systemPrompt))
+            backend.streamTurn(runtimeId, AgentChatRequest(chatId = sessionId, message = text, agentId = agentId, systemPrompt = systemPrompt, attachments = attachments.ifEmpty { null }))
                 .transformWhile { e -> emit(e); !e.isTerminal && !isCancelled() }
                 .collect { e ->
                     when (e) {
@@ -365,13 +367,13 @@ internal object VendorGroupTurn {
     }
 
     /** One vendor member turn: text, or nothing plus why (needs approval, signed out, timed out). */
-    suspend fun run(context: Context, room: GroupRoom, m: GroupMember, prompt: String, isCancelled: () -> Boolean): Pair<String?, String?> {
+    suspend fun run(context: Context, room: GroupRoom, m: GroupMember, prompt: String, attachments: List<AttachmentRef>, isCancelled: () -> Boolean): Pair<String?, String?> {
         val correlationId = "room-${room.id}-${m.botId}-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(6)}"
         val thread = when (val t = roomThread(context, room, m)) {
             is BotsResult.Ok -> t.value
             is BotsResult.Failed -> return null to "${m.displayName} couldn't be reached."
         }
-        val body = buildJsonObject { put("text", prompt); putJsonObject("metadata") { put("correlationId", correlationId) } }
+        val body = buildJsonObject { put("text", prompt); BotAttachments.addTo(this, attachments); putJsonObject("metadata") { put("correlationId", correlationId) } }
         val first = when (val r = BotsApi.call("POST", "agent-sessions/${BotsApi.esc(thread.second)}/messages", body, "ask ${m.displayName}")) {
             is BotsResult.Ok -> r.value as? JsonObject
             is BotsResult.Failed -> return null to when (r.status) {
@@ -398,7 +400,7 @@ internal class GroupTurnRunner(private val context: Context, private val backend
     @Volatile private var cancelled = false
     fun cancel() { cancelled = true }
 
-    suspend fun run(start: GroupRoom, userText: String, bots: List<BotRecord>, onSpeaker: (String?) -> Unit, onReply: (GroupRoom) -> Unit): Outcome {
+    suspend fun run(start: GroupRoom, userText: String, attachments: List<AttachmentRef>, bots: List<BotRecord>, onSpeaker: (String?) -> Unit, onReply: (GroupRoom) -> Unit): Outcome {
         cancelled = false
         var room = start
         var replies = 0
@@ -415,7 +417,7 @@ internal class GroupTurnRunner(private val context: Context, private val backend
                     if (cancelled || replies >= MAX_PER_SEND) continue
                     val answer: String? = if (m.botId in vendorBound) {
                         onSpeaker(m.botId)
-                        val (text, problem) = VendorGroupTurn.run(context, room, m, prompt(m, room, userText)) { cancelled }
+                        val (text, problem) = VendorGroupTurn.run(context, room, m, prompt(m, room, userText), attachments) { cancelled }
                         problem?.let { problems.add(it) }
                         text
                     } else {
@@ -425,7 +427,7 @@ internal class GroupTurnRunner(private val context: Context, private val backend
                             is BotsResult.Failed -> { problems.add(r.message); return Outcome(replies, cancelled, problems.distinct()) }
                         }
                         onSpeaker(m.botId)
-                        reply(rid, m, bot, room, userText)
+                        reply(rid, m, bot, room, userText, attachments)
                     }
                     val text = answer ?: continue
                     val msg = GroupMessage(UUID.randomUUID().toString(), "bot", m.botId, m.displayName, text, GroupRoom.now(), null)
@@ -446,11 +448,11 @@ internal class GroupTurnRunner(private val context: Context, private val backend
         return Outcome(replies, cancelled, problems.distinct())
     }
 
-    private suspend fun reply(runtimeId: String, m: GroupMember, bot: BotRecord, room: GroupRoom, userText: String): String? {
+    private suspend fun reply(runtimeId: String, m: GroupMember, bot: BotRecord, room: GroupRoom, userText: String, attachments: List<AttachmentRef>): String? {
         val system = listOf("You are ${m.displayName}. You must ALWAYS identify yourself as ${m.displayName}.", bot.systemPrompt.orEmpty()).filter { it.isNotEmpty() }.joinToString("\n\n")
         val sid = BotTurn.session(backend, m.displayName, bot.id, m.displayName).orNull() ?: return null
         try {
-            val text = BotTurn.stream(backend, runtimeId, sid, bot.id, prompt(m, room, userText), system, { cancelled }).orNull()?.trim().orEmpty()
+            val text = BotTurn.stream(backend, runtimeId, sid, bot.id, prompt(m, room, userText), system, { cancelled }, attachments = attachments).orNull()?.trim().orEmpty()
             return if (text.isEmpty() || text.lowercase() in PASS) null else text
         } finally {
             backend.deleteSession(sid)
@@ -922,16 +924,23 @@ internal fun GroupRoomScreen(groupId: String, host: BotsHost, store: BotModeStor
         }
         return
     }
-    fun send(raw: String) {
+    var prefill by remember { mutableStateOf<String?>(null) }
+    var restore by remember { mutableStateOf<List<com.allternit.feature.chat.ChatAttachmentInput>?>(null) }
+    fun send(raw: String, files: List<com.allternit.feature.chat.ChatAttachmentInput> = emptyList()) {
         val text = raw.trim()
         if (text.isEmpty() || running) return
         runError = null
         running = true
-        docked = true
-        val start = room.appending(GroupMessage(UUID.randomUUID().toString(), "user", null, "You", text, GroupRoom.now(), null))
         scope.launch {
+            // Upload once for every member's turn; a failed upload stops here with the text and files put back in the composer.
+            val refs = when (val u = BotAttachments.upload(host.backend, context.contentResolver, files)) {
+                is BotsResult.Ok -> u.value
+                is BotsResult.Failed -> { runError = u.message; prefill = text; restore = files; running = false; return@launch }
+            }
+            docked = true
+            val start = room.appending(GroupMessage(UUID.randomUUID().toString(), "user", null, "You", text, GroupRoom.now(), null))
             store.saveGroup(start)
-            val out = runner.run(start, text, store.bots, onSpeaker = { speaking = it }, onReply = { updated -> scope.launch { store.saveGroup(updated) } })
+            val out = runner.run(start, text, refs, store.bots, onSpeaker = { speaking = it }, onReply = { updated -> scope.launch { store.saveGroup(updated) } })
             speaking = null
             running = false
             runError = when {
@@ -974,7 +983,9 @@ internal fun GroupRoomScreen(groupId: String, host: BotsHost, store: BotModeStor
                         sessionOpen = true, onNewThread = { nav.reset() },
                         placeholder = "Message #${room.name} · @ a bot to start a thread",
                         isStreaming = running,
-                        onSend = { req -> send(req.text) },
+                        prefill = prefill, onPrefillConsumed = { prefill = null },
+                        restoreAttachments = restore, onAttachmentsRestored = { restore = null },
+                        onSend = { req -> send(req.text, req.attachments) },
                         onStop = { runner.cancel() },
                     ),
                 )

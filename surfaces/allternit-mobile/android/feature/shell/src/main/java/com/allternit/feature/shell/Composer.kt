@@ -139,6 +139,10 @@ internal data class ComposerAttachment(
     val id: String = java.util.UUID.randomUUID().toString(),
 )
 
+/** Photos, camera shots and sketches show as thumbnails; files and GitHub links stay text pills. */
+internal val ComposerAttachment.isImage: Boolean
+    get() = kind == "photo" || kind == "camera" || (kind != "artifact" && mediaType?.startsWith("image/") == true)
+
 /** The line that carries an attached artifact in the message text (web `attachedArtifactLine`, same text so the agent can tell two same-titled artifacts apart). */
 internal fun attachedArtifactLine(id: String, title: String, kind: String?): String =
     "[Attached artifact: $title \u2192 artifact $id${if (kind.isNullOrBlank()) "" else " ($kind)"}.]"
@@ -690,9 +694,16 @@ internal fun Composer(
             }
             // Pictures are a thumbnail strip (upload on attach, H1 while it runs); files and links stay pills in the text.
             val pictures = attachments.filter { it.isImage }
-            if (pictures.isNotEmpty()) AttachmentThumbStrip(
-                items = pictures,
-                uploads = attachmentUploads,
+            if (pictures.isNotEmpty()) com.allternit.core.design.AttachmentThumbStrip(
+                items = pictures.map { com.allternit.core.design.ThumbItem(it.id, it.name, it.uri, it.bytes) },
+                uploads = attachmentUploads.mapNotNull { (id, st) ->
+                    when (st) {
+                        com.allternit.feature.chat.AttachmentUploadState.Uploading -> com.allternit.core.design.ThumbState.Uploading
+                        is com.allternit.feature.chat.AttachmentUploadState.Uploaded -> com.allternit.core.design.ThumbState.Uploaded
+                        is com.allternit.feature.chat.AttachmentUploadState.Failed -> com.allternit.core.design.ThumbState.Failed(st.message)
+                        else -> null
+                    }?.let { id to it }
+                }.toMap(),
                 onRemove = { a ->
                     Haptics.perform(view, Haptics.Kind.Tap)
                     onRemoveAttachment(a.id)
