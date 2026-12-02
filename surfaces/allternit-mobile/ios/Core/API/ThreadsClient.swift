@@ -27,6 +27,57 @@ final class ThreadsClient: @unchecked Sendable {
         let escaped = threadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? threadId
         let _: Reply = try await client.post(path: "threads/\(escaped)/approve-result", body: Body(resultRevision: resultRevision))
     }
+
+    /// `POST threads/:id/pull-request`: asks the thread's worker to open a PR (202 `{turnId}`).
+    /// Throws `ProjectsGapError` `.noBranch` / `.turnRunning`.
+    func createPullRequest(threadId: String, draft: Bool = false) async throws -> String {
+        struct Body: Encodable { let draft: Bool }
+        struct Reply: Decodable { let turnId: String }
+        let escaped = threadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? threadId
+        let reply: Reply = try await client.gapRequest("POST", path: "threads/\(escaped)/pull-request", body: Body(draft: draft))
+        return reply.turnId
+    }
+
+    /// `GET threads/:id/environment`: where the thread runs and what it can use.
+    func environment(threadId: String) async throws -> ThreadEnvironment {
+        let escaped = threadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? threadId
+        return try await client.gapRequest("GET", path: "threads/\(escaped)/environment", body: Optional<String>.none)
+    }
+}
+
+/// A pull request linked to a thread (`BotThread.prs`, synthesis `threadRefs`).
+struct ThreadPrRef: Decodable, Hashable, Sendable {
+    let repo: String
+    let number: Int
+    let url: String?
+    /// "open" | "closed" | "merged" | "draft"
+    let state: String?
+    /// "passing" | "failing" | "running" | "none"
+    let checks: String?
+    let headSha: String?
+}
+
+/// `GET threads/:id/environment`. Rows the server cannot establish are omitted; hide them.
+struct ThreadEnvironment: Decodable, Hashable, Sendable {
+    struct RunsOn: Decodable, Hashable, Sendable {
+        /// "local" | "cloud" | "terminal" | "vendor"
+        let kind: String
+        let label: String
+        let computerId: String?
+        let online: Bool?
+    }
+    struct Skill: Decodable, Hashable, Sendable { let id: String; let name: String }
+    struct Memory: Decodable, Hashable, Sendable { let scope: String; let count: Int? }
+    struct Connector: Decodable, Hashable, Sendable { let id: String; let name: String; let connected: Bool }
+    struct Sandbox: Decodable, Hashable, Sendable { let mode: String }
+    struct Tools: Decodable, Hashable, Sendable {
+        let skills: [Skill]?
+        let memory: Memory?
+        let connectors: [Connector]?
+        let sandbox: Sandbox?
+    }
+    let runsOn: RunsOn?
+    let tools: Tools?
 }
 
 /// One step of a thread's checklist: done, active (the one it's on) or pending.
@@ -76,6 +127,10 @@ struct BotThread: Decodable, Identifiable, Hashable {
     var resultKind: String? = nil
     var archived: Bool? = nil
     var archivedAt: String? = nil
+    /// Projects gaps (older servers omit these): worktree branch, linked PRs, artifact count.
+    var branch: String? = nil
+    var prs: [ThreadPrRef]? = nil
+    var artifactCount: Int? = nil
 
     /// Waiting on the owner's approval of this thread's current result.
     var awaitsApproval: Bool { needsApproval == true }
