@@ -204,6 +204,12 @@ final class StorePurchaseManager: ObservableObject {
         // While Apple is off on the server (the default until its secrets
         // are set), don't ask again on every screen.
         if !force, catalogState == .notConfigured, let at = catalogLoadedAt, Date().timeIntervalSince(at) < 600 { return }
+        #if DEBUG
+        if StorefrontGate.storeLocal {
+            publish(items: Self.localItems, products: [:], state: .ready)
+            return
+        }
+        #endif
         catalogState = .loading
         let enabled: [StoreCatalogItem]
         do {
@@ -241,8 +247,30 @@ final class StorePurchaseManager: ObservableObject {
 
     /// The App Store's localized price ("$24.99", "24,99 €"), D11.
     func displayPrice(_ item: StoreCatalogItem) -> String? {
-        products[item.productId]?.displayPrice
+        #if DEBUG
+        if StorefrontGate.storeLocal { return Self.localPrices[item.productId] }
+        #endif
+        return products[item.productId]?.displayPrice
     }
+
+    #if DEBUG
+    /// `-store-local`: the prices and credits of Config/Allternit.storekit.
+    private static let localPrices: [String: String] = [
+        "com.allternit.mobile.credits.10": "$11.99", "com.allternit.mobile.credits.25": "$29.99",
+        "com.allternit.mobile.credits.50": "$59.99", "com.allternit.mobile.credits.100": "$119.99",
+        "com.allternit.mobile.plan.plus.monthly": "$24.99", "com.allternit.mobile.plan.max.monthly": "$124.99",
+        "com.allternit.mobile.plan.ultra.monthly": "$249.99",
+    ]
+    private static let localItems: [StoreCatalogItem] = [
+        StoreCatalogItem(kind: .pack, id: "credits_10", label: "$10", productId: "com.allternit.mobile.credits.10", creditsUsd: 10),
+        StoreCatalogItem(kind: .pack, id: "credits_25", label: "$25", productId: "com.allternit.mobile.credits.25", creditsUsd: 25),
+        StoreCatalogItem(kind: .pack, id: "credits_50", label: "$50", productId: "com.allternit.mobile.credits.50", creditsUsd: 50),
+        StoreCatalogItem(kind: .pack, id: "credits_100", label: "$100", productId: "com.allternit.mobile.credits.100", creditsUsd: 100),
+        StoreCatalogItem(kind: .plan, id: "plus", label: "Plus", productId: "com.allternit.mobile.plan.plus.monthly", creditsUsd: 20, rolloverCapUsd: 20),
+        StoreCatalogItem(kind: .plan, id: "super", label: "Max", productId: "com.allternit.mobile.plan.max.monthly", creditsUsd: 100, rolloverCapUsd: 100),
+        StoreCatalogItem(kind: .plan, id: "ultra", label: "Ultra", productId: "com.allternit.mobile.plan.ultra.monthly", creditsUsd: 200, rolloverCapUsd: 200),
+    ]
+    #endif
 
     /// A plan can be bought in the app when there is no paid plan, or when
     /// Apple already bills it (a change inside the subscription group bills
