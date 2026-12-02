@@ -55,6 +55,9 @@ import com.allternit.core.design.DockLeadState
 import com.allternit.core.design.LocalDockLeadState
 import com.allternit.core.design.barSubtitleAllowed
 import com.allternit.core.design.dockLeadAnchor
+import com.allternit.core.design.dockTrailAnchor
+import androidx.compose.ui.layout.positionInParent
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -158,15 +161,13 @@ fun LibraryHeader(
     titleContent: (@Composable () -> Unit)? = null,
     /** The docked bar subtitle (CONTRACT A1, D1): explicit only, never [subtitle]. One line, at most 24 characters. */
     barSubtitle: String? = null,
-    /** The wordmark in [titleContent] opens the mode's pages menu ([LocalModePages]). Main-mode roots only. */
-    wordmarkMenu: Boolean = false,
-    wordmarkExtra: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
+    /** The view's icons (at most 3, SPEC batch 2 table 2). They sit in one white capsule on the right. */
     trailing: @Composable () -> Unit = {},
 ) {
     // Docks only when a screen gave a scroll (ProvideDockScroll); with no provider this is the plain bar.
     val offset = LocalDockOffset.current
     if (titleContent != null) {
-        LibraryHeaderRow(title, null, onBack, backTag, leading, glass, trailing, titleContent = titleContent, wordmarkMenu = wordmarkMenu, wordmarkExtra = wordmarkExtra)
+        LibraryHeaderRow(title, null, onBack, backTag, leading, glass, trailing, titleContent = titleContent)
     } else if (offset != null && title.isNotBlank()) {
         Box(Modifier.fillMaxWidth().zIndex(1f)) {
             DockTitleLayer(
@@ -195,71 +196,138 @@ private fun LibraryHeaderRow(
     trailing: @Composable () -> Unit,
     showTitle: Boolean = true,
     titleContent: (@Composable () -> Unit)? = null,
-    wordmarkMenu: Boolean = false,
-    wordmarkExtra: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
-    // G1: one row. The menu (or back) leads, the title / wordmark is left-aligned beside it, and the view's own plain
-    // icons sit right in the text colour, with no glass capsule behind them. [glass] is kept for callers and ignored.
-    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    // SPEC batch 2 (the iOS Artifacts standard): the menu (or back) in a round glass button on the left, the title /
+    // wordmark left-aligned beside it, and the view's icons in one white capsule on the right. [glass] is kept for
+    // callers and ignored.
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         // The anchor sits on the control itself so the docked title starts after it.
         when {
             leading != null -> Box(Modifier.dockLeadAnchor()) { leading() }
-            onBack != null -> Box(Modifier.dockLeadAnchor()) {
-                LibraryIconButton(DesignR.drawable.ph_caret_left, "Back", backTag, onClick = onBack)
-            }
+            onBack != null -> Box(Modifier.dockLeadAnchor()) { PhoneBackButton(backTag, onBack) }
         }
         Column(Modifier.weight(1f).padding(start = 10.dp), horizontalAlignment = Alignment.Start) {
-            if (titleContent != null) Box(Modifier.semantics(mergeDescendants = true) { heading() }) {
-                if (wordmarkMenu) ModeWordmarkMenu(wordmarkExtra) { titleContent() } else titleContent()
-            }
+            if (titleContent != null) Box(Modifier.semantics(mergeDescendants = true) { heading() }) { titleContent() }
             else if (showTitle) Text(
                 title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
             )
             if (!subtitle.isNullOrEmpty()) Text(subtitle, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) { trailing() }
+        HeaderCapsule(Modifier.dockTrailAnchor()) { trailing() }
     }
 }
 
-/** One page in a mode's pages menu (the drawer rail row's label, glyph and destination). */
-data class ModePage(val label: String, val icon: Int, val onClick: () -> Unit)
+/** The ‹ back in a round glass button (the same 40 dp glass circle as the shell's ☰). */
+@Composable
+fun PhoneBackButton(testTag: String = "shellBack", onBack: () -> Unit) {
+    com.allternit.core.design.GlassCircleButton(onClick = onBack, contentDescription = "Back", modifier = Modifier.testTag(testTag)) {
+        Icon(painterResource(DesignR.drawable.ph_caret_left), null, tint = AllternitTheme.colors.textPrimary, modifier = Modifier.size(20.dp))
+    }
+}
 
 /**
- * The pages of the open main mode (Home, Bots, Code, ACI), provided by the shell with the drawer rows' destinations.
- * Empty (the default) means the wordmark is not a menu.
+ * The white capsule on the right of the phone top bar (iOS PhoneHeader trailing glass): the view's icons in one row, at
+ * most 3. Draws nothing when [content] emits nothing. Put [Modifier.dockTrailAnchor] on it so a docked title stops
+ * before it.
  */
-val LocalModePages = androidx.compose.runtime.compositionLocalOf<List<ModePage>> { emptyList() }
-
-/** The mode wordmark with a small chevron; tapping it opens the mode's pages menu (iOS PhoneWordmarkPages). */
 @Composable
-fun ModeWordmarkMenu(extra: (@Composable (dismiss: () -> Unit) -> Unit)? = null, wordmark: @Composable () -> Unit) {
-    val pages = LocalModePages.current
-    if (pages.isEmpty() && extra == null) { wordmark(); return }
+fun HeaderCapsule(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val dark = com.allternit.core.design.PolishGlass.isDark()
+    val shape = CircleShape
+    androidx.compose.ui.layout.Layout(
+        content = content,
+        modifier = modifier
+            .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = if (dark) .35f else .08f), spotColor = Color.Black.copy(alpha = if (dark) .35f else .12f))
+            .clip(shape)
+            .background(com.allternit.core.design.PolishGlass.fill())
+            .border(BorderStroke(1.dp, com.allternit.core.design.PolishGlass.border()), shape),
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = measurables.map { it.measure(loose) }
+        if (placeables.isEmpty() || placeables.all { it.width == 0 }) return@Layout layout(0, 0) {}
+        val pad = 2.dp.roundToPx()
+        val h = maxOf(44.dp.roundToPx(), placeables.maxOf { it.height })
+        val w = placeables.sumOf { it.width } + pad * 2
+        layout(w, h) {
+            var x = pad
+            placeables.forEach { p -> p.placeRelative(x, (h - p.height) / 2); x += p.width }
+        }
+    }
+}
+
+/** One page in a mode's pages menu (the drawer rail row's id, label, glyph and destination). */
+data class ModePage(val id: String, val label: String, val icon: Int, val onClick: () -> Unit)
+
+/** The open main mode's pages and which one is on screen ([currentId], a [ModePage.id]), provided by the shell. */
+data class ModePageMenu(val pages: List<ModePage>, val currentId: String?)
+
+/** The pages of the open main mode (Home, Bots, Code, ACI), provided by the shell. Null outside the four mode homes. */
+val LocalModePageMenu = androidx.compose.runtime.compositionLocalOf<ModePageMenu?> { null }
+
+private val PAGE_ROW_H = 44.dp
+
+/**
+ * The Pages button (stacked-pages glyph, SPEC batch 2): it opens the mode's pages with the CURRENT page highlighted;
+ * a pick slides the highlight to that row, then the menu closes and navigates (picking the current page goes there too).
+ * [extra] adds rows under a divider (Home's "Run on my phone", Bots options); each calls dismiss.
+ */
+@Composable
+fun ModePagesButton(extra: (@Composable (dismiss: () -> Unit) -> Unit)? = null) {
+    val menu = LocalModePageMenu.current
+    val pages = menu?.pages.orEmpty()
+    if (pages.isEmpty() && extra == null) return
     val c = AllternitTheme.colors
     val view = LocalView.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val reduce = android.provider.Settings.Global.getFloat(LocalContext.current.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    val current = pages.indexOfFirst { it.id == menu?.currentId }
     var open by remember { mutableStateOf(false) }
+    var picked by remember { mutableIntStateOf(-1) }
+    val y = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(open, current) { if (open && picked < 0) y.snapTo(current.coerceAtLeast(0).toFloat()) }
     Box {
-        Row(
-            Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).testTag("modePagesMenu")
-                .clickable(role = Role.Button, onClickLabel = "Pages") { Haptics.perform(view, Haptics.Kind.Tap); open = true }
-                .semantics { contentDescription = "Pages menu" },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            wordmark()
-            Icon(painterResource(DesignR.drawable.ph_caret_down), null, tint = c.textSecondary, modifier = Modifier.size(10.dp))
-        }
+        LibraryIconButton(DesignR.drawable.pages_stack, "Pages", "modePagesButton", iconSize = 21) { picked = -1; open = true }
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-            pages.forEach { page ->
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(page.label, color = c.textPrimary, fontSize = 15.sp) },
-                    leadingIcon = { Icon(painterResource(page.icon), null, tint = c.textPrimary, modifier = Modifier.size(20.dp)) },
-                    onClick = { open = false; page.onClick() },
-                    modifier = Modifier.testTag("modePage_${page.label}"),
+            Box(Modifier.width(236.dp).padding(horizontal = 6.dp)) {
+                if (current >= 0 || picked >= 0) Box(
+                    Modifier.layout { m, cons ->
+                        val p = m.measure(cons)
+                        layout(p.width, p.height) { p.place(0, (y.value * PAGE_ROW_H.toPx()).roundToInt()) }
+                    }.fillMaxWidth().height(PAGE_ROW_H).clip(RoundedCornerShape(12.dp)).background(c.fillNeutral),
                 )
+                Column(Modifier.fillMaxWidth()) {
+                    pages.forEachIndexed { i, page ->
+                        val on = if (picked >= 0) i == picked else i == current
+                        Row(
+                            Modifier.fillMaxWidth().height(PAGE_ROW_H).clip(RoundedCornerShape(12.dp)).testTag("modePage_${page.id}")
+                                .clickable(enabled = picked < 0, role = Role.Button) {
+                                    Haptics.perform(view, Haptics.Kind.Tap)
+                                    picked = i
+                                    scope.launch {
+                                        if (!reduce && i != current) {
+                                            launch { y.animateTo(i.toFloat(), androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 600f)) }
+                                            kotlinx.coroutines.delay(220)
+                                        } else y.snapTo(i.toFloat())
+                                        open = false
+                                        page.onClick()
+                                    }
+                                }
+                                .semantics { selected = on; contentDescription = page.label }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(painterResource(page.icon), null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+                            Text(page.label, color = c.textPrimary, fontSize = 15.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
             }
-            extra?.invoke { open = false }
+            if (extra != null) {
+                if (pages.isNotEmpty()) androidx.compose.material3.HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+                extra { open = false }
+            }
         }
     }
 }
@@ -379,13 +447,18 @@ fun LibraryFilterMenu(
                             .padding(horizontal = 8.dp, vertical = 10.dp)
                             .semantics { contentDescription = label },
                         verticalArrangement = Arrangement.spacedBy(2.dp),
-                        content = content,
-                    )
+                    ) {
+                        // SPEC batch 2: every option closes its menu ([LibraryFilterRow] calls this after its action).
+                        CompositionLocalProvider(LocalFilterMenuClose provides { onOpenChange(false) }) { content() }
+                    }
                 }
             }
         }
     }
 }
+
+/** Closes the [LibraryFilterMenu] around a row; every row calls it after its action. */
+val LocalFilterMenuClose = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
 
 /** A group title in [LibraryFilterMenu]. */
 @Composable
@@ -398,9 +471,10 @@ fun LibraryFilterTitle(text: String) {
 fun LibraryFilterRow(title: String, icon: Int, selected: Boolean, testTag: String, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
+    val close = LocalFilterMenuClose.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp)).testTag(testTag)
-            .clickable(role = Role.RadioButton) { Haptics.perform(view, Haptics.Kind.Tap); onClick() }
+            .clickable(role = Role.RadioButton) { Haptics.perform(view, Haptics.Kind.Tap); onClick(); close() }
             .semantics { this.selected = selected; contentDescription = title }
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -558,23 +632,55 @@ private fun SheetText(a: LibrarySheetAction, modifier: Modifier = Modifier) {
     }
 }
 
-/** A row of pills, one selected (iOS LibrarySectionChrome segment / filter chips). */
+/**
+ * A row of pills, one selected (iOS LibrarySectionChrome segment / filter chips). The dark highlight is one shape that
+ * slides (position and width, spring) from the old pill to the picked one; reduced motion snaps it.
+ */
 @Composable
 fun <T> PillRow(options: List<T>, selected: T, label: (T) -> String, tag: (T) -> String, modifier: Modifier = Modifier, onPick: (T) -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
-    Row(modifier.horizontalScrollable(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { o ->
-            val on = o == selected
-            Box(
-                Modifier.height(34.dp).clip(CircleShape)
-                    .background(if (on) c.textPrimary else c.fillNeutral)
-                    .testTag(tag(o))
-                    .clickable(role = Role.Tab) { Haptics.perform(view, Haptics.Kind.Tap); onPick(o) }
-                    .semantics { contentDescription = label(o) + if (on) ", selected" else "" }
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(label(o), color = if (on) c.bgPrimary else c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+    val density = LocalDensity.current
+    val reduce = android.provider.Settings.Global.getFloat(LocalContext.current.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    val bounds = remember { androidx.compose.runtime.mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val selIndex = options.indexOf(selected)
+    val target = bounds[selIndex]
+    val x = remember { androidx.compose.animation.core.Animatable(0f) }
+    val w = remember { androidx.compose.animation.core.Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(target) {
+        val b = target ?: return@LaunchedEffect
+        if (!placed || reduce) {
+            x.snapTo(b.first); w.snapTo(b.second); placed = true
+        } else {
+            val spec = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.82f, stiffness = 520f)
+            launch { x.animateTo(b.first, spec) }
+            launch { w.animateTo(b.second, spec) }
+        }
+    }
+    Box(modifier.horizontalScrollable()) {
+        if (placed && selIndex >= 0) Box(
+            Modifier.layout { m, _ ->
+                val p = m.measure(Constraints.fixed(w.value.roundToInt().coerceAtLeast(0), 34.dp.roundToPx()))
+                layout(p.width, p.height) { p.place(x.value.roundToInt(), 0) }
+            }.clip(CircleShape).background(c.textPrimary),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEachIndexed { i, o ->
+                val on = o == selected
+                val ink by androidx.compose.animation.animateColorAsState(if (on) c.bgPrimary else c.textPrimary, label = "pillInk")
+                Box(
+                    Modifier.height(34.dp)
+                        .onGloballyPositioned { lc -> bounds[i] = lc.positionInParent().x to lc.size.width.toFloat() }
+                        .clip(CircleShape)
+                        .background(if (on) (if (placed) Color.Transparent else c.textPrimary) else c.fillNeutral)
+                        .testTag(tag(o))
+                        .clickable(role = Role.Tab) { Haptics.perform(view, Haptics.Kind.Tap); onPick(o) }
+                        .semantics { contentDescription = label(o) + if (on) ", selected" else "" }
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(label(o), color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            }
         }
     }
 }

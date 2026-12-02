@@ -62,6 +62,17 @@ object AciNav {
         this.tab = tab
     }
     fun openTeach() { teachOpen = true }
+
+    /** Bumped by the shell's mode switch: ACI shows its home (the landing) again, even when it is the current mode. */
+    var homeNonce: Int by mutableStateOf(0)
+        private set
+
+    /** The mode switch picked ACI (SPEC batch 2 section 3): the Agent landing, Teach closed, any open run or browser cleared. */
+    fun goHome() {
+        teachOpen = false
+        tab = AciTab.Agent
+        homeNonce++
+    }
     /** A computer_alert tap or `allternit://computers/<id>`: the Computers view opens this console row's detail once the list has loaded. */
     var openComputerId: String? by mutableStateOf(null)
     fun openComputer(id: String) {

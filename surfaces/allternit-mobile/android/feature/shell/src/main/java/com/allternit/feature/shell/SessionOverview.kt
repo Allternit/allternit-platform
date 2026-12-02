@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -102,7 +104,7 @@ internal enum class OverviewLayout(val raw: String, val label: String, val icon:
     Deck("deck", "Deck", com.allternit.core.design.R.drawable.ph_stack),
 }
 
-/** The one layout button: its icon shows the CURRENT layout and a tap cycles List -> Grid -> Deck (iOS OverviewLayoutSwitch). */
+/** The one View button (SPEC batch 2): its icon shows the NEXT layout and a tap cycles List -> Grid -> Deck (iOS OverviewLayoutSwitch). */
 @Composable
 private fun OverviewLayoutButton(current: OverviewLayout, onPick: (OverviewLayout) -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -117,7 +119,7 @@ private fun OverviewLayoutButton(current: OverviewLayout, onPick: (OverviewLayou
             .semantics { contentDescription = "Layout: ${current.label}. Show as ${next.label.lowercase()}" },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(current.icon), null, tint = AllternitTheme.colors.textSecondary, modifier = Modifier.size(20.dp))
+        Icon(painterResource(next.icon), null, tint = AllternitTheme.colors.textPrimary, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -172,8 +174,11 @@ internal fun SessionOverviewScreen(
     var viewFilter by remember { mutableStateOf(OverviewView.All) }
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var optionsOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    // SPEC batch 2: Search in the capsule drops the field in at the very top (Cancel closes); no floating bottom search.
+    var searching by remember { mutableStateOf(false) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     var editingId by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
     var actionError by remember { mutableStateOf<String?>(null) }
@@ -193,7 +198,8 @@ internal fun SessionOverviewScreen(
     val title = when (mode) {
         ShellMode.Code -> "Code"
         ShellMode.Aci -> "Agent runs"
-        else -> "Chats"
+        // SPEC batch 2: Home's sessions view (the rail's View all target) is "Sessions".
+        else -> "Sessions"
     }
     val newLabel = when (mode) {
         ShellMode.Code -> "New thread"
@@ -324,6 +330,19 @@ internal fun SessionOverviewScreen(
         onPinChanged = { pins = RailPinPrefs.pinned(context) },
     )
 
+    val countLine = "${shown.size} ${when (viewFilter) { OverviewView.Archived -> "archived"; OverviewView.Pinned -> "pinned"; else -> "open" }}"
+    // Room in the list for the big block title (DockSpec.TOP from the window top) and its grey line under the 52 dp bar.
+    val statusTop = androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val titleRoom = maxOf(40.dp, (com.allternit.core.design.DockSpec.TOP + com.allternit.core.design.DockSpec.LG + 40f - 52f).dp - statusTop)
+    val listDock = com.allternit.core.design.rememberDockOffset(listState)
+    val gridDock = com.allternit.core.design.rememberDockOffset(gridState)
+    val dockOffset: () -> Float = when {
+        selecting -> ({ 0f })
+        layout == OverviewLayout.List -> listDock
+        layout == OverviewLayout.Grid -> gridDock
+        else -> ({ 0f })
+    }
+    com.allternit.core.design.ProvideDockScroll(dockOffset) {
     Column(Modifier.fillMaxSize().statusBarsPadding().background(c.bgPrimary).testTag("phoneOverview")) {
         if (selecting) {
             val ids = shown.filter(::selectable).map { it.id }
@@ -345,78 +364,59 @@ internal fun SessionOverviewScreen(
                     selected = if (all) selected - ids.toSet() else selected + ids
                 }
             }
+        } else if (searching) {
+            com.allternit.feature.artifacts.LibraryTopSearch(
+                true, query, "Search ${title.lowercase()}", "overviewSearch", onCancel = { query = ""; searching = false },
+            ) { query = it }
         } else {
-            PhoneHeader(
+            // SPEC batch 2 table 2: ‹ back, then Search · Filter · View in the capsule; the big block title docks into the bar.
+            com.allternit.feature.artifacts.LibraryHeader(
                 title = title,
-                wideSides = groups.size > 1,
-                leading = { PhoneIconButton(DesignR.drawable.ph_caret_left, "Back", testTag = "shellBack", onClick = onBack) },
+                subtitle = countLine,
+                onBack = onBack,
+                backTag = "shellBack",
                 trailing = {
-                    if (groups.size > 1) {
-                        Box {
-                            PhoneIconButton(com.allternit.core.design.R.drawable.ph_list, "Filter", testTag = "overviewFilter", iconSize = 20) { filterOpen = true }
-                            if (group != null) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(7.dp).clip(CircleShape).background(c.accentPrimary))
-                            DropdownMenu(
-                                expanded = filterOpen,
-                                onDismissRequest = { filterOpen = false },
-                                shape = RoundedCornerShape(16.dp),
-                                containerColor = c.bgPrimary,
-                                modifier = Modifier.width(260.dp),
-                            ) {
-                                val noun = if (mode == ShellMode.Code) "repos" else "projects"
-                                MenuRow(null, "All $noun (${items.size})", checked = group == null, testTag = "overviewGroupAll") {
-                                    filterOpen = false
-                                    group = null
-                                }
-                                groups.forEach { (label, count) ->
-                                    MenuRow(null, "$label ($count)", checked = group == label) {
-                                        filterOpen = false
-                                        group = label
-                                    }
+                    com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search ${title.lowercase()}", "overviewSearchButton", iconSize = 20) { searching = true }
+                    // One Filter menu: Show (All, Pinned, Archived), the project / repo groups, and Select. Every row closes it.
+                    com.allternit.feature.artifacts.LibraryFilterMenu(
+                        open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter ${title.lowercase()}", testTag = "overviewFilter",
+                        dot = viewFilter != OverviewView.All || group != null,
+                    ) {
+                        com.allternit.feature.artifacts.LibraryFilterTitle("Show")
+                        OverviewView.entries.forEach { v ->
+                            val icon = when (v) {
+                                OverviewView.All -> com.allternit.core.design.R.drawable.ph_squares_four
+                                OverviewView.Pinned -> com.allternit.core.design.R.drawable.ph_star
+                                OverviewView.Archived -> com.allternit.core.design.R.drawable.ph_tray
+                            }
+                            com.allternit.feature.artifacts.LibraryFilterRow(v.label, icon, viewFilter == v, "overviewView${v.name}") {
+                                viewFilter = v
+                                selecting = false
+                                selected = emptySet()
+                            }
+                        }
+                        if (groups.size > 1) {
+                            val noun = if (mode == ShellMode.Code) "repos" else "projects"
+                            com.allternit.feature.artifacts.LibraryFilterTitle(if (mode == ShellMode.Code) "Repo" else "Project")
+                            com.allternit.feature.artifacts.LibraryFilterRow("All $noun (${items.size})", com.allternit.core.design.R.drawable.ph_folder, group == null, "overviewGroupAll") { group = null }
+                            groups.forEach { (label, count) ->
+                                com.allternit.feature.artifacts.LibraryFilterRow("$label ($count)", com.allternit.core.design.R.drawable.ph_folder, group == label, "overviewGroup_$label") { group = label }
+                            }
+                        }
+                        if (hasOptions) {
+                            com.allternit.feature.artifacts.LibraryFilterTitle("Edit")
+                            com.allternit.feature.artifacts.LibraryFilterRow(selectLabel, DesignR.drawable.ph_check_circle_fill, false, "overviewSelect") {
+                                if (shown.isNotEmpty()) {
+                                    selecting = true
+                                    selected = emptySet()
                                 }
                             }
                         }
                     }
                     OverviewLayoutButton(layout, onPick = { setLayout(it) })
-                    if (hasOptions) Box {
-                        PhoneIconButton(com.allternit.core.design.R.drawable.ph_dots_three, "Recents options", testTag = "recentsOptions", iconSize = 20) { optionsOpen = true }
-                        DropdownMenu(
-                            expanded = optionsOpen,
-                            onDismissRequest = { optionsOpen = false },
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = c.bgPrimary,
-                            modifier = Modifier.width(240.dp),
-                        ) {
-                            if (hasOptions) {
-                                MenuRow(DesignR.drawable.ph_check_circle_fill, selectLabel, testTag = "overviewSelect") {
-                                    optionsOpen = false
-                                    if (shown.isNotEmpty()) {
-                                        selecting = true
-                                        selected = emptySet()
-                                    }
-                                }
-                                HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-                                OverviewView.entries.forEach { v ->
-                                    MenuRow(null, v.label, checked = viewFilter == v, testTag = "overviewView${v.name}") {
-                                        optionsOpen = false
-                                        viewFilter = v
-                                        selecting = false
-                                        selected = emptySet()
-                                    }
-                                }
-                            }
-                        }
-                    }
                 },
             )
         }
-        Text(
-            "${shown.size} ${when (viewFilter) { OverviewView.Archived -> "ARCHIVED"; OverviewView.Pinned -> "PINNED"; else -> "OPEN" }}",
-            color = c.textTertiary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.72.sp,
-            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
-        )
         Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(barScroll)) {
             when {
                 !store.hasLoaded && store.isLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp, color = c.textSecondary)
@@ -441,7 +441,8 @@ internal fun SessionOverviewScreen(
                     art = EmptyArtKind.Sheets,
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp).testTag("overviewEmpty"),
                 ) {}
-                layout == OverviewLayout.List -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+                layout == OverviewLayout.List -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+                    if (!selecting) item(key = "dock-title") { Spacer(Modifier.height(titleRoom)) }
                     items(shown, key = { it.id }) { s ->
                         OverviewListRow(
                             s,
@@ -456,18 +457,20 @@ internal fun SessionOverviewScreen(
                 }
                 layout == OverviewLayout.Grid -> LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
+                    state = gridState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    item(key = "dock-title", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(titleRoom)) }
                     items(shown, key = { it.id }) { s ->
                         OverviewCard(s, tall = false, working = working(s.id), actions = cardActions, onTap = { tap(s) })
                     }
                 }
                 else -> LazyRow(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp + titleRoom, bottom = 96.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(shown, key = { it.id }) { s ->
@@ -511,23 +514,11 @@ internal fun SessionOverviewScreen(
                     }
                 }
             } else {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = !barHidden,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it },
-                    exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it },
-                ) {
-                    OverviewFloatingBar(
-                        query = query,
-                        placeholder = "Search ${title.lowercase()}",
-                        newLabel = newLabel,
-                        onQuery = { query = it },
-                        onNew = onNew,
-                        modifier = Modifier,
-                    )
-                }
+                // SPEC batch 2: list pages get the dark New pill bottom-right; it hides while the list scrolls down.
+                com.allternit.feature.artifacts.LibraryNewPill(newLabel, "overviewNew", hidden = barHidden, onClick = onNew)
             }
         }
+    }
     }
 
     actionError?.let { message ->
@@ -857,64 +848,4 @@ private fun DeckCard(s: AgentSession, working: Boolean, actions: CardActions, on
                 } else Modifier,
             ),
     )
-}
-
-/** The floating search field and New pill at the bottom (iOS PhoneFloatingBar). */
-@Composable
-private fun OverviewFloatingBar(query: String, placeholder: String, newLabel: String, onQuery: (String) -> Unit, onNew: () -> Unit, modifier: Modifier) {
-    val c = AllternitTheme.colors
-    val view = LocalView.current
-    Row(
-        modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            Modifier
-                .weight(1f)
-                .height(44.dp)
-                .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
-                .clip(CircleShape)
-                .background(c.bgPrimary)
-                .border(1.dp, c.textPrimary.copy(alpha = 0.08f), CircleShape)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(painterResource(DesignR.drawable.ph_magnifying_glass), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
-            Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) Text(placeholder, color = c.textTertiary, fontSize = 15.sp, maxLines = 1)
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQuery,
-                    singleLine = true,
-                    textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp, fontFamily = ShellSans),
-                    cursorBrush = SolidColor(c.textPrimary),
-                    modifier = Modifier.fillMaxWidth().testTag("overviewSearch"),
-                )
-            }
-        }
-        Row(
-            Modifier
-                .height(44.dp)
-                .shadow(8.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
-                .clip(RoundedCornerShape(22.dp))
-                .background(c.bgPrimary)
-                .border(1.dp, c.textPrimary.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
-                .testTag("overviewNew")
-                .clickable(role = Role.Button) {
-                    Haptics.perform(view, Haptics.Kind.Tap)
-                    onNew()
-                }
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(painterResource(com.allternit.core.design.R.drawable.ph_plus), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(16.dp))
-            Text(newLabel, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        }
-    }
 }

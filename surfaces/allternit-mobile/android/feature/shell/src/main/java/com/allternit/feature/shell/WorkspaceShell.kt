@@ -237,15 +237,6 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         lastDrawerTarget = drawer.targetValue
     }
 
-    /** Mode changes return to that mode’s home. */
-    fun pickMode(m: ShellMode) {
-        if (m != mode) {
-            mode = m
-            ShellModePrefs.save(context, m)
-        }
-        page = ShellPage.Home
-    }
-
     fun openPage(p: ShellPage) {
         page = p
         setDrawer(false)
@@ -358,6 +349,23 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected))
         },
     )
+
+    /**
+     * Mode changes (the orb, the mode hub and the hub's sections) return to that mode's home, even for the current mode
+     * (SPEC batch 2 section 3): the open session closes, a pushed page (a rail page, Code's sessions or terminal, a bot's
+     * screen, an ACI page) is cleared, and the mode's home shows.
+     */
+    fun pickMode(m: ShellMode) {
+        if (m != mode) {
+            mode = m
+            ShellModePrefs.save(context, m)
+        }
+        if (page is ShellPage.Chat) chat.startNewSession()
+        codeRoute = null
+        if (m == ShellMode.Bots) botsLaunch = com.allternit.feature.bots.BotsLaunch(resetRoot = true)
+        if (m == ShellMode.Aci) com.allternit.feature.computer.AciNav.goHome()
+        page = ShellPage.Home
+    }
 
     // Wave D: what the Projects and Artifacts screens need from the shell.
     val shellMenuButton: @Composable () -> Unit = {
@@ -648,10 +656,18 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         }
                     },
             ) {
-                // G1: the wordmark's pages menu in the 4 main modes uses the drawer rows' destinations.
+                // SPEC batch 2: the Pages button in the 4 main modes' capsules lists the mode's home and the drawer rows'
+                // destinations, with the page on screen highlighted.
                 val meetingsOn = com.allternit.feature.meetings.MeetingsStore.isEnabled
-                val pagesOfMode = remember(mode, meetingsOn) { modePages(mode, meetingsOn) { row -> page = ShellPage.Section(row) } }
-                CompositionLocalProvider(com.allternit.feature.artifacts.LocalModePages provides pagesOfMode) {
+                val pagesOfMode = remember(mode, meetingsOn) {
+                    pagesMenuOf(mode, meetingsOn, onHome = { pickMode(mode) }) { row -> page = ShellPage.Section(row) }
+                }
+                val currentPageId = when (val p = page) {
+                    ShellPage.Home -> MODE_HOME_PAGE
+                    is ShellPage.Section -> p.row.id
+                    else -> null
+                }
+                CompositionLocalProvider(com.allternit.feature.artifacts.LocalModePageMenu provides com.allternit.feature.artifacts.ModePageMenu(pagesOfMode, currentPageId)) {
                 Box(Modifier.fillMaxSize().then(if (drawerOpen || hubOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
                     when (val current = page) {
                         ShellPage.Home -> if (mode == ShellMode.Bots) {
@@ -696,6 +712,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 com.allternit.feature.code.CodeHome(codeHost, codeStore, onRoute = { codeRoute = it }, onNewSession = { chat.startNewSession() })
                             }) else null,
                             onCodeSessions = if (mode == ShellMode.Code) ({ codeRoute = com.allternit.feature.code.CodeRoute.Overview }) else null,
+                            // SPEC batch 2: Home's Sessions button opens the Sessions view (the rail's View all target).
+                            onSessions = if (mode == ShellMode.Home) ({ page = ShellPage.AllChats }) else null,
                             codeActions = if (mode == ShellMode.Code) CodeComposerActions(
                                 host = codeHost,
                                 onUsage = { codeRoute = com.allternit.feature.code.CodeRoute.Usage },

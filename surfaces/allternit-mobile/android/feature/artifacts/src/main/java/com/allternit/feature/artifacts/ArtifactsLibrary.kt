@@ -133,7 +133,7 @@ fun <T> LayoutCycleButton(options: List<T>, selected: T, label: (T) -> String, o
             .semantics { contentDescription = "Show as ${label(next).lowercase()}" },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), null, tint = AllternitTheme.colors.textSecondary, modifier = Modifier.size(20.dp))
+        Icon(painterResource(icon), null, tint = AllternitTheme.colors.textPrimary, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -579,15 +579,13 @@ fun ArtifactsLibraryScreen(
                 ArtifactKinds.filterKinds.forEach { k ->
                     LibraryFilterRow(count(ArtifactKinds.label(k), store.counts?.byKind?.get(k)), ArtifactKinds.icon(k), store.kind == k, "artifactsType_$k") { pickKind(k) }
                 }
-                LibraryFilterTitle("View")
-                Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
-                    LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
-                }
                 val archived = store.show == ArtifactLibraryStore.Show.Archive
                 LibraryFilterRow("Archive", DesignR.drawable.ph_archive, archived, "artifactsShowArchive") {
                     store.show = if (archived) ArtifactLibraryStore.Show.Saved else ArtifactLibraryStore.Show.Archive; reload()
                 }
             }
+            // SPEC batch 2: Search · Filter · View; View is the one button that cycles List -> Grid -> Deck.
+            LibraryLayoutButton(layout) { layout = it; LibraryLayout.save(context, LAYOUT_KEY, it) }
         },
     )
     }
