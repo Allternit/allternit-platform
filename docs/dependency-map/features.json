@@ -1056,6 +1056,35 @@
       ]
     },
     {
+      "id": "feature:code-mode",
+      "label": "Code Mode (mcp_script): one sandboxed script calls several MCP tools",
+      "product": "product:gizzi-code",
+      "status": "building",
+      "description": "The agent writes one short TypeScript script that calls connected MCP tools through the normal approval path, inside a QuickJS sandbox. Universal Code Mode v1 adds a host execution id, a run status (completed, partial, failed, cancelled, effect_unknown) and per-call ids and states, so no surface shows success for a call that may not have run; in-script discovery (functions.search/describe/call) over the chat's authorized tools only; input and size limits; a call never dispatched after a stop. Rows on Desktop, web, phone, PWA, iOS, Android and the Gizzi TUI read the same metadata; old metadata keeps its meaning.",
+      "touches": [
+        "allternit/cmd/gizzi-code/src/runtime/services/mcp/script-sandbox.ts",
+        "allternit/cmd/gizzi-code/src/runtime/tools/builtins/mcp-script.ts",
+        "allternit/cmd/gizzi-code/src/runtime/tools/builtins/mcp-script-shared.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/tools/MCPScriptTool",
+        "allternit/cmd/gizzi-code/src/runtime/integrations/cli-bridge/index.ts",
+        "allternit/cmd/gizzi-code/src/runtime/drivers/cli-session-flags.ts",
+        "allternit-ai/src/components/agent-elements/tools/mcp-script-tool.tsx",
+        "allternit-ai/src/lib/ai/mcp/mcp-meta.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/McpUi",
+        "allternit/surfaces/allternit-mobile/android/feature/chat/src/main/java/com/allternit/feature/chat/McpCodeMode.kt"
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/tools/code-mode.mdx",
+        "allternit/cmd/gizzi-code/test/tool/mcp-script.test.ts"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-01",
+          "note": "Universal Code Mode v1 approved: keep QuickJS and the existing dispatcher; additive metadata; reads overlap only when the host marks them independent (flag GIZZI_CODE_MODE_CONCURRENCY); Factory owns durable runs (handoffs/universal-code-mode-2026-12-01)."
+        }
+      ]
+    },
+    {
       "id": "feature:usage-limits",
       "label": "Usage, credits and spend limits",
       "product": "product:ai-allternit",

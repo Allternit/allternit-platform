@@ -36,21 +36,45 @@ struct McpScriptRowView: View {
 
             if open {
                 VStack(alignment: .leading, spacing: 12) {
+                    if let status = meta.displayStatus {
+                        Label(status.label, systemImage: meta.needsAttention ? "exclamationmark.triangle" : "checkmark.circle")
+                            .font(.footnote)
+                            .foregroundColor(meta.needsAttention ? Theme.statusError : Color("TextSecondary"))
+                    }
+                    if let message = meta.attentionMessage {
+                        Text(message).font(.footnote).foregroundColor(Theme.statusError)
+                    }
+                    if let executionId = meta.executionId { section("Execution") { mono(executionId) } }
                     section("Script") { mono(meta.script) }
                     section("Calls") {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(meta.calls) { c in
                                 HStack(spacing: 6) {
-                                    Image(systemName: c.ok ? "checkmark" : "xmark")
+                                    Image(systemName: c.symbol)
                                         .font(.caption2)
-                                        .foregroundColor(c.ok ? Color("TextSecondary") : Theme.statusError)
+                                        .foregroundColor(c.succeeded ? Color("TextSecondary") : Theme.statusError)
                                     Text("\(c.server) \(c.tool)").font(.footnote)
                                     Spacer(minLength: 4)
+                                    Text(c.statusLabel).font(.caption)
                                     Text("\(c.ms) ms").font(.caption).foregroundColor(Color("TextSecondary"))
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("\(c.server) \(c.tool), \(c.statusLabel), \(c.ms) milliseconds")
+                                if let invocationId = c.invocationId {
+                                    Text(invocationId).font(.caption2.monospaced()).foregroundColor(Color("TextSecondary"))
+                                        .textSelection(.enabled)
                                 }
                                 if let e = c.error {
                                     Text(e).font(.caption).foregroundColor(Theme.statusError)
                                 }
+                            }
+                        }
+                    }
+                    if !meta.diagnostics.isEmpty {
+                        section("Diagnostics") {
+                            ForEach(meta.diagnostics) { diagnostic in
+                                Text("\(diagnostic.code): \(diagnostic.message)")
+                                    .font(.caption).foregroundColor(Theme.statusError).textSelection(.enabled)
                             }
                         }
                     }

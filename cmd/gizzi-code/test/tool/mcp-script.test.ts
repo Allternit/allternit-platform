@@ -165,3 +165,121 @@ describe("mcp_script nested calls", () => {
     })
   })
 })
+
+// Universal Code Mode v1 lifecycle (handoffs/universal-code-mode-2026-12-01/CONTRACT.md).
+describe("mcp_script v1 lifecycle", () => {
+  const held = () => {
+    let release!: (value: unknown) => void
+    const done = new Promise((resolve) => (release = resolve))
+    return { done, release }
+  }
+
+  test("stop during a call: the dispatched call is effect_unknown, the queued one is cancelled, a late success still reports", async () => {
+    const write = held()
+    const updates: ScriptSandbox.CallRecord[] = []
+    const abort = new AbortController()
+    const b: ScriptSandbox.Bridge[] = [
+      // The person stops the run while the write is in flight.
+      { server: "linear", tool: "create_issue", call: () => (abort.abort(), write.done) },
+      { server: "github", tool: "list_issues", call: async () => [] },
+    ]
+    const r = await ScriptSandbox.run({
+      js: McpScript.toJavaScript(`const a = linear.create_issue({ title: "x" }); const b = github.list_issues({}); return [await a, await b]`),
+      bridges: b,
+      abort: abort.signal,
+      onCallUpdate: (call) => updates.push(call),
+    })
+    expect(r.ok).toBe(false)
+    expect(r.status).toBe("effect_unknown")
+    expect(r.calls.map((c) => c.status)).toEqual(["effect_unknown", "cancelled"])
+    write.release({ id: 7 })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(updates.at(-1)).toMatchObject({ server: "linear", status: "succeeded" })
+    // The returned result is a snapshot: a late outcome never rewrites it.
+    expect(r.calls[0].status).toBe("effect_unknown")
+  })
+
+  test("a stop before dispatch never calls the tool and reports cancelled", async () => {
+    let dispatched = 0
+    const abort = new AbortController()
+    const r = await ScriptSandbox.run({
+      js: McpScript.toJavaScript(`return await linear.create_issue({ title: "x" })`),
+      bridges: [
+        { server: "linear", tool: "create_issue", call: async () => ++dispatched },
+        { server: "github", tool: "list_issues", call: async () => [] },
+      ],
+      abort: abort.signal,
+      onCallUpdate: (call) => {
+        if (call.status === "running") abort.abort()
+      },
+    })
+    expect(dispatched).toBe(0)
+    expect(r.status).toBe("cancelled")
+    expect(r.calls[0].status).toBe("cancelled")
+  })
+
+  test("a call the script never awaited still runs to an outcome before the run completes", async () => {
+    const made: string[] = []
+    const b: ScriptSandbox.Bridge[] = [
+      { server: "linear", tool: "create_issue", call: async (args) => (made.push(String(args.title)), { ok: true }) },
+      { server: "github", tool: "list_issues", call: async () => [] },
+    ]
+    const r = await run(`linear.create_issue({ title: "fire and forget" }); return 1`, b)
+    expect(r.status).toBe("completed")
+    expect(made).toEqual(["fire and forget"])
+    expect(r.calls).toHaveLength(1)
+    expect(r.calls[0]).toMatchObject({ status: "succeeded", id: `${r.executionId}:1` })
+  })
+
+  test("non-object arguments are rejected before dispatch", async () => {
+    let dispatched = 0
+    const b: ScriptSandbox.Bridge[] = [
+      { server: "linear", tool: "create_issue", call: async () => ++dispatched },
+      { server: "github", tool: "list_issues", call: async () => [] },
+    ]
+    const r = await run(`try { await linear.create_issue([1, 2]) } catch (e) { return e.message }`, b)
+    expect(dispatched).toBe(0)
+    expect(r.calls).toHaveLength(0)
+    expect(r.status).toBe("partial")
+    expect(r.diagnostics[0].code).toBe("INVALID_ARGUMENTS")
+  })
+
+  test("two servers that map to one identifier fail the run instead of shadowing each other", async () => {
+    const b: ScriptSandbox.Bridge[] = [
+      { server: "my-server", tool: "read", call: async () => 1 },
+      { server: "my_server", tool: "read", call: async () => 2 },
+    ]
+    const r = await run(`return await my_server.read({})`, b)
+    expect(r.ok).toBe(false)
+    expect(r.status).toBe("failed")
+    expect(r.diagnostics[0].code).toBe("NAME_COLLISION")
+  })
+
+  test("an oversized result is a valid JSON envelope under the cap", async () => {
+    const r = await run(`return "é".repeat(20000)`)
+    expect(new TextEncoder().encode(r.result).byteLength).toBeLessThanOrEqual(8 * 1024)
+    const parsed = JSON.parse(r.result)
+    expect(parsed.truncated).toBe(true)
+    expect(parsed.preview.startsWith("é")).toBe(true)
+  })
+
+  test("functions.search and functions.call only reach the bound tools", async () => {
+    const r = await run(`
+      const found = functions.search({ query: "issue" }).map((t) => t.name)
+      let unknown = ""
+      try { await functions.call({ name: "shell.exec", arguments: {} }) } catch (e) { unknown = e.message }
+      const listed = await functions.call({ name: "github.list_issues", arguments: {} })
+      return { found, unknown, listed: listed.length }
+    `)
+    const out = JSON.parse(r.result)
+    expect(out.found.sort()).toEqual(["github.list_issues", "linear.create_issue"])
+    expect(out.unknown).toContain("Unknown tool")
+    expect(out.listed).toBe(3)
+  })
+
+  test("a schema the validator cannot compile does not block calls", async () => {
+    const { McpScriptShared } = await import("@/runtime/tools/builtins/mcp-script-shared")
+    expect(() => McpScriptShared.validator({ type: "not-a-json-type" })({ any: 1 })).not.toThrow()
+    expect(() => McpScriptShared.validator({ type: "object", required: ["q"] })({})).toThrow("SCHEMA_VALIDATION")
+  })
+})

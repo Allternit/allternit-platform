@@ -19,6 +19,7 @@ export namespace CliBridgeResults {
   // The gap ids are literals (same as GAP_CARD_TOOL_IDS) so this file keeps no imports.
   const CANONICAL = [
     "run_code",
+    "mcp_script",
     "lookup",
     "second_opinion",
     "pr_comments",

@@ -30,6 +30,8 @@ export namespace McpScript {
   export interface Entry extends McpScriptShared.Declared {
     key: string
     /** The same call a model MCP tool call takes (gates, approvals, dedupe, dispatcher). */
+    concurrency?: "independent_read"
+    validateInput?: (args: Record<string, unknown>) => void
     call(args: Record<string, unknown>, ctx: Tool.Context): Promise<unknown>
   }
 
@@ -39,7 +41,11 @@ export namespace McpScript {
 
   export function register(sessionID: string, entries: Entry[]) {
     sessions.delete(sessionID)
-    sessions.set(sessionID, entries)
+    ScriptSandbox.assertNames(entries)
+    sessions.set(sessionID, entries.map(e => Object.freeze({ ...e,
+      inputSchema: e.inputSchema === undefined ? undefined : JSON.parse(ScriptSandbox.jsonValue(e.inputSchema, ScriptSandbox.LIMITS.argumentBytes)),
+      outputSchema: e.outputSchema === undefined ? undefined : JSON.parse(ScriptSandbox.jsonValue(e.outputSchema, ScriptSandbox.LIMITS.argumentBytes)),
+    })))
     while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string)
   }
 
@@ -88,7 +94,7 @@ export namespace McpScript {
   }
 
   export function entries(sessionID: string): Entry[] {
-    return sessions.get(sessionID) ?? []
+    return [...(sessions.get(sessionID) ?? [])]
   }
 
   /**
@@ -115,6 +121,7 @@ export const McpScriptTool = Tool.define(McpScript.ID, {
     script: z
       .string()
       .min(1)
+      .max(ScriptSandbox.LIMITS.sourceBytes)
       .describe("TypeScript: the body of an async function. Call tools as `await <server>.<tool>(args)` and `return` the result."),
   }),
   async execute(params, ctx) {
@@ -122,23 +129,14 @@ export const McpScriptTool = Tool.define(McpScript.ID, {
     if (list.length < 2) throw new Error("Code Mode needs 2 or more connected MCP tools in this chat.")
 
     // Time spent waiting on the person's approval does not count toward the 60 s limit.
-    const waiting = new Map<string, number>()
-    let waitedMs = 0
-    const offAsked = Bus.subscribe(PermissionNext.Event.Asked, (event) => {
+    const clock = McpScriptShared.approvalClock()
+    const offAsked = Bus.subscribe(PermissionNext.Event.Asked, event => {
       const p = event.properties
-      if (p.sessionID === ctx.sessionID && McpScript.isNestedOf(p.tool?.callID, ctx.callID)) waiting.set(p.id, Date.now())
+      if (p.sessionID === ctx.sessionID && McpScript.isNestedOf(p.tool?.callID, ctx.callID)) clock.begin(p.id, p.tool!.callID!)
     })
-    const offReplied = Bus.subscribe(PermissionNext.Event.Replied, (event) => {
-      const at = waiting.get(event.properties.requestID)
-      if (at === undefined) return
-      waiting.delete(event.properties.requestID)
-      waitedMs += Date.now() - at
-    })
-    const approvalWaitMs = () => {
-      let open = 0
-      for (const at of waiting.values()) open += Date.now() - at
-      return waitedMs + open
-    }
+    const offReplied = Bus.subscribe(PermissionNext.Event.Replied, event => clock.end(event.properties.requestID))
+    // Native independent reads still ask normally. Mixed runnable work must not be discounted.
+    const approvalWaitMs = () => clock.milliseconds()
 
     let js: string
     try {
@@ -150,34 +148,53 @@ export const McpScriptTool = Tool.define(McpScript.ID, {
     }
 
     let run: ScriptSandbox.RunResult
-    let n = 0
+    const childIDs: string[] = []
     try {
       run = await ScriptSandbox.run({
         js,
+        executionId: ctx.callID,
         abort: ctx.abort,
         approvalWaitMs,
+        onCallUpdate: call => clock.activity(call.id, call.status),
         bridges: list.map((e) => ({
           server: e.server,
           tool: e.tool,
-          call: (args) => e.call(args, { ...ctx, callID: McpScript.nestedCallID(ctx.callID, ++n) }),
+          description: e.description, inputSchema: e.inputSchema, outputSchema: e.outputSchema,
+          // Parallel reads require explicit rollout; MCP annotations cannot set this field.
+          concurrency: process.env.GIZZI_CODE_MODE_CONCURRENCY === "1" ? e.concurrency : undefined,
+          validateInput: e.validateInput ?? McpScriptShared.validator(e.inputSchema),
+          call: async (args, invocation) => {
+            const callID = invocation!.id; childIDs.push(callID)
+            // No output-schema throw here: the call has already run, so a shape
+            // mismatch must never report a completed effect as failed.
+            try {
+              return await e.call(args, { ...ctx, callID, abort: invocation!.signal })
+            } catch (error) {
+              // Permission refusals are a known outcome (nothing ran), not a tool failure.
+              if (error instanceof PermissionNext.RejectedError || error instanceof PermissionNext.CorrectedError || error instanceof PermissionNext.DeniedError)
+                throw new ScriptSandbox.BridgeError("PERMISSION_DENIED", error.message)
+              throw error
+            }
+          },
         })),
       })
     } finally {
       offAsked()
       offReplied()
       // The inner calls' gate decisions belong to this call's kernel record.
-      for (let i = 1; i <= n; i++)
-        for (const d of KernelTurn.takeGateDecisions(McpScript.nestedCallID(ctx.callID, i))) KernelTurn.noteGateDecision(ctx.callID, d)
+      for (const id of childIDs)
+        for (const d of KernelTurn.takeGateDecisions(id)) KernelTurn.noteGateDecision(ctx.callID, d)
     }
 
     const servers = [...new Set(run.calls.map((c) => c.server))]
-    const output = run.ok ? run.result || "(the script returned nothing)" : `The script failed: ${run.error}`
+    const output = run.ok ? (run.status === "completed" ? run.result || "(the script returned nothing)" : `Script status: ${run.status}. ${run.result}`) : `Script status: ${run.status}. ${run.error}`
     return {
       title: `${run.calls.length} MCP call${run.calls.length === 1 ? "" : "s"}`,
       output,
       metadata: {
         // Display only (decision 3): the model reads `output` and nothing else.
         mcpScript: {
+          version: run.version, executionId: run.executionId, status: run.status, diagnostics: run.diagnostics,
           lang: "ts" as const,
           script: params.script,
           servers,
