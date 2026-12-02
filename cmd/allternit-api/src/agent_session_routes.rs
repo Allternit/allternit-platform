@@ -1787,7 +1787,15 @@ async fn send_message(
 
     apply_membership_context(&state.db, &session_id, &mut payload);
     match gizzi_json::<GizziMessage>(&client, reqwest::Method::POST, &path, Some(payload)).await {
-        Ok(message) => Json(transform_message(message)).into_response(),
+        Ok(message) => {
+            let message = transform_message(message);
+            // End of a person's turn: a bot thread's `Opened PR:` receipts
+            // link the PR to the thread (`bot_thread_prs`).
+            if let Some(reply) = message.get("content").and_then(serde_json::Value::as_str) {
+                crate::thread_prs::capture_session_reply(&state.db, &session_id, reply);
+            }
+            Json(message).into_response()
+        }
         Err(response) => response,
     }
 }
@@ -2446,6 +2454,28 @@ fn session_status_kind(all: &serde_json::Value, session_id: &str) -> String {
         .and_then(serde_json::Value::as_str)
         .unwrap_or("idle")
         .to_string()
+}
+
+/// Whether gizzi runs a turn in this session now; `None` when gizzi did not
+/// answer. Used by `POST /threads/:id/pull-request` (409 `turn_running`).
+pub(crate) async fn session_busy(session_id: &str) -> Option<bool> {
+    let client = gizzi_client(&HeaderMap::new());
+    let all = gizzi_json::<serde_json::Value>(&client, reqwest::Method::GET, "/v1/session/status", None).await.ok()?;
+    Some(session_status_kind(&all, session_id) != "idle")
+}
+
+/// The git branch of the worktree the session entered (session metadata
+/// `worktree.branch`), if any.
+pub(crate) async fn session_branch(session_id: &str) -> Option<String> {
+    let client = gizzi_client(&HeaderMap::new());
+    let path = format!("/v1/session/{}", urlencoding::encode(session_id));
+    let info = gizzi_json::<GizziSessionInfo>(&client, reqwest::Method::GET, &path, None).await.ok()?;
+    info.worktree?
+        .get("branch")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(str::to_string)
 }
 
 #[derive(Debug, Deserialize)]
