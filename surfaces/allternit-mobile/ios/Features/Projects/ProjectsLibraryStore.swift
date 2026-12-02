@@ -52,6 +52,8 @@ struct LibraryProject: Identifiable, Hashable {
     /// A project saved to the account (cloud-api) that no computer has yet.
     var account: AccountProject? = nil
 
+    /// Server identity. `id` remains the legacy navigation/cache alias.
+    var canonicalProjectId: String { workspace?.id ?? nativeId }
     var id: String { "\(mode.rawValue):\(nativeId)" }
 }
 
@@ -421,9 +423,30 @@ final class ProjectsLibraryStore: ObservableObject {
         var code: [String: [AgentSession]] = [:]
         for linked in envelope.sessions {
             if let projectId = linked.session.projectId { counts[projectId, default: 0] += 1 }
-            if let workspaceId = linked.workspaceId, linked.projectRole != "coordinator",
-               linked.session.active, !linked.session.archived {
-                code[workspaceId, default: []].append(linked.session)
+            guard linked.projectRole != "coordinator", linked.session.active, !linked.session.archived else { continue }
+            if let projectId = linked.session.projectId {
+                // Canonical membership wins over a device execution binding.
+                if let row = codeProjects.first(where: { $0.id == projectId || $0.nativeId == projectId }) {
+                    code[row.nativeId, default: []].append(linked.session)
+                }
+            } else if let workspaceId = linked.workspaceId {
+                // Older runtimes have no membership yet. Keep their sessions reachable.
+                let nativeId = codeProjects.first { $0.id == workspaceId || $0.nativeId == workspaceId }?.nativeId ?? workspaceId
+                code[nativeId, default: []].append(linked.session)
+            }
+        }
+        // A supported canonical membership list overrides legacy workspace grouping,
+        // including an empty list after detach. Only a 404 permits old-runtime fallback.
+        for project in codeProjects {
+            do {
+                let members = try await ProjectsClient().sessions(projectId: project.id)
+                let ids = Set(members.map(\.sessionId))
+                code[project.nativeId] = envelope.sessions.map(\.session).filter { ids.contains($0.id) }
+                counts[project.id] = members.count
+            } catch {
+                if (error as? APIError)?.httpStatus != 404 {
+                    code[project.nativeId] = codeSessions[project.nativeId] ?? []
+                }
             }
         }
         threadCounts = counts
@@ -491,7 +514,11 @@ final class ProjectsLibraryStore: ObservableObject {
             computerIds.insert(row.nativeId)
         }
         let account = Self.accountOnly(accountProjects, computerIds: computerIds).map(accountRow)
-        return chats + code + design + bots + account
+        // Only an exact server identity collapses rows. Names and native aliases do not.
+        let workspaceIds = Set((code + design).map(\.canonicalProjectId))
+        var seen = Set<String>()
+        return (chats.filter { !workspaceIds.contains($0.canonicalProjectId) } + code + design + bots + account)
+            .filter { seen.insert($0.canonicalProjectId).inserted }
     }
 
     /// Account projects no computer list has (the computer wins by id),

@@ -489,7 +489,7 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
             Column(Modifier.padding(horizontal = 20.dp)) {
                 Text(title, color = c.textPrimary, fontSize = 26.sp, fontFamily = AllternitSerif, modifier = Modifier.testTag("botProjectTitle"))
                 if (details.isNotEmpty()) Text(details, color = c.textSecondary, fontSize = 14.sp)
-                val w = threads.count { it.group == "waiting" }
+                val w = threads.count { it.waitingOnYou }
                 val k = threads.count { it.group == "working" }
                 Text("$k working · $w need${if (w == 1) "s" else ""} you · ${threads.size} threads", color = c.textTertiary, fontSize = 12.5.sp, modifier = Modifier.padding(top = 4.dp))
             }
@@ -617,10 +617,12 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
 internal fun BotProjectThreadPage(thread: BotThread, store: BotModeStore, nav: BotNavigator) {
     val c = AllternitTheme.colors
     var current by remember { mutableStateOf(thread) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(thread.id) {
         while (true) {
             (LibraryNet.get("threads/${BotsApi.esc(thread.id)}") as? ApiResult.Ok)?.value?.obj?.let { o -> ((o["thread"] as? JsonObject) ?: o).let(BotThread::from)?.let { current = it } }
-            current.currentSessionId?.let { sid -> nav.back(); nav.open(BotRoute.Chat(current.botId, sid)); return@LaunchedEffect }
+            // A result waiting on the owner's approval stays here so Approve is reachable; the chat opens from the button below.
+            if (!current.needsApproval) current.currentSessionId?.let { sid -> nav.back(); nav.open(BotRoute.Chat(current.botId, sid)); return@LaunchedEffect }
             delay(4_000)
         }
     }
@@ -632,6 +634,21 @@ internal fun BotProjectThreadPage(thread: BotThread, store: BotModeStore, nav: B
                 Column {
                     com.allternit.core.design.BotNameText(bot?.displayName ?: "Bot", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(BotThreadGroup.of(current.group).title, color = groupColor(BotThreadGroup.of(current.group)), fontSize = 12.5.sp)
+                }
+            }
+            if (current.needsApproval) {
+                com.allternit.feature.artifacts.ThreadApprovalBar(
+                    current.id, current.resultRevision, store.threads.count { current.id in it.approvalDependencyIds },
+                ) { scope.launch { store.refreshThreads() } }
+                current.currentSessionId?.let { sid ->
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { nav.open(BotRoute.Chat(current.botId, sid)) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("threadOpenChat"),
+                    ) { Text("Open chat") }
+                }
+            } else {
+                current.approvalDependencyIds.firstNotNullOfOrNull { id -> store.threads.firstOrNull { it.id == id && it.needsApproval }?.displayTitle }?.let {
+                    Text("Waiting for approval of $it", color = AllternitStatic.StatusWarning, fontSize = 12.5.sp)
                 }
             }
             Text(current.statusLine ?: "Waiting to start. The chat opens here as soon as the bot picks it up.", color = c.textSecondary, fontSize = 14.sp)

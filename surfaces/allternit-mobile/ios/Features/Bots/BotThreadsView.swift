@@ -319,6 +319,8 @@ struct BotThreadsPanel: View {
     let onOpen: (BotThread) -> Void
     /// Resolved rows get a Reopen (ThreadsPanel `onReopen`).
     var onReopen: ((BotThread) -> Void)? = nil
+    /// An approval landed; reload the list (default: the store's threads).
+    var onChanged: (() async -> Void)? = nil
 
     @ObservedObject private var store = BotModeStore.shared
     @State private var collapsed: Set<String> = ["resolved"]
@@ -342,7 +344,7 @@ struct BotThreadsPanel: View {
                     Text(greeting)
                         .font(.system(size: 21, weight: .semibold, design: .serif))
                         .foregroundColor(Color("TextPrimary"))
-                    Text(waitingLine(rows.filter { $0.group == "waiting" }.count))
+                    Text(waitingLine(rows.filter(\.isWaitingOnYou).count))
                         .font(.system(size: 13))
                         .foregroundColor(Color("TextSecondary"))
                 }
@@ -401,18 +403,28 @@ struct BotThreadsPanel: View {
             .accessibilityValue(folded ? "Collapsed" : "Expanded")
             if !folded {
                 ForEach(items) { thread in
-                    HStack(spacing: 4) {
-                        Button { onOpen(thread) } label: {
-                            BotThreadRow(thread: thread, showsBot: botId == nil)
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 4) {
+                            Button { onOpen(thread) } label: {
+                                BotThreadRow(thread: thread, showsBot: botId == nil,
+                                             blockedOn: ThreadApprovalLogic.blockedOnTitle(thread, in: threads))
+                            }
+                            .buttonStyle(.plain)
+                            if group == .resolved, let onReopen {
+                                Button("Reopen") { onReopen(thread) }
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(Color("TextPrimary"))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        if group == .resolved, let onReopen {
-                            Button("Reopen") { onReopen(thread) }
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(Color("TextPrimary"))
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                                .buttonStyle(.plain)
+                        if thread.awaitsApproval {
+                            ThreadApprovalBar(thread: thread, siblings: threads) {
+                                if let onChanged { await onChanged() } else { await store.refreshThreads() }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 6)
                         }
                     }
                 }
@@ -452,6 +464,8 @@ enum BotThreadGroup: String, CaseIterable {
 struct BotThreadRow: View {
     let thread: BotThread
     var showsBot = true
+    /// Title of the thread whose approval this one is waiting on, if any.
+    var blockedOn: String? = nil
 
     @ObservedObject private var store = BotModeStore.shared
 
@@ -483,6 +497,12 @@ struct BotThreadRow: View {
                     Text(line)
                         .font(.system(size: 11.5))
                         .foregroundColor(group == .waiting ? Theme.statusWarning : Color("TextTertiary"))
+                        .lineLimit(1)
+                }
+                if let blockedOn {
+                    Text("Waiting for approval of \(blockedOn)")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Theme.statusWarning)
                         .lineLimit(1)
                 }
             }
@@ -684,5 +704,86 @@ struct BotThreadTasksView: View {
         }
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle")))
+    }
+}
+
+/// Approval-gate helpers shared by the thread rows and the open thread screen.
+enum ThreadApprovalLogic {
+    /// Steps that start after `thread` is approved.
+    static func dependentCount(of thread: BotThread, in threads: [BotThread]) -> Int {
+        threads.filter { $0.approvalDependencyIds.contains(thread.id) }.count
+    }
+
+    /// Title of the first thread this one waits on through an approval edge
+    /// that still needs the owner's approval.
+    static func blockedOnTitle(_ thread: BotThread, in threads: [BotThread]) -> String? {
+        for id in thread.approvalDependencyIds {
+            if let dep = threads.first(where: { $0.id == id }), dep.awaitsApproval { return dep.displayTitle }
+        }
+        return nil
+    }
+}
+
+/// "Waiting for your approval" line plus the Approve button for a thread whose
+/// current result an approval edge waits on. `onChanged` reloads the caller's
+/// threads; on a 409 it runs too so the current state shows.
+struct ThreadApprovalBar: View {
+    let thread: BotThread
+    var siblings: [BotThread] = []
+    let onChanged: () async -> Void
+
+    @State private var busy = false
+    @State private var error: String?
+    @State private var signInRequired = false
+
+    private var line: String {
+        let n = ThreadApprovalLogic.dependentCount(of: thread, in: siblings)
+        if n == 0 { return "Waiting for your approval: steps start after this" }
+        return "Waiting for your approval: \(n) step\(n == 1 ? "" : "s") start after this"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(line)
+                .font(.system(size: 12.5))
+                .foregroundColor(Theme.statusWarning)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { Task { await approve() } } label: {
+                HStack(spacing: 6) {
+                    if busy { ProgressView().controlSize(.small) }
+                    Text(signInRequired ? "Sign in to approve" : "Approve")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color("FillNeutral")))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(Color("TextPrimary"))
+            .disabled(busy || signInRequired)
+            .accessibilityLabel("Approve \(thread.displayTitle)")
+            if let error {
+                Text(error).font(.system(size: 12)).foregroundColor(Theme.statusError)
+            }
+        }
+    }
+
+    private func approve() async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await ThreadsClient.shared.approveResult(threadId: thread.id, resultRevision: thread.resultRevision ?? 0)
+        } catch APIError.httpError(let status, let message) where status == 403 {
+            if (message ?? "").contains("signed-in owner") { signInRequired = true } else { error = "Only the owner can approve this step." }
+            return
+        } catch APIError.httpError(let status, _) where status == 409 {
+            error = "This result changed. Check the latest and approve again."
+        } catch {
+            self.error = "Couldn't approve. Try again."
+            return
+        }
+        await onChanged()
     }
 }

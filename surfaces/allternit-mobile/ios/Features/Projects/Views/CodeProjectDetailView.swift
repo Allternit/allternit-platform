@@ -18,6 +18,28 @@ struct CodeProjectDetailView: View {
     @State private var picksFolder = false
     @State private var didAskForFolder = false
     @State private var folderError: String? = nil
+    @State private var customizing = false
+    @ObservedObject private var backdrops = StageBackdropStore.shared
+    @State private var statusOpen = false
+    @State private var appearance: Appearance?
+    @StateObject private var pad: ProjectPadStore
+    @StateObject private var looks: ProjectLookStore
+
+    init(project: WorkspaceLibraryProject, asksForFolder: Bool = false) {
+        self.project = project
+        self.asksForFolder = asksForFolder
+        _pad = StateObject(wrappedValue: ProjectPadStore(scope: ProjectPadStore.scope(mode: "code", id: project.nativeId), mode: .code))
+        _looks = StateObject(wrappedValue: ProjectLookStore(scope: "project:code:\(project.nativeId)"))
+    }
+
+    private var board: ProjectBoardData {
+        var data = ProjectBoardData()
+        data.work = sessions.map { session in
+            ProjectBoardWork(id: session.id, title: session.displayTitle, column: session.needsInput ? .needsYou : .queued,
+                             owner: nil, at: ProjectBoardData.date(session.updatedAt), open: { openNativeProjectSession(session) })
+        }
+        return data
+    }
 
     /// The row as the store has it now, with a folder just picked.
     private var live: WorkspaceLibraryProject {
@@ -31,7 +53,16 @@ struct CodeProjectDetailView: View {
             breadcrumb
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    FolderCoverView(title: live.title, mode: "code", appearance: appearance, width: 100, flat: true)
                     hero
+                    Button("Customize") { customizing = true }.frame(minHeight: 44)
+                    ProjectPadCard(store: pad, looks: looks, data: board, threads: sessions.map { session in
+                        PadThread(id: session.id, title: session.displayTitle, at: ProjectBoardData.date(session.updatedAt), open: { openNativeProjectSession(session) })
+                    }, title: live.title,
+                                   modeLabel: "Project", colorHex: appearance?.color ?? Appearance.defaultColor,
+                                   onEdit: { customizing = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true })
+                    ProjectMembershipView(projectId: live.id, onOpen: openNativeProjectSession)
+                    NativeProjectCoordinatorView(projectId: live.id)
                     newSessionButton
                     sessionList
                 }
@@ -41,7 +72,12 @@ struct CodeProjectDetailView: View {
             }
             .refreshable { await reload() }
         }
-        .background(Color("BgPrimary").ignoresSafeArea())
+        .background {
+            ZStack {
+                Color("BgPrimary").ignoresSafeArea()
+                StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id)), colors: StageBackdrops.sampleColors)
+            }
+        }
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: $thread) { target in
             CodeProjectThreadScreen(target: target, project: live)
@@ -52,7 +88,22 @@ struct CodeProjectDetailView: View {
                 saveFolder(folder.path)
             }
         }
+        .sheet(isPresented: $statusOpen) {
+            ProjectStatusSheet(projectId: live.id) {}
+        }
+        .onDisappear { Task { await pad.flush() } }
+        .fullScreenCover(isPresented: $customizing) {
+            ProjectCustomizeView(title: live.title, mode: "code", key: AppearanceClient.projectKey(mode: "code", id: project.nativeId),
+                                 initial: appearance, scope: .project(project.id), pad: pad, onSaved: { appearance = $0 }) {
+                NativeProjectDetailsView(projectId: live.id, title: live.title, description: live.description ?? "") { Task { await library.loadWorkspaceProjects() } }
+            } manage: {
+                ProjectRecordManageView(projectId: live.id) { customizing = false; dismiss() }
+                ProjectMembershipView(projectId: live.id, onOpen: openNativeProjectSession)
+            }
+        }
         .task {
+            pad.load()
+            appearance = try? await AppearanceClient(client: .shared).appearance(key: AppearanceClient.projectKey(mode: "code", id: project.nativeId))
             if asksForFolder, !didAskForFolder {
                 didAskForFolder = true
                 picksFolder = true
@@ -171,7 +222,8 @@ struct CodeProjectDetailView: View {
             LazyVStack(spacing: 8) {
                 ForEach(sessions) { session in
                     Button {
-                        thread = CodeThreadTarget(sessionId: session.id)
+                        if session.originSurface == "code" { thread = CodeThreadTarget(sessionId: session.id) }
+                        else { openNativeProjectSession(session) }
                     } label: {
                         row(session)
                     }
@@ -219,7 +271,7 @@ private struct CodeProjectThreadScreen: View {
             if previousMode != nil {
                 CodeThreadChatView(
                     target: target,
-                    folder: project.directory.map { CodeFolderInfo(directory: $0, branch: nil) },
+                    folder: target.sessionId == nil ? project.directory.map { CodeFolderInfo(directory: $0, branch: nil) } : nil,
                     onSessionChanged: link,
                     terminal: terminal,
                     onLeaveTerminal: { terminal = false },
@@ -255,15 +307,11 @@ private struct CodeProjectThreadScreen: View {
     private func link(_ sessionId: String?) {
         guard target.sessionId == nil, let sessionId, !linked else { return }
         linked = true
-        var metadata = ["workspaceId": project.nativeId, "projectMode": "code"]
-        if let directory = project.directory { metadata["directory"] = directory }
         Task {
             do {
-                try await AgentChatClient().updateSessionMetadata(
-                    sessionId: sessionId,
-                    metadata: metadata
-                )
+                _ = try await ProjectsClient().attach(projectId: project.id, sessionId: sessionId, expectedProjectId: nil)
             } catch {
+                linked = false
                 linkError = FriendlyErrorMessage.from(error.localizedDescription)
             }
         }

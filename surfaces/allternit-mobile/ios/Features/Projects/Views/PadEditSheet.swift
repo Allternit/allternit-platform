@@ -9,6 +9,7 @@ struct PadEditSheet: View {
     /// The project still draws an old Style: its tiles can't be edited, but
     /// picking a template turns it into a pad.
     let isStyle: Bool
+    var section: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var pendingTemplate: PadTemplate?
@@ -28,15 +29,49 @@ struct PadEditSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if !isStyle { tilesSection }
-                colorsSection
-                templatesSection
+                if section == nil || section == "Styles" {
+                    Section("Styles") {
+                        Button("Free pad") { store.save { $0.layout = .pad } }
+                        ForEach(ProjectLayoutKind.builtIn) { style in
+                            Button {
+                                store.save { $0.layout = PadLayout(style) }
+                            } label: {
+                                HStack {
+                                    Text(style.name)
+                                    Spacer()
+                                    if store.pad.layout == PadLayout(style) { Image(systemName: "checkmark") }
+                                }.frame(minHeight: 44)
+                            }
+                            .accessibilityAddTraits(store.pad.layout == PadLayout(style) ? .isSelected : [])
+                        }
+                    }
+                }
+                if section == nil || section == "Tiles" {
+                    if !isStyle { tilesSection }
+                    else {
+                        Section("Style tiles") {
+                            ForEach(ProjectTile.allCases) { tile in
+                                Toggle(tile.rawValue.capitalized, isOn: Binding(
+                                    get: { !store.pad.hidden.contains(where: { $0.rawValue == tile.rawValue }) },
+                                    set: { enabled in store.save { pad in
+                                        guard let id = PadTileID(rawValue: tile.rawValue) else { return }
+                                        pad.hidden.removeAll { $0 == id }
+                                        if !enabled { pad.hidden.append(id) }
+                                    } }
+                                ))
+                            }
+                            Button("Edit free pad tiles") { store.save { $0.layout = .pad } }
+                        }
+                    }
+                }
+                if section == nil || section == "Colors" { colorsSection }
+                if section == nil || section == "Templates" { templatesSection }
                 if let line = store.statusMessage ?? store.error {
                     Section { Text(line).font(.footnote).foregroundColor(Color("TextTertiary")) }
                 }
             }
-            .environment(\.editMode, .constant(isStyle ? .inactive : .active))
-            .navigationTitle(isStyle ? "Choose a pad" : "Edit pad")
+            .environment(\.editMode, .constant(!isStyle && (section == nil || section == "Tiles") ? .active : .inactive))
+            .navigationTitle(section ?? (isStyle ? "Choose a pad" : "Edit pad"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

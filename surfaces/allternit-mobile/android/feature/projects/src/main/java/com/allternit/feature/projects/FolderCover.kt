@@ -238,6 +238,7 @@ fun FolderLookSheet(
     initial: Appearance?,
     onSaved: (Appearance) -> Unit,
     onDismiss: () -> Unit,
+    fullScreen: Boolean = false,
     extras: (@Composable () -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
@@ -253,8 +254,9 @@ fun FolderLookSheet(
         }
     }
     fun cover(key: String, value: String) { draft = draft.withCover(key, JsonPrimitive(value)) }
-    LibrarySheet(
-        "Folder look", "folderLookSheet", onDismiss = onDismiss,
+    ProjectEditorFrame(
+        fullScreen = fullScreen,
+        title = "Folder look", testTag = "folderLookSheet", onDismiss = onDismiss,
         leading = LibrarySheetAction("Cancel", testTag = "folderLookCancel", onClick = onDismiss),
         trailing = LibrarySheetAction(if (saving) "Saving" else "Save", enabled = !saving && !(draft.art == "image" && draft.image == null), bold = true, testTag = "folderLookSave") {
             saving = true

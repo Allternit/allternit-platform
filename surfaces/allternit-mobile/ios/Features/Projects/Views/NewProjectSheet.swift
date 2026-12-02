@@ -84,15 +84,7 @@ struct NewProjectSheet: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Folder cover for \(title.isEmpty ? "the new project" : title)")
 
-                if let kind {
-                    Picker("Type", selection: kind) {
-                        Text("Chat").tag(LibraryProject.Mode.chat)
-                        Text("Code").tag(LibraryProject.Mode.code)
-                        Text("Design").tag(LibraryProject.Mode.design)
-                        Text("Bot").tag(LibraryProject.Mode.bot)
-                    }
-                    .pickerStyle(.segmented)
-                }
+
 
                 fieldBubble(
                     label: "Name",

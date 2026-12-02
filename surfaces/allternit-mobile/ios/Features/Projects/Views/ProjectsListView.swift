@@ -235,12 +235,12 @@ struct ProjectsListView: View {
         }) {
             NewProjectSheet(
                 onCreate: { title, description in
-                    createProject(mode: newMode, title: title, description: description)
+                    createProject(mode: .chat, title: title, description: description)
                 },
                 onCreateAndStyle: { title, description in
                     createProject(mode: .chat, title: title, description: description, opensLook: true)
                 },
-                kind: $newMode
+                kind: nil
             )
         }
         .sheet(isPresented: $isNewBotPresented) {

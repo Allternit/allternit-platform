@@ -109,6 +109,7 @@ data class ProjectPad(
     val updatedAt: Long = 0,
     /** Fields this app does not edit (hidden, and anything newer) ride along unchanged. */
     val extra: JsonObject = JsonObject(emptyMap()),
+    val extraData: JsonObject = JsonObject(emptyMap()),
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         extra.forEach { (k, v) -> put(k, v) }
@@ -117,6 +118,7 @@ data class ProjectPad(
         if (template == null) put("template", JsonNull) else put("template", template)
         putJsonArray("tiles") { tiles.take(24).forEach { t -> add(buildJsonObject { put("id", t.id.raw); put("size", t.size.name) }) } }
         putJsonObject("data") {
+            extraData.forEach { (k, v) -> put(k, v) }
             put("notes", notes.take(4000))
             putJsonArray("links") { links.take(20).forEach { l -> add(buildJsonObject { put("title", l.title.take(80)); put("url", l.url.take(2048)) }) } }
             putJsonArray("checklist") { checklist.take(50).forEach { c -> add(buildJsonObject { put("id", c.id.take(40)); put("text", c.text.take(200)); put("done", c.done) }) } }
@@ -140,6 +142,7 @@ data class ProjectPad(
                 checklist = data.list("checklist").mapNotNull { c -> c.str("id")?.let { PadCheck(it, c.str("text") ?: "", c.bool("done") ?: false) } },
                 actions = data.list("actions").mapNotNull { a -> a.str("id")?.let { PadAction(it, a.str("kind") ?: "link", a.str("label") ?: "", a.str("value") ?: "") } },
                 updatedAt = o.num("updatedAt")?.toLong() ?: 0,
+                extraData = JsonObject(data.orEmpty().filterKeys { it !in setOf("notes", "links", "checklist", "actions") }),
                 extra = JsonObject(o.filterKeys { it !in setOf("v", "view", "layout", "colors", "template", "tiles", "data", "updatedAt") }),
             )
         }
@@ -147,7 +150,7 @@ data class ProjectPad(
 }
 
 /** iOS PadTemplate.builtIns (order and tiles verbatim). */
-data class PadTemplate(val id: String, val name: String, val blurb: String, val tiles: List<PadTile>)
+data class PadTemplate(val id: String, val name: String, val blurb: String, val tiles: List<PadTile>, val actions: List<PadAction> = emptyList())
 
 private fun t(id: PadTileId, size: PadSize) = PadTile(id, size)
 
@@ -163,7 +166,7 @@ val builtInPadTemplates = listOf(
 fun defaultPad(mode: ProjectMode): ProjectPad {
     val id = when (mode) { ProjectMode.Chat -> "research"; ProjectMode.Code -> "build"; ProjectMode.Design -> "client"; ProjectMode.Bot -> "launchpad" }
     val tpl = builtInPadTemplates.first { it.id == id }
-    return ProjectPad(template = tpl.id, tiles = tpl.tiles)
+    return ProjectPad(template = tpl.id, tiles = tpl.tiles, actions = tpl.actions)
 }
 
 /** iOS ProjectColorSet: the six presets and their main colour. */
@@ -195,6 +198,7 @@ class ProjectPadStore(private val context: Context, private val scope: String, p
         local?.let { pad = it }
         when (val r = LibraryNet.get(path)) {
             is ApiResult.Ok -> {
+                signedOut = false
                 val remote = ProjectPad.from(r.value.obj.child("pad"))
                 if (remote != null) {
                     pad = remote; writeLocal(remote); status = null
@@ -223,6 +227,7 @@ class ProjectPadStore(private val context: Context, private val scope: String, p
 
     /** Shows the change at once, keeps it locally, PUTs it 400 ms later (the newest change wins). */
     fun save(next: ProjectPad, launcher: kotlinx.coroutines.CoroutineScope) {
+        if (signedOut) return
         val stamped = next.copy(updatedAt = System.currentTimeMillis())
         pad = stamped
         writeLocal(stamped)
@@ -298,6 +303,8 @@ fun ProjectPadCard(
                 ListGroup("Needs you", if (data.needsYou == 0) listOf() else listOf("${data.needsYou} waiting"), "Nothing needs you", art = EmptyArtKind.Bell)
                 ListGroup("Threads", data.threads.take(8).map { it.name.ifEmpty { "Untitled" } }, "No threads yet", art = EmptyArtKind.Envelope)
                 ListGroup("Files", data.files, "No files yet", art = EmptyArtKind.Sheets)
+            } else if (pad.isStyle) {
+                ProjectStyleDashboard(pad, data.board, data.onOpenStatus)
             } else if (pad.tiles.isEmpty()) {
                 InlineEmpty(if (store.signedOut) "No tiles yet." else "No tiles yet. Choose Edit to add some.", art = EmptyArtKind.Sheets)
             } else {
@@ -471,7 +478,7 @@ private fun AddLinkRow(full: Boolean, buttonTitle: String = "Add link", nameLabe
 // MARK: - Pad edit sheet (iOS PadEditSheet)
 
 @Composable
-fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit) {
+fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit, section: String? = null, fullScreen: Boolean = false) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var confirmTemplate by remember { mutableStateOf<PadTemplate?>(null) }
@@ -481,12 +488,32 @@ fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit) {
     var templateName by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { if (!yours.loaded) yours.load() }
     val pad = store.pad
-    LibrarySheet(
-        if (pad.isStyle) "Choose a pad" else "Edit pad", "padEditSheet", onDismiss = onDismiss,
+    ProjectEditorFrame(
+        fullScreen = fullScreen,
+        title = section ?: if (pad.isStyle) "Choose a pad" else "Edit pad", testTag = "padEditSheet", onDismiss = onDismiss,
         trailing = LibrarySheetAction("Done", bold = true, testTag = "padEditDone", onClick = onDismiss),
     ) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!pad.isStyle) {
+            if (section == null || section == "Styles") {
+                FilterLabel("Styles")
+                (listOf("pad" to "Free pad") + projectStyles.map { it.id to it.name }).forEach { (id, name) ->
+                    TextButton(onClick = { store.save(store.pad.copy(layout = id), scope) }) {
+                        Text(if (pad.layout == id) "$name ✓" else name)
+                    }
+                }
+            }
+            if ((section == null || section == "Tiles") && pad.isStyle) {
+                FilterLabel("Style tiles")
+                PadTileId.entries.filter { it.style }.forEach { tile ->
+                    val hidden = (pad.extra["hidden"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                    TextButton(onClick = {
+                        val next = if (tile.raw in hidden) hidden - tile.raw else hidden + tile.raw
+                        store.save(pad.copy(extra = JsonObject(pad.extra + ("hidden" to buildJsonArray { next.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }))), scope)
+                    }) { Text("${tile.title}: ${if (tile.raw in hidden) "Hidden" else "Visible"}") }
+                }
+                TextButton(onClick = { store.save(pad.copy(layout = "pad"), scope) }) { Text("Edit free pad tiles") }
+            }
+            if ((section == null || section == "Tiles") && !pad.isStyle) {
                 FilterLabel("Tiles")
                 pad.tiles.forEachIndexed { i, tile ->
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(10.dp).testTag("padEditTile${tile.id.raw}")) {
@@ -512,6 +539,7 @@ fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit) {
                 }
                 Text("Up to 24 tiles.", color = c.textTertiary, fontSize = 12.sp)
             }
+            if (section == null || section == "Colors") {
             FilterLabel("Colors")
             padColorSets.forEach { (id, v) ->
                 Row(
@@ -528,6 +556,8 @@ fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit) {
             Text("Your colors", color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
             ColorWellRow("Main", own?.get(0) ?: "#C8451F", "padColorMain") { hex -> store.save(store.pad.copy(colors = "$hex,${own?.get(1) ?: "#2F54EB"}"), scope) }
             ColorWellRow("Accent", own?.get(1) ?: "#2F54EB", "padColorAccent") { hex -> store.save(store.pad.copy(colors = "${own?.get(0) ?: "#C8451F"},$hex"), scope) }
+            }
+            if (section == null || section == "Templates") {
             FilterLabel("Starter templates")
             builtInPadTemplates.forEach { tpl ->
                 Row(
@@ -568,6 +598,7 @@ fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit) {
                 modifier = Modifier.testTag("padSaveTemplate"),
             ) { Text(if (yours.saving) "Saving…" else "Save as template") }
             yours.message?.let { Text(it, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp)) }
+            }
             (store.status ?: store.error)?.let { Text(it, color = c.textTertiary, fontSize = 12.sp) }
         }
     }
@@ -580,7 +611,7 @@ fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(enabled = templateName.isNotBlank(), onClick = {
                 naming = false
-                scope.launch { yours.save(templateName.trim(), store.pad.tiles) }
+                scope.launch { yours.save(templateName.trim(), store.pad.tiles, store.pad.actions) }
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } },
@@ -590,7 +621,7 @@ fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit) {
             onDismissRequest = { confirmTemplate = null },
             title = { Text("Use ${tpl.name}?") },
             text = { Text("Replaces the tiles. Notes, links and the checklist stay.") },
-            confirmButton = { TextButton(onClick = { store.save(store.pad.copy(layout = "pad", template = tpl.id, tiles = tpl.tiles), scope); confirmTemplate = null }) { Text("Replace tiles") } },
+            confirmButton = { TextButton(onClick = { store.save(store.pad.copy(layout = "pad", template = tpl.id, tiles = tpl.tiles, actions = tpl.actions.ifEmpty { store.pad.actions }, extra = JsonObject(store.pad.extra - "hidden")), scope); confirmTemplate = null }) { Text("Replace tiles") } },
             dismissButton = { TextButton(onClick = { confirmTemplate = null }) { Text("Cancel") } },
         )
     }
@@ -616,7 +647,8 @@ internal class PadTemplatesClient {
     private fun parse(o: JsonObject): List<PadTemplate> = o.list("templates").mapNotNull { t ->
         val id = t.str("id") ?: return@mapNotNull null
         PadTemplate(id, t.str("name") ?: "Template", t.str("blurb").orEmpty(),
-            t.list("tiles").mapNotNull { tile -> PadTileId.of(tile.str("id"))?.let { tid -> PadTile(tid, PadSize.entries.firstOrNull { it.name == tile.str("size") } ?: tid.defaultSize) } })
+            t.list("tiles").mapNotNull { tile -> PadTileId.of(tile.str("id"))?.let { tid -> PadTile(tid, PadSize.entries.firstOrNull { it.name == tile.str("size") } ?: tid.defaultSize) } },
+            t.list("actions").mapNotNull { a -> a.str("id")?.let { PadAction(it, a.str("kind") ?: "link", a.str("label") ?: "", a.str("value") ?: "") } })
     }
 
     suspend fun load() {
@@ -630,12 +662,14 @@ internal class PadTemplatesClient {
         loading = false
     }
 
-    suspend fun save(name: String, tiles: List<PadTile>) {
+    suspend fun save(name: String, tiles: List<PadTile>, actions: List<PadAction>) {
         saving = true
         message = null
         val entry = buildJsonObject {
             put("id", "user-" + java.util.UUID.randomUUID().toString().lowercase())
-            put("name", name)
+            put("name", name.take(40))
+            put("createdAt", System.currentTimeMillis())
+            putJsonArray("actions") { actions.forEach { a -> add(buildJsonObject { put("id", a.id); put("kind", a.kind); put("label", a.label); put("value", a.value) }) } }
             putJsonArray("tiles") { tiles.take(24).forEach { t -> add(buildJsonObject { put("id", t.id.raw); put("size", t.size.name) }) } }
         }
         val list = listOf<kotlinx.serialization.json.JsonElement>(entry) + (doc["templates"] as? kotlinx.serialization.json.JsonArray).orEmpty()

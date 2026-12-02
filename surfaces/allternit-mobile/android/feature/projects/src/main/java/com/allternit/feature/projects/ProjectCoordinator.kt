@@ -81,6 +81,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -101,17 +102,29 @@ import kotlinx.serialization.json.putJsonObject
 typealias RuntimeGet = suspend (path: String) -> Result<JsonElement>
 
 data class ProjectMessage(val id: String, val role: String, val text: String, val kind: String?, val threadCount: Int, val threadTitles: List<String>, val at: Long)
-data class ProjectThread(val id: String, val title: String, val group: String, val statusLine: String?, val sessionId: String?, val at: Long)
+data class ProjectThread(val id: String, val title: String, val group: String, val statusLine: String?, val sessionId: String?, val at: Long,
+    val resultRevision: Int = 0, val approvedRevision: Int? = null, val needsApproval: Boolean = false,
+    val dependsOn: List<String> = emptyList(), val dependencyConditions: Map<String, String> = emptyMap(),
+) {
+    /** Waiting on you: the thread asks, or its result needs approval. */
+    val waitingOnYou get() = group == "waiting" || needsApproval
+    val approvalDependencyIds get() = dependsOn.filter { dependencyConditions[it] == "approval" }
+}
+
+/** Title of the first thread [t] waits on through an approval edge that still needs approval. */
+internal fun blockedOnApprovalTitle(t: ProjectThread, all: List<ProjectThread>): String? =
+    t.approvalDependencyIds.firstNotNullOfOrNull { id -> all.firstOrNull { it.id == id && it.needsApproval }?.title }
 
 object CoordinatorClient {
     private fun esc(s: String) = LibraryNet.escape(s)
 
     /** The coordinator's id if it is registered already (no write). */
     suspend fun existing(p: LibraryProject): String? =
-        (LibraryNet.get("project-workspaces/${esc("chat-${p.nativeId}")}") as? ApiResult.Ok)?.value.obj.str("projectId")
+        if (p.workspaceRowId != null || p.mode == ProjectMode.Bot) p.canonicalProjectId else (LibraryNet.get("project-workspaces/${esc("chat-${p.nativeId}")}") as? ApiResult.Ok)?.value.obj.str("projectId")
 
     /** iOS ensureCoordinator: the coordinator's id (`projectId` of the chat workspace), registering it on first use. */
     suspend fun ensure(p: LibraryProject, directory: String?): String? {
+        if (p.workspaceRowId != null || p.mode == ProjectMode.Bot) return p.canonicalProjectId
         val key = "project-workspaces/${esc("chat-${p.nativeId}")}"
         (LibraryNet.get(key) as? ApiResult.Ok)?.value.obj.str("projectId")?.let { return it }
         val r = LibraryNet.send("PUT", key, buildJsonObject {
@@ -161,6 +174,12 @@ object CoordinatorClient {
                 ProjectThread(
                     o.str("id") ?: return@mapNotNull null, o.str("title") ?: "Untitled", o.str("group") ?: "idle",
                     o.str("statusLine"), o.str("currentSessionId"), parseTime(o.str("lastActivityAt")),
+                    resultRevision = o.num("resultRevision")?.toInt() ?: 0,
+                    approvedRevision = o.num("approvedRevision")?.toInt(),
+                    needsApproval = o.bool("needsApproval") == true,
+                    dependsOn = (o["dependsOn"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }.orEmpty(),
+                    dependencyConditions = (o["dependencyConditions"] as? kotlinx.serialization.json.JsonObject)
+                        ?.mapNotNull { (k, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
                 )
             }.orEmpty()
 
@@ -229,12 +248,21 @@ fun ProjectConversation(messages: List<ProjectMessage>, threads: List<ProjectThr
             }
         }
         // A decision card for every thread that waits on you (iOS).
-        threads.filter { it.group == "waiting" }.forEach { t ->
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AllternitStatic.StatusWarning.copy(alpha = 0.12f)).clickable { onOpenThread(t) }.padding(12.dp)) {
-                Text("Needs you", color = AllternitStatic.StatusWarning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(t.title, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                t.statusLine?.let { Text(it, color = c.textSecondary, fontSize = 12.sp) }
+        threads.filter { it.waitingOnYou }.forEach { t ->
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AllternitStatic.StatusWarning.copy(alpha = 0.12f)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.fillMaxWidth().clickable { onOpenThread(t) }) {
+                    Text("Needs you", color = AllternitStatic.StatusWarning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(t.title, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    t.statusLine?.let { Text(it, color = c.textSecondary, fontSize = 12.sp) }
+                }
+                if (t.needsApproval) {
+                    com.allternit.feature.artifacts.ThreadApprovalBar(t.id, t.resultRevision, threads.count { t.id in it.approvalDependencyIds })
+                }
             }
+        }
+        // A step blocked on an approval edge says what it waits for.
+        threads.forEach { t ->
+            blockedOnApprovalTitle(t, threads)?.let { Text("${t.title}: Waiting for approval of $it", color = c.textTertiary, fontSize = 12.sp) }
         }
     }
 }

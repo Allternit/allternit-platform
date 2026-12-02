@@ -18,6 +18,15 @@ final class ThreadsClient: @unchecked Sendable {
         let response: BotThreadListResponse = try await client.get(path: "threads?botId=\(escaped)&includeResolved=true")
         return response.threads.filter { !$0.incognito }
     }
+
+    /// `POST threads/:id/approve-result` — approves the thread's current result;
+    /// the server then starts the steps waiting on it.
+    func approveResult(threadId: String, resultRevision: Int) async throws {
+        struct Body: Encodable { let resultRevision: Int }
+        struct Reply: Decodable { let approved: Bool? }
+        let escaped = threadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? threadId
+        let _: Reply = try await client.post(path: "threads/\(escaped)/approve-result", body: Body(resultRevision: resultRevision))
+    }
 }
 
 /// One step of a thread's checklist: done, active (the one it's on) or pending.
@@ -55,8 +64,25 @@ struct BotThread: Decodable, Identifiable, Hashable {
     var summary: String? = nil
     /// Thread ids this one waits on (the plan graph, ThreadGraph.tsx).
     var dependsOn: [String]? = nil
+    /// Approval gate (older servers omit these; absent decodes as 0/nil/false).
+    var resultRevision: Int? = nil
+    var approvedRevision: Int? = nil
+    var needsApproval: Bool? = nil
+    /// Dependency id -> "result" | "approval".
+    var dependencyConditions: [String: String]? = nil
     var archived: Bool? = nil
     var archivedAt: String? = nil
+
+    /// Waiting on the owner's approval of this thread's current result.
+    var awaitsApproval: Bool { needsApproval == true }
+
+    /// Counts toward "Needs you": waiting on you, or its result needs approval.
+    var isWaitingOnYou: Bool { group == "waiting" || awaitsApproval }
+
+    /// Ids of the threads this one waits on through an approval edge.
+    var approvalDependencyIds: [String] {
+        (dependsOn ?? []).filter { dependencyConditions?[$0] == "approval" }
+    }
 
     var isMainChat: Bool {
         kind == "standing" && createdBy == "import" && title == "Main chat"

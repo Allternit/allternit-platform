@@ -93,7 +93,7 @@ struct BotProjectPage: View {
     private var team: [AgentRecord] { botIds.compactMap { store.bot($0) } }
     private var otherBots: [AgentRecord] { store.bots.filter { !botIds.contains($0.id) } }
     private var waiting: [BotThread] {
-        threads.filter { $0.group == "waiting" }.sorted { $0.lastActivityAt > $1.lastActivityAt }
+        threads.filter(\.isWaitingOnYou).sorted { $0.lastActivityAt > $1.lastActivityAt }
     }
 
     private var scope: BackdropScope { .project(projectId) }
@@ -182,7 +182,10 @@ struct BotProjectPage: View {
         } message: {
             Text("Delete \"\(title)\"? Its threads aren't deleted: they stay with their bots, outside any project. This can't be undone.")
         }
-        .sheet(item: $sheet) { which in
+        .fullScreenCover(isPresented: Binding(get: { sheet?.id == PageSheet.customize.id }, set: { if !$0 { sheet = nil } })) {
+            sheetContent(.customize)
+        }
+        .sheet(item: Binding(get: { sheet?.id == PageSheet.customize.id ? nil : sheet }, set: { sheet = $0 })) { which in
             sheetContent(which)
         }
     }
@@ -470,7 +473,8 @@ struct BotProjectPage: View {
                     greeting: waiting.isEmpty ? "All on track" : "Needs you",
                     threadsOverride: threads,
                     onOpen: { navigator.openThread($0) },
-                    onReopen: { reopen($0) }
+                    onReopen: { reopen($0) },
+                    onChanged: { await refresh() }
                 )
                 .padding(.horizontal, -8)
             }
@@ -494,14 +498,16 @@ struct BotProjectPage: View {
     private func sheetContent(_ which: PageSheet) -> some View {
         switch which {
         case .customize:
-            FolderLookSheet(
+            ProjectCustomizeView(
                 title: title, mode: "bot",
                 key: AppearanceClient.projectKey(mode: "bot", id: projectId),
                 initial: folderAppearance,
+                scope: scope, pad: padStore,
                 onSaved: { folderAppearance = $0 }
             ) {
-                Button("Project settings") { sheet = .settings }.frame(minHeight: 44)
-                Button("Edit details") { sheet = .edit }.frame(minHeight: 44)
+                NativeProjectDetailsView(projectId: projectId, title: title, description: details ?? "") { Task { await reloadLists() } }
+            } manage: {
+                ProjectMembershipView(projectId: projectId, onOpen: openNativeProjectSession)
                 Button(archived ? "Unarchive" : "Archive") { toggleArchived() }.frame(minHeight: 44)
                 Button("Save as template") { sheet = .template }.frame(minHeight: 44)
                 Button("Delete", role: .destructive) { sheet = nil; confirmDelete = true }.frame(minHeight: 44)
