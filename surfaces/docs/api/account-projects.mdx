@@ -103,3 +103,66 @@ Answers `{"projects": [ ... ]}`, newest change first, at most 500.
 ## Deploy note
 
 Migration `cmd/allternit-cloud-api/migrations_pg/149_account_projects.sql` is additive. Production runs cloud-api with `ALLTERNIT_SKIP_MIGRATIONS=1`; `deploy-contabo.sh` applies the file with psql before the binary swap. The account erase deletes every row (`account_projects` in `account_erase.rs`).
+
+## Share with your organization
+
+A project is `private` (the default) or `org`. Your own rows carry a `visibility` field. The organization comes from the signed session, never from the request body. An account with no organization can not share.
+
+A shared project is a read-only summary: `title`, `description`, `instructions`, `cover` and the owner's name. Threads and files are never shared. Every summary has `source`, either `cloud` (made on the account) or `computer` (made on a computer and listed). A cloud project that its computer also listed shows once.
+
+### List the organization's projects
+
+`GET /api/v1/account-projects?scope=org`
+
+Answers `{"projects": [ ... ]}` with summaries from your organization, yours included. With no organization it answers 200 with `{"projects": [], "noOrg": true}`. `scope` is `mine` (default) or `org`; anything else is 400.
+
+### Set visibility on a cloud project
+
+`PUT /api/v1/account-projects/{id}/visibility`
+
+```json
+{ "visibility": "org" }
+```
+
+Answers 200 with the summary. Errors: 400 `bad_visibility`, 403 `not_owner`, 404 `not_found`, 409 `no_org` (setting `org` with no organization).
+
+### List a computer project
+
+`PUT /api/v1/account-projects/listings/{project_id}`
+
+Called by `allternit-api`, not by clients. `project_id` is 1 to 128 letters, digits, `_` or `-`.
+
+```json
+{ "visibility": "org", "title": "Docs rewrite", "description": "…", "instructions": "…", "cover": "sunrise" }
+```
+
+Answers 200 with the summary (`source` is `computer`). `private` keeps the row but hides it from the organization. Errors: 400 `bad_visibility`, 400 `bad_project_id`, 409 `no_org`.
+
+### Make a copy
+
+`POST /api/v1/account-projects/{id}/copy`
+
+The caller must be the owner or in the same organization.
+
+- A cloud project answers 201 with `{"project": { ... }}`. The copy is private, owned by the caller, titled with " (copy)" added. Only the cover is kept from `metadata`.
+- A computer listing (`id` is its `project_id`) answers 200 with `{"summary": {title, description, instructions, cover}}` and creates no row. The client then creates the copy on the person's own computer.
+- Errors: 403 `not_in_org`, 404 `not_found`.
+
+### On the computer
+
+`PUT /api/v1/projects/{id}/visibility` is served by `allternit-api` for projects that live on the person's computer.
+
+```json
+{ "visibility": "org" }
+```
+
+Answers 200 with `{"visibility": "org", "listed": true}`. It saves the value on the project, then sends the listing to the cloud. Edits to the title, description or instructions are sent again, so the listing follows them. A cloud-made project is sent to the cloud visibility route instead.
+
+| Status | Error | Meaning |
+|---|---|---|
+| 400 | `bad_visibility` | not `private` or `org` |
+| 404 | `project_not_found` | not your project |
+| 409 | `no_org` | no organization. The old value is kept. |
+| 502 | `cloud_unreachable` | the value is saved on the computer, but the project is not listed. Do not show it as shared. The next sync retries. |
+
+See the [sharing guide](/guides/project-sharing).
