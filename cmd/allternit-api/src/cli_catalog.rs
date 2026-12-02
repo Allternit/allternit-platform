@@ -390,13 +390,87 @@ pub(crate) fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
 
 /// The caller owns this gateway: the runtime belongs to one person (Desktop
 /// sidecar or self-hosted, the same test custom tools use) and the request
-/// proves it — the Desktop access token, or a verified Clerk session.
+/// proves it — the Desktop spawn secret, this Mac's own paired device token
+/// (what Electron main stamps on every renderer request), or a verified Clerk
+/// session of the paired owner. See [`caller_is_owner_with`].
 pub(crate) async fn caller_is_owner(state: &AppState, headers: &HeaderMap) -> bool {
-    if !custom_tools_allowed(state) {
+    let secret = crate::relay_auth::process_secret();
+    caller_is_owner_with(
+        custom_tools_allowed(state),
+        crate::auth::verify_desktop_access_token(headers, &state.config),
+        headers,
+        secret.as_ref(),
+        // The same introspection the protected-route middleware uses
+        // (auth.rs step 4): 5-minute cache first, then cloud-api, then the
+        // last verified identity when the cloud is down. Fails closed.
+        move |token: String| async move {
+            crate::connector_routes::verify_runtime_device_token(state, &token)
+                .await
+                .ok()
+                .map(|identity| identity.user_id)
+        },
+        move |token: String| async move {
+            crate::auth::verify_token(&state.jwks, &token, &state.auth_config)
+                .await
+                .ok()
+                .map(|user| user.user_id)
+        },
+    )
+    .await
+}
+
+/// [`caller_is_owner`] with every outside input passed in, so each rule is
+/// testable without process env or the network.
+///
+/// - `gateway_is_personal`: [`custom_tools_allowed`]. False on a shared cloud
+///   gateway, which never has an owner.
+/// - `spawn_secret_ok`: `auth::verify_desktop_access_token` (spawn secret only).
+/// - `secret`: this runtime's pairing (`relay_auth::process_secret`).
+/// - `verify_device`: a runtime-device token → the owner the cloud says it
+///   belongs to. Called only for this Mac's own token.
+/// - `verify_clerk`: a Clerk JWT → its subject.
+///
+/// The paired device token counts only when the request is not relayed (the
+/// relay stamps the owner's token on guests' and other devices' requests),
+/// it equals this runtime's own token (constant time), and the cloud says it
+/// belongs to this runtime's paired owner. A Clerk session counts only for
+/// the paired owner when one is known; an unpaired runtime (self-hosted
+/// without pairing) keeps accepting any verified Clerk user, as before.
+/// Identity headers (`x-allternit-user-id` …) are never read.
+pub(crate) async fn caller_is_owner_with<D, DF, C, CF>(
+    gateway_is_personal: bool,
+    spawn_secret_ok: bool,
+    headers: &HeaderMap,
+    secret: &dyn crate::relay_auth::RelaySecret,
+    verify_device: D,
+    verify_clerk: C,
+) -> bool
+where
+    D: FnOnce(String) -> DF,
+    DF: std::future::Future<Output = Option<String>>,
+    C: FnOnce(String) -> CF,
+    CF: std::future::Future<Output = Option<String>>,
+{
+    if !gateway_is_personal {
         return false;
     }
-    if crate::auth::verify_desktop_access_token(headers, &state.config) {
+    if spawn_secret_ok {
         return true;
+    }
+    if let Some(token) = crate::connector_routes::device_token_from_headers(headers) {
+        if headers
+            .get(crate::cowork_devices_routes::RELAYED_HEADER)
+            .is_some()
+        {
+            return false;
+        }
+        let (Some(own), Some(owner)) = (secret.device_token(), secret.paired_owner()) else {
+            return false;
+        };
+        if !crate::auth::constant_time_eq(token, &own) {
+            return false;
+        }
+        return verify_device(token.to_string()).await.as_deref() == Some(owner.as_str());
     }
     let Some(token) = headers
         .get(header::AUTHORIZATION)
@@ -405,9 +479,13 @@ pub(crate) async fn caller_is_owner(state: &AppState, headers: &HeaderMap) -> bo
     else {
         return false;
     };
-    crate::auth::verify_token(&state.jwks, token, &state.auth_config)
-        .await
-        .is_ok()
+    let Some(subject) = verify_clerk(token.to_string()).await else {
+        return false;
+    };
+    match secret.paired_owner() {
+        Some(owner) => subject == owner,
+        None => true,
+    }
 }
 
 /// `installed: {id: {installed, signedIn, version}}` from the same CLI
@@ -1600,5 +1678,157 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    }
+
+    // ── caller_is_owner: the paired device token and the paired owner (D14) ──
+    // Every outside input is passed in: no process env, no network.
+
+    use crate::relay_auth::{StaticRelaySecret, UnconfiguredRelaySecret};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const OWN: &str = "allternit_runtime_own";
+
+    fn paired() -> StaticRelaySecret {
+        StaticRelaySecret { token: OWN.into(), owner: "user-a".into() }
+    }
+
+    /// What Electron main stamps on a renderer request: the token in
+    /// `Authorization` and in the desktop header (and the relay adds
+    /// `x-allternit-relayed`).
+    fn sent(token: &str, relayed: bool) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+        headers.insert("x-allternit-desktop-access-token", token.parse().unwrap());
+        if relayed {
+            headers.insert(crate::cowork_devices_routes::RELAYED_HEADER, "1".parse().unwrap());
+        }
+        headers
+    }
+
+    /// `device` / `clerk`: what the cloud introspection / Clerk verify return.
+    async fn owner(
+        personal: bool,
+        spawn_secret_ok: bool,
+        headers: &HeaderMap,
+        secret: &dyn crate::relay_auth::RelaySecret,
+        device: Option<&str>,
+        clerk: Option<&str>,
+    ) -> bool {
+        let device = device.map(str::to_string);
+        let clerk = clerk.map(str::to_string);
+        caller_is_owner_with(
+            personal,
+            spawn_secret_ok,
+            headers,
+            secret,
+            move |_| async move { device },
+            move |_| async move { clerk },
+        )
+        .await
+    }
+
+    /// The device check with a flag that records whether the cloud was asked.
+    async fn owner_device_asked(headers: &HeaderMap, secret: &dyn crate::relay_auth::RelaySecret) -> (bool, bool) {
+        let asked = AtomicBool::new(false);
+        let result = caller_is_owner_with(
+            true,
+            false,
+            headers,
+            secret,
+            |_| {
+                asked.store(true, Ordering::SeqCst);
+                async { Some("user-a".to_string()) }
+            },
+            |_| async { None },
+        )
+        .await;
+        (result, asked.load(Ordering::SeqCst))
+    }
+
+    // 1. The bug: the installed Desktop's own paired token is the owner.
+    #[tokio::test]
+    async fn owner_device_token_is_owner() {
+        assert!(owner(true, false, &sent(OWN, false), &paired(), Some("user-a"), None).await);
+    }
+
+    // 2. No credential: public (the router side is
+    // `runtimes_route_is_public_cached_and_has_no_installed`).
+    #[tokio::test]
+    async fn anonymous_is_not_owner() {
+        assert!(!owner(true, false, &HeaderMap::new(), &paired(), Some("user-a"), Some("user-a")).await);
+    }
+
+    // 3. Any other runtime's token, even one the cloud says is user-a's, and
+    // the cloud is never asked about it.
+    #[tokio::test]
+    async fn other_device_token_refused_without_asking_the_cloud() {
+        let (result, asked) = owner_device_asked(&sent("allternit_runtime_other", false), &paired()).await;
+        assert!(!result);
+        assert!(!asked);
+    }
+
+    // 4. Our token, but the cloud says it now belongs to someone else.
+    #[tokio::test]
+    async fn owner_mismatch_refused() {
+        assert!(!owner(true, false, &sent(OWN, false), &paired(), Some("user-b"), None).await);
+    }
+
+    // 5. The relay stamps the owner's token on guests' requests.
+    #[tokio::test]
+    async fn relayed_refused() {
+        let (result, asked) = owner_device_asked(&sent(OWN, true), &paired()).await;
+        assert!(!result);
+        assert!(!asked);
+    }
+
+    // 6. Cloud down with no cached or offline identity.
+    #[tokio::test]
+    async fn verify_error_fails_closed() {
+        assert!(!owner(true, false, &sent(OWN, false), &paired(), None, None).await);
+    }
+
+    // 7. A shared cloud gateway has no owner, whatever the caller holds.
+    #[tokio::test]
+    async fn cloud_gateway_never_owner() {
+        assert!(!owner(false, false, &sent(OWN, false), &paired(), Some("user-a"), Some("user-a")).await);
+        assert!(!owner(false, true, &HeaderMap::new(), &paired(), None, None).await);
+    }
+
+    // 8. Regression: the spawn secret (Electron main) is still the owner,
+    // paired or not.
+    #[tokio::test]
+    async fn spawn_secret_still_owner() {
+        assert!(owner(true, true, &HeaderMap::new(), &paired(), None, None).await);
+        assert!(owner(true, true, &HeaderMap::new(), &UnconfiguredRelaySecret, None, None).await);
+    }
+
+    // 9. The `/runtimes/:id/live` request shape (runtime_live.rs :515/:744/:766):
+    // identity headers never decide, only the token and the cloud do. An
+    // unpaired runtime has no own token, so no device token is the owner.
+    #[tokio::test]
+    async fn live_request_ignores_identity_headers() {
+        let mut headers = sent(OWN, false);
+        headers.insert("x-allternit-user-id", "user-b".parse().unwrap());
+        assert!(owner(true, false, &headers, &paired(), Some("user-a"), None).await);
+
+        let mut headers = sent("allternit_runtime_other", false);
+        headers.insert("x-allternit-user-id", "user-a".parse().unwrap());
+        assert!(!owner(true, false, &headers, &paired(), Some("user-a"), None).await);
+
+        assert!(!owner(true, false, &sent(OWN, false), &UnconfiguredRelaySecret, Some("user-a"), None).await);
+    }
+
+    // 10. The Clerk hole D14 found: on a paired runtime only the paired
+    // owner's session counts.
+    #[tokio::test]
+    async fn another_accounts_jwt_refused_when_owner_known() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, "Bearer eyJ.clerk.jwt".parse().unwrap());
+        assert!(!owner(true, false, &headers, &paired(), None, Some("user-b")).await);
+        assert!(owner(true, false, &headers, &paired(), None, Some("user-a")).await);
+        assert!(!owner(true, false, &headers, &paired(), None, None).await, "unverified JWT");
+        // Unpaired (self-hosted without pairing): no owner id to bind to, so
+        // any verified session counts, as before.
+        assert!(owner(true, false, &headers, &UnconfiguredRelaySecret, None, Some("user-b")).await);
     }
 }

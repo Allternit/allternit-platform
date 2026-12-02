@@ -72,7 +72,13 @@ Clients ignore fields they do not know, so new fields can be added without a new
 
 ### What is installed
 
-When the caller owns the computer, allternit-api adds one more key. Ownership means the runtime belongs to one person (the Desktop app or a self-hosted install) and the request carries the Desktop access token or a valid signed-in session.
+When the caller owns the computer, allternit-api adds one more key. Ownership means the runtime belongs to one person (the Desktop app or a self-hosted install) and the request carries one of these:
+
+- the Desktop app's own spawn secret;
+- this computer's own paired device token (`allternit_runtime_…`, what the Desktop app sends for its screens), when the request was not relayed and allternit-cloud-api confirms the token belongs to the account this computer is paired to;
+- a valid signed-in session of the account this computer is paired to. A computer that is not paired accepts any valid signed-in session.
+
+Relayed requests (`x-allternit-relayed`) never count as the owner through the device token, and identity headers such as `x-allternit-user-id` are never read for this check.
 
 ```json
 {
