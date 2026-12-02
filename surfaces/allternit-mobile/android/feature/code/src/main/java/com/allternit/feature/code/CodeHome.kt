@@ -162,7 +162,10 @@ fun CodeHome(host: CodeHost, store: CodeStore, onRoute: (CodeRoute) -> Unit, onN
     LaunchedEffect(Unit) { folder = CodeApi.folder(host.backend) }
     val homeScroll = rememberScrollState()
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().verticalScroll(homeScroll).testTag("codeHome")) {
+    // The shell's "No computer connected" card floats over this page above the composer. Shrink the
+    // scrolling viewport by its height so it never covers New session or Show usage; the page scrolls instead.
+    val noComputerCard = if (folder == CodeResult.NoComputer) 96.dp else 0.dp
+    Column(Modifier.fillMaxSize().padding(bottom = noComputerCard).verticalScroll(homeScroll).testTag("codeHome")) {
         Spacer(Modifier.height(96.dp))
         if (folder == CodeResult.NoComputer) {
             // iOS ConnectComputerView over the launchpad.
@@ -327,7 +330,7 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
                 art = EmptyArtKind.Envelope,
             )
         } else {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("codeOverviewList"), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("codeOverviewList"), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.allternit.feature.artifacts.LibraryOrbClearance)) {
                 if (terminals.isNotEmpty()) {
                     item(key = "terminals-label") { SectionLabel("Terminals") }
                     // List keeps the 2-row preview; Grid and Deck show more rows on a card.
