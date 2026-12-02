@@ -287,8 +287,8 @@ internal fun ShellHome(
             if (mode == ShellMode.Home) LaunchGreeting(showMark = false)
             else if (codeHome != null && mode == ShellMode.Code) {
                 Column(Modifier.fillMaxSize()) {
-                    // iOS CodeModeView: What's new sits right under the sessions button.
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
+                    // iOS CodeModeView: What's new sits under the sessions capsule with a 12dp gap (item 59, 11-30: 2dp was too tight).
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
                         com.allternit.feature.code.CodeWhatsNewButton()
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {

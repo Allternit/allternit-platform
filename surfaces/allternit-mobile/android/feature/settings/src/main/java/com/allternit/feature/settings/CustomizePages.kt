@@ -571,3 +571,39 @@ private fun CatalogRow(e: CatEntry, onClick: () -> Unit) {
         }
     }
 }
+
+/**
+ * Items 51-53 (11-30): a pushed Catalog page (MCP, Webhooks, Sources) gets the Catalog's chrome: the docking title
+ * (SPage), the white top-right capsule with Search, and the search field that drops in at the very top in place of
+ * the bar (LibraryTopSearch). Cancel or Back clears and closes it.
+ */
+internal class PageSearch {
+    var query by mutableStateOf("")
+    var open by mutableStateOf(false)
+    fun close() { query = ""; open = false }
+    /** True when nothing is searched, or any of [fields] holds the query. */
+    fun matches(vararg fields: String?): Boolean {
+        val q = query.trim()
+        return q.isEmpty() || fields.any { it?.contains(q, ignoreCase = true) == true }
+    }
+}
+
+@Composable
+internal fun rememberPageSearch(): PageSearch = remember { PageSearch() }
+
+/** The top-right capsule: Search, then [extra] buttons (Add). */
+@Composable
+internal fun PageSearchCapsule(search: PageSearch, label: String, tag: String, extra: @Composable () -> Unit = {}) {
+    com.allternit.feature.artifacts.HeaderCapsule {
+        com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, label, tag) { search.open = true }
+        extra()
+    }
+}
+
+/** SPage's `topSearch` slot while [search] is open; null otherwise. Back closes the search first. */
+@Composable
+internal fun pageTopSearch(search: PageSearch, placeholder: String, tag: String): (@Composable () -> Unit)? {
+    BackHandler(enabled = search.open) { search.close() }
+    if (!search.open) return null
+    return { com.allternit.feature.artifacts.LibraryTopSearch(true, search.query, placeholder, tag, onCancel = { search.close() }) { search.query = it } }
+}

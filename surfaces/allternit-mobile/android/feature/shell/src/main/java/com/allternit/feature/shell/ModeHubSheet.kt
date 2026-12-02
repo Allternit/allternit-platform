@@ -45,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import com.allternit.feature.artifacts.modeGlassLens
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -305,28 +307,33 @@ private fun SectionCard(section: HubSection, on: Boolean, preview: List<HubItem>
 @Composable
 private fun ModeButton(mode: ShellMode, on: Boolean, badge: Int, reduced: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = AllternitTheme.colors
-    val lens by animateColorAsState(
-        if (on) c.bgPrimary else Color.Transparent,
+    // Item 56 (11-30): the selected mode wears the mode switcher's glass lens (not a filled strip); it fades between
+    // modes, at once under reduced motion. The lens sits outside the clip so its shadow shows.
+    val lens by animateFloatAsState(
+        if (on) 1f else 0f,
         if (reduced) snap() else spring(ModeHubSpec.LENS_DAMPING_RATIO, ModeHubSpec.LENS_STIFFNESS),
         label = "modeLens",
     )
-    Box(
-        modifier
-            .clip(RoundedCornerShape(17.dp))
-            .background(lens)
-            .clickable(role = Role.Tab, onClickLabel = if (on) "Switches to ${mode.label}" else "Shows ${mode.label}", onClick = onClick)
-            .padding(vertical = 9.dp, horizontal = 4.dp)
-            .semantics { selected = on; contentDescription = mode.label }
-            .testTag("modeHubMode${mode.name}"),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            com.allternit.core.design.ModeGlyph(
-                mode.glyph, tint = if (on) mode.accent else c.textSecondary, size = 15.dp, bold = on,
-                playKey = com.allternit.core.design.rememberPlayOnChange(on).let { if (on) it else 0 },
-            )
-            Text(mode.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-            if (badge > 0) ModeDialBadge(badge)
+    Box(modifier) {
+        if (lens > 0f) Box(Modifier.matchParentSize().graphicsLayer { alpha = lens }.modeGlassLens())
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(17.dp))
+                .clickable(role = Role.Tab, onClickLabel = if (on) "Switches to ${mode.label}" else "Shows ${mode.label}", onClick = onClick)
+                .padding(vertical = 9.dp, horizontal = 4.dp)
+                .semantics { selected = on; contentDescription = mode.label }
+                .testTag("modeHubMode${mode.name}"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                com.allternit.core.design.ModeGlyph(
+                    mode.glyph, tint = if (on) mode.accent else c.textSecondary, size = 15.dp, bold = on,
+                    playKey = com.allternit.core.design.rememberPlayOnChange(on).let { if (on) it else 0 },
+                )
+                Text(mode.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                if (badge > 0) ModeDialBadge(badge)
+            }
         }
     }
 }
