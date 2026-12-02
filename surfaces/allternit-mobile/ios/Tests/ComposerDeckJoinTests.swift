@@ -13,6 +13,8 @@ import XCTest
 /// - the card's radius is 18 while a deck shows;
 /// - each tray runs exactly 27 pt (18 × 1.5) in under the card;
 /// - the tray is exactly as wide as the card (no inset);
+/// - each tray shows exactly `DeckGeometry.visible` (40) past the card's
+///   drawn edge, the same for both (12-01);
 /// - the card has no shadow while a tray shows, and has one with none.
 @MainActor
 final class ComposerDeckJoinTests: XCTestCase {
@@ -22,9 +24,7 @@ final class ComposerDeckJoinTests: XCTestCase {
     func testDesktopNumbers() {
         XCTAssertEqual(DeckGeometry.radius, 18)
         XCTAssertEqual(DeckGeometry.tuck, 27)
-        XCTAssertEqual(DeckGeometry.bottomVisible(.compact), 34)
-        XCTAssertEqual(DeckGeometry.bottomVisible(.full), 42)
-        XCTAssertEqual(DeckGeometry.topVisible, 38)
+        XCTAssertEqual(DeckGeometry.visible, 40)
     }
 
     // MARK: Layout probes
@@ -77,8 +77,8 @@ final class ComposerDeckJoinTests: XCTestCase {
             }
             XCTAssertEqual(tray.rect.minY, card.rect.maxY - tuck, accuracy: 0.5,
                            "bottom tray tucks 27 under the card", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(tray.rect.maxY - card.rect.maxY, DeckGeometry.bottomVisible(.compact) - 0.5,
-                                        "bottom tray shows at least 34 below the card", file: file, line: line)
+            XCTAssertEqual(tray.rect.maxY - card.rect.maxY, DeckGeometry.visible, accuracy: 0.5,
+                           "bottom tray shows exactly 40 below the card", file: file, line: line)
             assertSameSides(tray.rect, card.rect, file: file, line: line)
         }
         if top {
@@ -87,8 +87,8 @@ final class ComposerDeckJoinTests: XCTestCase {
             }
             XCTAssertEqual(tray.rect.maxY, card.rect.minY + tuck, accuracy: 0.5,
                            "top tray tucks 27 behind the card's top", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(card.rect.minY - tray.rect.minY, DeckGeometry.topVisible - 0.5,
-                                        "top tray shows at least 38 above the card", file: file, line: line)
+            XCTAssertEqual(card.rect.minY - tray.rect.minY, DeckGeometry.visible, accuracy: 0.5,
+                           "top tray shows exactly 40 above the card", file: file, line: line)
             assertSameSides(tray.rect, card.rect, file: file, line: line)
         }
     }
@@ -119,8 +119,8 @@ final class ComposerDeckJoinTests: XCTestCase {
         let box = Box()
         let root = VStack(spacing: 0) {
             if top {
-                ComposerTopDeckTray(cardInset: Self.chipRoom, chipClearance: 14) {
-                    Text("Threads").frame(height: 28)
+                ComposerTopDeckTray(cardInset: Self.chipRoom, chipClearance: 12, scrolls: false) {
+                    Text("Threads").frame(height: 26)
                 }
                 .zIndex(0)
             }
@@ -135,10 +135,8 @@ final class ComposerDeckJoinTests: XCTestCase {
                     Text("Agent mode")
                     Spacer(minLength: 0)
                 }
-                .frame(minHeight: 18)
                 .padding(.horizontal, 12)
-                .padding(.top, DeckGeometry.tuck + 8)
-                .padding(.bottom, 8)
+                .frame(height: DeckGeometry.visible)
                 .deckTray(.bottom)
                 .zIndex(0)
             }

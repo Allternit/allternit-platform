@@ -120,11 +120,13 @@ enum DeckGeometry {
     static let radius: CGFloat = 18
     /// --composer-deck-tuck: how far a tray runs in under the card.
     static let tuck: CGFloat = radius * 1.5
-    /// Bottom tray (DECK_TRAY_SURFACE): the part showing under the card,
-    /// 34 on a thread composer, 42 on a launch composer (Home, Bots).
-    static func bottomVisible(_ variant: ComposerDeckVariant) -> CGFloat { variant == .full ? 42 : 34 }
-    /// Top tray (TOP_DECK_JOIN): the part showing above the card.
-    static let topVisible: CGFloat = 38
+    /// The part of a tray that shows past the card's drawn edge, for BOTH
+    /// trays: the bottom deck under the card and the tabs tray above it
+    /// (12-01 feedback: "bottom deck should open up the same size as top
+    /// deck", then "top deck is opened a little too high"). One value so the
+    /// two can't drift apart. Each tray's layout height is built from it
+    /// exactly; the tuck under the card is drawn outside the layout.
+    static let visible: CGFloat = 40
 }
 
 // MARK: - Deck band
@@ -134,6 +136,10 @@ enum DeckGeometry {
 /// no top line and 18 pt bottom corners, tucked 27 pt in under the card. One
 /// line: "◆ Agent mode ⌃" (opens the mode menu upward), the mode's
 /// description, its artifact tag, "|", then "⊞ Templates ⌃".
+///
+/// Its layout height is exactly `DeckGeometry.visible` (40 pt), the row
+/// centred in it. Folded, the composer does not render it at all: there is
+/// no handle (the tools button beside + and a swipe up on the card open it).
 struct ComposerDeckBand: View {
     let variant: ComposerDeckVariant
     @Binding var inputText: String
@@ -151,11 +157,6 @@ struct ComposerDeckBand: View {
     var onTemplates: (() -> Void)? = nil
     /// The card's border colour, so the tray's walls continue the card's.
     var border: Color = Color("BorderSubtle")
-    /// Item 88: collapsed to a thin always-visible handle. The tools button
-    /// beside + toggles it; tapping the handle opens it again, so the deck is
-    /// never unreachable.
-    var collapsed: Bool = false
-    var onToggleCollapse: (() -> Void)? = nil
 
     @EnvironmentObject private var modeStore: AppModeStore
     @EnvironmentObject private var agentModeStore: AgentModeStore
@@ -172,16 +173,10 @@ struct ComposerDeckBand: View {
     }
 
     var body: some View {
-        Group {
-            if collapsed, let onToggleCollapse {
-                collapsedHandle(onToggleCollapse)
-            } else {
-                openRow
-            }
-        }
-        // The tray chrome (tuck under the card, fill, join probe) wraps both
-        // states, as on J1 (#3456); the t3 merge had dropped it.
-        .deckTray(.bottom, border: border)
+        openRow
+            // The tray chrome (tuck under the card, fill, join probe), as on
+            // J1 (#3456); the t3 merge had dropped it.
+            .deckTray(.bottom, border: border)
         .sheet(isPresented: $templatesOpen) {
             DeckTemplatesSheet(preferredMode: current?.tile) { template in
                 pickTemplate(template)
@@ -205,29 +200,11 @@ struct ComposerDeckBand: View {
             templatesButton
             Spacer(minLength: 0)
         }
-        .frame(minHeight: DeckGeometry.bottomVisible(variant) - 8 - bottomPadding)
         .padding(.horizontal, variant == .full ? 16 : 12)
-        .padding(.top, DeckGeometry.tuck + 8)
-        .padding(.bottom, bottomPadding)
+        // Exactly the visible strip under the card, row centred. No tuck
+        // padding: the tuck is drawn by DeckTrayChrome outside the layout.
+        .frame(height: DeckGeometry.visible)
     }
-
-    /// Collapsed (item 88): a thin handle under the card. It is the way back
-    /// at rest, where the rest pill has no tools button.
-    private func collapsedHandle(_ expand: @escaping () -> Void) -> some View {
-        Button(action: expand) {
-            Capsule()
-                .fill(Color("TextTertiary"))
-                .frame(width: 36, height: 4)
-                .frame(maxWidth: .infinity)
-                .padding(.top, DeckGeometry.tuck + 8)
-                .padding(.bottom, 8)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Show tools")
-    }
-
-    private var bottomPadding: CGFloat { variant == .full ? 10 : 8 }
 
     private func sessionKindLabel(_ kind: ArtifactStudioKind) -> some View {
         HStack(spacing: 6) {
@@ -493,9 +470,14 @@ struct ComposerCardChrome: ViewModifier {
 }
 
 /// A tray on one edge of the card: card-width, the card's fill and border,
-/// 18 pt corners on its open side and no line on its card side, pulled
-/// `DeckGeometry.tuck` in under the card (drawn below it). The caller's
-/// padding on the card side includes the tuck.
+/// 18 pt corners on its open side and no line on its card side, running
+/// `DeckGeometry.tuck` in under the card (drawn below it).
+///
+/// The tray's layout height is the content's own: only the part that shows
+/// past the card's drawn edge (12-01: no negative layout padding, which left
+/// the bottom tray ~70 pt instead of 34 for a reason never found). The tuck
+/// is drawn as an extension of the tray's background toward the card, and the
+/// join probe sits on that extended shape, so the tests still see the tuck.
 struct DeckTrayChrome: ViewModifier {
     /// The card edge the tray hangs from: .bottom = under the card.
     let edge: VerticalEdge
@@ -510,27 +492,35 @@ struct DeckTrayChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         let under = edge == .bottom
-        let r = DeckGeometry.radius
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if !shellDrawn {
-                    UnevenRoundedRectangle(topLeadingRadius: under ? 0 : r, bottomLeadingRadius: under ? r : 0,
-                                           bottomTrailingRadius: under ? r : 0, topTrailingRadius: under ? 0 : r)
-                        .fill(Color("BgPanel"))
-                }
+            // A background never changes the content's size, so the negative
+            // padding here only grows the drawn tray toward the card.
+            .background(alignment: under ? .bottom : .top) {
+                trayShape(under: under)
+                    .anchorPreference(key: DeckJoinProbeKey.self, value: .bounds) {
+                        [under ? .bottomTray : .topTray: DeckJoinProbe(bounds: $0)]
+                    }
+                    .padding(under ? .top : .bottom, -(DeckGeometry.tuck + cardInset))
             }
-            .overlay {
-                if !shellDrawn {
-                    DeckOutline(radius: r)
-                        .rotation(.degrees(under ? 0 : 180))
-                        .stroke(border, lineWidth: 1)
-                }
+    }
+
+    /// The tray's fill and walls (none inside a composer's one DeckShell).
+    private func trayShape(under: Bool) -> some View {
+        let r = DeckGeometry.radius
+        return ZStack {
+            Color.clear
+            if !shellDrawn {
+                UnevenRoundedRectangle(topLeadingRadius: under ? 0 : r, bottomLeadingRadius: under ? r : 0,
+                                       bottomTrailingRadius: under ? r : 0, topTrailingRadius: under ? 0 : r)
+                    .fill(Color("BgPanel"))
+                DeckOutline(radius: r)
+                    .rotation(.degrees(under ? 0 : 180))
+                    .stroke(border, lineWidth: 1)
             }
-            .anchorPreference(key: DeckJoinProbeKey.self, value: .bounds) {
-                [under ? .bottomTray : .topTray: DeckJoinProbe(bounds: $0)]
-            }
-            .padding(under ? .top : .bottom, -(DeckGeometry.tuck + cardInset))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityHidden(true)
     }
 }
 
@@ -597,25 +587,55 @@ private struct DeckOutline: Shape {
 
 /// The tray above the composer card (Desktop TOP_DECK_JOIN, ChatComposer
 /// `composer-top-deck`): the bottom deck mirrored. Card-width, rounded on top,
-/// no bottom line, tucked 27 pt in behind the card's top edge. Padding 6 top,
-/// 8 sides and 6 under the row (plus the chip's rise, so the row clears the
-/// chip on the card's top border); one line that scrolls sideways.
+/// no bottom line, tucked 27 pt in behind the card's top edge.
+///
+/// It shows exactly `DeckGeometry.visible` (40 pt) above the card's drawn top
+/// edge, the same as the bottom deck under it. Its layout height is that less
+/// `cardInset` (the card's own chip room above its edge). The row sits in the
+/// top part, clear of the chip: 2 pt top pad, then a 26 pt row, then the
+/// chip's rise (12 pt) down to the card's edge.
 struct ComposerTopDeckTray<Content: View>: View {
     /// Room inside the card's frame above its drawn top edge (chip room).
     var cardInset: CGFloat = 0
-    /// How far the chip on the card's top border rises above it.
+    /// How far the chip on the card's top border rises above it; the row
+    /// stays above it. At least `cardInset` for the 40 pt to hold.
     var chipClearance: CGFloat = 0
+    /// Sideways scroll, for a row that can outgrow the card (the "It can"
+    /// toggles; it may also grow a second line, its tool logos). Off for the
+    /// bot thread's tabs, which always fit the card's width at a fixed height.
+    var scrolls: Bool = true
     var border: Color = Color("BorderSubtle")
     @ViewBuilder let content: () -> Content
 
+    private static var topPadding: CGFloat { 2 }
+
+    /// The row's height: the visible part above the chip, less the top pad.
+    private var rowHeight: CGFloat {
+        max(0, DeckGeometry.visible - chipClearance - Self.topPadding)
+    }
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            content().padding(.horizontal, 8)
+        row
+            .padding(.top, Self.topPadding)
+            .padding(.bottom, max(0, chipClearance - cardInset))
+            .deckTray(.top, cardInset: cardInset, border: border)
+    }
+
+    @ViewBuilder private var row: some View {
+        if scrolls {
+            ScrollView(.horizontal, showsIndicators: false) {
+                content()
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: rowHeight)
+            }
+        } else {
+            // Laid out in the card's width, so the tabs shrink and truncate
+            // to fit instead of running off the side.
+            content()
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: rowHeight)
         }
-        .frame(minHeight: DeckGeometry.topVisible - 12)
-        .padding(.top, 6)
-        .padding(.bottom, DeckGeometry.tuck + 6 + chipClearance)
-        .deckTray(.top, cardInset: cardInset, border: border)
     }
 }
 
