@@ -130,20 +130,7 @@ fn environment(
     // Memory: the bot's own principal and how many entries it owns.
     if let Ok(Some(principal)) = crate::cowork_routes::bot_memory_principal(conn, user_id, &bot_id)
     {
-        let count = allternit_cowork_runtime::sqlite_store::search_memory_entries(
-            conn,
-            user_id,
-            Some(&principal),
-            None,
-            100_000,
-            0,
-        )
-        .ok()
-        .map(|rows| {
-            rows.iter()
-                .filter(|m| m["owner_principal"].as_str() == Some(principal.as_str()))
-                .count()
-        });
+        let count = crate::bot_hub_routes::memory_count(conn, user_id, &bot_id);
         let mut m = Map::new();
         m.insert("scope".into(), json!(principal));
         if let Some(c) = count {

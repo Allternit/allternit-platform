@@ -140,7 +140,7 @@ pub(crate) fn summary(conn: Option<&Connection>, user_id: &str, bot: &str) -> Va
 }
 
 /// Entries this bot owns (same scoping as `GET /cowork/memory?bot=`).
-fn memory_count(conn: &Connection, user_id: &str, bot: &str) -> Option<i64> {
+pub(crate) fn memory_count(conn: &Connection, user_id: &str, bot: &str) -> Option<i64> {
     let principal = crate::cowork_routes::bot_memory_principal(conn, user_id, bot).ok()??;
     let rows = allternit_cowork_runtime::sqlite_store::search_memory_entries(
         conn,
