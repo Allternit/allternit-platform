@@ -827,7 +827,7 @@ private struct EditProjectDetailsSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            DockingTitleList(title: "Project settings", grouped: true) {
                 Section {
                     HStack {
                         Spacer()
@@ -871,6 +871,7 @@ private struct EditProjectDetailsSheet: View {
             .background(Color("BgPrimary"))
             .navigationTitle("Project settings")
             .navigationBarTitleDisplayMode(.inline)
+            .dockSheetBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Image(systemName: "xmark") }

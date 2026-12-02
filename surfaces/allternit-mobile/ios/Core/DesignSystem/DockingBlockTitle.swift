@@ -5,11 +5,8 @@ import SwiftUI
 // nav bar as one motion, in ink. Every block is drawn in one Canvas, driven by
 // the scroll offset (no per-pixel view state).
 //
-// Night N2 (Eoj 11-29): the letters used to hop one by one, coral while in
-// flight, with a coral sweep on landing. Mid-scroll that left half-landed
-// words ("CTS", an orange "R") over the content, which read as the title
-// re-spelling itself on every scroll. Now every letter shares one progress,
-// nothing turns coral, and nothing replays on dock or undock.
+// Eoj 12-01 (FEEDBACK 80): the letter-by-letter hop and the coral shimmer on
+// landing are back (night N2 had flattened them into one move).
 
 /// Pure docking math, ported from CONTRACT.md `dockFrame`.
 enum DockMath {
@@ -38,8 +35,7 @@ enum DockMath {
             return Frame(t: t, landed: done ? n : 0, docked: done, reducedDone: done,
                          bandFactor: done ? 0 : 1, descOpacity: done ? 0 : 1, descBlur: 0, descDrift: 0)
         }
-        // The title moves as one: no letter lands before the others.
-        let landed = t >= 1 ? n : 0
+        let landed = min(n, Int(floor(t * (Double(n) + 0.6) + 0.0001)))
         let f = min(1, y / (dock * Double(PolishTokens.descriptionFadeFraction)))
         return Frame(t: t, landed: landed, docked: t >= 1, reducedDone: false,
                      bandFactor: 1 - ease(clamp((t - 0.82) / 0.18)),
@@ -102,10 +98,9 @@ enum DockMath {
         return s.count <= PolishTokens.dockSubMaxChars
     }
 
-    /// Progress of letter `l`. Every letter shares the title's eased progress
-    /// (night N2: one clean motion, no letter-by-letter hop).
+    /// Letter progress for letter `l`: letters hop into the bar one by one.
     nonisolated static func progress(t: Double, n: Int, letter l: Int) -> Double {
-        ease(clamp(t))
+        ease(clamp(t * (Double(n) + 0.6) - Double(l)))
     }
 
     /// Clear room to add below a page's content so its title can finish docking.
@@ -206,6 +201,16 @@ extension View {
         environment(\.dockTrailingReserve, width)
     }
 
+    /// Sheet bars (✕ / ✓ / Cancel / Done toolbar items). SwiftUI toolbar items
+    /// are not always found by the nav-bar probe, so the title would dock under
+    /// the leading button (FEEDBACK 80, "INGS" behind ✕). `leadingText` is true
+    /// for a text button (Cancel, Close) instead of a round icon.
+    func dockSheetBar(leadingText: Bool = false, trailingText: Bool = false) -> some View {
+        self
+            .dockLeadingReserve(leadingText ? 16 + 84 : PhoneHeaderMetrics.toolbarLeadEnd)
+            .dockTrailingReserve(trailingText ? 16 + 84 : 16 + 44 + 8)
+    }
+
     /// x of the trailing edge of the bar's leading control (☰ or ‹); the
     /// docked title starts 12 after it. Night N1: SwiftUI ToolbarItems on
     /// iOS 26 are not found by the nav-bar probe, so the title docked at 16,
@@ -258,11 +263,14 @@ struct DockingTitleScrollView<Content: View>: View {
     var chrome: DockChrome = .navigationBar
     /// True when `content` is List rows (see `DockingTitleList`).
     fileprivate var isList = false
+    /// Inset-grouped List (Form look) instead of plain rows.
+    fileprivate var listGrouped = false
     @ViewBuilder var content: () -> Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
     @State private var baseline: CGFloat?
+    @State private var flashStart: Date?
     @State private var layout: DockTitleLayout
     /// Clear room below the content (`DockMath.bottomRoom`).
     @State private var room: CGFloat = 0
@@ -307,9 +315,10 @@ struct DockingTitleScrollView<Content: View>: View {
     }
 
     fileprivate init(listTitle title: String, description: String?, barSubtitle: String?, chrome: DockChrome,
-                     @ViewBuilder content: @escaping () -> Content) {
+                     grouped: Bool = false, @ViewBuilder content: @escaping () -> Content) {
         self.init(title: title, description: description, barSubtitle: barSubtitle, chrome: chrome, content: content)
         self.isList = true
+        self.listGrouped = grouped
     }
 
     private var frame: DockMath.Frame {
@@ -377,10 +386,20 @@ struct DockingTitleScrollView<Content: View>: View {
                               onBarTop: { barTopWindow = $0 })
             }
         }
-        // One soft tap when the title lands in the bar. Nothing replays on
-        // undock: the title just moves back as the page scrolls up.
+        .onChange(of: frame.landed) { old, new in
+            if new == layout.letters, new > 0 { Haptics.soft() }
+            else if new > old { Haptics.selection() }
+        }
+        // Letter-by-letter dock, then the coral shimmer sweeps the landed title.
         .onChange(of: frame.docked) { _, docked in
-            if docked { Haptics.soft() }
+            guard docked, !reduceMotion else { flashStart = nil; return }
+            let start = Date()
+            flashStart = start
+            let total = PolishTokens.flashDuration + Double(layout.smallCols) * PolishTokens.flashDelayPerColumn + 0.1
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(total))
+                if flashStart == start { flashStart = nil }
+            }
         }
         .onChange(of: title) { _, new in layout = DockTitleLayout(text: new) }
     }
@@ -438,7 +457,7 @@ struct DockingTitleScrollView<Content: View>: View {
                         .accessibilityHidden(true)
                 }
             }
-            .listStyle(.plain)
+            .modifier(DockListStyle(grouped: listGrouped))
             .scrollContentBackground(.hidden)
         } else {
             ScrollView {
@@ -507,19 +526,22 @@ struct DockingTitleScrollView<Content: View>: View {
                 .offset(y: top - 8)
             if reduceMotion {
                 DockRaiseHost(raise: hasSub ? PolishTokens.dockSubRaise : 0) { raise in
-                    letters(fixed: 0, f: f, width: width, top: top, hc: hc, bigH: bigH,
+                    letters(fixed: 0, f: f, width: width, top: top, hc: hc, bigH: bigH, flash: nil,
                             leadEnd: leadEndForMath, rtl: rtl, raise: raise)
                 }
                 .opacity(f.reducedDone ? 0 : 1)
                 DockRaiseHost(raise: hasSub ? PolishTokens.dockSubRaise : 0) { raise in
-                    letters(fixed: 1, f: f, width: width, top: top, hc: hc, bigH: bigH,
+                    letters(fixed: 1, f: f, width: width, top: top, hc: hc, bigH: bigH, flash: nil,
                             leadEnd: leadEndForMath, rtl: rtl, raise: raise)
                 }
                 .opacity(f.reducedDone ? 1 : 0)
             } else {
-                DockRaiseHost(raise: hasSub ? PolishTokens.dockSubRaise : 0) { raise in
-                    letters(fixed: nil, f: f, width: width, top: top, hc: hc, bigH: bigH,
-                            leadEnd: leadEndForMath, rtl: rtl, raise: raise)
+                TimelineView(.animation(paused: flashStart == nil)) { tl in
+                    DockRaiseHost(raise: hasSub ? PolishTokens.dockSubRaise : 0) { raise in
+                        letters(fixed: nil, f: f, width: width, top: top, hc: hc, bigH: bigH,
+                                flash: flashStart.map { tl.date.timeIntervalSince($0) },
+                                leadEnd: leadEndForMath, rtl: rtl, raise: raise)
+                    }
                 }
             }
             if let sub = subtitle {
@@ -552,7 +574,7 @@ struct DockingTitleScrollView<Content: View>: View {
     }
 
     private func letters(fixed: Double?, f: DockMath.Frame, width: CGFloat,
-                         top: CGFloat, hc: CGFloat, bigH: CGFloat,
+                         top: CGFloat, hc: CGFloat, bigH: CGFloat, flash: TimeInterval?,
                          leadEnd: CGFloat, rtl: Bool, raise: CGFloat) -> some View {
         let n = layout.letters
         let pairs = layout.pairs
@@ -581,6 +603,7 @@ struct DockingTitleScrollView<Content: View>: View {
             let radius = CGFloat(BlockGlyphs.radius / BlockGlyphs.cell)
             let scroll = max(0, scrollY - PolishTokens.dock)
             let ink = PolishTokens.ink
+            let coral = PolishTokens.coral
             for p in pairs {
                 let pk = fixed ?? DockMath.progress(t: f.t, n: n, letter: p.letter)
                 let x0 = 14 + CGFloat(p.bigCol) * bigB
@@ -588,10 +611,20 @@ struct DockingTitleScrollView<Content: View>: View {
                 let x1 = sx0 + CGFloat(p.smallCol) * smallS
                 let y1 = sy0 + CGFloat(p.smallRow) * smallS
                 let k = CGFloat(pk)
-                // One straight, shared move: no per-letter hop, tilt or colour.
+                let hop = fixed == nil ? -CGFloat(sin(Double.pi * pk)) * CGFloat(8 + (p.letter % 3) * 3) : 0
+                let tilt = fixed == nil ? sin(Double.pi * pk) * (p.letter % 2 == 1 ? 18 : -18) : 0
                 let sz = bigB + (smallS - bigB) * k
                 let cx = x0 + (x1 - x0) * k + sz / 2
-                let cy = y0 + (y1 - y0) * k + sz / 2
+                let cy = y0 + (y1 - y0) * k + hop + sz / 2
+                var color = ink
+                if fixed == nil {
+                    if pk > 0 && pk < 1 { color = coral }
+                    else if let flash, f.docked {
+                        let u = flash - Double(p.smallCol) * PolishTokens.flashDelayPerColumn
+                        let w = DockMath.clamp(u / PolishTokens.flashDuration)
+                        if w > 0 && w < 1 { color = coral.opacity(sin(Double.pi * w)) }
+                    }
+                }
                 let side = sz * ratio
                 var c = ctx
                 // Truncated: a letter that does not fit fades out as it docks.
@@ -601,9 +634,11 @@ struct DockingTitleScrollView<Content: View>: View {
                     if c.opacity <= 0.01 { continue }
                 }
                 c.translateBy(x: cx, y: cy)
+                c.rotate(by: .degrees(tilt))
                 let rect = CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
                 let path = Path(roundedRect: rect, cornerSize: CGSize(width: sz * radius, height: sz * radius))
                 c.fill(path, with: .color(ink))
+                if color != ink { c.fill(path, with: .color(color)) }
             }
             // The three ending dots, on the bottom row, appear as the cut letters dock.
             if fit.truncated, let cut = firstCut {
@@ -634,11 +669,13 @@ struct DockingTitleList<Content: View>: View {
     var description: String?
     var barSubtitle: String?
     var chrome: DockChrome = .navigationBar
+    /// Form look (inset-grouped) for sheets that used a Form.
+    var grouped = false
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         DockingTitleScrollView(listTitle: title, description: description, barSubtitle: barSubtitle,
-                               chrome: chrome, content: content)
+                               chrome: chrome, grouped: grouped, content: content)
     }
 }
 
@@ -943,6 +980,20 @@ private struct DockLeadProbe: UIViewRepresentable {
             guard v != last else { return }
             last = v
             onChange?(v)
+        }
+    }
+}
+
+
+/// Inset-grouped (a former Form) or plain list style; a ternary can't mix the
+/// two ListStyle types.
+private struct DockListStyle: ViewModifier {
+    let grouped: Bool
+    func body(content: Content) -> some View {
+        if grouped {
+            content.listStyle(.insetGrouped)
+        } else {
+            content.listStyle(.plain)
         }
     }
 }

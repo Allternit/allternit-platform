@@ -149,6 +149,7 @@ struct CustomizeSheet: View {
             }
             .navigationTitle("Catalog")
             .navigationBarTitleDisplayMode(.inline)
+            .dockSheetBar(trailingText: true)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task(id: "\(kind.rawValue)|\(interactiveOnly)") { await loadSections() }
             .task(id: "\(kind.rawValue)|\(interactiveOnly)|\(search)|\(category ?? "")") { await loadResults() }
