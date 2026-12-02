@@ -766,15 +766,23 @@ const MIN_WATCH_MINUTES: i64 = 15;
 pub fn parse_every(every: &str) -> Result<i64, String> {
     let t = every.trim().to_lowercase();
     let (num, unit) = t.split_at(t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len()));
-    let n: i64 = num.parse().map_err(|_| format!("\"{every}\" is not an interval. Use 30m, 1h or 1d."))?;
+    let n: i64 = num
+        .parse()
+        .map_err(|_| format!("\"{every}\" is not an interval. Use 30m, 1h or 1d."))?;
     let mins = match unit.trim() {
         "" | "m" | "min" | "mins" => n,
         "h" | "hr" | "hrs" => n * 60,
         "d" | "day" | "days" => n * 1440,
-        _ => return Err(format!("\"{every}\" is not an interval. Use 30m, 1h or 1d.")),
+        _ => {
+            return Err(format!(
+                "\"{every}\" is not an interval. Use 30m, 1h or 1d."
+            ))
+        }
     };
     if mins < MIN_WATCH_MINUTES {
-        return Err(format!("A watch can run at most every {MIN_WATCH_MINUTES} minutes. Ask for 15m or longer."));
+        return Err(format!(
+            "A watch can run at most every {MIN_WATCH_MINUTES} minutes. Ask for 15m or longer."
+        ));
     }
     Ok(mins)
 }
@@ -791,10 +799,23 @@ pub fn on_watch_approved(
     watch: &Value,
 ) -> Result<String, String> {
     let mins = parse_every(watch["every"].as_str().unwrap_or(""))?;
-    let prompt = watch["prompt"].as_str().map(str::trim).filter(|p| !p.is_empty()).ok_or("A watch needs something to watch for.")?;
-    let name = watch["name"].as_str().map(str::trim).filter(|p| !p.is_empty()).unwrap_or("Watch");
-    let team = crate::coordinator_routes::load_team(db, project_id, user_id).map_err(|e| e.to_string())?;
-    let worker = team.iter().find(|b| b.kind == "bot").or_else(|| team.first()).ok_or("This project has no bot to run the watch.")?;
+    let prompt = watch["prompt"]
+        .as_str()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .ok_or("A watch needs something to watch for.")?;
+    let name = watch["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .unwrap_or("Watch");
+    let team =
+        crate::coordinator_routes::load_team(db, project_id, user_id).map_err(|e| e.to_string())?;
+    let worker = team
+        .iter()
+        .find(|b| b.kind == "bot")
+        .or_else(|| team.first())
+        .ok_or("This project has no bot to run the watch.")?;
     let now = Utc::now().to_rfc3339();
     let id = uuid::Uuid::new_v4().to_string();
     let routine = crate::automation_routes::Routine {
@@ -1398,7 +1419,14 @@ mod tests {
         assert!(parse_every("10m").unwrap_err().contains("15 minutes"));
         assert!(parse_every("soon").is_err());
         let (state, _t) = state("watch15").await;
-        let err = on_watch_approved(&state.db, "u", "p1", "a", &json!({"name": "n", "prompt": "x", "every": "5m"})).unwrap_err();
+        let err = on_watch_approved(
+            &state.db,
+            "u",
+            "p1",
+            "a",
+            &json!({"name": "n", "prompt": "x", "every": "5m"}),
+        )
+        .unwrap_err();
         assert!(err.contains("15 minutes"));
     }
 

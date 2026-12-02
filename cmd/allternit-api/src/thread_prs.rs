@@ -294,7 +294,8 @@ pub async fn refresh_thread(state: &Arc<AppState>, thread_id: &str) {
     }
     if !project_id.is_empty() {
         for (repo, number) in green {
-            crate::project_actions::on_pr_green(&state.db, &user_id, &project_id, &repo, number).await;
+            crate::project_actions::on_pr_green(&state.db, &user_id, &project_id, &repo, number)
+                .await;
         }
     }
     if merged && !project_id.is_empty() {
