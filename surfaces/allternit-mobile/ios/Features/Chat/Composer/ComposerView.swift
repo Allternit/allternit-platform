@@ -139,11 +139,15 @@ struct ComposerView: View {
     /// so Home and Bots never showed "◆ Agent mode ⌃". Its own key: the old
     /// one was written while the band started folded and is never read.
     @State private var launchDeckFolded = UserDefaults.standard.bool(forKey: launchDeckFoldedKey)
-    /// The bottom deck is collapsed to its thin handle (item 88). Remembered
-    /// per host (Home, a chat thread, a bot chat); the handle always shows, so
-    /// the deck is never unreachable. Loaded in onAppear (the host key reads
-    /// the bot environment).
-    @State private var deckCollapsed = false
+    /// The bottom deck is folded: fully gone, no handle (12-01). Remembered
+    /// per host (a bot chat, a launch composer, a chat thread); unset means
+    /// folded, so every view starts folded. v2 drops the v1 choices, which
+    /// opened the deck at rest. @AppStorage (not @State + onAppear), so the
+    /// stored choice is there on the first frame and nothing flashes open.
+    /// The tools button beside + and a swipe up on the card open it.
+    @AppStorage("allternit.composer.deckCollapsed.v2.bot") private var botDeckCollapsed = true
+    @AppStorage("allternit.composer.deckCollapsed.v2.launch") private var launchDeckCollapsed = true
+    @AppStorage("allternit.composer.deckCollapsed.v2.chat") private var chatDeckCollapsed = true
     /// The Runtime·Brain chip's width: the gap it leaves in the top border.
     @State private var chipWidth: CGFloat = 0
     /// One of the deck's sheets is up: keeps the band open under it.
@@ -177,24 +181,38 @@ struct ComposerView: View {
         !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachmentStore.attachments.isEmpty
     }
 
-    /// The deck band always shows on a host with a deck, as on Desktop (item
-    /// 64): it no longer folds. A saved fold hid it with no way back from the
-    /// rest pill, which is why "the deck doesn't connect / is missing" kept
-    /// coming back.
+    /// The deck band shows on a host with a deck unless it is folded. Folded
+    /// is the default; the tools button and a swipe up bring it back, so it
+    /// is never unreachable.
     private var deckBandOpen: Bool {
-        deck != .none
+        deck != .none && !deckCollapsed
     }
 
-    /// Where the collapse choice is remembered: one key per host.
-    private var deckCollapsedKey: String {
-        let host = chatBot != nil ? "bot" : (deck == .full ? "launch" : "chat")
-        return "allternit.composer.deckCollapsed.v1.\(host)"
+    /// Whose fold choice this composer reads: one per host.
+    private enum DeckHost { case bot, launch, chat }
+
+    private var deckHost: DeckHost {
+        chatBot != nil ? .bot : (deck == .full ? .launch : .chat)
+    }
+
+    /// This host's fold choice (unset = folded).
+    private var deckCollapsed: Bool {
+        switch deckHost {
+        case .bot: return botDeckCollapsed
+        case .launch: return launchDeckCollapsed
+        case .chat: return chatDeckCollapsed
+        }
     }
 
     private func setDeckCollapsed(_ collapsed: Bool) {
         Haptics.selection()
-        UserDefaults.standard.set(collapsed, forKey: deckCollapsedKey)
-        withAnimation(reduceMotion ? nil : Motion.deck) { deckCollapsed = collapsed }
+        withAnimation(reduceMotion ? nil : Motion.deck) {
+            switch deckHost {
+            case .bot: botDeckCollapsed = collapsed
+            case .launch: launchDeckCollapsed = collapsed
+            case .chat: chatDeckCollapsed = collapsed
+            }
+        }
     }
 
     private var forcedDeckOpen: Bool {
@@ -307,10 +325,11 @@ struct ComposerView: View {
             // The tray above the card sits right on it, tucked under its top
             // edge past the corners (the bottom deck mirrored).
             if let topDeck {
-                topTray { topDeck }
+                // A bot thread's tabs: they always fit, so no sideways scroll.
+                topTray(scrolls: false) { topDeck }
             } else if let launchMode, launchModeTrayOpen {
                 // The "It can" row: only the toggles this kind can honour.
-                topTray { ItCanRow(entry: launchMode.entry) }
+                topTray(scrolls: true) { ItCanRow(entry: launchMode.entry) }
             }
 
             card
@@ -333,8 +352,7 @@ struct ComposerView: View {
                 ComposerDeckBand(
                     variant: deck, inputText: $inputText, sessionKind: artifactKind,
                     onAllArtifacts: onAllArtifacts, onSheetActive: { deckSheetActive = $0 },
-                    onTemplates: onTemplates, border: trayBorder,
-                    collapsed: deckCollapsed, onToggleCollapse: { setDeckCollapsed(!deckCollapsed) }
+                    onTemplates: onTemplates, border: trayBorder
                 )
                     .zIndex(0)
                     .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
@@ -349,7 +367,6 @@ struct ComposerView: View {
         }
         .animation(reduceMotion ? nil : Motion.deck, value: deckBandOpen || forcedDeckOpen)
         .animation(reduceMotion ? nil : Motion.deck, value: deckCollapsed)
-        .onAppear { deckCollapsed = UserDefaults.standard.bool(forKey: deckCollapsedKey) }
         .animation(reduceMotion ? nil : DeckMotion.animation, value: deck)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: dictation.isRecording)
         .onChange(of: dictation.isRecording) { _, recording in
@@ -595,7 +612,8 @@ struct ComposerView: View {
     /// The chip's distance from the card's right edge.
     private let chipInset: CGFloat = 18
     /// How far the chip (drawn 24pt tall, centred on the top border) rises
-    /// above the card. A tray joined above keeps its row clear of it.
+    /// above the card. A tray joined above keeps its row clear of it: of the
+    /// tray's 40 visible points, the bottom 12 are the chip's.
     private let chipRise: CGFloat = 12
 
     /// The Tools tray is open under the card.
@@ -634,10 +652,12 @@ struct ComposerView: View {
         !isTerminal && (topDeck != nil || launchModeTrayOpen || trayOpen)
     }
 
-    /// The tray above the card, tucked behind its top edge.
-    private func topTray<Content: View>(@ViewBuilder _ content: @escaping () -> Content) -> some View {
+    /// The tray above the card, tucked behind its top edge. `scrolls`: the
+    /// row may scroll sideways (the "It can" row); off, it fits the card.
+    private func topTray<Content: View>(scrolls: Bool, @ViewBuilder _ content: @escaping () -> Content) -> some View {
         ComposerTopDeckTray(cardInset: cardTopInset,
-                            chipClearance: isTerminal ? 0 : chipRise + 2,
+                            chipClearance: isTerminal ? 0 : chipRise,
+                            scrolls: scrolls,
                             border: trayBorder, content: content)
             .zIndex(0)
     }
@@ -715,8 +735,8 @@ struct ComposerView: View {
         }
     }
 
-    /// Collapses or expands the bottom deck (item 88). Collapsed, the deck
-    /// leaves its thin handle, which also reopens it at rest.
+    /// Folds or opens the bottom deck. Folded, the deck is fully gone (no
+    /// handle); this button and a swipe up on the card bring it back.
     private var toolsButton: some View {
         Button { setDeckCollapsed(!deckCollapsed) } label: {
             Image(systemName: "slider.horizontal.3")
