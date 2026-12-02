@@ -883,7 +883,15 @@ async fn approve(
             };
             let rid = id.trim_start_matches(READY_ID_PREFIX);
             match close_ready(&state, &user.user_id, rid, if approve { "approved" } else { "denied" }) {
-                Ok(true) => Ok(json!({ "state": if approve { "approved" } else { "denied" }, "approval": staged })),
+                Ok(true) => {
+                    // The staged write's one-line result: clients show it as the card's answer line.
+                    let line = staged
+                        .as_ref()
+                        .and_then(|v| v["run"].get("answerLine"))
+                        .cloned();
+                    let decided = if approve { "approved" } else { "denied" };
+                    Ok(json!({ "state": decided, "approval": staged, "answerLine": line }))
+                }
                 Ok(false) => Err(err(StatusCode::NOT_FOUND, "NOT_FOUND", "this item is already resolved")),
                 Err(e) => Err(err(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", &e.to_string())),
             }
@@ -909,11 +917,11 @@ async fn decide_gateway(
     approval_id: &str,
     approve: bool,
 ) -> Result<Value, Response> {
-    let tx = crate::gateway_runner::transport(state);
     let gate = crate::authority::adapters::gate(state, headers, user, api_credential).await;
-    crate::gateway_runner::respond_approval(
-        &state.db,
-        tx.as_ref(),
+    // A write the ready scan staged runs now, once, inside the shared decide function
+    // (`respond_approval_and_run`); deny runs nothing.
+    crate::gateway_runner::respond_approval_and_run(
+        state,
         &user.user_id,
         approval_id,
         if approve { "approve" } else { "deny" },

@@ -1672,6 +1672,8 @@ async fn main() {
     // assistant logins on their Sessions computer (read-only, every 6 h).
     allternit_api::vendor_memory::spawn(state.clone());
     allternit_api::ledger::spawn(state.db.clone());
+    // Ready for you: "Prepare things for me" scans the owner's connected apps (G1 caps).
+    allternit_api::ready_scan::spawn(state.clone());
 
     // Mount cowork scheduler routes if scheduler is active. These routes
     // create/update/delete schedules and self-gate nothing, so they must be

@@ -239,7 +239,12 @@ pub fn unlink(db: &DbHandle, id: &str, reason: &str) {
 pub async fn write_back(state: &Arc<AppState>, id: &str, request_id: &str, approve: bool, token: Option<String>, actor: &str) {
     store(&state.db, id, request_id, token.as_deref());
     let tx = crate::gateway_runner::transport(state);
-    if let Err(e) = crate::gateway_runner::respond_from_kernel(&state.db, tx.as_ref(), actor, id, approve).await {
-        tracing::warn!(approval = id, code = %e.code, error = %e.message, "gateway approval: kernel decision not written back");
+    match crate::gateway_runner::respond_from_kernel(&state.db, tx.as_ref(), actor, id, approve).await {
+        // A ready draft's staged write runs here too, once, when it was approved in the kernel inbox.
+        Ok(_) if approve => {
+            let _ = crate::ready_scan::run_staged(state, actor, id).await;
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(approval = id, code = %e.code, error = %e.message, "gateway approval: kernel decision not written back"),
     }
 }
