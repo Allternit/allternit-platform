@@ -416,6 +416,22 @@ final class APIClient: @unchecked Sendable {
     /// the proxy envelope, exactly like the web interceptor (which builds
     /// same-origin `/api/*` URLs and forwards `runtimePath(url)`).
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let result = try await sendOnce(request)
+        // 401 with a Bearer: one silent token refresh and one retry. If the
+        // refresh fails the sign-in sheet opens (AuthManager); the 401 below
+        // is then returned as is.
+        guard let http = result.1 as? HTTPURLResponse, http.statusCode == 401,
+              !SampleURLProtocol.handles(request.url),
+              let header = request.value(forHTTPHeaderField: "Authorization"),
+              header.hasPrefix("Bearer ") else { return result }
+        let rejected = String(header.dropFirst("Bearer ".count))
+        guard let fresh = await AuthManager.shared.recoverFromUnauthorized(rejectedToken: rejected) else { return result }
+        var retry = request
+        retry.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
+        return try await sendOnce(retry)
+    }
+
+    private func sendOnce(_ request: URLRequest) async throws -> (Data, URLResponse) {
         // `-sample-workspace` (DEBUG): SampleURLProtocol answers every call,
         // whatever the route or computer.
         if SampleURLProtocol.handles(request.url) {
@@ -441,6 +457,22 @@ final class APIClient: @unchecked Sendable {
     /// runtime's status/headers/streaming body untouched, so SSE backpressure
     /// is preserved end-to-end (fetch-interceptor.ts:465-467).
     func sendStream(_ request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
+        let result = try await sendStreamOnce(request)
+        // Same one-time refresh and retry as `send`. The status arrives with
+        // the headers, before any body byte is read, so a half-streamed reply
+        // is never replayed.
+        guard let http = result.1 as? HTTPURLResponse, http.statusCode == 401,
+              !SampleURLProtocol.handles(request.url),
+              let header = request.value(forHTTPHeaderField: "Authorization"),
+              header.hasPrefix("Bearer ") else { return result }
+        let rejected = String(header.dropFirst("Bearer ".count))
+        guard let fresh = await AuthManager.shared.recoverFromUnauthorized(rejectedToken: rejected) else { return result }
+        var retry = request
+        retry.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
+        return try await sendStreamOnce(retry)
+    }
+
+    private func sendStreamOnce(_ request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
         if SampleURLProtocol.handles(request.url) {
             return try await session.bytes(for: request)
         }
