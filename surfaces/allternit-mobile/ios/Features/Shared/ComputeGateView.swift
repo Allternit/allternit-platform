@@ -427,9 +427,9 @@ struct ComputeGateSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            DockingTitleScrollView(title: "Computer") {
                 ComputeGateView(onDone: { dismiss() })
-                    .padding(16)
+                    .padding(2)
                 // Was under the old top strip; the chip opens this sheet now.
                 if store.status != nil {
                     Button(ComputeGateCopy.explainerLink) { showExplainer = true }
@@ -446,6 +446,7 @@ struct ComputeGateSheet: View {
             .background(SetupPalette.bg.ignoresSafeArea())
             .navigationTitle("Computer")
             .navigationBarTitleDisplayMode(.inline)
+            .dockSheetBar(trailingText: true)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } }
             }

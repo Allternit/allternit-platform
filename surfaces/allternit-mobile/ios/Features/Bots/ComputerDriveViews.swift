@@ -422,7 +422,7 @@ struct BotComputerView: View {
 
     var body: some View {
         let entry = desktop.entry(for: bot.id)
-        List {
+        BotDockList(title: "Computer") {
             Section("\(bot.botDisplayName)'s desktop") {
                 if entry?.isLoading == true && entry?.status == nil {
                     ProgressView().frame(maxWidth: .infinity)
@@ -470,11 +470,13 @@ struct BotComputerView: View {
             }
             Section {
                 NavigationLink(value: BotRoute.computers) {
-                    Label("All computers", systemImage: "desktopcomputer")
+                    HStack(spacing: 12) {
+                        BotGlyphTile(systemImage: "desktopcomputer", size: 28)
+                        Text("All computers")
+                    }
                 }
             }
         }
-        .navigationTitle("Computer")
         .refreshable { await reload() }
         .task { await reload() }
         .fullScreenCover(item: Binding(
