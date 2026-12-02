@@ -74,6 +74,7 @@ import { WorkspaceCommand } from "@/cli/commands/factory/workspace"
 import { BoardCommand, SwarmCommand } from "@/cli/commands/factory/swarm"
 import { MissionCommand } from "@/cli/commands/mission"
 import { InboxCommand } from "@/cli/commands/inbox"
+import { ChannelCardCommand } from "@/cli/commands/channel-card"
 import { AppCommand } from "@/cli/commands/app"
 import { ShareCommand } from "@/cli/commands/share"
 import { DoCommand } from "@/cli/commands/do"
@@ -114,6 +115,7 @@ export const COMMANDS: RegisteredCommand[] = [
   MissionCommand,
   // Inbox: what needs you; a person approves or denies here, never the model.
   InboxCommand,
+  ChannelCardCommand,
   // Apps from artifacts and share links (Apps + MCP 2026).
   AppCommand,
   ShareCommand,
