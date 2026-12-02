@@ -1,6 +1,6 @@
 /** Versioned, data-only answers. Layout and executable expressions belong to the app. */
 import { z } from 'zod/v4';
-import { CatalogAnswerContract, CATALOG_BY_ID, catalogManual } from './answer-catalog';
+import { CATALOG_BY_ID, CATALOG_TEMPLATES, catalogManual, type CatalogEnvelope } from './answer-catalog';
 
 const text = z.string().max(16000);
 const label = z.string().min(1).max(240);
@@ -21,7 +21,66 @@ const field = z.discriminatedUnion('type', [
   z.strictObject({ id, type: z.literal('toggle'), label, value: z.boolean() }),
 ]);
 const query = z.strictObject({ tool: z.string().regex(/^[a-zA-Z0-9_.-]+__[a-zA-Z0-9_.-]+$/), args: z.record(z.string(), z.json()), rowsPath: z.string().regex(/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*$/).optional() });
-const base = { version: z.literal(1), title: label, summary: text.optional() };
+
+/*
+ * Envelope v1 additive fields (OpenUI channels program, CONTRACT.md in
+ * handoffs/openui-channels-2026-12-01). Every field is optional, so cards
+ * saved before them still parse. The Rust mirror is allternit-api
+ * `answer_contract.rs`; the limits below are the one shared number.
+ */
+export const ANSWER_APP_HEIGHT = { min: 160, max: 480, default: 280 } as const;
+export const MAX_ANSWER_ACTIONS = 4;
+export const MAX_PRIMARY_ACTIONS = 1;
+export const MAX_ACTION_LABEL_CHARS = 40;
+export const MAX_ANSWER_LINE_CHARS = 240;
+export const ANSWER_ACTION_ROLES = ['primary', 'later', 'dismiss', 'edit', 'open'] as const;
+export const ANSWER_ACTION_KINDS = ['mutation', 'reply', 'inbox'] as const;
+export type AnswerActionRole = typeof ANSWER_ACTION_ROLES[number];
+export type AnswerActionKind = typeof ANSWER_ACTION_KINDS[number];
+
+const serverRef = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9._:-]{0,127}$/);
+const toolRef = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9._\/-]{0,127}$/);
+const uiUri = z.string().max(2048).regex(/^ui:\/\/\S+$/) as unknown as z.ZodType<`ui://${string}`>;
+const jsonArgs = z.record(z.string(), z.json());
+
+/** An MCP App (`ui://` resource) shown inside the card; it expands into the panel or sheet. Channels show "Open in Allternit" instead. */
+export const AnswerAppRegionSchema = z.strictObject({
+  serverId: serverRef,
+  resourceUri: uiUri,
+  title: label,
+  toolName: toolRef.optional(),
+  toolInput: jsonArgs.optional(),
+  /** CSS pixels, 160–480; absent = 280. */
+  height: z.number().int().min(ANSWER_APP_HEIGHT.min).max(ANSWER_APP_HEIGHT.max).optional(),
+});
+export type AnswerAppRegion = z.infer<typeof AnswerAppRegionSchema>;
+
+/**
+ * One button at the foot of the card. `mutation` calls `serverId`/`tool` with `args`
+ * and always goes through Allow (the inbox approve path, pinned by `contentHash`);
+ * `reply` sends the label as the next user turn; `inbox` acts on the card's inbox item.
+ */
+export const AnswerActionSchema = z.strictObject({
+  id,
+  label: z.string().min(1).max(MAX_ACTION_LABEL_CHARS),
+  role: z.enum(ANSWER_ACTION_ROLES),
+  kind: z.enum(ANSWER_ACTION_KINDS),
+  serverId: serverRef.optional(),
+  tool: toolRef.optional(),
+  args: jsonArgs.optional(),
+  contentHash: z.string().min(1).max(128).optional(),
+});
+export type AnswerAction = z.infer<typeof AnswerActionSchema>;
+
+const envelopeExtras = {
+  app: AnswerAppRegionSchema.optional(),
+  /** One plain sentence at the foot of the card, beside the primary button. */
+  answerLine: z.string().min(1).max(MAX_ANSWER_LINE_CHARS).optional(),
+  actions: z.array(AnswerActionSchema).max(MAX_ANSWER_ACTIONS).optional(),
+};
+export interface AnswerEnvelopeExtras { app?: AnswerAppRegion; answerLine?: string; actions?: AnswerAction[] }
+
+const base = { version: z.literal(1), title: label, summary: text.optional(), ...envelopeExtras };
 const variant = <T extends string, S extends z.ZodType>(template: T, data: S) => z.strictObject({ ...base, template: z.literal(template), data });
 
 /** No HTML, component names, CSS, actions or expression source is accepted. */
@@ -40,6 +99,9 @@ export const BaseAnswerContract = z.discriminatedUnion('template', [
   variant('calculator', z.strictObject({ inputs: z.array(z.strictObject({ id, label, value: z.number(), min: z.number(), max: z.number(), step: z.number().positive().optional() })).min(1).max(12), results: z.array(z.strictObject({ label, value: expression, format: format.optional(), unit: label.optional(), note: source })).min(1).max(12) })),
 ]);
 
+/** The catalog templates with the same envelope fields as the core ones (answer-catalog.ts builds only the data). */
+const CatalogAnswerContract = z.union(CATALOG_TEMPLATES.map((t) => z.strictObject({ ...base, template: z.literal(t.id), data: t.schema })) as unknown as [z.ZodType, ...z.ZodType[]]) as z.ZodType<CatalogEnvelope & AnswerEnvelopeExtras>;
+
 export const AnswerContract = z.union([BaseAnswerContract, CatalogAnswerContract]);
 
 export type AnswerEnvelope = z.infer<typeof AnswerContract>;
@@ -48,7 +110,11 @@ export const ANSWER_BODY_FORMAT = 'application/vnd.allternit.answer+json';
 export const MAX_ANSWER_BYTES = 65536;
 
 /** Shared by browser and server; the semantic rules below are checked on both. */
-export const answerContractJsonSchema = () => z.toJSONSchema(AnswerContract);
+// The envelope fields repeat on every template, so the schema keeps one copy of each in $defs.
+const contractDefs = z.registry<{ id: string }>();
+contractDefs.add(AnswerAppRegionSchema, { id: 'AnswerAppRegion' });
+contractDefs.add(AnswerActionSchema, { id: 'AnswerAction' });
+export const answerContractJsonSchema = () => z.toJSONSchema(AnswerContract, { metadata: contractDefs });
 
 export function parseAnswerEnvelope(code: string): { answer?: AnswerEnvelope; problems: string[] } {
   if (new TextEncoder().encode(code).length > MAX_ANSWER_BYTES) return { problems: ['Answer exceeds 64 KiB.'] };
@@ -69,7 +135,7 @@ export function parseAnswerEnvelope(code: string): { answer?: AnswerEnvelope; pr
   const parsed = AnswerContract.safeParse(raw);
   if (!parsed.success) return { problems: parsed.error.issues.slice(0, 6).map((i) => `${i.path.join('.') || 'answer'}: ${i.message}`) };
   const answer = parsed.data;
-  const problems: string[] = [];
+  const problems: string[] = answerActionProblems(answer.actions);
   if (answer.template === 'chart' && answer.data.labels.length !== answer.data.values.length) problems.push('Chart labels and values must have the same length.');
   if (answer.template === 'chart' && answer.data.kind === 'pie' && answer.data.values.some((v) => v < 0)) problems.push('Pie values must not be negative.');
   if (answer.template === 'table' && answer.data.rows.some((r) => r.length !== answer.data.headers.length)) problems.push('Every table row must match its headers.');
@@ -248,3 +314,160 @@ ${JSON.stringify(WRITING_EXAMPLE)}
 variant is one of email, text_message, social_post, document, note. to and subject are optional; alternatives is optional, at most 2, each with a label and body. At most 3 drafts per reply. Add one plain sentence outside the block saying what the draft is for. No other templates, components or HTML.
 The app offers Copy, Edit, Open in Mail or Messages and Save as doc. It never sends anything, so never say a draft was sent.
 Fact cards from the lookup tool appear on their own; still state the fact in words and name its source.`;
+
+/** Semantic action rules the schema cannot state (≤1 primary, unique ids, tools only on mutations). Mirrored by `validate_actions` in answer_contract.rs. */
+export function answerActionProblems(actions: readonly AnswerAction[] | undefined): string[] {
+  if (!actions?.length) return [];
+  const problems: string[] = [];
+  if (actions.length > MAX_ANSWER_ACTIONS) problems.push(`At most ${MAX_ANSWER_ACTIONS} actions.`);
+  if (actions.filter((a) => a.role === 'primary').length > MAX_PRIMARY_ACTIONS) problems.push('At most one primary action.');
+  if (new Set(actions.map((a) => a.id)).size !== actions.length) problems.push('Action IDs must be unique.');
+  for (const a of actions) {
+    if (a.kind === 'mutation' && (!a.serverId || !a.tool)) problems.push(`${a.id}: a mutation names its serverId and tool.`);
+    if (a.kind !== 'mutation' && (a.tool !== undefined || a.args !== undefined)) problems.push(`${a.id}: only a mutation carries a tool or args.`);
+  }
+  return problems;
+}
+
+/** The app region's height in CSS pixels: absent = 280, always within 160–480. */
+export function answerAppHeight(app: Pick<AnswerAppRegion, 'height'> | undefined): number {
+  const h = app?.height;
+  if (typeof h !== 'number' || !Number.isFinite(h)) return ANSWER_APP_HEIGHT.default;
+  return Math.min(ANSWER_APP_HEIGHT.max, Math.max(ANSWER_APP_HEIGHT.min, Math.round(h)));
+}
+
+/* ------------------------------------------------------------------------------------------
+ * Channel cards (Slack, Teams, Discord, Telegram, WhatsApp). One contract for allternit-api
+ * (transports, presses, card store) and `gizzi channel-card render` (the Lang compiler).
+ * Rust mirror: allternit-api answer_contract.rs. Spec: CONTRACT.md (openui-channels-2026-12-01).
+ * ---------------------------------------------------------------------------------------- */
+
+export const CHANNEL_PROVIDERS = ['slack', 'teams', 'discord', 'telegram', 'whatsapp'] as const;
+export type ChannelProvider = typeof CHANNEL_PROVIDERS[number];
+/** Per provider: `rich` = compiled card, `text` = the plain fallback. Absent provider = rich. */
+export type CardPref = 'rich' | 'text';
+export const DEFAULT_CARD_PREF: CardPref = 'rich';
+
+/** WhatsApp: Card(text, buttons ≤3, footer?); labels clip at 20 chars; no edits (results go as a follow-up); text only outside the 24-hour window. */
+export const WHATSAPP_MAX_BUTTONS = 3;
+export const WHATSAPP_BUTTON_LABEL_MAX_CHARS = 20;
+export const WHATSAPP_SESSION_WINDOW_HOURS = 24;
+/** Telegram `callback_data` limit; the `ca:` id is used on every provider so one parser serves all. */
+export const TELEGRAM_CALLBACK_MAX_BYTES = 64;
+export const CHANNEL_CALLBACK_PREFIX = 'ca';
+export const CARD_ID_PREFIX_CHARS = 8;
+/** Reserved action ids for buttons the runtime adds (never valid envelope ids: they contain a dot). */
+export const CHANNEL_ACTION_ALLOW = 'ca.allow';
+export const CHANNEL_ACTION_CANCEL = 'ca.cancel';
+export const CHANNEL_ACTION_SUBMIT = 'ca.submit';
+/** Lang variable names the compiler gives buttons, so the engine's actionMap keys are stable: `a<n>` = actions[n]. */
+export const CHANNEL_LANG_KEYS = { allow: 'allow', cancel: 'cancel', submit: 'submit', actionPrefix: 'a' } as const;
+/** Callback tokens: `0`–`3` = actions[n]; `y` Allow, `x` Cancel, `s` form submit. */
+export const CHANNEL_CALLBACK_TOKENS = { allow: 'y', cancel: 'x', submit: 's' } as const;
+/** Reserved `$state` keys the runtime sets for the Allow step and results; the compiler reads them. */
+export const CHANNEL_STATE_KEYS = { pending: '$ca_pending', stage: '$ca_stage', note: '$ca_note' } as const;
+export type ChannelCardStage = 'confirm' | 'running' | 'done' | 'cancelled' | 'failed';
+/** Compiler env: set DO_NOT_TRACK=1, and never pass OPENUI_RUNTIME_TELEMETRY_ENABLED through. */
+export const CHANNEL_COMPILER_ENV = { DO_NOT_TRACK: '1' } as const;
+export const CHANNEL_COMPILER_ENV_REMOVE = ['OPENUI_RUNTIME_TELEMETRY_ENABLED'] as const;
+
+/** First 8 characters of the card id, dashes removed, lowercase. */
+export function cardIdPrefix(cardId: string): string {
+  return cardId.replace(/-/g, '').toLowerCase().slice(0, CARD_ID_PREFIX_CHARS);
+}
+
+/** `ca:<cardId8>:<token>`: Slack action_id, Discord custom_id, Telegram callback_data, Teams data.ca, WhatsApp reply id. */
+export function channelCallbackId(cardId: string, token: string): string {
+  return `${CHANNEL_CALLBACK_PREFIX}:${cardIdPrefix(cardId)}:${token}`;
+}
+
+export function parseChannelCallbackId(raw: string): { cardId8: string; token: string } | null {
+  const m = /^ca:([0-9a-z]{1,8}):([0-3ysx])$/.exec(raw);
+  return m ? { cardId8: m[1], token: m[2] } : null;
+}
+
+/** The callback token for an engine actionMap key (`a2` → `2`, `allow` → `y`), or null for keys that are not buttons. */
+export function channelCallbackToken(langKey: string): string | null {
+  if (langKey === CHANNEL_LANG_KEYS.allow) return CHANNEL_CALLBACK_TOKENS.allow;
+  if (langKey === CHANNEL_LANG_KEYS.cancel) return CHANNEL_CALLBACK_TOKENS.cancel;
+  if (langKey === CHANNEL_LANG_KEYS.submit) return CHANNEL_CALLBACK_TOKENS.submit;
+  const m = /^a([0-3])$/.exec(langKey);
+  return m ? m[1] : null;
+}
+
+/** The ChannelAction.actionId a token stands for, given the card's envelope actions. */
+export function channelActionIdForToken(token: string, actions: readonly AnswerAction[] | undefined): string | null {
+  if (token === CHANNEL_CALLBACK_TOKENS.allow) return CHANNEL_ACTION_ALLOW;
+  if (token === CHANNEL_CALLBACK_TOKENS.cancel) return CHANNEL_ACTION_CANCEL;
+  if (token === CHANNEL_CALLBACK_TOKENS.submit) return CHANNEL_ACTION_SUBMIT;
+  const n = /^[0-3]$/.test(token) ? Number(token) : -1;
+  return actions?.[n]?.id ?? null;
+}
+
+/** WhatsApp keeps at most 3 buttons: `edit` goes first, then non-primary actions from the end. Order is kept. */
+export function whatsappActions<T extends Pick<AnswerAction, 'role'>>(actions: readonly T[]): T[] {
+  const kept = [...actions];
+  const drop = (pick: (a: T) => boolean) => {
+    for (let i = kept.length - 1; i >= 0 && kept.length > WHATSAPP_MAX_BUTTONS; i--) if (pick(kept[i])) kept.splice(i, 1);
+  };
+  drop((a) => a.role === 'edit');
+  drop((a) => a.role !== 'primary');
+  return kept.slice(0, WHATSAPP_MAX_BUTTONS);
+}
+
+/** Clip a button label to `max` characters (code points), ending with "…" when cut. */
+export function clipLabel(label: string, max: number): string {
+  const chars = [...label];
+  return chars.length <= max ? label : `${chars.slice(0, Math.max(0, max - 1)).join('')}…`;
+}
+
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+/** One button press or control change, normalized by allternit-api from any provider's webhook. */
+export interface ChannelAction {
+  v: 1;
+  provider: ChannelProvider;
+  bindingId: string;
+  conversationId: string;
+  messageId: string;
+  /** The full channel_cards.card_id the press resolved to. */
+  cardId: string;
+  /** An envelope action id, or CHANNEL_ACTION_ALLOW / _CANCEL / _SUBMIT. */
+  actionId: string;
+  /** A control's new value (select, toggle). */
+  value?: JsonValue;
+  /** A batched form submit (Teams Action.Submit, Slack view_submission, WhatsApp Flow). */
+  patch?: Record<string, JsonValue>;
+  actor: { platformUserId: string; name?: string };
+  /** True when the actor is the binding owner's paired identity (factory_owner_identities). */
+  isOwner: boolean;
+}
+
+/** The engine's interaction, keyed by Lang actionMap key (not the callback token). */
+export interface ChannelCardInteraction { actionId?: string; value?: JsonValue; patch?: Record<string, JsonValue> }
+
+/** stdin of `gizzi channel-card render --provider <p>`. */
+export interface ChannelCardRenderInput {
+  envelope: AnswerEnvelope;
+  /** The stored $state; CHANNEL_STATE_KEYS carry the Allow step. */
+  state?: Record<string, JsonValue>;
+  interaction?: ChannelCardInteraction;
+}
+
+/** @openuidev/channels ChartSpec; allternit-api draws the PNG and drops the package's placeholder URL. */
+export interface ChannelChartSpec { id: string; type: string; labels: string[]; values: number[]; title?: string; series?: string; xLabel?: string; yLabel?: string }
+export interface ChannelFormSpec { title: string; submit: string; fields: Array<{ target: string; kind: string; label: string; initial: unknown; options?: Array<{ value: string; label: string }> }>; action?: unknown }
+export type ChannelActionEntry = { kind: 'action'; plan: unknown } | { kind: 'input'; target: string };
+
+/** stdout of `gizzi channel-card render`: the engine's RenderResult plus the Lang source it compiled. */
+export interface ChannelCardRenderOutput {
+  /** The provider payload (Block Kit blocks, Components V2, Adaptive Card, Telegram message, WhatsApp interactive). */
+  output: unknown;
+  /** Plain fallback text (notifications, and the `text` card pref). */
+  text: string;
+  actionMap: Record<string, ChannelActionEntry>;
+  charts: ChannelChartSpec[];
+  forms: Record<string, ChannelFormSpec>;
+  state: Record<string, JsonValue>;
+  langSource: string;
+}

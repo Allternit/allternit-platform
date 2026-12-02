@@ -88,6 +88,7 @@ pub fn validate(code: &str) -> Result<Value, String> {
     if !validator.is_valid(&value) {
         return Err("Answer data does not match a supported template and version.".into());
     }
+    EnvelopeExtras::from_envelope(&value)?.validate()?;
     let template = value["template"].as_str().unwrap_or_default();
     let data = &value["data"];
     let array = |key: &str| data[key].as_array().expect("validated array");
@@ -552,6 +553,480 @@ pub fn as_text(code: &str) -> String {
     out.join("\n")
 }
 
+// ---------------------------------------------------------------------------------------------
+// Envelope v1 additive fields and the channel-card contract (OpenUI channels program).
+// Spec: handoffs/openui-channels-2026-12-01/CONTRACT.md. TS mirror: allternit-ai
+// src/lib/openui/answer-contract.ts (and its gizzi-code copy). Every field is optional, so
+// envelopes saved before these fields still parse; the JSON field names match the TS ones.
+// ---------------------------------------------------------------------------------------------
+
+/// App region height in CSS pixels: 160–480, absent = 280.
+pub const APP_HEIGHT_MIN: u32 = 160;
+pub const APP_HEIGHT_MAX: u32 = 480;
+pub const APP_HEIGHT_DEFAULT: u32 = 280;
+pub const MAX_ACTIONS: usize = 4;
+pub const MAX_PRIMARY_ACTIONS: usize = 1;
+pub const MAX_ACTION_LABEL_CHARS: usize = 40;
+pub const MAX_ANSWER_LINE_CHARS: usize = 240;
+/// WhatsApp: Card(text, buttons ≤3, footer?); labels clip at 20 characters; no edits (results
+/// go out as a follow-up message); text only outside the 24-hour customer-service window.
+pub const WHATSAPP_MAX_BUTTONS: usize = 3;
+pub const WHATSAPP_BUTTON_LABEL_MAX_CHARS: usize = 20;
+pub const WHATSAPP_SESSION_WINDOW_HOURS: i64 = 24;
+/// Telegram `callback_data` limit. The `ca:` id is used on every provider (one parser).
+pub const TELEGRAM_CALLBACK_MAX_BYTES: usize = 64;
+pub const CHANNEL_CALLBACK_PREFIX: &str = "ca";
+pub const CARD_ID_PREFIX_CHARS: usize = 8;
+/// Reserved action ids for the buttons the runtime adds. Never valid envelope ids (they hold a dot).
+pub const CHANNEL_ACTION_ALLOW: &str = "ca.allow";
+pub const CHANNEL_ACTION_CANCEL: &str = "ca.cancel";
+pub const CHANNEL_ACTION_SUBMIT: &str = "ca.submit";
+/// Callback tokens: `0`–`3` = actions[n]; `y` Allow, `x` Cancel, `s` form submit.
+pub const CALLBACK_TOKEN_ALLOW: &str = "y";
+pub const CALLBACK_TOKEN_CANCEL: &str = "x";
+pub const CALLBACK_TOKEN_SUBMIT: &str = "s";
+/// Reserved `$state` keys for the Allow step; the compiler reads them.
+pub const STATE_KEY_PENDING: &str = "$ca_pending";
+pub const STATE_KEY_STAGE: &str = "$ca_stage";
+pub const STATE_KEY_NOTE: &str = "$ca_note";
+/// Env for the spawned `gizzi channel-card render`: set these, and remove the listed names.
+pub const CHANNEL_COMPILER_ENV: &[(&str, &str)] = &[("DO_NOT_TRACK", "1")];
+pub const CHANNEL_COMPILER_ENV_REMOVE: &[&str] = &["OPENUI_RUNTIME_TELEMETRY_ENABLED"];
+
+/// An MCP App (`ui://` resource) shown inside the card. Channels show "Open in Allternit" instead.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerAppRegion {
+    pub server_id: String,
+    pub resource_uri: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_input: Option<serde_json::Map<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+}
+
+impl AnswerAppRegion {
+    /// The height to draw: absent = 280, always within 160–480.
+    pub fn height_px(&self) -> u32 {
+        clamp_app_height(self.height)
+    }
+}
+
+pub fn clamp_app_height(height: Option<f64>) -> u32 {
+    match height {
+        Some(h) if h.is_finite() => {
+            h.round()
+                .clamp(APP_HEIGHT_MIN as f64, APP_HEIGHT_MAX as f64) as u32
+        }
+        _ => APP_HEIGHT_DEFAULT,
+    }
+}
+
+pub fn validate_app(app: &AnswerAppRegion) -> Result<(), String> {
+    let rest = app.resource_uri.strip_prefix("ui://").unwrap_or_default();
+    if rest.is_empty() || rest.chars().any(char::is_whitespace) {
+        return Err("The app region must name a ui:// resource.".into());
+    }
+    if app.server_id.trim().is_empty() {
+        return Err("The app region must name its server.".into());
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnswerActionRole {
+    Primary,
+    Later,
+    Dismiss,
+    Edit,
+    Open,
+}
+
+/// `mutation` calls `server_id`/`tool` and always goes through Allow (inbox approve path,
+/// pinned by `content_hash`); `reply` sends the label as the next user turn; `inbox` acts
+/// on the card's inbox item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnswerActionKind {
+    Mutation,
+    Reply,
+    Inbox,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerAction {
+    pub id: String,
+    pub label: String,
+    pub role: AnswerActionRole,
+    pub kind: AnswerActionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<serde_json::Map<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
+}
+
+/// Mirrors `answerActionProblems` in answer-contract.ts.
+pub fn validate_actions(actions: &[AnswerAction]) -> Result<(), String> {
+    if actions.len() > MAX_ACTIONS {
+        return Err(format!("At most {MAX_ACTIONS} actions."));
+    }
+    let primaries = actions
+        .iter()
+        .filter(|a| a.role == AnswerActionRole::Primary)
+        .count();
+    if primaries > MAX_PRIMARY_ACTIONS {
+        return Err("At most one primary action.".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    for a in actions {
+        if !ids.insert(a.id.as_str()) {
+            return Err("Action IDs must be unique.".into());
+        }
+        let chars = a.label.chars().count();
+        if chars == 0 || chars > MAX_ACTION_LABEL_CHARS {
+            return Err(format!(
+                "{}: label must be 1–{MAX_ACTION_LABEL_CHARS} characters.",
+                a.id
+            ));
+        }
+        let is_mutation = a.kind == AnswerActionKind::Mutation;
+        if is_mutation && (a.server_id.is_none() || a.tool.is_none()) {
+            return Err(format!("{}: a mutation names its serverId and tool.", a.id));
+        }
+        if !is_mutation && (a.tool.is_some() || a.args.is_some()) {
+            return Err(format!("{}: only a mutation carries a tool or args.", a.id));
+        }
+    }
+    Ok(())
+}
+
+/// The additive envelope fields, read from a full envelope (other keys are ignored here).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvelopeExtras {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<AnswerAppRegion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<AnswerAction>>,
+}
+
+impl EnvelopeExtras {
+    pub fn from_envelope(envelope: &Value) -> Result<Self, String> {
+        let mut picked = serde_json::Map::new();
+        for key in ["app", "answerLine", "actions"] {
+            if let Some(v) = envelope.get(key) {
+                picked.insert(key.into(), v.clone());
+            }
+        }
+        serde_json::from_value(Value::Object(picked))
+            .map_err(|_| "The card's app, answer line or actions are malformed.".to_string())
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(app) = &self.app {
+            validate_app(app)?;
+        }
+        if let Some(line) = &self.answer_line {
+            let chars = line.chars().count();
+            if chars == 0 || chars > MAX_ANSWER_LINE_CHARS {
+                return Err("The answer line must be 1–240 characters.".into());
+            }
+        }
+        validate_actions(self.actions.as_deref().unwrap_or_default())
+    }
+}
+
+/// WhatsApp keeps at most 3 buttons: `edit` goes first, then non-primary actions from the end.
+/// Order is kept. Mirrors `whatsappActions` in answer-contract.ts.
+pub fn whatsapp_actions(actions: &[AnswerAction]) -> Vec<AnswerAction> {
+    let mut kept = actions.to_vec();
+    for pass in [true, false] {
+        let mut i = kept.len();
+        while i > 0 && kept.len() > WHATSAPP_MAX_BUTTONS {
+            i -= 1;
+            let drop = if pass {
+                kept[i].role == AnswerActionRole::Edit
+            } else {
+                kept[i].role != AnswerActionRole::Primary
+            };
+            if drop {
+                kept.remove(i);
+            }
+        }
+    }
+    kept.truncate(WHATSAPP_MAX_BUTTONS);
+    kept
+}
+
+/// Clip a label to `max` characters, ending with "…" when cut. Mirrors `clipLabel`.
+pub fn clip_label(label: &str, max: usize) -> String {
+    if label.chars().count() <= max {
+        return label.to_string();
+    }
+    let mut out: String = label.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ChannelProvider {
+    Slack,
+    Teams,
+    Discord,
+    Telegram,
+    Whatsapp,
+}
+
+impl ChannelProvider {
+    pub const ALL: [ChannelProvider; 5] = [
+        ChannelProvider::Slack,
+        ChannelProvider::Teams,
+        ChannelProvider::Discord,
+        ChannelProvider::Telegram,
+        ChannelProvider::Whatsapp,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ChannelProvider::Slack => "slack",
+            ChannelProvider::Teams => "teams",
+            ChannelProvider::Discord => "discord",
+            ChannelProvider::Telegram => "telegram",
+            ChannelProvider::Whatsapp => "whatsapp",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.as_str() == s)
+    }
+
+    /// WhatsApp cannot edit a sent message: results go out as a follow-up.
+    pub fn edits_messages(self) -> bool {
+        self != ChannelProvider::Whatsapp
+    }
+}
+
+/// Per provider: `rich` = compiled card, `text` = plain fallback. A missing provider is rich.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum CardPref {
+    #[default]
+    Rich,
+    Text,
+}
+
+/// Body of `GET/PUT /api/v1/channels/card-prefs`.
+pub type ChannelCardPrefs = std::collections::BTreeMap<ChannelProvider, CardPref>;
+
+pub fn card_pref(prefs: &ChannelCardPrefs, provider: ChannelProvider) -> CardPref {
+    prefs.get(&provider).copied().unwrap_or_default()
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelActor {
+    pub platform_user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// One button press or control change, normalized from any provider's webhook.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelAction {
+    /// Always 1.
+    pub v: u8,
+    pub provider: ChannelProvider,
+    pub binding_id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    /// The full channel_cards.card_id the press resolved to.
+    pub card_id: String,
+    /// An envelope action id, or CHANNEL_ACTION_ALLOW / _CANCEL / _SUBMIT.
+    pub action_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<serde_json::Map<String, Value>>,
+    pub actor: ChannelActor,
+    pub is_owner: bool,
+}
+
+impl ChannelAction {
+    pub const VERSION: u8 = 1;
+
+    pub fn is_supported(&self) -> bool {
+        self.v == Self::VERSION
+    }
+}
+
+/// First 8 characters of the card id, dashes removed, lowercase.
+pub fn card_id_prefix(card_id: &str) -> String {
+    card_id
+        .chars()
+        .filter(|c| *c != '-')
+        .take(CARD_ID_PREFIX_CHARS)
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+/// `ca:<cardId8>:<token>`, used as Slack action_id, Discord custom_id, Telegram
+/// callback_data, Teams `data.ca` and the WhatsApp reply id.
+pub fn channel_callback_id(card_id: &str, token: &str) -> String {
+    format!(
+        "{CHANNEL_CALLBACK_PREFIX}:{}:{token}",
+        card_id_prefix(card_id)
+    )
+}
+
+/// `(cardId8, token)` from a `ca:` callback id; None for anything else (e.g. Telegram `fa:`).
+pub fn parse_channel_callback_id(raw: &str) -> Option<(String, String)> {
+    let rest = raw.strip_prefix("ca:")?;
+    let (card, token) = rest.split_once(':')?;
+    let card_ok = !card.is_empty()
+        && card.len() <= CARD_ID_PREFIX_CHARS
+        && card
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase());
+    let token_ok = matches!(token, "0" | "1" | "2" | "3" | "y" | "x" | "s");
+    (card_ok && token_ok).then(|| (card.to_string(), token.to_string()))
+}
+
+/// The callback token for an engine actionMap key: `a2` → `2`, `allow` → `y`.
+pub fn channel_callback_token(lang_key: &str) -> Option<&'static str> {
+    match lang_key {
+        "allow" => Some(CALLBACK_TOKEN_ALLOW),
+        "cancel" => Some(CALLBACK_TOKEN_CANCEL),
+        "submit" => Some(CALLBACK_TOKEN_SUBMIT),
+        "a0" => Some("0"),
+        "a1" => Some("1"),
+        "a2" => Some("2"),
+        "a3" => Some("3"),
+        _ => None,
+    }
+}
+
+/// The ChannelAction.action_id a token stands for, given the card's envelope actions.
+pub fn channel_action_id_for_token(token: &str, actions: &[AnswerAction]) -> Option<String> {
+    match token {
+        CALLBACK_TOKEN_ALLOW => Some(CHANNEL_ACTION_ALLOW.into()),
+        CALLBACK_TOKEN_CANCEL => Some(CHANNEL_ACTION_CANCEL.into()),
+        CALLBACK_TOKEN_SUBMIT => Some(CHANNEL_ACTION_SUBMIT.into()),
+        "0" | "1" | "2" | "3" => actions
+            .get(token.parse::<usize>().ok()?)
+            .map(|a| a.id.clone()),
+        _ => None,
+    }
+}
+
+/// `GET /api/v1/inbox?scope=ready` counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadyCounts {
+    pub count: u32,
+    pub newest_seq: i64,
+    pub seen_seq: i64,
+}
+
+impl ReadyCounts {
+    /// Show the sequence only when something new arrived since the last skip or all-answered.
+    pub fn should_show(&self) -> bool {
+        self.count > 0 && self.newest_seq > self.seen_seq
+    }
+}
+
+/// `GET /api/v1/inbox?scope=ready` body. `T` is the runtime's inbox item.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReadyInboxResponse<T = Value> {
+    pub items: Vec<T>,
+    pub ready: ReadyCounts,
+}
+
+/// `POST /api/v1/inbox/ready/seen` body. The stored marker only moves forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReadySeenRequest {
+    pub seq: i64,
+}
+
+/// The engine interaction, keyed by Lang actionMap key (not the callback token).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelCardInteraction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<serde_json::Map<String, Value>>,
+}
+
+/// stdin of `gizzi channel-card render --provider <p>`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ChannelCardRenderInput {
+    pub envelope: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<serde_json::Map<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction: Option<ChannelCardInteraction>,
+}
+
+/// One chart request (@openuidev/channels ChartSpec). allternit-api draws the PNG.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelChartSpec {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub labels: Vec<String>,
+    pub values: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_label: Option<String>,
+}
+
+/// stdout of `gizzi channel-card render`: the engine's RenderResult plus the Lang source.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelCardRenderOutput {
+    /// The provider payload (Block Kit blocks, Components V2, Adaptive Card, Telegram
+    /// message, WhatsApp interactive).
+    pub output: Value,
+    /// Plain fallback text (notifications and the `text` card pref).
+    pub text: String,
+    /// Lang key -> `{kind:"action",plan}` | `{kind:"input",target}`.
+    #[serde(default)]
+    pub action_map: serde_json::Map<String, Value>,
+    #[serde(default)]
+    pub charts: Vec<ChannelChartSpec>,
+    /// Form id -> FormSpec.
+    #[serde(default)]
+    pub forms: serde_json::Map<String, Value>,
+    #[serde(default)]
+    pub state: serde_json::Map<String, Value>,
+    pub lang_source: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -733,5 +1208,188 @@ mod tests {
         let text = as_text(&note.to_string());
         assert!(text.contains("Buy milk.") && !text.contains("To:") && !text.contains("Subject:"), "{text}");
         assert!(!text.to_lowercase().contains("send"), "{text}");
+    }
+
+    fn card() -> Value {
+        json!({"version":1,"template":"quick-answer","title":"ALT-218","data":{"text":"Needs an owner."},
+        "app":{"serverId":"linear","resourceUri":"ui://linear/issue","title":"ALT-218"},
+        "answerLine":"Assign Dana and set Thursday?",
+        "actions":[
+            {"id":"apply","label":"Apply changes","role":"primary","kind":"mutation","serverId":"linear","tool":"update_issue","args":{"id":"ALT-218"}},
+            {"id":"later","label":"Later","role":"later","kind":"inbox"}
+        ]})
+    }
+
+    #[test]
+    fn envelope_extras_parse_and_old_cards_still_validate() {
+        let good = card();
+        assert!(validate(&good.to_string()).is_ok());
+        let extras = EnvelopeExtras::from_envelope(&good).unwrap();
+        assert_eq!(extras.app.as_ref().unwrap().height_px(), APP_HEIGHT_DEFAULT);
+        let actions = extras.actions.unwrap();
+        assert_eq!(actions[0].role, AnswerActionRole::Primary);
+        assert_eq!(actions[0].kind, AnswerActionKind::Mutation);
+        assert_eq!(actions[1].kind, AnswerActionKind::Inbox);
+        // Serializes back with the TS field names and no empty optionals.
+        let round = serde_json::to_value(&actions[1]).unwrap();
+        assert_eq!(
+            round,
+            json!({"id":"later","label":"Later","role":"later","kind":"inbox"})
+        );
+        let old = json!({"version":1,"template":"quick-answer","title":"Old","data":{"text":"Hi"}});
+        assert!(validate(&old.to_string()).is_ok());
+        assert_eq!(
+            EnvelopeExtras::from_envelope(&old).unwrap(),
+            EnvelopeExtras::default()
+        );
+    }
+
+    #[test]
+    fn envelope_extras_refuse_bad_actions_and_non_ui_apps() {
+        let later = json!({"id":"later","label":"Later","role":"later","kind":"inbox"});
+        let five: Vec<Value> = ["a", "b", "c", "d", "e"]
+            .iter()
+            .map(|id| {
+                let mut a = later.clone();
+                a["id"] = json!(id);
+                a
+            })
+            .collect();
+        let mut two_primary = card();
+        two_primary["actions"][1]["role"] = json!("primary");
+        let mut dup = card();
+        dup["actions"][1]["id"] = json!("apply");
+        let mut toolless = card();
+        toolless["actions"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("tool");
+        let mut reply_tool = card();
+        reply_tool["actions"][1]["tool"] = json!("x");
+        let mut web_app = card();
+        web_app["app"]["resourceUri"] = json!("https://evil.example");
+        let mut many = card();
+        many["actions"] = json!(five);
+        for bad in [two_primary, dup, toolless, reply_tool, web_app, many] {
+            assert!(validate(&bad.to_string()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn app_height_clamps_and_callback_ids_fit_telegram() {
+        assert_eq!(clamp_app_height(None), 280);
+        assert_eq!(clamp_app_height(Some(1000.0)), 480);
+        assert_eq!(clamp_app_height(Some(10.0)), 160);
+        assert_eq!(clamp_app_height(Some(f64::NAN)), 280);
+        let id = channel_callback_id("3F2A9C1E-0000-4000-8000-000000000000", "3");
+        assert_eq!(id, "ca:3f2a9c1e:3");
+        assert!(id.len() <= TELEGRAM_CALLBACK_MAX_BYTES);
+        assert_eq!(
+            parse_channel_callback_id(&id),
+            Some(("3f2a9c1e".into(), "3".into()))
+        );
+        assert_eq!(parse_channel_callback_id("fa:approve:1"), None);
+        assert_eq!(parse_channel_callback_id("ca:3f2a9c1e:9"), None);
+        assert_eq!(channel_callback_token("a2"), Some("2"));
+        assert_eq!(channel_callback_token("allow"), Some("y"));
+        assert_eq!(channel_callback_token("el_0"), None);
+        let actions = EnvelopeExtras::from_envelope(&card())
+            .unwrap()
+            .actions
+            .unwrap();
+        assert_eq!(
+            channel_action_id_for_token("1", &actions).as_deref(),
+            Some("later")
+        );
+        assert_eq!(
+            channel_action_id_for_token("y", &[]).as_deref(),
+            Some(CHANNEL_ACTION_ALLOW)
+        );
+        assert_eq!(channel_action_id_for_token("3", &actions), None);
+    }
+
+    #[test]
+    fn whatsapp_keeps_three_buttons_dropping_edit_first_and_clips_labels() {
+        let make = |roles: &[&str]| -> Vec<AnswerAction> {
+            roles
+                .iter()
+                .enumerate()
+                .map(|(i, role)| {
+                    serde_json::from_value(
+                        json!({"id":format!("a{i}"),"label":"L","role":role,"kind":"reply"}),
+                    )
+                    .unwrap()
+                })
+                .collect()
+        };
+        let roles = |v: Vec<AnswerAction>| -> Vec<AnswerActionRole> {
+            v.into_iter().map(|a| a.role).collect()
+        };
+        use AnswerActionRole::*;
+        assert_eq!(
+            roles(whatsapp_actions(&make(&[
+                "primary", "edit", "later", "dismiss"
+            ]))),
+            vec![Primary, Later, Dismiss]
+        );
+        assert_eq!(
+            roles(whatsapp_actions(&make(&[
+                "later", "primary", "dismiss", "open"
+            ]))),
+            vec![Later, Primary, Dismiss]
+        );
+        assert_eq!(
+            clip_label(
+                "Apply all the suggested changes",
+                WHATSAPP_BUTTON_LABEL_MAX_CHARS
+            )
+            .chars()
+            .count(),
+            20
+        );
+        assert_eq!(clip_label("Later", 20), "Later");
+    }
+
+    #[test]
+    fn channel_types_use_the_ts_json_names() {
+        let action: ChannelAction = serde_json::from_value(json!({
+            "v":1,"provider":"whatsapp","bindingId":"b1","conversationId":"c1","messageId":"m1",
+            "cardId":"3f2a9c1e00004000","actionId":"ca.allow",
+            "actor":{"platformUserId":"u1","name":"Dana"},"isOwner":true
+        }))
+        .unwrap();
+        assert!(action.is_supported());
+        assert_eq!(action.provider, ChannelProvider::Whatsapp);
+        assert!(!action.provider.edits_messages());
+        let prefs: ChannelCardPrefs = serde_json::from_value(json!({"slack":"text"})).unwrap();
+        assert_eq!(card_pref(&prefs, ChannelProvider::Slack), CardPref::Text);
+        assert_eq!(card_pref(&prefs, ChannelProvider::Teams), CardPref::Rich);
+        assert_eq!(
+            serde_json::to_value(&prefs).unwrap(),
+            json!({"slack":"text"})
+        );
+        let ready: ReadyInboxResponse = serde_json::from_value(
+            json!({"items":[],"ready":{"count":2,"newestSeq":9,"seenSeq":7}}),
+        )
+        .unwrap();
+        assert!(ready.ready.should_show());
+        assert!(!ReadyCounts {
+            count: 2,
+            newest_seq: 7,
+            seen_seq: 7
+        }
+        .should_show());
+        let out: ChannelCardRenderOutput = serde_json::from_value(json!({
+            "output":{"blocks":[]},"text":"ALT-218","actionMap":{"a0":{"kind":"action","plan":{}}},
+            "charts":[{"id":"c0","type":"bar","labels":["A"],"values":[1],"xLabel":"Day"}],
+            "forms":{},"state":{"$ca_stage":"confirm"},"langSource":"root = Root([])"
+        }))
+        .unwrap();
+        assert_eq!(out.charts[0].kind, "bar");
+        assert_eq!(out.charts[0].x_label.as_deref(), Some("Day"));
+        let input: ChannelCardRenderInput =
+            serde_json::from_value(json!({"envelope":card(),"interaction":{"actionId":"a0"}}))
+                .unwrap();
+        assert_eq!(input.interaction.unwrap().action_id.as_deref(), Some("a0"));
     }
 }
