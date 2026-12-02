@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 2.27.0 (2026-12-02)
+
+- **Live model switch.** Picking a model in a running terminal session switches that session's model (Code sheet brain switch on phone and Desktop uses the same path).
+- **Attach files.** `--file` attaches files from the terminal to a project or session message.
+- **Images.** `/image` results appear with the dither reveal.
+- **Answer cards.** The terminal shows answer cards, and `/inbox` shows "Ready for you" cards.
+- **Channel cards.** A channel-card compiler and a `render` subcommand produce the cards Slack, Discord, Teams, Telegram and WhatsApp show.
+- **Universal Code Mode.** Runs have a lifecycle, discovery and status on every surface; scripts run in a sandbox with the same limits as other tools.
+- **Projects.** Terminal agents take project tasks through the Factory, and a project's membership gates each turn.
+
 ## 2.26.0 (2026-11-29)
 
 2.25.0 (2026-11-28) shipped from this same list without its own entry; 2.26.0 adds the first two lines.
