@@ -14,6 +14,7 @@ import { ReviewLoop } from "@/runtime/review/loop"
 import { SessionCompaction } from "@/runtime/session/compaction"
 import { SessionRevert } from "@/runtime/session/revert"
 import { SessionStatus } from "@/runtime/session/status"
+import { MembershipGate } from "@/runtime/session/membership-gate"
 import { RunRegistry } from "@/runtime/session/run-registry"
 import { SessionSummary } from "@/runtime/session/summary"
 import { Todo } from "@/runtime/session/todo"
@@ -827,6 +828,51 @@ export const SessionRoutes = lazy(() =>
         // A review → fix loop on this session stops with it.
         ReviewLoop.cancel(sessionID)
         return c.json(true)
+      },
+    )
+    .post(
+      "/:sessionID/membership-hold",
+      describeRoute({
+        summary: "Hold a session for a project attach/detach",
+        description:
+          "Taken by allternit-api around a project membership change. Refused with 409 while a turn runs; while held, new turns wait. Expires after ttlMs (default 15 s, max 60 s) if never released.",
+        operationId: "session.membershipHold",
+        responses: {
+          200: {
+            description: "Hold taken",
+            content: { "application/json": { schema: resolver(z.object({ token: z.string(), expiresAt: z.number() })) } },
+          },
+          409: {
+            description: "A turn is running or another hold is live",
+            content: { "application/json": { schema: resolver(z.object({ error: z.string() })) } },
+          },
+        },
+      }),
+      validator("param", z.object({ sessionID: z.string() })),
+      async (c) => {
+        const { sessionID } = c.req.valid("param")
+        const body = (await c.req.json().catch(() => ({}))) as { ttlMs?: unknown }
+        const ttl = typeof body?.ttlMs === "number" ? body.ttlMs : MembershipGate.DEFAULT_TTL_MS
+        const busy = SessionStatus.get(sessionID).type !== "idle"
+        const hold = MembershipGate.hold(sessionID, busy, ttl)
+        if (!hold) return c.json({ error: "session has an active turn" }, 409)
+        return c.json(hold)
+      },
+    )
+    .delete(
+      "/:sessionID/membership-hold/:token",
+      describeRoute({
+        summary: "Release a project membership hold",
+        description: "Releases a hold taken by membership-hold. A stale or unknown token changes nothing.",
+        operationId: "session.membershipRelease",
+        responses: {
+          200: { description: "Whether the hold was released", content: { "application/json": { schema: resolver(z.boolean()) } } },
+        },
+      }),
+      validator("param", z.object({ sessionID: z.string(), token: z.string() })),
+      async (c) => {
+        const { sessionID, token } = c.req.valid("param")
+        return c.json(MembershipGate.release(sessionID, token))
       },
     )
     .delete(

@@ -328,7 +328,7 @@ mod tests {
     fn step(key: &str, bot: &str, deps: &[&str], requires: &[&str]) -> ValidStep {
         ValidStep {
             key: key.into(), title: format!("research {key}"), objective: String::new(), bot_id: bot.into(),
-            depends_on: deps.iter().map(|s| s.to_string()).collect(), todo: vec![], budget_usd: None,
+            depends_on: deps.iter().map(|s| s.to_string()).collect(), dependency_conditions: Default::default(), todo: vec![], budget_usd: None,
             requires: requires.iter().map(|s| s.to_string()).collect(),
         }
     }

@@ -506,6 +506,7 @@ impl Executor for BotExecutor {
                 origin: Some(json!({"automationRunId":id})),
                 session_id: None,
                 depends_on: vec![],
+                dependency_conditions: Default::default(),
             },
         )
         .await?;

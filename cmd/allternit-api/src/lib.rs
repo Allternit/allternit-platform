@@ -83,6 +83,7 @@ pub mod netops;
 pub mod routine_local_scheduler;
 pub mod agent_gateway_routes;
 pub mod thread_routes;
+pub mod project_session_routes;
 pub mod thread_closeout;
 pub mod thread_bot_tools;
 pub mod thread_read_tools;

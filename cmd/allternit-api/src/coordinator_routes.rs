@@ -187,6 +187,8 @@ pub struct PlanStep {
     pub bot: String,
     #[serde(default, rename = "dependsOn")]
     pub depends_on: Vec<String>,
+    #[serde(default, rename = "dependencyConditions")]
+    pub dependency_conditions: std::collections::BTreeMap<String, thread_routes::DependencyCondition>,
     #[serde(default)]
     pub todo: Vec<String>,
     /// Optional spend cap for this thread, in USD (P8.1).
@@ -227,7 +229,7 @@ pub struct OpenThread {
 pub const PLANNER_SYSTEM: &str = "You are Al, the coordinator of a team of bots. You plan and delegate; you never do the work yourself. \
 Reply with ONE JSON object and nothing else. Choose one:\n\
 1. A new request: {\"action\":\"plan\",\"reply\":\"<one or two plain sentences to the user>\",\"steps\":[{\"key\":\"<short-id>\",\"title\":\"<3-6 words>\",\"objective\":\"<what done looks like>\",\"bot\":\"<exact bot name from the team>\",\"dependsOn\":[\"<key of a step that must finish first>\"],\"todo\":[\"<2-4 short steps>\"],\"budgetUsd\":<optional spend cap, only if the user gave one>}]}\n\
-   Use the fewest steps that let independent work run in parallel (max 6). Only use bots from the team list.\n\
+   dependencyConditions may map a dependsOn key to result (default) or approval (explicit human approval of its current result). Review is never approval. Use the fewest steps that let independent work run in parallel (max 6). Only use bots from the team list.\n\
 2. A follow-up that belongs to one open thread: {\"action\":\"route\",\"reply\":\"<one sentence>\",\"threadId\":\"<id from the open threads>\"}\n\
 3. A question you can answer from what you already know about the project: {\"action\":\"answer\",\"reply\":\"<answer>\"}";
 
@@ -269,6 +271,7 @@ pub fn proposal_schema() -> Value {
                     "objective": { "type": "string" },
                     "bot": { "type": "string", "minLength": 1 },
                     "dependsOn": { "type": "array", "items": { "type": "string" } },
+                    "dependencyConditions": { "type": "object", "additionalProperties": { "type": "string", "enum": ["result", "approval"] } },
                     "todo": { "type": "array", "items": { "type": "string" } },
                     "budgetUsd": { "type": "number", "minimum": 0 },
                     "requires": { "type": "array", "items": { "type": "string" } }
@@ -304,6 +307,7 @@ pub struct ValidStep {
     pub objective: String,
     pub bot_id: String,
     pub depends_on: Vec<String>,
+    pub dependency_conditions: std::collections::BTreeMap<String, thread_routes::DependencyCondition>,
     pub todo: Vec<String>,
     pub budget_usd: Option<f64>,
     pub requires: Vec<String>,
@@ -324,6 +328,7 @@ pub fn validate_plan(steps: &[PlanStep], team: &[TeamBot]) -> Result<Vec<ValidSt
     }
     let mut out = Vec::new();
     for s in steps {
+        if s.dependency_conditions.keys().any(|k| !s.depends_on.contains(k)) { return Err("condition names an absent dependency".into()); }
         let bot = resolve_bot(team, &s.bot).ok_or_else(|| format!("\"{}\" is not on the team", s.bot))?;
         for d in &s.depends_on {
             if !keys.contains(d.as_str()) || d == &s.key {
@@ -339,6 +344,7 @@ pub fn validate_plan(steps: &[PlanStep], team: &[TeamBot]) -> Result<Vec<ValidSt
             objective: if s.objective.trim().is_empty() { s.title.trim().to_string() } else { s.objective.trim().to_string() },
             bot_id: bot.id.clone(),
             depends_on: s.depends_on.clone(),
+            dependency_conditions: s.dependency_conditions.clone(),
             todo: s.todo.iter().take(6).cloned().collect(),
             budget_usd: s.budget_usd.filter(|v| v.is_finite() && *v > 0.0),
             requires: s.requires.iter().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).take(8).collect(),
@@ -386,6 +392,7 @@ pub fn fallback_step(team: &[TeamBot], message: &str) -> Option<ValidStep> {
         objective: message.to_string(),
         bot_id: bot.id.clone(),
         depends_on: vec![],
+        dependency_conditions: Default::default(),
         todo: vec![],
         budget_usd: None,
         requires: vec![],
@@ -648,6 +655,7 @@ pub async fn coordinate_in_folder<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, 
             origin: Some(json!({ "projectMessage": message })),
             session_id: None,
             depends_on: deps.clone(),
+            dependency_conditions: step.dependency_conditions.iter().filter_map(|(key, condition)| created.get(key).map(|t| (t.id.clone(), *condition))).collect(),
         };
         let thread = thread_routes::create(db, rt, user_id, body).await?;
         if let (Some(usd), Some(session)) = (step.budget_usd, thread.current_session_id.as_deref()) {
@@ -754,19 +762,23 @@ fn set_todo(db: &DbHandle, thread_id: &str, todo: &[TodoItem]) {
     }
 }
 
-/// Run kickoff turns. Every thread in a wave starts at once (independent
-/// work runs in parallel, as the plan promises); each finished thread moves
-/// to review, Al reports it, and dependents whose inputs are all ready form
-/// the next wave. One slow or hung turn no longer holds the others back.
+/// Poll all runnable turns together; enqueue each newly-ready dependent as
+/// soon as its predecessor returns, without waiting for unrelated turns.
 pub async fn start_threads<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, start: Vec<(String, String)>) {
-    let mut wave = start;
-    while !wave.is_empty() {
-        let next = futures::future::join_all(
-            wave.into_iter().map(|(thread_id, text)| run_kickoff(db, rt, user_id, project_id, thread_id, text)),
-        )
-        .await;
-        let mut seen = std::collections::HashSet::new();
-        wave = next.into_iter().flatten().filter(|(id, _)| seen.insert(id.clone())).collect();
+    use futures::stream::{FuturesUnordered, StreamExt};
+    let mut pending = FuturesUnordered::new();
+    let mut seen = std::collections::HashSet::new();
+    for (id, text) in start {
+        if seen.insert(id.clone()) {
+            pending.push(run_kickoff(db, rt, user_id, project_id, id, text));
+        }
+    }
+    while let Some(ready) = pending.next().await {
+        for (id, text) in ready {
+            if seen.insert(id.clone()) {
+                pending.push(run_kickoff(db, rt, user_id, project_id, id, text));
+            }
+        }
     }
     maybe_synthesize(db, rt, user_id, project_id).await;
 }
@@ -774,9 +786,17 @@ pub async fn start_threads<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id
 /// One thread's kickoff turn; returns the dependents it made ready.
 async fn run_kickoff<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str, project_id: &str, thread_id: String, text: String) -> Vec<(String, String)> {
     let Ok(Some(t)) = thread_routes::load_view(db, &thread_id) else { return vec![] };
+    if let Ok(c) = db.connect() {
+        if !dependencies_satisfied(&c, &t.id, project_id) {
+            set_status(db, &t.id, "queued", Some("Waiting for dependency results or human approval"), None);
+            return vec![];
+        }
+    } else { return vec![]; }
     let Some(session) = t.current_session_id.clone() else { return vec![] };
     move_thread(db, rt, &t.id, "working", Some("Working on it"), None).await;
-    match rt.send_turn(&session, &t.bot_id, &text).await {
+    match rt.send_turn(&session, &t.bot_id, &text).await.and_then(|reply| {
+        if reply.trim().is_empty() { Err("the worker finished without a result".to_string()) } else { Ok(reply) }
+    }) {
         Ok(reply) => {
             let line = status_line_of(&reply);
             if !t.todo.is_empty() {
@@ -789,7 +809,7 @@ async fn run_kickoff<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user_id: &str
                 user_id,
                 "coordinator",
                 &format!("The {} thread has an update ready for you{}", t.title, line.as_ref().map(|l| format!(": {l}")).unwrap_or_else(|| ".".into())),
-                json!({"kind": "completed", "threadId": t.id, "threadTitle": t.title}),
+                json!({"kind": "completed", "threadId": t.id, "threadTitle": t.title, "resultAvailable": true, "status": "review", "result": {"sessionId": session, "summary": truncate(&reply, 1200)}}),
             );
             let mut next = ready_dependents(db, project_id, &t.id);
             next.extend(crate::delegate_routes::pump(db, project_id, &t.bot_id));
@@ -844,7 +864,7 @@ pub async fn maybe_synthesize<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
             .flatten();
         (rows, last)
     };
-    if threads.len() < 2 || !threads.iter().all(|t| t.1 == "review" || t.1 == "done") {
+    if threads.len() < 2 || !threads.iter().all(|t| (t.1 == "review" || t.1 == "done") && t.2.as_deref().is_some_and(|summary| !summary.trim().is_empty())) {
         return None;
     }
     let newest = threads.iter().map(|t| t.3.as_str()).max()?;
@@ -866,42 +886,39 @@ pub async fn maybe_synthesize<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     add_message(db, project_id, user_id, "coordinator", text, json!({ "kind": "synthesis", "threads": threads.len() })).ok()
 }
 
+/// Both scheduler and explicit start paths honor typed dependency gates.
+fn dependencies_satisfied(conn: &rusqlite::Connection, id: &str, project: &str) -> bool {
+    conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM bot_thread_deps d LEFT JOIN bot_threads t ON t.id = d.depends_on JOIN bot_threads child ON child.id = d.thread_id WHERE d.thread_id = ?1 AND (t.id IS NULL OR t.user_id <> child.user_id OR t.project_id IS NOT ?2 OR t.status NOT IN ('review', 'done') OR t.summary IS NULL OR length(trim(t.summary)) = 0 OR (d.condition = 'approval' AND NOT EXISTS(SELECT 1 FROM project_thread_approvals a WHERE a.thread_id = t.id AND a.user_id = t.user_id AND a.result_revision = t.result_revision))))", params![id, project], |r| r.get::<_, bool>(0)).unwrap_or(false)
+}
+
 /// Queued threads in the project whose dependencies are all in review/done.
 pub fn ready_dependents(db: &DbHandle, project_id: &str, finished: &str) -> Vec<(String, String)> {
-    let Ok(conn) = db.connect() else { return vec![] };
+    let Ok(mut connection) = db.connect() else { return vec![] };
+    let Ok(conn) = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) else { return vec![] };
     let title: String = conn
         .query_row("SELECT title FROM cowork_projects WHERE id = ?1", params![project_id], |r| r.get(0))
         .unwrap_or_default();
     let candidates: Vec<String> = conn
         .prepare(
             "SELECT d.thread_id FROM bot_thread_deps d JOIN bot_threads t ON t.id = d.thread_id
-             WHERE d.depends_on = ?1 AND t.status = 'queued'",
+             WHERE d.depends_on = ?1 AND t.status = 'queued' AND t.project_id = ?2",
         )
-        .and_then(|mut s| s.query_map(params![finished], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
+        .and_then(|mut s| s.query_map(params![finished, project_id], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
         .unwrap_or_default();
     let mut out = Vec::new();
     for id in candidates {
-        let blocked: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM bot_thread_deps d JOIN bot_threads t ON t.id = d.depends_on
-                 WHERE d.thread_id = ?1 AND t.status NOT IN ('review', 'done')",
-                params![id],
-                |r| r.get(0),
-            )
-            .unwrap_or(1);
-        if blocked == 0 {
+        if dependencies_satisfied(&conn, &id, project_id) {
             // Claim: only one caller moves it out of queued.
             let claimed = conn
                 .execute("UPDATE bot_threads SET status = 'working' WHERE id = ?1 AND status = 'queued'", params![id])
                 .unwrap_or(0);
             if claimed == 1 {
-                if let Ok(Some(t)) = thread_routes::load_view(db, &id) {
-                    out.push((id.clone(), kickoff_text(&title, &t)));
-                }
+                out.push(id);
             }
         }
     }
-    out
+    if conn.commit().is_err() { return vec![]; }
+    out.into_iter().filter_map(|id| thread_routes::load_view(db, &id).ok().flatten().map(|t| (id, kickoff_text(&title, &t)))).collect()
 }
 
 // ─── Handlers ───────────────────────────────────────────────────────────────
@@ -1087,7 +1104,7 @@ async fn create_workspace_thread(State(state): State<Arc<AppState>>, Extension(u
     let row = state.db.connect().and_then(|conn| conn.query_row("SELECT id FROM cowork_projects WHERE user_id = ?1 AND json_extract(metadata, '$.workspace.key') = ?2", params![user.user_id, key], |r| r.get::<_, String>(0)).optional());
     let project_id = match row { Ok(Some(id)) => id, Ok(None) => return err(StatusCode::NOT_FOUND, "project workspace not found"), Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database error") };
     let runtime = GizziCoordinator { state: state.clone() };
-    let body = CreateThreadBody { bot_id: format!("project-worker-{project_id}"), project_id: Some(project_id), title: body.title, parent_thread_id: None, kind: "task".into(), incognito: false, objective: None, success_criteria: None, status: Some("idle".into()), todo: vec![], created_by: Some("user".into()), origin: None, session_id: None, depends_on: vec![] };
+    let body = CreateThreadBody { bot_id: format!("project-worker-{project_id}"), project_id: Some(project_id), title: body.title, parent_thread_id: None, kind: "task".into(), incognito: false, objective: None, success_criteria: None, status: Some("idle".into()), todo: vec![], created_by: Some("user".into()), origin: None, session_id: None, depends_on: vec![], dependency_conditions: Default::default() };
     match thread_routes::create(&state.db, &runtime, &user.user_id, body).await {
         Ok(thread) => (StatusCode::CREATED, Json(json!({ "thread": thread }))).into_response(),
         Err(error) => err(StatusCode::BAD_GATEWAY, error),
@@ -1238,7 +1255,8 @@ pub fn accept_start(
     if requested.is_empty() {
         return Err(StartRefusal::Empty);
     }
-    let conn = db.connect().map_err(|_| StartRefusal::Db)?;
+    let mut connection = db.connect().map_err(|_| StartRefusal::Db)?;
+    let conn = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| StartRefusal::Db)?;
     let mut views = Vec::with_capacity(requested.len());
     for (id, text) in requested {
         let owner: Option<(Option<String>, String)> = conn
@@ -1252,6 +1270,9 @@ pub fn accept_start(
         let view = thread_routes::load_view(db, &id).map_err(|_| StartRefusal::Db)?.ok_or(StartRefusal::Db)?;
         if view.current_session_id.is_none() {
             return Err(StartRefusal::BadThread(format!("thread {id} has no session to run in")));
+        }
+        if !dependencies_satisfied(&conn, &id, project_id) {
+            return Err(StartRefusal::BadThread(format!("thread {id} is waiting for dependency results or human approval")));
         }
         views.push((view, text));
     }
@@ -1268,6 +1289,7 @@ pub fn accept_start(
             skipped.push(view.id);
         }
     }
+    conn.commit().map_err(|_| StartRefusal::Db)?;
     Ok((start, skipped))
 }
 
@@ -1423,6 +1445,8 @@ mod tests {
         /// When set, every kickoff turn waits here: the test only finishes
         /// if the independent turns are in flight at the same time.
         rendezvous: Option<Arc<tokio::sync::Barrier>>,
+        held: Option<(String, Arc<tokio::sync::Notify>)>,
+        started: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     }
 
     impl ThreadRuntime for Fake {
@@ -1446,6 +1470,10 @@ mod tests {
         async fn send_turn(&self, s: &str, _b: &str, t: &str) -> Result<String, String> {
             if self.fail_turns {
                 return Err("provider_rate_limit".into());
+            }
+            if let Some(events) = &self.started { let _ = events.send(s.to_string()); }
+            if let Some((session, release)) = &self.held {
+                if s == session { release.notified().await; }
             }
             if let Some(b) = &self.rendezvous {
                 b.wait().await;
@@ -1486,7 +1514,7 @@ mod tests {
     }
 
     fn step(key: &str, bot: &str, deps: &[&str]) -> PlanStep {
-        PlanStep { key: key.into(), title: format!("Step {key}"), objective: String::new(), bot: bot.into(), depends_on: deps.iter().map(|s| s.to_string()).collect(), todo: vec![], budget_usd: None, requires: vec![] }
+        PlanStep { key: key.into(), title: format!("Step {key}"), objective: String::new(), bot: bot.into(), depends_on: deps.iter().map(|s| s.to_string()).collect(), dependency_conditions: Default::default(), todo: vec![], budget_usd: None, requires: vec![] }
     }
 
     #[test]
@@ -1809,4 +1837,54 @@ mod tests {
             .collect();
         assert_eq!(kinds.iter().filter(|k| *k == "completed").count(), 3);
     }
+    /// Reproduces the old join_all whole-wave barrier through stored thread
+    /// status: C reports while unrelated B still has its provider request open.
+    #[tokio::test]
+    async fn a_releases_c_while_unrelated_b_remains_in_flight() {
+        let state = setup("no-wave-barrier").await;
+        let seed = Fake::default();
+        let mk = |bot: &str, title: &str, deps: Vec<String>| serde_json::from_value::<CreateThreadBody>(json!({"botId":bot,"title":title,"projectId":"p1","status":if deps.is_empty() {"idle"} else {"queued"},"dependsOn":deps})).unwrap();
+        let a = thread_routes::create(&state.db, &seed, "u", mk("scout", "A", vec![])).await.unwrap();
+        let b = thread_routes::create(&state.db, &seed, "u", mk("ledger", "B", vec![])).await.unwrap();
+        let c = thread_routes::create(&state.db, &seed, "u", mk("forge", "C", vec![a.id.clone()])).await.unwrap();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let rt = Fake { held: Some((b.current_session_id.clone().unwrap(), release.clone())), started: Some(tx), ..Fake::default() };
+        let run = start_threads(&state.db, &rt, "u", "p1", vec![(a.id.clone(), "A".into()), (b.id.clone(), "B".into())]);
+        let observe = async {
+            while let Some(id) = rx.recv().await {
+                if Some(id.as_str()) == c.current_session_id.as_deref() {
+                    assert_eq!(thread_routes::load_view(&state.db, &b.id).unwrap().unwrap().status, "working");
+                    assert_eq!(thread_routes::load_view(&state.db, &c.id).unwrap().unwrap().status, "review");
+                    release.notify_one();
+                    return;
+                }
+            }
+            panic!("C never started");
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(run, observe); }).await.expect("C must finish before B is released");
+        assert_eq!(thread_routes::load_view(&state.db, &b.id).unwrap().unwrap().status, "review");
+    }
+
+    #[tokio::test]
+    async fn approval_waits_for_current_result_and_explicit_start_cannot_bypass_it() {
+        let state = setup("typed-approval").await;
+        let rt = Fake::default();
+        let a = thread_routes::create(&state.db, &rt, "u", serde_json::from_value(json!({"botId":"scout","title":"A","projectId":"p1"})).unwrap()).await.unwrap();
+        let c = thread_routes::create(&state.db, &rt, "u", serde_json::from_value(json!({"botId":"forge","title":"C","projectId":"p1","status":"queued","dependsOn":[a.id],"dependencyConditions":{(a.id.clone()):"approval"}})).unwrap()).await.unwrap();
+        set_status(&state.db, &a.id, "review", None, Some("Concrete saved result"));
+        assert!(ready_dependents(&state.db, "p1", &a.id).is_empty());
+        assert!(matches!(accept_start(&state.db, "u", "p1", vec![(c.id.clone(), "start".into())]), Err(StartRefusal::BadThread(_))));
+        let conn = state.db.connect().unwrap();
+        conn.execute("INSERT INTO project_thread_approvals(thread_id,user_id,result_revision) SELECT id,user_id,result_revision FROM bot_threads WHERE id = ?1", params![a.id]).unwrap();
+        // CURRENT_TIMESTAMP is intentionally held constant: revision invalidates
+        // approval even when the next saved result has the same timestamp.
+        conn.execute("UPDATE bot_threads SET summary = 'Revised concrete result', updated_at = updated_at WHERE id = ?1", params![a.id]).unwrap();
+        assert!(ready_dependents(&state.db, "p1", &a.id).is_empty());
+        conn.execute("INSERT INTO project_thread_approvals(thread_id,user_id,result_revision) SELECT id,user_id,result_revision FROM bot_threads WHERE id = ?1", params![a.id]).unwrap();
+        let ready = ready_dependents(&state.db, "p1", &a.id);
+        assert_eq!(ready.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec![c.id.as_str()]);
+        assert!(ready_dependents(&state.db, "p1", &a.id).is_empty(), "queued work must be claimed once");
+    }
+
 }

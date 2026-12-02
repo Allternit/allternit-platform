@@ -12,3 +12,12 @@ Actions:
 - close: closes the project with outcome and lessons and pauses its routines. Pass reopen: true to reopen. Close only when the user asks.
 
 project_id is optional when the session knows its project; otherwise pass the id from the status block.
+
+
+Session membership uses the same canonical project ID: action sessions lists
+sessions across modes; attach and detach operate on session_id. For attach,
+expected_project_id is required (null means currently unattached). A conflict
+requires a refresh, never a silent retry. These actions preserve the session's
+history, model, origin, workdir and tools. They do not start work. Ask for the
+user's explicit attachment choice before changing cross-project context.
+Action waiting lists threads whose result waits for the owner's approval; tell the user about them. Result approval is a separate human-only action and is not provided by this tool.

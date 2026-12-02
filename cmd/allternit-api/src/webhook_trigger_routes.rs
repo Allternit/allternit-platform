@@ -1099,6 +1099,7 @@ async fn run_trigger_bot(state: &Arc<AppState>, trigger: &WebhookTrigger, delive
             origin: Some(json!({ "webhookTriggerId": trigger.id, "deliveryId": delivery_id, "source": trigger.source, "event": event })),
             session_id: None,
             depends_on: vec![],
+            dependency_conditions: Default::default(),
         },
     )
     .await?;
