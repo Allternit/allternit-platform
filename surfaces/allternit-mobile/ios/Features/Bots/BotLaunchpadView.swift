@@ -72,6 +72,9 @@ struct BotLaunchpadView: View {
         .scrollDismissesKeyboard(.interactively)
         // The gallery sits at the end of the page, right above the composer:
         // opening it brings it into view (web: it opens under the composer).
+        .onChange(of: draft) { old, new in
+            if old.isEmpty, !new.isEmpty { store.templatesGalleryDismissed = false }
+        }
         .onChange(of: galleryOpen) { _, open in
             guard open, hasSessions else { return }
             Task { @MainActor in
@@ -173,15 +176,11 @@ struct BotLaunchpadView: View {
                 }
             }
         }
-        .alert(pendingBotTemplate.map { "Add \($0.name)?" } ?? "", isPresented: Binding(
-            get: { pendingBotTemplate != nil }, set: { if !$0 { pendingBotTemplate = nil } }
-        ), presenting: pendingBotTemplate) { template in
-            Button(library.noComputer ? "Save to my account" : "Create bot") { useBotTemplate(template) }
-            Button("Cancel", role: .cancel) {}
-        } message: { template in
-            Text(library.noComputer
-                 ? "\(template.line)\n\nIt runs once a computer connects."
-                 : template.line)
+        .sheet(item: $pendingBotTemplate) { template in
+            BotTemplateDetailView(template: template, noComputer: library.noComputer) {
+                pendingBotTemplate = nil
+                useBotTemplate(template)
+            }
         }
         .alert("Team started", isPresented: Binding(
             get: { startedTeam != nil }, set: { if !$0 { startedTeam = nil } }
@@ -265,7 +264,15 @@ struct BotLaunchpadView: View {
     /// web `galleryIsOpen`: the Templates chip or any text in the composer. A
     /// page with no bots yet keeps it open at rest (what it showed before).
     private var galleryOpen: Bool {
-        store.templatesGalleryOpen || !draft.isEmpty || (!hasSessions && !searching && !hub.isLoading)
+        !store.templatesGalleryDismissed
+            && (store.templatesGalleryOpen || !draft.isEmpty || (!hasSessions && !searching && !hub.isLoading))
+    }
+
+    /// A visible close (Desktop toggles the Templates chip): hides the gallery
+    /// even while text or an empty page would keep it open.
+    private func closeGallery() {
+        store.templatesGalleryOpen = false
+        store.templatesGalleryDismissed = true
     }
 
     private static let galleryAnchor = "bots-home-gallery"
@@ -307,7 +314,8 @@ struct BotLaunchpadView: View {
                         guard let botId = routine.agentId else { return }
                         navigator.open(.chat(botId: botId, sessionId: nil))
                     },
-                    onPickModeTemplate: { draft = $0.prompt }
+                    onPickModeTemplate: { draft = $0.prompt },
+                    onClose: { closeGallery() }
                 )
                 .id(Self.galleryAnchor)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
@@ -324,6 +332,8 @@ struct BotLaunchpadView: View {
     /// The deck's mode, when it has its own templates (web isGalleryMode):
     /// the gallery then shows "<Mode> templates" instead of the three tabs.
     private var galleryModeTile: AgentModeTile? {
+        // Only a mode the deck actually shows (agent mode on) counts, as on web.
+        guard agentModeStore.isAgentEnabled(for: modeStore.mode) else { return nil }
         let tile = agentModeStore.selectedTile(for: modeStore.mode)
         return ArtifactTemplate.templates(for: tile).isEmpty ? nil : tile
     }
@@ -1126,7 +1136,18 @@ struct BotLaunchComposer: View {
             orbRowTrailing: AnyView(toRow),
             showsPermission: false,
             // Templates ⌃ opens the Bots home gallery (web galleryOpen), not a sheet.
-            onTemplates: { BotModeStore.shared.templatesGalleryOpen = true },
+            onTemplates: {
+                // BotLaunchComposer has no gallery state of its own: toggle the
+                // shared store the Bots home gallery reads.
+                let store = BotModeStore.shared
+                if store.templatesGalleryOpen && !store.templatesGalleryDismissed {
+                    store.templatesGalleryOpen = false
+                    store.templatesGalleryDismissed = true
+                } else {
+                    store.templatesGalleryDismissed = false
+                    store.templatesGalleryOpen = true
+                }
+            },
             showsComputerChip: false   // the one chip sits above the composer (ComputerChipSlot)
         )
     }
@@ -1180,6 +1201,12 @@ enum GalleryBotTemplate: Identifiable {
         case .bundled(let t): return t.name
         }
     }
+    var category: String {
+        switch self {
+        case .hub(let t): return t.category
+        case .bundled(let t): return t.category
+        }
+    }
     var line: String {
         switch self {
         case .hub(let t): return t.description ?? ""
@@ -1199,6 +1226,7 @@ struct BotsHomeGallery: View {
     let onPickTeam: (MeetTeamTemplate) -> Void
     let onOpenRoutine: (AutomationRoutine) -> Void
     let onPickModeTemplate: (ArtifactTemplate) -> Void
+    let onClose: () -> Void
 
     enum TabId: Hashable { case bots, marketplace, routines, mode }
 
@@ -1210,6 +1238,7 @@ struct BotsHomeGallery: View {
         let name: String
         let line: String
         let tile: AnyView
+        var chip: String? = nil
         let onPick: () -> Void
     }
 
@@ -1252,18 +1281,20 @@ struct BotsHomeGallery: View {
                 if case .bundled(let t) = pick { tint = Color(hex: t.color) } else { tint = Color("TextSecondary") }
                 return Card(id: pick.id, name: pick.name, line: pick.line, tile: AnyView(
                     Text(String(pick.name.prefix(1)).uppercased())
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.white)
-                        .frame(width: 28, height: 28)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint))
-                ), onPick: { onPickBotTemplate(pick) })
+                        .frame(width: 36, height: 36)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint))
+                        .accessibilityHidden(true)
+                ), chip: pick.category.isEmpty ? nil : pick.category.capitalized, onPick: { onPickBotTemplate(pick) })
             }
         case .marketplace:
             return MeetBotCatalogData.teams.map { team in
                 let n = team.bots.count
+                let steps = team.plan.isEmpty ? "standing" : "\(team.plan.count) threads"
                 return Card(id: "team-\(team.id)", name: team.title,
-                            line: "\(n) \(n == 1 ? "bot" : "bots") · \(team.tagline)",
-                            tile: Self.iconTile("person.3"), onPick: { onPickTeam(team) })
+                            line: "\(n) \(n == 1 ? "bot" : "bots") · \(steps) · \(team.tagline)",
+                            tile: Self.avatarStack(team), onPick: { onPickTeam(team) })
             }
         case .routines:
             let byId = Dictionary(bots.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -1311,6 +1342,20 @@ struct BotsHomeGallery: View {
                     .accessibilityLabel("\(t.label), \(count(t.id))")
                 }
                 Spacer(minLength: 0)
+                Button {
+                    Haptics.light()
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(Color("FillNeutral")))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close templates")
             }
             let list = cards
             if list.isEmpty {
@@ -1348,7 +1393,16 @@ struct BotsHomeGallery: View {
                 Text(card.line)
                     .font(.system(size: 11.5))
                     .foregroundColor(Color("TextSecondary"))
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let chip = card.chip {
+                    Text(chip)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(Color("TextSecondary"))
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Capsule().fill(Color("FillNeutral")))
+                        .padding(.top, 6)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
@@ -1356,10 +1410,32 @@ struct BotsHomeGallery: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle")))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GalleryCardPressStyle())
         .accessibilityLabel("\(card.name), \(card.line)")
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2).delay(Double(min(index, 8)) * 0.03), value: tab)
+    }
+
+    /// Desktop's team tile: the team's bots as overlapping initials.
+    private static func avatarStack(_ team: MeetTeamTemplate) -> AnyView {
+        let all = MeetBotCatalog.shared.templates
+        let shown = Array(team.bots.prefix(4))
+        return AnyView(
+            HStack(spacing: -8) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { index, id in
+                    let t = all.first { $0.id == id }
+                    Text(String((t?.name ?? id).prefix(1)).uppercased())
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(t.map { Color(hex: $0.color) } ?? Color("TextSecondary")))
+                        .overlay(Circle().stroke(Color("BgPanel"), lineWidth: 2))
+                        .zIndex(Double(shown.count - index))
+                }
+            }
+            .frame(height: 36, alignment: .leading)
+            .accessibilityHidden(true)
+        )
     }
 
     private static func iconTile(_ systemName: String) -> AnyView {
@@ -1463,5 +1539,15 @@ struct AccountBotPage: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// Press feedback for a gallery card: the neutral fill Desktop shows on hover.
+private struct GalleryCardPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
