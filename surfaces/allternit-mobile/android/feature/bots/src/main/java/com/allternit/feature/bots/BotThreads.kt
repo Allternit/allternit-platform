@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -303,6 +304,82 @@ internal fun BotThreadTasks(store: BotModeStore, bot: BotRecord, currentSessionI
                         else Icon(painterResource(icon), null, tint = tint, modifier = Modifier.size(14.dp))
                         Text(text, color = if (state == "done") c.textTertiary else c.textPrimary, fontSize = 13.5.sp)
                     }
+                }
+            }
+        }
+    }
+}
+
+private enum class SessionPill(val label: String) { All("All bots"), Unread("Unread"), Running("Running") }
+
+/**
+ * The bot sessions view (SPEC batch 2 section 2): what the Sessions icon on Bots home opens. ‹ back on the left,
+ * the capsule Search · Filter · View, and one pill row (All bots, Unread, Running) with the sliding highlight.
+ * Search drops in at the top in place of the bar; every filter row closes its menu.
+ */
+@Composable
+internal fun BotSessionsView(store: BotModeStore, nav: BotNavigator, modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var layout by remember { mutableStateOf(threadsLayout(context)) }
+    var pill by remember { mutableStateOf(SessionPill.All) }
+    var botFilter by remember { mutableStateOf<String?>(null) }
+    var filterOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            store.refreshThreads()
+            delay(15_000)
+        }
+    }
+    val needle = query.trim().lowercase()
+    val cards = store.threads.filter { !it.incognito && it.group != "resolved" && !it.isMainChat }
+        .filter { botFilter == null || it.botId == botFilter }
+        .filter {
+            when (pill) {
+                SessionPill.All -> true
+                SessionPill.Unread -> it.group == "waiting"
+                SessionPill.Running -> it.group == "working"
+            }
+        }
+        .filter { needle.isEmpty() || it.displayTitle.lowercase().contains(needle) }
+        .sortedWith(BotThread.order)
+    Column(modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("botSessionsView")) {
+        if (searching) com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search sessions", "botSessionsSearchField", onCancel = { query = ""; searching = false }) { query = it }
+        else com.allternit.feature.artifacts.LibraryHeader(
+            title = "", onBack = nav::back, backTag = "botsBack", glass = true,
+            trailing = {
+                LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search sessions", "botSessionsSearch") { searching = true }
+                com.allternit.feature.artifacts.LibraryFilterMenu(
+                    open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter sessions", testTag = "botSessionsFilter", dot = botFilter != null,
+                ) {
+                    com.allternit.feature.artifacts.LibraryFilterTitle("Bot")
+                    com.allternit.feature.artifacts.LibraryFilterRow("All bots", DesignR.drawable.ph_users_three, botFilter == null, "botSessionsBotAll") { botFilter = null }
+                    store.bots.forEach { b ->
+                        com.allternit.feature.artifacts.LibraryFilterRow(b.displayName, DesignR.drawable.ph_user, botFilter == b.id, "botSessionsBot${b.id}") { botFilter = b.id }
+                    }
+                }
+                com.allternit.feature.artifacts.LayoutCycleButton(RosterLayout.entries, layout, { it.label }, tag = "botThreadsLayoutCycle", onPick = {
+                    layout = it
+                    context.getSharedPreferences("allternit_bots", android.content.Context.MODE_PRIVATE).edit().putString("bot-threads", it.raw).apply()
+                })
+            },
+        )
+        com.allternit.feature.artifacts.PillRow(SessionPill.entries, pill, { it.label }, { "botSessionsPill" + it.name }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { pill = it }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("botThreadsOverview"), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+            if (cards.isEmpty()) item {
+                val err = store.threadsError
+                if (err != null && !store.isLoadingThreads) ListState(false, err, true, "Couldn't load sessions", "") { scope.launch { store.refreshThreads() } }
+                else if (store.isLoadingThreads) Text("Loading sessions…", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp))
+                else ListState(false, null, true, "", if (pill == SessionPill.All && needle.isEmpty() && botFilter == null) "No bot sessions yet. Start one from the composer." else "No sessions match.", art = com.allternit.core.design.EmptyArtKind.Envelope) {}
+            } else if (layout == RosterLayout.List) items(cards, key = { it.id }) { t ->
+                BotThreadCard(t, store, showsBot = true, compact = true) { nav.openThread(t) }
+            } else items(cards.chunked(2), key = { it.first().id }) { pair ->
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { t -> Box(Modifier.weight(1f)) { BotThreadCard(t, store, showsBot = true, compact = false) { nav.openThread(t) } } }
+                    if (pair.size == 1) Box(Modifier.weight(1f))
                 }
             }
         }

@@ -385,11 +385,26 @@ object BotsApi {
         j.listUnder("projects").mapNotNull(BotProjectSummary::from)
     }
 
-    suspend fun createBotProject(title: String): BotsResult<String> =
-        when (val r = send("POST", "cowork/projects", buildJsonObject { put("title", title); put("metadata", "{\"kind\":\"bots\"}") }, "start the project")) {
+    /** Which kind of project [createProject] makes: a regular project, or a bot project the main bot coordinates. */
+    enum class NewProjectKind { Regular, Bot }
+
+    /**
+     * The ONE create-project call (SPEC batch 2 section 6; iOS ProjectsLibraryStore.createProject): `cowork/projects`,
+     * a bot project carrying `{"kind":"bots"}` in its metadata. Returns the new project's id so the caller opens it.
+     */
+    suspend fun createProject(kind: NewProjectKind, title: String, description: String? = null): BotsResult<String> {
+        val body = buildJsonObject {
+            put("title", title)
+            description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
+            if (kind == NewProjectKind.Bot) put("metadata", "{\"kind\":\"bots\"}")
+        }
+        return when (val r = send("POST", "cowork/projects", body, "start the project")) {
             is BotsResult.Ok -> (r.value.obj?.child("project")?.str("id") ?: r.value.obj?.str("id"))?.let { BotsResult.Ok(it) } ?: BotsResult.Failed("The project wasn't created.")
             is BotsResult.Failed -> r
         }
+    }
+
+    suspend fun createBotProject(title: String): BotsResult<String> = createProject(NewProjectKind.Bot, title)
 
     suspend fun sendToCoordinator(projectId: String, text: String): BotsResult<JsonElement> =
         send("POST", "projects/${esc(projectId)}/messages", buildJsonObject { put("text", text) }, "send it")
