@@ -495,27 +495,24 @@ struct ProjectsListView: View {
         Task {
             do {
                 createError = nil
-                if mode == .bot {
-                    // Saved to the account; the brief runs once a computer connects.
-                    try await library.createAccountProject(kind: .bot, title: title, description: nil, brief: description)
-                } else if noComputer {
-                    let created = try await library.createAccountProject(
-                        kind: AccountProject.Kind(rawValue: mode.rawValue) ?? .chat, title: title, description: description
-                    )
+                let outcome = try await library.createProject(
+                    kind: .regular, mode: mode, title: title, description: description, noComputer: noComputer
+                )
+                switch outcome {
+                case .botForm, .botProject:
+                    break
+                case .account(let created):
                     if created.mode == .chat, let row = library.projects(from: projectStore.projects).first(where: { $0.account?.id == created.id }) {
                         if opensLook { openLookProjectId = created.id }
                         detailProject = row.cowork
                     }
-                } else if mode == .code {
-                    let created = try await library.createCodeProject(title: title, description: description)
+                case .code(let created):
                     newCodeProjectId = created.id
                     codeDetail = created
-                } else if mode == .design {
-                    let created = try await library.createDesignProject(title: title, description: description)
+                case .design(let created):
                     newDesignProjectId = created.id
                     designCanvas = created
-                } else {
-                    let created = try await projectStore.createProject(title: title, description: description)
+                case .chat(let created):
                     if opensLook { openLookProjectId = created.id }
                     detailProject = created
                 }
