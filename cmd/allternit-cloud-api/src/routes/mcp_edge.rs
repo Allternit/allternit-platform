@@ -350,6 +350,10 @@ pub trait EdgeBackend: Send + Sync {
     fn apps_store(&self) -> Option<&dyn super::mcp_edge_apps::AppsStore> {
         None
     }
+    /// Answer cards for outside MCP hosts (OpenUI channels step 14); `None` = no cards here.
+    fn answer_cards(&self) -> Option<&dyn super::mcp_edge_answer_cards::AnswerCardStore> {
+        None
+    }
     /// A live Platform API project key (`alt_live_…` / `alt_test_…`) on a project
     /// the Platform API is switched on for; `None` = invalid, revoked or switched off.
     async fn verify_project_key(&self, _token: &str) -> Result<Option<crate::routes::platform_v1::PlatformCaller>, String> {
@@ -785,12 +789,18 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
     // server only. Skills are per caller and never on the connector gateway.
     let apps = backend.apps_store().filter(|_| super::mcp_edge_apps::serves(target == Target::Agents, &caller.client));
     let skill_caller = super::mcp_edge_skills::SkillCaller::of(&caller.user_id, &caller.client);
+    // Answer cards (14): the same callers as apps, the agents server only.
+    let cards = backend.answer_cards().filter(|_| super::mcp_edge_apps::serves(target == Target::Agents, &caller.client));
     let hooked = if rpc_method == "tools/call" {
-        let app_reply = match apps {
+        let card_reply = match cards {
+            Some(store) => super::mcp_edge_answer_cards::intercept_tool_call(store, &caller.user_id, rpc_method, &id, &request["params"]).await,
+            None => None,
+        };
+        let app_reply = match apps.filter(|_| card_reply.is_none()) {
             Some(store) => super::mcp_edge_apps::intercept_tool_call(store, &caller.user_id, rpc_method, &id, &request["params"]).await,
             None => None,
         };
-        match app_reply {
+        match card_reply.or(app_reply) {
             Some(reply) => Some(reply),
             None => {
                 let (t, c, r) = (target.clone(), caller.clone(), request.clone());
@@ -799,9 +809,12 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
             }
         }
     } else if rpc_method == "resources/list" || rpc_method == "resources/read" {
-        let app_reply = match apps {
-            Some(store) => super::mcp_edge_apps::intercept_resources(store, &caller.user_id, rpc_method, &id, &request["params"]).await,
-            None => None,
+        let app_reply = match cards.and_then(|_| super::mcp_edge_answer_cards::intercept_resources(rpc_method, &id, &request["params"])) {
+            Some(reply) => Some(reply),
+            None => match apps {
+                Some(store) => super::mcp_edge_apps::intercept_resources(store, &caller.user_id, rpc_method, &id, &request["params"]).await,
+                None => None,
+            },
         };
         match app_reply {
             Some(reply) => Some(reply),
@@ -841,6 +854,11 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
             if rpc_method == "tools/list" && status == 200 {
                 remember_tools_in_reply(&caller.user_id, &target.approval_target(), &reply);
             }
+            let reply = match cards.filter(|_| status == 200) {
+                Some(_) if rpc_method == "initialize" => super::mcp_edge_apps::advertise_resources(reply),
+                Some(_) => super::mcp_edge_answer_cards::with_card_entries(rpc_method, reply),
+                None => reply,
+            };
             let reply = match apps.filter(|_| status == 200) {
                 Some(_) if rpc_method == "initialize" => super::mcp_edge_apps::advertise_resources(reply),
                 Some(store) => super::mcp_edge_apps::with_app_entries(store, &caller.user_id, rpc_method, reply).await,
@@ -1339,11 +1357,12 @@ struct ProdBackend<'a> {
     events: crate::routes::mcp_events::PgEventsStore<'a>,
     skills: crate::routes::cloud_skills::PgSkillStore<'a>,
     apps: super::mcp_edge_apps::PgAppsStore<'a>,
+    cards: super::mcp_edge_answer_cards::RuntimeCardStore<'a>,
 }
 
 impl<'a> ProdBackend<'a> {
     fn new(state: &'a Arc<ApiState>) -> Self {
-        Self { state, events: crate::routes::mcp_events::PgEventsStore { db: &state.db }, skills: crate::routes::cloud_skills::PgSkillStore { db: &state.db }, apps: super::mcp_edge_apps::PgAppsStore { state } }
+        Self { state, events: crate::routes::mcp_events::PgEventsStore { db: &state.db }, skills: crate::routes::cloud_skills::PgSkillStore { db: &state.db }, apps: super::mcp_edge_apps::PgAppsStore { state }, cards: super::mcp_edge_answer_cards::RuntimeCardStore { state } }
     }
 
     /// The authority kernel's one check for a project key's server-side tool call (phone, mail,
@@ -1412,6 +1431,10 @@ impl EdgeBackend for ProdBackend<'_> {
 
     fn apps_store(&self) -> Option<&dyn super::mcp_edge_apps::AppsStore> {
         Some(&self.apps)
+    }
+
+    fn answer_cards(&self) -> Option<&dyn super::mcp_edge_answer_cards::AnswerCardStore> {
+        Some(&self.cards)
     }
 
     async fn verify_cli_key(&self, token: &str, vendor_bot_id: &str) -> Result<Option<(String, String)>, String> {
