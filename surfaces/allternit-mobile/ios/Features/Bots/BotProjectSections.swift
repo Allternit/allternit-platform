@@ -608,6 +608,9 @@ struct ProjectConversationView: View {
     var welcomeTeam: [String]? = nil
     let onOpenThread: (BotThread) -> Void
     var onOpenArtifact: ((ArtifactV2Summary) -> Void)? = nil
+    /// Rows for the newer kinds (greeting, working, action, watch replace the reply;
+    /// synthesis gets its thread chips after the reply). nil: not handled here.
+    var extraRow: ((ProjectMessage) -> AnyView?)? = nil
 
     private var byId: [String: BotThread] {
         Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -648,8 +651,12 @@ struct ProjectConversationView: View {
                 }
                 if message.role == "user" {
                     userBubble(message, receipt: receipt(after: index))
+                } else if ["greeting", "working", "action", "watch"].contains(message.kind ?? ""),
+                          let row = extraRow?(message) {
+                    row
                 } else {
                     coordinatorReply(message)
+                    if message.kind == "synthesis", let row = extraRow?(message) { row }
                 }
             }
             ForEach(threads.filter { $0.group == "waiting" }) { thread in

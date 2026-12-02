@@ -44,6 +44,7 @@ struct BotProjectPage: View {
     @State private var statusRecord: ProjectStatusRecord?
     @State private var showMore = false
     @State private var connectionsOpen = false
+    @State private var pickingFolder = false
     @StateObject private var looks: ProjectLookStore
     // The project pad (tab card, Pad | List, edit sheet). `looks` stays for
     // projects that still draw an old Style.
@@ -483,53 +484,61 @@ struct BotProjectPage: View {
 
     private var conversation: some View {
         let hasGreeting = messages.contains { $0.kind == "greeting" }
-        let segments = ProjectAlSegment.build(messages)
-        let lastPlain = segments.lastIndex { if case .plain = $0 { return true } else { return false } }
-        let firstPlain = segments.firstIndex { if case .plain = $0 { return true } else { return false } }
-        let welcome = hasGreeting ? nil : team.map(\.botDisplayName)
-        return VStack(alignment: .leading, spacing: 14) {
-            if segments.isEmpty {
-                ProjectConversationView(messages: [], threads: threads, artifacts: artifacts, welcomeTeam: welcome,
-                                        onOpenThread: { navigator.openThread($0) }, onOpenArtifact: { sheet = .artifact($0) })
-            }
-            ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
-                switch segment {
-                case .plain(let list):
-                    ProjectConversationView(
-                        messages: list,
-                        threads: index == lastPlain ? threads : threads.filter { $0.group != "waiting" },
-                        artifacts: artifacts,
-                        welcomeTeam: index == firstPlain ? welcome : nil,
-                        onOpenThread: { navigator.openThread($0) },
-                        onOpenArtifact: { sheet = .artifact($0) })
-                case .greeting(let message):
-                    if let payload = message.greeting {
-                        ProjectAlGreeting(payload: payload) { starter in
-                            switch starter {
-                            case "weekly_update": navigator.open(.projectPane(context, .routines))
-                            default: withAnimation(.easeOut(duration: 0.2)) { showMore = true }
-                            }
-                        }
-                    }
-                case .working(let message):
-                    if let payload = message.working { ProjectAlWorking(payload: payload) }
-                case .action(let message):
-                    if let payload = message.action {
-                        ProjectAlActionCard(projectId: projectId, payload: payload,
-                                            onChanged: { Task { await refresh() } },
-                                            onConnectGithub: { connectionsOpen = true },
-                                            onOpenRoutines: { navigator.open(.projectPane(context, .routines)) })
-                    }
-                case .chips(let message):
-                    ProjectAlThreadChips(refs: message.payload?.threadRefs ?? [],
-                                         ready: Set(message.payload?.readyForReview ?? []),
-                                         onOpen: { id in
-                                             if let thread = threads.first(where: { $0.id == id }) { navigator.openThread(thread) }
-                                         })
-                }
+        return ProjectConversationView(
+            messages: messages,
+            threads: threads,
+            artifacts: artifacts,
+            welcomeTeam: hasGreeting ? nil : team.map(\.botDisplayName),
+            onOpenThread: { navigator.openThread($0) },
+            onOpenArtifact: { sheet = .artifact($0) },
+            extraRow: { message in alRow(message) }
+        )
+        .sheet(isPresented: $connectionsOpen) { NavigationStack { ConnectionsSettingsView() } }
+        .sheet(isPresented: $pickingFolder) {
+            ProjectFolderPickerSheet(title: title) { folder in
+                ProjectFolderStore.shared.set(folder, for: projectId)
+                pickingFolder = false
             }
         }
-        .sheet(isPresented: $connectionsOpen) { NavigationStack { ConnectionsSettingsView() } }
+    }
+
+    private func alRow(_ message: ProjectMessage) -> AnyView? {
+        switch message.kind {
+        case "greeting":
+            guard let payload = message.greeting else { return nil }
+            return AnyView(ProjectAlGreeting(payload: payload) { starter in
+                switch starter {
+                case "weekly_update": navigator.open(.projectPane(context, .routines))
+                case "add_repo": pickingFolder = true
+                default:
+                    if let bot = team.first { startThread(bot) }
+                    else { withAnimation(.easeOut(duration: 0.2)) { showMore = true } }
+                }
+            })
+        case "working":
+            guard let payload = message.working else { return nil }
+            return AnyView(ProjectAlWorking(payload: payload))
+        case "action":
+            guard let payload = message.action else { return nil }
+            return AnyView(ProjectAlActionCard(projectId: projectId, payload: payload,
+                                               onChanged: { Task { await refresh() } },
+                                               onConnectGithub: { connectionsOpen = true },
+                                               onOpenRoutines: { navigator.open(.projectPane(context, .routines)) }))
+        case "watch":
+            return AnyView(
+                (Text("Watch reported").font(.system(size: 12.5, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                    + Text(message.text.isEmpty ? "" : " · \(message.text)").font(.system(size: 12.5)).foregroundColor(Color("TextSecondary")))
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading))
+        case "synthesis":
+            let refs = message.payload?.threadRefs ?? []
+            guard !refs.isEmpty else { return nil }
+            return AnyView(ProjectAlThreadChips(refs: refs, ready: Set(message.payload?.readyForReview ?? []),
+                                                onOpen: { id in
+                                                    if let thread = threads.first(where: { $0.id == id }) { navigator.openThread(thread) }
+                                                }))
+        default: return nil
+        }
     }
 
     // MARK: - Sheets
@@ -804,47 +813,6 @@ extension BackdropScope {
 
 
 // MARK: - Al's coordinator cards (projects gaps G1, G3, G4)
-
-/// The conversation split into runs of old-style messages and the new kinds.
-private enum ProjectAlSegment: Identifiable {
-    case plain([ProjectMessage])
-    case greeting(ProjectMessage)
-    case working(ProjectMessage)
-    case action(ProjectMessage)
-    case chips(ProjectMessage)
-
-    var id: String {
-        switch self {
-        case .plain(let list): return "plain-\(list.first?.id ?? "")"
-        case .greeting(let m): return "greeting-\(m.id)"
-        case .working(let m): return "working-\(m.id)"
-        case .action(let m): return "action-\(m.id)"
-        case .chips(let m): return "chips-\(m.id)"
-        }
-    }
-
-    static func build(_ messages: [ProjectMessage]) -> [ProjectAlSegment] {
-        var out: [ProjectAlSegment] = []
-        var run: [ProjectMessage] = []
-        func flush() { if !run.isEmpty { out.append(.plain(run)); run = [] } }
-        for m in messages {
-            if m.kind == "greeting", m.greeting != nil { flush(); out.append(.greeting(m)) }
-            else if m.kind == "working", m.working != nil { flush(); out.append(.working(m)) }
-            else if m.kind == "action", m.action != nil { flush(); out.append(.action(m)) }
-            else if m.kind == "watch" { continue }   // the run's own thread shows it
-            else {
-                run.append(m)
-                // Synthesis / fanout keep their text; thread chips follow them.
-                if (m.kind == "synthesis" || m.kind == "fanout"),
-                   !(m.payload?.threadRefs ?? []).isEmpty {
-                    flush(); out.append(.chips(m))
-                }
-            }
-        }
-        flush()
-        return out
-    }
-}
 
 private struct ProjectAlGreeting: View {
     let payload: ProjectGreetingPayload
