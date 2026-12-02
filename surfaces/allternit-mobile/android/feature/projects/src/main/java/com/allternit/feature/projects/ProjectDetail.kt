@@ -228,7 +228,7 @@ fun ProjectDetailScreen(
     when (pane) {
         DetailTab.Delegate -> {
             val id = coordinatorId
-            if (id != null) { DelegatePane(id, onClose = { pane = null }); return }
+            if (id != null) { DelegatePane(id, onClose = { pane = null }, onOpenThread = { tid -> nav.openSession(tid, threads.firstOrNull { s -> s.id == tid }?.originSurface ?: "chat") }); return }
             pane = null
         }
         DetailTab.Board -> {

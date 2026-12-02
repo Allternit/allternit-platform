@@ -212,3 +212,34 @@ struct SlidingSegmented<ID: Hashable>: View {
         .accessibilityElement(children: .contain)
     }
 }
+
+/// Standard error row: the message and a Try again button. Same on every
+/// work view (Delegate, steps graph, threads); loading uses the shared
+/// skeleton and empty uses `FriendlyInlineStateView`.
+struct ErrorRetryRow: View {
+    let message: String
+    var retryTitle = "Try again"
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(message)
+                .font(.system(size: 13))
+                .foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action: retry) {
+                Text(retryTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(message)
+        .accessibilityHint(retryTitle)
+        .accessibilityAddTraits(.isStaticText)
+    }
+}

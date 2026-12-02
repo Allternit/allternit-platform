@@ -70,6 +70,10 @@ struct BotThread: Decodable, Identifiable, Hashable {
     var needsApproval: Bool? = nil
     /// Dependency id -> "result" | "approval".
     var dependencyConditions: [String: String]? = nil
+    /// "bot" | "subagent" | "terminal" | "vendor" (work views; older servers omit).
+    var workerKind: String? = nil
+    /// "short" shows Approve on the card, "document" shows Review; nil = no result yet.
+    var resultKind: String? = nil
     var archived: Bool? = nil
     var archivedAt: String? = nil
 
