@@ -1,0 +1,29 @@
+[
+  {
+    "type": "interactive",
+    "interactive": {
+      "type": "button",
+      "body": {
+        "text": "*ALT-218 needs an owner*\n*Done:* • Triaged\n*Blocked:* • Owner missing\n*Next:* • Apply\nApply the new owner?\nAllow this change?\nOpen in Allternit: https://ai.allternit.com"
+      },
+      "action": {
+        "buttons": [
+          {
+            "type": "reply",
+            "reply": {
+              "id": "chat:{\"a\":\"allow\"}",
+              "title": "Allow"
+            }
+          },
+          {
+            "type": "reply",
+            "reply": {
+              "id": "chat:{\"a\":\"cancel\"}",
+              "title": "Cancel"
+            }
+          }
+        ]
+      }
+    }
+  }
+]

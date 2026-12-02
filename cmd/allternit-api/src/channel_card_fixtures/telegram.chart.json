@@ -1,0 +1,51 @@
+{
+  "blocks": [
+    {
+      "type": "heading",
+      "text": "Signups",
+      "size": 3
+    },
+    {
+      "type": "photo",
+      "photo": {
+        "type": "photo",
+        "media": "attach://chart_0"
+      },
+      "caption": {
+        "text": "Signups"
+      }
+    },
+    {
+      "type": "paragraph",
+      "text": "CRM"
+    },
+    {
+      "type": "paragraph",
+      "text": "Apply?"
+    }
+  ],
+  "keyboard": [
+    [
+      {
+        "text": "Apply changes to the ticket now",
+        "callback_data": "a0"
+      },
+      {
+        "text": "Edit",
+        "callback_data": "a1"
+      },
+      {
+        "text": "Later",
+        "callback_data": "a2"
+      },
+      {
+        "text": "Dismiss",
+        "callback_data": "a3"
+      },
+      {
+        "text": "Open in Allternit",
+        "callback_data": "open"
+      }
+    ]
+  ]
+}

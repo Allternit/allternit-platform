@@ -1,0 +1,36 @@
+[
+  {
+    "type": "interactive",
+    "interactive": {
+      "type": "button",
+      "body": {
+        "text": "*Signups*\na: 1\nb: 2\nCRM\nApply?\nOpen in Allternit: https://ai.allternit.com"
+      },
+      "action": {
+        "buttons": [
+          {
+            "type": "reply",
+            "reply": {
+              "id": "chat:{\"a\":\"a0\"}",
+              "title": "Apply changes to th…"
+            }
+          },
+          {
+            "type": "reply",
+            "reply": {
+              "id": "chat:{\"a\":\"a2\"}",
+              "title": "Later"
+            }
+          },
+          {
+            "type": "reply",
+            "reply": {
+              "id": "chat:{\"a\":\"a3\"}",
+              "title": "Dismiss"
+            }
+          }
+        ]
+      }
+    }
+  }
+]

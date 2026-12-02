@@ -184,12 +184,31 @@ pub fn whatsapp_interactive(
     card: &crate::channel_cards::ChannelCard,
     speaker: Option<&str>,
 ) -> Option<Value> {
-    let out = &card.render.output;
+    // The compiler's payload is a one-element list: `[{type:"interactive", interactive}]`.
+    let out = match &card.render.output {
+        Value::Array(list) => list.first()?,
+        v => v,
+    };
     let mut i = match out.get("interactive") {
         Some(v) if v.is_object() => v.clone(),
         _ if matches!(out["type"].as_str(), Some("button" | "list" | "cta_url")) => out.clone(),
         _ => return None,
     };
+    // Reply ids come as `chat:{"a":"a0"}` (the engine's encoding of the button key); a press must carry
+    // a `ca:` id.
+    crate::channel_cards::walk_objects(&mut i, &mut |m| {
+        let Some(id) = m.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        let key = id
+            .strip_prefix("chat:")
+            .and_then(|j| serde_json::from_str::<Value>(j).ok())
+            .and_then(|v| v.get("a").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| id.to_string());
+        if let Some(ca) = crate::channel_cards::callback_for_key(card, &key) {
+            m.insert("id".into(), Value::String(ca));
+        }
+    });
     let body = i
         .get("body")?
         .get("text")
@@ -514,5 +533,26 @@ mod tests {
         let got = record_from_cloud(&st.db, "u1", &listed, Some("rt-1")).unwrap().unwrap();
         assert_eq!(got["account"]["handle"], "1888");
         assert_eq!(crate::channel_transports::accounts(&st.db, "whatsapp", None).len(), 2, "1555 from before + 1888; 1777 lives on another computer");
+    }
+
+    #[test]
+    fn the_real_whatsapp_fixture_is_a_list_of_one_interactive_with_ca_reply_ids() {
+        use crate::channel_cards::fixtures as fx;
+        let card = fx::card(crate::answer_contract::ChannelProvider::Whatsapp, "fields");
+        assert!(
+            card.render.output.is_array(),
+            "the compiler wraps the message in a list"
+        );
+        let i = whatsapp_interactive(&card, None).expect("the list holds an interactive message");
+        assert_eq!(i["type"], "button");
+        // WhatsApp keeps 3 buttons: `edit` (a1) is dropped, so the ids are tokens 0, 2, 3.
+        assert_eq!(fx::collect(&i, "id"), fx::ids(&["0", "2", "3"]));
+        assert_eq!(fx::collect(&i, "title")[0], "Apply changes to th\u{2026}");
+        let confirm = whatsapp_interactive(
+            &fx::card(crate::answer_contract::ChannelProvider::Whatsapp, "confirm"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(fx::collect(&confirm, "id"), fx::ids(&["y", "x"]));
     }
 }

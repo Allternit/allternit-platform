@@ -192,6 +192,27 @@ fn card_blocks(card: &crate::channel_cards::ChannelCard, with_prose: bool) -> Op
         v => v.get("blocks").cloned().filter(Value::is_array)?,
     };
     crate::channel_charts::take_placeholder_images(&mut blocks);
+    // The compiler names buttons `a0`..`a3` / `allow` / `cancel` / `open`; a press must carry a `ca:` id.
+    let open = crate::channel_cards::open_url(card);
+    crate::channel_cards::walk_objects(&mut blocks, &mut |m| {
+        if m.get("type").and_then(Value::as_str) != Some("button") {
+            return;
+        }
+        let Some(key) = m
+            .get("action_id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        if let Some(id) = crate::channel_cards::callback_for_key(card, &key) {
+            m.insert("action_id".into(), Value::String(id));
+        } else if key == "open" {
+            if let Some(u) = &open {
+                m.insert("url".into(), Value::String(u.clone()));
+            }
+        }
+    });
     let prose = card.prose.trim();
     if with_prose && !prose.is_empty() {
         let text: String = prose.chars().take(3000).collect();
@@ -980,5 +1001,33 @@ mod tests {
         assert_eq!(status(crate::relay_auth::relayed_post(SLACK_APP_EVENTS_PATH, body, Some(("other", "user-a")))).await, StatusCode::UNAUTHORIZED);
         // Signed, but the team has no connection here: acknowledged and ignored.
         assert_eq!(status(crate::relay_auth::relayed_post(SLACK_APP_EVENTS_PATH, body, Some(("tok", "user-a")))).await, StatusCode::OK);
+    }
+
+    #[test]
+    fn the_real_slack_fixture_reads_as_blocks_with_ca_ids_and_a_link_button() {
+        use crate::channel_cards::fixtures as fx;
+        let card = fx::card(crate::answer_contract::ChannelProvider::Slack, "fields");
+        let blocks = card_blocks(&card, false).expect("the output is a blocks array");
+        assert_eq!(blocks[0]["type"], "header");
+        let mut ids = fx::collect(&blocks, "action_id");
+        assert_eq!(
+            ids.pop().as_deref(),
+            Some("open"),
+            "the link button keeps its key"
+        );
+        assert_eq!(ids, fx::ids(&["0", "1", "2", "3"]));
+        assert!(ids
+            .iter()
+            .all(|i| crate::answer_contract::parse_channel_callback_id(i).is_some()));
+        assert_eq!(
+            fx::collect(&blocks, "url"),
+            vec!["https://ai.allternit.com".to_string()]
+        );
+        let confirm = card_blocks(
+            &fx::card(crate::answer_contract::ChannelProvider::Slack, "confirm"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(fx::collect(&confirm, "action_id"), fx::ids(&["y", "x"]));
     }
 }

@@ -477,6 +477,31 @@ pub fn teams_card_attachments(
     speaker: Option<&str>,
 ) -> Option<Vec<Value>> {
     let mut content = adaptive_card_of(&card.render.output)?;
+    // `Action.Submit` comes with `data: {actionId: "a0"|"allow"|"cancel"|"open"}`; a press must carry
+    // `data.ca`, and the link button is an `Action.OpenUrl`.
+    let open = crate::channel_cards::open_url(card);
+    crate::channel_cards::walk_objects(&mut content, &mut |m| {
+        if m.get("type").and_then(Value::as_str) != Some("Action.Submit") {
+            return;
+        }
+        let Some(key) = m
+            .get("data")
+            .and_then(|d| d.get("actionId"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        if let Some(id) = crate::channel_cards::callback_for_key(card, &key) {
+            m.insert("data".into(), json!({ "ca": id }));
+        } else if key == "open" {
+            if let Some(u) = &open {
+                m.insert("type".into(), json!("Action.OpenUrl"));
+                m.remove("data");
+                m.insert("url".into(), Value::String(u.clone()));
+            }
+        }
+    });
     if let Some(name) = speaker.filter(|n| !n.trim().is_empty()) {
         if let Some(body) = content.get_mut("body").and_then(Value::as_array_mut) {
             body.insert(
@@ -974,5 +999,37 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         assert!(ensure_account(&st.db, "user-a").is_some());
+    }
+
+    #[test]
+    fn the_real_teams_fixture_is_an_adaptive_card_with_data_ca_and_a_link_action() {
+        use crate::channel_cards::fixtures as fx;
+        let card = fx::card(crate::answer_contract::ChannelProvider::Teams, "fields");
+        let att = teams_card_attachments(&card, None).expect("the output is an Adaptive Card");
+        let content = &att[0]["content"];
+        assert_eq!(content["type"], "AdaptiveCard");
+        assert_eq!(teams_callback_ids(content), fx::ids(&["0", "1", "2", "3"]));
+        let actions = content["body"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["type"] == "ActionSet")
+            .unwrap()["actions"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (actions[4]["type"].as_str(), actions[4]["url"].as_str()),
+            (Some("Action.OpenUrl"), Some("https://ai.allternit.com"))
+        );
+        let confirm = teams_card_attachments(
+            &fx::card(crate::answer_contract::ChannelProvider::Teams, "confirm"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            teams_callback_ids(&confirm[0]["content"]),
+            fx::ids(&["y", "x"])
+        );
     }
 }

@@ -850,26 +850,136 @@ pub fn telegram_split_remote_id(id: &str) -> Option<(String, i64)> {
     Some((chat.to_string(), mid.parse().ok()?))
 }
 
-/// The `sendMessage` / `editMessageText` body of a card from the compiler's Telegram payload
-/// (`{text, parse_mode?, entities?, reply_markup?}`, or a bare string). Telegram caps text at
-/// 4096 characters. `None` when the payload holds no text.
+/// Telegram HTML for the compiler's RichText: a string, a typed node (`{type:"bold"|"italic"|"code"|
+/// "link"..., text}`), or a list of either.
+fn telegram_rich_html(v: &Value) -> String {
+    let esc = |t: &str| {
+        t.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    match v {
+        Value::String(t) => esc(t),
+        Value::Array(list) => list.iter().map(telegram_rich_html).collect(),
+        Value::Object(m) => {
+            let inner = m.get("text").map(telegram_rich_html).unwrap_or_default();
+            match m.get("type").and_then(Value::as_str) {
+                Some("bold") => format!("<b>{inner}</b>"),
+                Some("italic") => format!("<i>{inner}</i>"),
+                Some("code") => format!("<code>{inner}</code>"),
+                Some("link" | "url") => match m.get("url").and_then(Value::as_str) {
+                    Some(u) => format!("<a href=\"{}\">{inner}</a>", esc(u).replace('"', "&quot;")),
+                    None => inner,
+                },
+                _ => inner,
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+/// The `sendMessage` / `editMessageText` body of a card from the compiler's Telegram payload,
+/// `{blocks, keyboard}`: `blocks` are rich-text blocks (`heading`, `table`, `paragraph`, and `photo`
+/// for a chart, which goes out as its own PNG), shown here as HTML text; `keyboard` is rows of
+/// `{text, callback_data}`, sent as `reply_markup.inline_keyboard` with each `callback_data` swapped
+/// for its `ca:` id (and the `open` button for a url button). Telegram caps text at 4096
+/// characters. `None` when the payload holds no text.
 pub fn telegram_card_body(card: &crate::channel_cards::ChannelCard) -> Option<Value> {
     let out = &card.render.output;
-    let text = out
-        .get("text")
-        .and_then(Value::as_str)
-        .or_else(|| out.as_str())
-        .filter(|t| !t.trim().is_empty())?;
-    let mut body = json!({ "text": text.chars().take(4096).collect::<String>() });
-    for key in [
-        "parse_mode",
-        "entities",
-        "link_preview_options",
-        "reply_markup",
-    ] {
-        if let Some(v) = out.get(key).filter(|v| !v.is_null()) {
-            body[key] = v.clone();
+    let mut lines: Vec<String> = Vec::new();
+    for block in out.get("blocks")?.as_array()? {
+        let line = match block.get("type").and_then(Value::as_str) {
+            Some("heading") => format!(
+                "<b>{}</b>",
+                block
+                    .get("text")
+                    .map(telegram_rich_html)
+                    .unwrap_or_default()
+            ),
+            Some("table") => block
+                .get("cells")
+                .and_then(Value::as_array)
+                .map(|rows| {
+                    rows.iter()
+                        .map(|row| {
+                            row.as_array()
+                                .map(|cells| {
+                                    cells
+                                        .iter()
+                                        .map(|c| {
+                                            telegram_rich_html(
+                                                c.get("text").unwrap_or(&Value::Null),
+                                            )
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join("  ")
+                                })
+                                .unwrap_or_default()
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default(),
+            Some("photo") => String::new(),
+            _ => block
+                .get("text")
+                .map(telegram_rich_html)
+                .unwrap_or_default(),
+        };
+        if !line.trim().is_empty() {
+            lines.push(line);
         }
+    }
+    let mut text = String::new();
+    for line in lines {
+        if text.chars().count() + line.chars().count() + 2 > 4096 {
+            break;
+        }
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(&line);
+    }
+    if text.trim().is_empty() {
+        return None;
+    }
+    let open = crate::channel_cards::open_url(card);
+    let rows: Vec<Value> = out
+        .get("keyboard")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|row| {
+                    Value::Array(
+                        row.as_array()
+                            .map(|btns| {
+                                btns.iter()
+                                    .filter_map(|b| {
+                                        let label = b.get("text").and_then(Value::as_str)?;
+                                        let key = b.get("callback_data").and_then(Value::as_str)?;
+                                        if let Some(id) =
+                                            crate::channel_cards::callback_for_key(card, key)
+                                        {
+                                            Some(json!({ "text": label, "callback_data": id }))
+                                        } else if key == "open" {
+                                            open.as_ref()
+                                                .map(|u| json!({ "text": label, "url": u }))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    )
+                })
+                .filter(|r| r.as_array().is_some_and(|a| !a.is_empty()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut body = json!({ "text": text, "parse_mode": "HTML" });
+    if !rows.is_empty() {
+        body["reply_markup"] = json!({ "inline_keyboard": rows });
     }
     Some(body)
 }
@@ -2018,7 +2128,7 @@ mod tests {
         );
         let kb = json!({ "inline_keyboard": [[{ "text": "Approve", "callback_data": "ca:eeeeeeee:0" }]] });
         let card = tg_card(
-            json!({ "text": "Ticket 12", "parse_mode": "HTML", "reply_markup": kb }),
+            json!({ "blocks": [{ "type": "paragraph", "text": "Ticket 12" }], "keyboard": [[{ "text": "Approve", "callback_data": "a0" }]] }),
             "",
         );
         let out = Outbound {
@@ -2038,6 +2148,7 @@ mod tests {
         );
         assert_eq!(sent[0].url, "https://api.telegram.org/bot1:abc/sendMessage");
         assert_eq!(sent[0].body["reply_markup"], kb);
+        assert_eq!(sent[0].body["text"], "Ticket 12");
         assert_eq!(sent[0].body["chat_id"], "-100123");
         drop(sent);
         // No text in the payload: refused, the gateway sends text instead.
@@ -2066,7 +2177,7 @@ mod tests {
             text: String::new(),
             identity: None,
         };
-        let card = tg_card(json!({ "text": "Done" }), "");
+        let card = tg_card(json!({ "blocks": [{ "type": "paragraph", "text": "Done" }], "keyboard": [] }), "");
         let r = t.update_card(&out, "-100123:77", &card).await.unwrap();
         assert_eq!(r.remote_id, "-100123:77");
         let sent = http.sent.lock().unwrap()[0].clone();
@@ -3030,5 +3141,49 @@ mod contract_tests {
         assert_eq!(with_retry_after(429, Value::Null, Some(9)), json!({ "retryAfter": 9 }));
         assert_eq!(with_retry_after(429, json!({ "retry_after": 1 }), Some(9)), json!({ "retry_after": 1 }));
         assert_eq!(with_retry_after(200, json!({}), Some(9)), json!({}));
+    }
+
+    #[test]
+    fn the_real_telegram_fixture_becomes_html_text_and_an_inline_keyboard_of_ca_ids() {
+        use crate::channel_cards::fixtures as fx;
+        let card = fx::card(crate::answer_contract::ChannelProvider::Telegram, "fields");
+        let body = telegram_card_body(&card).expect("blocks hold text");
+        assert_eq!(body["parse_mode"], "HTML");
+        let text = body["text"].as_str().unwrap();
+        assert!(text.starts_with("<b>ALT-218 needs an owner</b>"), "{text}");
+        assert!(
+            text.contains("<b>Blocked</b>  \u{2022} Owner missing"),
+            "{text}"
+        );
+        let kb = &body["reply_markup"]["inline_keyboard"];
+        assert_eq!(
+            fx::collect(kb, "callback_data"),
+            fx::ids(&["0", "1", "2", "3"])
+        );
+        assert!(fx::collect(kb, "callback_data")
+            .iter()
+            .all(|d| d.len() <= 64));
+        assert_eq!(
+            fx::collect(kb, "url"),
+            vec!["https://ai.allternit.com".to_string()]
+        );
+        let chart = telegram_card_body(&fx::card(
+            crate::answer_contract::ChannelProvider::Telegram,
+            "chart",
+        ))
+        .unwrap();
+        assert!(
+            !chart["text"].as_str().unwrap().contains("attach://"),
+            "the chart goes out as its own photo"
+        );
+        let confirm = telegram_card_body(&fx::card(
+            crate::answer_contract::ChannelProvider::Telegram,
+            "confirm",
+        ))
+        .unwrap();
+        assert_eq!(
+            fx::collect(&confirm["reply_markup"], "callback_data"),
+            fx::ids(&["y", "x"])
+        );
     }
 }

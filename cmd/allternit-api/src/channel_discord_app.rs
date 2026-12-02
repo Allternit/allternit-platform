@@ -409,6 +409,30 @@ fn card_parts(card: &crate::channel_cards::ChannelCard) -> Option<CardParts> {
     let files = crate::channel_charts::chart_files(&card.render.charts);
     let names: Vec<String> = files.iter().map(|(_, f)| f.filename.clone()).collect();
     crate::channel_charts::point_media_at_attachments(&mut components, &names);
+    // Buttons come as `custom_id` `a0`..`a3` / `allow` / `cancel` / `open`; a press must carry a `ca:` id,
+    // and the link button is style 5 with a `url` (and no `custom_id`).
+    let open = crate::channel_cards::open_url(card);
+    crate::channel_cards::walk_objects(&mut components, &mut |m| {
+        if m.get("type").and_then(Value::as_u64) != Some(2) {
+            return;
+        }
+        let Some(key) = m
+            .get("custom_id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        if let Some(id) = crate::channel_cards::callback_for_key(card, &key) {
+            m.insert("custom_id".into(), Value::String(id));
+        } else if key == "open" {
+            if let Some(u) = &open {
+                m.remove("custom_id");
+                m.insert("style".into(), json!(5));
+                m.insert("url".into(), Value::String(u.clone()));
+            }
+        }
+    });
     let prose = card.prose.trim();
     if !prose.is_empty() {
         let content: String = prose.chars().take(2000).collect();
@@ -849,4 +873,31 @@ mod tests {
         assert!(t.cloud_base.is_some());
     }
 
+
+    #[test]
+    fn the_real_discord_fixture_reads_as_components_with_ca_ids_and_a_link_button() {
+        use crate::channel_cards::fixtures as fx;
+        let card = fx::card(crate::answer_contract::ChannelProvider::Discord, "fields");
+        let parts = card_parts(&card).expect("the output holds components");
+        assert_eq!(parts.components[0]["type"], 17, "a container");
+        assert_eq!(
+            fx::collect(&parts.components, "custom_id"),
+            fx::ids(&["0", "1", "2", "3"])
+        );
+        let link = &parts.components[0]["components"][3]["components"][4];
+        assert_eq!(
+            (link["style"].as_u64(), link["url"].as_str()),
+            (Some(5), Some("https://ai.allternit.com"))
+        );
+        assert!(link.get("custom_id").is_none());
+        let confirm = card_parts(&fx::card(
+            crate::answer_contract::ChannelProvider::Discord,
+            "confirm",
+        ))
+        .unwrap();
+        assert_eq!(
+            fx::collect(&confirm.components, "custom_id"),
+            fx::ids(&["y", "x"])
+        );
+    }
 }

@@ -1,0 +1,75 @@
+{
+  "actionMap": {
+    "a0": {
+      "kind": "action",
+      "plan": {
+        "steps": [
+          {
+            "type": "set",
+            "target": "$ca_pending",
+            "valueAST": {
+              "k": "Str",
+              "v": "apply"
+            }
+          }
+        ]
+      }
+    },
+    "a1": {
+      "kind": "action",
+      "plan": {
+        "steps": [
+          {
+            "type": "set",
+            "target": "$ca_pressed",
+            "valueAST": {
+              "k": "Str",
+              "v": "edit"
+            }
+          }
+        ]
+      }
+    },
+    "a2": {
+      "kind": "action",
+      "plan": {
+        "steps": [
+          {
+            "type": "set",
+            "target": "$ca_pressed",
+            "valueAST": {
+              "k": "Str",
+              "v": "later"
+            }
+          }
+        ]
+      }
+    },
+    "a3": {
+      "kind": "action",
+      "plan": {
+        "steps": [
+          {
+            "type": "set",
+            "target": "$ca_pressed",
+            "valueAST": {
+              "k": "Str",
+              "v": "drop"
+            }
+          }
+        ]
+      }
+    },
+    "open": {
+      "kind": "action",
+      "plan": {
+        "steps": [
+          {
+            "type": "open_url",
+            "url": "https://ai.allternit.com"
+          }
+        ]
+      }
+    }
+  }
+}
