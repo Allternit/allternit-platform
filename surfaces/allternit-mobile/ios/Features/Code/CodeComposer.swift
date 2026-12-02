@@ -727,7 +727,7 @@ private struct CodeEnvironmentSheet: View {
                 } else {
                     // The shared device list's rows (Start anywhere D1): same icon and
                     // "Online now" / "Asleep · last seen …" / "Wakes when you send" words.
-                    ForEach(relay.devices) { device in
+                    ForEach(CodeComputers.list(relay.devices)) { device in
                         let shared = StartDeviceRows.row(for: device, presence: startStore.presence[device.id])
                         row(
                             icon: shared.icon,
@@ -762,7 +762,7 @@ private struct CodeEnvironmentSheet: View {
                 row(
                     icon: "plus",
                     title: "Pair or configure runtime…",
-                    subtitle: relay.devices.isEmpty ? (relay.lastError ?? "Cloud environments need a cloud computer or a paired runtime") : nil,
+                    subtitle: CodeComputers.list(relay.devices).isEmpty ? (relay.lastError ?? "Cloud environments need a cloud computer or a paired runtime") : nil,
                     selected: false
                 ) {
                     dismiss()

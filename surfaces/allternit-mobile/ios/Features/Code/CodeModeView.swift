@@ -529,6 +529,7 @@ struct CodeModeView: View {
                 .padding(.top, 28)
                 .padding(.bottom, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .keyboardTapOffPage()
             }
             // What's new sits on its own row right under the top-right capsule.
             .safeAreaInset(edge: .top, spacing: 0) {

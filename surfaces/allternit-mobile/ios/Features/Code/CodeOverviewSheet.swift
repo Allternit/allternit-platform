@@ -550,18 +550,7 @@ struct CodeSessionsOverview: View {
 
     // MARK: Computers
 
-    /// Real machines Code can run on: one row per device id, and never a
-    /// phone (the iPhone in hand is not a computer for Code).
-    private var codeComputers: [RelayRuntimeDevice] {
-        var seen = Set<String>()
-        return relay.devices.filter { device in
-            let platform = (device.platform ?? "").lowercased()
-            let label = "\(device.name) \(device.hostname ?? "")".lowercased()
-            let isPhone = ["ios", "ipados", "iphone", "ipad", "android"].contains(platform)
-                || label.contains("iphone") || label.contains("ipad")
-            return !isPhone && seen.insert(device.id).inserted
-        }
-    }
+    private var codeComputers: [RelayRuntimeDevice] { CodeComputers.list(relay.devices) }
 
     @ViewBuilder
     private var computersSection: some View {
@@ -1018,3 +1007,18 @@ EmptyBox(icon: "clock", title: "No scheduled tasks",
     }
 }
 
+/// The computers Code can run on, shared by the Code overview's Computers
+/// section and the composer's environment sheet ("Runs on"): one row per
+/// device id, and never a phone (the iPhone in hand is not a computer for Code).
+enum CodeComputers {
+    static func list(_ devices: [RelayRuntimeDevice]) -> [RelayRuntimeDevice] {
+        var seen = Set<String>()
+        return devices.filter { device in
+            let platform = (device.platform ?? "").lowercased()
+            let label = "\(device.name) \(device.hostname ?? "")".lowercased()
+            let isPhone = ["ios", "ipados", "iphone", "ipad", "android"].contains(platform)
+                || label.contains("iphone") || label.contains("ipad")
+            return !isPhone && seen.insert(device.id).inserted
+        }
+    }
+}
