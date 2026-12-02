@@ -38,6 +38,8 @@ pub const CARD_URI: &str = "ui://allternit/answer-card";
 pub const SHOW_TOOL: &str = "show_answer_card";
 pub const LIST_TOOL: &str = "list_answer_cards";
 pub const RUN_TOOL: &str = "run_card_action";
+/// The tool-result code `mcp_edge::serve` turns into an HTTP 403 step-up (`scope="connectors:use"`).
+pub const INSUFFICIENT_SCOPE: &str = "insufficient_scope";
 pub const CARD_TOOLS: [&str; 3] = [SHOW_TOOL, LIST_TOOL, RUN_TOOL];
 /// Ready cards listed at once.
 const MAX_LISTED: usize = 25;
@@ -280,7 +282,12 @@ fn find_action(card: &Value, action_id: &str) -> Result<AnswerAction, Value> {
 }
 
 /// A write or an inbox action, after the owner, hash and action checks.
-async fn run_action(store: &dyn AnswerCardStore, user_id: &str, args: &Value) -> Value {
+async fn run_action(
+    store: &dyn AnswerCardStore,
+    user_id: &str,
+    can_act: bool,
+    args: &Value,
+) -> Value {
     let (Some(card_id), Some(action_id)) = (
         args["cardId"].as_str().filter(|c| !c.is_empty()),
         args["actionId"].as_str().filter(|a| !a.is_empty()),
@@ -300,6 +307,13 @@ async fn run_action(store: &dyn AnswerCardStore, user_id: &str, args: &Value) ->
     };
     let op = match (action.kind, action.role) {
         (AnswerActionKind::Mutation, _) => {
+            // A write needs an acting scope; `agents:read` alone only reads cards.
+            if !can_act {
+                return tool_error(
+                    INSUFFICIENT_SCOPE,
+                    "connectors:use is required to run this button",
+                );
+            }
             let Some(seen) = args["contentHash"].as_str().filter(|h| !h.is_empty()) else {
                 return tool_error("hash_required", "A write needs the card's contentHash.");
             };
@@ -364,6 +378,7 @@ async fn run_action(store: &dyn AnswerCardStore, user_id: &str, args: &Value) ->
 pub async fn intercept_tool_call(
     store: &dyn AnswerCardStore,
     user_id: &str,
+    can_act: bool,
     rpc_method: &str,
     id: &Value,
     params: &Value,
@@ -376,7 +391,7 @@ pub async fn intercept_tool_call(
     let result = match tool {
         SHOW_TOOL => show(store, user_id, args).await,
         LIST_TOOL => list(store, user_id).await,
-        RUN_TOOL => run_action(store, user_id, args).await,
+        RUN_TOOL => run_action(store, user_id, can_act, args).await,
         _ => return None,
     };
     Some(mcp_protocol::rpc_ok(id, result))
@@ -662,9 +677,14 @@ mod tests {
     }
 
     async fn call(store: &Fake, user: &str, tool: &str, args: Value) -> Value {
+        call_as(store, user, true, tool, args).await
+    }
+
+    async fn call_as(store: &Fake, user: &str, can_act: bool, tool: &str, args: Value) -> Value {
         intercept_tool_call(
             store,
             user,
+            can_act,
             "tools/call",
             &json!(1),
             &json!({ "name": tool, "arguments": args }),
@@ -830,6 +850,47 @@ mod tests {
             .map(|a| a.2.clone())
             .collect();
         assert_eq!(ops, vec![CardOp::Snooze, CardOp::Dismiss]);
+    }
+
+    #[tokio::test]
+    async fn a_mutation_with_only_agents_read_is_refused_but_reads_and_inbox_actions_still_run() {
+        let store = Fake::new();
+        let r = call_as(
+            &store,
+            "alice",
+            false,
+            RUN_TOOL,
+            json!({ "cardId": "ready:r1", "actionId": "assign", "contentHash": HASH }),
+        )
+        .await;
+        assert_eq!(r["isError"], true);
+        assert_eq!(r["structuredContent"]["code"], INSUFFICIENT_SCOPE);
+        assert!(store.acted.lock().unwrap().is_empty());
+        assert_eq!(
+            call_as(
+                &store,
+                "alice",
+                false,
+                SHOW_TOOL,
+                json!({ "cardId": "ready:r1" })
+            )
+            .await["structuredContent"]["cardId"],
+            "ready:r1"
+        );
+        assert_eq!(
+            call_as(&store, "alice", false, LIST_TOOL, json!({})).await["structuredContent"]
+                ["cards"][0]["cardId"],
+            "ready:r1"
+        );
+        call_as(
+            &store,
+            "alice",
+            false,
+            RUN_TOOL,
+            json!({ "cardId": "ready:r1", "actionId": "later" }),
+        )
+        .await;
+        assert_eq!(store.acted.lock().unwrap()[0].2, CardOp::Snooze);
     }
 
     #[test]

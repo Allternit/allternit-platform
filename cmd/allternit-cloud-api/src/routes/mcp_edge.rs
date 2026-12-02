@@ -190,10 +190,18 @@ fn metadata(target: &Target, base: &str) -> Value {
     json!({
         "resource": target.resource(base),
         "authorization_servers": servers,
-        "scopes_supported": [CLERK_SCOPE],
+        "scopes_supported": scopes_supported(target),
         "bearer_methods_supported": ["header"],
         "resource_name": match target { Target::Bot(_) => "Allternit vendor bot", Target::Agents => "Allternit Agents", Target::Connectors => "Allternit Connectors" }
     })
+}
+
+/// `profile` always; the agents server also lists the acting scope its card writes need.
+fn scopes_supported(target: &Target) -> Vec<&'static str> {
+    match target {
+        Target::Agents => vec![CLERK_SCOPE, AGENTS_SCOPE, CONNECTORS_SCOPE],
+        _ => vec![CLERK_SCOPE],
+    }
 }
 
 fn not_configured() -> Response {
@@ -251,6 +259,20 @@ struct Caller {
     /// An edge access token for a trusted outside issuer: `client` is
     /// `issuer:<iss>`, approved by org consent instead of the owner.
     via_issuer: bool,
+    /// May run writes (answer cards): the token carries `connectors:use`, or it is a
+    /// Clerk `profile` token (the owner approves that client before anything runs).
+    can_act: bool,
+}
+
+/// The 403 for a write under a read-only token, naming the scope to step up to.
+fn scope_step_up(resource: &str, scope: &str) -> Response {
+    let mut resp = refusal(resource, StatusCode::FORBIDDEN, json!({ "error": "insufficient_scope", "scope": scope }), None);
+    let meta = resource_metadata_url(resource);
+    let v = format!("Bearer error=\"insufficient_scope\", error_description=\"{scope} is required\", scope=\"{scope}\", resource_metadata=\"{meta}\"");
+    if let Ok(v) = HeaderValue::from_str(&v) {
+        resp.headers_mut().insert(header::WWW_AUTHENTICATE, v);
+    }
+    resp
 }
 
 /// The 403 for an unapproved client, with where the owner approves it.
@@ -283,7 +305,7 @@ fn check_claims(claims: &Value, target: &Target, base: &str) -> Result<Caller, R
         let (Some(user_id), Some(client)) = (claims.get("sub").and_then(Value::as_str).filter(|s| !s.is_empty()), ["azp", "client_id", "cid"].iter().find_map(|k| claims[k].as_str()).filter(|c| !c.is_empty())) else {
             return Err(invalid("Token has no subject or client"));
         };
-        return Ok(Caller { user_id: user_id.to_string(), client: client.to_string(), needs_approval: true, via_issuer: false });
+        return Ok(Caller { user_id: user_id.to_string(), client: client.to_string(), needs_approval: true, via_issuer: false, can_act: true });
     }
     if !claim_has_audience(claims, &resource) {
         return Err(invalid("Invalid audience"));
@@ -297,7 +319,7 @@ fn check_claims(claims: &Value, target: &Target, base: &str) -> Result<Caller, R
     // Our own edge token (only `EdgeBackend::verify` can produce these claims):
     // its client still needs the org's consent on every call.
     let via_issuer = claims["iss"].as_str() == Some(crate::routes::edge_auth::edge_as_issuer().as_str());
-    Ok(Caller { user_id: user_id.to_string(), client: client_label(claims), needs_approval: via_issuer, via_issuer })
+    Ok(Caller { user_id: user_id.to_string(), client: client_label(claims), needs_approval: via_issuer, via_issuer, can_act: scopes.iter().any(|s| s == CONNECTORS_SCOPE) })
 }
 
 /// The 403 for an outside issuer's member whose org doesn't (or no longer) allow that app here.
@@ -488,7 +510,7 @@ fn project_key_caller(target: &Target, resource: &str, key: &crate::routes::plat
             "This API key is bound to one account; the MCP agents server needs a project-wide key with the 'agents', 'phones', 'mail', 'decisions' or 'inference' scope.",
         ));
     }
-    Ok(Caller { user_id: crate::routes::platform_v1::hosting::runtime_owner(&key.project_id), client: format!("platform-key:{}", key.key_id), needs_approval: false, via_issuer: false })
+    Ok(Caller { user_id: crate::routes::platform_v1::hosting::runtime_owner(&key.project_id), client: format!("platform-key:{}", key.key_id), needs_approval: false, via_issuer: false, can_act: false })
 }
 
 /// Which of the owner's runtimes answered for a bot last time.
@@ -628,7 +650,7 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
         let invalid = |msg: &str| refusal(&resource, StatusCode::UNAUTHORIZED, json!({ "error": "invalid_token", "message": msg }), Some(("invalid_token", "The key is invalid")));
         let Target::Bot(bot) = &target else { return invalid("This key opens one vendor bot only") };
         match backend.verify_cli_key(token, bot).await {
-            Ok(Some((user_id, key_id))) => Caller { user_id, client: format!("cli-key:{key_id}"), needs_approval: false, via_issuer: false },
+            Ok(Some((user_id, key_id))) => Caller { user_id, client: format!("cli-key:{key_id}"), needs_approval: false, via_issuer: false, can_act: false },
             Ok(None) => return invalid("Invalid or revoked key"),
             Err(error) => {
                 tracing::warn!("mcp edge: cli key lookup failed: {error}");
@@ -793,9 +815,12 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
     let cards = backend.answer_cards().filter(|_| super::mcp_edge_apps::serves(target == Target::Agents, &caller.client));
     let hooked = if rpc_method == "tools/call" {
         let card_reply = match cards {
-            Some(store) => super::mcp_edge_answer_cards::intercept_tool_call(store, &caller.user_id, rpc_method, &id, &request["params"]).await,
+            Some(store) => super::mcp_edge_answer_cards::intercept_tool_call(store, &caller.user_id, caller.can_act, rpc_method, &id, &request["params"]).await,
             None => None,
         };
+        if card_reply.as_ref().is_some_and(|r| r["result"]["structuredContent"]["code"] == super::mcp_edge_answer_cards::INSUFFICIENT_SCOPE) {
+            return scope_step_up(&resource, CONNECTORS_SCOPE);
+        }
         let app_reply = match apps.filter(|_| card_reply.is_none()) {
             Some(store) => super::mcp_edge_apps::intercept_tool_call(store, &caller.user_id, rpc_method, &id, &request["params"]).await,
             None => None,
