@@ -308,6 +308,8 @@ internal fun Composer(
     topDeck: (@Composable () -> Unit)? = null,
     /** The deck's Templates button (Bots home opens the templates gallery); null opens the in-place menu. */
     onTemplates: (() -> Unit)? = null,
+    /** Fires when the field goes empty to non-empty and back (the Bots home gallery opens when typing starts). */
+    onTyping: ((Boolean) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -315,6 +317,7 @@ internal fun Composer(
     val prefs = remember { context.getSharedPreferences("allternit_shell", Context.MODE_PRIVATE) }
 
     var text by rememberSaveable { mutableStateOf("") }
+    if (onTyping != null) LaunchedEffect(text.isNotEmpty()) { onTyping(text.isNotEmpty()) }
     var watchSheet by remember { mutableStateOf(false) }
     val attachments = remember { mutableStateListOf<ComposerAttachment>() }
     var focused by remember { mutableStateOf(false) }

@@ -710,9 +710,24 @@ class BotModeStore(private val context: Context) {
 
     fun bot(id: String): BotRecord? = agents.firstOrNull { it.id == id }
     fun isPinned(id: String) = id in pinnedBotIds
-    fun togglePin(id: String) {
+    /** Promote or unpromote (Desktop BotModeStore.pinnedBotIds). Per device, at most [MAX_PROMOTED]; returns the cap message when a 4th is refused. */
+    fun togglePin(id: String): String? {
+        if (id !in pinnedBotIds && pinnedBotIds.size >= MAX_PROMOTED) return PROMOTE_CAP_MESSAGE
         pinnedBotIds = if (id in pinnedBotIds) pinnedBotIds - id else pinnedBotIds + id
         prefs.edit().putString(PINS, pinnedBotIds.joinToString(",")).apply()
+        return null
+    }
+
+    /** Desktop placeBot: drop [id] on slot [slot] (0-2); a filled slot swaps. */
+    fun placePromoted(id: String, slot: Int): String? {
+        val cur = pinnedBotIds.toMutableList()
+        val from = cur.indexOf(id)
+        if (from < 0 && cur.size >= MAX_PROMOTED && slot >= cur.size) return PROMOTE_CAP_MESSAGE
+        if (from >= 0) { val t = cur.getOrNull(slot); if (t != null) { cur[from] = t; cur[slot] = id } else { cur.removeAt(from); cur.add(id) } }
+        else if (slot < cur.size) cur[slot] = id else cur.add(id)
+        pinnedBotIds = cur.take(MAX_PROMOTED)
+        prefs.edit().putString(PINS, pinnedBotIds.joinToString(",")).apply()
+        return null
     }
 
     val waitingCount: Int get() = threads.count { it.group == "waiting" }
@@ -841,6 +856,8 @@ class BotModeStore(private val context: Context) {
 
     companion object {
         private const val PINS = "allternit-bot-mode-pinned"
+        const val MAX_PROMOTED = 3
+        const val PROMOTE_CAP_MESSAGE = "You can promote up to 3 bots. Unpromote one first."
         private const val CANONICAL = "allternit-bot-mode-canonical-chats"
 
         /** iOS BotLaunchpadView.projectTitle: the first line, squeezed, at most 60 characters. */
