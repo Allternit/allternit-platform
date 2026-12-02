@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 2.26.0 (2026-11-29)
+
+2.25.0 (2026-11-28) shipped from this same list without its own entry; 2.26.0 adds the first two lines.
+
+- **Runtimes.** The runtime picker lists Ready runtimes first, and each choice offers only the brains it can run (`gizzi runtime list` shows the same).
+- **Bot templates.** Press `t` in `/bots` to make a bot from an Allternit template, including the engineering templates. Teams are listed, and you start them in the Allternit app. A bot linked to your account shows its report-card line.
+
 - **Updates.** One update notice, driven by a signed release feed. `gizzi update` (same as `gizzi upgrade`) updates by your install method, and `gizzi doctor` shows the method, channel and every other `gizzi` on your PATH. Install scripts read the same feed and always check the sha256.
 - **Models.** The model picker shows Runtime, Brain and Bot layers with an access badge per row, locked and offline rows with the fix, and F2 for recent models. `gizzi models` shows the same. Locks come from the server's picker catalog, also used by the iOS and Android pickers.
 - **Sessions.** `/sessions` lists every live session, including other CLIs' panes, with Enter to attach, `s` to steer and a "needs you" bell. `gizzi spawn <cli> "<prompt>"` starts a session, and `message_agent` works in normal sessions.
