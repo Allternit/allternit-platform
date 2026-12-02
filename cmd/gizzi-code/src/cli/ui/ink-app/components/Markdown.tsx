@@ -8,6 +8,8 @@ import { configureMarked, formatToken } from '../utils/markdown';
 import { stripPromptXMLTags } from '../utils/syntheticMessages.js';
 import { MarkdownTable } from './MarkdownTable';
 import { parseWritingDraft, WritingDraft } from '../tools/LookupTool/WritingDraft';
+import { parseActionCard, transcriptCard } from './answerCardModel';
+import { AnswerCardBox } from './AnswerCardBox';
 // TODO(types): Ansi is still a compiler artifact whose memo-wrapped props
 // don't typecheck; cast to the Props shape it actually accepts at runtime.
 const AnsiView = Ansi as React.ComponentType<{
@@ -119,6 +121,7 @@ function MarkdownBody(t0) {
     };
   for (const token of tokens) {
       // A writing answer card (```openui fence holding a valid writing envelope) draws as a draft block.
+      let card: ReturnType<typeof parseActionCard>;
       const draft = token.type === "code" ? parseWritingDraft((token as Tokens.Code).lang, (token as Tokens.Code).text) : undefined;
       if (token.type === "table") {
         flushNonTableContent();
@@ -126,6 +129,10 @@ function MarkdownBody(t0) {
       } else if (draft) {
         flushNonTableContent();
         elements.push(<WritingDraft key={elements.length} card={draft} />);
+      } else if (token.type === "code" && (card = parseActionCard((token as Tokens.Code).lang, (token as Tokens.Code).text))) {
+        // An openui fence whose envelope carries actions / answerLine / app draws as a box card with its number keys listed.
+        flushNonTableContent();
+        elements.push(<AnswerCardBox key={elements.length} card={transcriptCard(card)} interactive={false} />);
       } else {
         nonTableContent = nonTableContent + formatToken(token, theme, 0, null, null, highlight);
         nonTableContent;
