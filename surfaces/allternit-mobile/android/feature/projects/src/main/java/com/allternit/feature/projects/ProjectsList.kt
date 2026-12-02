@@ -265,6 +265,24 @@ fun ProjectsListScreen(
                         title = { Box(Modifier.height((DockSpec.TOP - 52f + 34f).dp)) },
                     ) {}
                 }
+                if (signedIn) item(key = "hero", span = full) {
+                    ProjectsHybridHero(
+                        start = { title, tpl ->
+                            val mode = modeForTemplate(tpl?.id)
+                            val made = when (mode) {
+                                ProjectMode.Chat -> store.createChat(title, null)
+                                ProjectMode.Code, ProjectMode.Design -> store.createWorkspace(mode, title, null)
+                                ProjectMode.Bot -> store.createBotProject(title, null)
+                            }
+                            made.map { p ->
+                                // The picked built-in template becomes the new project's pad (same save the pad's template list uses).
+                                if (tpl != null) ProjectPadStore(context, ProjectPadStore.scope(p.mode, p.nativeId), p.mode).let { it.save(it.pad.copy(layout = "pad", template = tpl.id, tiles = tpl.tiles), scope) }
+                                open(p, asksForFolder = mode == ProjectMode.Code)
+                            }
+                        },
+                        modifier = gutter,
+                    )
+                }
                 notice?.let { n -> item(key = "notice", span = full) { Text(n, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = gutter.clickable { notice = null }) } }
                 // iOS: small red inline lines, one per failed source, above the grey empty text.
                 if (store.noComputer) item(key = "nocomputer", span = full) {

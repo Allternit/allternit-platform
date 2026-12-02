@@ -309,6 +309,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // the Code home, the tools and the terminal come from :feature:code.
     val codeStore = remember { com.allternit.feature.code.CodeStore(chatBackend) }
     var codeRoute by remember { mutableStateOf<com.allternit.feature.code.CodeRoute?>(null) }
+    // C-H: the composer's usage meter opens the usage card as a sheet (it replaces the Code usage page entry).
+    var codeUsageSheet by remember { mutableStateOf(false) }
     // A blocked Factory pane's push (data.openUrl): the terminal opens in Code; a Factory address opens
     // "On your computer" (the threads overview) with that row (iOS CodeModeView.openLiveTarget).
     LaunchedEffect(launch.nonce) {
@@ -755,7 +757,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onSessions = if (mode == ShellMode.Home) ({ page = ShellPage.AllChats }) else null,
                             codeActions = if (mode == ShellMode.Code) CodeComposerActions(
                                 host = codeHost,
-                                onUsage = { codeRoute = com.allternit.feature.code.CodeRoute.Usage },
+                                onUsage = { codeUsageSheet = true },
                                 onTerminal = { codeRoute = com.allternit.feature.code.CodeRoute.Terminal },
                                 onFiles = { codeRoute = com.allternit.feature.code.CodeRoute.Files },
                                 onComputer = { codeRoute = com.allternit.feature.code.CodeRoute.Computer },
@@ -1052,6 +1054,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 52.dp),
                         )
                     }
+                    if (codeUsageSheet) com.allternit.feature.settings.UsageHybridSheet(onDismiss = { codeUsageSheet = false })
                     codeRoute?.let { r ->
                         Box(Modifier.fillMaxSize().testTag("codeRoute")) {
                             com.allternit.feature.code.CodeRouteScreen(
