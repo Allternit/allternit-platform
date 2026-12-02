@@ -71,10 +71,16 @@ final class BotLiveActivityManager {
         }
         Task { await Self.watchNewActivities() }
         Task { await Self.watchNewTaskActivities() }
+        // Push-to-start tokens never arrive in the Simulator, and iterating
+        // ActivityKit's pushToStartTokenUpdates there aborted the app
+        // (SIGABRT in swift_deallocClassInstance under ActivityKit, 12-01
+        // proof run). Real devices keep watching.
+        #if !targetEnvironment(simulator)
         if #available(iOS 17.2, *) {
             Task { await Self.watchPushToStartTokens() }
             Task { await Self.watchTaskPushToStartTokens() }
         }
+        #endif
     }
 
     /// An activity this process did not request (push-to-start, relaunch).
