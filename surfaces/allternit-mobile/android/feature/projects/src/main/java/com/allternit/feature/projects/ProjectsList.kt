@@ -132,6 +132,10 @@ class ProjectsNav(
     val introStore: IntroSeenStore? = null,
     /** Shell-owned registered backgrounds; the projects module does not depend on shell. */
     val backgroundEditor: @Composable (scope: String) -> Unit = {},
+    /** Opens Settings › Connections (Al's merge card offers it when GitHub is not connected). */
+    val openConnections: (() -> Unit)? = null,
+    /** Opens the Automation hub, where routines and watches live. */
+    val openRoutines: (() -> Unit)? = null,
 )
 
 private enum class ProjectSort(val label: String) { Recent("Recent"), Name("Name"), Created("Created") }

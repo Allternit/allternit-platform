@@ -363,13 +363,13 @@ fun ProjectDetailScreen(
                             when (id) {
                                 "start_thread" -> newChat()
                                 "add_repo" -> folderOpen = true
-                                // No Connections or Routines route in ProjectsNav; Details is the nearest project settings screen.
+                                "weekly_update" -> nav.openRoutines?.invoke() ?: run { detailsOpen = true }
                                 else -> detailsOpen = true
                             }
                         },
                         onChanged = { reloadTick += 1 },
-                        onConnectGithub = { detailsOpen = true },
-                        onOpenRoutines = { detailsOpen = true },
+                        onConnectGithub = { nav.openConnections?.invoke() ?: run { detailsOpen = true } },
+                        onOpenRoutines = { nav.openRoutines?.invoke() ?: run { detailsOpen = true } },
                     ) { t -> t.sessionId?.let { nav.openSession(it, "chat") } }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Threads (${threads.size + serverThreads.size})", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
