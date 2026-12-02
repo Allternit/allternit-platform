@@ -14,7 +14,8 @@
 //!   (the Needs-you inbox) gate the caller, claim the row, then call `adapters::resolve`; a kernel
 //!   refusal reopens the row.
 //! - Kernel inbox: [`write_back`] runs `cowork_routes::decide_from_kernel` (claim, relay to
-//!   gizzi, routed-ask hook), no kernel call.
+//!   gizzi, routed-ask hook), no kernel call; `project:*` rows run
+//!   `project_actions::decide_from_kernel` (merge / watch, Projects G1).
 //! - Closed without a person decision (dismissed, withdrawn by its requester, approved by the
 //!   Floor autopilot): [`unlink`] withdraws it with the reason on the receipt.
 
@@ -158,9 +159,22 @@ pub fn unlink(db: &DbHandle, id: &str, reason: &str) {
 }
 
 /// Kernel inbox resolved a card: decide it like the card does (claim, relay, routed-ask hook).
-/// Never calls the kernel.
+/// Project actions (`source` = `project:*`, Projects G1) run the project action path instead,
+/// so a merge approved here merges exactly as the chat card does. Never calls the kernel.
 pub async fn write_back(state: &Arc<AppState>, id: &str, approve: bool, actor: &str) {
-    if let Err(e) = crate::cowork_routes::decide_from_kernel(state, id, approve, actor).await {
+    let project = state
+        .db
+        .connect()
+        .ok()
+        .and_then(|c| stored(&c, id))
+        .and_then(|(_, source, _)| source)
+        .is_some_and(|s| s.starts_with("project:"));
+    let decided = if project {
+        crate::project_actions::decide_from_kernel(state, id, approve, actor).await
+    } else {
+        crate::cowork_routes::decide_from_kernel(state, id, approve, actor).await
+    };
+    if let Err(e) = decided {
         tracing::warn!(approval = id, error = %e, "cowork approval: kernel decision not written back");
     }
 }

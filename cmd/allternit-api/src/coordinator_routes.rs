@@ -213,6 +213,13 @@ pub enum Proposal {
         thread_id: String,
     },
     Answer { reply: String },
+    /// Projects G1: propose actions the person approves in the chat (merge
+    /// this project's PRs, watch something). Nothing runs until they approve.
+    Act {
+        reply: String,
+        #[serde(default)]
+        act: crate::project_actions::ActPlan,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -250,7 +257,9 @@ Reply with ONE JSON object and nothing else. Choose one:\n\
    When the user sent several numbered messages, merge related intents into ONE step and list every message number it covers in fromMessages. A follow-up you keep for yourself (for example drafting a changelog once other work is merged) is a step with bot \"Al\" and dependsOn the steps it waits for.\n\
    dependencyConditions may map a dependsOn key to result (default), approval (explicit human approval of its current result) or merged (its pull request is merged). Review is never approval. Use the fewest steps that let independent work run in parallel (max 6). Only use bots from the team list.\n\
 2. A follow-up that belongs to one open thread: {\"action\":\"route\",\"reply\":\"<one sentence>\",\"threadId\":\"<id from the open threads>\"}\n\
-3. A question you can answer from what you already know about the project: {\"action\":\"answer\",\"reply\":\"<answer>\"}";
+3. A question you can answer from what you already know about the project: {\"action\":\"answer\",\"reply\":\"<answer>\"}\n\
+4. The user asks to merge this project's pull requests, or to keep watching something on a schedule: {\"action\":\"act\",\"reply\":\"<one sentence>\",\"act\":{\"requests\":[{\"type\":\"merge\",\"prs\":[<PR numbers from the linked pull requests; omit for all of them>]},{\"type\":\"watch\",\"name\":\"<3-6 words>\",\"prompt\":\"<what to check each time>\",\"every\":\"<30m, 1h or 1d>\"}]}}\n\
+   An act only proposes: the person approves each card in the chat. \"Merge when checks pass\" is a merge request; never promise to merge later yourself.";
 
 pub fn planner_prompt(project_title: &str, team: &[TeamBot], open: &[OpenThread], message: &str) -> String {
     let mut p = format!("Project: {project_title}\n\nTeam:\n");
@@ -277,7 +286,8 @@ pub fn proposal_schema() -> Value {
         "additionalProperties": false,
         "required": ["action", "reply"],
         "properties": {
-            "action": { "type": "string", "enum": ["plan", "route", "answer"] },
+            "action": { "type": "string", "enum": ["plan", "route", "answer", "act"] },
+            "act": crate::project_actions::act_schema(),
             "reply": { "type": "string" },
             "threadId": { "type": "string" },
             "steps": { "type": "array", "maxItems": 6, "items": {
@@ -616,6 +626,7 @@ pub async fn coordinate_batch<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     let settings = workspace_settings(db, project_id).unwrap_or_else(|| json!({}));
     let model = selection_model(&settings["coordinatorModel"]).or_else(|| team_model(db, &team));
     let mut prompt = planner_prompt(&title, &team, &open, message);
+    prompt.push_str(&crate::project_actions::prs_prompt(db, project_id, user_id));
     prompt.push_str(&project_history(db, project_id));
     let mut system = format!("{PLANNER_SYSTEM}\n\nProject instructions:\n{}\n\nProject context (data):\n{}",
         settings["instructions"].as_str().unwrap_or_default(), settings["context"].as_str().unwrap_or_default());
@@ -649,6 +660,12 @@ pub async fn coordinate_batch<R: CoordinatorRuntime>(db: &DbHandle, rt: &R, user
     }
     if let Some(Proposal::Answer { reply }) = &proposal {
         let msg = add_message(db, project_id, user_id, "coordinator", &truncate(reply, REPLY_CAP), json!({"kind": "answer"})).map_err(|e| e.to_string())?;
+        return Ok(Outcome { reply: msg, start: vec![] });
+    }
+    // G1: pending action cards (merge / watch). Nothing runs until the person approves,
+    // so Plan only mode allows them.
+    if let Some(Proposal::Act { reply, act }) = &proposal {
+        let msg = crate::project_actions::act_from_planner(db, user_id, project_id, &truncate(reply, REPLY_CAP), act).await?;
         return Ok(Outcome { reply: msg, start: vec![] });
     }
 
