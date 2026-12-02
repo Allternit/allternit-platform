@@ -2795,6 +2795,31 @@ async fn decide_approval(
                 .into_response()
         }
     };
+    // Project actions (Projects G1, `source` = `project:*`) run only through their own
+    // person-gated routes or the kernel inbox; a plain close here would skip the merge path.
+    let project_action = state
+        .db
+        .connect()
+        .ok()
+        .and_then(|c| {
+            c.query_row(
+                "SELECT source FROM cowork_approvals WHERE id = ?1",
+                params![approval_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .flatten()
+        })
+        .is_some_and(|s| s.starts_with("project:"));
+    if project_action {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "decide_in_project", "message": "Approve or deny this in the project chat."})),
+        )
+            .into_response();
+    }
 
     let decision_label = match outcome {
         ApprovalOutcome::Approved => "approved",
