@@ -1049,7 +1049,7 @@ export type PrRef = { repo: string; number: number; url?: string; state: string;
 export type CoordinatorMessage = {
   id: string
   projectId?: string
-  role: "user" | "al"
+  role: "user" | "coordinator" | "al"
   kind: "text" | "fanout" | "synthesis" | "working" | "greeting" | "action" | "watch" | string
   text?: string
   payload?: any
