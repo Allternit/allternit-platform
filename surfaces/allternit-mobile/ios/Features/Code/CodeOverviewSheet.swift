@@ -550,14 +550,27 @@ struct CodeSessionsOverview: View {
 
     // MARK: Computers
 
+    /// Real machines Code can run on: one row per device id, and never a
+    /// phone (the iPhone in hand is not a computer for Code).
+    private var codeComputers: [RelayRuntimeDevice] {
+        var seen = Set<String>()
+        return relay.devices.filter { device in
+            let platform = (device.platform ?? "").lowercased()
+            let label = "\(device.name) \(device.hostname ?? "")".lowercased()
+            let isPhone = ["ios", "ipados", "iphone", "ipad", "android"].contains(platform)
+                || label.contains("iphone") || label.contains("ipad")
+            return !isPhone && seen.insert(device.id).inserted
+        }
+    }
+
     @ViewBuilder
     private var computersSection: some View {
         Section {
-            if relay.devices.isEmpty {
+            if codeComputers.isEmpty {
                 FriendlyInlineStateView(title: "No computers yet", actionTitle: "Connect", action: { sheet = .connect }, art: .connectScene)
                 .plainCodeRow()
             } else {
-                ForEach(relay.devices) { device in
+                ForEach(codeComputers) { device in
                     computerRow(device)
                 }
             }

@@ -456,7 +456,7 @@ struct CodeModeView: View {
         if let prompt = thread?.initialPrompt, !prompt.isEmpty {
             return prompt.prefix(1).uppercased() + prompt.dropFirst()
         }
-        return "New thread"
+        return "New session"
     }
 
     /// The session's panes (pane-manager `CODE_PANE_STRIP` plus the session

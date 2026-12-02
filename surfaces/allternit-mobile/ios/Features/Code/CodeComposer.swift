@@ -108,7 +108,12 @@ struct CodeLaunchComposer: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(dictation.isRecording ? "Stop voice input" : "Start voice mode")
                     // Play shows before typing starts and while a turn runs, never over a draft.
+                    // Play lives in the + sheet now; the button stays mounted, hidden.
                     WaitingGamesPlayButton(busy: isRunning, anytime: true, hidden: !trimmed.isEmpty)
+                        .opacity(0)
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     if isRunning, trimmed.isEmpty, let onStop {
                         Button(action: onStop) {
                             Image(systemName: "stop.fill")

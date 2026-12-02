@@ -72,7 +72,7 @@ struct SessionOverviewView: View {
 
     private var newLabel: String {
         switch mode {
-        case .code: return "New thread"
+        case .code: return "New session"
         case .aci: return "New session"
         case .home, .bots: return "New chat"
         }
