@@ -163,9 +163,15 @@ extension View {
 /// (spring about 0.25 s), the rows fade and un-blur in, and it shrinks back
 /// on close. Clear surface, no blur behind the page; a tap outside closes it.
 ///
-/// Place it as an overlay on the screen's ZStack, top-trailing, so the button
-/// lands where the nav bar's trailing item is (the toolbar keeps an empty
-/// 44 pt slot). Hide it while the top search is open.
+/// Place it as an overlay on the screen's ZStack, top-trailing. Hide it while
+/// the top search is open.
+///
+/// Header capsule pages (night N4, N8) put `PhoneFilterSlotButton` in the
+/// capsule's Filter slot and pass `inHeader: true`: the menu then draws no
+/// button of its own (one shared capsule background, no circle in or beside
+/// it) and drops from the capsule, right-aligned to its trailing edge,
+/// under the header row, so it never covers the title. Without `inHeader`
+/// the old behaviour stays: a round button that grows into the menu.
 /// `activeIcon` (SF Symbol) shows on the coral fill when a Type is picked;
 /// `dot` adds the small accent dot (Who is not All).
 struct PhoneFilterMenu<Content: View>: View {
@@ -178,6 +184,12 @@ struct PhoneFilterMenu<Content: View>: View {
     /// Extra room right of the button: a View button sits there in the
     /// header capsule (Search · Filter · View).
     var trailingOffset: CGFloat = 0
+    /// The Filter button is `PhoneFilterSlotButton` inside the header capsule.
+    var inHeader: Bool = false
+    /// `inHeader`: the capsule's trailing inset from the screen edge, and the
+    /// menu's top below the overlay's top (under the header row).
+    var headerTrailing: CGFloat = 16
+    var headerDrop: CGFloat = PhoneHeaderMetrics.barHeight + 8
     @ViewBuilder var content: () -> Content
 
     @State private var contentHeight: CGFloat = 320
@@ -199,8 +211,18 @@ struct PhoneFilterMenu<Content: View>: View {
                     .onTapGesture { close() }
                     .accessibilityHidden(true)
             }
-            shape
-                .padding(.trailing, 14 + trailingOffset)
+            if inHeader {
+                // Drops from the capsule: grows from its trailing end, under the row.
+                shape
+                    .opacity(open ? 1 : 0)
+                    .allowsHitTesting(open)
+                    .accessibilityHidden(!open)
+                    .padding(.top, open || reduceMotion ? headerDrop : headerDrop - 12)
+                    .padding(.trailing, headerTrailing)
+            } else {
+                shape
+                    .padding(.trailing, 14 + trailingOffset)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .animation(morph, value: open)
@@ -209,7 +231,7 @@ struct PhoneFilterMenu<Content: View>: View {
     private var shape: some View {
         let w = open ? menuWidth : button
         let h = open ? menuHeight : button
-        let coral = activeIcon != nil && !open
+        let coral = activeIcon != nil && !open && !inHeader
         return ZStack(alignment: .topTrailing) {
             // Sized to the visible shape. Left to fill the ZStack it took the
             // full menu size (the rows below are always laid out at
@@ -239,26 +261,28 @@ struct PhoneFilterMenu<Content: View>: View {
             .allowsHitTesting(open)
             .accessibilityHidden(!open)
 
-            Button {
-                Haptics.light()
-                open.toggle()
-            } label: {
-                Image(systemName: activeIcon ?? "slider.horizontal.3")
-                    .font(.system(size: 17, weight: activeIcon == nil ? .regular : .semibold))
-                    .foregroundColor(activeIcon != nil ? .white : Color("TextPrimary"))
-                    .frame(width: button, height: button)
-                    .overlay(alignment: .topTrailing) {
-                        if dot && activeIcon == nil { PhoneRoundDot().offset(x: -9, y: 9) }
-                        else if dot { Circle().fill(.white).frame(width: 7, height: 7).offset(x: -8, y: 8) }
-                    }
-                    .contentShape(Circle())
+            if !inHeader {
+                Button {
+                    Haptics.light()
+                    open.toggle()
+                } label: {
+                    Image(systemName: activeIcon ?? "slider.horizontal.3")
+                        .font(.system(size: 17, weight: activeIcon == nil ? .regular : .semibold))
+                        .foregroundColor(activeIcon != nil ? .white : Color("TextPrimary"))
+                        .frame(width: button, height: button)
+                        .overlay(alignment: .topTrailing) {
+                            if dot && activeIcon == nil { PhoneRoundDot().offset(x: -9, y: 9) }
+                            else if dot { Circle().fill(.white).frame(width: 7, height: 7).offset(x: -8, y: 8) }
+                        }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .opacity(open ? 0 : 1)
+                .allowsHitTesting(!open)
+                .accessibilityLabel(accessibilityLabelText)
+                .accessibilityHint("Opens the filter menu")
+                .accessibilityIdentifier("phoneFilterButton")
             }
-            .buttonStyle(.plain)
-            .opacity(open ? 0 : 1)
-            .allowsHitTesting(!open)
-            .accessibilityLabel(accessibilityLabelText)
-            .accessibilityHint("Opens the filter menu")
-            .accessibilityIdentifier("phoneFilterButton")
         }
         .frame(width: w, height: h, alignment: .topTrailing)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -267,6 +291,40 @@ struct PhoneFilterMenu<Content: View>: View {
     }
 
     private func close() { Haptics.light(); open = false }
+}
+
+/// The Filter icon in a header capsule's middle slot (Search · Filter · View),
+/// for a `PhoneFilterMenu(inHeader: true)`. Flat like the capsule's other
+/// icons: no circle of its own. A picked Type shows its icon; any active
+/// filter shows the accent dot.
+struct PhoneFilterSlotButton: View {
+    @Binding var open: Bool
+    var activeIcon: String? = nil
+    var dot: Bool = false
+    var accessibilityLabelText = "Filter"
+    /// 44 in a toolbar capsule, `PhoneHeaderMetrics.capsuleIcon` in `PhoneHeaderCapsule`.
+    var width: CGFloat = 44
+
+    var body: some View {
+        Button {
+            Haptics.light()
+            open.toggle()
+        } label: {
+            Image(systemName: activeIcon ?? "slider.horizontal.3")
+                .font(.system(size: 17, weight: activeIcon == nil ? .regular : .semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .frame(width: width, height: PhoneHeaderMetrics.barHeight)
+                .overlay(alignment: .topTrailing) {
+                    if dot || activeIcon != nil { PhoneRoundDot().offset(x: -7, y: 9) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabelText)
+        .accessibilityValue(dot || activeIcon != nil ? "On" : "")
+        .accessibilityHint("Opens the filter menu")
+        .accessibilityIdentifier("phoneFilterButton")
+    }
 }
 
 private struct PhoneFilterHeightKey: PreferenceKey {

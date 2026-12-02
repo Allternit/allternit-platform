@@ -281,12 +281,13 @@ struct CodeSessionsOverview: View {
         }
         .overlay {
             if !searchOpen {
+                // Drops from the capsule (12 pt inset), right-aligned, under
+                // the header row: never over the block title (night N8).
                 PhoneFilterMenu(open: $filterOpen, activeIcon: filterIcon(filter), accessibilityLabelText: "Filter code sessions",
-                                trailingOffset: PhoneHeaderMetrics.capsuleIcon + 2) {
+                                inHeader: true, headerTrailing: 12) {
                     filterMenuRows(counts: result.counts)
                 }
                 .padding(.top, 8)
-                .padding(.trailing, -2)
             }
         }
         // Poll the computer's terminals only while this screen is up and the
@@ -388,12 +389,9 @@ struct CodeSessionsOverview: View {
         return name.isEmpty ? "On your computer" : "On \(name)"
     }
 
-    /// Back, then plain search and an empty 44 pt slot: the Filter button is
-    /// the overlay on the screen so its menu can grow out of it (as on
-    /// Artifacts).
     /// Batch 2 standard header: ‹ back, then the capsule Search · Filter ·
-    /// View. The Filter slot is empty: the `PhoneFilterMenu` overlay sits on
-    /// it so its menu can grow out of the button.
+    /// View. Filter is a flat capsule icon; its menu is the `PhoneFilterMenu`
+    /// overlay, which drops from the capsule under this row.
     private var header: some View {
         HStack(spacing: 8) {
             CodeGlassRoundButton(icon: "chevron.left", label: "Back to Code", action: onClose)
@@ -403,7 +401,9 @@ struct CodeSessionsOverview: View {
                     filterOpen = false
                     searching = true
                 }
-                Color.clear.frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                PhoneFilterSlotButton(open: $filterOpen, activeIcon: filterIcon(filter),
+                                      accessibilityLabelText: "Filter code sessions",
+                                      width: PhoneHeaderMetrics.capsuleIcon)
                 PhoneViewButton(raw: $layoutRaw, fallback: .list)
             }
         }
