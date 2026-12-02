@@ -217,6 +217,9 @@ internal data class ReadyCounts(val count: Int, val newestSeq: Int, val seenSeq:
 internal data class ReadyInbox(val items: List<InboxItem>, val counts: ReadyCounts)
 
 /** The ready scan's calls on the user's runtime. Every failure is a quiet "nothing": an older runtime has no ready scope. */
+/** What an inbox approve answered: [failure] null = done, else the plain reason; [answerLine] is `result.answerLine`. */
+internal class ApproveOutcome(val failure: String?, val answerLine: String? = null)
+
 internal class ReadyApi(private val backend: ChatBackend) {
     /** The scan's drafts, or null (older runtime, no computer, or any error): the new chat then shows nothing. */
     suspend fun fetch(): ReadyInbox? {
@@ -229,11 +232,21 @@ internal class ReadyApi(private val backend: ChatBackend) {
         backend.runtimeJson("POST", "/api/v1/inbox/ready/seen", buildJsonObject { put("seq", seq) }.toString())
     }
 
-    /** Approve pinned by the content hash; a 409 means the item changed since it was drafted. Null = done, else the plain reason. */
-    suspend fun approve(id: String, contentHash: String?): String? = post(id, "approve", buildJsonObject {
-        put("surface", "app")
-        contentHash?.takeIf { it.isNotEmpty() }?.let { put("contentHash", it) }
-    }, conflict = "That changed since it was drafted. Skip it for now.")
+    /**
+     * Approve pinned by the content hash; a 409 means the item changed since it was drafted. [ApproveOutcome.failure]
+     * null = done, else the plain reason; [ApproveOutcome.answerLine] is the response's `result.answerLine`, if any.
+     */
+    suspend fun approve(id: String, contentHash: String?): ApproveOutcome {
+        val body = buildJsonObject {
+            put("surface", "app")
+            contentHash?.takeIf { it.isNotEmpty() }?.let { put("contentHash", it) }
+        }
+        val escaped = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+        val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString())
+        val line = ((r as? RuntimeCall.Ok)?.body as? JsonObject)?.let { it["result"] as? JsonObject }
+            ?.let { (it["answerLine"] as? JsonPrimitive)?.contentOrNull }?.trim()?.takeIf { it.isNotEmpty() }
+        return ApproveOutcome(failureOf(r, "That changed since it was drafted. Skip it for now."), line)
+    }
 
     suspend fun snooze(id: String): String? = post(id, "snooze", buildJsonObject { put("minutes", 60) })
 
@@ -242,7 +255,11 @@ internal class ReadyApi(private val backend: ChatBackend) {
     /** `POST /api/v1/inbox/:id/:verb`. A 404 means it was handled elsewhere: not a failure. */
     private suspend fun post(id: String, verb: String, body: JsonObject, conflict: String? = null): String? {
         val escaped = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
-        return when (val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/$verb", body.toString())) {
+        return failureOf(backend.runtimeJson("POST", "/api/v1/inbox/$escaped/$verb", body.toString()), conflict)
+    }
+
+    private fun failureOf(r: RuntimeCall, conflict: String?): String? {
+        return when (r) {
             is RuntimeCall.Ok -> null
             is RuntimeCall.Http -> when {
                 r.status == 404 -> null
@@ -304,9 +321,10 @@ internal class InboxStore(internal val backend: ChatBackend) {
             }
         },
         approve = { action ->
-            val failure = ready.approve(item.id, action.contentHash ?: item.contentHash)
-            if (failure != null) throw IllegalStateException(failure)
+            val out = ready.approve(item.id, action.contentHash ?: item.contentHash)
+            if (out.failure != null) throw IllegalStateException(out.failure)
             removeLocally(item.id)
+            out.answerLine
         },
     )
     var items by mutableStateOf<List<InboxItem>>(emptyList())

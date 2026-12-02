@@ -36,7 +36,7 @@ class ReadySequenceTest {
         scope = scope,
         fetch = { inbox },
         markSeen = { calls.seen += it },
-        approve = { id, hash -> calls.approved += id to hash; calls.approveFailure },
+        approve = { id, hash -> calls.approved += id to hash; ApproveOutcome(calls.approveFailure) },
         snooze = { null },
         dismiss = { null },
         onGlide = { a, s -> calls.glides += a to s },

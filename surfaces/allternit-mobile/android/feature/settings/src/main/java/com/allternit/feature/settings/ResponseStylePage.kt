@@ -190,8 +190,8 @@ private fun ResponseStyleBody(host: SettingsHost, initialStyle: String, initialI
 // MARK: - Prepare things for me (Ready for you scan, OpenUI channels step 23)
 
 /**
- * `ready_scan_enabled` on the computer's runtime (`GET/PUT /api/v1/settings/runtime`). The row stays hidden when the
- * runtime has no such setting (404 / 503), there is no computer, or the call fails (iOS ResponseStyleSettingsPage).
+ * `ready_scan_enabled` on the computer's runtime (`GET/PUT /api/v1/runtime/settings`). The row stays hidden when the
+ * runtime has no such setting (404 / 503) or says `ready_scan_available` is false, there is no computer, or the call fails (iOS ResponseStyleSettingsPage).
  */
 @Composable
 private fun PrepareThingsRow(host: SettingsHost) {
@@ -200,10 +200,12 @@ private fun PrepareThingsRow(host: SettingsHost) {
     val signedIn = host.account != null
     LaunchedEffect(signedIn) {
         if (!signedIn) return@LaunchedEffect
-        val r = host.backend.runtimeJson("GET", "/api/v1/settings/runtime")
+        val r = host.backend.runtimeJson("GET", "/api/v1/runtime/settings")
         enabled = (r as? com.allternit.feature.chat.RuntimeCall.Ok)?.let { ok ->
-            // On unless the runtime says off.
-            ((ok.body as? JsonObject)?.get("ready_scan_enabled") as? JsonPrimitive)?.booleanOrNull ?: true
+            val body = ok.body as? JsonObject
+            // Hidden when the runtime says the scan is not available; otherwise on unless it says off.
+            if ((body?.get("ready_scan_available") as? JsonPrimitive)?.booleanOrNull == false) null
+            else (body?.get("ready_scan_enabled") as? JsonPrimitive)?.booleanOrNull ?: true
         }
     }
     val on = enabled ?: return
@@ -216,7 +218,7 @@ private fun PrepareThingsRow(host: SettingsHost) {
                 val before = on
                 enabled = next
                 scope.launch {
-                    val r = host.backend.runtimeJson("PUT", "/api/v1/settings/runtime", buildJsonObject { put("ready_scan_enabled", next) }.toString())
+                    val r = host.backend.runtimeJson("PUT", "/api/v1/runtime/settings", buildJsonObject { put("ready_scan_enabled", next) }.toString())
                     if (r !is com.allternit.feature.chat.RuntimeCall.Ok) enabled = before
                 }
             },

@@ -113,8 +113,8 @@ internal class ReadySequenceModel(
     private val scope: CoroutineScope,
     private val fetch: suspend () -> ReadyInbox?,
     private val markSeen: suspend (Int) -> Unit,
-    /** (id, contentHash) -> null when done, else the plain reason (a 409 reads "changed since drafted"). */
-    private val approve: suspend (String, String?) -> String?,
+    /** (id, contentHash) -> failure null when done, else the plain reason (a 409 reads "changed since drafted"). */
+    private val approve: suspend (String, String?) -> ApproveOutcome,
     private val snooze: suspend (String) -> String?,
     private val dismiss: suspend (String) -> String?,
     /** Fires once per sequence, as it starts to glide home. */
@@ -177,7 +177,7 @@ internal class ReadySequenceModel(
         busy = true
         error = null
         try {
-            val failure = approve(current.id, current.contentHash)
+            val failure = approve(current.id, current.contentHash).failure
             // A 409 = the item changed since it was drafted; say so and let the person skip it.
             if (failure != null) error = failure else cardAnswered(index, settle = false)
         } finally {
@@ -258,9 +258,10 @@ internal class ReadySequenceModel(
         val from = index
         return AnswerCardHooks(
             approve = { action ->
-                val failure = approve(current.id, action.contentHash ?: current.contentHash)
-                if (failure != null) throw IllegalStateException(failure)
+                val out = approve(current.id, action.contentHash ?: current.contentHash)
+                if (out.failure != null) throw IllegalStateException(out.failure)
                 cardAnswered(from)
+                out.answerLine
             },
             onInbox = { action ->
                 scope.launch {
