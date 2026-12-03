@@ -95,6 +95,8 @@ internal fun MessageRow(
     editedVersions: List<MessageBranch>,
     backend: ChatBackend,
     actions: RowActions,
+    /** runtime session id -> the anchor key (`messageId:rcN`) of its newest anchor; earlier anchors draw collapsed. */
+    runtimeLatest: Map<String, String> = emptyMap(),
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -228,6 +230,10 @@ internal fun MessageRow(
                 }
                 message.error?.let {
                     ChatErrorCard(it, actions.onChooseModel, { actions.onRetry(message.id) }, actions.availableErrorActions, { a -> actions.onErrorAction(message.id, a) }, { chatgpt -> if (chatgpt) actions.onConnect("chatgpt") else actions.onOpenConnections() })
+                }
+                if (!isUser) message.runtimeCards.forEachIndexed { i, rsId ->
+                    val anchorKey = "${message.id}:rc$i"
+                    RuntimeCardPart(rsId, anchorKey, latest = runtimeLatest[rsId] == anchorKey, backend = backend)
                 }
                 message.artifacts.forEach { a -> ArtifactChip(a, actions.onOpenArtifact) }
                 if (!isUser && !message.isStreaming && message.error == null && message.role == "assistant") {

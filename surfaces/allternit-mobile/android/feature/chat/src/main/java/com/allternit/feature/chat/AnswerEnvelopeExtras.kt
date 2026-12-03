@@ -21,6 +21,8 @@ data class AnswerAppRegion(
     val toolName: String? = null,
     val toolInput: JsonObject? = null,
     val height: Double? = null,
+    /** First-party cards only: the runtime id whose logo draws in the header. */
+    val logoKey: String? = null,
 )
 
 /** One foot button (`actions[n]`). [contentHash] is set by the runtime when it stages the write, never by the model. */

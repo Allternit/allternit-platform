@@ -254,6 +254,8 @@ data class MessageRecord(
     val voiceSummary: com.allternit.feature.chat.voice.VoiceSummary? = null,
     /** Memories the reply used or changed (`metadata.memoryRefs`), for the "Used memory (n)" chip. Empty for user rows. */
     val memoryRefs: List<MemoryRef> = emptyList(),
+    /** Persisted `runtime_card` anchor parts, in order: the runtime session ids (contract D-g). */
+    val runtimeCards: List<String> = emptyList(),
 ) {
     /** Folds an engine picture (`tool-call://<id>` file part) onto its call; false when no such call is here yet. */
     fun attachToolImage(sourceUri: String?, url: String?, mime: String?): MessageRecord? {
@@ -334,6 +336,7 @@ data class MessageRecord(
                 val ext = title.substringAfterLast('.', "").lowercase().ifEmpty { "text" }
                 ArtifactRecord("${record.id}-$title-${url.orEmpty()}", ext, title, url, null)
             }
+            val runtimeCards = parts.filter { it.str("type") == "runtime_card" }.mapNotNull { it.str("runtimeSessionId")?.takeIf { id -> id.isNotBlank() } }
             return MessageRecord(
                 id = record.id,
                 role = record.role,
@@ -344,6 +347,7 @@ data class MessageRecord(
                 attachmentNames = if (record.role == "user") artifacts.map { it.title } else emptyList(),
                 createdAt = parseMillis(record.timestamp) ?: System.currentTimeMillis(),
                 memoryRefs = if (record.role == "user") emptyList() else (record.metadata as? JsonObject)?.let { MemoryRef.parseAll(it["memoryRefs"] ?: it["memory_refs"]) }.orEmpty(),
+                runtimeCards = if (record.role == "user") emptyList() else runtimeCards,
             )
         }
 

@@ -316,6 +316,13 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // the Code home, the tools and the terminal come from :feature:code.
     val codeStore = remember { com.allternit.feature.code.CodeStore(chatBackend) }
     var codeRoute by remember { mutableStateOf<com.allternit.feature.code.CodeRoute?>(null) }
+    // A runtime card's `allternit://code/terminal/<id>` link: attach the Code terminal to that session and switch to Code.
+    val openCodeTerminal: (String) -> Unit = { terminalId ->
+        mode = ShellMode.Code
+        ShellModePrefs.save(context, ShellMode.Code)
+        page = ShellPage.Home
+        codeStore.openTerminal(terminalId, "Terminal") { codeRoute = it }
+    }
     // C-H: the composer's usage meter opens the usage card as a sheet (it replaces the Code usage page entry).
     var codeUsageSheet by remember { mutableStateOf(false) }
     // A blocked Factory pane's push (data.openUrl): the terminal opens in Code; a Factory address opens
@@ -747,6 +754,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onStartArtifact = startArtifact,
                             onPickPdf = onPickPdf,
                             onOpenArtifactId = openArtifactId,
+                            onOpenTerminal = openCodeTerminal,
                             attachmentUploads = homeUploads,
                             onStageAttachment = { a, modelId -> stageComposerAttachment(chat, a, modelId) },
                             onRemoveAttachment = chat::removeAttachment,
@@ -798,6 +806,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onStartArtifact = startArtifact,
                             onPickPdf = onPickPdf,
                             onOpenArtifactId = openArtifactId,
+                            onOpenTerminal = openCodeTerminal,
                             onOpenArtifact = { a ->
                                 page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = current)
                             },
