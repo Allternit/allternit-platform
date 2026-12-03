@@ -1,0 +1,8 @@
+Allternit Marketing plugin.
+Adapted from Anthropic's marketing plugin, Apache-2.0 (https://github.com/anthropics/knowledge-work-plugins).
+Changes: rewritten for Gizzi and the Allternit voice; removed product-specific
+references, the bundled connector list and the CONNECTORS file; replaced tool
+placeholders with plain "connected app" wording; added Allternit rules (no
+promised rankings, sales, ad results, reviews or deliverability; product claims
+need the user's verification; benchmarks are ranges, not targets) and a
+check-before-sending section to every skill and command.

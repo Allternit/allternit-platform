@@ -1,0 +1,16 @@
+{
+  "id": "allternit-marketing",
+  "name": "allternit-marketing",
+  "displayName": "Marketing",
+  "description": "Draft content, plan campaigns, keep brand voice consistent, brief on competitors and report on channel performance, without promising results.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit, adapted from Anthropic (Apache-2.0)"
+  },
+  "licence": "Apache-2.0",
+  "origin": "adapted",
+  "defaultOn": true,
+  "category": "marketing",
+  "keywords": ["content", "campaigns", "brand-voice", "seo", "email", "analytics"],
+  "reviewGate": false
+}
