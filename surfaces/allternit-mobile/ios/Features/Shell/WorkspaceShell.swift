@@ -55,6 +55,24 @@ struct MainWorkspaceView: View {
         shellBody
             // 409 compute_required from any agent route opens the gate.
             .sheet(isPresented: $computeGate.showGateSheet) { ComputeGateSheet() }
+            // New pill → Incognito (kept off shellBody's long chain so it type-checks in time).
+            .onReceive(NotificationCenter.default.publisher(for: .composerNewIncognito)) { _ in openIncognito() }
+    }
+
+    /// New pill → Incognito: a private chat (Home) or a private thread
+    /// with the main bot (Bots), like web NewOrb `startIncognitoThread`.
+    private func openIncognito() {
+        switch modeStore.shellMode {
+        case .home:
+            selectedSessionId = nil
+            modeStore.selectBarItem(.chats)
+            NotificationCenter.default.post(name: .shellNewIncognitoChat, object: nil)
+        case .bots:
+            modeStore.selectBarItem(.agents)
+            hubBots.pendingIncognitoThread = true
+        case .code, .aci:
+            break
+        }
     }
 
     private var shellBody: some View {
@@ -134,21 +152,6 @@ struct MainWorkspaceView: View {
                 hubBots.pendingNewThread = true
             case .code, .aci:
                 break // Their live hosts reset their own session, even if selection is already nil.
-            }
-        }
-        // New pill → Incognito: a private chat (Home) or a private thread
-        // with the main bot (Bots), like web NewOrb `startIncognitoThread`.
-        .onReceive(NotificationCenter.default.publisher(for: .composerNewIncognito)) { _ in
-            switch modeStore.shellMode {
-            case .home:
-                selectedSessionId = nil
-                modeStore.selectBarItem(.chats)
-                NotificationCenter.default.post(name: .shellNewIncognitoChat, object: nil)
-            case .bots:
-                modeStore.selectBarItem(.agents)
-                hubBots.pendingIncognitoThread = true
-            case .code, .aci:
-                break
             }
         }
         .onChange(of: isSidebarOpen) { _, open in
