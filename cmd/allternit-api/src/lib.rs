@@ -463,6 +463,10 @@ pub mod sandbox_template_routes;
 pub mod scim_routes;
 pub mod skills_routes;
 pub mod skill_catalog_install;
+// Plugin Catalog (`GET /api/v1/catalog`), embedded from the repo's catalog/ folder.
+pub mod catalog_routes;
+// Catalog plugins on/off for Gizzi (local `allternit` marketplace + enabledPlugins).
+pub mod plugin_catalog_install;
 pub mod agent_capability_import;
 pub mod server_tool_routes;
 pub mod session_memory_service;
