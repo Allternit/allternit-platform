@@ -257,6 +257,9 @@ struct HistorySidebarView: View {
     @State private var isConnectorsPresented = false
     /// "Continue CLI session": the surface the picked-up session opens in.
     @State private var cliPickerSurface: CLIPickerSurface? = nil
+    /// Coding-agent sessions running outside Allternit on the user's computer (Code mode's "On this computer" group).
+    @State private var liveSessions = TerminalSessionsStore()
+    @State private var liveSheetSession: LiveSession? = nil
     @ObservedObject private var phones = BotPhonesStore.shared
 
     struct CLIPickerSurface: Identifiable {
@@ -336,6 +339,20 @@ struct HistorySidebarView: View {
         }
         .sheet(isPresented: $isConnectorsPresented) {
             ConnectorsListView()
+        }
+        .sheet(item: $liveSheetSession) { session in
+            // Same card and actions as the Sessions overview: Move here (confirms), Open a copy, New session here, steer.
+            ScrollView {
+                OnYourComputerRow(session: session, store: liveSessions, layout: .grid) { _, _ in
+                    // The terminal itself opens from the Sessions overview.
+                    liveSheetSession = nil
+                    closeDrawer()
+                    NotificationCenter.default.post(name: .shellOpenOverview, object: nil)
+                }
+                .padding(16)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(item: $cliPickerSurface) { picker in
             NativeSessionPickerSheet(surface: picker.id) { sessionId in
@@ -536,6 +553,8 @@ struct HistorySidebarView: View {
             recentsLabel
             recentsContent
 
+            if modeStore.shellMode == .code { onThisComputerGroup }
+
             // Room for the floating footer.
             Color.clear.frame(height: 84).drawerRow()
         }
@@ -544,6 +563,49 @@ struct HistorySidebarView: View {
         .environment(\.defaultMinListRowHeight, 0)
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.always)
+    }
+
+    /// "On <computer>" in the Code drawer: sessions outside Allternit, one row each (runtime logo,
+    /// title = doing / name / folder, folder line). A tap opens the card with the actions.
+    @ViewBuilder
+    private var onThisComputerGroup: some View {
+        let rows = liveSessions.rowSessions
+        // Polls only while the drawer is in Code mode on screen; hidden when empty or unsupported.
+        Color.clear.frame(height: 0).drawerRow()
+            .onAppear { liveSessions.setActive(true) }
+            .onDisappear { liveSessions.setActive(false) }
+        if liveSessions.adoptSupport == .yes, !rows.isEmpty {
+            let name = liveSessions.machineName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            sectionLabel(name.isEmpty ? "On this computer" : "On \(name)")
+            ForEach(rows) { session in
+                Button {
+                    Haptics.light()
+                    liveSheetSession = session
+                } label: {
+                    HStack(spacing: 10) {
+                        SessionRuntimeMark(runtime: session.harness.lowercased(), size: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(OnYourComputer.displayName(session))
+                                .font(.system(size: 16))
+                                .foregroundColor(Color("TextPrimary"))
+                                .lineLimit(1)
+                            Text(OnYourComputer.bodyLines(session).first ?? OnYourComputer.harnessName(session.harness))
+                                .font(.system(size: 12))
+                                .foregroundColor(Color("TextTertiary"))
+                                .lineLimit(1)
+                                .truncationMode(.head)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(DrawerRowPressStyle())
+                .drawerRow()
+                .accessibilityIdentifier("onComputerRow\(session.sessionId)")
+            }
+        }
     }
 
     /// Recents (a tap opens every Home session as List · Grid · Deck) · filter.

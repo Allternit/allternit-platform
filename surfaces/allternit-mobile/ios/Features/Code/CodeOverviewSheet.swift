@@ -332,7 +332,9 @@ struct CodeSessionsOverview: View {
         CodeTerminalPreviewRow(terminal: terminal, layout: layout) {
             onOpenTerminal?(terminal.sessionId, TerminalPreview.title(terminal))
         }
-        .holdToDelete("End and delete this terminal?", enabled: true) {
+        .holdToDelete("End and delete this terminal?", enabled: true,
+                      peek: AnyView(TerminalHoldPreview(title: TerminalPreview.title(terminal),
+                                                        rows: TerminalPreview.rows(terminal.preview, title: terminal.title, max: 10)))) {
             let id = terminal.sessionId
             Task { await terminalSessions.closeTerminal(sessionId: id) }
         }
@@ -370,6 +372,13 @@ struct CodeSessionsOverview: View {
     private func externalRow(_ session: LiveSession) -> some View {
         OnYourComputerRow(session: session, store: terminalSessions, layout: layout) { id, title in
             onOpenTerminal?(id, title)
+        }
+        .contextMenu {
+            if !session.cwd.isEmpty {
+                Button { UIPasteboard.general.string = session.cwd } label: { Label("Copy folder path", systemImage: "doc.on.doc") }
+            }
+        } preview: {
+            TerminalHoldPreview(title: OnYourComputer.displayName(session), rows: OnYourComputer.bodyLines(session))
         }
     }
 
@@ -433,7 +442,8 @@ struct CodeSessionsOverview: View {
     /// A Grid / Deck card; press and hold the card to delete.
     private func sessionCell(_ session: AgentSession, tall: Bool) -> some View {
         sessionCard(session, tall: tall)
-            .holdToDelete("Delete this session?", enabled: onDelete != nil) { onDelete?(session) }
+            .holdToDelete("Delete this session?", enabled: onDelete != nil,
+                      peek: AnyView(SessionHoldPreview(sessionId: session.id, title: session.displayTitle))) { onDelete?(session) }
     }
 
     /// A card for Grid and Deck: title, ⋯ menu, the last exchange, its age.
@@ -605,7 +615,8 @@ struct CodeSessionsOverview: View {
                                  preview: previews[session.id]?.last?.text)
         }
         .buttonStyle(.plain)
-        .holdToDelete("Delete this session?", enabled: onDelete != nil) { onDelete?(session) }
+        .holdToDelete("Delete this session?", enabled: onDelete != nil,
+                      peek: AnyView(SessionHoldPreview(sessionId: session.id, title: session.displayTitle))) { onDelete?(session) }
         .task(id: session.id) { await loadPreview(session) }
         .plainCodeRow()
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -705,16 +716,28 @@ struct CodeSessionStatusIcon: View {
 private struct HoldToDelete: ViewModifier {
     let title: String
     let enabled: Bool
+    var peek: AnyView? = nil
     let onDelete: () -> Void
     @State private var confirming = false
 
+    /// Hold lifts the card into its content preview (R45.4: last messages, last screen lines) with Delete under it.
+    @ViewBuilder
+    private func held(_ content: Content) -> some View {
+        if let peek {
+            content.contextMenu {
+                Button(role: .destructive) { confirming = true } label: { Label("Delete", systemImage: "trash") }
+            } preview: { peek }
+        } else {
+            content.simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                Haptics.medium()
+                confirming = true
+            })
+        }
+    }
+
     func body(content: Content) -> some View {
         if enabled {
-            content
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
-                    Haptics.medium()
-                    confirming = true
-                })
+            held(content)
                 .confirmationDialog(title, isPresented: $confirming, titleVisibility: .visible) {
                     Button("Delete", role: .destructive, action: onDelete)
                     Button("Cancel", role: .cancel) {}
@@ -727,8 +750,8 @@ private struct HoldToDelete: ViewModifier {
 }
 
 private extension View {
-    func holdToDelete(_ title: String, enabled: Bool, onDelete: @escaping () -> Void) -> some View {
-        modifier(HoldToDelete(title: title, enabled: enabled, onDelete: onDelete))
+    func holdToDelete(_ title: String, enabled: Bool, peek: AnyView? = nil, onDelete: @escaping () -> Void) -> some View {
+        modifier(HoldToDelete(title: title, enabled: enabled, peek: peek, onDelete: onDelete))
     }
 
     /// A List row with no inset background or separator (the view draws its own).
