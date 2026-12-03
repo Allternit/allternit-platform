@@ -381,7 +381,14 @@ struct ProjectDetailView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) { Rectangle().fill(Color("BorderSubtle")).frame(height: 1) }
+        // One band with a soft bottom edge (Desktop 12-02): it fades into the
+        // page over its last 24 pt instead of ending on a hairline.
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24)
+            }
+        }
     }
 
     /// Customize appearance · settings · pin · ⋮ (BaseProjectView headerActions).
