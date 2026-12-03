@@ -191,6 +191,7 @@ struct BotChatStage: View {
             .accessibilityLabel("\(bot.botDisplayName) says: \(text)")
     }
 
+    @ViewBuilder
     private var cards: some View {
         if !needs.isEmpty {
             StageCard(label: "Needs you", accent: accent) {
