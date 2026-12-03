@@ -5,7 +5,7 @@ argument-hint: "<account> <period end>"
 
 Reconcile the account named above to its subledger, bank or third-party source.
 
-Use the reconciliation skill. This is a draft for your review, not financial, accounting or tax advice. Nothing is posted, filed or sent.
+Use the reconciliation skill. This is a draft for review, not advice (financial, accounting or tax). Nothing is posted, filed or sent.
 
 Request: $ARGUMENTS
 

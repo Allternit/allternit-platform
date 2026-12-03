@@ -5,7 +5,7 @@ argument-hint: "<entry type> <period or details>"
 
 Prepare a proposed journal entry for the transaction or task described above.
 
-Use the journal-entry-prep skill. This is a draft for your review, not financial, accounting or tax advice. Nothing is posted, filed or sent.
+Use the journal-entry-prep skill. This is a draft for review, not advice (financial, accounting or tax). Nothing is posted, filed or sent.
 
 Request: $ARGUMENTS
 

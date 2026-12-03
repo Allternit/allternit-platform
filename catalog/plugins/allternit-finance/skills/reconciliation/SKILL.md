@@ -5,7 +5,7 @@ description: "Reconcile a GL balance to a subledger, bank statement or third-par
 
 # Reconciliation
 
-This is a draft for your review, not financial, accounting or tax advice. A qualified accountant must review the output before anyone relies on it, posts it, files it or shares it outside the company. Nothing here is filed, paid, posted or sent.
+This is a draft for review, not advice (financial, accounting or tax). A qualified accountant must review the output before anyone relies on it, posts it, files it or shares it outside the company. Nothing here is filed, paid, posted or sent.
 
 Compare two sources of the same balance, explain the difference, and list reconciling items with their age and suggested next step. Cash, accounts receivable, accounts payable, fixed assets, accruals, intercompany and prepaids all follow the same pattern.
 

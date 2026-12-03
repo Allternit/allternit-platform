@@ -5,7 +5,7 @@ argument-hint: "<period> <vs budget|forecast|prior period>"
 
 Analyse variances for the period and comparison named above and rank them by size.
 
-Use the variance-analysis skill. This is a draft for your review, not financial, accounting or tax advice. Nothing is posted, filed or sent.
+Use the variance-analysis skill. This is a draft for review, not advice (financial, accounting or tax). Nothing is posted, filed or sent.
 
 Request: $ARGUMENTS
 

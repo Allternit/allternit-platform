@@ -5,7 +5,7 @@ argument-hint: "<monthly|quarterly|annual|ytd> <period, e.g. 2026-11 or 2026-Q3>
 
 Build an income statement for the period named above with a prior-period and prior-year comparison.
 
-Use the financial-statements skill. This is a draft for your review, not financial, accounting or tax advice. Nothing is posted, filed or sent.
+Use the financial-statements skill. This is a draft for review, not advice (financial, accounting or tax). Nothing is posted, filed or sent.
 
 Request: $ARGUMENTS
 

@@ -5,7 +5,7 @@ argument-hint: "<control or process> <test period>"
 
 Prepare a control test plan, sample selection and workpaper template for the control named above.
 
-Use the audit-support skill. This is a draft for your review, not financial, accounting or tax advice. Nothing is posted, filed or sent.
+Use the audit-support skill. This is a draft for review, not advice (financial, accounting or tax). Nothing is posted, filed or sent.
 
 Request: $ARGUMENTS
 

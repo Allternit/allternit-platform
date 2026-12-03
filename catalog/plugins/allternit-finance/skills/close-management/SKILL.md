@@ -5,7 +5,7 @@ description: "Plan and track the month-end or quarter-end close: task calendar, 
 
 # Close management
 
-This is a draft for your review, not financial, accounting or tax advice. A qualified accountant must review the output before anyone relies on it, posts it, files it or shares it outside the company. Nothing here is filed, paid, posted or sent.
+This is a draft for review, not advice (financial, accounting or tax). A qualified accountant must review the output before anyone relies on it, posts it, files it or shares it outside the company. Nothing here is filed, paid, posted or sent.
 
 Build and maintain a close plan the finance team can work from. You organise and track; you do not perform or sign off close tasks.
 
