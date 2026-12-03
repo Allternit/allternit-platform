@@ -12,8 +12,6 @@ struct BotsDrawerRail: View {
     let onOpen: (BotRoute?) -> Void
     /// A bot opens on its main chat.
     let onOpenBot: (String) -> Void
-    /// The Projects heading: the Projects list.
-    let onOpenProjects: () -> Void
     /// Pull-to-search: the drawer's model (its search button grows into the
     /// blue Search pill and a release opens search). Not observed here.
     var pull: RailPullModel? = nil

@@ -917,7 +917,6 @@ struct HistorySidebarView: View {
                 go(.agents)
             },
             onOpenBot: { openBotChat($0) },
-            onOpenProjects: { go(.projects) },
             pull: pull
         )
     }
