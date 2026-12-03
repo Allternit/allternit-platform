@@ -1,9 +1,9 @@
 ---
 title: Catalog
-description: The Catalog of connectors, skills and plugins, how its hover screen preview, Interactive filter and Skills tab work, and the A://TERNIT OFFICIAL shelf.
+description: The Catalog of connectors, MCP Apps, skills and plugins, how its hover screen preview, Interactive filter and tabs work, the featured spotlight, and the A://TERNIT OFFICIAL shelf.
 ---
 
-The **Catalog** is where you choose what your chats and bots can use: **Connectors**, **Skills** and **Plugins**, plus MCP servers, commands, CLI tools and webhooks under **More**. It was called Customize; the old address `/guides/customize` still opens this page. **Settings › Catalog** shows what you have installed (Active and Not active) and has **Browse the Catalog** to open the full Catalog.
+The **Catalog** is where you choose what your chats and bots can use: **Connectors**, **MCP Apps**, **Skills** and **Plugins**, plus MCP servers, commands, CLI tools and webhooks under **More**. It was called Customize; the old address `/guides/customize` still opens this page. **Settings › Catalog** shows what you have installed (Active and Not active) and has **Browse the Catalog** to open the full Catalog.
 
 In Gizzi Code, `/customize` shows the same shelves and adds items the same way. See [Customize in the terminal](/cli/customize).
 
@@ -11,7 +11,24 @@ In Gizzi Code, `/customize` shows the same shelves and adds items the same way. 
 
 The toolbar has **Search**, **Filter** (the sliders icon), **Layout** and **Add**. **Layout** is one plain button that cycles List, Grid and Deck, the same as everywhere else; see [One view button](/architecture/view-switch).
 
-Tabs: **All**, **Connectors**, **Skills** and **Plugins**. The **Plugins** tab lists your installed plugins and the marketplace plugins. On **All**, a **Your plugins** row of logos sits above **Your connections** once a plugin is installed.
+Tabs: **All**, **Connectors**, **MCP Apps**, **Skills** and **Plugins**. The **Plugins** tab lists your installed plugins and the marketplace plugins. On **All**, a **Your plugins** row of logos sits above **Your connections** once a plugin is installed. Plugins show their real icons, for example the Office marks for Word, Excel and PowerPoint, and the Computer Agent mark for Chrome.
+
+As you scroll, the tab row and the toolbar buttons move up into the top bar and stay there. A tab you pick from the top bar opens at the start of that tab.
+
+On phones, the same tabs are there, sized for the screen. Where they are on each phone app follows that app's own menus; no new tab is added to the iPhone rail.
+
+### Connectors and MCP Apps
+
+A **connector** gives Gizzi your data and actions, such as your calendar or your files. An **MCP app** shows its own screen in your chat, such as a map or a chart you can click.
+
+- **Connectors** lists connectors. Its spotlight shows Gizzi answering with a connector's data.
+- **MCP Apps** lists apps by their screen first. Its spotlight shows the app's own screen in a chat.
+- **Make an MCP app** (on the MCP Apps tab): describe the app you want. Gizzi builds the MCP server and its screen in a new chat.
+- A tools-only MCP server has no screen, so it is not an MCP app. You find it under **Connectors**, in **Runs on your computer**.
+
+### Spotlight
+
+The top of each tab is a spotlight that rotates through featured items for that tab. It pauses while you point at it. With reduced motion turned on, it stays on one item and does not rotate.
 
 ### The Add menu
 
@@ -46,7 +63,7 @@ Click a tile to open its page. A connector's page shows its description, who mak
 
 ## A://TERNIT OFFICIAL and directories
 
-Each section opens with its hero: an ink panel led by the section lockup, such as **A://TERNIT SKILLS**, then one featured item with **Add** and **View**. Connectors' hero is a set of curated collections you can page through.
+Each section opens with its hero: an ink panel led by the section lockup, such as **A://TERNIT SKILLS**, then one featured item with **Add** and **View**. Connectors' hero shows Gizzi answering with a connector's data, and MCP Apps' hero shows an app's own screen in a chat; see [Spotlight](#spotlight).
 
 Below the hero:
 
