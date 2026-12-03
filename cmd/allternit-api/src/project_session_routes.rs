@@ -66,8 +66,10 @@ pub(crate) fn register_owner(db: &DbHandle, session: &str, owner: &str) -> rusql
 
 /// Canonical override, including explicit null after detach. Engine projectID
 /// remains an execution resource and is never rewritten by attachment.
-pub(crate) fn overlay(db: &DbHandle, session: &str, metadata: &mut serde_json::Map<String, Value>) {
-    if let Some((project, thread, _)) = membership(db, session) {
+/// Takes the caller's connection so list paths that transform many sessions
+/// use one connection for the whole list instead of one per row.
+pub(crate) fn overlay_on(c: &rusqlite::Connection, session: &str, metadata: &mut serde_json::Map<String, Value>) {
+    if let Some((project, thread, _)) = membership_on(c, session) {
         metadata.insert("projectId".into(), json!(project));
         metadata.insert("project_id".into(), json!(project));
         metadata.insert("backendProjectId".into(), json!(project));
@@ -77,9 +79,15 @@ pub(crate) fn overlay(db: &DbHandle, session: &str, metadata: &mut serde_json::M
 
 pub(crate) fn membership(db: &DbHandle, session: &str) -> Option<(Option<String>, String, String)> {
     let c = db.connect().ok()?;
-    let row: Option<(Option<String>, String, String)> = c.query_row("SELECT project_id, thread_id, user_id FROM project_session_memberships WHERE session_id = ?1 AND thread_id IS NOT NULL UNION ALL SELECT t.project_id, t.id, t.user_id FROM bot_threads t JOIN bot_thread_sessions s ON s.thread_id = t.id WHERE s.session_id = ?1 LIMIT 1", params![session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok()?;
+    membership_on(&c, session)
+}
+fn membership_on(c: &rusqlite::Connection, session: &str) -> Option<(Option<String>, String, String)> {
+    let row: Option<(Option<String>, String, String)> = {
+        let mut stmt = c.prepare_cached("SELECT project_id, thread_id, user_id FROM project_session_memberships WHERE session_id = ?1 AND thread_id IS NOT NULL UNION ALL SELECT t.project_id, t.id, t.user_id FROM bot_threads t JOIN bot_thread_sessions s ON s.thread_id = t.id WHERE s.session_id = ?1 LIMIT 1").ok()?;
+        stmt.query_row(params![session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok()?
+    };
     let (project, thread, owner) = row?;
-    let project = project.map(|p| canonical_project(&c, &owner, &p)).transpose().ok()?;
+    let project = project.map(|p| canonical_project(c, &owner, &p)).transpose().ok()?;
     Some((project, thread, owner))
 }
 
@@ -230,21 +238,57 @@ async fn detach(State(state): State<Arc<AppState>>, Extension(user): Extension<A
     mutate(state, user, project, session, None, true).await
 }
 
+/// Owned, non-incognito sessions that have no thread membership yet and whose
+/// saved project (same precedence as `change_membership_inner`: thread, Cowork
+/// row, then metadata bags) is this canonical project ID or one of its
+/// explicit workspace aliases. Returns `(session_id, saved_project)`.
+/// Sessions already materialized for this owner are skipped: re-importing
+/// them was a no-op (same project) or a passive-import conflict (moved).
+fn legacy_candidates(c: &rusqlite::Connection, owner: &str, project: &str) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stmt = c.prepare(
+        "WITH owned(sid) AS (
+            SELECT id FROM cowork_sessions WHERE user_id = ?1
+            UNION SELECT id FROM agent_sessions WHERE user_id = ?1
+            UNION SELECT id FROM beta_sessions WHERE user_id = ?1
+            UNION SELECT session_id FROM project_session_memberships WHERE user_id = ?1 AND thread_id IS NULL
+            UNION SELECT s.session_id FROM bot_thread_sessions s JOIN bot_threads t ON t.id = s.thread_id WHERE t.user_id = ?1
+        ),
+        names(name) AS (
+            SELECT ?2
+            UNION SELECT json_extract(metadata, '$.workspace.key') FROM cowork_projects WHERE id = ?2 AND user_id = ?1 AND json_valid(metadata)
+            UNION SELECT json_extract(metadata, '$.workspace.nativeId') FROM cowork_projects WHERE id = ?2 AND user_id = ?1 AND json_valid(metadata)
+        ),
+        saved(sid, project) AS (
+            SELECT o.sid, COALESCE(t.project_id, c.project_id, json_extract(m.metadata, '$.projectId'), json_extract(m.metadata, '$.project_id'), json_extract(a.metadata, '$.projectId'), json_extract(a.metadata, '$.project_id'), json_extract(b.metadata, '$.projectId'), json_extract(b.metadata, '$.project_id'))
+            FROM owned o
+            LEFT JOIN cowork_sessions c ON c.id = o.sid
+            LEFT JOIN bot_thread_sessions s ON s.session_id = o.sid
+            LEFT JOIN bot_threads t ON t.id = s.thread_id
+            LEFT JOIN session_metadata m ON m.session_id = o.sid
+            LEFT JOIN agent_sessions a ON a.id = o.sid AND a.user_id = ?1
+            LEFT JOIN beta_sessions b ON b.id = o.sid AND b.user_id = ?1
+            WHERE NOT EXISTS (SELECT 1 FROM project_session_memberships p WHERE p.session_id = o.sid AND p.user_id = ?1 AND p.thread_id IS NOT NULL)
+              AND NOT EXISTS (SELECT 1 FROM ephemeral_sessions e WHERE e.session_id = o.sid)
+        )
+        SELECT sid, project FROM saved WHERE project IN (SELECT name FROM names WHERE name IS NOT NULL) ORDER BY sid",
+    )?;
+    let rows = stmt.query_map(params![owner, project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    rows.collect()
+}
+
 pub fn list_memberships(db: &DbHandle, owner: &str, project: &str) -> Result<Value, Failure> {
     let c = db.connect().map_err(db_error)?;
     let project = canonical_project(&c, owner, project)?;
     // Materialize passive identity for legacy owned Cowork rows and sessions
     // whose ownership was recorded at authenticated creation. Metadata alone
     // never supplies the owner. No runtime/model writes occur here.
-    let legacy: Vec<String> = {
-        let mut stmt = c.prepare("SELECT id FROM cowork_sessions WHERE user_id = ?1 UNION SELECT id FROM agent_sessions WHERE user_id = ?1 UNION SELECT id FROM beta_sessions WHERE user_id = ?1 UNION SELECT session_id FROM project_session_memberships WHERE user_id = ?1 AND thread_id IS NULL UNION SELECT s.session_id FROM bot_thread_sessions s JOIN bot_threads t ON t.id = s.thread_id WHERE t.user_id = ?1").map_err(db_error)?;
-        let rows = stmt.query_map(params![owner], |r| r.get(0)).map_err(db_error)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?
-    };
-    for sid in legacy {
-        if db.is_session_ephemeral(&sid).unwrap_or(true) { continue; }
-        let saved: Option<String> = c.query_row("SELECT COALESCE(t.project_id, c.project_id, json_extract(m.metadata, '$.projectId'), json_extract(m.metadata, '$.project_id'), json_extract(a.metadata, '$.projectId'), json_extract(a.metadata, '$.project_id'), json_extract(b.metadata, '$.projectId'), json_extract(b.metadata, '$.project_id')) FROM (SELECT ?1 AS sid) x LEFT JOIN cowork_sessions c ON c.id = x.sid LEFT JOIN bot_thread_sessions s ON s.session_id = x.sid LEFT JOIN bot_threads t ON t.id = s.thread_id LEFT JOIN session_metadata m ON m.session_id = x.sid LEFT JOIN agent_sessions a ON a.id = x.sid AND a.user_id = ?2 LEFT JOIN beta_sessions b ON b.id = x.sid AND b.user_id = ?2", params![sid, owner], |r| r.get(0)).optional().map_err(db_error)?.flatten();
-        if saved.as_deref().and_then(|p| canonical_project(&c, owner, p).ok()).as_deref() == Some(project.as_str()) {
+    // Only sessions not yet materialized and whose saved project names this
+    // project come back, so a page load no longer scans every owned session.
+    let legacy = legacy_candidates(&c, owner, &project).map_err(db_error)?;
+    for (sid, saved) in legacy {
+        // The SQL prefilter is a superset; canonical_project keeps the exact
+        // alias rules (an owned project ID wins, ambiguous aliases never match).
+        if canonical_project(&c, owner, &saved).ok().as_deref() == Some(project.as_str()) {
             // Materialize identity only: same canonical membership, even
             // while a legacy turn runs. No execution settings are changed.
             match change_membership_inner(db, owner, &project, &sid, None, false, true) {
@@ -254,26 +298,31 @@ pub fn list_memberships(db: &DbHandle, owner: &str, project: &str) -> Result<Val
             }
         }
     }
-    let mut stmt = c.prepare("SELECT s.session_id, t.id, t.title, COALESCE(cs.status, t.status), m.metadata, COALESCE(o.origin_surface, a.origin_surface) FROM bot_threads t JOIN bot_thread_sessions s ON s.thread_id = t.id LEFT JOIN cowork_sessions cs ON cs.id = s.session_id AND cs.user_id = t.user_id LEFT JOIN session_metadata m ON m.session_id = s.session_id LEFT JOIN agent_sessions a ON a.id = s.session_id AND a.user_id = t.user_id LEFT JOIN session_origin_surface o ON o.session_id = s.session_id WHERE t.user_id = ?1 AND t.project_id = ?2 AND t.incognito = 0 ORDER BY t.last_activity_at DESC, s.generation DESC").map_err(db_error)?;
+    // Incognito sessions are excluded in SQL rather than with one ephemeral
+    // lookup (and one new connection) per row.
+    let mut stmt = c.prepare("SELECT s.session_id, t.id, t.title, COALESCE(cs.status, t.status), m.metadata, COALESCE(o.origin_surface, a.origin_surface) FROM bot_threads t JOIN bot_thread_sessions s ON s.thread_id = t.id LEFT JOIN cowork_sessions cs ON cs.id = s.session_id AND cs.user_id = t.user_id LEFT JOIN session_metadata m ON m.session_id = s.session_id LEFT JOIN agent_sessions a ON a.id = s.session_id AND a.user_id = t.user_id LEFT JOIN session_origin_surface o ON o.session_id = s.session_id WHERE t.user_id = ?1 AND t.project_id = ?2 AND t.incognito = 0 AND NOT EXISTS (SELECT 1 FROM ephemeral_sessions e WHERE e.session_id = s.session_id) ORDER BY t.last_activity_at DESC, s.generation DESC").map_err(db_error)?;
     let rows = stmt.query_map(params![owner, project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?))).map_err(db_error)?;
     let mut sessions = Vec::new();
     for row in rows {
         let (sid, tid, title, status, raw, origin) = row.map_err(db_error)?;
-        if db.is_session_ephemeral(&sid).unwrap_or(true) { continue; }
         let metadata: Value = raw.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| json!({}));
         sessions.push(json!({"sessionId": sid, "threadId": tid, "projectId": project, "originSurface": origin.or_else(|| metadata["originSurface"].as_str().map(str::to_owned)), "name": title, "status": status, "metadata": metadata}));
     }
     Ok(json!({"sessions": sessions}))
 }
 async fn list(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(project): Path<String>) -> Response {
-    match list_memberships(&state.db, &user.user_id, &project) {
-        Ok(mut v) => {
+    // SQLite work (materialization writes included) runs off the async workers.
+    let db = state.db.clone();
+    let listed = tokio::task::spawn_blocking(move || list_memberships(&db, &user.user_id, &project)).await;
+    match listed {
+        Ok(Ok(mut v)) => {
             if let Some(sessions) = v["sessions"].as_array_mut() {
                 crate::agent_session_routes::enrich_project_sessions(&state.db, sessions).await;
             }
             Json(v).into_response()
         },
-        Err(e) => response(e)
+        Ok(Err(e)) => response(e),
+        Err(_) => response((StatusCode::INTERNAL_SERVER_ERROR, "membership database error")),
     }
 }
 
@@ -374,6 +423,30 @@ mod tests {
         db.connect().unwrap().execute("INSERT INTO cowork_projects (id,user_id,title,metadata) VALUES ('p3','u','One','{\"workspace\":{\"nativeId\":\"old-one\",\"key\":\"design-old-one\"}}')", []).unwrap();
         assert_eq!(canonical_project(&db.connect().unwrap(), "u", "old-one").unwrap_err().0, StatusCode::CONFLICT);
         assert_eq!(canonical_project(&db.connect().unwrap(), "u", "code-old-one").unwrap(), "p1");
+    }
+    /// Regression (project home stuck on "Loading sessions…", ~8 s per call):
+    /// listing scanned every owned session on every call. Legacy rows for
+    /// this project are materialized on the first listing; later listings
+    /// find nothing left to scan and return the same result.
+    #[test]
+    fn legacy_sessions_materialize_once_and_later_listings_skip_the_scan() {
+        let db = setup();
+        let c = db.connect().unwrap();
+        c.execute_batch("INSERT INTO cowork_sessions (id,user_id,project_id,mode,status) VALUES ('alias-s','u','code-old-one','code','idle'),('other-s','u','p2','code','idle'),('incog','u','p1','chat','idle'); INSERT INTO ephemeral_sessions (session_id) VALUES ('incog');").unwrap();
+        c.execute("INSERT INTO agent_sessions (id,user_id,name,origin_surface,metadata) VALUES ('legacy-chat','u','Chat','chat','{\"projectId\":\"old-one\"}')", []).unwrap();
+        let pending: Vec<String> = legacy_candidates(&c, "u", "p1").unwrap().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(pending, ["alias-s", "legacy-chat"]);
+        let first = list_memberships(&db, "u", "p1").unwrap();
+        let mut ids: Vec<&str> = first["sessions"].as_array().unwrap().iter().map(|s| s["sessionId"].as_str().unwrap()).collect();
+        ids.sort();
+        assert_eq!(ids, ["alias-s", "legacy-chat"]);
+        assert!(legacy_candidates(&c, "u", "p1").unwrap().is_empty(), "materialized sessions leave the scan");
+        let threads = |c: &rusqlite::Connection| c.query_row("SELECT COUNT(*) FROM bot_threads WHERE user_id = 'u'", [], |r| r.get::<_, i64>(0)).unwrap();
+        let before = threads(&c);
+        assert_eq!(list_memberships(&db, "u", "p1").unwrap(), first);
+        assert_eq!(threads(&c), before);
+        // Another project's legacy row is left for that project's listing.
+        assert_eq!(legacy_candidates(&c, "u", "p2").unwrap(), [("other-s".to_string(), "p2".to_string())]);
     }
     #[test]
     fn expected_project_distinguishes_omitted_from_null_and_bad_condition_is_rejected() {

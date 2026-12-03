@@ -524,15 +524,45 @@ fn to_iso(timestamp_ms: Option<i64>) -> String {
 }
 
 fn transform_session(info: GizziSessionInfo, db: &DbHandle) -> serde_json::Value {
+    let conn = db.connect().ok();
+    transform_session_on(info, conn.as_ref())
+}
+
+/// `session_origin_surface` lookup on a shared connection (same result as
+/// `DbHandle::get_session_origin_surface`, errors read as absent).
+fn session_origin_on(c: &rusqlite::Connection, session_id: &str) -> Option<String> {
+    let mut stmt = c.prepare_cached("SELECT origin_surface FROM session_origin_surface WHERE session_id = ?1").ok()?;
+    stmt.query_row(params![session_id], |r| r.get::<_, String>(0)).optional().ok().flatten()
+}
+
+/// `session_metadata` bag on a shared connection (same result as
+/// `DbHandle::get_session_metadata`: unparsable or non-object reads as empty).
+fn session_metadata_on(c: &rusqlite::Connection, session_id: &str) -> Option<serde_json::Value> {
+    let mut stmt = c.prepare_cached("SELECT metadata FROM session_metadata WHERE session_id = ?1").ok()?;
+    let raw = stmt.query_row(params![session_id], |r| r.get::<_, String>(0)).optional().ok().flatten()?;
+    serde_json::from_str::<serde_json::Value>(&raw).ok().filter(|v| !v.is_null())
+}
+
+/// `DbHandle::is_session_ephemeral` on a shared connection; errors read as
+/// not ephemeral (the list path's existing `unwrap_or(false)`).
+fn session_ephemeral_on(c: &rusqlite::Connection, session_id: &str) -> bool {
+    c.prepare_cached("SELECT 1 FROM ephemeral_sessions WHERE session_id = ?1")
+        .and_then(|mut stmt| stmt.exists(params![session_id]))
+        .unwrap_or(false)
+}
+
+/// `transform_session` on a caller's connection. List paths transform every
+/// engine session; opening a fresh SQLite connection for each of the five
+/// lookups per row made `/agent-sessions` take seconds. `None` (the database
+/// could not be opened) reads every lookup as absent, as before.
+fn transform_session_on(info: GizziSessionInfo, conn: Option<&rusqlite::Connection>) -> serde_json::Value {
     let created_at = to_iso(info.time.as_ref().and_then(|t| t.created));
     let updated_at = to_iso(info.time.as_ref().and_then(|t| t.updated.or(t.created)));
 
     // Restore the original frontend surface if the API normalized it before
     // sending to Gizzi (e.g. "design" -> "chat").
-    let origin_surface = db
-        .get_session_origin_surface(&info.id)
-        .ok()
-        .flatten()
+    let origin_surface = conn
+        .and_then(|c| session_origin_on(c, &info.id))
         .or_else(|| info.surface.clone())
         .unwrap_or_default();
 
@@ -540,10 +570,8 @@ fn transform_session(info: GizziSessionInfo, db: &DbHandle) -> serde_json::Value
     // prompt, …) is persisted in `session_metadata` because the backing Gizzi
     // record does not preserve it. Stored client metadata wins over the
     // synthesized fields below.
-    let stored_metadata = db
-        .get_session_metadata(&info.id)
-        .ok()
-        .flatten()
+    let stored_metadata = conn
+        .and_then(|c| session_metadata_on(c, &info.id))
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
     let runtime = session_runtime_of(&stored_metadata);
@@ -571,7 +599,7 @@ fn transform_session(info: GizziSessionInfo, db: &DbHandle) -> serde_json::Value
     // server-side exclusion.
     metadata.insert(
         "ephemeral".to_string(),
-        json!(db.is_session_ephemeral(&info.id).unwrap_or(false)),
+        json!(conn.is_some_and(|c| session_ephemeral_on(c, &info.id))),
     );
     metadata.insert("sourceRef".to_string(), json!(info.source_ref));
     metadata.insert("sourceExport".to_string(), json!(info.source_export));
@@ -588,7 +616,9 @@ fn transform_session(info: GizziSessionInfo, db: &DbHandle) -> serde_json::Value
         metadata.insert(key, value);
     }
 
-    crate::project_session_routes::overlay(db, &info.id, &mut metadata);
+    if let Some(c) = conn {
+        crate::project_session_routes::overlay_on(c, &info.id, &mut metadata);
+    }
 
     json!({
         "id": info.id,
@@ -1111,18 +1141,37 @@ async fn list_sessions(
         .get("q")
         .map(|q| q.trim().to_lowercase())
         .filter(|q| !q.is_empty());
-    let mut filtered = Vec::new();
-    for session in sessions {
-        // Incognito chats never appear in history (Phase 6). The backing
-        // record is purged on abort; this filter also covers sessions whose
-        // client never aborted. TODO: add a TTL sweep that purges ephemeral
-        // sessions older than a threshold (e.g. 24h) so abandoned records
-        // don't linger in Gizzi.
-        if state.db.is_session_ephemeral(&session.id).unwrap_or(false) {
-            continue;
+    // Incognito chats never appear in history (Phase 6). The backing
+    // record is purged on abort; this filter also covers sessions whose
+    // client never aborted. TODO: add a TTL sweep that purges ephemeral
+    // sessions older than a threshold (e.g. 24h) so abandoned records
+    // don't linger in Gizzi.
+    // The SQLite lookups for every engine session run on one connection off
+    // the async workers (they were five fresh connections per row, inline).
+    let db = state.db.clone();
+    let transformed_sessions = match tokio::task::spawn_blocking(move || {
+        let conn = db.connect().ok();
+        let rows: Vec<(String, serde_json::Value)> = sessions
+            .into_iter()
+            .filter(|session| !conn.as_ref().is_some_and(|c| session_ephemeral_on(c, &session.id)))
+            .map(|session| (session.id.clone(), transform_session_on(session, conn.as_ref())))
+            .collect();
+        rows
+    })
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            warn!("Session list transform failed: {}", error);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "session list failed" })),
+            )
+                .into_response();
         }
-        let session_id = session.id.clone();
-        let transformed = transform_session(session, &state.db);
+    };
+    let mut filtered = Vec::new();
+    for (session_id, transformed) in transformed_sessions {
         let surface_matches = surface_filter.as_ref().map_or(true, |sf| {
             transformed
                 .get("metadata")
@@ -6230,9 +6279,20 @@ fn passive_project_session(db: &DbHandle, session: &str) -> bool {
 /// Enrich only the already-authorized project result set. Engine projectID is
 /// an execution resource; it never decides membership or ownership here.
 pub(crate) async fn enrich_project_sessions(db: &DbHandle, sessions: &mut [serde_json::Value]) {
+    // An empty project has nothing to enrich: skip the engine round trip.
+    if sessions.is_empty() { return; }
     let client = gizzi_client(&HeaderMap::new());
     let Ok(engine) = gizzi_json::<Vec<GizziSessionInfo>>(&client, reqwest::Method::GET, "/v1/session/list", None).await else { return };
-    let mut fields: std::collections::HashMap<String, serde_json::Value> = engine.into_iter().map(|s| (s.id.clone(), transform_session(s, db))).collect();
+    // Transform only this project's sessions (not every engine session), on
+    // one connection, off the async workers.
+    let wanted: std::collections::HashSet<String> = sessions.iter().filter_map(|s| s["sessionId"].as_str().map(str::to_owned)).collect();
+    let engine: Vec<GizziSessionInfo> = engine.into_iter().filter(|s| wanted.contains(&s.id)).collect();
+    let db = db.clone();
+    let Ok(mut fields) = tokio::task::spawn_blocking(move || {
+        let conn = db.connect().ok();
+        let fields: std::collections::HashMap<String, serde_json::Value> = engine.into_iter().map(|s| (s.id.clone(), transform_session_on(s, conn.as_ref()))).collect();
+        fields
+    }).await else { return };
     for session in sessions {
         let id = session["sessionId"].as_str().unwrap_or_default();
         if let Some(mut value) = fields.remove(id) {
