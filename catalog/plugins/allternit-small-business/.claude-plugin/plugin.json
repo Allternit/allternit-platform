@@ -1,0 +1,23 @@
+{
+  "id": "allternit-small-business",
+  "name": "allternit-small-business",
+  "displayName": "Small Business",
+  "description": "Day-to-day help for owners running a shop, salon, trade or service business with few or no staff: customer replies, local marketing, pricing, cash flow, staff schedules and quotes. Everything is a draft for the owner to review and send.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "small-business",
+  "keywords": [
+    "small-business",
+    "customer-reply",
+    "pricing",
+    "cash-flow",
+    "scheduling",
+    "quotes"
+  ],
+  "reviewGate": false
+}
