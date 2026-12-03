@@ -205,7 +205,7 @@ fun SessionRuntimeSwitchIcons(model: SessionRuntimeLookModel, tint: Color = Colo
     }
 }
 
-/** One 44 dp cycling icon (the same piece as LibraryIconButton in the header capsule). */
+/** One 44 dp cycling icon, 22 dp glyph (the same piece as LibraryIconButton in the header capsule). */
 @Composable
 private fun CycleIcon(icon: Int, label: String, state: String, testTag: String, tint: Color, onClick: () -> Unit) {
     val view = LocalView.current
@@ -215,7 +215,7 @@ private fun CycleIcon(icon: Int, label: String, state: String, testTag: String, 
             .semantics { contentDescription = label; stateDescription = state },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), null, tint = if (tint == Color.Unspecified) AllternitTheme.colors.textPrimary else tint, modifier = Modifier.size(20.dp))
+        Icon(painterResource(icon), null, tint = if (tint == Color.Unspecified) AllternitTheme.colors.textPrimary else tint, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -232,6 +232,11 @@ fun SessionRuntimeLook(
     /** A bot chat names the bot in the look's input label. */
     botName: String? = null,
     onSend: (String) -> Unit = { viewModel.send(ChatSendRequest(text = it, personTurn = true)) },
+    /**
+     * The same composer the Allternit view uses (Desktop keeps it under the runtime look too). Pinned at the bottom
+     * of the look and sending into the same session. Null falls back to the look's own plain input.
+     */
+    composer: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val runtime = model.runtime
@@ -252,6 +257,7 @@ fun SessionRuntimeLook(
             RuntimeLookView(
                 runtime = runtime, look = model.look, items = items, isStreaming = viewModel.isStreaming,
                 onSend = onSend, onStop = viewModel::stopStreaming, modifier = Modifier.fillMaxSize(), botName = botName,
+                composer = composer,
             )
         }
     }

@@ -315,10 +315,18 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                 when (deck) {
                     DeckTab.Thread -> {
                         val sid = sessionId
+                        // One composer for the Allternit view and under the runtime look (same session).
+                        val threadComposer: @Composable () -> Unit = {
+                            composer(true) { req ->
+                                val e = editingId
+                                if (e != null) { editingId = null; vm.resendEdited(e, req) } else vm.send(req)
+                            }
+                        }
                         when {
                             sid != null -> SessionRuntimeLook(
                                 runtimeLook, vm, Modifier.fillMaxSize(), botName = bot.displayName,
                                 onSend = { text -> vm.send(ChatSendRequest(text)) },
+                                composer = threadComposer,
                             ) { Column(Modifier.fillMaxSize()) {
                                 val stageNeeds = store.threads(bot.id).filter { it.group == "waiting" && it.currentSessionId != sid }
                                 val stageSuggestions = store.threads(bot.id).filter { it.status == "proposed" }
@@ -335,12 +343,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                                     editing = editingId != null, onCancelEdit = { editingId = null; prefill = "" },
                                     // The hint only when nothing else fills the stage, never under the Needs you / suggestion cards.
                                     greeting = { if (!onStage || (stageNeeds.isEmpty() && stageSuggestions.isEmpty())) BotGreeting(bot) { prefill = it } },
-                                    composer = {
-                                        composer(true) { req ->
-                                            val e = editingId
-                                            if (e != null) { editingId = null; vm.resendEdited(e, req) } else vm.send(req)
-                                        }
-                                    },
+                                    composer = threadComposer,
                                     modifier = Modifier.weight(1f),
                                 )
                             } }

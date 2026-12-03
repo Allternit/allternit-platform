@@ -168,6 +168,8 @@ fun RuntimeLookView(
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
     botName: String? = null,
+    /** The app's own composer (the one the Allternit view uses). When set, it is pinned under the transcript and the look draws no input of its own. */
+    composer: (@Composable () -> Unit)? = null,
 ) {
     val tk = runtime.tokens(look)
     val appDark = AllternitTheme.colors.bgPrimary.luminance() < 0.4f
@@ -299,7 +301,7 @@ fun RuntimeLookView(
     LaunchedEffect(items.size, items.lastOrNull()) { if (items.isNotEmpty()) listState.animateScrollToItem(items.size) }
 
     Column(modifier.fillMaxSize().background(p.bg).testTag("runtimeLookView").semantics { contentDescription = "${runtime.name} view" }) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(if (app) 12.dp else 8.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(if (app) 12.dp else 8.dp)) {
             item(key = "banner") { Banner() }
             items.forEach { entry ->
                 when (entry) {
@@ -323,7 +325,8 @@ fun RuntimeLookView(
                 }
             }
         }
-        LookComposer(tk, p, base, line, shade, isStreaming, onSend, onStop, label = "Message ${botName ?: runtime.name}", ::annotated)
+        if (composer != null) composer()
+        else LookComposer(tk, p, base, line, shade, isStreaming, onSend, onStop, label = "Message ${botName ?: runtime.name}", ::annotated)
     }
 }
 
