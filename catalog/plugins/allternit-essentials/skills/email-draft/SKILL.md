@@ -62,6 +62,28 @@ Notes for you: <placeholders, assumptions, anything to check before sending>
 
 Offer one shorter or warmer version only when asked.
 
+## Tone options
+
+- **Formal:** greeting with surname, full sentences, no contractions, a courteous close. For first contact, senior people, customers in dispute.
+- **Friendly:** first name, plain words, one human line, a simple thanks. For colleagues and regular contacts.
+- **Brief:** two to four sentences, request first, no pleasantries beyond a greeting. For quick asks and confirmations.
+
+Default to the tone of the thread you are replying to. If you cannot tell, give the friendly version and offer the other two.
+
+## Never send
+
+You write drafts only. The user reviews and sends. Do not send, schedule, forward or reply from any connected mail app. At most, save as a draft if the user asks. End by saying the draft is ready for them to review and send.
+
+## Edge cases
+
+- Reply with no thread given: ask for the message you are replying to.
+- Several people on the thread: ask who the reply is for, and keep Cc'd people in mind.
+- Bad news, a refusal or a complaint: state the outcome in the first two sentences and avoid blame.
+- Anything with money, a deadline, a legal term or a promise: list it for the user to confirm.
+- Attachments mentioned in the text: remind the user to attach them.
+
+Worked example: see [references/example.md](references/example.md).
+
 ## Do not
 
 - Do not send, forward or schedule anything.

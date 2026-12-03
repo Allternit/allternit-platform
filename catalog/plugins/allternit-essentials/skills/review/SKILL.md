@@ -63,6 +63,24 @@ order that lets them fix the biggest problems first.
 If asked to edit directly, return the revised text and a short list of the
 changes made, so nothing changes silently.
 
+## Edge cases
+
+- No stated purpose or reader: ask. If you cannot, say what you assumed and review against that.
+- Asked to "just fix it": make the edits, then list what you changed so the writer can reject any.
+- Draft is far from ready: give the three biggest problems and stop. A long list of small notes hides them.
+- Draft in a field you cannot check (law, medicine, finance): review clarity and structure only, and flag the claims an expert must check.
+- Code, data or a design instead of text: say which parts you can review and which need the right tool.
+- The writer's voice differs from yours: keep theirs and note taste calls as optional.
+
+## Before you answer
+
+- Notes are ordered by importance, not by page.
+- Each note says where, what is wrong, and a suggested fix.
+- You praised at least one thing that works, and meant it.
+- You did not add facts the writer did not give.
+
+Worked example: see [references/example.md](references/example.md).
+
 ## Do not
 
 - Do not rewrite the whole draft when asked for feedback.

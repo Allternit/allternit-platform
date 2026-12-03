@@ -60,6 +60,23 @@ and list which statements need expert or owner sign-off.
 - Are the owner, version and date present?
 - Are all [confirm] items listed in one place?
 
+## File types and tools
+
+- Makes: .docx, .md, .html and PDF. Reads: .docx, .md, .txt, PDF and connected docs the person shares.
+- Use the connected file tools to create or edit the file in place and save it. Keep the person's template and styles when one is supplied.
+- If no tool can write .docx in this session, deliver Markdown or HTML and say so. Do not claim a Word file exists when it does not.
+
+## Edge cases
+
+- No audience named: ask who will use the document and what they will do with it.
+- A source document conflicts with the request: follow the request, and list the conflict.
+- An existing document to update: keep structure and numbering, change only what was asked, and list the changes.
+- Missing facts (owners, dates, prices): leave [confirm owner] markers and collect them in a list at the end.
+- A procedure or SOP: have the steps numbered, one action each, with who does it and what done looks like.
+- Very long document: give an outline first and get a go-ahead before you write all sections.
+
+Worked example: see [references/example.md](references/example.md).
+
 ## Do not
 
 - Do not add sections for the sake of a template if they would be empty.

@@ -67,6 +67,26 @@ report is only useful if each claim can be traced and the gaps are visible.
 - Are links real and opened, not guessed?
 - Is the confidence rating honest given the source quality?
 
+## Rules for citing
+
+- Every factual claim has a source link and the date you read it or the date the source was published. Put both when they differ.
+- Separate what the sources say from your own inference. Label inference as "My reading:" and keep it out of the findings list.
+- Mark anything unverified: one source only, a secondary source, an undated page or a claim you could not open. Use "unverified" in the line itself.
+- Quote sparingly and exactly. Paraphrase otherwise, and still link.
+- Prefer primary sources (filings, official docs, papers, original data) and name the type of each source.
+- Never build a link from memory. If you cannot open it, do not cite it.
+- If two sources disagree, show both with dates and say which you weight more and why.
+
+## Edge cases
+
+- Question too broad: ask one narrowing question, or split it and answer the first part.
+- Facts that change fast (prices, versions, laws, leadership): lead with the date and warn that it may be stale.
+- No web access in this session: say so and answer only from files the person gave you.
+- Only one source exists: say so and mark the finding low confidence.
+- Health, legal or financial questions: this is a draft for your review, not professional advice.
+
+Worked example: see [references/example.md](references/example.md).
+
 ## Do not
 
 - Do not cite a source you did not open.

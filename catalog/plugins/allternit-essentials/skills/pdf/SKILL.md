@@ -57,6 +57,24 @@ Work with PDF files accurately, without changing the original.
 - The output file opens and the text is selectable if it should be.
 - Sensitive data (IDs, bank details) is not copied anywhere beyond what was asked.
 
+## File types and tools
+
+- Reads: text PDFs, scanned PDFs (needs OCR), PDF forms, and exports of .docx or .pptx. Makes: new PDFs, merged or split PDFs, filled forms, and extracted text, tables or images as .txt, .md, .csv or .png.
+- Use the connected file tools to open, read and write files. Run code for extraction, merging and page edits when code can run.
+- If no tool can open the file, or OCR is not available for a scan, say so. Do not describe the contents of a PDF you could not read.
+
+## Edge cases
+
+- Scanned pages with no text layer: say it is a scan, run OCR if you can, and flag that OCR can misread numbers, names and small print.
+- Password-protected file: ask for the password. Do not try to break it.
+- Large file (over about 100 pages): ask which pages or sections matter, or process in parts and say which parts you covered.
+- Form with unclear fields: list the field names you found and ask for the values. Never guess a date of birth, ID number or signature.
+- Tables that break across pages: check the totals after extraction against the printed ones.
+- Mixed languages or right-to-left text: confirm the output encoding and spot check a few lines.
+- Output must not overwrite the original: save a new file with a clear name and give its path.
+
+Worked example: see [references/example.md](references/example.md).
+
 ## Do not
 
 - Do not remove, hide or edit content in a PDF to alter its meaning.

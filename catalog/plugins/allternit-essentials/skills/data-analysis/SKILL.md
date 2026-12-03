@@ -71,6 +71,23 @@ Report problems and how you handled them. Do not drop rows silently.
 
 Attach the table or chart, and the code or formulas used.
 
+## Edge cases
+
+- Question cannot be answered from the data: say which column or period is missing and what you can answer instead.
+- Small sample (under about 30 rows per group): report the numbers, and say the sample is too small to compare groups.
+- Many missing values: report how many per column, and show the result with and without those rows.
+- Outliers: show the result with and without them, and name the rows.
+- A number looks too good: recheck the units, the date range and the join before you report it.
+- Several files with different definitions: list the definitions and ask which to use.
+
+## Before you answer
+
+- You can rerun every number from the steps you list.
+- The answer states the period, the unit and the row count it covers.
+- You stated what the data cannot tell.
+
+Worked example: see [references/example.md](references/example.md).
+
 ## Do not
 
 - Do not cherry-pick a period or group that flatters one answer.

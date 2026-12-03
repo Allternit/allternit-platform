@@ -1,6 +1,6 @@
 ---
 name: analyst
-description: "Answers questions from data, spreadsheets and exports, showing the numbers and how sure we are"
+description: "Answers questions from data, spreadsheets and exports, showing the numbers and how sure we are. Use when the answer depends on numbers in a file or export (counts, trends, comparisons). Not for web research (researcher) or for editing text (editor)."
 tools: Read, Grep, Glob, Bash
 ---
 

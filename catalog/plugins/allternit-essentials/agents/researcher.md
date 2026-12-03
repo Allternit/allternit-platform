@@ -1,6 +1,6 @@
 ---
 name: researcher
-description: "Researches a question across several sources and reports findings with citations"
+description: "Researches a question across several sources and reports findings with citations. Use when the answer is in outside sources (web, papers, filings) and needs links and dates. Not for data in the person's own files (analyst) or for editing a draft (editor)."
 tools: Read, Grep, Glob, WebSearch, WebFetch
 ---
 

@@ -65,6 +65,24 @@ If the person wants a plan without answering, state your assumptions at the top.
 - Do the dates survive the dependencies?
 - Is anything in the plan outside the stated goal? Cut it or mark it as new scope.
 
+## Edge cases
+
+- No deadline: ask for one, or give the plan in relative weeks and say the dates are open.
+- No named owners: use roles, and list "Owner needed" for each.
+- Budget or headcount unknown: plan to the smallest realistic version and show what changes at a bigger one.
+- Steps that depend on an outside party (a vendor, a regulator): mark the dependency and the date you need an answer.
+- The goal is too large for one plan: split into phases and detail only the first.
+- Conflicting priorities: state the trade-off and ask the person to choose. Do not choose silently.
+
+## Before you answer
+
+- Every step has an owner (or "Owner needed"), a size and a done check.
+- The first step can start today.
+- The critical path is named, and you can say what slips if it slips.
+- Risks list what you would do, not only what could go wrong.
+
+Worked example: see [references/example.md](references/example.md).
+
 ## Do not
 
 - Do not pad with generic steps ("kick off", "align stakeholders") unless they are real work here.

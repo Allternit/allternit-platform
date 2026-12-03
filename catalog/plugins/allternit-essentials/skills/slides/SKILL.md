@@ -56,6 +56,24 @@ Ask for what is missing, in one message:
 - No slide has more than about 40 words.
 - The last slide states a clear ask.
 
+## File types and tools
+
+- Makes: .pptx decks, PDF exports, and web (HTML) decks. Reads: .pptx, .potx templates, PDF, images, .csv and .xlsx for chart data.
+- Use the connected file tools to open the template, create the deck and save it. Check which are available before you promise a file type.
+- If no tool can write .pptx in this session, say so. Offer the outline, slide text and speaker notes as a document, or a web deck, and do not claim a .pptx exists.
+
+## Edge cases
+
+- No audience or goal given: ask. If the person cannot answer, state your assumption on the first line and build a short deck.
+- Very short slot (5 minutes or less): 3 to 5 slides, one message.
+- Long source document: pull the argument first, then pick the 3 to 5 facts that carry it. Leave the rest in an appendix.
+- Template supplied: use its layouts, fonts and colors. Do not restyle it.
+- Numbers that conflict between sources: show the one you can trace, and flag the other in the notes.
+- Placeholder needed (a logo, a photo, a customer quote): write [add logo] and list it. Never fill it with an invented one.
+- Re-run on an existing deck: keep the slides the person did not mention.
+
+Worked example: see [references/example.md](references/example.md).
+
 ## Do not
 
 - Do not invent statistics, customer names, logos or quotes.

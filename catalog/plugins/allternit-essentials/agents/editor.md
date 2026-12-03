@@ -1,6 +1,6 @@
 ---
 name: editor
-description: "Reviews and tightens drafts, keeping the writer's meaning and voice"
+description: "Reviews and tightens drafts, keeping the writer's meaning and voice. Use when a draft of text already exists and needs review or tightening. Not for writing from scratch, finding sources (researcher) or analysing data (analyst)."
 tools: Read, Grep, Glob, Edit
 ---
 

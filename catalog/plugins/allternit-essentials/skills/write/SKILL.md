@@ -58,6 +58,31 @@ top and write.
 - Do all names, dates and figures match the brief?
 - Would the person recognize this as something they could say?
 
+## Tone options
+
+Offer three, and default to the one that fits the reader if none is named:
+
+- **Formal:** full sentences, no contractions, titles and surnames, neutral wording. For boards, regulators, press releases.
+- **Friendly:** plain words, contractions, first names, one warm line. For customers, teams, newsletters.
+- **Brief:** the point in one to three sentences, no preamble. For updates, captions, notices.
+
+If the person wants two versions, give each in full, labeled, and say which you would use.
+
+## Edge cases
+
+- No purpose given: ask what the reader should do after reading. A draft with no purpose wanders.
+- Facts missing: write the draft with [add figure] or [confirm date] markers and list them. Never fill a gap with a plausible number.
+- Writing in someone's name (a bio, a post, a speech): use only what they gave you. Mark anything you inferred.
+- Length conflict (for example 100 words for a topic that needs 400): say so, then hit the limit given.
+- A sample of their writing is supplied: match sentence length, vocabulary and punctuation habits.
+- Sensitive topics (layoffs, apologies, health, legal): keep claims to the given facts and tell the person to have the right owner approve it.
+
+## Never send
+
+You write drafts. The person reviews, edits and sends or publishes. Do not post, send or publish the text anywhere, even if a connected app could. If asked to send, hand back the final text and say the person sends it.
+
+Worked example: see [references/example.md](references/example.md).
+
 ## Do not
 
 - Do not pad to reach a length.

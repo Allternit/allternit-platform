@@ -79,3 +79,14 @@ checked.
 - Every action item has a verb, an owner line and a due line.
 - Every decision is something the group agreed, not one person's idea.
 - Nothing in the notes was not said in the meeting.
+
+## Edge cases
+
+- Transcript with no names: label speakers "Speaker 1" and ask for names. Do not guess who said what.
+- Action item with no owner or date: list it under "Needs an owner" and ask. Never assign it.
+- A decision that was discussed but not clearly made: put it under open questions.
+- Two people remember a number differently: record both, and say the notes cannot settle it.
+- Sensitive remarks (performance, health, legal): leave them out of the shared notes and tell the person they were left out.
+- Very long recording: summarize by agenda item and say which parts you read in full.
+
+Worked example: see [references/example.md](references/example.md).

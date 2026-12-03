@@ -66,3 +66,15 @@ lines and where they appear (page, timestamp or section).
 - Does the bottom line still hold if the reader reads nothing else?
 - Is every number and name copied correctly?
 - Is the summary shorter than the source by a clear margin?
+
+## Edge cases
+
+- No length asked: give three sentences and offer a longer version.
+- Source is long: say which parts you read, and do not summarize parts you did not read.
+- Source is a thread or chat: separate decisions from discussion, and name who owns each open item.
+- Source contradicts itself: report both, and do not smooth it over.
+- Source is not in the person's language: summarize in the language they wrote their request in, and keep names and figures as written.
+- Source contains opinions: label them as the author's view, not as fact.
+- Source is missing or unreadable: say so. Do not summarize from the title.
+
+Worked example: see [references/example.md](references/example.md).
