@@ -1225,13 +1225,37 @@ pub fn next_ready_seq(conn: &Connection, owner: &str) -> rusqlite::Result<i64> {
 /// seq the first time it is seen open; rows of items no longer open are pruned, so an item
 /// that opens again gets a higher seq. `ready_action` items keep the seq stored on their row.
 fn assign_ready_seqs(conn: &Connection, owner: &str, items: &mut [Value]) -> rusqlite::Result<()> {
-    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
-    let now = Utc::now().to_rfc3339();
     let open: Vec<String> = items
         .iter()
         .filter(|i| i["kind"] != READY_KIND)
         .filter_map(|i| i["id"].as_str().map(str::to_string))
         .collect();
+    // Fast path for polling clients: when every open item already has its seq and no stored
+    // row belongs to a closed item, nothing changes, so read only and take no write lock.
+    {
+        let stored: std::collections::HashMap<String, i64> = {
+            let mut st =
+                conn.prepare("SELECT item_id, seq FROM inbox_ready_seq WHERE owner = ?1")?;
+            let rows = st.query_map(params![owner], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let all_assigned = open.iter().all(|id| stored.contains_key(id));
+        let none_closed = stored
+            .keys()
+            .all(|id| id == READY_SEQ_HIGH || open.contains(id));
+        if all_assigned && none_closed {
+            for it in items.iter_mut().filter(|i| i["kind"] != READY_KIND) {
+                if let Some(seq) = it["id"].as_str().and_then(|id| stored.get(id)) {
+                    it["readySeq"] = json!(seq);
+                }
+            }
+            return Ok(());
+        }
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let now = Utc::now().to_rfc3339();
     {
         // Oldest first (collect() sorts newest first), so later items get higher seqs.
         let mut add = tx.prepare(&format!(
