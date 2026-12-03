@@ -1,13 +1,74 @@
 ---
 name: sql-queries
-description: Write correct, performant SQL across all major data warehouse dialects (Snowflake, BigQuery, Databricks, PostgreSQL, etc.). Use when writing queries, optimizing slow SQL, translating between dialects, or building complex analytical queries with CTEs, window functions, or aggregations.
+description: "Write, optimize, debug or translate SQL for Snowflake, BigQuery, Databricks, PostgreSQL, Redshift and similar warehouses. Use when the user asks for a query, a slow query to be sped up, a query to be moved between dialects, or an analysis built from CTEs, window functions or aggregations."
 ---
 
-# SQL Queries Skill
+# SQL queries
 
-Write correct, performant, readable SQL across all major data warehouse dialects.
+Write SQL that is correct first, then readable, then fast. The query is the deliverable, so the user must be able to read it, rerun it, and see what it assumes.
 
-## Dialect-Specific Reference
+## Inputs
+
+Required:
+- What the user wants to know, in plain words (the question, not the tables).
+- The SQL dialect or warehouse.
+
+Helpful, ask once and move on if they do not know:
+- Table and column names, or permission to read the schema.
+- Time range, filters, and how the result will be used (one-off, dashboard, export).
+- Known gotchas: test accounts to exclude, timezone, soft-deleted rows.
+
+If a database or warehouse is connected, read the schema and a few sample rows before asking about columns. If a company data guide exists (from data-context-extractor), use its table and metric definitions.
+
+## Steps
+
+1. **Restate the question.** One sentence: the output columns, the grain (one row per what), the filters and the period. If two readings are possible, pick the likelier one, say so, and offer the other.
+2. **Check the schema.** Confirm table names, column names, types, keys and how tables join. Do not guess a column name. If you cannot see the schema, mark every assumed name in a comment.
+3. **Write the query** in the user's dialect using the reference below.
+   - Use CTEs with clear names, one idea each.
+   - Qualify every column with a table alias in joins.
+   - Name the grain in a comment at the top.
+   - Guard divisions with `NULLIF(denominator, 0)` or the dialect's safe divide.
+   - Filter on partition or date columns early so the engine can prune.
+   - List the columns you need instead of `SELECT *`.
+4. **Check it before you hand it over.**
+   - Join keys: could a join multiply rows? Compare counts before and after.
+   - Nulls: how do they behave in the filters and joins?
+   - Period: are partial periods included by mistake?
+   - Dialect: functions and quoting match the target warehouse.
+5. **Run it only if it is safe.** A read-only query on a small or sampled range is fine to run. For a large table, add `LIMIT` or a date filter first, and ask before a full scan on a production warehouse (see Rules).
+6. **Explain it.** Say what the query does, which assumptions it makes, and how to change the common knobs (period, segment, filter).
+
+When optimizing a slow query, ask for the plan or the runtime and row counts. Look for full scans, joins on unfiltered large tables, functions wrapped around filtered columns, `DISTINCT` hiding a bad join, and repeated subqueries that belong in a CTE. Change one thing at a time and say what each change should do.
+
+When translating between dialects, list each construct that changed (date functions, quoting, array and JSON handling, `QUALIFY`, safe divide) so the user can review them.
+
+## Output format
+
+```
+Question: [one sentence]
+Assumptions: [bullets: tables, filters, period, timezone]
+
+[the SQL, in one code block, commented]
+
+How it works: [3 to 5 lines]
+Check before you rely on it: [what to compare it against]
+Open questions: [anything you could not confirm]
+```
+
+If you ran the query, add the row count and the first rows, labeled as the real result.
+
+## Rules
+
+- Never invent tables, columns or results. If you did not run the query, say it is untested. If you ran it, show real output only.
+- State the assumptions and include the exact query you used for any number you report.
+- Never run INSERT, UPDATE, DELETE, MERGE, DROP, ALTER, TRUNCATE, GRANT or any other write or DDL statement against the user's database without asking, and show the statement first. Write queries as read-only SELECTs by default.
+- Ask before running anything expensive on a production warehouse: a full scan of a large table, a cross join, a query with no date filter. Say what you expect it to cost or scan.
+- Do not paste credentials or connection strings into queries, files or replies.
+- Flag small samples and any result that rests on a join you could not verify.
+- Do not claim a query is faster unless you measured it. Say what you expect and why.
+
+## Dialect reference
 
 ### PostgreSQL (including Aurora, RDS, Supabase, Neon)
 
@@ -275,9 +336,9 @@ WHEN NOT MATCHED THEN INSERT *
 
 ---
 
-## Common SQL Patterns
+## Common patterns
 
-### Window Functions
+### Window functions
 
 ```sql
 -- Ranking
@@ -302,7 +363,7 @@ revenue / SUM(revenue) OVER () as pct_of_total
 revenue / SUM(revenue) OVER (PARTITION BY category) as pct_of_category
 ```
 
-### CTEs for Readability
+### CTEs for readability
 
 ```sql
 WITH
@@ -340,7 +401,7 @@ summary AS (
 SELECT * FROM summary ORDER BY total_revenue DESC;
 ```
 
-### Cohort Retention
+### Cohort retention
 
 ```sql
 WITH cohorts AS (
@@ -373,7 +434,7 @@ GROUP BY c.cohort_month
 ORDER BY c.cohort_month;
 ```
 
-### Funnel Analysis
+### Funnel analysis
 
 ```sql
 WITH funnel AS (
@@ -415,7 +476,7 @@ WITH ranked AS (
 SELECT * FROM ranked WHERE rn = 1;
 ```
 
-## Error Handling and Debugging
+## Fixing a failed query
 
 When a query fails:
 

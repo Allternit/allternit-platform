@@ -8,3 +8,4 @@ Changes made by Allternit:
 - Removed .mcp.json: its Snowflake and Databricks URLs were empty and the BigQuery, Hex, Amplitude and Atlassian servers are not in the Allternit connector directories.
 - Replaced upstream sandbox paths in the data-context-extractor packaging script.
 - Added the Allternit plugin manifest (.claude-plugin/plugin.json).
+- Rewrote every skill and command for Gizzi and Allternit: new inputs, steps, output formats and rules sections, shorter text, and a single compact dashboard template. Commands are now short prompts that call the matching skill.

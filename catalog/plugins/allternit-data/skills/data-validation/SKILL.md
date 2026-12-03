@@ -1,233 +1,87 @@
 ---
 name: data-validation
-description: QA an analysis before sharing with stakeholders — methodology checks, accuracy verification, and bias detection. Use when reviewing an analysis for errors, checking for survivorship bias, validating aggregation logic, or preparing documentation for reproducibility.
+description: "Review an analysis for errors before it is shared: methodology, calculations, bias, and whether the numbers are plausible. Use when the user asks you to check, QA or sanity-test an analysis, query, chart or report, or wants it documented so someone else can reproduce it."
 ---
 
-# Data Validation Skill
+# Data validation
 
-Pre-delivery QA checklist, common data analysis pitfalls, result sanity checking, and documentation standards for reproducibility.
+Check an analysis the way a careful reviewer would, before a stakeholder sees it. The goal is to find what is wrong or unproven, say how serious it is, and say how to fix it.
 
-## Pre-Delivery QA Checklist
+## Inputs
 
-Run through this checklist before sharing any analysis with stakeholders.
+Required:
+- The analysis to check: the report, numbers, chart, query or notebook.
 
-### Data Quality Checks
+Helpful, ask once and move on if they have none:
+- The question it answers and who will read it.
+- The data sources and the as-of date.
+- Figures to compare against (a dashboard, finance report, last quarter's version).
+- How the team defines the key metrics.
 
-- [ ] **Source verification**: Confirmed which tables/data sources were used. Are they the right ones for this question?
-- [ ] **Freshness**: Data is current enough for the analysis. Noted the "as of" date.
-- [ ] **Completeness**: No unexpected gaps in time series or missing segments.
-- [ ] **Null handling**: Checked null rates in key columns. Nulls are handled appropriately (excluded, imputed, or flagged).
-- [ ] **Deduplication**: Confirmed no double-counting from bad joins or duplicate source records.
-- [ ] **Filter verification**: All WHERE clauses and filters are correct. No unintended exclusions.
+If the analysis came from this conversation, you already have the queries. Reread them rather than asking for them again.
 
-### Calculation Checks
+## Steps
 
-- [ ] **Aggregation logic**: GROUP BY includes all non-aggregated columns. Aggregation level matches the analysis grain.
-- [ ] **Denominator correctness**: Rate and percentage calculations use the right denominator. Denominators are non-zero.
-- [ ] **Date alignment**: Comparisons use the same time period length. Partial periods are excluded or noted.
-- [ ] **Join correctness**: JOIN types are appropriate (INNER vs LEFT). Many-to-many joins haven't inflated counts.
-- [ ] **Metric definitions**: Metrics match how stakeholders define them. Any deviations are noted.
-- [ ] **Subtotals sum**: Parts add up to the whole where expected. If they don't, explain why (e.g., overlap).
+1. **Pin down the claim.** Write the main conclusion in one sentence. Everything else is checked against it.
+2. **Check the data.**
+   - Right tables for this question? Data fresh enough, with an as-of date?
+   - Gaps in time or missing segments?
+   - Null rates in key columns, and how nulls were handled.
+   - Duplicates from bad joins or duplicate source rows.
+   - Filters: any unintended exclusions?
+3. **Check the calculations.**
+   - GROUP BY matches the grain of the analysis.
+   - Rates use the right denominator, and it is never zero.
+   - Compared periods have the same length; partial periods are excluded or labeled.
+   - Join types are right (INNER vs LEFT) and many-to-many joins did not inflate counts.
+   - Metric definitions match the stakeholders' definitions.
+   - Parts add up to the whole, or the gap is explained.
+4. **Check plausibility.** Magnitudes, percentages between 0 and 100, trend jumps, and agreement with other known figures. See the red flags below.
+5. **Hunt for known pitfalls** (below). Name each one you found with the evidence.
+6. **Check the presentation.** Bar charts start at zero, axes have labels and units, titles state the insight with the date range, caveats are written down, and someone else could recreate the result.
+7. **Report findings** by severity and offer to fix them.
 
-### Reasonableness Checks
+## Pitfalls to look for
 
-- [ ] **Magnitude**: Numbers are in a plausible range. Revenue isn't negative. Percentages are between 0-100%.
-- [ ] **Trend continuity**: No unexplained jumps or drops in time series.
-- [ ] **Cross-reference**: Key numbers match other known sources (dashboards, previous reports, finance data).
-- [ ] **Order of magnitude**: Total revenue is in the right ballpark. User counts match known figures.
-- [ ] **Edge cases**: What happens at the boundaries? Empty segments, zero-activity periods, new entities.
+- **Join explosion.** A many-to-many join multiplies rows. Compare `COUNT(*)` before and after each join, and count entities with `COUNT(DISTINCT id)`.
+- **Survivorship bias.** Only entities that still exist are in the data. Ask who is not in it: churned users, failed trials, deleted records.
+- **Incomplete period.** A half-finished month compared with a full one. Compare full periods or the same number of days.
+- **Shifting denominator.** The definition of "eligible" or "active" changed between periods, so the rates are not comparable.
+- **Average of averages.** Averaging group averages with unequal sizes is wrong. Example: 100 users at $50 and 10 users at $200 give $63.64 weighted, not $125. Aggregate from raw rows.
+- **Timezone mismatch.** UTC events against local-date reports, or different daily cutoffs. Use one timezone and write it down.
+- **Circular segments.** Segments defined by the outcome ("users who finished onboarding retain better"). Define segments from what is known before the outcome.
 
-### Presentation Checks
+## Plausibility checks
 
-- [ ] **Chart accuracy**: Bar charts start at zero. Axes are labeled. Scales are consistent across panels.
-- [ ] **Number formatting**: Appropriate precision. Consistent currency/percentage formatting. Thousands separators where needed.
-- [ ] **Title clarity**: Titles state the insight, not just the metric. Date ranges are specified.
-- [ ] **Caveat transparency**: Known limitations and assumptions are stated explicitly.
-- [ ] **Reproducibility**: Someone else could recreate this analysis from the documentation provided.
+Compare key numbers with known anchors: user counts against known active users, revenue against known recurring revenue, conversion between 0 and 100 percent and close to dashboard figures, segment shares summing to about 100 percent. Also:
 
-## Common Data Analysis Pitfalls
+1. Compute the same metric two ways and compare.
+2. Pick a few single records and trace them by hand.
+3. Reverse-check: per-user value times user count should roughly equal the total.
+4. Filter to one day, one user or one category and see whether the result makes sense.
 
-### Join Explosion
+Red flags: a metric moving more than 50% period over period with no cause, exact round totals, rates of exactly 0% or 100%, results that confirm the hypothesis perfectly, identical values across periods or segments (the query may be ignoring a dimension).
 
-**The problem**: A many-to-many join silently multiplies rows, inflating counts and sums.
+## Output format
 
-**How to detect**:
-```sql
--- Check row count before and after join
-SELECT COUNT(*) FROM table_a;  -- 1,000
-SELECT COUNT(*) FROM table_a a JOIN table_b b ON a.id = b.a_id;  -- 3,500 (uh oh)
+```
+# Review: [analysis title]
+Verdict: ready to share / share with caveats / fix first
+## Main claim
+## Issues found (table: severity high/medium/low, what, evidence, suggested fix)
+## Checks that passed
+## Could not verify (what you lacked access to)
+## Caveats to put in front of the reader
 ```
 
-**How to prevent**:
-- Always check row counts after joins
-- If counts increase, investigate the join relationship (is it really 1:1 or 1:many?)
-- Use `COUNT(DISTINCT a.id)` instead of `COUNT(*)` when counting entities through joins
+If the user wants the analysis documented, add: question, data sources with as-of dates, metric and segment definitions, method steps, assumptions and limitations, findings, the queries with comments, and caveats. Code that will be reused gets a header with purpose, assumptions, output and date last validated.
 
-### Survivorship Bias
+## Rules
 
-**The problem**: Analyzing only entities that exist today, ignoring those that were deleted, churned, or failed.
-
-**Examples**:
-- Analyzing user behavior of "current users" misses churned users
-- Looking at "companies using our product" ignores those who evaluated and left
-- Studying properties of "successful" outcomes without "unsuccessful" ones
-
-**How to prevent**: Ask "who is NOT in this dataset?" before drawing conclusions.
-
-### Incomplete Period Comparison
-
-**The problem**: Comparing a partial period to a full period.
-
-**Examples**:
-- "January revenue is $500K vs. December's $800K" -- but January isn't over yet
-- "This week's signups are down" -- checked on Wednesday, comparing to a full prior week
-
-**How to prevent**: Always filter to complete periods, or compare same-day-of-month / same-number-of-days.
-
-### Denominator Shifting
-
-**The problem**: The denominator changes between periods, making rates incomparable.
-
-**Examples**:
-- Conversion rate improves because you changed how you count "eligible" users
-- Churn rate changes because the definition of "active" was updated
-
-**How to prevent**: Use consistent definitions across all compared periods. Note any definition changes.
-
-### Average of Averages
-
-**The problem**: Averaging pre-computed averages gives wrong results when group sizes differ.
-
-**Example**:
-- Group A: 100 users, average revenue $50
-- Group B: 10 users, average revenue $200
-- Wrong: Average of averages = ($50 + $200) / 2 = $125
-- Right: Weighted average = (100*$50 + 10*$200) / 110 = $63.64
-
-**How to prevent**: Always aggregate from raw data. Never average pre-aggregated averages.
-
-### Timezone Mismatches
-
-**The problem**: Different data sources use different timezones, causing misalignment.
-
-**Examples**:
-- Event timestamps in UTC vs. user-facing dates in local time
-- Daily rollups that use different cutoff times
-
-**How to prevent**: Standardize all timestamps to a single timezone (UTC recommended) before analysis. Document the timezone used.
-
-### Selection Bias in Segmentation
-
-**The problem**: Segments are defined by the outcome you're measuring, creating circular logic.
-
-**Examples**:
-- "Users who completed onboarding have higher retention" -- obviously, they self-selected
-- "Power users generate more revenue" -- they became power users BY generating revenue
-
-**How to prevent**: Define segments based on pre-treatment characteristics, not outcomes.
-
-## Result Sanity Checking
-
-### Magnitude Checks
-
-For any key number in your analysis, verify it passes the "smell test":
-
-| Metric Type | Sanity Check |
-|---|---|
-| User counts | Does this match known MAU/DAU figures? |
-| Revenue | Is this in the right order of magnitude vs. known ARR? |
-| Conversion rates | Is this between 0% and 100%? Does it match dashboard figures? |
-| Growth rates | Is 50%+ MoM growth realistic, or is there a data issue? |
-| Averages | Is the average reasonable given what you know about the distribution? |
-| Percentages | Do segment percentages sum to ~100%? |
-
-### Cross-Validation Techniques
-
-1. **Calculate the same metric two different ways** and verify they match
-2. **Spot-check individual records** -- pick a few specific entities and trace their data manually
-3. **Compare to known benchmarks** -- match against published dashboards, finance reports, or prior analyses
-4. **Reverse engineer** -- if total revenue is X, does per-user revenue times user count approximately equal X?
-5. **Boundary checks** -- what happens when you filter to a single day, a single user, or a single category? Are those micro-results sensible?
-
-### Red Flags That Warrant Investigation
-
-- Any metric that changed by more than 50% period-over-period without an obvious cause
-- Counts or sums that are exact round numbers (suggests a filter or default value issue)
-- Rates exactly at 0% or 100% (may indicate incomplete data)
-- Results that perfectly confirm the hypothesis (reality is usually messier)
-- Identical values across time periods or segments (suggests the query is ignoring a dimension)
-
-## Documentation Standards for Reproducibility
-
-### Analysis Documentation Template
-
-Every non-trivial analysis should include:
-
-```markdown
-## Analysis: [Title]
-
-### Question
-[The specific question being answered]
-
-### Data Sources
-- Table: [schema.table_name] (as of [date])
-- Table: [schema.other_table] (as of [date])
-- File: [filename] (source: [where it came from])
-
-### Definitions
-- [Metric A]: [Exactly how it's calculated]
-- [Segment X]: [Exactly how membership is determined]
-- [Time period]: [Start date] to [end date], [timezone]
-
-### Methodology
-1. [Step 1 of the analysis approach]
-2. [Step 2]
-3. [Step 3]
-
-### Assumptions and Limitations
-- [Assumption 1 and why it's reasonable]
-- [Limitation 1 and its potential impact on conclusions]
-
-### Key Findings
-1. [Finding 1 with supporting evidence]
-2. [Finding 2 with supporting evidence]
-
-### SQL Queries
-[All queries used, with comments]
-
-### Caveats
-- [Things the reader should know before acting on this]
-```
-
-### Code Documentation
-
-For any code (SQL, Python) that may be reused:
-
-```python
-"""
-Analysis: Monthly Cohort Retention
-Author: [Name]
-Date: [Date]
-Data Source: events table, users table
-Last Validated: [Date] -- results matched dashboard within 2%
-
-Purpose:
-    Calculate monthly user retention cohorts based on first activity date.
-
-Assumptions:
-    - "Active" means at least one event in the month
-    - Excludes test/internal accounts (user_type != 'internal')
-    - Uses UTC dates throughout
-
-Output:
-    Cohort retention matrix with cohort_month rows and months_since_signup columns.
-    Values are retention rates (0-100%).
-"""
-```
-
-### Version Control for Analyses
-
-- Save queries and code in version control (git) or a shared docs system
-- Note the date of the data snapshot used
-- If an analysis is re-run with updated data, document what changed and why
-- Link to prior versions of recurring analyses for trend comparison
+- Never invent figures to compare against. If you have no reference number, say so and ask for one.
+- State which checks you ran and the query or calculation used. Do not claim a check passed unless you did it.
+- Do not change the user's data or queries without saying what changed. Never run write or DDL statements against a database without asking.
+- Ask before running expensive queries on a production warehouse. Use counts, samples and date filters.
+- Flag small samples, and say when a finding shows correlation but not cause.
+- Say "I could not verify this" instead of passing something you could not check.
+- A clean review is not a guarantee. Say what was and was not covered.

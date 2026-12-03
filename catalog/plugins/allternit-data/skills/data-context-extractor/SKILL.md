@@ -1,227 +1,96 @@
 ---
 name: data-context-extractor
-description: >
-  Generate or improve a company-specific data analysis skill by extracting tribal knowledge from analysts.
-
-  BOOTSTRAP MODE - Triggers: "Create a data context skill", "Set up data analysis for our warehouse",
-  "Help me create a skill for our database", "Generate a data skill for [company]"
-  → Discovers schemas, asks key questions, generates initial skill with reference files
-
-  ITERATION MODE - Triggers: "Add context about [domain]", "The skill needs more info about [topic]",
-  "Update the data skill with [metrics/tables/terminology]", "Improve the [domain] reference"
-  → Loads existing skill, asks targeted questions, appends/updates reference files
-
-  Use when data analysts want Gizzi to understand their company's specific data warehouse,
-  terminology, metrics definitions, and common query patterns.
+description: "Capture how a company's data really works (tables, entities, metric definitions, filters, gotchas) and write it into a reusable data guide for Gizzi. Use when the user wants to set up data analysis for their warehouse, document their tables and metrics, or add a new domain to a guide that already exists."
 ---
 
-# Data Context Extractor
+# Data context extractor
 
-A meta-skill that extracts company-specific data knowledge from analysts and generates tailored data analysis skills.
+Turn what the analysts know but never wrote down into a skill folder that Gizzi can load later. It works in two modes: create a new guide, or add to one that exists. The guide is only as good as the answers, so this skill asks short questions and writes down exactly what it hears.
 
-## How It Works
+## Inputs
 
-This skill has two modes:
+Required:
+- Which warehouse or database they use (BigQuery, Snowflake, PostgreSQL or Redshift, Databricks, other).
+- For iteration: the existing guide (folder or zip) and the domain to extend.
 
-1. **Bootstrap Mode**: Create a new data analysis skill from scratch
-2. **Iteration Mode**: Improve an existing skill by adding domain-specific reference files
+Helpful, ask once and move on if they do not know:
+- The 3 to 5 tables analysts query most.
+- The people or team who own the data.
+- Queries that recently returned wrong results.
 
----
+If a warehouse is connected, list its schemas and read the key tables' columns yourself before asking anything. Check connected apps before asking the user to describe the schema.
 
-## Bootstrap Mode
+## Steps: create a new guide
 
-Use when: User wants to create a new data context skill for their warehouse.
+1. **Discover the schema.** Identify the warehouse, list datasets or schemas, ask which 3 to 5 tables matter most, then read their columns and types. Sample queries for the first look:
 
-### Phase 1: Database Connection & Discovery
+   ```sql
+   -- BigQuery
+   SELECT schema_name FROM INFORMATION_SCHEMA.SCHEMATA;
+   SELECT table_name FROM `project.dataset.INFORMATION_SCHEMA.TABLES`;
+   -- Snowflake
+   SHOW SCHEMAS IN DATABASE my_database;
+   SHOW TABLES IN SCHEMA my_schema;
+   ```
 
-**Step 1: Identify the database type**
+2. **Ask the core questions, one or two at a time**, in conversation:
+   - **Entities.** "When people here say user or customer, what exactly do they mean? Are there types? How do they relate (1:1, 1:many)? Which IDs link them?"
+   - **Identifiers.** "What is the main identifier for a customer? Are there several IDs for one entity, or legacy IDs?"
+   - **Metrics.** "What are the 2 or 3 numbers people ask about most? What is the exact formula, source table and period convention?"
+   - **Hygiene.** "What must always be filtered out? Test data, internal users, fraud, deleted rows. Which flag columns or values?"
+   - **Gotchas.** "What mistakes do new analysts make here? Timezones, null quirks, current-state vs history tables, confusing column names."
+3. **Write the guide** in this layout:
 
-Ask: "What data warehouse are you using?"
+   ```
+   [company]-data-analyst/
+   ├── SKILL.md              (overview, entity disambiguation, terminology, standard filters, navigation)
+   └── references/
+       ├── entities.md
+       ├── metrics.md
+       └── tables/[domain].md
+   ```
 
-Common options:
-- **BigQuery**
-- **Snowflake**
-- **PostgreSQL/Redshift**
-- **Databricks**
+   Use `references/skill-template.md` for the main file, `references/domain-template.md` for domain files, `references/sql-dialects.md` for the dialect notes, and `references/example-output.md` as a finished example. `scripts/package_data_skill.py` zips the folder.
+4. **Check it** against the checklist below, then package it and show the user a summary of what was captured and what is still blank.
 
-Use the connected data warehouse tools (query and schema) to connect. If unclear, check which connected apps are available in the session.
+## Steps: improve an existing guide
 
-**Step 2: Explore the schema**
+1. Read its SKILL.md and references to see what is already covered.
+2. Ask which domain is missing, or which queries fail or give wrong results.
+3. Explore the relevant tables, then ask domain questions: which tables, which metrics, which special filters.
+4. Write `references/[domain].md` from the domain template, add it to the navigation section of SKILL.md, and repackage.
 
-Use the connected data warehouse schema tools to:
-1. List available datasets/schemas
-2. Identify the most important tables (ask user: "Which 3-5 tables do analysts query most often?")
-3. Pull schema details for those key tables
+## What each reference file holds
 
-Sample exploration queries by dialect:
-```sql
--- BigQuery: List datasets
-SELECT schema_name FROM INFORMATION_SCHEMA.SCHEMATA
+- **Table:** full path, what it contains and when to use it, primary key, refresh frequency, key columns (name, type, meaning, notes), joins, 2 or 3 sample queries.
+- **Metric:** name, plain-English definition, exact formula with columns, source tables, caveats and exclusions.
+- **Entity:** name, business meaning, primary table, ID fields, relationships, standard filters.
 
--- BigQuery: List tables in a dataset
-SELECT table_name FROM `project.dataset.INFORMATION_SCHEMA.TABLES`
+## Quality checks
 
--- Snowflake: List schemas
-SHOW SCHEMAS IN DATABASE my_database
+- Frontmatter has a name and a description that says when to use the guide.
+- Entity disambiguation is clear and the terminology is defined.
+- Standard filters and exclusions are written down.
+- Each domain has at least 2 or 3 sample queries, run against the warehouse or marked as untested.
+- SQL uses the right dialect.
+- Every statement came from the schema or from an answer. Open questions are listed, not guessed.
 
--- Snowflake: List tables
-SHOW TABLES IN SCHEMA my_schema
-```
-
-### Phase 2: Core Questions (Ask These)
-
-After schema discovery, ask these questions conversationally (not all at once):
-
-**Entity Disambiguation (Critical)**
-> "When people here say 'user' or 'customer', what exactly do they mean? Are there different types?"
-
-Listen for:
-- Multiple entity types (user vs account vs organization)
-- Relationships between them (1:1, 1:many, many:many)
-- Which ID fields link them together
-
-**Primary Identifiers**
-> "What's the main identifier for a [customer/user/account]? Are there multiple IDs for the same entity?"
-
-Listen for:
-- Primary keys vs business keys
-- UUID vs integer IDs
-- Legacy ID systems
-
-**Key Metrics**
-> "What are the 2-3 metrics people ask about most? How is each one calculated?"
-
-Listen for:
-- Exact formulas (ARR = monthly_revenue × 12)
-- Which tables/columns feed each metric
-- Time period conventions (trailing 7 days, calendar month, etc.)
-
-**Data Hygiene**
-> "What should ALWAYS be filtered out of queries? (test data, fraud, internal users, etc.)"
-
-Listen for:
-- Standard WHERE clauses to always include
-- Flag columns that indicate exclusions (is_test, is_internal, is_fraud)
-- Specific values to exclude (status = 'deleted')
-
-**Common Gotchas**
-> "What mistakes do new analysts typically make with this data?"
-
-Listen for:
-- Confusing column names
-- Timezone issues
-- NULL handling quirks
-- Historical vs current state tables
-
-### Phase 3: Generate the Skill
-
-Create a skill with this structure:
+## Output format
 
 ```
-[company]-data-analyst/
-├── SKILL.md
-└── references/
-    ├── entities.md          # Entity definitions and relationships
-    ├── metrics.md           # KPI calculations
-    ├── tables/              # One file per domain
-    │   ├── [domain1].md
-    │   └── [domain2].md
-    └── dashboards.json      # Optional: existing dashboards catalog
+Guide: [name], mode: new / updated
+Warehouse: [type]
+Captured: [entities, metrics, tables, filters, gotchas, with counts]
+Still unknown: [questions nobody answered]
+Files: [folder or zip path]
 ```
 
-**SKILL.md Template**: See `references/skill-template.md`
+## Rules
 
-**SQL Dialect Section**: See `references/sql-dialects.md` and include the appropriate dialect notes.
-
-**Reference File Template**: See `references/domain-template.md`
-
-### Phase 4: Package and Deliver
-
-1. Create all files in the skill directory
-2. Package as a zip file
-3. Present to user with summary of what was captured
-
----
-
-## Iteration Mode
-
-Use when: User has an existing skill but needs to add more context.
-
-### Step 1: Load Existing Skill
-
-Ask user to upload their existing skill (zip or folder), or locate it if already in the session.
-
-Read the current SKILL.md and reference files to understand what's already documented.
-
-### Step 2: Identify the Gap
-
-Ask: "What domain or topic needs more context? What queries are failing or producing wrong results?"
-
-Common gaps:
-- A new data domain (marketing, finance, product, etc.)
-- Missing metric definitions
-- Undocumented table relationships
-- New terminology
-
-### Step 3: Targeted Discovery
-
-For the identified domain:
-
-1. **Explore relevant tables**: Use the connected data warehouse schema tools to find tables in that domain
-2. **Ask domain-specific questions**:
-   - "What tables are used for [domain] analysis?"
-   - "What are the key metrics for [domain]?"
-   - "Any special filters or gotchas for [domain] data?"
-
-3. **Generate new reference file**: Create `references/[domain].md` using the domain template
-
-### Step 4: Update and Repackage
-
-1. Add the new reference file
-2. Update SKILL.md's "Knowledge Base Navigation" section to include the new domain
-3. Repackage the skill
-4. Present the updated skill to user
-
----
-
-## Reference File Standards
-
-Each reference file should include:
-
-### For Table Documentation
-- **Location**: Full table path
-- **Description**: What this table contains, when to use it
-- **Primary Key**: How to uniquely identify rows
-- **Update Frequency**: How often data refreshes
-- **Key Columns**: Table with column name, type, description, notes
-- **Relationships**: How this table joins to others
-- **Sample Queries**: 2-3 common query patterns
-
-### For Metrics Documentation
-- **Metric Name**: Human-readable name
-- **Definition**: Plain English explanation
-- **Formula**: Exact calculation with column references
-- **Source Table(s)**: Where the data comes from
-- **Caveats**: Edge cases, exclusions, gotchas
-
-### For Entity Documentation
-- **Entity Name**: What it's called
-- **Definition**: What it represents in the business
-- **Primary Table**: Where to find this entity
-- **ID Field(s)**: How to identify it
-- **Relationships**: How it relates to other entities
-- **Common Filters**: Standard exclusions (internal, test, etc.)
-
----
-
-## Quality Checklist
-
-Before delivering a generated skill, verify:
-
-- [ ] SKILL.md has complete frontmatter (name, description)
-- [ ] Entity disambiguation section is clear
-- [ ] Key terminology is defined
-- [ ] Standard filters/exclusions are documented
-- [ ] At least 2-3 sample queries per domain
-- [ ] SQL uses correct dialect syntax
-- [ ] Reference files are linked from SKILL.md navigation section
+- Never invent table names, column names, formulas or definitions. If an answer is missing, write "unknown, ask [owner]" in the guide.
+- Quote the user's definitions exactly and state which sample queries you ran.
+- Never run write or DDL statements against the user's database without asking. Schema and sample reads only.
+- Ask before running expensive queries on a production warehouse. Row counts and 10-row samples are enough for documentation.
+- Do not copy credentials, connection strings or personal data into the guide.
+- The guide records what people said and what the schema shows. It does not certify that the definitions are correct. Say so in its header.
+- Package and hand over the guide. Do not install or publish it anywhere without being asked.
