@@ -417,6 +417,24 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         }
     }
     // Views that draw a composer host the orb in its row; every other view gets the shell's orb on the same line.
+    // New orb › Incognito: a private thread with the main bot, opened in Bots (web startIncognitoThread).
+    val incognitoBot = botsStore.agents.firstOrNull { it.isMainBot }
+    val incognito: (() -> Unit)? = incognitoBot?.let { bot ->
+        {
+            scope.launch {
+                when (val r = com.allternit.feature.bots.BotsApi.createIncognitoThread(bot.id)) {
+                    is com.allternit.feature.bots.BotsResult.Ok -> {
+                        mode = ShellMode.Bots
+                        ShellModePrefs.save(context, ShellMode.Bots)
+                        botsLaunch = com.allternit.feature.bots.BotsLaunch(openBotId = bot.id, openSessionId = r.value)
+                        page = ShellPage.Home
+                    }
+                    is com.allternit.feature.bots.BotsResult.Failed ->
+                        android.widget.Toast.makeText(context, "Couldn't start an incognito chat. ${r.message}".trim(), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     var composerOrbHosts by remember { mutableIntStateOf(0) }
     val composerChrome: @Composable (Boolean, Boolean, (() -> Unit)?) -> Unit = { toolsOpen, sessionOpen, newAction ->
         DisposableEffect(Unit) {
@@ -429,7 +447,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 onOpenHub = { focusManager.clearFocus(); hubOpen = true },
                 onNew = newAction ?: ::newItem,
                 onQuickTask = { focusManager.clearFocus(); quickTaskOpen = true },
-                focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null)
+                focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null,
+                onIncognito = incognito)
         }
     }
     // Wave F3: ACI mode's host (iOS ACITabView): the relay for runs and workflows, ☰, sign-in.
@@ -1086,7 +1105,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 onOpenHub = { focusManager.clearFocus(); hubOpen = true },
                                 onNew = ::newItem,
                                 onQuickTask = { focusManager.clearFocus(); quickTaskOpen = true },
-                                focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null)
+                                focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null,
+                                onIncognito = incognito)
                         }
                     }
                 }

@@ -127,6 +127,10 @@ internal object ModeHubSpec {
     /** Quick task shows in the New pill only when a session is open. */
     const val QUICK_TASK_LABEL = "Quick task"
 
+    /** Incognito opens a private thread with the main bot (web INCOGNITO_LABEL); only in Chat and Bots, only with a main bot. */
+    const val INCOGNITO_LABEL = "Incognito"
+    fun showsIncognito(mode: ShellMode): Boolean = mode == ShellMode.Home || mode == ShellMode.Bots
+
     // Timings (CONTRACT.md "Timings and motion").
     const val HOLD_MILLIS = 450L
     /** Orb press swell. Liquid lens 2026-11-26 (Eoj OK): 0.94 -> 1.1; the orb now swells instead of shrinking. */
