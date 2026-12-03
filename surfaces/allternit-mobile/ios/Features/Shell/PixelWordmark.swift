@@ -121,6 +121,31 @@ private struct AProtocolCells: Shape {
     }
 }
 
+extension BotNameText {
+    /// `text` as an attributed string with every "A://" drawn as the pixel mark
+    /// (an image attachment sized to the font), for UIKit labels such as the
+    /// composer placeholder. Text without "A://" comes back as plain attributed
+    /// text. Keep the plain string as the accessibility label.
+    @MainActor
+    static func attributed(_ text: String, attributes: [NSAttributedString.Key: Any], font: UIFont,
+                           ink: UIColor, traits: UITraitCollection = .current) -> NSAttributedString {
+        let parts = text.components(separatedBy: "A://")
+        guard parts.count > 1 else { return NSAttributedString(string: text, attributes: attributes) }
+        let out = NSMutableAttributedString(string: parts[0], attributes: attributes)
+        let markHeight = (font.pointSize * 0.78).rounded()
+        let image = AProtocolMark.image(height: markHeight, ink: ink.resolvedColor(with: traits))
+        for part in parts.dropFirst() {
+            let attachment = NSTextAttachment()
+            attachment.image = image
+            attachment.bounds = CGRect(x: 0, y: (font.capHeight - markHeight) / 2,
+                                       width: markHeight * 3, height: markHeight)
+            out.append(NSAttributedString(attachment: attachment))
+            out.append(NSAttributedString(string: part, attributes: attributes))
+        }
+        return out
+    }
+}
+
 /// A bot name or sentence with every "A://" drawn as the pixel mark (web
 /// BotName / BotNameText). `size` is the font size the text runs at; `ink`
 /// names the colour asset the mark is drawn in.

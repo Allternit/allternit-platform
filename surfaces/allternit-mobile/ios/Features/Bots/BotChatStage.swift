@@ -31,6 +31,10 @@ struct BotChatStage: View {
     var liveSteps: [ThreadTodo] = []
     var onStop: (() -> Void)? = nil
     var onTakeOver: (() -> Void)? = nil
+    /// Where the thread header's bottom edge sits in the scroll view's space
+    /// (0 when the scroll view starts under the header). The hero fades out
+    /// over 40 pt as its top reaches that line, so it never meets the pill.
+    var fadeTop: CGFloat = 0
 
     @ObservedObject private var colors = BotColorStore.shared
     @ObservedObject private var store = BotModeStore.shared
@@ -54,6 +58,10 @@ struct BotChatStage: View {
     var body: some View {
         VStack(spacing: 10) {
             face
+                .visualEffect { [fadeTop] content, proxy in
+                    let top = proxy.frame(in: .scrollView).minY
+                    return content.opacity(max(0, min(1, Double((top - fadeTop + 40) / 40))))
+                }
             Text(statusLine ?? " ")
                 .font(.system(size: 13))
                 .foregroundColor(Color("TextSecondary"))
@@ -228,7 +236,7 @@ struct BotChatStage: View {
                     Label("Choose photos", systemImage: "photo")
                 }
             } label: {
-                Label("Hand \(bot.botDisplayName) a file", systemImage: "paperclip")
+                Label { BotNameText("Hand \(bot.botDisplayName) a file", size: 12.5) } icon: { Image(systemName: "paperclip") }
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(Color("TextPrimary"))
                     .padding(.horizontal, 13)

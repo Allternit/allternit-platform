@@ -91,6 +91,8 @@ struct BotChatSessionView: View {
     }
 
     /// The bot stands on its stage (the thread tab, not yet docked).
+    /// The pill shrinks to the bot's face once the transcript scrolls (ChatContentView.onTopScrolled).
+    @State private var pillCollapsed = false
     private var onStage: Bool { deckTab == .thread && !docked && sessionId != nil && runtimeTokens == nil }
 
     private var placeholder: String {
@@ -163,8 +165,12 @@ struct BotChatSessionView: View {
             .onChange(of: viewModel.isStreaming) { _, streaming in
                 if streaming { dock() }
             }
-            .onChange(of: sessionId) { _, _ in docked = false }
+            .onChange(of: sessionId) { _, _ in
+                docked = false
+                pillCollapsed = false
+            }
             .onChange(of: deckTab) { _, _ in
+                pillCollapsed = false
                 // Each tab opens at rest, with no search or filter left over.
                 listSearching = false
                 listQuery = ""
@@ -252,7 +258,8 @@ struct BotChatSessionView: View {
                 ChatContentView(sessionId: sessionId, viewModel: viewModel,
                                 composerTopDeck: AnyView(deck), composerPlaceholder: placeholder,
                                 transcriptHeader: onStage ? AnyView(stage(sessionId: sessionId)) : nil,
-                                hidesStageHint: stageHasCards(sessionId: sessionId))
+                                hidesStageHint: stageHasCards(sessionId: sessionId),
+                                onTopScrolled: { pillCollapsed = $0 })
                     .environment(\.chatBot, bot)
                     .environment(\.chatBotOnStage, onStage)
                     .environment(\.chatBotOpen, { other in navigator.open(.chat(botId: other.id, sessionId: nil)) })
@@ -294,7 +301,7 @@ struct BotChatSessionView: View {
             VStack(spacing: 12) {
                 BotAvatarView(bot: bot, size: 72, live: true)
                 ProgressView()
-                Text("Opening \(bot.botDisplayName)…")
+                BotNameText("Opening \(bot.botDisplayName)…", size: 13)
                     .font(.footnote)
                     .foregroundColor(Color("TextSecondary"))
             }
@@ -633,19 +640,21 @@ struct BotChatSessionView: View {
         let live = liveText
         return Button { deckTab = .bot } label: {
             HStack(spacing: 8) {
-                // The bot's spot in the thread top: empty while it stands on
-                // its stage.
-                BotAvatarView(bot: bot, size: 28)
-                    .overlay(alignment: .bottomTrailing) {
-                        Circle()
-                            .fill(live.waiting ? Theme.statusWarning : live.live ? Theme.statusInfo : Color("TextTertiary"))
-                            .frame(width: 8, height: 8)
-                            .overlay(Circle().stroke(Color("BgPanel"), lineWidth: 2))
-                            .offset(x: 2, y: 2)
-                    }
-                    .opacity(onStage ? 0 : 1)
-                    .scaleEffect(onStage ? 0.4 : 1)
-                    .accessibilityHidden(true)
+                // The bot's spot in the thread top: absent while it stands on
+                // its stage, unless the pill has shrunk to the face.
+                if !onStage || pillCollapsed {
+                    BotAvatarView(bot: bot, size: 28)
+                        .overlay(alignment: .bottomTrailing) {
+                            Circle()
+                                .fill(live.waiting ? Theme.statusWarning : live.live ? Theme.statusInfo : Color("TextTertiary"))
+                                .frame(width: 8, height: 8)
+                                .overlay(Circle().stroke(Color("BgPanel"), lineWidth: 2))
+                                .offset(x: 2, y: 2)
+                        }
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
+                if !pillCollapsed {
                 VStack(alignment: .leading, spacing: 0) {
                     BotNameText(bot.botDisplayName, size: 14)
                         .font(.system(size: 14, weight: .semibold))
@@ -662,11 +671,14 @@ struct BotChatSessionView: View {
                     .font(.system(size: 11))
                     .foregroundColor(live.waiting ? Theme.statusWarning : Color("TextTertiary"))
                 }
+                .transition(.opacity)
+                }
             }
-            .padding(.leading, 6)
-            .padding(.trailing, 14)
+            .padding(.leading, pillCollapsed ? 0 : (onStage ? 14 : 6))
+            .padding(.trailing, pillCollapsed ? 0 : 14)
             .padding(.vertical, 4)
-            .frame(minHeight: 40)
+            .frame(minWidth: pillCollapsed ? 40 : nil, minHeight: 40)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: pillCollapsed)
             .background(Capsule().fill(Color("BgPanel").opacity(0.88)))
             .overlay(Capsule().stroke(Color("BorderSubtle")))
             .shadow(color: .black.opacity(0.06), radius: 4, y: 1)

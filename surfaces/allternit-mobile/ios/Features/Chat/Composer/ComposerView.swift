@@ -1225,11 +1225,15 @@ struct ComposerTextView: UIViewRepresentable {
         let placeholderStyle = (paragraph.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
         let truncates = singleLineRest && !terminal   // the Code composer is unchanged
         placeholderStyle.lineBreakMode = truncates ? .byTruncatingTail : .byWordWrapping
-        context.coordinator.placeholderLabel.attributedText = NSAttributedString(string: placeholder, attributes: [
+        // "A://" in the placeholder is the pixel mark; the plain text stays the
+        // accessibility label.
+        let placeholderInk = terminal ? UIColor(TerminalTheme.dim) : (UIColor(named: "TextTertiary") ?? .placeholderText)
+        context.coordinator.placeholderLabel.attributedText = BotNameText.attributed(placeholder, attributes: [
             .font: uiFont,
-            .foregroundColor: terminal ? UIColor(TerminalTheme.dim) : (UIColor(named: "TextTertiary") ?? .placeholderText),
+            .foregroundColor: placeholderInk,
             .paragraphStyle: placeholderStyle,
-        ])
+        ], font: uiFont, ink: placeholderInk, traits: textView.traitCollection)
+        context.coordinator.placeholderLabel.accessibilityLabel = placeholder
         textView.textContainer.maximumNumberOfLines = truncates ? 1 : 0
         textView.textContainer.lineBreakMode = truncates ? .byTruncatingTail : .byWordWrapping
         // Rebuild only for external fills (templates, edit-resend, voice) —

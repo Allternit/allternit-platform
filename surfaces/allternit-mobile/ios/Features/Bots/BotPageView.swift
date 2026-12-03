@@ -117,7 +117,6 @@ struct BotPageView: View {
             LinearGradient(colors: accent == nil ? [Color("TextPrimary").opacity(0.18), Color("TextPrimary").opacity(0.03)] : [.clear],
                            startPoint: .top, endPoint: .bottom)
         )
-        .overlay(alignment: .bottom) { Rectangle().fill(Color("BorderSubtle")).frame(height: 1) }
     }
 
     private func bannerAction(_ title: String, icon: String) -> some View {

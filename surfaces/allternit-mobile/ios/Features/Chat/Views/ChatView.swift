@@ -294,6 +294,11 @@ struct ChatContentView: View {
     var transcriptHeader: AnyView? = nil
     /// The stage already shows cards: no empty-chat hint under them.
     var hidesStageHint: Bool = false
+    /// Reports whether the transcript has scrolled away from its top (more than
+    /// 24 pt; back under 8 pt it reports false). The bot thread header shrinks
+    /// its pill to the bot's face on it. iOS 18 and later; earlier systems
+    /// never report.
+    var onTopScrolled: ((Bool) -> Void)? = nil
     /// The artifact session this chat belongs to. Its context and composer come
     /// from the session, never from what's picked on the home screen.
     var artifactStudio: ArtifactStudioSession? = nil
@@ -784,6 +789,7 @@ struct ChatContentView: View {
                 }
                 .modifier(JumpDistanceTracker(far: $jumpFar))
                 .modifier(TailFollowTracker(tail: $tail))
+                .modifier(TopScrolledReporter(report: onTopScrolled))
                 .overlay(alignment: .bottom) {
                     if showJumpButton {
                         jumpButton { scrollToBottom(scrollProxy) }
@@ -1226,7 +1232,7 @@ struct ChatLaunchGreeting: View {
             // On the stage the bot is already big above: a quiet line only
             // (BotChatSessionView's empty state, onStage).
             VStack(spacing: 4) {
-                Text("Chat with \(bot.botDisplayName)")
+                BotNameText("Chat with \(bot.botDisplayName)", size: 14)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(Color("TextPrimary"))
                 Text("Ask anything, or hand it a file.")
@@ -1750,6 +1756,38 @@ private struct JumpDistanceTracker: ViewModifier {
             }
         } else {
             content
+        }
+    }
+}
+
+/// Tells `report` when the scroll view's top has moved away from the start:
+/// true past 24 pt, false again under 8 pt (hysteresis, so it never flickers).
+struct TopScrolledReporter: ViewModifier {
+    var report: ((Bool) -> Void)?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), let report {
+            content.modifier(TopScrolledReporter18(report: report))
+        } else {
+            content
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct TopScrolledReporter18: ViewModifier {
+    let report: (Bool) -> Void
+    @State private var scrolled = false
+
+    func body(content: Content) -> some View {
+        content.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+            if !scrolled, offset > 24 {
+                scrolled = true
+                report(true)
+            } else if scrolled, offset < 8 {
+                scrolled = false
+                report(false)
+            }
         }
     }
 }
