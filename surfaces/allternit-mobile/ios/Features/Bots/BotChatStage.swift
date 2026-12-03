@@ -31,6 +31,9 @@ struct BotChatStage: View {
     var liveSteps: [ThreadTodo] = []
     var onStop: (() -> Void)? = nil
     var onTakeOver: (() -> Void)? = nil
+    /// Empty main chat: the bot's hello as a speech bubble under the avatar
+    /// (web BotLiveStage `greeting`); the transcript stays away until someone speaks.
+    var greeting: String? = nil
 
     @ObservedObject private var colors = BotColorStore.shared
     @ObservedObject private var store = BotModeStore.shared
@@ -59,6 +62,10 @@ struct BotChatStage: View {
                 .foregroundColor(Color("TextSecondary"))
                 .lineLimit(1)
                 .accessibilityAddTraits(.updatesFrequently)
+            if let greeting {
+                greetingBubble(greeting)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+            }
             cards
         }
         .padding(.horizontal, 12)
@@ -159,6 +166,31 @@ struct BotChatStage: View {
     // MARK: Cards
 
     @ViewBuilder
+    /// A speech bubble pointing up at the bot: its hello, left-aligned, any
+    /// "A://" drawn as the pixel mark.
+    private func greetingBubble(_ text: String) -> some View {
+        BotNameText(text, size: 14.5)
+            .lineSpacing(2)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: 420, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderSubtle")))
+            .overlay(alignment: .top) {
+                // The tail, toward the avatar above.
+                GreetingTail()
+                    .fill(Color("BgPanel"))
+                    .overlay(GreetingTail().stroke(Color("BorderSubtle")).mask(Rectangle().padding(.bottom, 1.5)))
+                    .frame(width: 16, height: 8)
+                    .offset(y: -7.5)
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 2)
+            .accessibilityLabel("\(bot.botDisplayName) says: \(text)")
+    }
+
     private var cards: some View {
         if !needs.isEmpty {
             StageCard(label: "Needs you", accent: accent) {
@@ -423,5 +455,16 @@ struct BotTabComposer: View {
                 self.error = "Couldn't start the thread: \(FriendlyErrorMessage.from(error.localizedDescription))"
             }
         }
+    }
+}
+
+/// The greeting bubble's tail: a small triangle pointing up.
+private struct GreetingTail: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        return path
     }
 }
