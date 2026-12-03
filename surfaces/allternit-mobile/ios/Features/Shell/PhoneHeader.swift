@@ -200,7 +200,7 @@ struct PhoneViewButton: View {
 enum PhonePage: String, CaseIterable {
     case chat, botsHome, codeHome, aciHome
     case projects, artifacts, automation, catalog, phones, meetings
-    case mcpApps, extensions, computers, teach
+    case extensions, computers, teach
 
     var label: String {
         switch self {
@@ -214,7 +214,6 @@ enum PhonePage: String, CaseIterable {
         case .catalog: return "Catalog"
         case .phones: return "Phones"
         case .meetings: return "Meetings"
-        case .mcpApps: return "MCP Apps"
         case .extensions: return "Extensions"
         case .computers: return "Computers"
         case .teach: return "Teach"
@@ -233,7 +232,6 @@ enum PhonePage: String, CaseIterable {
         case .catalog: return "slider.horizontal.3"
         case .phones: return "iphone"
         case .meetings: return "person.2.wave.2"
-        case .mcpApps: return "macwindow"
         case .extensions: return "puzzlepiece.extension"
         case .computers: return "desktopcomputer"
         case .teach: return "record.circle"
@@ -254,7 +252,7 @@ enum PhonePage: String, CaseIterable {
         case .home: return [.chat, .projects, .artifacts, .automation, .catalog, .phones, .meetings]
         case .bots: return [.botsHome, .projects, .artifacts]
         case .code: return [.codeHome, .projects, .artifacts, .automation]
-        case .aci: return [.aciHome, .mcpApps, .extensions, .computers, .teach]
+        case .aci: return [.computers, .extensions, .teach]
         }
     }
 }
@@ -445,10 +443,6 @@ struct PhonePagesButton: View {
         case .artifacts: store.selectBarItem(.artifacts)
         case .automation: store.selectBarItem(.automation)
         case .catalog: store.selectBarItem(.customize)
-        case .mcpApps:
-            // MCP Apps lives in Catalog › MCP now (web catalogScopeOf 'mini-apps').
-            CatalogTabRequest.open(.mcp, page: .mcpApps)
-            store.selectBarItem(.customize)
         case .extensions: aci(.extensions)
         case .computers: aci(.computers)
         case .teach:

@@ -301,8 +301,8 @@ struct MainWorkspaceView: View {
             // `-customize-mcp-apps` / `-open-mcp-maker`: Catalog › MCP › MCP Apps
             // (the maker sheet opens from ACIMcpAppsView).
             if launchArgumentEnabled("customize-mcp-apps") || launchArgumentEnabled("open-mcp-maker") || launchArgumentEnabled("mcp-sample-apps") {
-                modeStore.selectBarItem(.aci)
-                ACINavStore.shared.open(.apps)
+                CatalogTabRequest.open(.mcp, page: .mcpApps)
+                modeStore.selectBarItem(.customize)
             }
             if launchArgumentEnabled("open-tasks") {
                 modeStore.selectBarItem(.tasks)
@@ -420,16 +420,9 @@ struct MainWorkspaceView: View {
                 } else { modeStore.selectBarItem(.projects) }
             }
         case .aci(let part):
-            // MCP Apps lives in Catalog › MCP now (web catalogScopeOf 'mini-apps').
-            if case .mcpApps = part {
-                CatalogTabRequest.open(.mcp, page: .mcpApps)
-                modeStore.selectBarItem(.customize)
-                return
-            }
             modeStore.selectBarItem(.aci)
             switch part {
             case .computers: ACINavStore.shared.open(.computers)
-            case .mcpApps: break
             case .extensions: ACINavStore.shared.open(.extensions)
             case .teach: ACINavStore.shared.openTeach()
             }
