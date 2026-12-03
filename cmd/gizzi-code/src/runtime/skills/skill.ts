@@ -17,6 +17,7 @@ import { Glob } from "@/shared/util/glob"
 import { BUNDLED_SKILLS } from "@/runtime/skills/bundledSkills"
 import { craftRoot, materializeCraftSkills } from "@/runtime/skills/craftSkills"
 import { conditionalSkillDirectories } from "@/runtime/skills/loadSkillsDir"
+import { loadAllPluginsCacheOnly } from "@/shared/utils/plugins/pluginLoader"
 import ignore from "ignore"
 
 /**
@@ -205,6 +206,28 @@ export namespace Skill {
         stop: Instance.worktree,
       })) {
         await scanRoot({ path: path.join(found, "skills"), source: "project", label: path.basename(found) })
+      }
+    }
+
+    // Skills of enabled plugins: marketplace plugins such as the Allternit catalog
+    // (enabledPlugins["<id>@allternit"]) and --plugin-dir plugins. Named
+    // "<plugin>:<skill>", the names the TUI's plugin commands use.
+    if (!Flag.GIZZI_DISABLE_EXTERNAL_SKILLS) {
+      const plugins = await loadAllPluginsCacheOnly()
+        .then((result) => result.enabled)
+        .catch((error) => {
+          log.warn("failed to load plugin skills", { error })
+          return []
+        })
+      for (const plugin of plugins) {
+        for (const dir of [plugin.skillsPath, ...(plugin.skillsPaths ?? [])]) {
+          if (!dir) continue
+          const before = candidates.length
+          await scanRoot({ path: dir, source: "extra", label: `plugin:${plugin.name}` })
+          for (const candidate of candidates.slice(before)) {
+            candidate.name = `${plugin.name}:${candidate.name}`
+          }
+        }
       }
     }
 

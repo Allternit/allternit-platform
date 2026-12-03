@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Allternit catalog.** The binary ships the Allternit catalog as a plugin marketplace named `allternit`. `gizzi plugin catalog` lists its plugins (✓ = added), `gizzi plugin add <id>` and `gizzi plugin remove <id>` turn one on or off, and every catalog plugin is on for a new user. A plugin you remove stays removed after updates. Catalog skills load in every session as `<plugin>:<skill>`.
+- **Removed placeholder plugins.** The 13 placeholder "builtin" plugins (9-line skills with MCP servers that did not exist) are gone; they never loaded in a shipped binary.
+- **Settings file.** Gizzi's user settings now live in `~/.gizzi/settings.json` (`GIZZI_CONFIG_DIR`) for every part of gizzi, and all writes go there. Claude Code's `~/.claude/settings.json` is still read underneath it, read-only, so existing keys keep working; a key in `~/.gizzi/settings.json` wins.
+
 ## 2.27.0 (2026-12-02)
 
 - **Live model switch.** Picking a model in a running terminal session switches that session's model (Code sheet brain switch on phone and Desktop uses the same path).

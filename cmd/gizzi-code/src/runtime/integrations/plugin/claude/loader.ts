@@ -7,7 +7,6 @@
  *   - ~/.gizzi/plugins/cache/* / * / *               (versioned cache, canonical)
  *   - ~/.claude/plugins/marketplaces/* / *           (legacy read-only fallback)
  *   - ~/.claude/plugins/cache/* / * / *              (legacy read-only fallback)
- *   - src/runtime/plugins/builtin/                   (built-in plugins shipped with gizzi)
  *
  * The ~/.claude locations are upstream-inherited and read-only: they keep
  * existing installs discoverable but nothing writes there. Run
@@ -31,11 +30,9 @@ const PLUGIN_META_DIR = ".claude-plugin"
 const MANIFEST_FILE = "plugin.json"
 
 let pluginCache: ClaudePlugin[] | null = null
-let builtinCache: ClaudePlugin[] | null = null
 
 export function invalidate(): void {
   pluginCache = null
-  builtinCache = null
 }
 
 function homeDir(): string {
@@ -267,28 +264,5 @@ export async function all(includeCache = false): Promise<ClaudePlugin[]> {
     : await discoverGizziPluginRoots()
   const plugins = (await Promise.all(roots.map(loadPlugin))).filter(Boolean) as ClaudePlugin[]
   pluginCache = plugins
-  return plugins
-}
-
-function builtinDir(): string {
-  return path.resolve(import.meta.dir, "..", "..", "..", "plugins", "builtin")
-}
-
-async function discoverBuiltinPluginRoots(): Promise<string[]> {
-  const base = builtinDir()
-  const roots: string[] = []
-  for (const name of await listDir(base)) {
-    const root = path.join(base, name)
-    const meta = path.join(root, PLUGIN_META_DIR, MANIFEST_FILE)
-    if (await exists(meta)) roots.push(root)
-  }
-  return roots
-}
-
-export async function allBuiltin(includeCache = false): Promise<ClaudePlugin[]> {
-  if (builtinCache) return builtinCache
-  const roots = await discoverBuiltinPluginRoots()
-  const plugins = (await Promise.all(roots.map(loadPlugin))).filter(Boolean) as ClaudePlugin[]
-  builtinCache = plugins
   return plugins
 }
