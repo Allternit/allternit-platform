@@ -1229,6 +1229,8 @@ async fn main() {
         .merge(allternit_api::skill_catalog_install::skill_catalog_router())
         .merge(allternit_api::catalog_routes::catalog_router())
         .merge(allternit_api::plugin_catalog_install::plugin_catalog_router())
+        // Pages the answer-me-with-html tool built on this computer (Artifacts → Pages).
+        .merge(allternit_api::answer_pages::router())
         .merge(allternit_api::agent_capability_import::agent_import_router())
         .merge(allternit_api::long_running_task_routes::long_running_task_router())
         .merge(allternit_api::bot_desktop_templates::router())

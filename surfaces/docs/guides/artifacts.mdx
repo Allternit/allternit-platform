@@ -22,7 +22,7 @@ The page opens on your library, not on a gallery of kinds.
 
 - **+ New** (top right) opens the same Agent mode list the composer deck uses. Pick a kind and you land in an artifact session. An empty library shows the kinds instead of blank space.
 - **List, Grid and Deck** is a small switch next to the filters. List groups by kind, Grid is one gallery and Deck is one horizontal row. Your choice is kept on this device.
-- **Show** chips filter the library: Everything, Apps, Plans and Shared. Archive is under the filter menu.
+- **Show** chips filter the library: Everything, Apps, Plans, Pages and Shared. Archive is under the filter menu. **Pages** lists the answer pages agents built on your computer (see [Answer pages](#answer-pages)).
 - **Your apps** is a row of app cards above **Your artifacts**, with **See all in Apps** on the right. Its first card, **Make an app**, starts an App session. An app opens inside Allternit, never in a new browser tab.
 - An artifact that is also an app wears a small **App** badge.
 - Each card has a **⋯** menu (click, not hover): **Open**, **Share**, **Make it an app** (or **Install app** and **Copy app link** when it already is one), **Pin to deck** and **Archive**.
@@ -106,6 +106,14 @@ chat shows it as an artifact card with the page title, and the page opens in
 the artifact pane as soon as the reply writes it. Click the card to open it
 again, or the arrow on its right to open the link in a new tab. Older replies
 don't open the pane on their own. On a phone the page opens as a sheet.
+
+The **Pages** chip on the Artifacts page lists every answer page on your
+computer, newest first, including pages that were never published. The site
+has no public index, so this list comes from your computer (Desktop, or your
+paired computer). Each card shows the real page as its preview. Open one to
+read the whole page, with **Open in browser** and **Copy link** for published
+pages. With no computer connected the chip says that pages live on your
+computer. Routes: [Answer pages API](/api/answer-pages).
 
 ### The chat's Artifacts pane
 
@@ -375,6 +383,7 @@ say. See [Pages that act like apps](/guides/artifact-apps).
   each call as a card and saves `persisted:false` results under the same id.
 - The chat's Artifacts pane and its Gallery: `src/views/chat/ChatArtifactsPane.tsx` (a CSS-columns masonry of media tiles above the Files list, tiles drawn with `MediaPreview` from `GeneratedMediaCard.tsx`).
 - API, schema and sharing rules: `allternit/docs/design/artifacts-v2.md`.
+- Pages chip: `src/views/library/PagesList.tsx` and `src/lib/answer-pages/client.ts`, reading the computer's `GET /api/v1/answer-pages` ([Answer pages API](/api/answer-pages)).
 
 ## Related
 
@@ -386,4 +395,5 @@ say. See [Pages that act like apps](/guides/artifact-apps).
 - [Artifact modes](/guides/artifact-modes)
 - [Artifact tools](/tools/artifact-tools)
 - [Artifacts v2 API](/api/artifacts-v2)
+- [Answer pages API](/api/answer-pages)
 - [Page runtime API](/api/artifact-runtime)
