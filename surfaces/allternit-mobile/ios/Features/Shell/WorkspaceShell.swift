@@ -300,7 +300,8 @@ struct MainWorkspaceView: View {
             }
             // `-customize-mcp-apps` / `-open-mcp-maker`: Catalog › MCP › MCP Apps
             // (the maker sheet opens from ACIMcpAppsView).
-            if launchArgumentEnabled("customize-mcp-apps") || launchArgumentEnabled("open-mcp-maker") || launchArgumentEnabled("mcp-sample-apps") {
+            if launchArgumentEnabled("customize-mcp-apps") || launchArgumentEnabled("open-mcp-maker") || launchArgumentEnabled("mcp-sample-apps")
+                || UserDefaults.standard.string(forKey: "open-mcp-app") != nil {
                 CatalogTabRequest.open(.mcp, page: .mcpApps)
                 modeStore.selectBarItem(.customize)
             }
