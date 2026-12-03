@@ -264,6 +264,8 @@ private struct CodeProjectThreadScreen: View {
     @State private var terminal = false
     @State private var linked = false
     @State private var linkError: String? = nil
+    /// The thread's runtime screen; its switch sits in this screen's top bar.
+    @StateObject private var runtimeLook = SessionRuntimeLookModel()
 
     var body: some View {
         Group {
@@ -275,7 +277,8 @@ private struct CodeProjectThreadScreen: View {
                     onSessionChanged: link,
                     terminal: terminal,
                     onLeaveTerminal: { terminal = false },
-                    onEnterTerminal: { terminal = true }
+                    onEnterTerminal: { terminal = true },
+                    runtimeLook: runtimeLook
                 )
             } else {
                 Color("BgPrimary")
@@ -284,6 +287,15 @@ private struct CodeProjectThreadScreen: View {
         .navigationTitle(project.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            // Runtime ⇄ Allternit cycling icons, in the top bar like every
+            // view switch (Eoj 12-03). Only on a runtime thread.
+            if !terminal && runtimeLook.hasLook {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    SessionRuntimeSwitchIcons(model: runtimeLook)
+                }
+            }
+        }
         .onAppear {
             guard previousMode == nil else { return }
             previousMode = modeStore.mode

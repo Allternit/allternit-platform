@@ -38,6 +38,9 @@ struct CodeModeView: View {
 
     @State private var sessions: [AgentSession] = []
     @State private var thread: CodeThreadTarget? = nil
+    /// The thread's runtime screen. Owned here so its switch sits in this
+    /// header's capsule (Eoj 12-03: the view switch lives in the top-row capsule).
+    @StateObject private var runtimeLook = SessionRuntimeLookModel()
     /// The backend session of the thread on screen (set once it exists).
     @State private var activeSessionId: String? = nil
     /// The computer's raw shell is on screen.
@@ -134,7 +137,8 @@ struct CodeModeView: View {
                             terminal: terminalLook,
                             onLeaveTerminal: { setTerminalLook(false) },
                             onEnterTerminal: { setTerminalLook(true) },
-                            paused: shellOpen
+                            paused: shellOpen,
+                            runtimeLook: runtimeLook
                         )
                         .id(thread.id)
                     } else {
@@ -310,6 +314,11 @@ struct CodeModeView: View {
                         // The Code sessions view, grown out of this icon.
                         CodeSessionsButton(tint: darkChrome ? .white : ink) { openSessionsView() }
                             .modifier(CodeSessionsZoomSource(namespace: sessionsZoom))
+                    }
+                    // Runtime ⇄ Allternit (and Terminal ⇄ Desktop when the
+                    // runtime has both): cycling icons, only on a runtime thread.
+                    if inThread && !terminalLook && runtimeLook.hasLook {
+                        SessionRuntimeSwitchIcons(model: runtimeLook, tint: ink)
                     }
                     // Code <-> Terminal, always visible (it left the composer).
                     CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)

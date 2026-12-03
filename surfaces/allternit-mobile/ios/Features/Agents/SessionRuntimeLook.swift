@@ -39,9 +39,12 @@ final class SessionRuntimeLookModel: ObservableObject {
         if let session {
             if let id = session.runtime, let r = RuntimeRegistry.get(id, in: runtimes) { return r }
             if let harness = session.sourceHarness, harness != "gizzi-tui" {
-                return runtimes.first { r in
-                    ChatRuntimeStore.harnessId(r) == harness || r.id == harness || (r.aliases ?? []).contains(harness)
-                        || (r.toolAliases ?? []).contains(harness)
+                return runtimes.first { (r: RuntimeEntry) -> Bool in
+                    if r.id == harness { return true }
+                    if ChatRuntimeStore.harnessId(r) == harness { return true }
+                    let aliases: [String] = r.aliases ?? []
+                    let toolAliases: [String] = r.toolAliases ?? []
+                    return aliases.contains(harness) || toolAliases.contains(harness)
                 }
             }
             return nil

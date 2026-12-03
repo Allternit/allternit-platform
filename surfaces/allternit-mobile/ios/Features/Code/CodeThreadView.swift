@@ -35,8 +35,9 @@ struct CodeThreadChatView: View {
     @StateObject private var modelStore = ModelStore.shared
     @ObservedObject private var sessionsStore = ShellSessionsStore.shared
     @ObservedObject private var runtimeRegistry = RuntimeRegistryStore.shared
-    /// The thread's runtime screen (shared host). Code's own Terminal look wins.
-    @StateObject private var runtimeLook = SessionRuntimeLookModel()
+    /// The thread's runtime screen (shared host), owned by CodeModeView so the
+    /// switch sits in its header capsule. Code's own Terminal look wins.
+    @ObservedObject var runtimeLook: SessionRuntimeLookModel
     @State private var didSendInitialPrompt = false
 
     /// Pending gizzi-code approval requests for this thread's session
@@ -61,15 +62,6 @@ struct CodeThreadChatView: View {
                     onLeaveTerminal: onLeaveTerminal,
                     onEnterTerminal: onEnterTerminal
                 )
-            }
-        }
-        // The switch: the same cycling icons in a capsule at the top right of
-        // the thread (the session header itself is CodeModeView's).
-        .overlay(alignment: .topTrailing) {
-            if !terminal, runtimeLook.hasLook {
-                PhoneHeaderCapsule { SessionRuntimeSwitchIcons(model: runtimeLook) }
-                    .padding(.top, 6)
-                    .padding(.trailing, 10)
             }
         }
         .task(id: "\(sessionId ?? "")|\(runtimeRegistry.runtimes.count)|\(sessionsStore.sessions.count)") {
