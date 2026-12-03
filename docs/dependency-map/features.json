@@ -3134,12 +3134,20 @@
         "allternit/cmd/gizzi-code/src/cli",
         "allternit-ai/src/views/code",
         "allternit/surfaces/allternit-mobile/ios",
-        "allternit/surfaces/allternit-mobile/android"
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit-ai/src/lib/terminal/agent-slash-commands.ts",
+        "allternit-ai/src/lib/gizzi/gizzi-commands.ts",
+        "allternit-ai/src/views/code/OnThisComputerRows.tsx",
+        "allternit-ai/src/components/factory/pane/PaneMirrorView.tsx"
       ],
       "decisions": [
         {
           "on": "2026-11-21",
           "note": "Eoj: one train at the end; node kept; parser stays on the client (TS reference, Swift/Kotlin ports locked by a shared fixture corpus)"
+        },
+        {
+          "on": "2026-12-03",
+          "note": "Desktop feedback 12-02/12-03 (Eoj, R45-R53; train-ready with the ai fb1202 stack, not built, not live): in Terminal mode / lists only the running CLI's own commands (Claude Code, Codex, Gizzi; a plain shell gets no menu) and a pick is typed into the terminal; Code mode gets a Gizzi group from the runtime's GET /v1/command/list. One composer: the terminal screen, session line and prompt share the composer's 600 px column and the agent's own prompt box is clipped. Sessions on this Mac show as an On this Mac group in Code rail Recents and under Terminal sessions in the Sessions overview (CLI logos, structured cards, one-line footer), Gizzi sessions use the compact Gizzi Code mark, the session title's caret menu holds Share and every action (no second icon row). iPhone and Android follow in the phone parity PRs. Docs: code/terminal-and-prompt.mdx, code/on-a-phone.mdx."
         }
       ],
       "evidence": [
@@ -3147,7 +3155,8 @@
         "allternit/surfaces/docs/guides/live-sessions.mdx",
         "allternit/surfaces/docs/api/terminal.mdx",
         "allternit/factory/engine/src/agents/harness_table.rs",
-        "allternit/factory/engine/src/agents/adopt.rs"
+        "allternit/factory/engine/src/agents/adopt.rs",
+        "allternit/surfaces/docs/code/on-a-phone.mdx"
       ]
     },
     {
@@ -3344,7 +3353,9 @@
         "allternit-ai/src/fabric-session",
         "allternit-ai/src/shell",
         "allternit-ai/src/components/ui/polish",
-        "allternit-ai/src/shell/rail"
+        "allternit-ai/src/shell/rail",
+        "allternit-ai/src/views/code/ThreadsView.tsx",
+        "allternit-ai/src/components/session-overview/SessionHoverPreview.tsx"
       ],
       "decisions": [
         {
@@ -3362,6 +3373,10 @@
         {
           "on": "2026-11-29",
           "note": "Desktop UI feedback 11-29 (lane E, train-ready, not built, not live): Code sessions overview is one SessionCard for Code threads, terminal sessions and On this Mac rows, in list, grid and deck; the Code rail loses its layout switch (All sessions opens the overview); rename on double-click, Pin, Fork, confirmed Delete, 400 ms hover preview; the Code session bar is one 52 px bar with Sessions back link and jump list. Files in the train-ready PR (not on main yet): src/components/session-overview/SessionCard.tsx, useSessionPreview.ts, DeleteSessionDialog.tsx, src/views/code/code-session-fork.ts."
+        },
+        {
+          "on": "2026-12-03",
+          "note": "Desktop feedback 12-03 (Eoj, R45.4, R47, R54; not built, not live): hover preview (400 ms, last messages) on Code Sessions cards for threads and terminal sessions as well as the rail and the overview; the Code sessions overview keeps one width and one top in List, Grid and Deck; the Sessions title docks into the top bar on scroll. Phones peek by holding a card. Docs: guides/session-overview.mdx, code/terminal-and-prompt.mdx."
         }
       ],
       "evidence": [
@@ -6426,7 +6441,12 @@
         "allternit-ai/src/views",
         "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotThreadsView.swift",
         "allternit/surfaces/allternit-mobile/ios/Core/DesignSystem/DockingBlockTitle.swift",
-        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotThreads.kt"
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotThreads.kt",
+        "allternit-ai/src/components/ui/polish/view-frame.tsx",
+        "allternit-ai/src/components/brand/DockingBlockTitle.tsx",
+        "allternit-ai/src/views/library",
+        "allternit-ai/src/views/model-lab",
+        "allternit-ai/src/views/tasks"
       ],
       "decisions": [
         {
@@ -6436,11 +6456,17 @@
         {
           "on": "2026-12-01",
           "note": "Phone 12-01 night: a bot chat's Threads and Tasks tabs use this frame on iOS, Android and the web phone layout: bar of back, bot pill and more at rest, a dot-word THREADS or TASKS row with the Search, Filter, Layout and New capsule, docking to back, small avatar, title and capsule on scroll. No line under the bot chat header. Docs: bot-threads.mdx, iphone-app.mdx, android-app.mdx. Desktop unchanged."
+        },
+        {
+          "on": "2026-12-03",
+          "note": "Desktop feedback 12-03 (Eoj, R62, R64-R70; not built, not live): on Desktop the title, tabs and capsule dock together in the top bar on scroll (tabs start after the title and stop before the capsule; a tab picked from the docked bar opens docked; the rising tab row clears the top-left pill). Projects, Artifacts, Automation Tasks and Freeweights Studio share one page frame (VIEW_FRAME: full-width header with description under the title, 1152 px hero column, window-wide grid, centred list); Projects gets a solid header band and a lower composer fade. Phones keep their own headers. Docs: guides/sidebar-navigation.mdx, guides/project-layouts.mdx, guides/artifacts.mdx, tools/freeweights.mdx."
         }
       ],
       "evidence": [
         "allternit/surfaces/docs/guides/sidebar-navigation.mdx",
-        "allternit/surfaces/docs/architecture/view-switch.mdx"
+        "allternit/surfaces/docs/architecture/view-switch.mdx",
+        "allternit/surfaces/docs/guides/project-layouts.mdx",
+        "allternit/surfaces/docs/guides/artifacts.mdx"
       ]
     },
     {
@@ -6456,7 +6482,9 @@
         "allternit-ai/src/shell/mode-hub",
         "allternit/surfaces/allternit-mobile/ios/Features/Chat/Composer/ComposerDeck.swift",
         "allternit/surfaces/allternit-mobile/ios/Features/Chat/Composer/ComposerView.swift",
-        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/Composer.kt"
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/Composer.kt",
+        "allternit-ai/src/components/threads/ThreadComposer.tsx",
+        "allternit-ai/src/components/composer-deck/DeckTemplatesChip.tsx"
       ],
       "decisions": [
         {
@@ -6466,6 +6494,10 @@
         {
           "on": "2026-12-01",
           "note": "Phone 12-01 night: the deck starts folded with no handle, opens from the sliders icon next to + or a swipe up on the card, is remembered per place (bot chat, launch, chat), and the bottom deck opens to the same 40 pt as the tabs tray. Bot chat tabs Session, Threads, Tasks, Bot always fit. Desktop keeps 38 top and 34/42 bottom. Docs: chat-composer.mdx, bot-threads.mdx, iphone-app.mdx, android-app.mdx."
+        },
+        {
+          "on": "2026-12-03",
+          "note": "Desktop feedback 12-03 (Eoj, R68, Desktop only; code, not live-checked): every Desktop composer is 600 px wide and 28 px above the bottom; Home docks its card on the bottom deck like Bots with a Templates chip that stays while typing; Incognito ask moves to the New orb; the bot list stays open over chip, list and gap. Phone composer changes in this lane are held pending Eoj's pick and are not documented. Docs: guides/chat-composer.mdx."
         }
       ],
       "evidence": [
@@ -6699,12 +6731,18 @@
         "surface:pwa",
         "surface:ai",
         "surface:ios",
-        "surface:android"
+        "surface:android",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code",
+        "allternit/surfaces/allternit-mobile/android/feature/code"
       ],
       "decisions": [
         {
           "on": "2026-11-29",
           "note": "Code B1 composer, G1 header, session screen, terminal edge-to-edge (platform #3350, #3357, #3359, #3362, #3370, #3379)."
+        },
+        {
+          "on": "2026-12-03",
+          "note": "Phone parity 12-03 (Eoj, R45-R53 on iPhone and Android; not compiled on Android, not checked on a phone): the session title menu holds Share and every action, the terminal and agent composer share one centred column, / lists the running CLI's commands and a Gizzi group in Code threads, On this computer group in Code recents and the Sessions overview, hold to peek on Code cards and terminals, compact Gizzi mark. Docs: code/on-a-phone.mdx."
         }
       ],
       "evidence": [
