@@ -1,0 +1,22 @@
+{
+  "id": "allternit-essentials",
+  "name": "allternit-essentials",
+  "displayName": "Essentials",
+  "description": "Everyday work skills: summarize anything to the length you need, and turn a meeting transcript or rough notes into decisions, action items and open questions.",
+  "version": "0.1.0",
+  "author": "Allternit",
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "essentials",
+  "keywords": ["summarize", "meetings", "notes"],
+  "reviewGate": false,
+  "skills": [
+    { "name": "meeting-notes", "path": "skills/meeting-notes/SKILL.md" },
+    { "name": "summarize", "path": "skills/summarize/SKILL.md" }
+  ],
+  "commands": [],
+  "agents": [],
+  "hooks": false,
+  "mcp": []
+}

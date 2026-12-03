@@ -942,6 +942,7 @@
       "description": "Customize: Skills, Connectors, Plugins and More, each with Yours and Discover. Discover leads with an ink section hero (A://TERNIT <SECTION> lockup), then the A://TERNIT OFFICIAL shelf of Allternit-made skills and plugins with versioned covers. Connector icons are the vendor's App Store icon, else a brand tile, shared with MCP Apps; a 'Has a screen' tag opens the app in ACI MCP Apps. Every card, official cover and hero opens an item page before install (skills read their files from GET /skills/catalog/:id/files). MCP servers, Commands, CLI tools and Webhooks have official shelves too (section-official.ts); Add writes where gizzi reads (mcp in ~/.config/gizzi-code/gizzi.json, command/<name>.md) and webhooks are API triggers. Gizzi Code /customize shows the same shelves (catalog.json generated from allternit-ai's Customize data); Enter opens an item page, a adds it, writing the same gizzi.json mcp entry / command file or calling the same skill installer as Desktop.",
       "touches": [
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/customize",
+        "allternit/catalog",
         "allternit-ai/src/views/customize",
         "allternit-ai/src/components/connectors/ConnectorLogo.tsx",
         "allternit-ai/src/lib/design/connector-tile.ts",
@@ -983,6 +984,7 @@
       "evidence": [
         "allternit/surfaces/docs/cli/customize.mdx",
         "allternit/surfaces/docs/guides/catalog.mdx",
+        "allternit/surfaces/docs/dev/catalog-contract.mdx",
         "allternit/surfaces/docs/guides/connectors.mdx"
       ]
     },
