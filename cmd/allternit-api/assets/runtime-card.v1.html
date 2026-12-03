@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Runtime session</title>
+<style>
+  /* Runtime card View (MCP App, ui://allternit/runtime-card.v1.html). One file, no external fetches.
+     Colors come from the runtime's catalog look tokens (look.terminal), light or dark by host theme.
+     No line, border or shadow between the header and the body (CONTRACT D-k). */
+  :root {
+    --bg: #18181b; --fg: #e8e8ea; --mu: #8a8a92; --ac: #d97757; --ac2: #d97757; --ok: #5fb57a; --err: #e85050;
+    --tint: rgba(255,255,255,.07); --rule: rgba(255,255,255,.22);
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] { --tint: rgba(0,0,0,.05); --rule: rgba(0,0,0,.2); color-scheme: light; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { font: 12px/1.55 var(--mono); color: var(--fg); }
+  .card { background: var(--bg); color: var(--fg); border-radius: 10px; padding: 12px 14px 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+  .name { font-weight: 700; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .state { display: inline-flex; align-items: center; gap: 6px; color: var(--mu); flex: none; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mu); }
+  .state.live .dot { background: var(--ok); }
+  .state.starting .dot { background: var(--ac); animation: pulse 1.2s ease-in-out infinite; }
+  .state.failed .dot { background: var(--err); }
+  .state.failed { color: var(--err); }
+  .scroll { max-height: 440px; overflow: auto; overflow-wrap: anywhere; word-break: break-word; scrollbar-width: thin; }
+  .ln { white-space: pre-wrap; min-height: 1.55em; }
+  .ln.art { white-space: pre; overflow-wrap: normal; word-break: normal; }
+  .b { font-weight: 700; }
+  .r-fg { color: var(--fg); } .r-mu { color: var(--mu); } .r-ac { color: var(--ac); } .r-ac2 { color: var(--ac2); } .r-ok { color: var(--ok); } .r-err { color: var(--err); }
+  .box { border: 1px solid var(--rule); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+  .big { font-size: 1.5em; font-weight: 800; line-height: 1.2; margin: 2px 0 6px; letter-spacing: .02em; }
+  .item { margin-top: 6px; }
+  .item.user.shade { background: var(--tint); padding: 2px 6px; border-radius: 4px; }
+  .item.user.bar { border-left: 2px solid var(--ac); padding-left: 8px; }
+  .item.user.color .t { color: var(--ac); }
+  .item.user.plain .t { color: var(--mu); }
+  .item.step.boxed { border: 1px solid var(--rule); border-radius: 6px; padding: 3px 8px; }
+  .item.run .gl { animation: pulse 1.2s ease-in-out infinite; }
+  .note { color: var(--mu); margin-top: 8px; }
+  .note.err { color: var(--err); }
+  .screen { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cur { display: inline-block; width: .6em; background: var(--fg); color: var(--bg); animation: blink 1.1s steps(1) infinite; }
+  .inrow { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 5px 8px; color: var(--fg); }
+  .inrow.line { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding-left: 0; padding-right: 0; border-radius: 0; }
+  .inrow.rule { border-top: 1px solid var(--rule); padding-left: 0; padding-right: 0; }
+  .inrow.round { border: 1px solid var(--rule); border-radius: 8px; }
+  .inrow.bar { border-left: 2px solid var(--ac); }
+  .inrow.shade { background: var(--tint); border-radius: 4px; }
+  .inrow.plain { padding-left: 0; }
+  .inrow .gl { color: var(--ac); flex: none; white-space: pre; }
+  .inrow.inrole-fg .gl { color: var(--fg); }
+  .inrow input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--fg); font: inherit; padding: 0; }
+  .inrow input::placeholder { color: var(--mu); opacity: 1; }
+  .inrow input:disabled { cursor: not-allowed; }
+  .inrow:focus-within { outline: 2px solid var(--ac); outline-offset: 2px; }
+  .foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--mu); white-space: pre-wrap; }
+  .panel { padding: 4px 0 2px; }
+  .panel .msg { color: var(--fg); }
+  .panel a.act { display: inline-block; margin-top: 8px; color: var(--ac); text-decoration: underline; text-underline-offset: 3px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  @keyframes blink { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .state.starting .dot, .item.run .gl, .cur { animation: none; } }
+  :root[data-reduced-motion="1"] .state.starting .dot, :root[data-reduced-motion="1"] .item.run .gl, :root[data-reduced-motion="1"] .cur { animation: none; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(function () {
+  "use strict";
+
+  /* Tool names (CONTRACT D). The events tool is app-only. */
+  var TOOLS = { events: "runtime_session_events", send: "send_to_runtime_session" };
+  var POLL_WAIT_MS = 25000;
+
+  var root = document.getElementById("root");
+  var nextId = 1, pending = {};
+  var S = { session: null, runtime: null, items: [], screen: null, seq: 0, state: "starting", driver: "headless",
+            local: [], pinned: true, polling: false, dead: false, dev: false, themeFromHost: false };
+
+  function send(msg) { window.parent.postMessage(msg, "*"); }
+  function request(method, params) {
+    var id = nextId++;
+    return new Promise(function (resolve, reject) {
+      pending[id] = { resolve: resolve, reject: reject };
+      send({ jsonrpc: "2.0", id: id, method: method, params: params });
+    });
+  }
+  function notify(method, params) { send({ jsonrpc: "2.0", method: method, params: params || {} }); }
+  function callTool(name, args) {
+    return request("tools/call", { name: name, arguments: args }).then(function (r) {
+      if (r && r.isError) throw new Error("tool error");
+      return (r && r.structuredContent) || null;
+    });
+  }
+
+  /* Code terminal link for ui/open-link (step 15 wires the footer button: it calls runtime_session_terminal,
+     then request("ui/open-link", { url: terminalLink(terminalId) })). ?title= names the tab on iOS (#3595);
+     web and Android ignore it. ?rs= is the runtime session id (CONTRACT C). */
+  function terminalLink(terminalId) {
+    var name = (S.runtime && S.runtime.name) || (S.session && S.session.name) || "Runtime";
+    return "allternit://code/terminal/" + encodeURIComponent(terminalId) +
+      "?rs=" + encodeURIComponent((S.session && S.session.id) || "") + "&title=" + encodeURIComponent(name);
+  }
+
+  /* ---- dev-only fixture hook ----
+     A scratch harness may set window.__RUNTIME_CARD_FIXTURE__ = { session, runtime, events } and open
+     this file as file:// or localhost with ?fixture=1 (optional &theme=dark|light). It is ignored on every
+     other origin, so a host that serves this resource never reaches it. */
+  function devFixture() {
+    var loc = window.location;
+    var local = loc.protocol === "file:" || loc.hostname === "localhost" || loc.hostname === "127.0.0.1";
+    if (!local || !/[?&]fixture=/.test(loc.search)) return null;
+    return window.__RUNTIME_CARD_FIXTURE__ || null;
+  }
+
+  /* ---- tokens ---- */
+  var LIGHT_BASE = { bg: "#fbfbfa", fg: "#1d1d1b", mu: "#74746f", ok: "#1a7f37", err: "#cf222e" };
+  var DARK_BASE = { bg: "#18181b", fg: "#e8e8ea", mu: "#8a8a92", ok: "#5fb57a", err: "#e85050" };
+  function tokens() {
+    var look = (S.runtime && S.runtime.look) || {};
+    var t = look.terminal || {};
+    var light = document.documentElement.getAttribute("data-theme") === "light";
+    var base = light ? LIGHT_BASE : DARK_BASE;
+    var o = light ? (t.light || {}) : {};
+    function pick(k, dflt) { return o[k] || t[k] || dflt; }
+    return {
+      bg: o.bg || (light ? base.bg : t.bg || base.bg), fg: pick("fg", base.fg), mu: pick("mu", base.mu),
+      ac: pick("ac", "#d97757"), ac2: pick("ac2", pick("ac", "#d97757")), ok: pick("ok", base.ok), err: pick("err", base.err), t: t
+    };
+  }
+  function applyTokens() {
+    var k = tokens(), s = document.documentElement.style;
+    s.setProperty("--bg", k.bg); s.setProperty("--fg", k.fg); s.setProperty("--mu", k.mu);
+    s.setProperty("--ac", k.ac); s.setProperty("--ac2", k.ac2); s.setProperty("--ok", k.ok); s.setProperty("--err", k.err);
+    return k.t;
+  }
+  function slot(str) {
+    var b = (S.session && S.session.banner) || {};
+    return String(str == null ? "" : str).replace(/\{(version|model|plan|cwd)\}/g, function (_, k) { return b[k] || ""; });
+  }
+  function tmpl(str, a, r) {
+    return slot(str).replace(/\{a\}/g, a == null ? "" : a).replace(/\{r\}/g, r == null ? "" : r);
+  }
+
+  /* ---- dom helpers ---- */
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function role(r) { return r === "b" ? "b r-fg" : "r-" + (r || "fg"); }
+  // one token line: [[text, role], ...]
+  function tokLine(parts, a, r, cls) {
+    var d = el("div", "ln" + (cls ? " " + cls : ""));
+    (parts || []).forEach(function (p) {
+      var sp = el("span", role(p[1]), tmpl(p[0], a, r));
+      d.appendChild(sp);
+    });
+    return d;
+  }
+  function hasText(parts) { return parts.some(function (p) { return tmpl(p[0], "", "").trim() !== ""; }); }
+
+  /* ---- render ---- */
+  var STATE_LABEL = { starting: "starting", live: "live", idle: "idle", failed: "failed", connect: "not connected" };
+
+  function renderBanner(t, host) {
+    if (t.big) {
+      var big = el("div", "big");
+      if (t.big.parts) t.big.parts.forEach(function (p) { big.appendChild(el("span", role(p[1]), p[0])); });
+      else {
+        big.textContent = t.big.text || "";
+        var g = t.big.grad;
+        if (g && g.length > 1) { big.style.backgroundImage = "linear-gradient(90deg," + g.join(",") + ")"; big.style.webkitBackgroundClip = "text"; big.style.backgroundClip = "text"; big.style.color = "transparent"; }
+        else if (g) big.style.color = g[0];
+      }
+      host.appendChild(big);
+    }
+    var lines = (t.banner || []).filter(function (l) { return hasText(l); });
+    if (!lines.length) return;
+    var wrap = el("div", t.bannerBox ? "box" : "");
+    lines.forEach(function (l) { wrap.appendChild(tokLine(l, "", "", "art")); });
+    host.appendChild(wrap);
+  }
+
+  function renderItem(t, it, last) {
+    var style = t.userStyle || "plain";
+    if (it.kind === "user") {
+      var u = el("div", "item user ln " + style);
+      if (t.prompt) u.appendChild(el("span", "r-ac", t.prompt + " "));
+      u.appendChild(el("span", "t", it.text));
+      return u;
+    }
+    if (it.kind === "step") {
+      var running = it.status && it.status !== "done" && it.status !== "error";
+      var tpl = (t.steps && t.steps[it.tool]) || null;
+      var box = el("div", "item step" + (t.stepBox ? " boxed" : "") + (running ? " run" : ""));
+      var lines = tpl || [[[(t.answerGlyph || "⏺") + " ", "ok"], [(it.tool || "Tool") + "(", "b"], ["{a}", "fg"], [")", "b"]], [["  ⎿  ", "mu"], ["{r}", "mu"]]];
+      lines.forEach(function (ln, i) {
+        if (running && i > 0) return;
+        var d = tokLine(ln.map(function (p) { return [p[0], it.status === "error" && i === 0 && p[1] === "ok" ? "err" : p[1]]; }), it.arg, it.result);
+        if (i === 0 && running) { var f = d.firstChild; if (f) f.className += " gl"; }
+        if (i > 0 && !d.textContent.trim()) return;
+        box.appendChild(d);
+      });
+      return box;
+    }
+    if (it.kind === "error") {
+      var e = el("div", "item ln r-err"); e.textContent = it.text || "Something went wrong."; return e;
+    }
+    if (it.kind === "notice") {
+      var n = el("div", "item ln r-mu"); n.textContent = it.text || ""; return n;
+    }
+    // text (assistant answer)
+    var a = el("div", "item ln");
+    a.appendChild(el("span", "r-" + (t.answerRole || "fg") + " gl", (t.answerGlyph || "⏺") + " "));
+    a.appendChild(el("span", it.final ? "" : "r-fg", it.text));
+    return a;
+  }
+
+  function renderInput(t, disabled, placeholder) {
+    var style = t.input || "line";
+    var row = el("div", "inrow " + style + (t.inputRole === "fg" ? " inrole-fg" : ""));
+    var g = t.inputGlyph != null ? t.inputGlyph : (t.prompt || "❯");
+    if (g) row.appendChild(el("span", "gl", g));
+    var inp = el("input");
+    inp.type = "text"; inp.id = "rc-in";
+    inp.setAttribute("autocomplete", "off"); inp.setAttribute("autocapitalize", "off"); inp.setAttribute("spellcheck", "false");
+    inp.setAttribute("aria-label", "Message to " + ((S.runtime && S.runtime.name) || "the runtime"));
+    inp.placeholder = placeholder;
+    inp.disabled = !!disabled;
+    inp.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Enter" || ev.isComposing) return;
+      var v = inp.value.trim();
+      if (!v) return;
+      inp.value = "";
+      submit(v);
+    });
+    row.appendChild(inp);
+    return row;
+  }
+
+  function renderFooter(t) {
+    var f = t.footer;
+    if (!f) return null;
+    var d = el("div", "foot");
+    var l = f.l ? tokLine(f.l) : el("div"), r = f.r ? tokLine(f.r) : null;
+    l.style.minHeight = "0"; d.appendChild(l);
+    if (r) { r.style.minHeight = "0"; d.appendChild(r); }
+    return d;
+  }
+
+  function renderConnect(host) {
+    var c = (S.session && S.session.connect) || {};
+    var p = el("div", "panel");
+    p.appendChild(el("div", "msg", c.message || "This runtime is not connected."));
+    if (c.action && c.action.url) {
+      var a = el("a", "act", c.action.kind === "install" ? "Install" : c.action.kind === "launch" ? "Open" : "Continue");
+      a.href = c.action.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      a.addEventListener("click", function (ev) { ev.preventDefault(); request("ui/open-link", { url: c.action.url }).catch(function () {}); });
+      p.appendChild(a);
+    }
+    host.appendChild(p);
+  }
+
+  function render() {
+    var t = applyTokens();
+    var st = S.state;
+    var name = (S.runtime && S.runtime.name) || (S.session && S.session.name) || "Runtime";
+    var scrollEl = root.querySelector(".scroll");
+    var prevTop = scrollEl ? scrollEl.scrollTop : 0;
+    var hadFocus = document.activeElement && document.activeElement.id === "rc-in";
+    var draft = hadFocus ? document.activeElement.value : "";
+    root.textContent = "";
+
+    var card = el("section", "card");
+    card.setAttribute("aria-label", name + " session");
+    var head = el("div", "head");
+    head.appendChild(el("div", "name", name));
+    var chip = el("span", "state " + st);
+    chip.appendChild(el("span", "dot")); chip.appendChild(el("span", null, STATE_LABEL[st] || st));
+    head.appendChild(chip);
+    card.appendChild(head);
+
+    var body = el("div", "scroll");
+    body.setAttribute("role", "log"); body.setAttribute("aria-live", "polite");
+    if (st === "connect") {
+      renderConnect(body);
+      card.appendChild(body);
+    } else {
+      if (S.driver === "terminal" && S.screen && S.screen.rows) {
+        var pre = el("pre", "screen");
+        var rows = S.screen.rows, cur = S.screen.cursor;
+        rows.forEach(function (row, i) {
+          var line = el("div", "ln art"); line.style.whiteSpace = "pre-wrap";
+          if (cur && cur[0] === i && st === "live") {
+            var col = Math.min(cur[1], row.length);
+            line.appendChild(document.createTextNode(row.slice(0, col)));
+            line.appendChild(el("span", "cur", row.charAt(col) || " "));
+            line.appendChild(document.createTextNode(row.slice(col + 1)));
+          } else line.textContent = row || " ";
+          pre.appendChild(line);
+        });
+        body.appendChild(pre);
+      } else {
+        renderBanner(t, body);
+        var items = S.items.concat(S.local);
+        items.forEach(function (it, i) { body.appendChild(renderItem(t, it, i === items.length - 1)); });
+        if (st === "starting") body.appendChild(el("div", "note", "Starting " + name + "…"));
+        if (st === "failed") {
+          var c = (S.session && S.session.connect) || {};
+          body.appendChild(el("div", "note err", c.message || "This session could not start. Nothing was sent."));
+        }
+        if (st === "idle" && S.session && S.session.resume === "none")
+          body.appendChild(el("div", "note", "This tool cannot resume the old session. A new one starts when you send."));
+      }
+      card.appendChild(body);
+      var dis = st === "starting" || st === "failed";
+      var ph = st === "idle" ? "Pick up where you left off…" : st === "starting" ? "Waiting for " + name + " to start…" : st === "failed" ? "Not running" : (t.placeholder || "Message " + name);
+      if (S.driver !== "terminal" || !S.screen) card.appendChild(renderInput(t, dis, ph));
+      else card.appendChild(renderInput(t, dis, ph));
+      var foot = renderFooter(t);
+      if (foot) card.appendChild(foot);
+    }
+    root.appendChild(card);
+
+    if (S.pinned) body.scrollTop = body.scrollHeight; else body.scrollTop = prevTop;
+    body.addEventListener("scroll", function () { S.pinned = body.scrollTop + body.clientHeight >= body.scrollHeight - 8; });
+    if (hadFocus) { var i2 = document.getElementById("rc-in"); if (i2 && !i2.disabled) { i2.value = draft; i2.focus(); } }
+    reportSize();
+  }
+
+  var lastH = 0;
+  function reportSize() {
+    var h = Math.ceil(document.documentElement.scrollHeight), w = Math.ceil(document.documentElement.scrollWidth);
+    if (h === lastH) return;
+    lastH = h;
+    notify("ui/notifications/size-changed", { width: w, height: h });
+  }
+
+  /* ---- state ---- */
+  function ingest(data) {
+    if (!data) return;
+    var ses = data.session || null;
+    if (ses) { S.session = ses; S.state = ses.state || S.state; S.driver = ses.driver || S.driver; }
+    if (data.runtime) S.runtime = data.runtime;
+    var ev = data.events || (Array.isArray(data.items) || data.screen !== undefined ? data : null);
+    var items = (data.items && !data.events) ? data.items : null;
+    if (ev) {
+      if (ev.state) S.state = ev.state;
+      if (ev.driver) S.driver = ev.driver;
+      if (ev.seq != null) S.seq = Math.max(S.seq, ev.seq);
+      if (ev.screen !== undefined) S.screen = ev.screen;
+      items = ev.items || items;
+    }
+    if (items && items.length) {
+      var have = {};
+      S.items.forEach(function (x) { if (x.seq != null) have[x.seq] = true; });
+      items.forEach(function (x) {
+        if (x.seq != null && have[x.seq]) {
+          S.items = S.items.map(function (y) { return y.seq === x.seq ? x : y; });
+        } else S.items.push(x);
+        if (x.kind === "user") S.local = S.local.filter(function (l) { return l.text !== x.text; });
+      });
+      S.items.sort(function (a, b) { return (a.seq == null ? 1e12 : a.seq) - (b.seq == null ? 1e12 : b.seq); });
+    }
+  }
+
+  function submit(text) {
+    S.local.push({ kind: "user", text: text, local: true });
+    S.pinned = true;
+    if (S.state === "idle") S.state = "live";
+    render();
+    if (S.dev) return;
+    callTool(TOOLS.send, { runtimeSessionId: S.session && S.session.id, text: text }).then(function (d) {
+      if (d) { ingest(d); render(); }
+    }).catch(function () {
+      S.local = S.local.filter(function (l) { return l.text !== text; });
+      S.items.push({ kind: "error", text: "That message did not send. Try again." });
+      render();
+    });
+  }
+
+  /* long-poll: the host answers when something changes or after POLL_WAIT_MS */
+  function poll() {
+    if (S.polling || S.dead || !S.session) return;
+    S.polling = true;
+    var fails = 0;
+    (function loop() {
+      if (S.dead) { S.polling = false; return; }
+      if (document.hidden) { setTimeout(loop, 1500); return; }
+      callTool(TOOLS.events, { runtimeSessionId: S.session.id, sinceSeq: S.seq, waitMs: POLL_WAIT_MS }).then(function (d) {
+        fails = 0;
+        if (d) { ingest(d); render(); }
+        setTimeout(loop, 50);
+      }).catch(function () {
+        fails++;
+        if (fails > 6) { S.polling = false; return; }
+        setTimeout(loop, Math.min(15000, 1000 * Math.pow(2, fails)));
+      });
+    })();
+  }
+
+  /* ---- host ---- */
+  function setTheme(th) {
+    document.documentElement.setAttribute("data-theme", th === "dark" ? "dark" : "light");
+    document.documentElement.style.colorScheme = th === "dark" ? "dark" : "light";
+  }
+  function applyHost(result) {
+    var ctx = result && result.hostContext;
+    if (!ctx) return;
+    if (ctx.theme) { S.themeFromHost = true; setTheme(ctx.theme); }
+    if (S.session || S.runtime) render();
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) return;
+    var msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && !msg.method) {
+      var p = pending[msg.id];
+      if (p) { delete pending[msg.id]; msg.error ? p.reject(msg.error) : p.resolve(msg.result); }
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-result") {
+      var sc = (msg.params || {}).structuredContent;
+      if (sc) { ingest(sc); render(); poll(); }
+    } else if (msg.method === "ui/notifications/host-context-changed") {
+      applyHost({ hostContext: msg.params });
+    } else if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
+      S.dead = true;
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    }
+  });
+
+  if (window.ResizeObserver) new ResizeObserver(reportSize).observe(document.documentElement);
+
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduce) document.documentElement.setAttribute("data-reduced-motion", "1");
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) setTheme("light"); else setTheme("dark");
+
+  var fx = devFixture();
+  if (fx) {
+    S.dev = true;
+    var th = /[?&]theme=(dark|light)/.exec(window.location.search);
+    if (th) setTheme(th[1]);
+    ingest(fx);
+    render();
+    return;
+  }
+
+  render();
+  request("ui/initialize", {
+    appInfo: { name: "allternit-runtime-card", version: "1.0.0" },
+    appCapabilities: {},
+    protocolVersion: "2026-01-26"
+  }).then(function (result) {
+    applyHost(result);
+    notify("ui/notifications/initialized");
+  }).catch(function () {});
+})();
+</script>
+</body>
+</html>
