@@ -315,7 +315,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                 when (deck) {
                     DeckTab.Thread -> {
                         val sid = sessionId
-                        // One composer for the Allternit view and under the runtime look (same session).
+                        // One composer, drawn once below whichever view shows (Allternit chat or runtime look): one draft, one focus.
                         val threadComposer: @Composable () -> Unit = {
                             composer(true) { req ->
                                 val e = editingId
@@ -323,10 +323,10 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                             }
                         }
                         when {
-                            sid != null -> SessionRuntimeLook(
-                                runtimeLook, vm, Modifier.fillMaxSize(), botName = bot.displayName,
+                            sid != null -> Column(Modifier.fillMaxSize()) {
+                            SessionRuntimeLook(
+                                runtimeLook, vm, Modifier.weight(1f).fillMaxWidth(), botName = bot.displayName,
                                 onSend = { text -> vm.send(ChatSendRequest(text)) },
-                                composer = threadComposer,
                             ) { Column(Modifier.fillMaxSize()) {
                                 val stageNeeds = store.threads(bot.id).filter { it.group == "waiting" && it.currentSessionId != sid }
                                 val stageSuggestions = store.threads(bot.id).filter { it.status == "proposed" }
@@ -343,10 +343,12 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                                     editing = editingId != null, onCancelEdit = { editingId = null; prefill = "" },
                                     // The hint only when nothing else fills the stage, never under the Needs you / suggestion cards.
                                     greeting = { if (!onStage || (stageNeeds.isEmpty() && stageSuggestions.isEmpty())) BotGreeting(bot) { prefill = it } },
-                                    composer = threadComposer,
+                                    composer = {},
                                     modifier = Modifier.weight(1f),
                                 )
                             } }
+                            threadComposer()
+                            }
                             resolveError != null -> FriendlyState(FriendlyStyle.Error, "Couldn't open ${bot.displayName}", resolveError ?: "", actionTitle = "Try again", onAction = { scope.launch { resolve() } }) {
                                 Icon(painterResource(com.allternit.core.design.R.drawable.ph_chat_circle), null, tint = AllternitStatic.StatusError, modifier = Modifier.size(28.dp))
                             }

@@ -168,8 +168,8 @@ fun RuntimeLookView(
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
     botName: String? = null,
-    /** The app's own composer (the one the Allternit view uses). When set, it is pinned under the transcript and the look draws no input of its own. */
-    composer: (@Composable () -> Unit)? = null,
+    /** False when the app's own composer sits below the look (chats, Code threads, bots); true keeps the look's plain input (detail sample). */
+    showInput: Boolean = true,
 ) {
     val tk = runtime.tokens(look)
     val appDark = AllternitTheme.colors.bgPrimary.luminance() < 0.4f
@@ -325,8 +325,7 @@ fun RuntimeLookView(
                 }
             }
         }
-        if (composer != null) composer()
-        else LookComposer(tk, p, base, line, shade, isStreaming, onSend, onStop, label = "Message ${botName ?: runtime.name}", ::annotated)
+        if (showInput) LookComposer(tk, p, base, line, shade, isStreaming, onSend, onStop, label = "Message ${botName ?: runtime.name}", ::annotated)
     }
 }
 

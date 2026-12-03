@@ -238,7 +238,8 @@ internal fun ChatPage(
         )
         // Start anywhere (step 20): a thread bound to a CLI in a pane terminal shows that terminal with the
         // Code terminal composer; engine-bound threads stay in the chat feed (approvals, Stop).
-        // The one composer, used by the Allternit view and pinned under the runtime look (same session, same sending).
+        // The one composer, drawn once below whichever view shows (Allternit chat or runtime look), so its draft, focus
+        // and attachments are one instance; the view switch only swaps the content above it.
         val chatComposer: @Composable () -> Unit = {
                 com.allternit.feature.chat.voice.VoiceBarSlot(voiceHost, onEnd = endVoice)
                 Composer(
@@ -297,8 +298,9 @@ internal fun ChatPage(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("boundThreadLine"),
             )
             com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
-        } else com.allternit.feature.chat.runtimes.SessionRuntimeLook(
-            model = runtimeLook, viewModel = chat, modifier = Modifier.weight(1f), composer = chatComposer,
+        } else {
+        com.allternit.feature.chat.runtimes.SessionRuntimeLook(
+            model = runtimeLook, viewModel = chat, modifier = Modifier.weight(1f),
             onSend = { text ->
                 chat.send(ChatSendRequest(text = text, personTurn = true, runtimeModelId = models.selectedId, effort = models.selected?.let { models.level(it) }))
             },
@@ -320,9 +322,11 @@ internal fun ChatPage(
                 }
             },
             cardHooks = { key -> ready.hooksFor(key) },
-            composer = chatComposer,
+            composer = {},
             modifier = Modifier.fillMaxSize(),
         ) }
+        chatComposer()
+        }
     }
     com.allternit.feature.chat.voice.VoiceFullSlot(voiceHost, onEnd = endVoice)
     }

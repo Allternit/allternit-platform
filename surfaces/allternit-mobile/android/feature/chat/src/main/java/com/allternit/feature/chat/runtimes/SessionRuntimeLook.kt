@@ -232,11 +232,6 @@ fun SessionRuntimeLook(
     /** A bot chat names the bot in the look's input label. */
     botName: String? = null,
     onSend: (String) -> Unit = { viewModel.send(ChatSendRequest(text = it, personTurn = true)) },
-    /**
-     * The same composer the Allternit view uses (Desktop keeps it under the runtime look too). Pinned at the bottom
-     * of the look and sending into the same session. Null falls back to the look's own plain input.
-     */
-    composer: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val runtime = model.runtime
@@ -256,8 +251,7 @@ fun SessionRuntimeLook(
             val items = remember(viewModel.messages) { lookItems(viewModel.messages) }
             RuntimeLookView(
                 runtime = runtime, look = model.look, items = items, isStreaming = viewModel.isStreaming,
-                onSend = onSend, onStop = viewModel::stopStreaming, modifier = Modifier.fillMaxSize(), botName = botName,
-                composer = composer,
+                onSend = onSend, onStop = viewModel::stopStreaming, modifier = Modifier.fillMaxSize(), botName = botName, showInput = false,
             )
         }
     }
