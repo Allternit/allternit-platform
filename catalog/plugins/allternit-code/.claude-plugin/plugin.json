@@ -9,20 +9,102 @@
   "origin": "allternit",
   "defaultOn": true,
   "category": "code",
-  "keywords": ["code-review", "debugging", "refactor", "testing", "pull-request", "postmortem"],
+  "keywords": [
+    "code-review",
+    "debugging",
+    "refactor",
+    "testing",
+    "pull-request",
+    "postmortem"
+  ],
   "reviewGate": false,
   "skills": [
-    { "name": "architecture-notes", "path": "skills/architecture-notes/SKILL.md" },
-    { "name": "code-review", "path": "skills/code-review/SKILL.md" },
-    { "name": "debug", "path": "skills/debug/SKILL.md" },
-    { "name": "explain-code", "path": "skills/explain-code/SKILL.md" },
-    { "name": "incident-postmortem", "path": "skills/incident-postmortem/SKILL.md" },
-    { "name": "pr-description", "path": "skills/pr-description/SKILL.md" },
-    { "name": "refactor", "path": "skills/refactor/SKILL.md" },
-    { "name": "write-tests", "path": "skills/write-tests/SKILL.md" }
+    {
+      "name": "architecture-notes",
+      "path": "skills/architecture-notes/SKILL.md"
+    },
+    {
+      "name": "code-review",
+      "path": "skills/code-review/SKILL.md"
+    },
+    {
+      "name": "debug",
+      "path": "skills/debug/SKILL.md"
+    },
+    {
+      "name": "explain-code",
+      "path": "skills/explain-code/SKILL.md"
+    },
+    {
+      "name": "incident-postmortem",
+      "path": "skills/incident-postmortem/SKILL.md"
+    },
+    {
+      "name": "pr-description",
+      "path": "skills/pr-description/SKILL.md"
+    },
+    {
+      "name": "refactor",
+      "path": "skills/refactor/SKILL.md"
+    },
+    {
+      "name": "write-tests",
+      "path": "skills/write-tests/SKILL.md"
+    }
   ],
-  "commands": [],
-  "agents": [],
+  "commands": [
+    {
+      "name": "debug",
+      "path": "commands/debug.md",
+      "description": "Find the cause of a bug, error or failing test from evidence, then fix it with a reproducing test."
+    },
+    {
+      "name": "explain",
+      "path": "commands/explain.md",
+      "description": "Explain how a file, function, module or PR works, at the depth the reader needs."
+    },
+    {
+      "name": "postmortem",
+      "path": "commands/postmortem.md",
+      "description": "Write a blameless postmortem for an incident from logs, timeline and notes."
+    },
+    {
+      "name": "pr",
+      "path": "commands/pr.md",
+      "description": "Write a pull request description from the current branch or a given change."
+    },
+    {
+      "name": "review",
+      "path": "commands/review.md",
+      "description": "Review a diff, branch, PR or path for correctness, tests and simplification."
+    },
+    {
+      "name": "test",
+      "path": "commands/test.md",
+      "description": "Write tests that can fail for a function, file or change."
+    }
+  ],
+  "agents": [
+    {
+      "name": "code-reviewer",
+      "path": "agents/code-reviewer.md",
+      "description": "Reviews a diff for correctness first, then tests, then simplification, and reports findings ranked by severity. Use for a PR, branch or uncommitted change."
+    }
+  ],
   "hooks": false,
-  "mcp": []
+  "mcp": [
+    {
+      "name": "git",
+      "command": "uvx",
+      "args": [
+        "mcp-server-git@2026.10.28"
+      ],
+      "description": "Read local Git repositories: status, diff, log, branches."
+    },
+    {
+      "name": "context7",
+      "url": "https://mcp.context7.com/mcp",
+      "description": "Current library documentation and code examples."
+    }
+  ]
 }
