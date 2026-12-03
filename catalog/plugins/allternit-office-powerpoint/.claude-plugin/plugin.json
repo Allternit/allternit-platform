@@ -1,0 +1,22 @@
+{
+  "id": "allternit-office-powerpoint",
+  "name": "allternit-office-powerpoint",
+  "displayName": "PowerPoint",
+  "description": "Presentation skills for PowerPoint: plan the story, build slides on the deck's own layouts, clean up consistency, write speaker notes, chart given data with sources, and review a deck. Works in the Allternit add-in for PowerPoint and on uploaded .pptx files.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "operations",
+  "keywords": [
+    "powerpoint",
+    "slides",
+    "presentation",
+    "speaker-notes",
+    "deck"
+  ],
+  "reviewGate": false
+}
