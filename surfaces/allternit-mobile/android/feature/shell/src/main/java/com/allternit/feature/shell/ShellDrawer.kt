@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -108,6 +109,13 @@ internal fun ShellDrawer(
     onInbox: () -> Unit = {},
     inboxCount: Int = 0,
     newOptions: List<NewOption> = emptyList(),
+    /**
+     * Bots mode's rail (RAIL-SPEC-R75-77): the shell fills it from feature:bots (`botsDrawerRail`), since feature:bots
+     * cannot be reached from here without a cycle the other way. Non-null in Bots mode replaces Recents.
+     */
+    botsRail: (LazyListScope.() -> Unit)? = null,
+    /** The "+" on the BOTS label: create a bot. */
+    onCreateBot: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = AllternitTheme.colors
@@ -173,8 +181,10 @@ internal fun ShellDrawer(
     }
     Box(modifier.fillMaxSize().statusBarsPadding().onGloballyPositioned { drawerCoords[0] = it }) {
         Column(Modifier.fillMaxSize()) {
-            DrawerHeader(mode = mode, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullProgress = (pull / thresholdPx).coerceIn(0f, 1f), pullArmed = armed)
+            DrawerHeader(mode = mode, onCreateBot = if (mode == ShellMode.Bots) onCreateBot else null, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullProgress = (pull / thresholdPx).coerceIn(0f, 1f), pullArmed = armed)
+            val rail = if (mode == ShellMode.Bots && account != null) botsRail else null
             LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(pullConnection)) {
+              if (rail != null) rail() else {
                 item(key = "recents-label") {
                     RecentsLabel(
                         filtered = filtered,
@@ -248,6 +258,7 @@ internal fun ShellDrawer(
                         }
                     }
                 }
+              }
                 // Room for the floating footer.
                 item(key = "foot-space") { Spacer(Modifier.height(92.dp)) }
             }
@@ -265,7 +276,7 @@ internal fun ShellDrawer(
 
 /** `phone-drawer-top-modes`: the mode dial, the wordmark, Inbox and Search (iOS header). */
 @Composable
-private fun DrawerHeader(mode: ShellMode, onInbox: () -> Unit, inboxCount: Int, onSearch: () -> Unit, pullProgress: Float = 0f, pullArmed: Boolean = false) {
+private fun DrawerHeader(mode: ShellMode, onCreateBot: (() -> Unit)? = null, onInbox: () -> Unit, inboxCount: Int, onSearch: () -> Unit, pullProgress: Float = 0f, pullArmed: Boolean = false) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     Row(
@@ -278,10 +289,17 @@ private fun DrawerHeader(mode: ShellMode, onInbox: () -> Unit, inboxCount: Int, 
             modifier = Modifier.padding(start = 8.dp).weight(1f).heightIn(min = 44.dp).testTag("shellWordmark${mode.raw}"),
             contentAlignment = Alignment.CenterStart,
         ) {
-            when {
-                mode == ShellMode.Code -> GizziCodeWordmark(height = 15.dp)
-                mode.wordmarkSuffix.isNotEmpty() -> PixelWordmark(height = 16.dp, suffix = mode.wordmarkSuffix, wordOnly = true)
-                else -> PixelWordmark(height = 16.dp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                when {
+                    mode == ShellMode.Code -> GizziCodeWordmark(height = 15.dp)
+                    mode.wordmarkSuffix.isNotEmpty() -> PixelWordmark(height = 16.dp, suffix = mode.wordmarkSuffix, wordOnly = true)
+                    else -> PixelWordmark(height = 16.dp)
+                }
+                // Bots: "+" on the BOTS label creates a bot (RAIL-SPEC section 1).
+                if (onCreateBot != null) Box(
+                    Modifier.size(44.dp).clickable(role = Role.Button, onClickLabel = "Create bot", onClick = onCreateBot).testTag("drawerCreateBot"),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(painterResource(DesignR.drawable.ph_plus), contentDescription = "Create bot", tint = c.textSecondary, modifier = Modifier.size(18.dp)) }
             }
         }
         // A skipped Ready item pulses the badge once (iOS readyBadgePulse); reduced motion dims it instead.

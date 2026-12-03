@@ -350,7 +350,7 @@ internal class BotPauseModel(private val backend: ChatBackend) {
 enum class RosterLayout(val raw: String, val label: String) { List("list", "List"), Grid("grid", "Grid"), Deck("deck", "Deck") }
 
 /** Where the shell asks Bots mode to go on open (iOS BotModeStore.pendingOpenBotId / pendingRoute). */
-class BotsLaunch(val openBotId: String? = null, val route: BotRoute? = null, val projectId: String? = null, val openMain: Boolean = false, val openSessionId: String? = null, val resetRoot: Boolean = false)
+class BotsLaunch(val openBotId: String? = null, val route: BotRoute? = null, val projectId: String? = null, val openMain: Boolean = false, val openSessionId: String? = null, val resetRoot: Boolean = false, val createBot: Boolean = false)
 
 /**
  * Bots mode root (iOS BotsModeRootView): header "Bots" with search and the options sheet, the
@@ -367,9 +367,12 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     var optionsOpen by remember { mutableStateOf(false) }
     var threadsOpen by remember { mutableStateOf(false) }
     var newProjectOpen by remember { mutableStateOf(false) }
+    // The drawer rail's "+" (and New pill > Create bot) asks the launchpad to open its new-bot sheet.
+    var createBotTick by remember { mutableStateOf(0) }
 
     LaunchedEffect(launch) {
-        if (launch.resetRoot) nav.reset()
+        if (launch.resetRoot || launch.createBot) nav.reset()
+        if (launch.createBot) createBotTick++
         launch.openBotId?.let { nav.reset(BotRoute.Chat(it, launch.openSessionId)) }
         launch.route?.let { nav.reset(it) }
         // allternit://call/main (iOS .callMain): the main bot's chat, or the bots list when there is none.
@@ -431,7 +434,7 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
                 actionTitle = "Sign in", onAction = host.openSignIn,
             ) { Icon(painterResource(com.allternit.core.design.R.drawable.ph_house), null, tint = c.accentPrimary, modifier = Modifier.size(28.dp)) }
         } else {
-            BotLaunchpad(host, store, nav, query, Modifier.weight(1f))
+            BotLaunchpad(host, store, nav, query, Modifier.weight(1f), createBotTick)
         }
     }
 
@@ -506,7 +509,7 @@ private fun BotsOptionsSheet(
  * coordinates.
  */
 @Composable
-private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator, query: String, modifier: Modifier) {
+private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator, query: String, modifier: Modifier, createBotTick: Int = 0) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var selectedBotId by remember { mutableStateOf<String?>(null) }
@@ -543,6 +546,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     val appContext = LocalContext.current.applicationContext
 
     val bots = store.bots
+    LaunchedEffect(createBotTick) { if (createBotTick > 0) { newBotPicker = bots.isEmpty(); newBotOpen = true } }
     val mainBot = bots.firstOrNull { it.isMainBot }
     val mainName = mainBot?.displayName ?: "Gizzi"
     // 68: with no main-bot record after a good load, the 65 setup opens once on its own (Desktop BotModeRail.tsx:150-153).

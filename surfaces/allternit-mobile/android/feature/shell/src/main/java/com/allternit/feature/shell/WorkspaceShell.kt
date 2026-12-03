@@ -645,6 +645,14 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     )
 
     /** iOS newOptions: press and hold the New pill. */
+    /** The rail's "+" and the New pill's Create bot: the Bots home with its new-bot sheet open. */
+    fun createBotFromDrawer() {
+        setDrawer(false)
+        mode = ShellMode.Bots
+        ShellModePrefs.save(context, ShellMode.Bots)
+        botsLaunch = com.allternit.feature.bots.BotsLaunch(createBot = true)
+        page = ShellPage.Home
+    }
     fun newOptions(): List<NewOption> {
         val quick = NewOption("quick-task", "Quick task", com.allternit.core.design.R.drawable.ph_lightning) { quickTaskOpen = true }
         val scheduled = NewOption("scheduled", "New scheduled task", com.allternit.core.design.R.drawable.ph_clock) {
@@ -654,7 +662,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         return when (mode) {
             ShellMode.Home -> listOf(continueCli("chat"), scheduled, quick)
             ShellMode.Code -> listOf(continueCli("code"), scheduled, quick)
-            ShellMode.Aci, ShellMode.Bots -> listOf(quick)
+            ShellMode.Aci -> listOf(quick)
+            ShellMode.Bots -> listOf(quick, NewOption("create-bot", "Create bot", com.allternit.core.design.R.drawable.ph_plus, ::createBotFromDrawer))
         }
     }
 
@@ -1233,6 +1242,27 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     onInbox = { inboxOpen = true },
                     inboxCount = inbox.badgeCount,
                     newOptions = newOptions(),
+                    // Bots rail from feature:bots (RAIL-SPEC-R75-77); every tap closes the drawer then routes.
+                    botsRail = {
+                        com.allternit.feature.bots.botsDrawerRail(
+                            context, botsStore,
+                            com.allternit.feature.bots.BotsRailActions(
+                                onOpenBot = { setDrawer(false); openBotChat(it) },
+                                onNewInProject = { id ->
+                                    setDrawer(false)
+                                    botsLaunch = com.allternit.feature.bots.BotsLaunch(projectId = id)
+                                    page = ShellPage.Home
+                                },
+                                onCreateBot = ::createBotFromDrawer,
+                                onOpenGroups = {
+                                    setDrawer(false)
+                                    botsLaunch = com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Groups)
+                                    page = ShellPage.Home
+                                },
+                            ),
+                        )
+                    },
+                    onCreateBot = ::createBotFromDrawer,
                 )
             }
         }
