@@ -47,7 +47,23 @@ Send, Approve and Deny act on the real thing. **Send** on a held message posts i
 
 ## Ready for you
 
-**Ready for you** is the short list of things your bots have already prepared, waiting for your yes. Each one is an [answer card](/guides/interactive-answers#cards-with-an-app-an-answer-line-and-buttons) with its buttons. A write inside a card always goes through **Allow** first, and the card is pinned to the content you saw.
+**Ready for you** is the short list of things your bots have already prepared, or asked you, waiting for your answer. A write inside a card always goes through **Allow** first, and the card is pinned to the content you saw.
+
+### What gets a card (Ready v2)
+
+Ready for you used to hold only drafts the background scan prepared. It now takes **nine kinds** of [Needs you](#what-shows-up) items, and each shows the card that fits how you answer it:
+
+| Kind | Card |
+| --- | --- |
+| `ready_action` (a draft the scan prepared) | The draft's own [answer card](/guides/interactive-answers#cards-with-an-app-an-answer-line-and-buttons) with its buttons |
+| `email_draft`, `approval`, `held_send`, `suggestion`, `factory_approval`, `gizzi_permission` | Content, **Approve**, **Deny** |
+| `thread` (a bot asking you a question) | A reply box that sends to the bot's thread |
+| `kernel_approval` | **Approve**, **Deny** through the kernel's own route |
+| Any other kind | Title, summary and **Open**, which opens the item in Inbox |
+
+Approve always sends the item's content hash, so if the item changed since you looked, the card reloads with "This changed. Review it again." instead of approving something new. Missed calls, unanswered messages, failed sends, vendor results, drafts, attention items and memory imports are not in Ready for you; they stay in the Inbox.
+
+The cards are the same on Desktop, ai.allternit.com, the phone layout, the PWA, iPhone and Android. Gizzi Code shows them in `/inbox`: **y** approves, **n** denies, **o** opens, and **s** skips all. For a question from a bot, type the reply inline.
 
 ### The new-chat sequence
 
@@ -60,7 +76,7 @@ When you start a new chat and something new is ready, the sequence shows above t
 
 ### When it shows again
 
-The sequence has a **seen** marker. It shows only when there is at least one ready item and the newest item is newer than the marker. Answering the last card, skipping, and **Go to home** all move the marker to the newest item. So a skip does not nag you: the sequence stays away until something new arrives. Ready items also expire after 7 days, like drafts.
+The sequence has a **seen** marker and every ready item has a number that only goes up (its sequence number). It shows only when there is at least one ready item and the newest item is newer than the marker. An item that closes and opens again gets a higher number, so it can show again. Answering the last card, skipping, and **Go to home** all move the marker to the newest item. So a skip does not nag you: the sequence stays away until something new arrives. Ready items also expire after 7 days, like drafts.
 
 ### Prepare things for me
 
@@ -70,9 +86,11 @@ The cards come from a background scan. It is a setting, **Settings → Response 
 | --- | --- |
 | How often | At most one scan every 30 minutes. It runs when your runtime starts and when a connector watch fires. |
 | How many | At most 20 drafts a day. |
-| What it can read | Only connector tools marked read-only that do not need confirmation. Any other tool is refused before it is called. |
+| What it can read | Only connector tools marked read-only (`readOnlyHint`) that do not need confirmation. Any other tool is refused before it is called. |
 | What it can do | It writes drafts only. A draft that would change something is staged as an approval and waits for your **Allow**. When you approve, Allternit runs exactly the call that was staged, once, and the card shows a one-line result. Deny and dismiss run nothing. |
 | Where it runs | On your own runtime (Desktop, your cloud computer or your self-hosted server), with your own model. It spends your model tokens. It does not run on Allternit's servers. |
+
+**Apps connected through Settings › Connections.** The scan also finds accounts whose only connected apps are Settings › Connections links (served by the open-connector sidecar). It may use four read tools there: `list_apps`, `search_actions` and `get_action_guide`, which read only the local catalogue, and `read_action`, which runs one action under a write guard. While `read_action` runs, every outbound request must be GET, HEAD or OPTIONS; anything else is refused before it is sent and the whole read fails. A few providers send through channels the guard cannot see (an SDK client, IMAP or SMTP, a WebSocket); `read_action` refuses their actions up front. Reads that an API does by POST, such as GraphQL queries or search-by-POST, are refused on purpose. `execute_action`, which can change data, is never offered to the scan. Any change the scan suggests still becomes a draft you approve.
 
 If you use plan chat with no computer, nothing scans for you. You see the sequence only for drafts that are already in your Inbox. The scan needs the matching runtime release; until then the setting is not offered.
 
@@ -82,4 +100,4 @@ On Allternit Desktop a new item raises the same system notification as before (n
 
 ## For developers
 
-The inbox is computed on read from the tables that already hold each kind of work, so it can't drift. Routes and JSON are in the [Inbox API](/api/inbox). The ready list is `GET /api/v1/inbox?scope=ready`, which answers `{ items, ready: { count, newestSeq, seenSeq } }`, and `POST /api/v1/inbox/ready/seen` with `{ seq }` moves the seen marker forward (it never moves back). Ready items are `ready_action` rows; each carries `readySeq` and an answer envelope in `card`. Only the runtime writes them, so `POST /api/v1/inbox` refuses that type. Approve uses the normal `POST /api/v1/inbox/{id}/approve` with the item's `contentHash`. The setting is `GET/PUT /api/v1/runtime/settings` with `{ ready_scan_enabled }`. The client is `src/lib/inbox/` (API client and store) and `src/components/inbox/` (panel and rail button) in `allternit-ai`; the bot phone banner is in `PhoneOS.tsx`. Desktop refreshes the list from the [notification feed](/api/event-stream#notification-feed) (`inbox_changed` and every other kind).
+The inbox is computed on read from the tables that already hold each kind of work, so it can't drift. Routes and JSON are in the [Inbox API](/api/inbox). The ready list is `GET /api/v1/inbox?scope=ready&v=2` (v2 and its fields are in the [Inbox API](/api/inbox#ready-for-you-v2); plain `scope=ready` still answers drafts only), which answers `{ items, ready: { count, newestSeq, seenSeq }, kinds }`, and `POST /api/v1/inbox/ready/seen` with `{ seq }` moves the seen marker forward (it never moves back). Ready items are `ready_action` rows; each carries `readySeq` and an answer envelope in `card`. Only the runtime writes them, so `POST /api/v1/inbox` refuses that type. Approve uses the normal `POST /api/v1/inbox/{id}/approve` with the item's `contentHash`. The setting is `GET/PUT /api/v1/runtime/settings` with `{ ready_scan_enabled }`. The client is `src/lib/inbox/` (API client and store) and `src/components/inbox/` (panel and rail button) in `allternit-ai`; the bot phone banner is in `PhoneOS.tsx`. Desktop refreshes the list from the [notification feed](/api/event-stream#notification-feed) (`inbox_changed` and every other kind).

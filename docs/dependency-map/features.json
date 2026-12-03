@@ -6966,6 +6966,37 @@
       "evidence": [
         "allternit/surfaces/docs/guides/bot-threads.mdx"
       ]
+    },
+    {
+      "id": "feature:ready-for-you-v2",
+      "label": "Ready for you v2",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Ready for you takes all nine needs_you kinds (ready_action, email_draft, approval, held_send, suggestion, factory_approval, gizzi_permission, kernel_approval, thread) from GET /api/v1/inbox?scope=ready&v=2. Each item carries readySeq and readyAnswer (approve, reply, resolve, open), which picks the card. Non-draft items take their seq from the inbox_ready_seq ledger (V317). Answers without kinds are v1. The scan also reads open-connector links, but the sidecar's tools have no readOnlyHint, so they give no tools yet. Same cards on Desktop, web, phone layout, PWA, iOS, Android and gizzi /inbox (y n o s, inline reply). Train-ready, not live.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/inbox_needs.rs",
+        "allternit/cmd/allternit-api/src/inbox_routes.rs",
+        "allternit/cmd/allternit-api/src/ready_scan.rs",
+        "allternit/cmd/allternit-api/migrations",
+        "allternit-ai/src/lib/inbox",
+        "allternit-ai/src/views/chat/main",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/InboxClient.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views",
+        "allternit/surfaces/allternit-mobile/android/feature/shell",
+        "allternit/cmd/gizzi-code/src/runtime/services/api",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/inbox",
+        "allternit/surfaces/docs/api/inbox.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-03",
+          "note": "2026-12-03 Eoj: Ready for you takes all nine needs_you kinds. Contract B: ?scope=ready&v=2 answers { items, ready, kinds }; V317 inbox_ready_seq is additive. Files in the train-ready PRs (not on main yet): migrations/V317__inbox_ready_seq.sql (platform #3572), ready_scan.rs changes (#3574), ReadySequenceView.swift and ReadySequence.kt (#3576), inbox-ready.ts (#3577), ReadyKindCard.tsx (allternit-ai #1610)."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/needs-you-inbox.mdx",
+        "allternit/surfaces/docs/api/inbox.mdx"
+      ]
     }
   ],
   "journeys": [
