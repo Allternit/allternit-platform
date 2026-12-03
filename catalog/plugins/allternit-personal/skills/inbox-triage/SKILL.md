@@ -48,6 +48,44 @@ Read: [email connected or pasted, count of threads]
 - [threads you could not open]
 ```
 
+## Spotting likely phishing or scams
+
+Flag a message as "likely scam, do not act" when it has two or more of these:
+- Urgency or threat: "account closed in 24 hours", "final notice", "act now".
+- A request for a password, code, card number, bank detail, gift card or payment by transfer or crypto.
+- A sender name that does not match the address, or a domain that is one letter off a real one.
+- A link whose visible text differs from where it goes, or a short link hiding the destination.
+- An unexpected attachment, invoice or "you have won" message.
+- A request to keep it secret or to skip the usual way of doing it (a boss asking for gift cards, a vendor with "new bank details").
+
+For a flagged message:
+- Flag it. Never click links, open attachments or reply.
+- Never send personal data, codes or payment details in a reply.
+- Tell the user to check with the sender through a way they already trust (a known phone number or the official site typed by hand), and to report it with their email provider's report option if they choose.
+- Say "likely" and why. You cannot confirm a message is a scam, and a real sender can look odd.
+
+## When apps are missing
+
+- No email connected: work from pasted text only, and say you could not see headers, links or attachments, so scam checks are partial.
+- Thread too long to read: sort by the last message and say the earlier ones were not read.
+
+## Edge cases
+
+- A message fits two piles: put it in the more urgent one and note the other.
+- Reply needed but facts unknown: draft with bracketed questions and list them at the top.
+- Sensitive mail (medical, legal, money): sort it, do not summarise details beyond one line, and note that a professional should handle the substance.
+- Mail from the user's own address or an automated "verify" request: treat as a possible scam until the user confirms.
+
+## Before you answer
+
+- Pile counts add up to the batch size.
+- Every draft has a bracket for each unknown and no invented commitment.
+- Every flagged message says which signs triggered the flag.
+
+## Worked example
+
+See [references/example.md](references/example.md) for a triage table with two draft replies, using a fictional person, Sam.
+
 ## Rules
 - Drafts are drafts. Do not send them, do not create them in the user's outbox unless asked, and do not reply on the user's behalf.
 - Do not delete, archive, label, unsubscribe or mark messages read. The archive pile is a suggestion.

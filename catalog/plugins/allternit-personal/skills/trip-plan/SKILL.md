@@ -52,6 +52,31 @@ Based on: [what the user told me, calendar read or not]
 ## Backup options
 ```
 
+## When apps are missing
+
+- No calendar: ask for dates the user cannot travel and any events to avoid.
+- No email or bookings: ask the user to paste confirmations. Do not search for them.
+- No web access: build the plan from what the user gave, mark every price and opening time "check before booking", and say you could not look anything up.
+
+## Edge cases
+
+- Dates not fixed: offer two date options with the trade-off, and ask which to plan.
+- Group with different needs (kids, mobility, diet): ask for each constraint before planning and note it per day.
+- International trip: list passport, visa, entry and insurance items as "check with the official source", and give no rule as fact.
+- Tight connections or long transfers: flag the risk and add a buffer.
+- Budget too low for the plan: say so and show what could be cut.
+
+## Before you answer
+
+- Every day has a morning, afternoon and evening, or a clear rest block.
+- No day has more than two big activities.
+- Each price, hour and rule that came from memory carries a "check before booking" mark.
+- The To book list says nothing has been booked.
+
+## Worked example
+
+See [references/example.md](references/example.md) for a 3-day city trip with check-before-booking marks, using a fictional person, Sam.
+
 ## Rules
 - Mark every price, opening hour, schedule and entry requirement "check before booking". Never present them as confirmed.
 - Never book, buy, hold or pay for anything, and never email a venue. Give the user links or names to do it.

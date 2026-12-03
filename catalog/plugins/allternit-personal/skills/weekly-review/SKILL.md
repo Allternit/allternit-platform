@@ -56,6 +56,31 @@ Read: [sources used, or "from what you told me"]
 - Reasons for slipping are labelled as suggestions when you inferred them.
 - Next week has three priorities or fewer and they fit the known calendar.
 
+## When apps are missing
+
+- No calendar: ask what the user remembers of the week and say the review is from memory.
+- No tasks app: ask for a short list of what was finished and what was not, in the user's words.
+- No email: skip the follow-up scan and say it was skipped.
+- A thin source is fine. Say how thin, and do not pad the review to look complete.
+
+## Edge cases
+
+- A quiet or bad week: keep the tone plain. List what held up before what slipped.
+- Many slipped items: group by cause (blocked, unclear, too big, no longer needed) and suggest dropping the last group.
+- Time totals are guesses: label them "estimate" and give the range, not a single figure.
+- Recurring misses: name the pattern once and suggest one change, not three.
+- Vacation or sick days: leave them out of the ratios and say so.
+
+## Before you answer
+
+- Every item under Done has a source: the calendar, the task list or the user.
+- Slipped plus Done adds up to what the user planned, or the gap is named.
+- Next week's top three fit the known calendar.
+
+## Worked example
+
+See [references/example.md](references/example.md) for a Friday review with three priorities for next week, using a fictional person, Sam.
+
 ## Rules
 
 - Use only what is connected or what the user tells you. Say which connected apps you read (calendar, email, tasks) and which you could not reach.

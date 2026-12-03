@@ -51,6 +51,31 @@ Read: [calendar, tasks, email, or "nothing connected, from what you told me"]
 - Nothing on the schedule is invented. Items come from the calendar, the task list or the user.
 - Total planned work fits inside the hours the user gave.
 
+## When apps are missing
+
+- No calendar: ask for fixed commitments with start and end times, and say the plan is built from what the user told you.
+- No task list: ask for the three things that matter most today and build around those.
+- Calendar and tasks disagree (a task due today with no time on the calendar): show both and ask which wins.
+- Never fill a gap in the calendar with an invented meeting, travel time or errand.
+
+## Edge cases
+
+- Overbooked day: say so first, then propose what moves to later, with the reason. Do not squeeze everything in.
+- Empty day: offer one deep-work block, one admin block and rest. Do not fill every hour.
+- Low energy: put the hardest task at the user's best hour, shrink the must-do list to two, and keep blocks short.
+- Late start or day half over: plan only the hours left and say what was dropped.
+- Tasks with no estimate: assume 30 minutes, mark it "estimate", and ask the user to correct it.
+
+## Before you answer
+
+- Add the hours: blocks plus fixed commitments must fit the user's day with 15 to 20 percent slack.
+- Check that meals, breaks and travel between places are on the plan.
+- Read the plan once as the user: could they follow it with no other information?
+
+## Worked example
+
+See [references/example.md](references/example.md) for a 3-block day with one deferred task, using a fictional person, Sam.
+
 ## Rules
 
 - Use only what is connected or what the user tells you. Say which connected apps you read (calendar, email, tasks) and which you could not reach.

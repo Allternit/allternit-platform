@@ -47,6 +47,33 @@ Decide by: [date or "open"]
 ## Open questions
 ```
 
+## When apps are missing
+
+- No connected apps are needed for most decisions. If the user mentions a calendar date or a balance, ask them to state it rather than guessing.
+- If the decision depends on a fact you could look up (a price, a rule, an opening date) and you cannot, mark it "unknown, to check" and say what it would change.
+
+## Edge cases
+
+- Only one real option: ask what "do nothing" looks like and score that as the second option.
+- Options tie: say so, show the two criteria that separate them, and ask which matters more.
+- The user keeps changing weights to get a favourite: say this gently. It usually means the favourite is already chosen, and that is a valid answer.
+- Criteria that overlap (cost and affordability): merge them so one factor is not counted twice.
+- A must-have that every option fails: stop and say the criteria or options need changing.
+- Emotional or shared decisions (family, a move, a job): add a criterion for the people affected, and suggest the user talk with them.
+- Medical, legal or large financial choices: lay out the structure and say a qualified professional should advise on the substance.
+
+## Before you answer
+
+- Weights come from the user, and the table shows them.
+- Each score has a reason in a few words.
+- The weighted total is a formula you can show: SUM(weight x score).
+- You have tested the ranking once by changing the heaviest weight.
+- Your reply ends with a question to the user, not a verdict.
+
+## Worked example
+
+See [references/example.md](references/example.md) for a weighted table for a job offer, using a fictional person, Sam.
+
 ## Rules
 - The user decides. Never present the table as the answer.
 - Do not invent facts, costs or odds. Label guesses and ask for the missing number.
