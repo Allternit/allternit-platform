@@ -181,7 +181,7 @@ enum SampleWorkspaceAPI {
             case ["skills", "catalog", "installed"]:
                 return ["skills": [Any]()]
             case ["connectors"]:
-                return ["connectors": SampleWorkspace.connectors]
+                return ["connectors": SampleWorkspace.connectors, "total": SampleWorkspace.connectors.count]
             default:
                 return nil
             }

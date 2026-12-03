@@ -432,7 +432,7 @@ struct HistorySidebarView: View {
                 || launchArgumentEnabled("open-meeting-recap") || launchArgumentEnabled("open-meetings-paste") {
                 isMeetingsPresented = true
             }
-            if launchArgumentEnabled("open-connectors-meetings") { isConnectorsPresented = true }
+            if launchArgumentEnabled("open-connectors-meetings") || launchArgumentEnabled("open-connectors") { isConnectorsPresented = true }
             if launchArgumentEnabled("open-search") || launchArgumentEnabled(LaunchArgument.calmSearch) { isSearchPresented = true }
             if launchArgumentEnabled(LaunchArgument.calmRecentsSelect) || launchArgumentEnabled(LaunchArgument.calmOverviewMenu) {
                 // The shell presents the overview; give it a beat to subscribe.
