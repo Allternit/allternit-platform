@@ -173,6 +173,15 @@ struct AllternitApp: App {
                     .appPhoneOverlays()
                     .environmentObject(modeStore)
                     .environmentObject(agentModeStore)
+                    // Workspace with no session (skip sign-in, DEBUG/review
+                    // builds): start from Home, never the saved Bots/Code
+                    // tab, which is a sign-in dead end. Signed-in launches
+                    // keep the saved mode.
+                    .onAppear {
+                        if !authManager.isSignedIn, modeStore.shellMode != .home {
+                            modeStore.setShellMode(.home)
+                        }
+                    }
             }
         } else {
             LoginGateView(onSkipAuth: {
