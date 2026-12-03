@@ -1,0 +1,10 @@
+Allternit Data plugin
+Adapted from Anthropic's "data" plugin, Apache-2.0 (see LICENSE).
+Copyright Anthropic, PBC.
+
+Changes made by Allternit:
+- Rewrote references to the original agent and its connector placeholders (~~category) so the skills and commands address Gizzi and "connected apps" generically.
+- Removed the "see CONNECTORS.md" pointers and CONNECTORS.md itself.
+- Removed .mcp.json: its Snowflake and Databricks URLs were empty and the BigQuery, Hex, Amplitude and Atlassian servers are not in the Allternit connector directories.
+- Replaced upstream sandbox paths in the data-context-extractor packaging script.
+- Added the Allternit plugin manifest (.claude-plugin/plugin.json).

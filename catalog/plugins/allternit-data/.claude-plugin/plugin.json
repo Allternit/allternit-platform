@@ -1,0 +1,16 @@
+{
+  "id": "allternit-data",
+  "name": "allternit-data",
+  "displayName": "Data",
+  "description": "Write SQL, explore and profile datasets, run statistics, build charts and HTML dashboards, and check an analysis before it is shared.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit, adapted from Anthropic (Apache-2.0)"
+  },
+  "licence": "Apache-2.0",
+  "origin": "adapted",
+  "defaultOn": true,
+  "category": "data",
+  "keywords": ["sql", "analytics", "dashboards", "charts", "statistics"],
+  "reviewGate": false
+}
