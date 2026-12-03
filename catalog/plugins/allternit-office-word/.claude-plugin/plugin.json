@@ -1,0 +1,24 @@
+{
+  "id": "allternit-office-word",
+  "name": "allternit-office-word",
+  "displayName": "Word",
+  "description": "Writing and editing skills for Word documents: draft, tighten, redline with tracked changes, apply the document's own styles, answer comments, write reports, fill templates and summarize. Works in the Allternit add-in for Word and on uploaded .docx files.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "knowledge",
+  "keywords": [
+    "word",
+    "docx",
+    "tracked-changes",
+    "redline",
+    "styles",
+    "templates",
+    "reports"
+  ],
+  "reviewGate": false
+}
