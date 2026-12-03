@@ -97,6 +97,7 @@ struct BotsModeRootView: View {
     /// DEBUG `-open-bot-detail`: the page opens once per launch.
     @State private var openedBotDetail = false
     @StateObject private var pause = BotPauseModel()
+    @EnvironmentObject private var modeStore: AppModeStore
 
     /// Opens the shell drawer (the edge swipe also works).
     var onOpenSidebar: (() -> Void)?
@@ -136,6 +137,12 @@ struct BotsModeRootView: View {
                                     Task { await pause.toggle() }
                                 },
                                 PhonePageAction("Connections", icon: "square.grid.2x2") { isConnectionsPresented = true },
+                                PhonePageAction("Replay intro", icon: "arrow.counterclockwise") {
+                                    navigator.path = []
+                                    BotsIntroStore.shared.replay()
+                                },
+                                PhonePageAction("Projects", icon: "folder") { modeStore.selectBarItem(.projects) },
+                                PhonePageAction("Group chats", icon: "bubble.left.and.bubble.right") { navigator.open(.groups) },
                             ])
                         }
                         .padding(.trailing, 10)
