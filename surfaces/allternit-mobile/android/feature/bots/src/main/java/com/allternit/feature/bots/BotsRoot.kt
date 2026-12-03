@@ -460,18 +460,13 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     }
 
     if (optionsOpen) BotsOptionsSheet(
-        waiting = store.waitingCount, paused = pause.paused,
+        waiting = store.waitingCount,
         onDismiss = { optionsOpen = false },
         onThreads = { optionsOpen = false; threadsOpen = true },
-        onNewProject = { optionsOpen = false; newProjectOpen = true },
-        onOffice = if (host.officeFloor != null) ({ optionsOpen = false; nav.open(BotRoute.Office) }) else null,
         onHub = { optionsOpen = false; nav.open(BotRoute.Hub) },
         onDecisions = { optionsOpen = false; nav.open(BotRoute.Decisions) },
         onActivity = { optionsOpen = false; nav.open(BotRoute.Activity) },
         onTeamReplay = { optionsOpen = false; nav.open(BotRoute.TeamReplay) },
-        onGroups = { optionsOpen = false; nav.open(BotRoute.Groups) },
-        onTogglePause = { scope.launch { pause.toggle() } },
-        onConnections = { optionsOpen = false; host.openConnections() },
     )
     // SPEC batch 2 section 6: Bots New project is the regular New project sheet; the create call is BotsApi.createProject
     // (kind bot), and the project opens by its id.
@@ -511,8 +506,8 @@ private fun PausedBanner() {
 /** iOS BotsOptionsPopover as a sheet (no menus): Threads, Agent hub, Decisions, Activity, Pause, Connections. */
 @Composable
 private fun BotsOptionsSheet(
-    waiting: Int, paused: Boolean, onDismiss: () -> Unit, onThreads: () -> Unit, onNewProject: () -> Unit, onOffice: (() -> Unit)?, onHub: () -> Unit, onDecisions: () -> Unit,
-    onActivity: () -> Unit, onTeamReplay: () -> Unit, onGroups: () -> Unit, onTogglePause: () -> Unit, onConnections: () -> Unit,
+    waiting: Int, onDismiss: () -> Unit, onThreads: () -> Unit, onHub: () -> Unit, onDecisions: () -> Unit,
+    onActivity: () -> Unit, onTeamReplay: () -> Unit,
 ) {
     LibrarySheet(title = "More", testTag = "botsOptionsSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
         RowGroup(Modifier.padding(vertical = 8.dp)) {

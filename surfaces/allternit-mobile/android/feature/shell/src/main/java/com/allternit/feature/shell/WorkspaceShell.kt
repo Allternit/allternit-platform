@@ -1282,7 +1282,6 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     "main-bot" -> botsStore.agents.filter { it.isMainBot }.take(1).map { HubItem(it.id, it.displayName) }
                     "bots" -> botsStore.bots.take(4).map { HubItem(it.id, it.displayName) }
                     "groups" -> botsStore.groups.take(4).map { HubItem(it.id, it.name, it.lastLine) }
-                    "bot-projects" -> botsStore.projects.take(4).map { HubItem(it.id, it.title) }
                     else -> emptyList()
                 }
             },
@@ -1293,10 +1292,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 if (section.id == "recents" || section.id == "sessions") {
                     store.sessions.firstOrNull { it.id == item.key }?.let { openInItsMode(it) }
                 } else if (section.id == "bots" || section.id == "main-bot") openBotChat(item.key)
-                else if (section.id == "groups" || section.id == "bot-projects") {
+                else if (section.id == "groups") {
                     pickMode(ShellMode.Bots)
-                    botsLaunch = if (section.id == "groups") com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Group(item.key))
-                        else com.allternit.feature.bots.BotsLaunch(projectId = item.key)
+                    botsLaunch = com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Group(item.key))
                 } else openHubSection(m, section)
             },
             onDismiss = { hubOpen = false },
