@@ -65,3 +65,15 @@ Check before sending: bullets for anything the owner must confirm
 ## Tone
 
 Plain, polite, direct. No hype words, no corporate phrases like "we value your feedback", and no guarantees. Apologise for the specific thing that went wrong, not for the customer's feelings in general.
+
+## Worked example
+
+See [references/example.md](references/example.md) for a filled example (fictional Northwind Bakery).
+
+## Trade variants
+
+Use these only where the owner's business fits. They change what the reply must cover.
+- **Salon:** reviews often name a stylist and a result. Do not discuss a client's treatment, colour history or health in public. Offer to talk by phone or message. For a bad result, offer a fix appointment only if the owner says they will.
+- **Trades / contractor:** complaints are usually about timing, mess, price against quote, or an unfinished job. Ask the owner for the quote, the dates and the work done before drafting. Do not admit fault for work you cannot check. Offer a site visit.
+- **Retail shop:** returns, stock and delays. State the real return policy in the owner's words. Never promise stock that is not on the shelf.
+- **Food service:** allergies, hygiene and wait times need care. Never say a dish is "safe" for an allergy. Tell the owner to take any health complaint offline and follow their local food-safety reporting rules.

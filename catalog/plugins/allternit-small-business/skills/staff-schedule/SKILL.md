@@ -57,3 +57,22 @@ Check locally: rules the owner must confirm
 ## When it cannot be covered
 
 If the team cannot cover the hours, say so plainly with the number of hours short. Give the owner the choices (shorter hours, another person, owner cover) and let them decide.
+
+## Worked example
+
+See [references/example.md](references/example.md) for a filled example (fictional Northwind Bakery).
+
+## Local labour rules checks
+
+Each point below depends on where the business is. Mark each one "check local labour rules" in the output, and do not state what the law says.
+- **Tipped shifts:** note which shifts are tipped, since minimum wage rules and tip sharing rules can differ for tipped staff. Show tipped hours separately in the hours table.
+- **Split shifts:** flag any day where a person has a gap of more than the owner's set break between two parts. Some places require extra pay or notice. Say "check local labour rules".
+- **Minimum rest between shifts:** compute the hours between the end of one shift and the start of the next for each person, and list any gap under the owner's chosen minimum (ask the owner for it; if they do not know, say "check local labour rules" and use 11 hours as a prompt only).
+- **Young workers and notice for schedule changes:** ask whether any staff are under 18 and whether the owner must give advance notice of schedules.
+
+## Trade variants
+
+- **Salon:** schedule by appointment load, with a stylist on each service type; allow cleaning and prep time between clients.
+- **Trades / contractor:** schedule by job and travel, not opening hours; show two-person jobs and the vehicle each team has.
+- **Retail shop:** cover by hour of the day: opening, lunch peak, closing and delivery receiving; flag a single person alone.
+- **Food service:** cover prep, service and close separately; flag long service shifts without a break and late close followed by an early open.

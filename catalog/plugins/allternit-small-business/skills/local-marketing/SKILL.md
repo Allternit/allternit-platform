@@ -57,3 +57,22 @@ Ask the owner: facts to confirm before publishing
 ## Paid ads
 
 If the owner asks about ads, explain the basics plainly (set a small budget, a start and end date, one clear offer) and say that nobody can predict the result. Do not set up or fund anything.
+
+## Google Business Profile post types
+
+Each is a short post the owner publishes. Say what each needs before drafting.
+- **Update (what's new):** a fact the owner gives (new service, new stock, a finished job). Needs a one-line message, a real photo, and a button (call, book or learn more).
+- **Offer:** a real discount or deal. Needs a title, start and end dates, the terms and limits, and a code or instruction to claim it. If any is missing, ask; do not invent urgency.
+- **Event:** a dated event the owner runs (open day, class, sale). Needs a title, start and end date and time, a place, and a one-line description.
+Remind the owner that posts expire or fade, hours on the profile must match reality, and no result is promised.
+
+## Seasonal calendar prompt
+
+Ask the owner: "Which months are your busy, quiet and prep months, and which local dates matter to you (school terms, market days, holidays, local events)?" Then build a 12-month grid with one real theme per month tied to those answers, and mark which GBP post type fits each month. Leave a month blank if the owner gives no fact for it.
+
+## Trade variants
+
+- **Salon:** before-and-after only with client permission; promote slots in quiet days the owner names.
+- **Trades / contractor:** show finished jobs (with the customer's permission), service areas and emergency hours if true; seasonal reminders (heating, gutters, outdoor work) tied to the owner's trade.
+- **Retail shop:** new stock, local events and the real hours; offers with end dates.
+- **Food service:** specials, menu changes and holiday hours; never state allergen or health claims without the owner's confirmed facts.

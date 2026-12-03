@@ -61,3 +61,14 @@ Questions for the owner
 - Count unbillable time (travel, quotes, admin) in the hours per month, or the hourly rate will come out too low.
 - For jobs priced by the hour, show the effective hourly rate after all costs, not just the quoted rate.
 - For packages, price each part first, then the bundle, and show the bundle discount in money and percent.
+
+## Worked example
+
+See [references/example.md](references/example.md) for a filled example (fictional Northwind Bakery).
+
+## Trade variants
+
+- **Salon:** price per service from chair time, product used per service and the time between clients. Add a retail margin separately. Booth or room rent goes in overheads.
+- **Trades / contractor:** price a job as materials plus markup, labour hours, travel time, equipment wear and a contingency the owner picks (for example 10%). Show the effective hourly rate after unbillable quoting and travel time.
+- **Retail shop:** price from the buying cost and the owner's target margin per product line, then check shrinkage (loss, damage) and markdowns. Show margin on a typical basket, not only per item.
+- **Food service:** price from plate cost (all ingredients per portion), target food-cost percent, and waste. Show the plate cost and the portion count used.

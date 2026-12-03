@@ -61,3 +61,14 @@ Questions for the owner, and for the accountant
 ## Format notes
 
 Use one currency throughout. Round to whole units unless the owner works in cents. Keep the table plain so it pastes into a spreadsheet.
+
+## Worked example
+
+See [references/example.md](references/example.md) for a filled example (fictional Northwind Bakery).
+
+## Trade variants
+
+- **Salon:** weekly takings by booking pattern, product purchases, booth or chair rent, and tips passed to staff (tips are not the owner's income; check local rules).
+- **Trades / contractor:** cash arrives late. Model deposits, stage payments and invoice terms (for example 30 days), and put materials in the week they are paid for, which is before the customer pays.
+- **Retail shop:** seasonal peaks (end-of-year, back to school), stock purchases ahead of the peak, and supplier terms.
+- **Food service:** daily takings with weekday and weekend patterns, supplier payments, and sales tax or tips payable on their own dates (check with accountant).
