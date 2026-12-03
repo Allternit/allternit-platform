@@ -30,6 +30,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -210,8 +212,12 @@ internal fun AppScreenThumb(pack: String, label: String, onClick: (() -> Unit)?)
     val c = AllternitTheme.colors
     val dark = c.bgPrimary.luminance() < 0.5f
     val url = "$SCREEN_PAGE?app=${LibraryNet.escape(pack)}&theme=${if (dark) "dark" else "light"}"
+    // Lazy: the page loads only once the card has been on screen (the MCP Apps tab has many cards).
+    var visible by remember { mutableStateOf(false) }
+    val screenH = androidx.compose.ui.platform.LocalView.current.resources.displayMetrics.heightPixels
     androidx.compose.foundation.layout.BoxWithConstraints(
         Modifier.fillMaxWidth().aspectRatio(380f / 238f).clipToBounds().background(c.fillNeutral)
+            .onGloballyPositioned { if (!visible) { val b = it.boundsInWindow(); if (b.bottom > 0f && b.top < screenH) visible = true } }
             .semantics(mergeDescendants = true) { contentDescription = label; role = Role.Image }.testTag("catalogScreenThumb"),
     ) {
         val scale = maxWidth.value / 380f
@@ -229,10 +235,9 @@ internal fun AppScreenThumb(pack: String, label: String, onClick: (() -> Unit)?)
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true
                     }
-                    loadUrl(url)
                 }
             },
-            update = { if (it.url != url) it.loadUrl(url) },
+            update = { if (visible && it.url != url) it.loadUrl(url) },
             onRelease = { it.destroy() },
         )
         Box(Modifier.matchParentSize().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open") { onClick() } else Modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }))

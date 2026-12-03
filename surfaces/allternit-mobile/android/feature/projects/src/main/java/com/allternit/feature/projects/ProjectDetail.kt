@@ -43,7 +43,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.statusBars
@@ -303,7 +306,7 @@ fun ProjectDetailScreen(
     }
 
     // One band in the folder's look colour (web project banner): breadcrumb, cover, title, pin, Customize and the
-    // tabs, with text in the scheme that reads on it, and a soft bottom edge into the page.
+    // tabs, with text in the scheme that reads on it, and a solid band with a crisp 1dp bottom edge (no fade into the page).
     val band = color
     val bandScheme = if (band.luminance() > 0.45f) com.allternit.core.design.AllternitColors.Light else com.allternit.core.design.AllternitColors.Dark
     Box(Modifier.fillMaxSize().background(c.bgPrimary)) {
@@ -317,8 +320,9 @@ fun ProjectDetailScreen(
                 androidx.compose.runtime.CompositionLocalProvider(com.allternit.core.design.LocalAllternitColors provides bandScheme) {
                     Column(
                         Modifier.bleed(16.dp).testTag("projectBand")
-                            .background(Brush.verticalGradient(0f to band, 0.82f to band, 1f to band.copy(alpha = 0f)))
-                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 22.dp),
+                            .background(band)
+                            .drawBehind { drawRect(Color.Black.copy(alpha = 0.10f), topLeft = Offset(0f, size.height - 1.dp.toPx()), size = Size(size.width, 1.dp.toPx())) }
+                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         val c = AllternitTheme.colors
