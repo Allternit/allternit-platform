@@ -1,0 +1,16 @@
+{
+  "id": "allternit-sales",
+  "name": "allternit-sales",
+  "displayName": "Sales",
+  "description": "Prospect research, call prep, outreach drafts, pipeline review, forecasts, competitor battlecards and customer-ready sales assets. Everything is a draft for you to send.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit, adapted from Anthropic (Apache-2.0)"
+  },
+  "licence": "Apache-2.0",
+  "origin": "adapted",
+  "defaultOn": true,
+  "category": "sales",
+  "keywords": ["sales", "outreach", "pipeline", "forecast", "battlecard", "call-prep"],
+  "reviewGate": false
+}

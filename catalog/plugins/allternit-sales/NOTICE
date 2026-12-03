@@ -1,0 +1,6 @@
+Adapted from Anthropic's sales plugin, Apache-2.0.
+Changes: rewritten for Gizzi and Allternit. Skills and commands are reworded in
+plain Allternit voice, tool and vendor references are made generic, all
+Anthropic- and Claude-specific references and the upstream .mcp.json (vendor
+MCP endpoints not in the Allternit directory) are removed, and drafts-only and
+no-guarantee rules are added. The original license is in LICENSE.
