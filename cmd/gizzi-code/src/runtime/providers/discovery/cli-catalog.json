@@ -1901,11 +1901,114 @@
         ]
       },
       "desktopApp": {
-        "has": "unverified",
+        "has": true,
+        "name": "Claude Code (transcript view, surface not stated on source)",
+        "source": "https://claude.com/product/claude-code",
         "checked": "2026-12-03"
       },
       "look": {
         "default": "terminal",
+        "desktop": {
+          "kind": "app",
+          "bg": "#181818",
+          "fg": "#ececec",
+          "mu": "#8f8f8f",
+          "ac": "#d97757",
+          "ac2": "#d97757",
+          "ok": "#6fcf97",
+          "banner": [],
+          "userStyle": "bubble",
+          "userFill": "#313131",
+          "prompt": "",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "● ",
+                  "ok"
+                ],
+                [
+                  "Read ",
+                  "b"
+                ],
+                [
+                  "{a}",
+                  "fg"
+                ]
+              ],
+              [
+                [
+                  "  L ",
+                  "mu"
+                ],
+                [
+                  "Read {r}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "● ",
+                  "ok"
+                ],
+                [
+                  "Write ",
+                  "b"
+                ],
+                [
+                  "({a})",
+                  "fg"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "● ",
+                  "ok"
+                ],
+                [
+                  "Run ",
+                  "b"
+                ],
+                [
+                  "{a}",
+                  "fg"
+                ]
+              ]
+            ]
+          },
+          "input": "round",
+          "placeholder": "Queue another message...",
+          "footer": {
+            "l": [
+              [
+                "Ask before editing",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Code",
+          "status": "Ask before editing",
+          "radius": 10,
+          "font": "sans",
+          "layout": [
+            "transcript",
+            "composer"
+          ],
+          "light": {
+            "bg": "#fbfbfa",
+            "fg": "#1d1d1b",
+            "mu": "#74746f",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#d97757",
+            "ac2": "#d97757"
+          },
+          "note": "Source is a crop of the transcript card on claude.com/product/claude-code (steps, composer, attachment chip). It shows no sidebar or window chrome, so none is drawn. Light colours are neutral Allternit defaults, not from the ref."
+        },
         "sample": {
           "version": "2.1.4",
           "model": "Opus 5.5",
@@ -2124,11 +2227,90 @@
         ]
       },
       "desktopApp": {
-        "has": "unverified",
+        "has": true,
+        "name": "Codex desktop app",
+        "platforms": [
+          "mac"
+        ],
+        "source": "https://openai.com/codex/",
         "checked": "2026-12-03"
       },
       "look": {
         "default": "terminal",
+        "desktop": {
+          "kind": "app",
+          "bg": "#161616",
+          "fg": "#ececec",
+          "mu": "#8a8a8a",
+          "ac": "#3478f6",
+          "ac2": "#3478f6",
+          "banner": [],
+          "userStyle": "bubble",
+          "userFill": "#262626",
+          "prompt": "",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Explored {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edited {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Ran {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "input": "round",
+          "placeholder": "Do anything",
+          "footer": {
+            "l": [
+              [
+                "{cwd}",
+                "mu"
+              ]
+            ],
+            "r": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Codex",
+          "status": "Ready",
+          "radius": 18,
+          "sendRound": true,
+          "font": "sans",
+          "layout": [
+            "rail",
+            "sidebar",
+            "main"
+          ],
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#0d0d0d",
+            "mu": "#8e8e93",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#3478f6",
+            "ac2": "#3478f6"
+          },
+          "note": "Source (light window) is the default look: white main, #f1f1f1 composer tray, black round send button, blue unread dots. The dark values are neutral, not on the ref."
+        },
         "sample": {
           "version": "0.171",
           "model": "gpt-5-codex",
@@ -2313,11 +2495,86 @@
         ]
       },
       "desktopApp": {
-        "has": "unverified",
+        "has": true,
+        "name": "Qwen Code Desktop",
+        "source": "https://qwenlm.github.io/qwen-code-docs/en/blog/updates/weekly-update-2026-08-06/",
         "checked": "2026-12-03"
       },
       "look": {
         "default": "terminal",
+        "desktop": {
+          "kind": "app",
+          "bg": "#0b0b0c",
+          "fg": "#ececec",
+          "mu": "#8a8a90",
+          "ac": "#4f8cf0",
+          "ac2": "#c0608a",
+          "banner": [],
+          "userStyle": "bubble",
+          "userFill": "#2c2c2e",
+          "prompt": "",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "ReadFile {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Shell {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "input": "square",
+          "placeholder": "Type a message or @ a file path",
+          "footer": {
+            "l": [
+              [
+                "{cwd}",
+                "mu"
+              ]
+            ],
+            "r": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Qwen Code",
+          "status": "Ready",
+          "radius": 8,
+          "dotGrid": true,
+          "font": "sans",
+          "layout": [
+            "sidebar",
+            "main"
+          ],
+          "light": {
+            "bg": "#fbfbfa",
+            "fg": "#1d1d1b",
+            "mu": "#74746f",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#3d6fd8",
+            "ac2": "#a8486f"
+          },
+          "note": "Source shots are in Chinese; labels here are the English equivalents. Dark is the shown look (faint dot grid, grey composer, gradient blue-to-pink 'Qwen Code' title). Light values are neutral."
+        },
         "sample": {
           "version": "0.21",
           "model": "qwen3-coder",
@@ -2509,11 +2766,86 @@
         ]
       },
       "desktopApp": {
-        "has": "unverified",
+        "has": true,
+        "name": "Kimi desktop (Kimi Work)",
+        "source": "https://www.kimi.com/en/products/download",
         "checked": "2026-12-03"
       },
       "look": {
         "default": "terminal",
+        "desktop": {
+          "kind": "app",
+          "bg": "#121212",
+          "fg": "#e8e8e8",
+          "mu": "#8a8a8a",
+          "ac": "#1783ff",
+          "ac2": "#f59e0b",
+          "banner": [],
+          "userStyle": "bubble",
+          "userFill": "#1f1f1f",
+          "prompt": "",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "input": "round",
+          "placeholder": "Feel free to ask or do a task...",
+          "footer": {
+            "l": [
+              [
+                "Request Authorization",
+                "mu"
+              ]
+            ],
+            "r": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Work",
+          "status": "Ready",
+          "radius": 16,
+          "headingFont": "serif",
+          "font": "sans",
+          "layout": [
+            "sidebar",
+            "main"
+          ],
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#1f1f1f",
+            "mu": "#8a8a8a",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#1783ff",
+            "ac2": "#f59e0b"
+          },
+          "note": "Source is Kimi Work, the general Kimi desktop app (Work/Kimi toggle, Canvas, Plugin, Scheduled Task), not a Code-tab view. Step wording is neutral because the ref shows no tool steps."
+        },
         "sample": {
           "version": "1.0.0",
           "model": "kimi-k2",
@@ -2687,11 +3019,86 @@
         ]
       },
       "desktopApp": {
-        "has": "unverified",
+        "has": true,
+        "name": "Antigravity 2.0",
+        "source": "https://antigravity.google/blog/introducing-google-antigravity-2",
         "checked": "2026-12-03"
       },
       "look": {
         "default": "terminal",
+        "desktop": {
+          "kind": "app",
+          "bg": "#1c1c1e",
+          "fg": "#ececec",
+          "mu": "#9a9aa0",
+          "ac": "#1a73e8",
+          "ac2": "#1a73e8",
+          "ok": "#4caf50",
+          "banner": [],
+          "userStyle": "plain",
+          "prompt": "",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "input": "round",
+          "placeholder": "Ask anything, @ to mention, / for actions",
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Conversation",
+          "status": "Ready",
+          "radius": 12,
+          "panelTabs": [
+            "Overview",
+            "Implementation Plan",
+            "Task",
+            "Walkthrough"
+          ],
+          "font": "sans",
+          "layout": [
+            "sidebar",
+            "main",
+            "panel"
+          ],
+          "light": {
+            "bg": "#f2f2f3",
+            "fg": "#1f1f1f",
+            "mu": "#6b6b70",
+            "ok": "#2e7d32",
+            "err": "#c62828",
+            "ac": "#1a73e8",
+            "ac2": "#1a73e8"
+          },
+          "note": "Source is light (grey window, white composer, blue accents, right panel with Overview / Implementation Plan / Task / Walkthrough tabs). The dark values are neutral, not on the ref."
+        },
         "sample": {
           "version": "1.0.0",
           "model": "Gemini 3.1 Pro",
