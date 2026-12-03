@@ -116,27 +116,36 @@ struct TerminalSessionView: View {
             case .connecting, .live:
                 EmptyView()
             }
-            ZStack {
-                if agentMode {
-                    // Rows from the frame's `hideFrom` down sit below the clip.
-                    GeometryReader { geo in
+            // R48: the screen and the agent's composer share one centred
+            // column, the composer's width and gutter, so the terminal lines
+            // up with the prompt under it.
+            VStack(spacing: 0) {
+                ZStack {
+                    if agentMode {
+                        // Rows from the frame's `hideFrom` down sit below the clip.
+                        GeometryReader { geo in
+                            surface
+                                .frame(width: geo.size.width, height: geo.size.height + reader.hiddenHeight, alignment: .top)
+                        }
+                        .clipped()
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, CodeColumn.gutter)
+                    } else {
                         surface
-                            .frame(width: geo.size.width, height: geo.size.height + reader.hiddenHeight, alignment: .top)
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, CodeColumn.gutter)
                     }
-                    .clipped()
-                    .padding(8)
-                } else {
-                    surface
-                        .padding(8)
+                    if session.state == .connecting {
+                        ProgressView()
+                            .tint(TerminalPalette.secondary)
+                    }
                 }
-                if session.state == .connecting {
-                    ProgressView()
-                        .tint(TerminalPalette.secondary)
+                if agentMode, let frame = reader.frame {
+                    AgentComposerBar(frame: frame, session: session)
                 }
             }
-            if agentMode, let frame = reader.frame {
-                AgentComposerBar(frame: frame, session: session)
-            }
+            .frame(maxWidth: CodeColumn.maxWidth)
+            .frame(maxWidth: .infinity)
             TerminalAccessoryKeys(latch: latch) { data in session.send(data) }
         }
         .background(TerminalPalette.background)

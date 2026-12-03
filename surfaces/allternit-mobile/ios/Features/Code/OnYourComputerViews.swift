@@ -35,6 +35,32 @@ struct TerminalPreviewLines: View {
     }
 }
 
+/// The card a terminal / computer session lifts into on press and hold: title and its last screen lines.
+struct TerminalHoldPreview: View {
+    let title: String
+    let rows: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .lineLimit(2)
+            if rows.isEmpty {
+                Text("Nothing on screen yet.")
+                    .font(.system(size: 14))
+                    .foregroundColor(Color("TextTertiary"))
+            } else {
+                TerminalPreviewLines(rows: rows, fontSize: 11.5)
+            }
+        }
+        .padding(16)
+        .frame(width: 320, alignment: .topLeading)
+        .background(Color("BgPanel"))
+        .onAppear { Haptics.light() }
+    }
+}
+
 /// One Allternit terminal in the Code sessions view: title, folder, status
 /// (dot + word read off the screen) and its last rows. `tall` = Grid / Deck card.
 struct CodeTerminalPreviewRow: View {
@@ -137,8 +163,7 @@ struct OnYourComputerRow: View {
         let job = store.adoptJobs[session.sessionId]
         let progress = job.flatMap { $0.finished ? nil : OnYourComputer.jobStateText($0.state) }
         let failure = job.flatMap { $0.state == "failed" ? OnYourComputer.moveErrorText(code: $0.code, message: $0.error) : nil }
-        let detail = [OnYourComputer.basename(session.cwd), OnYourComputer.appLine(session),
-                      OnYourComputer.statusWord(session.status)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = OnYourComputer.bodyLines(session).joined(separator: " · ")
 
         let model = SessionCardModel(
             runtime: session.harness.lowercased(),
@@ -160,10 +185,15 @@ struct OnYourComputerRow: View {
             menu: { moreMenu(set.actions) },
             footer: {
             VStack(alignment: .leading, spacing: 8) {
-                Text(detail)
-                    .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(OnYourComputer.bodyLines(session).enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(size: 12))
+                            .foregroundColor(Color("TextSecondary"))
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                }
                     .accessibilityLabel("\(OnYourComputer.harnessName(session.harness)), \(name), \(detail)")
 
             if OnYourComputer.isBlocked(session) {

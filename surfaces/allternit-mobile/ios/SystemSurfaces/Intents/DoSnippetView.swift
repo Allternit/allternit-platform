@@ -99,12 +99,16 @@ struct DoResultSnippet: View {
 private struct DoSnippetHeader: View {
     var title: String
     var subtitle: String?
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 9) {
-            Text("A://")
-                .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                .foregroundStyle(Color(uiColor: .systemBackground))
+            // The pixel A:// mark (shared asset), in the opposite appearance
+            // so it reads on the primary-colour tile.
+            Image("AProtocol")
+                .resizable().scaledToFit()
+                .frame(width: 24)
+                .environment(\.colorScheme, colorScheme == .dark ? .light : .dark)
                 .frame(width: 34, height: 34)
                 .background(Color.primary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .accessibilityHidden(true)

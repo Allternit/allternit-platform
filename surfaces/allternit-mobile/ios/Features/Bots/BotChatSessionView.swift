@@ -261,7 +261,8 @@ struct BotChatSessionView: View {
                 ChatContentView(sessionId: sessionId, viewModel: viewModel,
                                 composerTopDeck: AnyView(deck), composerPlaceholder: placeholder,
                                 transcriptHeader: onStage ? AnyView(stage(sessionId: sessionId)) : nil,
-                                hidesStageHint: stageHasCards(sessionId: sessionId))
+                                hidesStageHint: stageHasCards(sessionId: sessionId),
+                                hidesTranscriptForGreeting: onStage && stageGreeting(sessionId: sessionId) != nil)
                     .environment(\.chatBot, bot)
                     .environment(\.chatBotOnStage, onStage)
                     .environment(\.chatBotOpen, { other in navigator.open(.chat(botId: other.id, sessionId: nil)) })
@@ -331,8 +332,21 @@ struct BotChatSessionView: View {
                 : [],
             onStop: viewModel.isStreaming ? { viewModel.stopStreaming() } : nil,
             // Take over: the bot's computer, as the web opens its computer pane.
-            onTakeOver: { navigator.open(.botComputer(bot.id)) }
+            onTakeOver: { navigator.open(.botComputer(bot.id)) },
+            greeting: stageGreeting(sessionId: sessionId)
         )
+    }
+
+    /// The bot's main chat before anyone speaks: its hello (the stored first
+    /// message, else the bot's greeting) goes under the avatar as a bubble
+    /// (web BotChatSessionView `greeting`, transcript empty).
+    private func stageGreeting(sessionId: String) -> String? {
+        guard store.canonicalChatIds[bot.id] == sessionId, !viewModel.isStreaming,
+              !viewModel.messages.contains(where: { $0.role == "user" }) else { return nil }
+        let replies = viewModel.messages.filter { $0.role == "assistant" }
+        guard replies.count <= 1 else { return nil }
+        let stored = replies.first?.content.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return stored.isEmpty ? currentBot.botGreeting : stored
     }
 
     /// Needs-you, suggestions or a plan are showing: the empty-chat hint stays out.

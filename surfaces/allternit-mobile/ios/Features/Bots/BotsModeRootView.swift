@@ -97,6 +97,7 @@ struct BotsModeRootView: View {
     /// DEBUG `-open-bot-detail`: the page opens once per launch.
     @State private var openedBotDetail = false
     @StateObject private var pause = BotPauseModel()
+    @EnvironmentObject private var modeStore: AppModeStore
 
     /// Opens the shell drawer (the edge swipe also works).
     var onOpenSidebar: (() -> Void)?
@@ -136,6 +137,12 @@ struct BotsModeRootView: View {
                                     Task { await pause.toggle() }
                                 },
                                 PhonePageAction("Connections", icon: "square.grid.2x2") { isConnectionsPresented = true },
+                                PhonePageAction("Replay intro", icon: "arrow.counterclockwise") {
+                                    navigator.path = []
+                                    BotsIntroStore.shared.replay()
+                                },
+                                PhonePageAction("Projects", icon: "folder") { modeStore.selectBarItem(.projects) },
+                                PhonePageAction("Group chats", icon: "bubble.left.and.bubble.right") { navigator.open(.groups) },
                             ])
                         }
                         .padding(.trailing, 10)
@@ -197,6 +204,7 @@ struct BotsModeRootView: View {
         #endif
         .onChange(of: store.pendingOpenBotId) { _, _ in openPendingBot() }
         .onChange(of: store.pendingNewThread) { _, _ in openPendingBot() }
+        .onChange(of: store.pendingIncognitoThread) { _, _ in openPendingBot() }
         .onChange(of: store.pendingOpenPhoneBotId) { _, _ in openPendingBot() }
         .onChange(of: store.pendingRoute) { _, _ in openPendingBot() }
         .onChange(of: store.pendingHome) { _, _ in openPendingBot() }
@@ -225,6 +233,16 @@ struct BotsModeRootView: View {
             Task {
                 // If the thread can't be made, the bot's main chat still opens.
                 let sessionId = try? await store.newThreadSession(for: bot)
+                navigator.path = [.chat(botId: bot.id, sessionId: sessionId)]
+            }
+        }
+        if store.pendingIncognitoThread {
+            store.pendingIncognitoThread = false
+            guard let bot = store.bots.first(where: \.isMainBot) else { return }
+            Task {
+                // No fallback to the main chat: an incognito pick never lands
+                // in a thread that keeps history.
+                guard let sessionId = try? await store.newThreadSession(for: bot, title: "Incognito", incognito: true) else { return }
                 navigator.path = [.chat(botId: bot.id, sessionId: sessionId)]
             }
         }
