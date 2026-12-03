@@ -3281,7 +3281,6 @@
 				8442CAA3F7B05E525E0C0A8B /* Info.plist */,
 				E069BEDB08471157C8919702 /* MessagesAssets.xcassets */,
 				C18781A62E0D3AB436D7538A /* MessagesViewController.swift */,
-				4F124B015BC7413BBBDE1024 /* Panel */,
 			);
 			path = AllternitMessages;
 			sourceTree = "<group>";
