@@ -128,6 +128,8 @@ data class BotComposerSpec(
     val onTemplates: (() -> Unit)? = null,
     /** True while the composer has text (the Bots home gallery opens when typing starts). */
     val onTyping: ((Boolean) -> Unit)? = null,
+    /** Bots home: the + menu's Create a bot (null elsewhere hides the Bots group). */
+    val onCreateBot: (() -> Unit)? = null,
 )
 
 /**
@@ -752,6 +754,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                     sendDisabled = busy, prefill = prefill, onPrefillConsumed = { prefill = null }, onSend = ::send,
                     onTemplates = { if (galleryOpen) { galleryPinned = false; galleryHidden = true } else { galleryHidden = false; galleryPinned = true } },
                     onTyping = { typing = it; if (it) galleryHidden = false },
+                    onCreateBot = { newBotPicker = bots.isEmpty(); newBotOpen = true },
                     restoreAttachments = restore, onAttachmentsRestored = { restore = null },
                 ),
             )

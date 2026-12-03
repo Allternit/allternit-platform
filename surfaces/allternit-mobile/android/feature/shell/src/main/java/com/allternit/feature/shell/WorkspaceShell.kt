@@ -607,6 +607,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 topDeck = spec.topDeck,
                 onTemplates = spec.onTemplates,
                 onTyping = spec.onTyping,
+                onCreateBot = spec.onCreateBot,
                 onVoiceMode = spec.onVoiceMode,
                 // iOS bot composers pass playGamesAnytime: true.
                 playGamesAnytime = true,

@@ -267,6 +267,13 @@ internal val DeckModes: List<DeckMode> = AgentModes.modes("chat").map { e ->
     DeckMode(e.id, e.label, deckIcon(e.id), deckColor(e.id), e.placeholder, e.beta, e.isNew, e.agentMode, e)
 }
 
+/** One composer placement for Bots, Home, Code and Chat (R68): full width minus the standard side padding, one bottom inset. */
+internal object ComposerPlacement {
+    val side = 16.dp
+    val top = 6.dp
+    val bottom = 10.dp
+}
+
 /** Which deck rides under the card (iOS ComposerDeckVariant): Full on Home, Compact in a chat, None on Bots. */
 internal enum class ComposerDeck { None, Compact, Full }
 
@@ -317,6 +324,8 @@ internal fun Composer(
     onTemplates: (() -> Unit)? = null,
     /** Fires when the field goes empty to non-empty and back (the Bots home gallery opens when typing starts). */
     onTyping: ((Boolean) -> Unit)? = null,
+    /** Bots home (R68, Desktop BotLaunchpad): the + menu gets Templates, Create a bot and Manage plugins. Null elsewhere. */
+    onCreateBot: (() -> Unit)? = null,
     /** Attachment id to upload state (missing = pending). Callers without a ChatViewModel leave the defaults: plain thumbnails. */
     attachmentUploads: Map<String, com.allternit.feature.chat.AttachmentUploadState> = emptyMap(),
     /** A picture or file was attached: start its upload now (ChatViewModel.stageAttachment). */
@@ -394,7 +403,9 @@ internal fun Composer(
     val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
     val armedMode = DeckModes.firstOrNull { it.id == agentMode }
     // Tools opens only from the sliders button, regardless of typing/focus.
-    val deckOpen = deck != ComposerDeck.None && !deckFolded
+    // R68: on Home and the Bots home (the shared deck: Agent mode, description, Templates) the deck also opens on focus or typing.
+    val deckFollowsFocus = deck == ComposerDeck.Full || (topDeck == null && onTemplates != null)
+    val deckOpen = deck != ComposerDeck.None && (!deckFolded || (deckFollowsFocus && (focused || text.isNotEmpty())))
     // N14: the card sits in the layout above the field and steps aside while the field is focused.
     val chipVisible = noComputer && !chipDismissed && !focused
     val canSend = hasDraft && !sendDisabled
@@ -666,7 +677,7 @@ internal fun Composer(
             .fillMaxWidth()
             .navigationBarsPadding()
             .imePadding()
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+            .padding(start = ComposerPlacement.side, end = ComposerPlacement.side, top = ComposerPlacement.top, bottom = ComposerPlacement.bottom),
     ) {
         if (phoneArmed) {
             Row(Modifier.padding(bottom = 6.dp)) { PhoneArmedChip(onClear = onClearPhone) }
@@ -899,6 +910,23 @@ internal fun Composer(
                         Box(Modifier.size(12.dp).clip(RoundedCornerShape(2.dp)).background(c.textPrimary))
                     }
                 } else if (hasDraft) {
+                    // R68: Live stays visible beside Send while text is typed (Desktop ThreadComposer).
+                    if (onVoiceMode != null) Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(c.fillNeutral)
+                            .border(1.dp, c.borderSubtle, CircleShape)
+                            .testTag("composerVoice")
+                            .clickable(role = Role.Button, onClickLabel = "Live") {
+                                Haptics.perform(view, Haptics.Kind.Tap)
+                                startVoice()
+                            }
+                            .semantics { contentDescription = "Live" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(painterResource(DesignR.drawable.ph_waveform), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+                    }
                     // One dark end slot (web): the call button while the box is empty, the send arrow once there is text.
                     Box(
                         modifier = Modifier
@@ -972,6 +1000,8 @@ internal fun Composer(
         PlusSheet(
             showWatch = true,
             onWatchEvent = { plusOpen = false; watchSheet = true },
+            onBotTemplates = if (onCreateBot != null) onTemplates?.let { t -> { plusOpen = false; t() } } else null,
+            onCreateBot = onCreateBot?.let { cb -> { plusOpen = false; cb() } },
             noComputer = noComputer,
             webSearch = webSearch,
             research = research,
@@ -1503,7 +1533,7 @@ internal fun CodeLaunchComposer(
             .fillMaxWidth()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 10.dp)
+            .padding(start = ComposerPlacement.side, end = ComposerPlacement.side, top = ComposerPlacement.top, bottom = ComposerPlacement.bottom)
             .testTag("codeComposer"),
     ) {
         AnimatedVisibility(visible = noComputer && !chipDismissed && !focused, enter = fadeIn(), exit = fadeOut()) {
