@@ -32,7 +32,7 @@ The catalog folder is a Gizzi directory marketplace named `allternit`. Gizzi Cod
 
 1. Copy the bundled catalog (`.claude-plugin/marketplace.json` and `plugins/`) to `~/.gizzi/allternit-catalog/`, with a `.catalog-version` stamp, and rewrite it when the bundled version differs.
 2. Register it in `~/.gizzi/settings.json`: `extraKnownMarketplaces.allternit = {"source": {"source": "directory", "path": "<absolute ~/.gizzi/allternit-catalog>"}}`.
-3. Turn a plugin on with `enabledPlugins["<id>@allternit"] = true`, and off with `false`.
+3. Turn a plugin on with `enabledPlugins["<id>@allternit"] = true`, and off with `false` (allternit-api: [Catalog API](/api/catalog)).
 4. On first run, set every `defaultOn` plugin to `true` only when its key is absent, so a plugin someone removed stays removed.
 
 Gizzi reads the manifest only at `.claude-plugin/plugin.json`, and it namespaces skills and commands by the manifest's `name`. So `name` always equals `id`, and the label people see is `displayName`.
@@ -59,7 +59,7 @@ plugin.json is also the Gizzi plugin manifest. Gizzi refuses to load a plugin wh
 
 `catalog.json` has `schemaVersion`, `counts` (plugins, skills, commands, agents and how many are on by default) and `plugins`. Each plugin entry carries the plugin.json fields (with `author` as the name only) plus `path`, per-plugin `counts`, `skills`, `commands` and `agents` as `name`, `description` and `path` (found in the folder), `hooks` (whether `hooks/hooks.json` exists) and `mcp` (from `.mcp.json`). Plugins are sorted by id, and the items in each list by name. There is no timestamp, so the file changes only when content does.
 
-The backend serves it at `GET /api/v1/catalog`: allternit-api embeds the whole folder, and cloud-api embeds only `catalog.json`. The web app also keeps a build-time snapshot, so signed-out users and chats with no computer still see the Catalog.
+The backend serves it at `GET /api/v1/catalog` ([Catalog API](/api/catalog)): allternit-api embeds the whole folder, and cloud-api embeds only `catalog.json`. The web app also keeps a build-time snapshot, so signed-out users and chats with no computer still see the Catalog.
 
 ## The check
 

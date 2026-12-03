@@ -936,6 +936,85 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
         default: { $ref: "#/components/responses/Error" }
+  /catalog:
+    get:
+      operationId: getCatalog
+      summary: The plugin Catalog (catalog/catalog.json)
+      description: |
+        The generated `catalog/catalog.json` as is (shape: `catalog/schema.json`
+        → `$defs.catalog`). cloud-api and allternit-api serve the same file;
+        the plugin folders behind it are installed only on the computer.
+      x-base: api
+      x-handler: cmd/allternit-api/src/catalog_routes.rs get_catalog
+      tags: [Catalog]
+      responses:
+        "200":
+          description: The catalog.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Catalog" }
+        default: { $ref: "#/components/responses/Error" }
+  /plugins/catalog/installed:
+    get:
+      operationId: listInstalledCatalogPlugins
+      summary: Catalog plugins turned on for Gizzi on this computer
+      description: Ids whose `enabledPlugins["<id>@allternit"]` is true in `~/.gizzi/settings.json`. Read only.
+      x-base: api
+      x-handler: cmd/allternit-api/src/plugin_catalog_install.rs installed
+      tags: [Catalog]
+      responses:
+        "200":
+          description: The installed ids.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstalledCatalogPlugins" }
+        default: { $ref: "#/components/responses/Error" }
+  /plugins/catalog/install:
+    post:
+      operationId: installCatalogPlugin
+      summary: Turn a catalog plugin on for Gizzi
+      description: |
+        Writes the embedded catalog to `~/.gizzi/allternit-catalog` (a
+        directory marketplace named `allternit`) when it changed, registers it
+        under `extraKnownMarketplaces.allternit`, and sets
+        `enabledPlugins["<id>@allternit"] = true`. Every other settings key is
+        kept. 404 `plugin_install_failed` for an id not in the catalog; 500
+        when settings.json is not a JSON object (it is left unchanged).
+      x-base: api
+      x-handler: cmd/allternit-api/src/plugin_catalog_install.rs install
+      tags: [Catalog]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CatalogPluginId" }
+      responses:
+        "200":
+          description: Turned on.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogPluginChange" }
+        default: { $ref: "#/components/responses/Error" }
+  /plugins/catalog/uninstall:
+    post:
+      operationId: uninstallCatalogPlugin
+      summary: Turn a catalog plugin off for Gizzi
+      description: Sets `enabledPlugins["<id>@allternit"] = false`. The startup seed never turns it back on.
+      x-base: api
+      x-handler: cmd/allternit-api/src/plugin_catalog_install.rs uninstall
+      tags: [Catalog]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CatalogPluginId" }
+      responses:
+        "200":
+          description: Turned off.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogPluginChange" }
+        default: { $ref: "#/components/responses/Error" }
   /knowledge/flags:
     get:
       operationId: listKnowledgeFlags
@@ -1893,3 +1972,77 @@ components:
       required: [turns]
       properties:
         turns: { type: array, items: { $ref: "#/components/schemas/RawTurn" } }
+    Catalog:
+      type: object
+      description: "catalog/catalog.json; full shape in catalog/schema.json → $defs.catalog."
+      required: [schemaVersion, generatedBy, counts, plugins]
+      properties:
+        schemaVersion: { type: integer, const: 1 }
+        generatedBy: { type: string }
+        counts:
+          type: object
+          required: [plugins, skills, commands, agents, defaultOn]
+          properties:
+            plugins: { type: integer }
+            skills: { type: integer }
+            commands: { type: integer }
+            agents: { type: integer }
+            defaultOn: { type: integer }
+        plugins: { type: array, items: { $ref: "#/components/schemas/CatalogPlugin" } }
+    CatalogPlugin:
+      type: object
+      required: [id, name, displayName, description, version, author, licence, origin, defaultOn, category, reviewGate, path, skills, commands, agents, hooks, mcp, counts]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        displayName: { type: string }
+        description: { type: string }
+        version: { type: string }
+        author: { type: string }
+        licence: { type: string }
+        origin: { type: string, enum: [allternit, adapted, anthropic, partner] }
+        defaultOn: { type: boolean }
+        category: { type: string }
+        reviewGate: { type: boolean }
+        cover: { type: string }
+        homepage: { type: string }
+        path: { type: string }
+        skills: { type: array, items: { $ref: "#/components/schemas/CatalogFile" } }
+        commands: { type: array, items: { $ref: "#/components/schemas/CatalogFile" } }
+        agents: { type: array, items: { $ref: "#/components/schemas/CatalogFile" } }
+        hooks: { type: boolean }
+        mcp: { type: array, items: { type: object, additionalProperties: true } }
+        counts:
+          type: object
+          required: [skills, commands, agents]
+          properties:
+            skills: { type: integer }
+            commands: { type: integer }
+            agents: { type: integer }
+    CatalogFile:
+      type: object
+      required: [name, description, path]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        path: { type: string }
+    CatalogPluginId:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, description: "A catalog plugin id, e.g. allternit-essentials." }
+    InstalledCatalogPlugins:
+      type: object
+      required: [marketplace, installed]
+      properties:
+        marketplace: { type: string, const: allternit }
+        installed: { type: array, items: { type: string } }
+    CatalogPluginChange:
+      type: object
+      required: [id, enabled, plugin, installed, agentReloaded]
+      properties:
+        id: { type: string }
+        enabled: { type: boolean }
+        plugin: { type: string, description: "The enabledPlugins key, <id>@allternit." }
+        installed: { type: array, items: { type: string } }
+        agentReloaded: { type: boolean }
