@@ -290,6 +290,10 @@ struct AllternitApp: App {
             || launchArgumentEnabled("open-automation")
             || launchArgumentEnabled("open-models")
             || launchArgumentEnabled("open-aci")
+            || launchArgumentEnabled("open-customize")
+            || launchArgumentEnabled("customize-mcp-apps")
+            || launchArgumentEnabled("open-mcp-maker")
+            || launchArgumentValue("customize-tab") != nil
             || launchArgumentEnabled("brain-spike-auto")
             || launchArgumentEnabled("chat")
             || launchArgumentEnabled("code")

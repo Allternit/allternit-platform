@@ -65,6 +65,7 @@ struct CustomizeScreen: View {
     @State private var pinnedPick = false
     /// Bumped to scroll back to the tab row's rest spot.
     @State private var pinJump = 0
+    @State private var dockSlack: CGFloat = 0
     /// Connectors: All · Sign in · Runs on your computer (F).
     @State private var connectorChip: ConnectorChip = .all
     @State private var localServers: [McpServer]? = nil
@@ -196,9 +197,9 @@ struct CustomizeScreen: View {
                                     .pinnedRowHeader()
                             }
                         }
-                        .onPinnedRowChange($tabsPinned)
+                        .onPinnedRowChange($tabsPinned, dockSlack: $dockSlack)
                         .onChange(of: pinJump) { _, _ in
-                            proxy.scrollTo(Self.tabsAnchor, anchor: .top)
+                            proxy.scrollTo(Self.tabsAnchor, anchor: PinnedRow.jumpAnchor(slack: dockSlack))
                         }
                         #if DEBUG
                         // `-customize-pin-demo` (DEBUG only): scroll down so the
@@ -350,13 +351,6 @@ struct CustomizeScreen: View {
             // `-customize-chip <All|Sign in|Runs on your computer>` (DEBUG only).
             if let raw = UserDefaults.standard.string(forKey: "customize-chip"), let pick = ConnectorChip(rawValue: raw) {
                 connectorChip = pick
-            }
-            // `-customize-mcp-apps` (DEBUG only): opens MCP Apps.
-            if launchArgumentEnabled("customize-mcp-apps") {
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(1))
-                    path.append(MoreSection.mcpApps)
-                }
             }
         }
         #endif

@@ -400,9 +400,19 @@ struct ACIMcpAppsView: View {
             status: app.connected ? .ok : .attention,
             statusLabel: app.connected ? "Connected" : "Needs sign-in",
             footer: app.connected ? "Connected" : "Needs sign-in",
+            tileHeight: 132,
             radius: 20,
             onOpen: { selected = app },
-            logo: { AppLogoView(id: app.logoKey ?? app.appId, name: app.name, url: app.url, size: 52) },
+            // Desktop shows each app's own screen from bundled screen packs
+            // (src/lib/app-screens); those are not served to iOS, so the card
+            // shows the app's icon large on a tinted tile instead.
+            logo: {
+                ZStack {
+                    McpAppTint.color(for: app.name)
+                    AppLogoView(id: app.logoKey ?? app.appId, name: app.name, url: app.url, size: 76)
+                        .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+                }
+            },
             action: {
                 if !app.connected && !app.readOnly {
                     GlassPill(title: "Reconnect") { Task { await reconnect(app) } }
@@ -1503,5 +1513,15 @@ struct McpAppMakerSheet: View {
             try? await Task.sleep(for: .milliseconds(350))
             OnboardingStore.shared.pendingPrompt = prompt
         }
+    }
+}
+
+
+/// A soft, stable tint per app name for the large-icon card tile.
+enum McpAppTint {
+    static func color(for name: String) -> Color {
+        var h: UInt32 = 5381
+        for u in name.lowercased().unicodeScalars { h = (h &* 33) &+ u.value }
+        return Color(hue: Double(h % 360) / 360, saturation: 0.22, brightness: 0.97)
     }
 }
