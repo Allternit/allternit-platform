@@ -4,8 +4,9 @@ import UIKit
 /// The drawer in Bots mode: the desktop Bots rail, touch-sized (PhoneDrawer
 /// BotRail → ShellRail mode="bot" → BotModeRail). Top to bottom: the main
 /// bot tile (Home, Office and the old ⋯ moved to the Pages menu, the "+" on
-/// BOTS and the Bots gallery, R75), the promoted row, Projects, the Bots
-/// list, and Group chats pinned at the bottom above the drawer's footer.
+/// BOTS and the Bots gallery, R75), the promoted row, the bots in project
+/// folders (R76, bot-rail-groups.ts) and "Not in a project", and one Group
+/// chats row (count + "+") pinned at the bottom above the drawer's footer.
 struct BotsDrawerRail: View {
     /// Opens a Bots screen and closes the drawer (nil route = the Bots home).
     let onOpen: (BotRoute?) -> Void
@@ -19,15 +20,15 @@ struct BotsDrawerRail: View {
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
-    @AppStorage("allternit-rail-bot-projects") private var projectsExpanded = true
     @AppStorage("allternit-rail-bot-bots") private var botsExpanded = true
-    @AppStorage("allternit-rail-bot-groups") private var groupsExpanded = true
+    /// Read marks per group chat (JSON); the Group chats row counts what is newer.
+    @AppStorage(GroupReadMarks.key) private var groupMarksJSON = ""
 
     @State private var isNewBotPresented = false
     @State private var isVendorPresented = false
     @State private var isTemplatesPresented = false
     @State private var isMainSetupPresented = false
-    @State private var isNewProjectPresented = false
+    @State private var startingFolderBot: String?
     @State private var railError: String?
     @State private var shareTarget: BotHoldShare? = nil
     /// Index in `promoted` under the finger while scrubbing the promoted row (nil = not scrubbing).
@@ -51,19 +52,76 @@ struct BotsDrawerRail: View {
         return bots
             .filter { $0.id != mainBot?.id && !promotedIds.contains($0.id) }
             .sorted { a, b in
-                let aa = latestThread(a.id)?.lastActivityAt ?? "", ba = latestThread(b.id)?.lastActivityAt ?? ""
+                let aa = latestLiveThread(a.id)?.lastActivityAt ?? "", ba = latestLiveThread(b.id)?.lastActivityAt ?? ""
                 if aa != ba { return aa > ba }
                 return a.botDisplayName.localizedCaseInsensitiveCompare(b.botDisplayName) == .orderedAscending
             }
     }
-    private var projects: [BotProjectSummary] {
-        store.projects
-            .filter { !$0.archived }
-            .sorted { a, b in
-                if a.favorite != b.favorite { return a.favorite }
-                return (a.lastActivityAt ?? "") > (b.lastActivityAt ?? "")
-            }
+    private func latestLiveThread(_ id: String) -> BotThread? {
+        store.threads(for: id)
+            .filter { !$0.incognito && $0.group != "resolved" && $0.archived != true && $0.archivedAt == nil }
+            .max { $0.lastActivityAt < $1.lastActivityAt }
     }
+
+    /// bot-rail-groups.ts groupBotsForRail, ported. A bot belongs to every live
+    /// project whose botIds hold it (empty botIds: bots with a live thread in
+    /// it); the main bot has only its tile; promoted bots keep folder rows but
+    /// stay out of "Not in a project"; empty folders are hidden.
+    private var railGroups: (folders: [RailFolder], notInProject: [AgentRecord]) {
+        let rosterIds = Set(bots.map(\.id))
+        let mainId = mainBot?.id
+        let promotedIds = Set(promoted.map(\.id))
+        func ms(_ iso: String?) -> Double { iso.flatMap { BotTime.date($0)?.timeIntervalSince1970 } ?? 0 }
+        let live = store.threads.filter { !$0.incognito && $0.group != "resolved" && $0.archived != true && $0.archivedAt == nil }
+        var botActivity: [String: Double] = [:]
+        var projectBot: [String: [String: Double]] = [:]
+        for t in live {
+            let at = ms(t.lastActivityAt)
+            botActivity[t.botId] = max(botActivity[t.botId] ?? 0, at)
+            if let pid = t.projectId {
+                projectBot[pid, default: [:]][t.botId] = max(projectBot[pid]?[t.botId] ?? -1, at)
+            }
+        }
+        func byActivity(_ a: AgentRecord, _ b: AgentRecord) -> Bool {
+            let x = botActivity[a.id] ?? 0, y = botActivity[b.id] ?? 0
+            if x != y { return x > y }
+            return a.botDisplayName.localizedCaseInsensitiveCompare(b.botDisplayName) == .orderedAscending
+        }
+        var inAnyProject = Set<String>()
+        var folders: [RailFolder] = []
+        for project in store.projects where !project.archived {
+            var stored: [String] = []
+            for id in project.botIds where !stored.contains(id) { stored.append(id) }
+            let members = stored.isEmpty ? Array((projectBot[project.id] ?? [:]).keys) : stored
+            for id in members where rosterIds.contains(id) { inAnyProject.insert(id) }
+            let listed = members.filter { rosterIds.contains($0) && $0 != mainId }
+                .compactMap { id in bots.first { $0.id == id } }
+                .sorted(by: byActivity)
+            if listed.isEmpty { continue }
+            let threadAt = (projectBot[project.id] ?? [:]).values.max() ?? 0
+            folders.append(RailFolder(project: project, bots: listed,
+                                      activity: max(ms(project.lastActivityAt), threadAt)))
+        }
+        folders.sort { a, b in
+            a.activity != b.activity ? a.activity > b.activity
+                : a.project.title.localizedCaseInsensitiveCompare(b.project.title) == .orderedAscending
+        }
+        let unfiled = bots
+            .filter { $0.id != mainId && !promotedIds.contains($0.id) && !inAnyProject.contains($0.id) }
+            .sorted(by: byActivity)
+        return (folders, unfiled)
+    }
+
+    private struct RailFolder: Identifiable {
+        let project: BotProjectSummary
+        let bots: [AgentRecord]
+        let activity: Double
+        var id: String { project.id }
+    }
+
+    /// Total bot messages newer than each group's read mark (99+ shown above 99).
+    private var groupUnread: Int { GroupReadMarks.unread(in: store.groups, json: groupMarksJSON) }
+
     private var groups: [BotGroupChat] {
         store.groups.sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -74,7 +132,6 @@ struct BotsDrawerRail: View {
                 VStack(alignment: .leading, spacing: 0) {
                     mainBotTile
                     promotedRow
-                    projectsSection
                     botsSection
                 }
                 .padding(.horizontal, 6)
@@ -86,7 +143,11 @@ struct BotsDrawerRail: View {
                 // Clears the floating footer (avatar, Phones, New thread).
                 .padding(.bottom, 84)
         }
-        .task { await store.refreshAll() }
+        .task {
+            await store.refreshAll()
+            GroupReadMarks.seed(store.groups)
+        }
+        .onChange(of: store.groups.count) { _, _ in GroupReadMarks.seed(store.groups) }
         .sheet(isPresented: $isNewBotPresented) {
             NewBotSheet { outcome in
                 // A new bot opens straight into its first thread (useCreateBotSubmit).
@@ -132,16 +193,6 @@ struct BotsDrawerRail: View {
         }
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
-        }
-        .sheet(isPresented: $isNewProjectPresented) {
-            NewProjectSheet(onCreate: { _, _ in }, createKind: .bot, onBotProjectCreated: { id in
-                // The sheet already ran the shared create call; refresh and open that exact project.
-                Task {
-                    await store.refreshProjects()
-                    if let project = store.projects.first(where: { $0.id == id }) { onOpen(.project(project)) }
-                }
-            })
-            .presentationDetents([.medium, .large])
         }
         .alert("Something went wrong", isPresented: Binding(
             get: { railError != nil }, set: { if !$0 { railError = nil } }
@@ -369,52 +420,6 @@ struct BotsDrawerRail: View {
         }
     }
 
-    private var projectsSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("Projects", expanded: $projectsExpanded, onTitle: onOpenProjects,
-                          addLabel: "New project") { isNewProjectPresented = true }
-            if projectsExpanded {
-                if projects.isEmpty {
-                    VStack(alignment: .leading, spacing: 0) {
-                        EmptyArt(kind: .sheets, size: .panel)
-                            .padding(.horizontal, 12)
-                        emptyLine("No projects yet.")
-                    }
-                } else {
-                    ForEach(projects) { project in
-                        Button { onOpen(.project(project)) } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: project.favorite ? "star.fill" : "folder")
-                                    .font(.system(size: 15))
-                                    .foregroundColor(project.favorite ? Theme.statusWarning : Color("TextSecondary"))
-                                    .frame(width: 22)
-                                Text(project.title)
-                                    .font(.system(size: 15))
-                                    .foregroundColor(Color("TextPrimary"))
-                                    .lineLimit(1)
-                                Spacer(minLength: 6)
-                                if project.counts.waiting > 0 {
-                                    Text("\(project.counts.waiting) waiting")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundColor(Theme.statusWarning)
-                                } else if project.counts.working > 0 {
-                                    Text("\(project.counts.working) working")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundColor(Theme.statusSuccess)
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .padding(.bottom, 6)
-    }
-
     private var botsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             sectionHeader("Bots", expanded: $botsExpanded, addLabel: "Create bot") { isNewBotPresented = true }
@@ -432,19 +437,71 @@ struct BotsDrawerRail: View {
                     }
                     .buttonStyle(.plain)
                 } else {
-                    ForEach(listBots) { bot in
-                        botRow(bot)
+                    let groups = railGroups
+                    ForEach(groups.folders) { folder in
+                        folderSection(folder)
+                    }
+                    if !groups.notInProject.isEmpty {
+                        Text("Not in a project")
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(0.66)
+                            .foregroundColor(Color("TextTertiary"))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 32, alignment: .leading)
+                        ForEach(groups.notInProject) { bot in
+                            botRow(bot)
+                        }
                     }
                 }
             }
         }
     }
 
-    /// One bot: avatar with its status dot, name and time, and the last line
-    /// of its latest thread (or "Needs you" / "Working" while that holds).
+    /// A project folder: caret, label, "+" (new thread in this project), then its bots.
+    private func folderSection(_ folder: RailFolder) -> some View {
+        RailFolderBox(
+            projectId: folder.project.id,
+            title: folder.project.title,
+            waiting: folder.project.counts.waiting,
+            addMenu: {
+                if folder.bots.count == 1, let only = folder.bots.first {
+                    Button { startThread(only, in: folder.project) } label: { Label("New thread with \(only.botDisplayName)", systemImage: "plus") }
+                } else {
+                    ForEach(folder.bots) { bot in
+                        Button(bot.botDisplayName) { startThread(bot, in: folder.project) }
+                    }
+                }
+            },
+            onTitleLongPress: { onOpen(.project(folder.project)) }
+        ) {
+            ForEach(folder.bots) { bot in botRow(bot) }
+        }
+    }
+
+    /// ProjectBotLauncher: a new session adopted as a thread in the project, then its chat.
+    private func startThread(_ bot: AgentRecord, in project: BotProjectSummary) {
+        guard startingFolderBot == nil else { return }
+        startingFolderBot = bot.id
+        Haptics.light()
+        Task {
+            defer { startingFolderBot = nil }
+            do {
+                let sessionId = try await store.newThreadSession(for: bot)
+                ProjectFolderStore.shared.remember(sessionId: sessionId, projectId: project.id)
+                try? await BotProjectClient.shared.adoptThread(botId: bot.id, title: "New thread", sessionId: sessionId, projectId: project.id)
+                onOpen(.chat(botId: bot.id, sessionId: sessionId))
+            } catch {
+                railError = "Couldn't start \(bot.botDisplayName) on a new thread. Try again."
+            }
+        }
+    }
+
+    /// One bot (R77, as the desktop BotRailRow): avatar with its status dot, name,
+    /// relative time, the status line of its latest live session, and a Needs-you badge.
     private func botRow(_ bot: AgentRecord) -> some View {
-        let latest = latestThread(bot.id)
-        let waiting = store.waitingCount(for: bot.id) > 0 || BotStatusStore.shared.needsAttention(for: bot.id)
+        let latest = latestLiveThread(bot.id)
+        let waitingCount = store.waitingCount(for: bot.id)
+        let waiting = waitingCount > 0 || BotStatusStore.shared.needsAttention(for: bot.id)
         let working = !waiting && (store.workingCount(for: bot.id) > 0 || BotStatusStore.shared.isWorking(for: bot.id))
         let line = latest.map { $0.statusLine?.nilIfBlank ?? $0.displayTitle } ?? bot.botTagline
         return Button { onOpenBot(bot.id) } label: {
@@ -464,18 +521,21 @@ struct BotsDrawerRail: View {
                                 .foregroundColor(Color("TextTertiary"))
                         }
                     }
-                    HStack(spacing: 4) {
-                        if waiting {
-                            Text("Needs you").font(.system(size: 12.5, weight: .medium)).foregroundColor(Theme.statusWarning)
-                        } else if working {
-                            Text("Working").font(.system(size: 12.5, weight: .medium)).foregroundColor(Theme.statusSuccess)
-                        } else {
-                            Text(line)
-                                .font(.system(size: 12.5))
-                                .foregroundColor(Color("TextSecondary"))
-                                .lineLimit(1)
-                        }
+                    HStack(spacing: 6) {
+                        Text(line.isEmpty ? (working ? "Working" : "No sessions yet") : line)
+                            .font(.system(size: 12.5))
+                            .foregroundColor(waiting ? Theme.statusWarning : Color("TextSecondary"))
+                            .lineLimit(1)
                         Spacer(minLength: 0)
+                        if waiting {
+                            Text(waitingCount > 1 ? "\(waitingCount) need you" : "Needs you")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(Theme.statusWarning)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Capsule().fill(Theme.statusWarning.opacity(0.14)))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
                     }
                 }
             }
@@ -489,28 +549,46 @@ struct BotsDrawerRail: View {
         .accessibilityLabel(bot.botDisplayName + (waiting ? ", needs you" : working ? ", working" : ""))
     }
 
-    /// Group chats sit at the bottom, above the footer; about three rows show.
+    /// Group chats: ONE row at the very bottom (R75 Q2 A): icon, label, total
+    /// unread (hidden at 0, 99+), "+". No chat rows; a tap opens Group chats.
     private var groupsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
-            sectionHeader("Group chats", expanded: $groupsExpanded, onTitle: { onOpen(.groups) },
-                          addLabel: "New group chat") { onOpen(.groups) }
-            if groupsExpanded, !groups.isEmpty {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(groups) { group in
-                            Button { onOpen(.group(group.id)) } label: {
-                                QuietSessionRow(
-                                    title: group.name,
-                                    time: BotTime.short(group.updatedAt),
-                                    leading: { GroupAvatarStack(members: group.members, size: 34) }
-                                ) { EmptyView() }
-                            }
-                            .buttonStyle(.plain)
+            HStack(spacing: 0) {
+                Button { onOpen(.groups) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.3")
+                            .font(.system(size: 15))
+                            .foregroundColor(Color("TextSecondary"))
+                            .frame(width: 22)
+                        Text("Group chats")
+                            .font(.system(size: 15))
+                            .foregroundColor(Color("TextPrimary"))
+                        if groupUnread > 0 {
+                            Text(groupUnread > 99 ? "99+" : "\(groupUnread)")
+                                .font(.system(size: 11, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundColor(Color("BgPrimary"))
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Capsule().fill(Color("TextPrimary")))
                         }
+                        Spacer(minLength: 0)
                     }
+                    .padding(.leading, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxHeight: 140)
+                .buttonStyle(.plain)
+                .accessibilityLabel(groupUnread > 0 ? "Group chats, \(groupUnread) unread" : "Group chats")
+                Button { onOpen(.groups) } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(Color("TextTertiary"))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("New group chat")
             }
         }
         .padding(.horizontal, 6)
@@ -555,8 +633,108 @@ struct BotsDrawerRail: View {
         }
     }
 
-    private func latestThread(_ botId: String) -> BotThread? {
-        store.threads(for: botId).max { $0.lastActivityAt < $1.lastActivityAt }
+}
+
+/// One project folder in the Bots rail: caret, label, "+" menu; the fold state is
+/// stored per project id (default open). The label opens the project on long press.
+private struct RailFolderBox<AddMenu: View, Content: View>: View {
+    let title: String
+    let waiting: Int
+    let addMenu: AddMenu
+    let onTitleLongPress: () -> Void
+    let content: Content
+    @AppStorage private var expanded: Bool
+
+    init(projectId: String, title: String, waiting: Int,
+         @ViewBuilder addMenu: () -> AddMenu, onTitleLongPress: @escaping () -> Void,
+         @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.waiting = waiting
+        self.addMenu = addMenu()
+        self.onTitleLongPress = onTitleLongPress
+        self.content = content()
+        _expanded = AppStorage(wrappedValue: true, "allternit-rail-bot-folder-\(projectId)")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Button { withAnimation(.easeOut(duration: 0.16)) { expanded.toggle() } } label: {
+                    HStack(spacing: 0) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(Color("TextTertiary"))
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .frame(width: 32, height: 44)
+                        Image(systemName: "folder")
+                            .font(.system(size: 13))
+                            .foregroundColor(Color("TextSecondary"))
+                            .padding(.trailing, 8)
+                        Text(title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Color("TextSecondary"))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in onTitleLongPress() })
+                .accessibilityLabel(expanded ? "Collapse \(title)" : "Expand \(title)")
+                Menu { addMenu } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(Color("TextTertiary"))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("New thread in \(title)")
+            }
+            if expanded { content }
+        }
+    }
+}
+
+/// Per-group read marks for the Group chats row's unread count (the ai rail's
+/// lastReadAt): unread = bot messages newer than the mark. `GroupChatView`
+/// marks a room read when it shows; unmarked rooms are seeded as read.
+enum GroupReadMarks {
+    static let key = "allternit-group-read-marks"
+
+    private static func decode(_ json: String) -> [String: Double] {
+        (try? JSONDecoder().decode([String: Double].self, from: Data(json.utf8))) ?? [:]
+    }
+
+    private static func write(_ marks: [String: Double]) {
+        if let data = try? JSONEncoder().encode(marks), let s = String(data: data, encoding: .utf8) {
+            UserDefaults.standard.set(s, forKey: key)
+        }
+    }
+
+    static func markRead(_ groupId: String) {
+        var marks = decode(UserDefaults.standard.string(forKey: key) ?? "")
+        marks[groupId] = Date().timeIntervalSince1970
+        write(marks)
+    }
+
+    static func seed(_ groups: [BotGroupChat]) {
+        var marks = decode(UserDefaults.standard.string(forKey: key) ?? "")
+        var changed = false
+        for g in groups where marks[g.id] == nil {
+            let newest = g.log.compactMap { BotTime.date($0.timestamp)?.timeIntervalSince1970 }.max()
+            marks[g.id] = newest ?? Date().timeIntervalSince1970
+            changed = true
+        }
+        if changed { write(marks) }
+    }
+
+    static func unread(in groups: [BotGroupChat], json: String) -> Int {
+        let marks = decode(json)
+        return groups.reduce(0) { total, g in
+            guard let mark = marks[g.id] else { return total }
+            return total + g.log.filter { $0.from == "bot" && (BotTime.date($0.timestamp)?.timeIntervalSince1970 ?? 0) > mark }.count
+        }
     }
 }
 
