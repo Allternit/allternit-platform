@@ -38,16 +38,15 @@ final class SessionRuntimeLookModel: ObservableObject {
     static func runtime(session: AgentSession?, picked: String?, in runtimes: [RuntimeEntry]) -> RuntimeEntry? {
         if let session {
             if let id = session.runtime, let r = RuntimeRegistry.get(id, in: runtimes) { return r }
-            if let harness = session.sourceHarness, harness != "gizzi-tui" {
-                return runtimes.first { (r: RuntimeEntry) -> Bool in
-                    if r.id == harness { return true }
-                    if ChatRuntimeStore.harnessId(r) == harness { return true }
-                    let aliases: [String] = r.aliases ?? []
-                    let toolAliases: [String] = r.toolAliases ?? []
-                    return aliases.contains(harness) || toolAliases.contains(harness)
-                }
-            }
-            return nil
+            if let harness = session.sourceHarness, harness != "gizzi-tui",
+               let match = runtimes.first(where: { (r: RuntimeEntry) -> Bool in
+                   if r.id == harness { return true }
+                   if ChatRuntimeStore.harnessId(r) == harness { return true }
+                   let aliases: [String] = r.aliases ?? []
+                   let toolAliases: [String] = r.toolAliases ?? []
+                   return aliases.contains(harness) || toolAliases.contains(harness)
+               }) { return match }
+            // A session with no runtime saved yet: only a chat started here passes `picked`.
         }
         guard let picked, picked != "allternit" else { return nil }
         return RuntimeRegistry.get(picked, in: runtimes)

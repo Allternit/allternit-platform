@@ -20,6 +20,9 @@ struct ChatView: View {
     @ObservedObject private var chatRuntime = ChatRuntimeStore.shared
     /// The chat's runtime screen (shared host); the switch sits in the header capsule.
     @StateObject private var runtimeLook = SessionRuntimeLookModel()
+    /// The session a new chat in this view created: it keeps the picked runtime's
+    /// screen until its own record says which runtime it runs on.
+    @State private var startedHereSessionId: String?
     @State private var isShareLinkPresented = false
     /// The chat ⋯ menu (phone calm pass step 22; web PhoneChatMenu).
     @State private var isChatMenuOpen = false
@@ -88,11 +91,17 @@ struct ChatView: View {
         }
         .background(Color("BgPrimary"))
         // The runtime this chat runs on: its session metadata, else the picked chip.
-        .task(id: "\(viewModel.currentSessionId ?? selectedSessionId ?? "")|\(chatRuntime.runtimeId)|\(runtimeRegistry.runtimes.count)|\(sessions.sessions.count)") {
+        .task(id: "\(viewModel.currentSessionId ?? selectedSessionId ?? "")|\(startedHereSessionId ?? "")|\(chatRuntime.runtimeId)|\(runtimeRegistry.runtimes.count)|\(sessions.sessions.count)") {
             let id = viewModel.currentSessionId ?? selectedSessionId
+            let startedHere = id == nil || id == startedHereSessionId
             runtimeLook.configure(runtime: SessionRuntimeLookModel.runtime(
-                session: sessions.session(id: id), picked: id == nil ? chatRuntime.runtimeId : nil,
+                session: sessions.session(id: id), picked: startedHere ? chatRuntime.runtimeId : nil,
                 in: runtimeRegistry.runtimes))
+        }
+        // The first message of a new chat creates its session: remember it, so the
+        // runtime screen doesn't drop back to Allternit before the session list knows it.
+        .onChange(of: viewModel.currentSessionId) { old, new in
+            if old == nil, let new, selectedSessionId == nil { startedHereSessionId = new }
         }
         .sheet(isPresented: $isShareLinkPresented) {
             ThreadShareSheet(sessionId: viewModel.currentSessionId, title: title.isEmpty ? "Allternit" : title, messages: viewModel.messages)
