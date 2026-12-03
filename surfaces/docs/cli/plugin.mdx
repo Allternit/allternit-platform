@@ -35,13 +35,13 @@ gizzi plugin remove <id>        # remove one
 
 `gizzi plugin catalog` shows each plugin's id, its name, and how many skills, commands and agents it has. Use the id with `add` and `remove`. New sessions load the change; a session that is already running keeps what it started with.
 
-A catalog plugin's skills are named `<plugin id>:<skill>`, for example `allternit-essentials:summarize`, so they never collide with your own skills.
+A catalog plugin's skills, slash commands and agents are named `<plugin id>:<name>`, for example the skill `allternit-essentials:summarize`, the command `/allternit-essentials:brief` and the subagent `allternit-essentials:analyst`, so they never collide with your own. They load in the terminal UI, in `gizzi run`, and in sessions the Allternit app starts on your computer.
 
 ### How it works
 
 The catalog is a plugin marketplace named `allternit`, bundled inside the `gizzi` binary. On each start Gizzi Code makes sure that:
 
-1. The bundled catalog is copied to `~/.gizzi/allternit-catalog/`. The copy carries a `.catalog-version` stamp and is rewritten only when a new Gizzi Code version brings a different catalog.
+1. The bundled catalog is copied to `~/.gizzi/allternit-catalog/`. The copy carries a `.catalog-version` stamp (a hash of its files) and is rewritten only when a new Gizzi Code version brings a different catalog. When the stamp matches and `settings.json` has not changed since the last check, the start-up step reads two tiny files and stops.
 2. `~/.gizzi/settings.json` registers it: `extraKnownMarketplaces.allternit` points at that folder.
 3. Each catalog plugin that is on by default is set to `true` in `enabledPlugins` as `"<id>@allternit"`, but only when that key is not there yet.
 

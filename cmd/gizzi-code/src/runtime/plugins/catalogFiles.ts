@@ -12,7 +12,11 @@ import { createHash } from "crypto"
 
 export type CatalogFile = { path: string; data: string; encoding: "utf8" | "base64" }
 export type CatalogSnapshot = {
-  /** Content hash of every file; changes exactly when the catalog changes. */
+  /**
+   * Content hash of every file, the .catalog-version stamp. The same function
+   * as allternit-api's content_hash (skill_catalog_install.rs), so Gizzi and
+   * allternit-api agree on whether ~/.gizzi/allternit-catalog is current.
+   */
   version: string
   /** Parsed catalog.json (catalog/schema.json → $defs.catalog). */
   catalog: CatalogJson
@@ -70,13 +74,37 @@ export function walkCatalog(root = CATALOG_DIR): CatalogSnapshot | null {
   }
   add(".claude-plugin/marketplace.json")
   if (fs.existsSync(path.join(root, "plugins"))) walk("plugins")
-  const hash = createHash("sha256")
-  for (const file of files) hash.update(file.path).update("\0").update(file.data).update("\0")
   return {
-    version: hash.digest("hex").slice(0, 16),
+    version: contentHash(files),
     catalog: JSON.parse(fs.readFileSync(catalogJson, "utf8")) as CatalogJson,
     files,
   }
+}
+
+/**
+ * sha256 over the files sorted by path components: for each, the path, a 0
+ * byte, the length as u64 little-endian, then the bytes; lowercase hex.
+ * Mirrors allternit-api's content_hash (Rust sorts PathBufs by component).
+ */
+export function contentHash(files: CatalogFile[]): string {
+  const bytes = (file: CatalogFile) => Buffer.from(file.data, file.encoding === "base64" ? "base64" : "utf8")
+  const byComponents = (a: string, b: string) => {
+    const x = a.split("/")
+    const y = b.split("/")
+    for (let i = 0; i < Math.min(x.length, y.length); i++) {
+      const c = Buffer.compare(Buffer.from(x[i]), Buffer.from(y[i]))
+      if (c !== 0) return c
+    }
+    return x.length - y.length
+  }
+  const hash = createHash("sha256")
+  for (const file of [...files].sort((a, b) => byComponents(a.path, b.path))) {
+    const data = bytes(file)
+    const len = Buffer.alloc(8)
+    len.writeBigUInt64LE(BigInt(data.length))
+    hash.update(file.path).update(Buffer.from([0])).update(len).update(data)
+  }
+  return hash.digest("hex")
 }
 
 /** Replaced by the inlined snapshot in production builds. */

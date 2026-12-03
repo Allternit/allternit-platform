@@ -710,7 +710,7 @@ describe("Allternit catalog", () => {
     }
   })
 
-  test("first run turns defaultOn plugins on; a removed plugin stays removed", async () => {
+  test("first run turns defaultOn plugins on, a second start is a no-op, a removed plugin stays removed", async () => {
     const home = await makeTmp()
     const saved = { gizzi: process.env.GIZZI_CONFIG_DIR, claude: process.env.CLAUDE_CONFIG_DIR }
     process.env.GIZZI_CONFIG_DIR = path.join(home, ".gizzi")
@@ -732,6 +732,10 @@ describe("Allternit catalog", () => {
       for (const id of ids) expect(settings.enabledPlugins[`${id}@allternit`]).toBe(true)
       const marketplaceFile = path.join(home, ".gizzi", "allternit-catalog", ".claude-plugin", "marketplace.json")
       expect(JSON.parse(await fs.readFile(marketplaceFile, "utf8")).name).toBe("allternit")
+      // A second start is a no-op: nothing copied, settings.json not rewritten.
+      const before = [(await fs.stat(settingsPath)).mtimeMs, (await fs.stat(marketplaceFile)).mtimeMs]
+      expect(await catalog.ensureCatalog()).toEqual([])
+      expect([(await fs.stat(settingsPath)).mtimeMs, (await fs.stat(marketplaceFile)).mtimeMs]).toEqual(before)
       // Claude Code's file is never written.
       expect(await fs.access(path.join(home, ".claude", "settings.json")).then(() => true, () => false)).toBe(false)
 

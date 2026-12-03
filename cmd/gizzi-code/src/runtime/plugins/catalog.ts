@@ -7,7 +7,8 @@
  *
  *   1. Copy the bundled catalog (.claude-plugin/marketplace.json + plugins/) to
  *      ~/.gizzi/allternit-catalog/ with a .catalog-version stamp; rewrite it when
- *      the bundled version differs.
+ *      the bundled version differs. The stamp is the content hash both sides
+ *      compute the same way (catalogFiles.ts contentHash).
  *   2. Register it: userSettings extraKnownMarketplaces.allternit =
  *      { source: { source: "directory", path: <that folder> } }, plus the
  *      known_marketplaces.json entry the plugin loader reads.
@@ -18,7 +19,11 @@
 import fs from "fs/promises"
 import path from "path"
 import { getGizziConfigHomeDir } from "@/shared/utils/envUtils"
-import { getSettingsForSource, updateSettingsForSource } from "@/shared/utils/settings/settings"
+import {
+  getSettingsFilePathForSource,
+  getSettingsForSource,
+  updateSettingsForSource,
+} from "@/shared/utils/settings/settings"
 import { addMarketplaceSource, loadKnownMarketplacesConfig } from "@/shared/utils/plugins/marketplaceManager"
 import { readCatalog, type CatalogJsonPlugin, type CatalogSnapshot } from "@/runtime/plugins/catalogFiles"
 
@@ -50,20 +55,45 @@ function writeSettings(patch: Parameters<typeof updateSettingsForSource>[1]): vo
   if (error) throw error
 }
 
-/** Step 1. Returns true when the copy was (re)written. */
-export async function materializeCatalog(snap = snapshot()): Promise<boolean> {
+/**
+ * Fast start-up check, run on every gizzi start: .catalog-version (the content
+ * hash allternit-api also writes) equal to the bundled version means the copy
+ * is current; .gizzi-settings-checked holding settings.json's mtime means the
+ * keys were checked since its last change. Both → no copy, no settings read
+ * or write: two tiny reads and one stat. The marker sits in the copy, so a
+ * rewrite of the copy (by either side) forces one settings check.
+ */
+const CHECKED = ".gizzi-settings-checked"
+
+async function readSmall(file: string): Promise<string> {
+  return (await fs.readFile(file, "utf8").catch(() => "")).trim()
+}
+
+async function settingsMtime(): Promise<string> {
+  const file = getSettingsFilePathForSource("userSettings")
+  const stat = file ? await fs.stat(file).catch(() => null) : null
+  return stat ? String(stat.mtimeMs) : "0"
+}
+
+/** Step 1: write the copy in a temp folder and swap it in, so no reader sees half a catalog. */
+async function writeCatalogCopy(snap: CatalogSnapshot): Promise<void> {
   const dir = catalogDir()
-  const current = await fs.readFile(path.join(dir, STAMP), "utf8").catch(() => null)
-  if (current?.trim() === snap.version) return false
-  await fs.rm(dir, { recursive: true, force: true })
-  for (const file of snap.files) {
-    const target = path.join(dir, file.path)
-    await fs.mkdir(path.dirname(target), { recursive: true })
-    await fs.writeFile(target, file.encoding === "base64" ? Buffer.from(file.data, "base64") : file.data)
+  const staging = `${dir}.tmp-${process.pid}-${Date.now()}`
+  try {
+    for (const file of snap.files) {
+      const target = path.join(staging, file.path)
+      await fs.mkdir(path.dirname(target), { recursive: true })
+      await fs.writeFile(target, file.encoding === "base64" ? Buffer.from(file.data, "base64") : file.data)
+    }
+    await fs.writeFile(path.join(staging, STAMP), snap.version)
+    const old = `${dir}.old-${process.pid}-${Date.now()}`
+    await fs.rename(dir, old).catch(() => undefined)
+    await fs.rename(staging, dir)
+    await fs.rm(old, { recursive: true, force: true })
+  } catch (error) {
+    await fs.rm(staging, { recursive: true, force: true })
+    throw error
   }
-  // The stamp goes last, so a copy cut short is redone on the next run.
-  await fs.writeFile(path.join(dir, STAMP), `${snap.version}\n`)
-  return true
 }
 
 /** Step 2. */
@@ -81,10 +111,23 @@ export async function registerCatalogMarketplace(): Promise<void> {
   if (!entry || entry.installLocation !== dir) await addMarketplaceSource(source)
 }
 
-/** Steps 1, 2 and 4. Safe to call on every start. Returns the ids it turned on. */
+/**
+ * Steps 1, 2 and 4. Runs on every gizzi start, so the usual case is a no-op:
+ * stamp and settings.json mtime both match → return. Otherwise it copies only
+ * when the version differs, and writes settings only for keys that are missing.
+ * Returns the ids it turned on.
+ */
 export async function ensureCatalog(): Promise<string[]> {
   const snap = snapshot()
-  await materializeCatalog(snap)
+  const dir = catalogDir()
+  const [version, checked, mtime] = await Promise.all([
+    readSmall(path.join(dir, STAMP)),
+    readSmall(path.join(dir, CHECKED)),
+    settingsMtime(),
+  ])
+  if (version === snap.version && checked === mtime) return []
+
+  if (version !== snap.version) await writeCatalogCopy(snap)
   await registerCatalogMarketplace()
   const current = enabledPlugins()
   const seed: Record<string, boolean> = {}
@@ -92,6 +135,7 @@ export async function ensureCatalog(): Promise<string[]> {
     if (plugin.defaultOn && !(pluginKey(plugin.id) in current)) seed[pluginKey(plugin.id)] = true
   }
   if (Object.keys(seed).length > 0) writeSettings({ enabledPlugins: seed })
+  await fs.writeFile(path.join(dir, CHECKED), await settingsMtime())
   return Object.keys(seed).map((key) => key.slice(0, -(CATALOG_MARKETPLACE.length + 1)))
 }
 
