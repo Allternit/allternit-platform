@@ -67,3 +67,5 @@ Source of rows and roles, date, status (draft for agreement)
 - Do not tell anyone about their role, send the matrix, or write assignments to a tracker unless the user says to.
 - Where the matrix covers legal, safety or financial sign-off, say the approver must be confirmed by the responsible person.
 - After agreement, offer to copy the owners into the work breakdown.
+
+Worked example of filled output: [references/example.md](references/example.md). It uses a made-up business; copy the shape, not the content.

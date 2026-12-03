@@ -2,7 +2,7 @@
   "id": "allternit-project-management",
   "name": "allternit-project-management",
   "displayName": "Project Management",
-  "description": "Run any project, not only software: write a charter, break work into tasks with range estimates, keep a risk register, report status in RAG, map responsibilities with a RACI and run retrospectives.",
+  "description": "Run any project, not only software: write a charter, break work into tasks with range estimates, keep a risk register, report status in RAG, map responsibilities with a RACI, handle change requests, log decisions, write standups and run retrospectives.",
   "version": "0.1.0",
   "author": {
     "name": "Allternit"
@@ -18,7 +18,10 @@
     "risk",
     "status",
     "raci",
-    "retrospective"
+    "retrospective",
+    "change-request",
+    "decision-log",
+    "standup"
   ],
   "reviewGate": false
 }

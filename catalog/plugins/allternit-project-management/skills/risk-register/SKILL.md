@@ -56,3 +56,5 @@ Date, source of this version, rated by
 - Do not present the register as complete. State what areas were not reviewed.
 - Regulated or safety risks: say the register is a draft for the responsible person to review.
 - Do not send the register or write it to a tracker until the user says to.
+
+Worked example of filled output: [references/example.md](references/example.md). It uses a made-up business; copy the shape, not the content.

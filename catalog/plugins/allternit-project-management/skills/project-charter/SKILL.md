@@ -61,3 +61,5 @@ Sponsor, owner, version date, status (draft)
 - If the request implies regulated work (legal, finance, health, hiring), say the charter does not replace review by the responsible person.
 - Do not post the charter to a tracker, share it, or send it for sign-off until the user says to.
 - After the charter is agreed, offer /wbs to break the scope into tasks and /raci to settle responsibilities.
+
+Worked example of filled output: [references/example.md](references/example.md). It uses a made-up business; copy the shape, not the content.

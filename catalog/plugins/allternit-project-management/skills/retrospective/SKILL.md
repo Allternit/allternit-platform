@@ -60,3 +60,5 @@ Date, attendees, source of notes
 - Never invent comments, quotes, owners, or numbers. Mark unknowns.
 - Do not post actions to a tracker, message the team, or schedule the next retro unless the user says to.
 - Personal or sensitive remarks in the notes stay out of the written record unless the person agreed. Ask when unsure.
+
+Worked example of filled output: [references/example.md](references/example.md). It uses a made-up business; copy the shape, not the content.

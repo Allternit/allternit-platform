@@ -61,4 +61,6 @@ Overall: [Green | Amber | Red] (trend) and one-sentence reason
 - Never invent progress, percentages, owners, or numbers. Mark unknowns and ask.
 - Do not soften a red to amber to be polite. State the facts and let the user choose the wording.
 - Do not post the report to a tracker, send it, or schedule it unless the user says so. Show the draft first.
-- For the same report written for a product team, the Product plugin's stakeholder updates cover roadmap framing; this skill covers any project.
+- For an executive or stakeholder update (audience-tailored wording, ROAM risks, customer-facing text), use the stakeholder-comms skill in the Product plugin instead of rewriting it here. This skill produces the project facts and RAG that such an update draws on.
+
+Worked example of filled output: [references/example.md](references/example.md). It uses a made-up business; copy the shape, not the content.

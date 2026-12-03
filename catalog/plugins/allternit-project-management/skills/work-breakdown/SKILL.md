@@ -67,3 +67,5 @@ If the start is unknown, use a placeholder date and say so in the caption.
 - Do not invent progress, owners, or numbers. Mark unknowns.
 - Estimates are ranges with stated assumptions, never promised dates.
 - Do not create tickets or update a tracker unless the user says to. Offer a list they can approve first.
+
+Worked example of filled output: [references/example.md](references/example.md). It uses a made-up business; copy the shape, not the content.
