@@ -1,0 +1,23 @@
+{
+  "id": "allternit-personal",
+  "name": "allternit-personal",
+  "displayName": "Personal",
+  "description": "Life admin for one person: plan today, review the week, plan a trip, draft a monthly budget, triage the inbox and weigh a decision. Nothing is sent, booked, bought or deleted without your say-so.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "personal",
+  "keywords": [
+    "planning",
+    "weekly-review",
+    "travel",
+    "budget",
+    "inbox",
+    "decisions"
+  ],
+  "reviewGate": false
+}
