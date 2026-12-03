@@ -50,6 +50,25 @@ assumption in one line so the author can correct it.
 - **Maintainability:** only what will cause a real problem, such as a
   misleading name, duplicated logic that will drift, or a hidden side effect.
 
+## Severity scale
+
+- **Blocking:** wrong result, data loss, security hole, crash, broken
+  contract. The change should not merge until it is fixed or answered.
+- **Should fix:** a real weakness that will cost time or cause a bug later,
+  but the change works today. Fix now or file a follow-up.
+- **Nit:** small and optional (a name, a comment). Say "nit" and keep it
+  short; never block on one.
+
+Use these three words in the report. Put the findings under "Must fix" as
+blocking, "Should fix", and a short "Nit" list.
+
+## Deep security passes
+
+This skill gives a security check at review depth only. For a full security
+pass (threat model, auth flows, injection review), use the Security plugin's
+`secure-code-review` skill if it is installed. This is a pointer, not a
+dependency: the review still works without it.
+
 ## Rules
 
 - Every finding names the file and line, says what is wrong, shows the input
@@ -57,7 +76,7 @@ assumption in one line so the author can correct it.
 - Do not report a guess as a bug. If you are not sure, label it a question.
 - Do not comment on formatting a linter handles, or on taste.
 - Do not praise filler. One line on what is done well is enough.
-- Do not approve or merge. The decision belongs to the human reviewers.
+- Do not approve, merge, push or comment on the PR host unless the user asks. The decision belongs to the human reviewers.
 - Stay inside the diff unless the change breaks code outside it.
 
 ## Output shape
@@ -71,6 +90,9 @@ assumption in one line so the author can correct it.
 
 ## Should fix
 - <file:line> <problem and suggestion>
+
+## Nit
+- <file:line> <small point>
 
 ## Questions
 - <file:line> <what you could not determine>
@@ -86,3 +108,7 @@ Leave out an empty section. If you found nothing, say what you checked.
 - Each "must fix" is reproducible from what you wrote.
 - Nothing in the list is a preference dressed up as a defect.
 - You named what you did not review (files too large, generated code).
+
+## Reference
+
+- `references/example.md`: a review of a small change, with file:line findings, in the fictional repo northwind-orders (TypeScript and Python). Match its shape, not its content.

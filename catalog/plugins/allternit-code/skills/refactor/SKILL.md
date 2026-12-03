@@ -31,7 +31,7 @@ stopping point.
    passing: rename, extract a function, move a function, inline a variable,
    replace a conditional with a lookup, remove dead code.
 4. **Do one step, run the tests, repeat.** If a test fails, undo the last step
-   rather than patching forward.
+   by editing it back rather than patching forward.
 5. **Keep commits readable.** Separate pure moves and renames from edits, so a
    reviewer can see that a move changed nothing.
 6. **Check callers.** Before changing a signature, search every caller and
@@ -49,6 +49,21 @@ stopping point.
 - Names that mislead: rename to what the thing is now.
 - Dead code, unused parameters, commented-out code: delete it. Version
   control keeps the history.
+
+## Keeping behaviour the same
+
+- Tests first. If the code has no tests, write characterization tests that
+  record what it does today (including odd outputs), run them green, and only
+  then change structure. Do not "fix" a pinned oddity inside the refactor;
+  note it as a follow-up.
+- One kind of change per step, and one commit per step when the user wants
+  commits. Make moves and renames separate from edits.
+- No restyles beyond the ask: no reformatting untouched lines, no import
+  reordering, no naming sweeps outside the stated scope.
+- Run the tests after every step. If one fails, undo that step by hand-editing
+  it back. Do not use `git reset --hard`, `git checkout -- <file>` or
+  `git clean` unless the user tells you to.
+- Commit only when the user asks. Never push, merge or rewrite history.
 
 ## Rules
 
@@ -82,3 +97,7 @@ stopping point.
 - The same tests pass before and after, and you ran them.
 - Every caller of a changed signature is updated.
 - The diff contains only what the goal needs.
+
+## Reference
+
+- `references/example.md`: a refactor plan, in the fictional repo northwind-orders (TypeScript and Python). Match its shape, not its content.

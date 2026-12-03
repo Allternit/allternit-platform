@@ -28,6 +28,12 @@ behaviour locks in a bug.
 - **Skip it** for plain wiring, pass-through code, and layout or markup that
   has no logic. A test that cannot fail adds cost and no safety.
 
+## Reference
+
+`references/frameworks.md` shows how to find and run the existing test setup
+for vitest, jest, pytest, go test, cargo test, XCTest and JUnit, and how to
+match the project's style. Never add a new framework or runner without asking.
+
 ## Steps
 
 1. List the behaviours as plain sentences: "rejects an expired token",
@@ -53,6 +59,7 @@ behaviour locks in a bug.
 
 - No test without an assertion. No skipped or commented-out tests left behind.
 - No snapshot tests of markup or large objects that nobody will read.
+- Do not add a test framework, runner or plugin the repo does not already use.
 - No sleeps. Wait on a condition or control the clock.
 - No shared state between tests. Each one sets up and cleans up after itself.
 - No tests that read the source file to look for strings, unless the test
@@ -81,3 +88,7 @@ Return the test file(s) and a short note:
 - Each test fails when the behaviour it names is broken.
 - Each assertion is about output the user or caller sees.
 - Mocks exist only at the system's edges.
+
+## Reference
+
+- `references/example.md`: a test file written to match the repo, in the fictional repo northwind-orders (TypeScript and Python). Match its shape, not its content.

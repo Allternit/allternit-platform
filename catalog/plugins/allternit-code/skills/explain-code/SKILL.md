@@ -77,3 +77,7 @@ cannot ask, assume a developer new to this codebase and say so.
 - Every function and path you named exists.
 - The flow matches what the code does, not what its names suggest.
 - The answer reaches the reader's actual question.
+
+## Reference
+
+- `references/example.md`: an explanation of a checkout flow, in the fictional repo northwind-orders (TypeScript and Python). Match its shape, not its content.

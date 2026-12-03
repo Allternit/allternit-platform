@@ -44,6 +44,12 @@ how often it fails.
    fix siblings in the same change.
 8. **Run the wider tests** that touch the area, and remove any debug output.
 
+## Reference
+
+`references/playbook.md` has a hypothesis log template, how to bisect with
+`git bisect`, and how to read stack traces in Python, JavaScript, Go, Rust,
+Java and Swift.
+
 ## Rules
 
 - Do not change code at random to see what happens.
@@ -53,6 +59,8 @@ how often it fails.
   ruled out your own code.
 - Flaky means a cause you have not found yet: shared state, time, ordering,
   randomness or an unawaited task. Find it.
+- Do not run destructive git commands (`reset --hard`, `clean`, forced
+  checkout) or push anything unless the user says so. Bisect on a clean tree.
 - Do not delete or skip a failing test to get green.
 
 ## Output shape
@@ -79,3 +87,7 @@ how often it fails.
 - The reproduction fails before the fix and passes after, and you ran both.
 - The explanation covers every symptom reported, not only the first.
 - You say plainly what you could not verify.
+
+## Reference
+
+- `references/example.md`: a session log with a hypothesis list, in the fictional repo northwind-orders (TypeScript and Python). Match its shape, not its content.

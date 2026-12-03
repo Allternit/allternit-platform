@@ -79,3 +79,7 @@ Status: <Proposed | Accepted | Superseded by ...>   Date: <date>   Owner: <name>
 - A reader who was not in the room can follow why this was chosen.
 - Each option has a cost and a risk written down.
 - The "revisit when" line names a concrete signal.
+
+## Reference
+
+- `references/example.md`: architecture notes with a Mermaid diagram, in the fictional repo northwind-orders (TypeScript and Python). Match its shape, not its content.

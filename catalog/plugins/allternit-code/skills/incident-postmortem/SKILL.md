@@ -80,3 +80,7 @@ Date: <date>   Duration: <time>   Severity: <level>   Status: <Draft | Reviewed>
 - Every timeline entry traces to evidence or is marked as inferred.
 - Each action has an owner and a date, and fixes a named cause.
 - The text could be read aloud to the whole team without blaming anyone.
+
+## Reference
+
+- `references/example.md`: a short postmortem, in the fictional repo northwind-orders (TypeScript and Python). Match its shape, not its content.

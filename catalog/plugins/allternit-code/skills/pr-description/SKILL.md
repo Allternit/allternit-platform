@@ -78,3 +78,7 @@ If the repository has its own template, fill that in and keep its headings.
 - The summary matches the diff, not the branch name.
 - Every check listed was run.
 - The risk section would let someone decide whether to merge on a Friday.
+
+## Reference
+
+- `references/example.md`: a filled-in PR description, in the fictional repo northwind-orders (TypeScript and Python). Match its shape, not its content.
