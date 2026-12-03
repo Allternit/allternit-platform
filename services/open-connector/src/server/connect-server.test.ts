@@ -685,7 +685,7 @@ describe("ConnectServer", () => {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       });
     const modern = (method: string) => ({ "mcp-protocol-version": "2026-07-28", "mcp-method": method });
-    const toolNames = ["list_apps", "search_actions", "get_action_guide", "execute_action"];
+    const toolNames = ["list_apps", "search_actions", "get_action_guide", "read_action", "execute_action"];
 
     const discover = await post("server/discover", { _meta: meta }, modern("server/discover"));
     expect(discover.status).toBe(200);

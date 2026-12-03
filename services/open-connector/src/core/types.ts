@@ -309,6 +309,11 @@ export interface ExecutionContext {
   transitFiles?: TransitFileWriter;
   /** Optional cancellation signal propagated from the HTTP request or runner. */
   signal?: AbortSignal;
+  /**
+   * Optional fetch override handed to provider runtimes. `read_action` sets a
+   * guarded fetcher here; the default is the global `fetch`.
+   */
+  fetcher?: typeof fetch;
 }
 
 /**

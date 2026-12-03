@@ -49,6 +49,12 @@ const mcpToolSummaries: IMcpToolSummary[] = [
     description: "Return the compact markdown guide for one action, including examples and parameters.",
   },
   {
+    name: "read_action",
+    title: "Read Action",
+    description:
+      "Run one provider action for reading only: every request must be GET, HEAD or OPTIONS, or it is refused before it is sent.",
+  },
+  {
     name: "execute_action",
     title: "Execute Action",
     description: "Execute one local provider action by id with a JSON input object.",
@@ -59,10 +65,19 @@ const mcpServerInstructions = [
   "Use OpenConnector to discover and execute provider actions through a small tool set.",
   "Start with list_apps or search_actions.",
   "Call get_action_guide before execute_action when the input shape or behavior is unclear.",
+  "To only read, use read_action: it runs the same action but refuses any request that is not GET, HEAD or OPTIONS, so it can never change anything.",
   "Check returned capability, policy, connection, scopes, and permissions before execution.",
   "For actions that create, update, delete, publish, send, or otherwise affect external systems, make sure the user intent is explicit before executing.",
   "Pass execute_action input as a JSON object matching the selected action guide.",
 ].join("\n");
+
+/** Catalogue tools read only the local catalogue and connection summaries. */
+const catalogReadAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
 
 /**
  * Return the fixed discovery-oriented MCP tool list.
@@ -99,6 +114,7 @@ export function createMcpServer(options: IMcpServerOptions): McpServer {
       inputSchema: z.object({
         query: z.string().optional().describe("Optional case-insensitive app name, service, category, or auth filter."),
       }),
+      annotations: catalogReadAnnotations,
     },
     async ({ query }) => toolResult(successPayload(await listApps(options, query))),
   );
@@ -120,6 +136,7 @@ export function createMcpServer(options: IMcpServerOptions): McpServer {
           .describe("Optional provider service id such as github, gmail, hackernews, or notion."),
         limit: z.number().int().min(1).max(50).default(20).describe("Maximum number of actions to return."),
       }),
+      annotations: catalogReadAnnotations,
     },
     async ({ query, service, limit }) =>
       toolResult(successPayload(await searchActions(options, { query, service, limit }))),
@@ -133,8 +150,32 @@ export function createMcpServer(options: IMcpServerOptions): McpServer {
       inputSchema: z.object({
         actionId: z.string().describe("Full action id, for example github.get_current_user."),
       }),
+      annotations: catalogReadAnnotations,
     },
     async ({ actionId }) => toolResult(await getActionGuide(options, actionId)),
+  );
+
+  server.registerTool(
+    "read_action",
+    {
+      title: "Read Action",
+      description:
+        "Run one provider action by id with a JSON input object, for reading only. Every outbound request must be GET, HEAD or OPTIONS; any other request is refused before it is sent, and so are providers that send through other transports. Reads done by POST (GraphQL, search-by-POST) are refused too. Writes need execute_action and the user's approval.",
+      inputSchema: z.object({
+        actionId: z.string().describe("Full action id, for example github.get_current_user."),
+        input: z
+          .record(z.string(), z.unknown())
+          .default({})
+          .describe("Action input object matching the selected action guide."),
+      }),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    async ({ actionId, input }) => toolResult(await executeAction(options, actionId, input, { readOnly: true })),
   );
 
   server.registerTool(
@@ -227,6 +268,7 @@ async function executeAction(
   options: IMcpServerOptions,
   actionId: string,
   input: Record<string, unknown>,
+  mode: { readOnly?: boolean } = {},
 ): Promise<ToolPayload> {
   const action = options.catalog.actionsById.get(actionId);
   if (!action) {
@@ -237,6 +279,7 @@ async function executeAction(
     actionId,
     input,
     caller: "mcp",
+    readOnly: mode.readOnly,
   });
   if (!run) {
     return errorPayload("unknown_action", `Unknown action: ${actionId}`);
