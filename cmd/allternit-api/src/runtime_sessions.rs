@@ -1,0 +1,917 @@
+//! Runtime sessions: one live card per runtime session in a chat
+//! (`/api/v1/runtime-sessions`, contract
+//! `handoffs/runtime-views-everywhere-2026-12-03/CONTRACT-mcp-runtimes.md` §B,
+//! deltas D-e, D-f, D-g).
+//!
+//! A runtime session is a coding CLI (Claude Code, Codex, Kimi, …) working
+//! inside another session (the *host*: a chat, bot thread, project thread or
+//! code session). The host shows it as one card. The card never ends: stop
+//! makes it idle, and creating it again for the same host and runtime brings
+//! it back (`resumed: true`) instead of making a second one.
+//!
+//! * **Store.** No new table. Each record lives in the host session's
+//!   metadata bag (`session_metadata`) under `runtimeSessions.<id>`, written
+//!   through `code_session_status::update_bag` (the same lock as every other
+//!   bag write). A client metadata PATCH cannot overwrite these keys
+//!   (`agent_session_routes::update_session` drops them).
+//! * **Anchor (D-g).** The chat transcript itself lives in the gizzi engine,
+//!   which has no part type for a card. The anchor is the persisted part
+//!   `{type: "runtime_card", runtimeSessionId, anchoredAt, anchorSeq}` in the
+//!   host bag's `runtimeCards` array: one per (host, runtime session). A
+//!   bring-back moves it (the old entry is removed, the new one goes at the
+//!   end) and bumps the session's `anchorSeq`. Hosts read the bag from the
+//!   session's `metadata`, place each part by `anchoredAt` among the
+//!   messages, and expand it into the `mcp-app` part of contract §C.
+//! * **Refusals → connect.** The 422/409 refusals a plain runtime chat gets at
+//!   create (`bot_brain::plain_session_runtime`) become card state `connect`
+//!   with HTTP 200 and a `reason`. `no_computer` is set by the cloud side
+//!   (D-e: the relay sends `/api/v1/*` to this computer, so a request that
+//!   reaches this server has one).
+//! * **Send.** The text is stored in the host transcript as a normal user
+//!   message (gizzi `noReply`, no model turn on the host); its id comes back
+//!   as `userMessageId` so clients replace their optimistic bubble.
+//! * **Child session.** The CLI runs in its own gizzi session (`sessionId`),
+//!   created on the first `send` with the runtime CLI's model and harness, the
+//!   same way `create_session` starts a plain chat on a runtime. That session
+//!   keeps the vendor session id across turns, so `resume: native` runtimes
+//!   pick up where they left off.
+//!
+//! Events, SSE (step 12) and the terminal driver (step 13) build on this file.
+
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::sync::Arc;
+use tracing::warn;
+
+use crate::auth::AuthUser;
+use crate::bot_brain::{self, RUNTIME_NOT_INSTALLED};
+use crate::cli_catalog::{RuntimeEntry, RuntimeRegistry};
+use crate::db::DbHandle;
+use crate::AppState;
+
+/// Host bag key: `{ "<rs id>": record }`.
+pub const BAG_SESSIONS: &str = "runtimeSessions";
+/// Host bag key: the persisted `runtime_card` anchor parts.
+pub const BAG_CARDS: &str = "runtimeCards";
+/// Keys a client metadata write may never set (server-owned).
+pub const SERVER_OWNED_BAG_KEYS: [&str; 2] = [BAG_SESSIONS, BAG_CARDS];
+
+const HOST_KINDS: [&str; 4] = ["chat", "bot_thread", "project_thread", "code"];
+const NATIVE_RESUME: [&str; 5] = ["claude", "codex", "qwen-cli", "opencode", "grok"];
+
+pub fn runtime_sessions_router() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/runtime-sessions", post(create).get(list))
+        .route("/runtime-sessions/:id", get(read).patch(patch))
+        .route("/runtime-sessions/:id/send", post(send))
+        .route("/runtime-sessions/:id/stop", post(stop))
+}
+
+// ─── Requests ────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostRef {
+    pub session_id: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateBody {
+    pub runtime_id: String,
+    pub host: HostRef,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// `"terminal"` is accepted and recorded; attach itself is step 13.
+    #[serde(default)]
+    pub driver: Option<String>,
+    #[serde(default)]
+    pub terminal_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+    pub host: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PatchBody {
+    pub look: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SendBody {
+    pub text: String,
+}
+
+type Failure = (StatusCode, Value);
+
+fn fail(status: StatusCode, code: &str, message: &str) -> Failure {
+    (status, json!({ "error": code, "message": message }))
+}
+
+fn reply(result: Result<Value, Failure>) -> Response {
+    match result {
+        Ok(body) => (StatusCode::OK, Json(body)).into_response(),
+        Err((status, body)) => (status, Json(body)).into_response(),
+    }
+}
+
+fn now_iso() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+// ─── Pure parts (tested) ─────────────────────────────────────────────────────
+
+/// D-f: how a runtime picks up an old vendor session.
+pub(crate) fn resume_mode(entry: &RuntimeEntry) -> &'static str {
+    if NATIVE_RESUME.contains(&entry.id.as_str()) {
+        "native"
+    } else if entry.adapter.kind == "acp" {
+        "acp_load"
+    } else {
+        "none"
+    }
+}
+
+/// `connect.kind` from the catalog (step 8), else derived from `adapter.kind`.
+fn connect_kind(entry: &RuntimeEntry) -> String {
+    if let Some(kind) = entry.extra.get("connect").and_then(|c| c.get("kind")).and_then(Value::as_str) {
+        return kind.to_string();
+    }
+    match entry.adapter.kind.as_str() {
+        "unsupported" => "launch".into(),
+        "native" => "none".into(),
+        other => other.into(),
+    }
+}
+
+fn launch_url(entry: &RuntimeEntry) -> Option<String> {
+    let launch = entry.extra.get("connect")?.get("launch")?.as_object()?;
+    ["web", "mac", "win", "ios", "android"]
+        .iter()
+        .find_map(|k| launch.get(*k).and_then(Value::as_str).map(str::to_string))
+}
+
+/// The looks this runtime can draw: `terminal`, plus `desktop` when the
+/// catalog has a desktop look.
+fn looks_of(entry: &RuntimeEntry) -> Vec<&'static str> {
+    let mut looks = vec!["terminal"];
+    if entry.look.get("desktop").is_some_and(|d| !d.is_null()) {
+        looks.push("desktop");
+    }
+    looks
+}
+
+fn connect_block(reason: &str, message: String, action: &str, url: Option<String>) -> Value {
+    let mut action = json!({ "kind": action });
+    if let Some(url) = url {
+        action["url"] = json!(url);
+    }
+    json!({ "reason": reason, "message": message, "action": action })
+}
+
+/// The card's `connect` block for a runtime, or `None` when it can run here.
+/// Maps the create refusals (`bot_brain::plain_session_runtime`): 409
+/// `runtime_not_installed` → `not_installed` / `install`; any 422 →
+/// `refused`. Launch-only and channel runtimes → `launch_only` / `launch`.
+pub(crate) fn connect_state(
+    entry: &RuntimeEntry,
+    registry: &RuntimeRegistry,
+    installed: impl Fn(&str) -> bool,
+) -> Option<Value> {
+    let kind = connect_kind(entry);
+    if kind == "launch" || kind == "channel" {
+        let message = entry
+            .extra
+            .get("connect")
+            .and_then(|c| c.get("note"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{} runs in its own app. Open it there.", entry.name));
+        let mut block = connect_block("launch_only", message, "launch", launch_url(entry));
+        if let Some(preview) = entry.extra.get("connect").and_then(|c| c.get("preview")) {
+            block["preview"] = preview.clone();
+        }
+        return Some(block);
+    }
+    let metadata = json!({ "runtime": entry.id });
+    match bot_brain::plain_session_runtime(Some(&metadata), None, registry, installed) {
+        Ok(_) => None,
+        Err((409, body)) if body["error"] == RUNTIME_NOT_INSTALLED => Some(connect_block(
+            "not_installed",
+            format!("{} is not installed on this computer.", entry.name),
+            "install",
+            entry.docs.clone(),
+        )),
+        Err((_, body)) => Some(connect_block(
+            "refused",
+            body["message"].as_str().unwrap_or("This runtime cannot run here.").to_string(),
+            "none",
+            None,
+        )),
+    }
+}
+
+/// A new record (owner kept inside; never sent to clients).
+fn new_record(owner: &str, entry: &RuntimeEntry, body: &CreateBody, connect: Option<Value>, now: &str) -> Value {
+    let looks = looks_of(entry);
+    let launch_only = connect.as_ref().is_some_and(|c| c["reason"] == "launch_only");
+    let look = if launch_only {
+        "launch"
+    } else if entry.look.get("default").and_then(Value::as_str) == Some("desktop") && looks.contains(&"desktop") {
+        "desktop"
+    } else {
+        "terminal"
+    };
+    json!({
+        "id": format!("rs_{}", uuid::Uuid::new_v4().simple()),
+        "owner": owner,
+        "runtimeId": entry.id,
+        "name": entry.name,
+        "host": { "sessionId": body.host.session_id, "kind": body.host.kind },
+        "sessionId": null,
+        "state": if connect.is_some() { "connect" } else { "idle" },
+        "connect": connect,
+        "driver": if body.driver.as_deref() == Some("terminal") { "terminal" } else { "headless" },
+        "terminalId": body.terminal_id,
+        "resumable": false,
+        "resume": resume_mode(entry),
+        "vendorSessionId": null,
+        "look": look,
+        "looks": if launch_only { Vec::new() } else { looks },
+        "banner": { "version": "", "model": "", "plan": "", "cwd": body.cwd.clone().unwrap_or_default() },
+        "seq": 0,
+        "anchorSeq": 0,
+        "createdAt": now,
+        "lastActiveAt": now,
+    })
+}
+
+/// The record as clients see it (contract §B `Session`).
+pub(crate) fn public_view(record: &Value) -> Value {
+    let mut out = record.clone();
+    if let Some(o) = out.as_object_mut() {
+        o.remove("owner");
+        o.remove("lastError");
+    }
+    out
+}
+
+/// Move (or write) the host's anchor for `record`: one `runtime_card` part
+/// per (host, runtime session), always last; `anchorSeq` counts the writes.
+fn anchor(bag: &mut Map<String, Value>, record: &mut Value, now: &str) {
+    let id = record["id"].as_str().unwrap_or_default().to_string();
+    let seq = record["anchorSeq"].as_u64().unwrap_or(0) + 1;
+    record["anchorSeq"] = json!(seq);
+    let cards = bag.entry(BAG_CARDS).or_insert_with(|| json!([]));
+    if !cards.is_array() {
+        *cards = json!([]);
+    }
+    let list = cards.as_array_mut().expect("array");
+    list.retain(|part| part["runtimeSessionId"].as_str() != Some(id.as_str()));
+    list.push(json!({ "type": "runtime_card", "runtimeSessionId": id, "anchoredAt": now, "anchorSeq": seq }));
+}
+
+fn sessions_of(bag: &Map<String, Value>) -> Vec<Value> {
+    bag.get(BAG_SESSIONS)
+        .and_then(Value::as_object)
+        .map(|m| m.values().cloned().collect())
+        .unwrap_or_default()
+}
+
+fn put_record(bag: &mut Map<String, Value>, record: &Value) {
+    let id = record["id"].as_str().unwrap_or_default().to_string();
+    let sessions = bag.entry(BAG_SESSIONS).or_insert_with(|| json!({}));
+    if !sessions.is_object() {
+        *sessions = json!({});
+    }
+    sessions.as_object_mut().expect("object").insert(id, record.clone());
+}
+
+// ─── Store ───────────────────────────────────────────────────────────────────
+
+/// The host session's owner: a `project_session_memberships` row (written at
+/// authenticated create), else a bot thread's owner. `None` when nothing
+/// records one (older local sessions).
+fn host_owner(db: &DbHandle, host: &str) -> Option<String> {
+    let conn = db.connect().ok()?;
+    let row: Option<String> = conn
+        .query_row(
+            "SELECT user_id FROM project_session_memberships WHERE session_id = ?1",
+            rusqlite::params![host],
+            |r| r.get(0),
+        )
+        .ok();
+    row.or_else(|| crate::project_session_routes::membership(db, host).map(|(_, _, owner)| owner))
+}
+
+/// The caller may put cards on (and list) a host it owns, or one with no
+/// recorded owner.
+fn check_host(db: &DbHandle, host: &str, user: &str) -> Result<(), Failure> {
+    match host_owner(db, host) {
+        Some(owner) if owner != user => Err(fail(StatusCode::NOT_FOUND, "host_not_found", "No such session.")),
+        _ => Ok(()),
+    }
+}
+
+/// The host that holds runtime session `id`.
+fn host_of(db: &DbHandle, id: &str) -> Option<String> {
+    if !id.starts_with("rs_") || !id[3..].chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    // Only the bag of the record's own host counts: a handed-off window's
+    // successor gets a copy of the bag (`carry_session_bag`), never the card.
+    let conn = db.connect().ok()?;
+    conn.query_row(
+        "SELECT session_id FROM session_metadata
+         WHERE json_valid(metadata) AND json_type(metadata, ?1) = 'object'
+           AND json_extract(metadata, ?2) = session_id LIMIT 1",
+        rusqlite::params![format!("$.{BAG_SESSIONS}.{id}"), format!("$.{BAG_SESSIONS}.{id}.host.sessionId")],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
+/// Read-modify-write one record the caller owns. `f` returns the reply value.
+fn with_record<T>(
+    db: &DbHandle,
+    user: &str,
+    id: &str,
+    f: impl FnOnce(&mut Map<String, Value>, &mut Value) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let not_found = || fail(StatusCode::NOT_FOUND, "runtime_session_not_found", "No such runtime session.");
+    let host = host_of(db, id).ok_or_else(not_found)?;
+    let mut out: Option<Result<T, Failure>> = None;
+    crate::code_session_status::update_bag(db, &host, |bag| {
+        let Some(mut record) = bag.get(BAG_SESSIONS).and_then(|s| s.get(id)).cloned() else {
+            out = Some(Err(not_found()));
+            return false;
+        };
+        if record["owner"].as_str() != Some(user) {
+            out = Some(Err(not_found()));
+            return false;
+        }
+        let before = record.clone();
+        let result = f(bag, &mut record);
+        let changed = result.is_ok() && record != before;
+        if changed {
+            put_record(bag, &record);
+        }
+        out = Some(result);
+        changed
+    });
+    out.unwrap_or_else(|| Err(not_found()))
+}
+
+/// Create, or bring back the host's session on that runtime (`resumed`).
+pub(crate) fn create_or_resume(
+    db: &DbHandle,
+    user: &str,
+    body: &CreateBody,
+    registry: &RuntimeRegistry,
+    installed: impl Fn(&str) -> bool,
+) -> Result<Value, Failure> {
+    if body.host.session_id.trim().is_empty() || !HOST_KINDS.contains(&body.host.kind.as_str()) {
+        return Err(fail(StatusCode::BAD_REQUEST, "bad_host", "host.sessionId and host.kind (chat, bot_thread, project_thread, code) are required."));
+    }
+    let entry = registry
+        .get(&body.runtime_id)
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "runtime_unknown", "No such runtime."))?;
+    if entry.id == "allternit" {
+        return Err(fail(StatusCode::BAD_REQUEST, "runtime_is_assistant", "Allternit is the chat's own assistant, not a runtime card."));
+    }
+    check_host(db, &body.host.session_id, user)?;
+    let connect = connect_state(entry, registry, installed);
+    let now = now_iso();
+    let mut out: Option<Value> = None;
+    crate::code_session_status::update_bag(db, &body.host.session_id, |bag| {
+        let existing = sessions_of(bag)
+            .into_iter()
+            .filter(|r| r["runtimeId"] == entry.id.as_str() && r["owner"].as_str() == Some(user))
+            .filter(|r| r["host"]["sessionId"].as_str() == Some(body.host.session_id.as_str()))
+            .max_by(|a, b| a["lastActiveAt"].as_str().cmp(&b["lastActiveAt"].as_str()));
+        let (mut record, resumed) = match existing {
+            Some(mut record) => {
+                // Bring back: the refusal is checked again (installed since?).
+                let live = record["state"] == "live";
+                match &connect {
+                    Some(block) => {
+                        record["state"] = json!("connect");
+                        record["connect"] = block.clone();
+                    }
+                    None => {
+                        record["connect"] = Value::Null;
+                        if !live {
+                            record["state"] = json!("idle");
+                        }
+                    }
+                }
+                if let Some(cwd) = body.cwd.as_deref().filter(|c| !c.is_empty()) {
+                    record["banner"]["cwd"] = json!(cwd);
+                }
+                record["lastActiveAt"] = json!(now);
+                (record, true)
+            }
+            None => (new_record(user, entry, body, connect.clone(), &now), false),
+        };
+        anchor(bag, &mut record, &now);
+        put_record(bag, &record);
+        out = Some(json!({ "session": public_view(&record), "resumed": resumed }));
+        true
+    });
+    out.ok_or_else(|| fail(StatusCode::INTERNAL_SERVER_ERROR, "store_failed", "Could not save the runtime session."))
+}
+
+pub(crate) fn list_for_host(db: &DbHandle, user: &str, host: &str) -> Result<Value, Failure> {
+    check_host(db, host, user)?;
+    let bag = db
+        .get_session_metadata(host)
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let mut sessions: Vec<Value> = sessions_of(&bag)
+        .into_iter()
+        .filter(|r| r["owner"].as_str() == Some(user) && r["host"]["sessionId"].as_str() == Some(host))
+        .collect();
+    sessions.sort_by(|a, b| b["lastActiveAt"].as_str().cmp(&a["lastActiveAt"].as_str()));
+    Ok(json!({ "sessions": sessions.iter().map(public_view).collect::<Vec<_>>() }))
+}
+
+pub(crate) fn get_one(db: &DbHandle, user: &str, id: &str) -> Result<Value, Failure> {
+    with_record(db, user, id, |_, record| Ok(record.clone()))
+}
+
+pub(crate) fn set_look(db: &DbHandle, user: &str, id: &str, look: &str) -> Result<Value, Failure> {
+    with_record(db, user, id, |_, record| {
+        let allowed = record["looks"].as_array().is_some_and(|l| l.iter().any(|v| v == look));
+        if !allowed {
+            return Err(fail(StatusCode::UNPROCESSABLE_ENTITY, "look_not_available", "This runtime has no such look."));
+        }
+        record["look"] = json!(look);
+        Ok(json!({ "session": public_view(record) }))
+    })
+}
+
+/// Stop: the turn ends, the session goes idle and stays resumable.
+pub(crate) fn mark_stopped(db: &DbHandle, user: &str, id: &str) -> Result<Value, Failure> {
+    with_record(db, user, id, |_, record| {
+        if record["state"] != "connect" {
+            record["state"] = json!("idle");
+        }
+        record["resumable"] = json!(true);
+        record["seq"] = json!(record["seq"].as_u64().unwrap_or(0) + 1);
+        record["lastActiveAt"] = json!(now_iso());
+        Ok(json!({ "session": public_view(record) }))
+    })
+}
+
+/// Mark a turn started (state live). Fails while the card needs connecting.
+fn mark_live(db: &DbHandle, user: &str, id: &str) -> Result<Value, Failure> {
+    with_record(db, user, id, |_, record| {
+        if record["state"] == "connect" {
+            return Err((
+                StatusCode::CONFLICT,
+                json!({ "error": "runtime_needs_connect", "message": record["connect"]["message"], "session": public_view(record) }),
+            ));
+        }
+        record["state"] = json!("live");
+        record["resumable"] = json!(true);
+        record["seq"] = json!(record["seq"].as_u64().unwrap_or(0) + 1);
+        record["lastActiveAt"] = json!(now_iso());
+        Ok(record.clone())
+    })
+}
+
+/// A finished turn: back to idle (unless stop already did), error kept
+/// server-side, vendor info filled when known.
+fn mark_turn_done(db: &DbHandle, user: &str, id: &str, error: Option<String>, info: Option<Value>) {
+    let _ = with_record(db, user, id, |_, record| {
+        if record["state"] == "live" {
+            record["state"] = json!("idle");
+        }
+        record["seq"] = json!(record["seq"].as_u64().unwrap_or(0) + 1);
+        record["lastActiveAt"] = json!(now_iso());
+        record["lastError"] = error.map(Value::from).unwrap_or(Value::Null);
+        if let Some(info) = info {
+            apply_info(record, &info);
+        }
+        Ok(())
+    });
+}
+
+/// Fold gizzi `GET /runtime-session-info/:id` (`{vendorSessionId, version,
+/// model, plan, cwd}`, each null when unknown) into the record.
+fn apply_info(record: &mut Value, info: &Value) {
+    if let Some(v) = info["vendorSessionId"].as_str() {
+        record["vendorSessionId"] = json!(v);
+    }
+    for key in ["version", "model", "plan", "cwd"] {
+        if let Some(v) = info[key].as_str().filter(|v| !v.is_empty()) {
+            record["banner"][key] = json!(v);
+        }
+    }
+}
+
+// ─── Engine calls (gizzi; tests point `base` at a fake engine) ─────────────────
+
+async fn fetch_info(child: &str) -> Option<Value> {
+    let client = crate::agent_session_routes::gizzi_client(&HeaderMap::new());
+    let url = format!(
+        "{}/v1/runtime-session-info/{}",
+        crate::agent_session_routes::gizzi_base(),
+        urlencoding::encode(child)
+    );
+    let response = client.get(url).timeout(std::time::Duration::from_secs(2)).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.json::<Value>().await.ok()
+}
+
+/// The child gizzi session the CLI runs in: made on the first send with the
+/// runtime CLI's model and harness (as `create_session` does for a plain chat
+/// on a runtime), owned by the caller, tagged with the card id.
+async fn ensure_child(
+    db: &DbHandle,
+    user: &str,
+    record: &Value,
+    base: &str,
+    installed: impl Fn(&str) -> bool,
+) -> Result<String, Failure> {
+    if let Some(child) = record["sessionId"].as_str() {
+        return Ok(child.to_string());
+    }
+    let rs_id = record["id"].as_str().unwrap_or_default().to_string();
+    let runtime = record["runtimeId"].as_str().unwrap_or_default().to_string();
+    let registry = crate::cli_catalog::runtime_registry();
+    let metadata = json!({ "runtime": runtime });
+    let picked = bot_brain::plain_session_runtime(Some(&metadata), None, registry, installed)
+        .map_err(|(status, body)| (StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT), body))?
+        .ok_or_else(|| fail(StatusCode::UNPROCESSABLE_ENTITY, "runtime_unknown", "No such runtime."))?;
+    let (provider, model) = bot_brain::brain_model_pair(&picked.brain).unzip();
+    let turn_model = bot_brain::runtime_turn_model(&picked.runtime, provider.as_deref(), model.as_deref(), registry);
+    let mut payload = json!({ "title": record["name"], "surface": "chat" });
+    if let Some((tool, model)) = &turn_model {
+        payload["model"] = json!({ "providerID": tool, "modelID": model });
+        if let Some(harness) = crate::config::build_gizzi_harness_for_provider(tool) {
+            payload["harness"] = harness;
+        }
+    }
+    let mut headers = HeaderMap::new();
+    if let Some(cwd) = record["banner"]["cwd"].as_str().filter(|c| c.starts_with('/')) {
+        if let Ok(value) = axum::http::HeaderValue::from_str(cwd) {
+            headers.insert("x-gizzi-directory", value);
+        }
+    }
+    let client = crate::agent_session_routes::gizzi_client(&headers);
+    let url = format!("{base}/v1/session");
+    let created: Value = async {
+        let response = client.post(url).json(&payload).send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.json::<Value>().await.ok()
+    }
+    .await
+    .ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "runtime_engine_unreachable", "The runtime engine on this computer did not start a session."))?;
+    let child = created["id"]
+        .as_str()
+        .ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "runtime_engine_unreachable", "The runtime engine returned no session."))?
+        .to_string();
+    crate::project_session_routes::register_owner(db, &child, user)
+        .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "store_failed", "Could not record session ownership."))?;
+    let _ = db.set_session_metadata(
+        &child,
+        &json!({
+            "runtime": picked.runtime,
+            "botBrain": picked.brain,
+            "runtimeSessionOf": rs_id,
+            "hostSessionId": record["host"]["sessionId"],
+            "sessionMode": "regular",
+        }),
+    );
+    with_record(db, user, &rs_id, |_, r| {
+        r["sessionId"] = json!(child);
+        Ok(())
+    })?;
+    Ok(child)
+}
+
+/// Store the user's text in the HOST transcript as an ordinary user message
+/// (gizzi `noReply`: recorded, no model turn), tagged with the card. Returns
+/// the stored message id: clients swap their optimistic bubble for it, so a
+/// reload never shows the message twice and other devices see it.
+async fn store_host_message(base: &str, host: &str, text: &str, rs_id: &str) -> Result<String, Failure> {
+    let client = crate::agent_session_routes::gizzi_client(&HeaderMap::new());
+    let url = format!("{base}/v1/session/{}/message", urlencoding::encode(host));
+    let payload = json!({
+        "parts": [{ "type": "text", "text": text, "metadata": { "source": "runtime_session", "runtimeSessionId": rs_id } }],
+        "noReply": true,
+    });
+    let unreachable = || fail(StatusCode::BAD_GATEWAY, "host_message_not_stored", "The chat did not store the message.");
+    let response = client.post(url).json(&payload).send().await.map_err(|_| unreachable())?;
+    if !response.status().is_success() {
+        return Err(unreachable());
+    }
+    let message = response.json::<Value>().await.map_err(|_| unreachable())?;
+    message["info"]["id"].as_str().map(str::to_string).ok_or_else(unreachable)
+}
+
+/// `send` up to the turn: checks, the child session, the host user message,
+/// state live. Returns (live record, userMessageId, child session id).
+pub(crate) async fn send_core(
+    db: &DbHandle,
+    user: &str,
+    id: &str,
+    text: &str,
+    base: &str,
+    installed: impl Fn(&str) -> bool,
+) -> Result<(Value, String, String), Failure> {
+    if text.trim().is_empty() {
+        return Err(fail(StatusCode::BAD_REQUEST, "empty_text", "Nothing to send."));
+    }
+    let record = get_one(db, user, id)?;
+    if record["driver"] == "terminal" && record["terminalId"].is_string() {
+        // Terminal input while attached lands with the terminal driver (step 13).
+        return Err(fail(StatusCode::NOT_IMPLEMENTED, "terminal_driver_pending", "Sending to an attached terminal is not available yet."));
+    }
+    if record["state"] == "connect" {
+        return Err((
+            StatusCode::CONFLICT,
+            json!({ "error": "runtime_needs_connect", "message": record["connect"]["message"], "session": public_view(&record) }),
+        ));
+    }
+    let child = ensure_child(db, user, &record, base, installed).await?;
+    let host = record["host"]["sessionId"].as_str().unwrap_or_default().to_string();
+    let user_message_id = store_host_message(base, &host, text, id).await?;
+    let live = mark_live(db, user, id)?;
+    Ok((live, user_message_id, child))
+}
+
+// ─── Handlers ────────────────────────────────────────────────────────────────
+
+async fn create(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Json(body): Json<CreateBody>,
+) -> Response {
+    let db = state.db.clone();
+    let user_id = user.user_id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        create_or_resume(&db, &user_id, &body, crate::cli_catalog::runtime_registry(), bot_brain::tool_installed)
+    })
+    .await
+    .unwrap_or_else(|_| Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Create failed.")));
+    reply(result)
+}
+
+async fn list(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Query(query): Query<ListQuery>,
+) -> Response {
+    let Some(host) = query.host.filter(|h| !h.trim().is_empty()) else {
+        return reply(Err(fail(StatusCode::BAD_REQUEST, "host_required", "Pass ?host=<sessionId>.")));
+    };
+    reply(list_for_host(&state.db, &user.user_id, &host))
+}
+
+async fn read(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+) -> Response {
+    let record = match get_one(&state.db, &user.user_id, &id) {
+        Ok(record) => record,
+        Err(err) => return reply(Err(err)),
+    };
+    // Fill vendor session id and banner from the engine when the CLI ran.
+    if let Some(child) = record["sessionId"].as_str() {
+        if let Some(info) = fetch_info(child).await {
+            if let Ok(updated) = with_record(&state.db, &user.user_id, &id, |_, r| {
+                apply_info(r, &info);
+                Ok(r.clone())
+            }) {
+                return reply(Ok(json!({ "session": public_view(&updated) })));
+            }
+        }
+    }
+    reply(Ok(json!({ "session": public_view(&record) })))
+}
+
+async fn patch(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    Json(body): Json<PatchBody>,
+) -> Response {
+    let Some(look) = body.look else {
+        return reply(Err(fail(StatusCode::BAD_REQUEST, "nothing_to_change", "Send { look }.")));
+    };
+    reply(set_look(&state.db, &user.user_id, &id, &look))
+}
+
+async fn send(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    Json(body): Json<SendBody>,
+) -> Response {
+    let base = crate::agent_session_routes::gizzi_base();
+    let (live, user_message_id, child) =
+        match send_core(&state.db, &user.user_id, &id, &body.text, &base, bot_brain::tool_installed).await {
+            Ok(done) => done,
+            Err(err) => return reply(Err(err)),
+        };
+    let db = state.db.clone();
+    let user_id = user.user_id.clone();
+    let text = body.text;
+    tokio::spawn(async move {
+        let metadata = json!({ "runtimeSession": id });
+        let result = crate::agent_session_routes::send_session_turn(&db, &child, &text, &metadata, None).await;
+        let error = result.err();
+        if let Some(e) = &error {
+            warn!(runtime_session = %id, "runtime session turn failed: {e}");
+        }
+        let info = fetch_info(&child).await;
+        mark_turn_done(&db, &user_id, &id, error, info);
+    });
+    (StatusCode::ACCEPTED, Json(json!({ "session": public_view(&live), "userMessageId": user_message_id }))).into_response()
+}
+
+async fn stop(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+) -> Response {
+    let record = match get_one(&state.db, &user.user_id, &id) {
+        Ok(record) => record,
+        Err(err) => return reply(Err(err)),
+    };
+    if record["state"] == "live" {
+        if let Some(child) = record["sessionId"].as_str() {
+            if let Err(e) = crate::agent_session_routes::abort_automation_session(&state.db, child).await {
+                warn!(runtime_session = %id, "runtime session stop: {e}");
+            }
+        }
+    }
+    reply(mark_stopped(&state.db, &user.user_id, &id))
+}
+
+// ─── Tests ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn registry() -> &'static RuntimeRegistry {
+        crate::cli_catalog::runtime_registry()
+    }
+
+    fn body(runtime: &str, host: &str) -> CreateBody {
+        CreateBody {
+            runtime_id: runtime.into(),
+            host: HostRef { session_id: host.into(), kind: "chat".into() },
+            cwd: Some("~/allternit".into()),
+            driver: None,
+            terminal_id: None,
+        }
+    }
+
+    #[test]
+    fn runtime_sessions_create_twice_resumes() {
+        let db = DbHandle::new_memory().unwrap();
+        crate::project_session_routes::register_owner(&db, "ses_host", "u1").unwrap();
+        let first = create_or_resume(&db, "u1", &body("claude", "ses_host"), registry(), |_| true).unwrap();
+        assert_eq!(first["resumed"], false);
+        assert_eq!(first["session"]["state"], "idle");
+        assert_eq!(first["session"]["resume"], "native");
+        assert_eq!(first["session"]["anchorSeq"], 1);
+        assert!(first["session"].get("owner").is_none());
+        let second = create_or_resume(&db, "u1", &body("claude", "ses_host"), registry(), |_| true).unwrap();
+        assert_eq!(second["resumed"], true);
+        assert_eq!(second["session"]["id"], first["session"]["id"]);
+        assert_eq!(second["session"]["anchorSeq"], 2);
+        // One anchor per (host, runtime session), moved to the end.
+        let bag = db.get_session_metadata("ses_host").unwrap().unwrap();
+        let cards = bag[BAG_CARDS].as_array().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["type"], "runtime_card");
+        assert_eq!(cards[0]["runtimeSessionId"], first["session"]["id"]);
+        assert_eq!(cards[0]["anchorSeq"], 2);
+        let listed = list_for_host(&db, "u1", "ses_host").unwrap();
+        assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
+        // Another user can neither list the host nor read the card.
+        assert_eq!(list_for_host(&db, "u2", "ses_host").unwrap_err().0, StatusCode::NOT_FOUND);
+        let id = first["session"]["id"].as_str().unwrap();
+        assert_eq!(get_one(&db, "u2", id).unwrap_err().0, StatusCode::NOT_FOUND);
+        assert_eq!(get_one(&db, "u1", id).unwrap()["id"], id);
+    }
+
+    #[test]
+    fn runtime_sessions_not_installed_is_connect_200() {
+        let db = DbHandle::new_memory().unwrap();
+        let out = create_or_resume(&db, "u1", &body("claude", "ses_h2"), registry(), |_| false).unwrap();
+        let session = &out["session"];
+        assert_eq!(session["state"], "connect");
+        assert_eq!(session["connect"]["reason"], "not_installed");
+        assert_eq!(session["connect"]["action"]["kind"], "install");
+        assert_eq!(session["resumable"], false);
+        // Installed later: bringing it back clears the connect state.
+        let back = create_or_resume(&db, "u1", &body("claude", "ses_h2"), registry(), |_| true).unwrap();
+        assert_eq!(back["resumed"], true);
+        assert_eq!(back["session"]["state"], "idle");
+        assert!(back["session"]["connect"].is_null());
+    }
+
+    #[test]
+    fn runtime_sessions_stop_stays_resumable() {
+        let db = DbHandle::new_memory().unwrap();
+        let out = create_or_resume(&db, "u1", &body("claude", "ses_h3"), registry(), |_| true).unwrap();
+        let id = out["session"]["id"].as_str().unwrap().to_string();
+        let live = mark_live(&db, "u1", &id).unwrap();
+        assert_eq!(live["state"], "live");
+        let stopped = mark_stopped(&db, "u1", &id).unwrap();
+        assert_eq!(stopped["session"]["state"], "idle");
+        assert_eq!(stopped["session"]["resumable"], true);
+        assert!(get_one(&db, "u1", &id).is_ok(), "stop never removes the session");
+        assert_eq!(mark_stopped(&db, "u2", &id).unwrap_err().0, StatusCode::NOT_FOUND);
+    }
+
+    /// A fake gizzi engine (the network edge): session create, message post
+    /// (stored per session) and transcript read.
+    async fn fake_engine() -> (String, std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>) {
+        use axum::extract::{Path as P, State as S};
+        type Log = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+        let log: Log = Default::default();
+        let app = Router::new()
+            .route("/v1/session", axum::routing::post(|| async { Json(json!({ "id": "ses_child" })) }))
+            .route(
+                "/v1/session/:id/message",
+                axum::routing::post(|S(log): S<Log>, P(id): P<String>, Json(body): Json<Value>| async move {
+                    let mut log = log.lock().unwrap();
+                    let msg_id = format!("msg_{}", log.len() + 1);
+                    log.push((id, json!({ "info": { "id": msg_id, "role": "user" }, "parts": body["parts"], "noReply": body["noReply"] })));
+                    Json(log.last().unwrap().1.clone())
+                })
+                .get(|S(log): S<Log>, P(id): P<String>| async move {
+                    let log = log.lock().unwrap();
+                    Json(Value::Array(log.iter().filter(|(s, _)| *s == id).map(|(_, m)| m.clone()).collect()))
+                }),
+            )
+            .with_state(log.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}"), log)
+    }
+
+    #[tokio::test]
+    async fn runtime_sessions_send_stores_one_user_message_in_host() {
+        let db = DbHandle::new_memory().unwrap();
+        let out = create_or_resume(&db, "u1", &body("claude", "ses_h5"), registry(), |_| true).unwrap();
+        let id = out["session"]["id"].as_str().unwrap().to_string();
+        let (base, _log) = fake_engine().await;
+        let (live, user_message_id, child) = send_core(&db, "u1", &id, "fix the bot header", &base, |_| true).await.unwrap();
+        assert_eq!(live["state"], "live");
+        assert_eq!(child, "ses_child");
+        // The host transcript, read back from the engine: exactly one user message, the one returned.
+        let transcript: Value = reqwest::get(format!("{base}/v1/session/ses_h5/message")).await.unwrap().json().await.unwrap();
+        let messages = transcript.as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["info"]["role"], "user");
+        assert_eq!(messages[0]["info"]["id"], user_message_id.as_str());
+        assert_eq!(messages[0]["parts"][0]["text"], "fix the bot header");
+        assert_eq!(messages[0]["noReply"], true, "stored without a model turn on the host");
+        assert_eq!(get_one(&db, "u1", &id).unwrap()["sessionId"], "ses_child");
+        // A card waiting on connect stores nothing.
+        let waiting = create_or_resume(&db, "u1", &body("codex", "ses_h5"), registry(), |_| false).unwrap();
+        let waiting_id = waiting["session"]["id"].as_str().unwrap();
+        let refused = send_core(&db, "u1", waiting_id, "hi", &base, |_| false).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::CONFLICT);
+        let transcript: Value = reqwest::get(format!("{base}/v1/session/ses_h5/message")).await.unwrap().json().await.unwrap();
+        assert_eq!(transcript.as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn runtime_sessions_look_and_resume_modes() {
+        let db = DbHandle::new_memory().unwrap();
+        let out = create_or_resume(&db, "u1", &body("claude", "ses_h4"), registry(), |_| true).unwrap();
+        let id = out["session"]["id"].as_str().unwrap();
+        assert_eq!(set_look(&db, "u1", id, "launch").unwrap_err().0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(set_look(&db, "u1", id, "terminal").unwrap()["session"]["look"], "terminal");
+        assert_eq!(resume_mode(registry().get("kimi").unwrap()), "acp_load");
+        assert_eq!(resume_mode(registry().get("gemini-cli").unwrap()), "none");
+        assert!(create_or_resume(&db, "u1", &body("allternit", "ses_h4"), registry(), |_| true).is_err());
+    }
+}

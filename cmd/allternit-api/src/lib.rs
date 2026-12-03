@@ -441,6 +441,7 @@ pub mod provider_routes;
 pub mod cli_catalog;
 pub mod picker_catalog;
 pub mod runtime_live;
+pub mod runtime_sessions;
 pub mod model_thinking;
 pub mod cli_tools;
 /// The `allternit-brain-runner` program (runs in a person's runner box).

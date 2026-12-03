@@ -1472,6 +1472,7 @@ async fn create_session(
     if let Some(metadata) = body.metadata {
         let mut bag = metadata.as_object().cloned().unwrap_or_default();
         crate::code_session_status::strip_server_owned(&mut bag);
+        for key in crate::runtime_sessions::SERVER_OWNED_BAG_KEYS { bag.remove(key); }
         if let Some(ref agent_id) = body.agent_id {
             bag.entry("agentId".to_string())
                 .or_insert_with(|| json!(agent_id));
@@ -1589,6 +1590,8 @@ async fn update_session(
                     // Membership moves require explicit attach/detach, never
                     // an incidental full metadata-bag PATCH from an old client.
                     for key in ["projectId", "project_id", "backendProjectId", "threadId"] { object.remove(key); }
+                    // Runtime cards and their anchors are server-owned (runtime_sessions.rs).
+                    for key in crate::runtime_sessions::SERVER_OWNED_BAG_KEYS { object.remove(key); }
                     let had_brain = object.contains_key("botBrain");
                     crate::code_session_status::update_bag(&state.db, &session.id, |bag| {
                         for (key, value) in object {
