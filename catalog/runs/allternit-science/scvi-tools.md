@@ -1,0 +1,18 @@
+---
+plugin: allternit-science
+skill: scvi-tools
+date: 2026-12-03
+brain: pending
+gizzi: pending
+verdict: pending
+status: pending
+---
+
+## Prompt
+Pending (plan step 12).
+
+## Output
+Pending.
+
+## Verdict
+Pending.

@@ -1,0 +1,13 @@
+Allternit Science plugin
+Adapted from Anthropic's bio-research plugin, Apache-2.0. See LICENSE.
+
+Changes: skills rewritten for Gizzi in the Allternit voice (inputs, steps,
+output format, rules), with a draft-for-review line and rules against
+invented data, citations and clinical advice. Scripts and references were
+kept; mentions of the original assistant and product names were replaced.
+Added one command per skill and an adapted start command. The upstream
+.mcp.json was dropped: its servers (PubMed, BioRender, bioRxiv,
+ClinicalTrials, ChEMBL, Synapse, Wiley, Owkin, Open Targets, Benchling) are
+not in the Allternit directory, so none are bundled. Skills search PubMed
+and bioRxiv on the web instead. Each skill folder keeps its own Apache-2.0
+LICENSE.txt.

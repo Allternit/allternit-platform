@@ -1,0 +1,16 @@
+{
+  "id": "allternit-science",
+  "name": "allternit-science",
+  "displayName": "Science",
+  "description": "Life-science analysis and strategy: single-cell RNA-seq QC, scvi-tools models, nf-core pipelines, lab instrument data to Allotrope, and research problem selection. Drafts for review, not advice.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit, adapted from Anthropic (Apache-2.0)"
+  },
+  "licence": "Apache-2.0",
+  "origin": "adapted",
+  "defaultOn": true,
+  "category": "science",
+  "keywords": ["science", "bioinformatics", "single-cell", "nextflow", "scvi-tools", "allotrope"],
+  "reviewGate": false
+}
