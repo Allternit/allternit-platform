@@ -91,6 +91,8 @@ export interface RuntimeSessionRecord {
   resumable?: boolean
   vendorSessionId?: string | null
   lastActiveAt?: string
+  /** Counts anchor writes; a card part below it is an earlier anchor. */
+  anchorSeq?: number
 }
 
 export interface RuntimeSessionItem {
@@ -134,6 +136,24 @@ export function formatRuntimeCard(session: RuntimeSessionRecord, items?: Runtime
   const body = session.state === 'connect' ? [session.connect?.message ?? 'Not connected.'] : lastCardLines(items)
   const age = agoLabel(session.lastActiveAt)
   return [`${session.name} · MCP App · ${session.state}${age ? ` · ${age}` : ''}`, ...body.map(l => `  ${l}`), `  ${keys}`].join('\n')
+}
+
+/** An earlier anchor of the same session: one collapsed line. */
+export function formatCollapsedRuntimeCard(name: string, state: string): string {
+  return `${name} · MCP App · ${state} · moved below`
+}
+
+/** A `runtime_card` transcript part (contract D-g); the API merges these into the message list. */
+export interface RuntimeCardPart {
+  type: 'runtime_card'
+  runtimeSessionId: string
+  anchoredAt?: string
+  anchorSeq?: number
+}
+
+export function isRuntimeCardPart(p: unknown): p is RuntimeCardPart {
+  const x = p as { type?: unknown; runtimeSessionId?: unknown } | null
+  return !!x && x.type === 'runtime_card' && typeof x.runtimeSessionId === 'string'
 }
 
 /**
