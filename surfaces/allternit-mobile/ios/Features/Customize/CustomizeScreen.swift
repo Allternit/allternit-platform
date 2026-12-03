@@ -59,6 +59,18 @@ struct CustomizeScreen: View {
     /// A curated collection opened from the connectors hero.
     @State private var collection: String? = nil
     @Namespace private var tabNS
+    /// The tab row is pinned under the docked title right now (A).
+    @State private var tabsPinned = false
+    /// A tab was picked while pinned: the page keeps room to stay pinned.
+    @State private var pinnedPick = false
+    /// Bumped to scroll back to the tab row's rest spot.
+    @State private var pinJump = 0
+    /// Connectors: All · Sign in · Runs on your computer (F).
+    @State private var connectorChip: ConnectorChip = .all
+    @State private var localServers: [McpServer]? = nil
+    @State private var localFailure: SettingsLoadFailure? = nil
+    private static let tabsAnchor = "catalog-tabs"
+    private static let bottomAnchor = "catalog-bottom"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum CustomizeSection: String, CaseIterable {
@@ -153,8 +165,13 @@ struct CustomizeScreen: View {
                                           message: "Skills, connectors and plugins belong to your account.",
                                           actionTitle: "Sign in", action: { auth.isPresentingAuth = true })
                     } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            header
+                        // The tab row pins under the docked title (A); picking
+                        // a tab while pinned shows it from its start, still pinned.
+                        ScrollViewReader { proxy in
+                        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            Color.clear.frame(height: 0).id(Self.tabsAnchor).pinnedRowRest()
+                            Section {
+                            VStack(alignment: .leading, spacing: 0) {
                             Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
                             if let note = connect.note {
                                 HStack(spacing: 12) {
@@ -170,6 +187,30 @@ struct CustomizeScreen: View {
                                 .padding(.vertical, 8)
                             }
                             landing.padding(.top, 20)
+                            }
+                            .frame(minHeight: pinnedPick ? PinnedRow.pickedMinHeight : 0, alignment: .top)
+                            .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id(Self.bottomAnchor) }
+                            } header: {
+                                header
+                                    .background(Color("BgPrimary").padding(.horizontal, -14))
+                                    .pinnedRowHeader()
+                            }
+                        }
+                        .onPinnedRowChange($tabsPinned)
+                        .onChange(of: pinJump) { _, _ in
+                            proxy.scrollTo(Self.tabsAnchor, anchor: .top)
+                        }
+                        #if DEBUG
+                        // `-customize-pin-demo` (DEBUG only): scroll down so the
+                        // tab row pins, then pick the next tab, for screenshots.
+                        .task {
+                            guard launchArgumentEnabled("customize-pin-demo") else { return }
+                            try? await Task.sleep(for: .seconds(6))
+                            withAnimation { proxy.scrollTo(Self.bottomAnchor, anchor: .bottom) }
+                            try? await Task.sleep(for: .seconds(6))
+                            selectTab(.plugins)
+                        }
+                        #endif
                         }
                     }
                 }
@@ -302,6 +343,21 @@ struct CustomizeScreen: View {
                 section = pick
             }
             if launchArgumentEnabled("customize-discover") { scope = .discover }
+            // `-customize-tab <all|connectors|mcp|commands|cliTools|webhooks|…>` (DEBUG only).
+            if let raw = UserDefaults.standard.string(forKey: "customize-tab"), let pick = CatalogTab(rawValue: raw) {
+                selectTab(pick)
+            }
+            // `-customize-chip <All|Sign in|Runs on your computer>` (DEBUG only).
+            if let raw = UserDefaults.standard.string(forKey: "customize-chip"), let pick = ConnectorChip(rawValue: raw) {
+                connectorChip = pick
+            }
+            // `-customize-mcp-apps` (DEBUG only): opens MCP Apps.
+            if launchArgumentEnabled("customize-mcp-apps") {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1))
+                    path.append(MoreSection.mcpApps)
+                }
+            }
         }
         #endif
     }
@@ -427,7 +483,7 @@ struct CustomizeScreen: View {
             items: [.init(id: Scope.yours, title: "Yours"), .init(id: Scope.discover, title: "Discover")],
             selection: Binding(
                 get: { effectiveScope },
-                set: { scope = $0; showAll = false; collection = nil }
+                set: { scope = $0; showAll = false; collection = nil; keepPinned() }
             )
         )
     }
@@ -438,11 +494,24 @@ struct CustomizeScreen: View {
         Haptics.selection()
         withAnimation(reduceMotion ? nil : PolishTokens.base) { tab = next }
         if let s = next.section { select(s) }
+        keepPinned()
         scope = nil
         showAll = false
         collection = nil
         query = ""
         category = nil
+    }
+
+    /// Picked while pinned: jump to the new tab's start, row still pinned.
+    private func keepPinned() {
+        pinnedPick = tabsPinned
+        guard tabsPinned else { return }
+        // After the new tab's first layout (its room included), or the
+        // scroll lands before the page is tall enough to keep the row pinned.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            pinJump += 1
+        }
     }
 
     private func select(_ next: CustomizeSection) {
@@ -469,18 +538,32 @@ struct CustomizeScreen: View {
     @ViewBuilder
     private var landing: some View {
         if showsHero, let hero = tab.hero {
-            CatalogTabHero(suffix: hero.suffix, title: hero.title, line: hero.line, tiles: hero.tiles)
+            CatalogTabHero(suffix: hero.suffix, title: hero.title, line: hero.line,
+                           spots: spots(for: tab), fallback: fallbackScene(for: tab))
                 .padding(.bottom, 28)
         }
         switch tab {
-        case .connectors, .skills, .plugins:
+        case .connectors:
+            connectorChips.padding(.bottom, 16)
+            if connectorChip == .local {
+                localServersList(limit: nil)
+            } else {
+                sectionLanding
+                if connectorChip == .all, !(localServers ?? []).isEmpty {
+                    localServersList(limit: 3).padding(.top, 28)
+                }
+            }
+        case .skills, .plugins:
             sectionLanding
         case .all:
             allLanding
         case .mcp:
             doors([
                 Door(title: "MCP Apps", detail: "Servers that bring an app with its own screen.", icon: "cpu") { path.append(MoreSection.mcpApps) },
-                Door(title: "MCP servers", detail: "Servers that give Gizzi new tools, like docs search, repos or a browser.", icon: "cpu") { path.append(MoreSection.mcps) },
+                Door(title: "MCP servers", detail: "Tools-only servers now live in Connectors › Runs on your computer.", icon: "cpu") {
+                    selectTab(.connectors)
+                    connectorChip = .local
+                },
             ])
         case .commands, .cliTools:
             computerList(tab)
@@ -513,6 +596,196 @@ struct CustomizeScreen: View {
             if !shown.isEmpty {
                 landingSection(kind.label, onShowAll: { selectTab(CatalogTab(section: kind)) }) {
                     itemCollection(Array(shown.sorted { $0.enabled && !$1.enabled }.prefix(4)), in: kind)
+                }
+            }
+        }
+    }
+
+    // MARK: - Hero spotlight (E)
+
+    /// The featured items for a tab, from the catalogs already on the phone.
+    private func spots(for which: CatalogTab) -> [CatalogSpot] {
+        switch which {
+        case .connectors:
+            return (items[.connectors] ?? []).sorted { $0.enabled && !$1.enabled }.prefix(6).map { item in
+                let logo = CatalogSpot.Icon.app(id: item.id, name: item.name, url: item.connector.map { DirectoryEntry(connector: $0).site } ?? nil)
+                return CatalogSpot(id: "c-\(item.id)", kind: "Connector", name: item.name,
+                                   line: item.description.isEmpty ? "Gizzi can read and act in it for you." : item.description,
+                                   icon: logo, scene: .connector(logo: logo), action: { open(item) })
+            }
+        case .mcp:
+            let picks = ["canva", "asana", "box", "calendly", "clickup", "airtable"]
+            return picks.compactMap { id in McpOfficialServers.servers.first { $0.id == id } }.map { server in
+                let logo = CatalogSpot.Icon.app(id: server.id, name: server.name, url: server.url)
+                return CatalogSpot(id: "m-\(server.id)", kind: "MCP server", name: server.name,
+                                   line: "\(server.category). Opens in the chat once you add it.",
+                                   icon: logo, scene: .mcpApp(logo: logo, category: server.category),
+                                   action: { path.append(MoreSection.mcpApps) })
+            }
+        case .skills:
+            return SkillCatalog.entries.prefix(6).map { entry in
+                CatalogSpot(id: "s-\(entry.id)", kind: "Skill", name: entry.name, line: entry.description,
+                            icon: .text("MD"), scene: .skill(slug: entry.id, description: entry.description),
+                            action: { open(CustomizeItem(catalog: entry)) })
+            }
+        case .plugins:
+            let kinds: [String: ArtifactStudioKind] = ["allternit-office-word": .docs, "allternit-office-excel": .sheets,
+                                                       "allternit-office-powerpoint": .slides]
+            return FeaturePlugins.all.filter { FeaturePluginMark.has($0.id) }.map { plugin in
+                let item = items[.plugins]?.first { $0.id == plugin.id }
+                return CatalogSpot(id: "p-\(plugin.id)", kind: "Plugin", name: plugin.name, line: plugin.description,
+                                   icon: .plugin(plugin.id), scene: kinds[plugin.id].map { .office($0) } ?? .chrome,
+                                   action: item.map { found -> () -> Void in { open(found) } })
+            }
+        case .commands:
+            let mine = (computerEntries[.commands] ?? []).map { ($0.name.trimmingCharacters(in: CharacterSet(charactersIn: "/")), $0.description) }
+            var list = OfficialCommands.all.map { c in
+                CatalogSpot(id: "o-\(c.trigger)", kind: "Command", name: "/\(c.trigger)", line: c.description,
+                            icon: .text("/"), scene: .cover(file: c.cover, word: c.word, kind: "Command"))
+            }
+            if let first = mine.first {
+                list.append(CatalogSpot(id: "y-\(first.0)", kind: "Your command", name: "/\(first.0)", line: first.1,
+                                        icon: .text("/"), scene: .slash(triggers: mine, picked: first.0)))
+            }
+            return list
+        case .cliTools:
+            return (computerEntries[.cliTools] ?? []).prefix(6).map { entry in
+                CatalogSpot(id: "t-\(entry.id)", kind: "CLI tool", name: entry.name, line: entry.description,
+                            icon: .ph("terminal"), scene: .cli(name: entry.name))
+            }
+        case .all:
+            return [CatalogTab.connectors, .mcp, .skills, .plugins, .commands].compactMap { spots(for: $0).first }
+        case .webhooks, .sources, .publish:
+            return []
+        }
+    }
+
+    /// The scene a tab shows before it has a featured item.
+    private func fallbackScene(for which: CatalogTab) -> CatalogSpot.Scene? {
+        switch which {
+        case .webhooks: return .webhook
+        case .connectors, .all: return .connector(logo: .ph("plugs-connected"))
+        case .cliTools: return .cli(name: nil)
+        case .commands: return .slash(triggers: OfficialCommands.all.map { ($0.trigger, $0.description) }, picked: "review")
+        default: return nil
+        }
+    }
+
+    // MARK: - Connectors chips (F)
+
+    /// All · Sign in · Runs on your computer. Sign in is the connectors you
+    /// sign in to; Runs on your computer is the tools-only MCP servers (the
+    /// list that was More › MCP servers, which still opens their full page).
+    enum ConnectorChip: String, CaseIterable, Hashable {
+        case all = "All", signIn = "Sign in", local = "Runs on your computer"
+    }
+
+    private var connectorChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(ConnectorChip.allCases, id: \.self) { chip in
+                    let on = chip == connectorChip
+                    Button {
+                        Haptics.selection()
+                        connectorChip = chip
+                    } label: {
+                        Text(chip.rawValue)
+                            .font(.system(size: 13, weight: on ? .medium : .regular))
+                            .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 30)
+                            .background(Capsule().fill(on ? Color("FillNeutral") : .clear))
+                            .overlay(Capsule().stroke(Color("BorderSubtle"), lineWidth: on ? 0 : 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                }
+            }
+        }
+        .task(id: tab) {
+            guard tab == .connectors, localServers == nil else { return }
+            await loadLocalServers()
+        }
+    }
+
+    private func loadLocalServers() async {
+        localFailure = nil
+        do {
+            localServers = try await McpServersClient.shared.scan()
+        } catch is CancellationError {
+        } catch {
+            localServers = []
+            localFailure = SettingsLoadFailure.from(error)
+        }
+    }
+
+    /// The tools-only MCP servers on the computer; tapping one (or Manage)
+    /// opens the full MCP servers page with its switches and Add.
+    @ViewBuilder
+    private func localServersList(limit: Int?) -> some View {
+        let all = localServers ?? []
+        let shown = limit.map { Array(all.prefix($0)) } ?? all
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Runs on your computer")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Color("TextPrimary"))
+                Spacer()
+                Button(limit != nil && all.count > (limit ?? 0) ? "Show all" : "Manage") {
+                    if limit != nil && all.count > (limit ?? 0) { connectorChip = .local } else { path.append(MoreSection.mcps) }
+                }
+                .font(.system(size: 13))
+                .foregroundColor(Color("TextSecondary"))
+            }
+            Text("MCP servers that give Gizzi new tools, like docs search, repos or a browser. They run on your computer, so there is no sign-in.")
+                .font(.system(size: 12.5))
+                .foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+            if localServers == nil {
+                PolishCardSkeletons(count: 2)
+            } else if let failure = localFailure, all.isEmpty {
+                SettingsFailureView(failure: failure, subject: "your MCP servers") {
+                    Task { await loadLocalServers() }
+                }
+            } else if all.isEmpty {
+                Text("No MCP servers on this computer yet. Add one from Manage.")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextSecondary"))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color("BorderSubtle"), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(shown.enumerated()), id: \.element.id) { index, server in
+                        if index > 0 { Rectangle().fill(Color("BorderSubtle")).frame(height: 1) }
+                        Button { path.append(MoreSection.mcps) } label: {
+                            HStack(spacing: 12) {
+                                PhIcon("cpu", size: 16)
+                                    .foregroundColor(Color("TextSecondary"))
+                                    .frame(width: 36, height: 36)
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(server.name)
+                                        .font(.system(size: 14))
+                                        .foregroundColor(Color("TextPrimary"))
+                                        .lineLimit(1)
+                                    Text(server.userDescription ?? server.url ?? server.command ?? "Local server")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(Color("TextTertiary"))
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(Color("TextTertiary"))
+                            }
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens your MCP servers")
+                    }
                 }
             }
         }
@@ -978,6 +1251,8 @@ struct CustomizeScreen: View {
     private func itemLogo(_ item: CustomizeItem, kind: CustomizeSection, size: CGFloat) -> some View {
         if let connector = item.connector {
             AppLogoView(id: item.id, name: item.name, url: DirectoryEntry(connector: connector).site, size: size)
+        } else if FeaturePluginMark.has(item.id) {
+            FeaturePluginMark(id: item.id, size: size)
         } else {
             PhIcon(kind.icon, size: 16)
                 .foregroundColor(Color("TextSecondary"))
@@ -1003,6 +1278,8 @@ struct CustomizeScreen: View {
             logo: {
                 if let connector = item.connector {
                     AppLogoView(id: item.id, name: item.name, url: DirectoryEntry(connector: connector).site, size: tileHeight > 100 ? 56 : 36)
+                } else if FeaturePluginMark.has(item.id) {
+                    FeaturePluginMark(id: item.id, size: tileHeight > 100 ? 56 : 40)
                 } else {
                     PhIcon((kind ?? section).icon, size: tileHeight > 100 ? 56 : 36).foregroundColor(Color("TextSecondary"))
                 }
@@ -1018,10 +1295,14 @@ struct CustomizeScreen: View {
     /// InstalledRow: glyph, name, "from author · description", ⋯, switch.
     private func installedRow(_ item: CustomizeItem) -> some View {
         HStack(spacing: 12) {
-            PhIcon(section.icon, size: 16)
-                .foregroundColor(Color("TextSecondary"))
-                .frame(width: 36, height: 36)
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+            if FeaturePluginMark.has(item.id) {
+                FeaturePluginMark(id: item.id, size: 36)
+            } else {
+                PhIcon(section.icon, size: 16)
+                    .foregroundColor(Color("TextSecondary"))
+                    .frame(width: 36, height: 36)
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+            }
             Button(action: { open(item) }) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name)

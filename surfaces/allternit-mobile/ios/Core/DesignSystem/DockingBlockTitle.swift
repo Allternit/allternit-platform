@@ -1166,3 +1166,66 @@ private struct DockListStyle: ViewModifier {
         }
     }
 }
+
+// MARK: - Pinned tab row (Catalog tabs, Projects scope)
+
+/// A tab row in a `LazyVStack(pinnedViews: [.sectionHeaders])` section header
+/// pins under the docked title once the page scrolls past it (the MCP Apps
+/// pattern). These keys tell the screen whether it is pinned right now: the
+/// row's rest spot (a zero-height view just above the section) against the
+/// header's drawn top. Picking a tab while pinned scrolls back to the rest
+/// spot so the new tab shows from its start with the row still pinned.
+private struct PinRestTopKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
+}
+
+private struct PinHeaderTopKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
+}
+
+extension View {
+    /// Marks the spot the pinned row rests in (put it right above the section).
+    func pinnedRowRest() -> some View {
+        background(GeometryReader { g in
+            Color.clear.preference(key: PinRestTopKey.self, value: g.frame(in: .global).minY)
+        })
+    }
+
+    /// Marks the pinned section header itself.
+    func pinnedRowHeader() -> some View {
+        background(GeometryReader { g in
+            Color.clear.preference(key: PinHeaderTopKey.self, value: g.frame(in: .global).minY)
+        })
+    }
+
+    /// Reports whether the row is pinned (the header drawn below its rest spot).
+    func onPinnedRowChange(_ pinned: Binding<Bool>) -> some View {
+        modifier(PinnedRowWatch(pinned: pinned))
+    }
+}
+
+private struct PinnedRowWatch: ViewModifier {
+    @Binding var pinned: Bool
+    @State private var rest: CGFloat?
+    @State private var header: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .onPreferenceChange(PinRestTopKey.self) { rest = $0; update() }
+            .onPreferenceChange(PinHeaderTopKey.self) { header = $0; update() }
+    }
+
+    private func update() {
+        guard let rest, let header else { return }
+        let now = header > rest + 1
+        if now != pinned { pinned = now }
+    }
+}
+
+/// Enough room under a tab picked while pinned for the row to stay pinned
+/// when that tab is short (a page's worth; the docking room covers the rest).
+enum PinnedRow {
+    static let pickedMinHeight: CGFloat = 900
+}

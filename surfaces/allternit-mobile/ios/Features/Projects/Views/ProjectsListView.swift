@@ -34,6 +34,9 @@ struct ProjectsListView: View {
     @State private var visibilityOverride: [String: ProjectVisibility] = [:]
     @State private var visibilityMessage: [String: String] = [:]
     @State private var sharedSummary: SharedProjectSummary? = nil
+    /// The scope row is pinned under the docked title; a pick there keeps room to stay pinned.
+    @State private var scopePinned = false
+    @State private var pinnedPick = false
     @State private var showArchived = false
     @State private var detailProject: CoworkProject? = nil
     @State private var codeDetail: WorkspaceLibraryProject? = nil
@@ -400,7 +403,37 @@ struct ProjectsListView: View {
             .padding(.bottom, 8)
         }
         errors
-        scopePicker
+        // The scope row pins under the docked title (A), like the Catalog tabs.
+        ScrollViewReader { proxy in
+        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+            Color.clear.frame(height: 0).id(Self.scopeAnchor).pinnedRowRest()
+            Section {
+                VStack(alignment: .leading, spacing: 16) { scopeBody(projects) }
+                    .frame(minHeight: pinnedPick ? PinnedRow.pickedMinHeight : 0, alignment: .top)
+            } header: {
+                scopePicker
+                    .padding(.vertical, 6)
+                    .background(Color("BgPrimary").padding(.horizontal, -14))
+                    .pinnedRowHeader()
+            }
+        }
+        .onPinnedRowChange($scopePinned)
+        .onChange(of: scope) { _, _ in
+            pinnedPick = scopePinned
+            if scopePinned {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(120))
+                    proxy.scrollTo(Self.scopeAnchor, anchor: .top)
+                }
+            }
+        }
+        }
+    }
+
+    private static let scopeAnchor = "projects-scope"
+
+    @ViewBuilder
+    private func scopeBody(_ projects: [LibraryProject]) -> some View {
         if scope == .org && orgList?.noOrg == false {
             orgContent
         } else if projectStore.isLoading && allProjects.isEmpty {
@@ -481,6 +514,10 @@ struct ProjectsListView: View {
     private func loadOrg() async {
         orgList = try? await AccountProjectsClient.shared.listOrg()
         if orgList?.noOrg != false { scope = .mine }
+        #if DEBUG
+        // `-projects-scope-org` (DEBUG only): land on Organization when there is one.
+        if launchArgumentEnabled("projects-scope-org"), orgList?.noOrg == false { scope = .org }
+        #endif
     }
 
     private func makeCopy(_ shared: SharedProjectSummary) async throws {
@@ -503,7 +540,6 @@ struct ProjectsListView: View {
                 ForEach(Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
-            .padding(.bottom, 8)
         }
     }
 
@@ -513,31 +549,28 @@ struct ProjectsListView: View {
             let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             return q.isEmpty || row.title.lowercased().contains(q)
         }
+        SectionLabel("Organization · \(rows.count) shared") { EmptyView() }
         if rows.isEmpty {
-            Text("Nothing is shared with your organization yet.")
-                .font(.system(size: 13))
-                .foregroundColor(Color("TextTertiary"))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 40)
+            // Same empty state as Your projects (B).
+            if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                EmptyBox(title: "Nothing shared yet",
+                         line: "To share one, open a project and set its Visibility to Organization.",
+                         art: .sheets)
+            } else {
+                Text("No shared projects match your search.")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextTertiary"))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
+            }
         } else {
-            LazyVStack(spacing: 8) {
+            let columns = layout == .list ? [GridItem(.flexible())]
+                : [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+            LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(rows) { row in
-                    Button { Haptics.light(); sharedSummary = row } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.title).font(.subheadline.weight(.semibold))
-                                .foregroundColor(Color("TextPrimary")).lineLimit(1)
-                            Text("Shared by \(row.ownerName ?? "a teammate")").font(.footnote)
-                                .foregroundColor(Color("TextSecondary")).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12).padding(.vertical, 10)
-                        .frame(minHeight: 60)
-                        .background(Color("BgPanel"))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
-                        .contentShape(Rectangle())
+                    OrgProjectCard(project: row, list: layout == .list) {
+                        Haptics.light(); sharedSummary = row
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -959,6 +992,78 @@ private struct ProjectOverviewCard<Menu: View>: View {
 // MARK: - Shared project summary (G6)
 
 /// Read-only summary of a project shared by the organization, with "Make a copy".
+/// An organization project, drawn like a project card (B): the folder cover
+/// on the neutral band, then title, "Shared by", and the description.
+private struct OrgProjectCard: View {
+    let project: SharedProjectSummary
+    var list = false
+    let onOpen: () -> Void
+
+    private var owner: String { project.ownerName ?? "a teammate" }
+
+    var body: some View {
+        Button(action: onOpen) {
+            Group {
+                if list {
+                    HStack(spacing: 12) {
+                        cover(width: 52)
+                            .frame(width: 64, height: 64)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))
+                        copy
+                    }
+                    .padding(10)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        cover(width: 84)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 112)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))
+                        copy
+                    }
+                    .padding(10)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(project.title), shared by \(owner)")
+        .accessibilityHint("Opens the shared project")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func cover(width: CGFloat) -> some View {
+        FolderCoverView(title: project.title, mode: "chat", appearance: nil, width: width, flat: true)
+            .accessibilityHidden(true)
+    }
+
+    private var copy: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(project.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .lineLimit(1)
+            Text("Shared by \(owner)")
+                .font(.caption)
+                .foregroundColor(Color("TextSecondary"))
+                .lineLimit(1)
+            if let d = project.description, !d.isEmpty {
+                Text(d)
+                    .font(.caption)
+                    .foregroundColor(Color("TextTertiary"))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A shared project's read-only summary (B): the cover band, title, who
+/// shared it, the description, the instructions block and Make a copy.
 private struct SharedProjectSheet: View {
     let project: SharedProjectSummary
     let onCopy: () async throws -> Void
@@ -969,30 +1074,78 @@ private struct SharedProjectSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(project.title).font(.title2)
-                    Text("Shared by \(project.ownerName ?? "a teammate")").font(.footnote)
+                VStack(alignment: .leading, spacing: 0) {
+                    FolderCoverView(title: project.title, mode: "chat", appearance: nil, width: 96, flat: true)
+                        .accessibilityHidden(true)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 140)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color("FillNeutral")))
+                    Text("SHARED WITH YOUR ORGANIZATION")
+                        .font(.system(size: 11, design: .monospaced))
+                        .tracking(1.2)
+                        .foregroundColor(Color("TextTertiary"))
+                        .padding(.top, 18)
+                    Text(project.title)
+                        .font(.title2.weight(.semibold))
+                        .foregroundColor(Color("TextPrimary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                    Text("Shared by \(project.ownerName ?? "a teammate")")
+                        .font(.footnote)
                         .foregroundColor(Color("TextSecondary"))
-                    if let d = project.description, !d.isEmpty { Text(d).font(.subheadline) }
+                        .padding(.top, 4)
+                    if let d = project.description, !d.isEmpty {
+                        Text(d)
+                            .font(.subheadline)
+                            .foregroundColor(Color("TextPrimary"))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 14)
+                    }
                     if let i = project.instructions, !i.isEmpty {
-                        Text("INSTRUCTIONS").font(.caption2.weight(.semibold)).foregroundColor(Color("TextTertiary"))
-                        Text(i).font(.subheadline)
-                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color("BgPanel"))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("INSTRUCTIONS")
+                                .font(.caption2.weight(.semibold))
+                                .tracking(0.8)
+                                .foregroundColor(Color("TextTertiary"))
+                            Text(i)
+                                .font(.subheadline)
+                                .foregroundColor(Color("TextPrimary"))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("BgPanel")))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+                        .padding(.top, 16)
                     }
                     Button {
+                        Haptics.light()
                         busy = true; error = nil
                         Task {
                             do { try await onCopy(); dismiss() } catch { self.error = "Could not make a copy. Try again." }
                             busy = false
                         }
                     } label: {
-                        Text(busy ? "Copying\u{2026}" : "Make a copy").frame(maxWidth: .infinity, minHeight: 44)
+                        HStack(spacing: 8) {
+                            if busy { ProgressView().controlSize(.small).tint(Color("BgPrimary")) }
+                            Text(busy ? "Copying\u{2026}" : "Make a copy")
+                                .font(.system(size: 15, weight: .medium))
+                        }
+                        .foregroundColor(Color("BgPrimary"))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Capsule().fill(Color("TextPrimary")))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.plain)
                     .disabled(busy)
-                    if let error { Text(error).font(.footnote).foregroundColor(Color("TextSecondary")) }
+                    .padding(.top, 20)
+                    Text("Your copy is a new project of your own. The original stays as it is.")
+                        .font(.footnote)
+                        .foregroundColor(Color("TextTertiary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                    if let error {
+                        Text(error).font(.footnote).foregroundColor(Color("TextSecondary")).padding(.top, 8)
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
