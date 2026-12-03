@@ -84,6 +84,9 @@ data class RuntimeSessionEvents(
     val screen: RuntimeScreen?,
 )
 
+/** The send response: [userMessageId] is the user's message as stored in the host transcript (null on an older server). */
+data class RuntimeSendResult(val userMessageId: String?)
+
 /** A started session; [resumed] is true when the host's session on that runtime was brought back. */
 data class RuntimeSessionStart(val session: RuntimeSession, val resumed: Boolean)
 
@@ -134,8 +137,14 @@ class RuntimeSessionsClient(private val backend: ChatBackend) {
         callObj(ApiCall.request("PATCH", url(id), buildJsonObject { put("look", look) }.toString())) { o -> parseSession(o.obj("session")) }
 
     /** `POST /runtime-sessions/:id/send {text}` (202): to the attached terminal, else a headless turn. */
-    suspend fun send(id: String, text: String): ApiResult<Unit> =
-        ApiCall.executeUnit(okHttp, json, ApiCall.request("POST", url(id, "send"), buildJsonObject { put("text", text) }.toString()))
+    suspend fun send(id: String, text: String): ApiResult<RuntimeSendResult> =
+        when (val r = ApiCall.execute(okHttp, json, ApiCall.request("POST", url(id, "send"), buildJsonObject { put("text", text) }.toString()), JsonObject.serializer())) {
+            is ApiResult.Ok -> ApiResult.Ok(RuntimeSendResult(r.value.str("userMessageId")))
+            is ApiResult.HttpError -> r
+            is ApiResult.Network -> r
+            // A 2xx with an empty body (an older server) is still a send; no stored message id then.
+            is ApiResult.Decode -> if (r.status in 200..299) ApiResult.Ok(RuntimeSendResult(null)) else r
+        }
 
     /** `POST /runtime-sessions/:id/stop`: stops the turn; the session goes idle, never away. */
     suspend fun stop(id: String): ApiResult<Unit> =

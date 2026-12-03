@@ -285,7 +285,7 @@ internal fun AciMcpAppsView(host: AciHost) {
     var limit by remember { mutableStateOf(48) }
     var collection by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(host.signedIn) { if (host.signedIn) model.refresh() }
-    // Runtime screens (contract A): every runtime with a look, installed on this computer or used by a bot.
+    // Runtimes, kind MCP App (contract A): every runtime with a look, installed on this computer or used by a bot.
     val registry by RuntimeRegistry.state.collectAsState()
     val installedRuntimes by RuntimeRegistry.installed.collectAsState()
     var botRuntimes by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -397,7 +397,7 @@ internal fun AciMcpAppsView(host: AciHost) {
                         Text("Apps", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 24.dp, bottom = 12.dp))
                         AciAppsShelf()
                     }
-                    AciRuntimeScreensRow(screenEntries.filter { it.installed && (q.isEmpty() || "${it.name} ${it.vendor} runtime screen".lowercase().contains(q)) }, grid, openScreen)
+                    AciRuntimeScreensRow(screenEntries.filter { it.installed && (q.isEmpty() || "${it.name} ${it.vendor} runtimes mcp app".lowercase().contains(q)) }, grid, openScreen)
                 }
                 tab == McpTab.Discover -> {
                     if (query.isBlank() && category == null && collection == null) AciRuntimeScreensRow(screenEntries, grid, openScreen)
@@ -439,8 +439,8 @@ internal fun AciMcpAppsView(host: AciHost) {
 }
 
 /**
- * The "Runtime screens" row (iOS ACIMcpAppsView.runtimeScreensRow): a runtime's own screen as an app entry. Discover lists
- * every runtime that has a look, Installed the ones on this computer or used by a bot. Open starts a chat on it.
+ * The "Runtimes" row (iOS ACIMcpAppsView.runtimeScreensRow): each runtime is an MCP App entry. Discover lists
+ * every runtime that has a look, Installed the ones on this computer or used by a bot. Open starts a new chat with that runtime's card.
  */
 @Composable
 private fun AciRuntimeScreensRow(entries: List<RuntimeScreenEntry>, grid: Boolean, onOpen: (RuntimeScreenEntry) -> Unit) {
@@ -448,7 +448,7 @@ private fun AciRuntimeScreensRow(entries: List<RuntimeScreenEntry>, grid: Boolea
     val c = AllternitTheme.colors
     Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp).testTag("aciRuntimeScreens"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Runtime screens", color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.semantics { heading() })
+            Text("Runtimes", color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.semantics { heading() })
             Text(entries.size.toString(), color = c.textTertiary, fontSize = 12.sp)
         }
         val card: @Composable (RuntimeScreenEntry) -> Unit = { e ->
@@ -458,7 +458,7 @@ private fun AciRuntimeScreensRow(entries: List<RuntimeScreenEntry>, grid: Boolea
             ) {
                 AppLogo(e.name, id = e.runtimeId, size = 44.dp)
                 Box(Modifier.weight(1f)) {
-                    AciListRow(e.name, "Runtime screen · ${e.looksLabel}", if (e.installed) "Installed" else "Not installed", "aciRuntimeScreen-${e.runtimeId}")
+                    AciListRow(e.name, "MCP App · ${e.looksLabel}", if (e.installed) "Installed" else "Not installed", "aciRuntimeScreen-${e.runtimeId}")
                 }
                 AciGlassAction("Open", "aciRuntimeScreenOpen-${e.runtimeId}", "Open ${e.name}") { onOpen(e) }
             }

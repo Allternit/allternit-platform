@@ -471,6 +471,7 @@ class ChatViewModel(
         if (isCreatingSession) return
         val local = MessageRecord(id = "rt-user-${System.currentTimeMillis()}", role = "user", content = text)
         messages = messages + local
+        var localSent = local
         isCreatingSession = true
         scope.launch {
             try {
@@ -490,6 +491,11 @@ class ChatViewModel(
                             if (sent !is ApiResult.Ok) {
                                 transientError = "Couldn't send to ${runtimeName ?: session.name.ifBlank { "the runtime" }}. Try again."
                                 draftToRestore = text
+                            } else sent.value.userMessageId?.let { storedId ->
+                                // The server stored the message: the bubble takes its id, so the reload never shows it twice.
+                                val stored = local.copy(id = storedId)
+                                messages = messages.map { if (it.id == local.id) stored else it }
+                                localSent = stored
                             }
                         }
                     }
@@ -504,7 +510,7 @@ class ChatViewModel(
                 when (val m = backend.listMessages(sid)) {
                     is ApiResult.Ok -> if (currentSessionId == sid) {
                         val rows = m.value.map(MessageRecord::fromWire)
-                        messages = if (rows.any { it.role == "user" && it.content.trim() == text.trim() }) rows else rows + local
+                        messages = if (rows.any { it.id == localSent.id || (it.role == "user" && it.content.trim() == text.trim()) }) rows else rows + localSent
                     }
                     else -> Unit
                 }

@@ -370,6 +370,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             codeRoute = null
             page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected))
         },
+        runtimes = { com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes },
+        installedRuntimes = { com.allternit.feature.bots.runtimes.RuntimeRegistry.installed.value },
+        loadRuntimes = { com.allternit.feature.bots.runtimes.RuntimeRegistry.load(context) },
     )
 
     /**

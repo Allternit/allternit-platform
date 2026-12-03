@@ -561,3 +561,24 @@ data class ChangeRequest(
     val additions: Int,
     val deletions: Int,
 )
+
+
+// MARK: - Runtimes in the terminal ("/" at a plain shell)
+
+/** One row of the terminal's "/" list: a runtime with a CLI, installed on the computer or not. */
+data class RuntimeSlashItem(val runtimeId: String, val name: String, val vendor: String, val installed: Boolean)
+
+/** Installed runtimes first, then the ones to set up; each group by name. Runtimes with no terminal look have no CLI to run here. */
+fun runtimeSlashItems(runtimes: List<com.allternit.feature.chat.runtimes.RuntimeEntry>, installed: Set<String>): List<RuntimeSlashItem> =
+    runtimes.filter { it.terminal != null && it.id != "allternit" }
+        .map { RuntimeSlashItem(it.id, it.name, it.vendor, it.id in installed) }
+        .sortedWith(compareBy<RuntimeSlashItem>({ !it.installed }, { it.name.lowercase() }))
+
+/**
+ * Contract B: creates the runtime session with `driver: terminal` in the focused terminal [terminalId]; the real CLI
+ * starts there and it is the same session as the chat card. The host is the terminal itself (kind `code`).
+ */
+suspend fun startRuntimeInTerminal(backend: ChatBackend, runtimeId: String, terminalId: String): ApiResult<com.allternit.feature.chat.runtimes.RuntimeSessionStart> =
+    com.allternit.feature.chat.runtimes.RuntimeSessionsClient(backend).start(
+        runtimeId, com.allternit.feature.chat.runtimes.RuntimeSessionHost(terminalId, "code"), driver = "terminal", terminalId = terminalId,
+    )
