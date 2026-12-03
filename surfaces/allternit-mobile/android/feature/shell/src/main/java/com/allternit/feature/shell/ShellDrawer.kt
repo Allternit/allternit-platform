@@ -43,6 +43,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -122,6 +124,13 @@ internal fun ShellDrawer(
             }
         }
         .filter { s -> date.days?.let { d -> now - s.timestampMillis <= d * 86_400_000L } ?: true }
+    // The "On <computer>" group (Code only): one live-sessions fetch per reveal, keyed to the recents load.
+    val context = LocalContext.current
+    val live = com.allternit.feature.code.rememberComputerSessions(
+        enabled = mode == ShellMode.Code && account != null, periodMs = 0L, refreshKey = store.isLoading,
+    )
+    // Where the drawer is now (it is slid off screen, never removed, while closed).
+    val drawerCoords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     // Pull-to-search: pulling the list down past the top grows the search button; past
     // PullSearchThreshold it is the blue Search pill (one haptic); release there opens search,
     // an earlier release does nothing (iOS #3377).
@@ -162,7 +171,7 @@ internal fun ShellDrawer(
             }
         }
     }
-    Box(modifier.fillMaxSize().statusBarsPadding()) {
+    Box(modifier.fillMaxSize().statusBarsPadding().onGloballyPositioned { drawerCoords[0] = it }) {
         Column(Modifier.fillMaxSize()) {
             DrawerHeader(mode = mode, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullProgress = (pull / thresholdPx).coerceIn(0f, 1f), pullArmed = armed)
             LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(pullConnection)) {
@@ -218,6 +227,25 @@ internal fun ShellDrawer(
                     }
                     else -> items(recents, key = { "s-${it.id}" }) { session ->
                         RecentRow(session, store, unread = store.isUnread(session)) { onOpenSession(session) }
+                    }
+                }
+                // Code: coding-agent sessions running outside Allternit on the computer (R45.3), fetched on each
+                // reveal (the recents load). Hidden signed out, on a runtime without the route (404), or when empty.
+                val liveRows = live?.rows.orEmpty()
+                if (mode == ShellMode.Code && account != null && liveRows.isNotEmpty() && live != null) {
+                    item(key = "live-label") {
+                        Text(
+                            com.allternit.feature.code.OnYourComputer.sectionTitle(liveRows),
+                            color = c.textSecondary, fontSize = 14.sp,
+                            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp).semantics { heading() }.testTag("drawerLiveLabel"),
+                        )
+                    }
+                    items(liveRows, key = { "live-${it.sessionId}" }) { s ->
+                        com.allternit.feature.code.ComputerSessionRow(s, live) { id, _ ->
+                            // A Move can finish after the drawer closed: only close it (Back) while it is still on screen.
+                            val shown = drawerCoords[0]?.let { it.isAttached && it.positionInWindow().x > -it.size.width / 2f } == true
+                            openComputerTerminal(context, id, closeDrawer = shown)
+                        }
                     }
                 }
                 // Room for the floating footer.
@@ -763,4 +791,16 @@ internal fun rememberHoldFor(
         },
         load = { loadHoldLines(s.id) },
     )
+}
+
+/**
+ * Opens a computer terminal from the shell's live rows: the workspace routes it into Code (MainActivity.openLiveUrl,
+ * the blocked-push path). From the drawer, a Back closes the drawer over it.
+ */
+internal fun openComputerTerminal(context: android.content.Context, terminalId: String, closeDrawer: Boolean) {
+    var ctx: android.content.Context? = context
+    while (ctx is android.content.ContextWrapper && ctx !is MainActivity) ctx = ctx.baseContext
+    val activity = ctx as? MainActivity ?: return
+    activity.openLiveUrl("/terminal/$terminalId")
+    if (closeDrawer) activity.onBackPressedDispatcher.onBackPressed()
 }

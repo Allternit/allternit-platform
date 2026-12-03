@@ -232,6 +232,15 @@ class MainActivity : ComponentActivity() {
         intent.data = null
     }
 
+    /**
+     * Opens a computer's terminal or Factory row (`/terminal/<id>`, `/factory/sessions/<address>`) in Code, the
+     * same way a blocked pane's push does: used by the drawer's and the Sessions overview's "On <computer>" rows.
+     */
+    internal fun openLiveUrl(url: String) {
+        if (com.allternit.feature.code.OnYourComputer.pushTarget(url) == null) return
+        shellLaunch = ShellLaunch(mode = ShellMode.Code, liveUrl = url, nonce = System.nanoTime())
+    }
+
     /** Android 8-9 screen-lock confirmation for agent approvals (DeviceAuth). Newer versions use BiometricPrompt. */
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
