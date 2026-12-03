@@ -327,6 +327,8 @@ internal fun Composer(
     /** A failed send's attachments, with their ids, to put back next to the restored draft. */
     restoreAttachments: List<ComposerAttachment>? = null,
     onAttachmentsRestored: () -> Unit = {},
+    /** Code mode (R50): Gizzi Code's `/` commands as a "Gizzi Code" group; a sent "/name args" runs as that command. Null = none. */
+    gizziCommands: GizziCommandSource? = null,
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -369,6 +371,12 @@ internal fun Composer(
     LaunchedEffect(skillsOn, plusOpen, text.startsWith("/")) {
         if (skillsOn && (plusOpen || text.startsWith("/"))) skills = com.allternit.feature.chat.ServerSkillsRepository.enabled()
     }
+    // R50: Gizzi Code's commands, read from the runtime the first time "/" is typed.
+    var gizziList by remember(gizziCommands) { mutableStateOf(gizziCommands?.cached.orEmpty()) }
+    LaunchedEffect(gizziCommands, text.startsWith("/")) {
+        if (gizziCommands != null && text.startsWith("/") && gizziList.isEmpty()) gizziList = gizziCommands.list()
+    }
+    val gizziScope = androidx.compose.runtime.rememberCoroutineScope()
     var pickerOpen by remember { mutableStateOf(false) }
     var placeholderIndex by remember { mutableIntStateOf(0) }
     var webSearch by remember { mutableStateOf(prefs.getBoolean("composer-web-search", false)) }
@@ -608,6 +616,18 @@ internal fun Composer(
             return
         }
         Haptics.perform(view, Haptics.Kind.Tap)
+        // R50: a known Gizzi Code command runs on the runtime (POST /v1/session/:id/command), not as a chat turn.
+        val gizziHit = gizziCommands?.let { knownGizziCommand(text, it.cached) }
+        if (gizziCommands != null && gizziHit != null && attachments.isEmpty()) {
+            text = ""
+            val model = models.selectedId
+            gizziScope.launch {
+                gizziCommands.run(gizziHit.first, gizziHit.second, model)?.let { err ->
+                    android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         // Attached artifacts ride as one text line each (web); every other attachment still uploads.
         val artifactLines = attachments.filter { it.kind == "artifact" && it.artifactId != null }
             .joinToString("\n") { attachedArtifactLine(it.artifactId.orEmpty(), it.name, it.artifactKind) }
@@ -672,6 +692,7 @@ internal fun Composer(
         WatchingRows(watchSessionId)
         LocalComposerOrbs.current(deckOpen, sessionOpen, onNewItem)
 
+        if (gizziCommands != null) GizziSlashList(gizziList, text) { cmd -> text = "/${cmd.name} " }
         if (skillsOn) SkillSlashList(skills, text) { s -> text = "/${s.id} " }
         if (atOpen) AtPicker(
             sources = atSources,

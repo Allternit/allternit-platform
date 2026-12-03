@@ -828,6 +828,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             codeSessionBar = if (mode == ShellMode.Code) (codeSessionBar@{ barTitle: String ->
                                 val sid = chat.currentSessionId
                                 var pins by remember(sid) { mutableStateOf(RailPinPrefs.pinned(context)) }
+                                var codeShareOpen by remember(sid) { mutableStateOf(false) }
                                 val barScope = androidx.compose.runtime.rememberCoroutineScope()
                                 // 79: one Code header. With no session yet it is the regular Code header (the GIZZI CODE title, the same
                                 // top-right capsules, the round menu button), never a separate "New session" bar, so Terminal and back stay in it.
@@ -875,8 +876,21 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                         onDelete = { chat.deleteCurrentSession { page = ShellPage.Home } },
                                         onBack = { chat.startNewSession(); page = ShellPage.Home; codeRoute = com.allternit.feature.code.CodeRoute.Overview },
                                         onJump = { codeHost.openSession(it) },
+                                        // R45: Share and Archive reuse the chat title menu's actions (ThreadShareSheet, store.setArchived).
+                                        onShare = { codeShareOpen = true },
+                                        onArchive = {
+                                            val err = store.setArchived(sid, true)
+                                            if (err == null) { chat.startNewSession(); page = ShellPage.Home; codeRoute = com.allternit.feature.code.CodeRoute.Overview }
+                                            err
+                                        },
                                     ),
                                 )
+                                if (codeShareOpen) {
+                                    com.allternit.feature.chat.ThreadShareSheet(
+                                        backend = chatBackend, sessionId = sid, title = barTitle.ifEmpty { "Allternit" },
+                                        messages = chat.messages, onDismiss = { codeShareOpen = false },
+                                    )
+                                }
                             }) else null,
                         )
                         is ShellPage.Section -> when (current.row.id) {

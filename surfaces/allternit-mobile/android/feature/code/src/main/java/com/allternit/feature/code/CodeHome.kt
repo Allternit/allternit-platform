@@ -650,12 +650,17 @@ class CodeSessionBarActions(
     /** "‹ Sessions": leave the thread for the sessions overview. */
     val onBack: () -> Unit,
     val onJump: (String) -> Unit,
+    /** Share (R45): opens the thread share sheet; null hides the row. */
+    val onShare: (() -> Unit)? = null,
+    /** Archive (R45): returns an error sentence, or null when archived. Null hides the row. */
+    val onArchive: (suspend () -> String?)? = null,
 )
 
 /**
- * The Code session page's 52 dp top bar (A20, iOS I21): "‹ Sessions" back in one tap, the session name with its status
- * opening a jump list to any session, and ⋯ = Rename, Pin, Fork, Delete. Top right holds only the Terminal switch
- * (G1) and ⋯.
+ * The Code session page's 52 dp top bar (A20, iOS I21; R45): "‹ Sessions" back in one tap, and the session name with its
+ * status opening ONE menu: the session switcher first, then every session action in the shared order (Share, Pin,
+ * Rename, Fork, View: Terminal, Archive, then Delete last and separated). No ⋯: top right holds only the Terminal
+ * switch (G1).
  */
 @Composable
 fun CodeSessionBar(
@@ -669,7 +674,6 @@ fun CodeSessionBar(
     val view = androidx.compose.ui.platform.LocalView.current
     val scope = rememberCoroutineScope()
     var jumpOpen by remember { mutableStateOf(false) }
-    var moreOpen by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val status = sessions.firstOrNull { it.id == sessionId }?.status?.label.orEmpty().ifEmpty { "Active" }
@@ -688,7 +692,7 @@ fun CodeSessionBar(
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             Column(
                 Modifier.clip(RoundedCornerShape(12.dp)).testTag("codeSessionJump")
-                    .clickable(role = Role.Button, onClickLabel = "Jump to a session") { jumpOpen = true }
+                    .clickable(role = Role.Button, onClickLabel = "Session menu") { jumpOpen = true }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -708,24 +712,26 @@ fun CodeSessionBar(
                     )
                 }
                 androidx.compose.material3.DropdownMenuItem(text = { Text("All sessions") }, onClick = { jumpOpen = false; actions.onBack() }, modifier = Modifier.testTag("codeSessionJumpAll"))
+                // R45: every session action lives under the title, in the shared order (web is the reference).
+                if (sessionId != null) {
+                    androidx.compose.material3.HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+                    actions.onShare?.let { share ->
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Share") }, onClick = { jumpOpen = false; share() }, modifier = Modifier.testTag("codeSessionShare"))
+                    }
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(if (actions.pinned) "Unpin" else "Pin") }, onClick = { jumpOpen = false; actions.onTogglePin() }, modifier = Modifier.testTag("codeSessionPin"))
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Rename") }, onClick = { jumpOpen = false; renaming = true }, modifier = Modifier.testTag("codeSessionRename"))
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Fork") }, onClick = { jumpOpen = false; scope.launch { error = actions.onFork() } }, modifier = Modifier.testTag("codeSessionFork"))
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("View: Terminal") }, onClick = { jumpOpen = false; onTerminal() }, modifier = Modifier.testTag("codeSessionViewTerminal"))
+                    actions.onArchive?.let { archive ->
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Archive") }, onClick = { jumpOpen = false; scope.launch { error = archive() } }, modifier = Modifier.testTag("codeSessionArchive"))
+                    }
+                    androidx.compose.material3.HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Delete", color = AllternitStatic.StatusError) }, onClick = { jumpOpen = false; actions.onDelete() }, modifier = Modifier.testTag("codeSessionDelete"))
+                }
             }
         }
         Row(Modifier, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             CodeTerminalSwitch(onTerminal)
-            Box {
-                Box(
-                    Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).testTag("codeSessionMore")
-                        .clickable(enabled = sessionId != null, role = Role.Button, onClickLabel = "Session actions") { moreOpen = true }
-                        .semantics { contentDescription = "Session actions" },
-                    contentAlignment = Alignment.Center,
-                ) { Text("⋯", color = c.textPrimary, fontSize = 22.sp) }
-                androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }, containerColor = c.bgPrimary) {
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("Rename") }, onClick = { moreOpen = false; renaming = true }, modifier = Modifier.testTag("codeSessionRename"))
-                    androidx.compose.material3.DropdownMenuItem(text = { Text(if (actions.pinned) "Unpin" else "Pin") }, onClick = { moreOpen = false; actions.onTogglePin() }, modifier = Modifier.testTag("codeSessionPin"))
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("Fork") }, onClick = { moreOpen = false; scope.launch { error = actions.onFork() } }, modifier = Modifier.testTag("codeSessionFork"))
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("Delete", color = AllternitStatic.StatusError) }, onClick = { moreOpen = false; actions.onDelete() }, modifier = Modifier.testTag("codeSessionDelete"))
-                }
-            }
         }
     }
     if (renaming) {
