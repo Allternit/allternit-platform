@@ -50,3 +50,4 @@ For meetings, return a timed agenda with owners and a desired outcome for each i
 - Customer-facing text gets a note to confirm facts and wording with the owner or legal before it goes out.
 - Do not promise dates, features or results. Use "planned" and "expected" only when the user's data supports them.
 - Keep bad news early and plain.
+- Keep each update to the length the audience will read: one page for executives.

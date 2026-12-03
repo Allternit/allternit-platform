@@ -1,5 +1,5 @@
 ---
-description: Plan a sprint: scope work, estimate capacity, set goals and draft a sprint plan
+description: "Plan a sprint: scope work, estimate capacity, set goals and draft a sprint plan"
 argument-hint: "[sprint name or date range]"
 ---
 
