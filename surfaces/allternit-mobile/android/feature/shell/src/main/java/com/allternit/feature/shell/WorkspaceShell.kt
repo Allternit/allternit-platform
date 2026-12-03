@@ -417,6 +417,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         }
     }
     // Views that draw a composer host the orb in its row; every other view gets the shell's orb on the same line.
+    val chatBotGate = remember {
+        ComposerBotGate { botId -> if (botId != null) openBotChat(botId) else pickMode(ShellMode.Bots) }
+    }
     // New orb › Incognito: a private thread with the main bot, opened in Bots (web startIncognitoThread).
     val incognitoBot = botsStore.agents.firstOrNull { it.isMainBot }
     val incognito: (() -> Unit)? = incognitoBot?.let { bot ->
@@ -656,6 +659,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         com.allternit.core.design.LocalTapOffSignal provides tapOff,
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = ShellSans),
         LocalComposerOrbs provides composerChrome,
+        // Chat runs as the main bot: the @ list gates other bots and opens them in Bots (web chatBotGate).
+        LocalComposerBotGate provides (if (mode == ShellMode.Home) chatBotGate else null),
         LocalIntroSeenStore provides introStore,
         com.allternit.core.design.LocalBannerAccountId provides account?.userId,
     ) {
