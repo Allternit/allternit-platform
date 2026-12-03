@@ -439,15 +439,11 @@ struct ProjectsListView: View {
                         ForEach(projects) { project in card(project, variant: .list) }
                     }
                 case .deck:
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 12) {
-                            ForEach(projects) { project in card(project, variant: .deck) }
-                        }
-                        .scrollTargetLayout()
-                        .padding(.horizontal, 14)
+                    // Whole cards that wrap and scroll down (Desktop 12-02),
+                    // not a sideways strip with half a card cut off.
+                    LazyVGrid(columns: OverviewDeck.wrapColumns, spacing: 12) {
+                        ForEach(projects) { project in card(project, variant: .deck) }
                     }
-                    .scrollTargetBehavior(.viewAligned)
-                    .padding(.horizontal, -14)
                 }
             }
         }

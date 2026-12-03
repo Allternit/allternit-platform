@@ -338,24 +338,19 @@ struct SessionOverviewView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 96)
             case .deck:
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 12) {
-                        ForEach(shown) { session in
-                            sessionCard(session, layout: .deck)
-                                .frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight)
-                                .onTapGesture { if editingId != session.id { tap(session) } }
-                                .offset(y: swipeId == session.id ? swipeOffset : 0)
-                                .opacity(swipeId == session.id ? Double(1 + swipeOffset / 400) : 1)
-                                .simultaneousGesture(swipeUpToClose(session))
-                        }
+                // Whole cards that wrap and scroll down (Desktop 12-02). The
+                // sideways strip's swipe-up-to-close would fight the vertical
+                // scroll, so closing stays on the card's ⋯ menu.
+                LazyVGrid(columns: OverviewDeck.wrapColumns, spacing: 12) {
+                    ForEach(shown) { session in
+                        sessionCard(session, layout: .deck)
+                            .frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight)
+                            .onTapGesture { if editingId != session.id { tap(session) } }
                     }
-                    .scrollTargetLayout()
-                    .padding(.horizontal, 24)
-                    .padding(.top, 8)
-                    .padding(.bottom, 24)
                 }
-                .scrollTargetBehavior(.viewAligned)
-                .padding(.bottom, 72)
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .padding(.bottom, 96)
             }
         }
     }

@@ -247,14 +247,11 @@ struct CodeSessionsOverview: View {
                             .padding(.vertical, 4)
                             .plainCodeRow()
                         case .deck:
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                LazyHStack(spacing: 12) {
-                                    ForEach(items) { sessionCell($0, tall: true).frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight) }
-                                }
-                                .padding(.vertical, 8)
-                                .scrollTargetLayout()
+                            // Whole cards that wrap and scroll down (Desktop 12-02).
+                            LazyVGrid(columns: OverviewDeck.wrapColumns, spacing: 12) {
+                                ForEach(items) { sessionCell($0, tall: true).frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight) }
                             }
-                            .scrollTargetBehavior(.viewAligned)
+                            .padding(.vertical, 8)
                             .plainCodeRow()
                         }
                     }
@@ -319,14 +316,10 @@ struct CodeSessionsOverview: View {
                     .padding(.vertical, 4)
                     .plainCodeRow()
                 case .deck:
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 12) {
-                            ForEach(terminals) { terminalRow($0).frame(width: OverviewDeck.width, height: 266) }
-                        }
-                        .padding(.vertical, 8)
-                        .scrollTargetLayout()
+                    LazyVGrid(columns: OverviewDeck.wrapColumns, spacing: 12) {
+                        ForEach(terminals) { terminalRow($0).frame(width: OverviewDeck.sessionWidth, height: 266) }
                     }
-                    .scrollTargetBehavior(.viewAligned)
+                    .padding(.vertical, 8)
                     .plainCodeRow()
                 }
             } header: {
@@ -362,14 +355,10 @@ struct CodeSessionsOverview: View {
                     .padding(.vertical, 4)
                     .plainCodeRow()
                 case .deck:
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 12) {
-                            ForEach(external) { externalRow($0).frame(width: OverviewDeck.width) }
-                        }
-                        .padding(.vertical, 8)
-                        .scrollTargetLayout()
+                    LazyVGrid(columns: OverviewDeck.wrapColumns, spacing: 12) {
+                        ForEach(external) { externalRow($0).frame(width: OverviewDeck.sessionWidth) }
                     }
-                    .scrollTargetBehavior(.viewAligned)
+                    .padding(.vertical, 8)
                     .plainCodeRow()
                 }
             } header: {
