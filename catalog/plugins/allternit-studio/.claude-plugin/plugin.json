@@ -9,18 +9,65 @@
   "origin": "allternit",
   "defaultOn": true,
   "category": "studio",
-  "keywords": ["image", "video", "storyboard", "poster", "brand", "social"],
+  "keywords": [
+    "image",
+    "video",
+    "storyboard",
+    "poster",
+    "brand",
+    "social"
+  ],
   "reviewGate": false,
   "skills": [
-    { "name": "brand-kit", "path": "skills/brand-kit/SKILL.md" },
-    { "name": "image-brief", "path": "skills/image-brief/SKILL.md" },
-    { "name": "motion-explainer", "path": "skills/motion-explainer/SKILL.md" },
-    { "name": "poster-layout", "path": "skills/poster-layout/SKILL.md" },
-    { "name": "social-cut", "path": "skills/social-cut/SKILL.md" },
-    { "name": "video-storyboard", "path": "skills/video-storyboard/SKILL.md" }
+    {
+      "name": "brand-kit",
+      "path": "skills/brand-kit/SKILL.md"
+    },
+    {
+      "name": "image-brief",
+      "path": "skills/image-brief/SKILL.md"
+    },
+    {
+      "name": "motion-explainer",
+      "path": "skills/motion-explainer/SKILL.md"
+    },
+    {
+      "name": "poster-layout",
+      "path": "skills/poster-layout/SKILL.md"
+    },
+    {
+      "name": "social-cut",
+      "path": "skills/social-cut/SKILL.md"
+    },
+    {
+      "name": "video-storyboard",
+      "path": "skills/video-storyboard/SKILL.md"
+    }
   ],
-  "commands": [],
-  "agents": [],
+  "commands": [
+    {
+      "name": "brand",
+      "path": "commands/brand.md"
+    },
+    {
+      "name": "film",
+      "path": "commands/film.md"
+    },
+    {
+      "name": "poster",
+      "path": "commands/poster.md"
+    },
+    {
+      "name": "reel",
+      "path": "commands/reel.md"
+    }
+  ],
+  "agents": [
+    {
+      "name": "studio-director",
+      "path": "agents/studio-director.md"
+    }
+  ],
   "hooks": false,
   "mcp": []
 }
