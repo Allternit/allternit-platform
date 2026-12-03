@@ -38,7 +38,8 @@
     { "match": ["claude-fable-5-2*", "claude-fable-5-1*"], "vendor": "claude", "levels": ["low", "medium", "high", "xhigh", "max"], "default": "high", "source": "Anthropic effort docs (Fable 5.1 supports all five levels; Fable 5.2 carries the 5.1 row, 5.1 kept for saved choices)" },
     { "match": ["claude-opus-5-5*"], "vendor": "claude", "levels": ["low", "medium", "high", "xhigh", "max"], "default": "medium", "source": "Anthropic effort docs (Opus 5.5 default medium)" },
     { "match": ["claude-opus-5*", "claude-fable-5*"], "vendor": "claude", "levels": ["low", "medium", "high", "xhigh", "max"], "default": "high", "source": "Anthropic effort docs (Opus 5 default high)" },
-    { "match": ["claude-sonnet-5*", "claude-haiku-5*"], "vendor": "claude", "levels": ["low", "medium", "high", "xhigh", "max"], "default": "medium", "source": "Claude Code --effort levels; per-model support not confirmed in the API docs", "verified": false },
+    { "match": ["claude-sonnet-5*"], "vendor": "claude", "levels": ["low", "medium", "high", "xhigh", "max"], "default": "high", "source": "Anthropic effort docs (Sonnet 5 and 5.5 default high; 5.5 levels recalibrated)" },
+    { "match": ["claude-haiku-5*"], "vendor": "claude", "levels": ["low", "medium", "high", "xhigh", "max"], "default": "medium", "source": "Anthropic effort docs (Haiku 5.5 default medium)" },
     { "match": ["claude-opus-4-6*", "claude-opus-4-7*", "claude-opus-4-8*", "claude-sonnet-4-6*"], "vendor": "claude", "levels": ["low", "medium", "high", "max"], "default": "high", "source": "gizzi adaptive-effort list" },
 
     { "match": ["gpt-6-1-sol*", "gpt-6-astra*", "gpt-6-1-terra*", "gpt-5-6-sol*"], "vendor": "openai", "levels": ["low", "medium", "high", "xhigh", "max", "ultra"], "default": "low", "fast": true, "source": "codex debug models (codex-cli 0.166.0)" },

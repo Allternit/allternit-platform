@@ -9,6 +9,7 @@ import z from "zod/v4"
 import { Filesystem } from "@/shared/util/filesystem"
 import { Identifier } from "@/shared/id/id"
 import { MessageV2 } from "@/runtime/session/message-v2"
+import { PromptSegments } from "@/runtime/session/prompt-segments"
 import { Log } from "@/shared/util/log"
 import { SessionRevert } from "@/runtime/session/revert"
 import { Session } from "@/runtime/session"
@@ -115,6 +116,12 @@ IMPORTANT:
 - The input must be valid JSON matching the required schema
 - Complete all necessary research and tool calls BEFORE calling this tool
 - This tool provides your final answer - no further actions are taken after calling it`
+
+const QUEUED_MESSAGE_REMINDER = [
+  "<system-reminder>",
+  "The user sent the message above while you were working. Please address this message and continue with your tasks.",
+  "</system-reminder>",
+].join("\n")
 
 const STRUCTURED_OUTPUT_SYSTEM_PROMPT = `IMPORTANT: The user has requested structured output. You MUST use the StructuredOutput tool to provide your final response. Do NOT respond with plain text - you MUST call the StructuredOutput tool with your answer formatted according to the schema.`
 
@@ -885,10 +892,12 @@ const message = await createUserMessage(input)
         try {
           const { NativeSource } = await import("@/runtime/session/native-source")
           const originText = await NativeSource.originPromptBlock(sessionID)
-          if (originText) {
+          // Stored once, so every later request carries the same history.
+          const stored = msgs.some((m) => m.parts.some((p) => p.type === "text" && p.synthetic && p.text === originText))
+          if (originText && !stored) {
             const target = msgs.find((m) => m.info.id === lastUser.id)
             if (target) {
-              target.parts.push({
+              const part = await Session.updatePart({
                 id: Identifier.ascending("part"),
                 sessionID,
                 messageID: lastUser.id,
@@ -896,6 +905,7 @@ const message = await createUserMessage(input)
                 text: originText,
                 synthetic: true,
               })
+              target.parts.push(part)
             }
           }
         } catch (error) {
@@ -1370,22 +1380,23 @@ const message = await createUserMessage(input)
         })
       }
 
-      // Ephemerally wrap queued user messages with a reminder to stay on track
+      // A message the user sent mid-task gets one stored reminder part. It is
+      // stored, not an in-memory rewrite, so later requests send the same history.
       if (step > 1 && lastFinished) {
         for (const msg of msgs) {
           if (msg.info.role !== "user" || msg.info.id <= lastFinished.id) continue
-          for (const part of msg.parts) {
-            if (part.type !== "text" || part.ignored || part.synthetic) continue
-            if (!part.text.trim()) continue
-            part.text = [
-              "<system-reminder>",
-              "The user sent the following message:",
-              part.text,
-              "",
-              "Please address this message and continue with your tasks.",
-              "</system-reminder>",
-            ].join("\n")
-          }
+          const sent = msg.parts.some((p) => p.type === "text" && !p.ignored && !p.synthetic && p.text.trim())
+          const reminded = msg.parts.some((p) => p.type === "text" && p.synthetic && p.text === QUEUED_MESSAGE_REMINDER)
+          if (!sent || reminded) continue
+          const part = await Session.updatePart({
+            id: Identifier.ascending("part"),
+            messageID: msg.info.id,
+            sessionID,
+            type: "text",
+            text: QUEUED_MESSAGE_REMINDER,
+            synthetic: true,
+          })
+          msg.parts.push(part)
         }
       }
 
@@ -1425,6 +1436,16 @@ const message = await createUserMessage(input)
       })
       if (contextNotice) tail.push(contextNotice)
       tail.push(...SleepReminders.tail(sessionID)) // only top-level turns ever set it
+      // Claude 4.6+ returns a 400 on an assistant prefill: the step-limit notice rides the tail instead.
+      const claudeRoute = model.api.id.toLowerCase().includes("claude")
+      if (isLastStep && claudeRoute) tail.push(MAX_STEPS)
+      // Store the tail with this step's reply so every later request replays it
+      // unchanged (message-v2 toModelMessages). Dropping it would edit history.
+      const tailText = PromptSegments.tailText(tail)
+      if (tailText) {
+        processor.message.tail = tailText
+        await Session.updateMessage(processor.message)
+      }
       // WP9: Context Compiler, shadow mode behind GIZZI_KERNEL_COMPILERS (off by
       // default). Records a ContextProjectionV1; never changes `system`.
       if (KernelTurn.enabled())
@@ -1465,7 +1486,7 @@ const message = await createUserMessage(input)
         tail,
         messages: [
           ...MessageV2.toModelMessages(answerGuard.required ? answerGuard.context(msgs) : msgs, model),
-          ...(isLastStep
+          ...(isLastStep && !claudeRoute
             ? [
                 {
                   role: "assistant" as const,
@@ -1476,7 +1497,15 @@ const message = await createUserMessage(input)
         ],
         tools,
         model,
-        toolChoice: answerGuard.needsRepair ? "none" : format.type === "json_schema" ? "required" : undefined,
+        // MAX_STEPS tells the model tools are off on the last step, so turn them off.
+        // Opus 5.5 / Sonnet 5.5 / Fable 5.x reject "required": the StructuredOutput system
+        // prompt steers instead, and the no-call check below still records a miss.
+        toolChoice:
+          answerGuard.needsRepair || isLastStep
+            ? "none"
+            : format.type === "json_schema" && !ProviderTransform.rejectsForcedToolChoice(model)
+              ? "required"
+              : undefined,
         plan,
         surface: promptSurface,
       }).finally(() => {
@@ -2910,29 +2939,26 @@ const message = await createUserMessage(input)
     const userMessage = input.messages.findLast((msg) => msg.info.role === "user")
     if (!userMessage) return input.messages
 
-    // Original logic when experimental plan mode is disabled
+    // Original logic when experimental plan mode is disabled. The reminders are
+    // stored once on the user message (not pushed in memory each step), so later
+    // requests send the same history.
     if (!Flag.GIZZI_EXPERIMENTAL_PLAN_MODE) {
-      if (input.agent.name === "plan") {
-        userMessage.parts.push({
+      const remind = async (text: string) => {
+        if (userMessage.parts.some((p) => p.type === "text" && p.synthetic && p.text === text)) return
+        const part = await Session.updatePart({
           id: Identifier.ascending("part"),
           messageID: userMessage.info.id,
           sessionID: userMessage.info.sessionID,
           type: "text",
-          text: PROMPT_PLAN,
+          text,
           synthetic: true,
         })
+        userMessage.parts.push(part)
       }
-      const wasPlan = input.messages.some((msg) => msg.info.role === "assistant" && msg.info.agent === "plan")
-      if (wasPlan && input.agent.name === "build") {
-        userMessage.parts.push({
-          id: Identifier.ascending("part"),
-          messageID: userMessage.info.id,
-          sessionID: userMessage.info.sessionID,
-          type: "text",
-          text: BUILD_SWITCH,
-          synthetic: true,
-        })
-      }
+      if (input.agent.name === "plan") await remind(PROMPT_PLAN)
+      // Right after plan mode (the last reply was the plan agent's), as in the experimental branch.
+      const lastAssistant = input.messages.findLast((msg) => msg.info.role === "assistant")
+      if (lastAssistant?.info.agent === "plan" && input.agent.name === "build") await remind(BUILD_SWITCH)
       return input.messages
     }
 
