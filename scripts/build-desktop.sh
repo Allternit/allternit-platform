@@ -178,6 +178,8 @@ if ! reuse "gizzi-code-$GIZZI_TARGET" "$RESOURCES_DIR/bin/gizzi-code"; then
   cp "$GIZZI_BIN" "$RESOURCES_DIR/bin/gizzi-code"
   GIZZI_DIRS="$(pnpm -r --filter "@allternit/gizzi-code..." exec pwd 2>/dev/null | sed "s#^$WORKSPACE_ROOT/##" | paste -sd, -)"
   if [ -n "$GIZZI_DIRS" ]; then
+    # The binary inlines the Allternit catalog (catalogEmbedPlugin), so a catalog change is a rebuild.
+    GIZZI_DIRS="$GIZZI_DIRS,catalog"
     "$SCRIPT_DIR/bin-cache" store-dirs "gizzi-code-$GIZZI_TARGET" "$GIZZI_BIN" --root "$WORKSPACE_ROOT" \
       --dirs "$GIZZI_DIRS" --files pnpm-lock.yaml,package.json,pnpm-workspace.yaml --tool "bun --version" \
       || warn "bin-cache: could not keep gizzi-code"

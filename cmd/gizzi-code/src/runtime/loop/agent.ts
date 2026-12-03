@@ -20,6 +20,7 @@ import path from "path"
 import { Plugin } from "@/runtime/integrations/plugin"
 import { Skill } from "@/runtime/skills/skill"
 import { BUILTIN_CATALOG, CATALOG_ALIASES, catalogAgent, isModelClass, MODEL_CLASSES } from "@/runtime/agents/builtin-catalog"
+import { frontmatterString, pluginMarkdown } from "@/runtime/plugins/pluginComponents"
 import { CatalogSync } from "@/runtime/agents/catalog-sync"
 import { CREDENTIAL_PATH_RULES } from "@/runtime/tools/guard/permission/credential-paths"
 
@@ -473,6 +474,26 @@ export namespace Agent {
       item.face = entry.face
       item.modelClass = entry.modelClass
       item.aliasOf = target
+    }
+
+    // Agents of enabled plugins (e.g. the Allternit catalog), named
+    // "<plugin>:<agent>" as in the TUI. They are subagents with the default
+    // permissions; `model: small|standard|deep|inherit` picks a model class,
+    // other values (Claude Code's sonnet/opus/haiku) inherit the session model.
+    // Config below can still change or disable one by its full name.
+    for (const item of await pluginMarkdown("agents")) {
+      if (result[item.name] || !item.body) continue
+      const model = frontmatterString(item.data, "model")
+      result[item.name] = {
+        name: item.name,
+        description: frontmatterString(item.data, "description"),
+        mode: "subagent",
+        native: false,
+        prompt: item.body,
+        permission: PermissionNext.merge(defaults, user),
+        options: {},
+        ...(model && isModelClass(model) ? { modelClass: model.toLowerCase() as Info["modelClass"] } : {}),
+      }
     }
 
     for (const [key, value] of Object.entries(cfg.agent ?? {})) {
