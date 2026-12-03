@@ -1633,11 +1633,28 @@ async fn delete_session(
     }
 }
 
-async fn list_messages(headers: HeaderMap, Path(session_id): Path<String>) -> impl IntoResponse {
+/// `GET /agent-sessions/:id/messages`: every message, oldest first, with the
+/// session's runtime card anchors merged in as `runtime_card` parts
+/// (`runtime_sessions::merge_runtime_cards`; the gizzi transcript has no part
+/// type for a card, so the anchors live in the session's metadata bag).
+async fn list_messages(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(session_id): Path<String>,
+) -> impl IntoResponse {
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}/messages", urlencoding::encode(&session_id));
     match gizzi_json::<Vec<GizziMessage>>(&client, reqwest::Method::GET, &path, None).await {
-        Ok(messages) => Json(transform_messages_blocking(messages).await).into_response(),
+        Ok(messages) => {
+            let created: Vec<Option<i64>> = messages
+                .iter()
+                .map(|m| m.info.time.as_ref().and_then(|t| t.created))
+                .collect();
+            let transformed = transform_messages_blocking(messages).await;
+            let bag = state.db.get_session_metadata(&session_id).ok().flatten();
+            let placed = created.into_iter().zip(transformed).collect();
+            Json(crate::runtime_sessions::merge_runtime_cards(placed, bag.as_ref())).into_response()
+        }
         Err(response) => response,
     }
 }

@@ -312,13 +312,101 @@ fn host_owner(db: &DbHandle, host: &str) -> Option<String> {
     row.or_else(|| crate::project_session_routes::membership(db, host).map(|(_, _, owner)| owner))
 }
 
-/// The caller may put cards on (and list) a host it owns, or one with no
-/// recorded owner.
-fn check_host(db: &DbHandle, host: &str, user: &str) -> Result<(), Failure> {
-    match host_owner(db, host) {
-        Some(owner) if owner != user => Err(fail(StatusCode::NOT_FOUND, "host_not_found", "No such session.")),
-        _ => Ok(()),
+/// This computer's owner: the user this runtime is paired as (the same test
+/// `phone_runs::owns_run` uses). `None` on an unpaired runtime.
+fn local_owner() -> Option<String> {
+    crate::relay_auth::process_secret().paired_owner()
+}
+
+/// Whether `user` may use a host. A host with a recorded owner is that
+/// owner's. A host with none (older local sessions) belongs to this
+/// computer's owner only; with no known computer owner it is nobody's.
+fn host_allowed(recorded: Option<&str>, computer_owner: Option<&str>, user: &str) -> bool {
+    match recorded {
+        Some(owner) => owner == user,
+        None => computer_owner == Some(user),
     }
+}
+
+/// The caller may put cards on (and list) a host it may use; any other host
+/// is a 404 (its existence is not disclosed).
+fn check_host(db: &DbHandle, host: &str, user: &str) -> Result<(), Failure> {
+    let recorded = host_owner(db, host);
+    let computer_owner = if recorded.is_none() { local_owner() } else { None };
+    if host_allowed(recorded.as_deref(), computer_owner.as_deref(), user) {
+        Ok(())
+    } else {
+        Err(fail(StatusCode::NOT_FOUND, "host_not_found", "No such session."))
+    }
+}
+
+// ─── Anchors in the host's message list ─────────────────────────────────────
+
+/// Epoch ms of an RFC 3339 time (`anchoredAt`, a message `timestamp`).
+fn iso_ms(at: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(at).ok().map(|t| t.timestamp_millis())
+}
+
+/// Contract "Decision: where the card anchor lives": the host bag's
+/// `runtimeCards` anchors, merged into the host's message list the way every
+/// client reads them. Each anchor becomes a synthetic assistant message whose
+/// only part (`metadata.parts`, like stored messages) is the `runtime_card`
+/// part, id `runtime-card:<runtimeSessionId>:<anchorSeq>` (same across
+/// reloads), placed by `anchoredAt`: after every message created at or before
+/// it, before the first one created after it.
+///
+/// `messages` pairs each transformed message with its created time in epoch
+/// ms (`None`: its `timestamp` is used; with neither it never moves a card).
+/// Anchors whose runtime session record is gone are skipped. This is the
+/// one helper every message-list path uses (`agent_session_routes::list_messages`).
+pub fn merge_runtime_cards(messages: Vec<(Option<i64>, Value)>, bag: Option<&Value>) -> Vec<Value> {
+    let sessions = bag.and_then(|b| b.get(BAG_SESSIONS)).and_then(Value::as_object);
+    let mut cards: Vec<(i64, u64, Value)> = bag
+        .and_then(|b| b.get(BAG_CARDS))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|part| part["type"] == "runtime_card")
+        .filter_map(|part| {
+            let id = part["runtimeSessionId"].as_str().filter(|s| !s.is_empty())?;
+            sessions.filter(|s| s.contains_key(id))?;
+            let at = part["anchoredAt"].as_str().unwrap_or_default();
+            let seq = part["anchorSeq"].as_u64().unwrap_or(0);
+            let card = json!({ "type": "runtime_card", "runtimeSessionId": id, "anchoredAt": at, "anchorSeq": seq });
+            let message = json!({
+                "id": format!("runtime-card:{id}:{seq}"),
+                "role": "assistant",
+                "content": "",
+                "thinking": Value::Null,
+                "timestamp": at,
+                "metadata": {
+                    "agent": Value::Null, "model": Value::Null, "telemetry": Value::Null,
+                    "handoff": Value::Null, "cloudContinue": Value::Null, "memoryRefs": Value::Null,
+                    "parts": [card],
+                    "error": Value::Null,
+                    "runtimeCard": true,
+                }
+            });
+            Some((iso_ms(at).unwrap_or(i64::MAX), seq, message))
+        })
+        .collect();
+    if cards.is_empty() {
+        return messages.into_iter().map(|(_, m)| m).collect();
+    }
+    cards.sort_by_key(|(at, seq, _)| (*at, *seq));
+    let mut cards = cards.into_iter().peekable();
+    let mut out = Vec::with_capacity(messages.len() + cards.len());
+    for (created, message) in messages {
+        let at = created.or_else(|| message["timestamp"].as_str().and_then(iso_ms));
+        if let Some(at) = at {
+            while let Some((_, _, card)) = cards.next_if(|(card_at, _, _)| *card_at < at) {
+                out.push(card);
+            }
+        }
+        out.push(message);
+    }
+    out.extend(cards.map(|(_, _, card)| card));
+    out
 }
 
 /// The host that holds runtime session `id`.
@@ -819,6 +907,7 @@ mod tests {
     #[test]
     fn runtime_sessions_not_installed_is_connect_200() {
         let db = DbHandle::new_memory().unwrap();
+        crate::project_session_routes::register_owner(&db, "ses_h2", "u1").unwrap();
         let out = create_or_resume(&db, "u1", &body("claude", "ses_h2"), registry(), |_| false).unwrap();
         let session = &out["session"];
         assert_eq!(session["state"], "connect");
@@ -835,6 +924,7 @@ mod tests {
     #[test]
     fn runtime_sessions_stop_stays_resumable() {
         let db = DbHandle::new_memory().unwrap();
+        crate::project_session_routes::register_owner(&db, "ses_h3", "u1").unwrap();
         let out = create_or_resume(&db, "u1", &body("claude", "ses_h3"), registry(), |_| true).unwrap();
         let id = out["session"]["id"].as_str().unwrap().to_string();
         let live = mark_live(&db, "u1", &id).unwrap();
@@ -879,6 +969,7 @@ mod tests {
     #[tokio::test]
     async fn runtime_sessions_send_stores_one_user_message_in_host() {
         let db = DbHandle::new_memory().unwrap();
+        crate::project_session_routes::register_owner(&db, "ses_h5", "u1").unwrap();
         let out = create_or_resume(&db, "u1", &body("claude", "ses_h5"), registry(), |_| true).unwrap();
         let id = out["session"]["id"].as_str().unwrap().to_string();
         let (base, _log) = fake_engine().await;
@@ -906,6 +997,7 @@ mod tests {
     #[test]
     fn runtime_sessions_look_and_resume_modes() {
         let db = DbHandle::new_memory().unwrap();
+        crate::project_session_routes::register_owner(&db, "ses_h4", "u1").unwrap();
         let out = create_or_resume(&db, "u1", &body("claude", "ses_h4"), registry(), |_| true).unwrap();
         let id = out["session"]["id"].as_str().unwrap();
         assert_eq!(set_look(&db, "u1", id, "launch").unwrap_err().0, StatusCode::UNPROCESSABLE_ENTITY);
@@ -913,5 +1005,74 @@ mod tests {
         assert_eq!(resume_mode(registry().get("kimi").unwrap()), "acp_load");
         assert_eq!(resume_mode(registry().get("gemini-cli").unwrap()), "none");
         assert!(create_or_resume(&db, "u1", &body("allternit", "ses_h4"), registry(), |_| true).is_err());
+    }
+
+    #[test]
+    fn runtime_sessions_unowned_host_refused() {
+        // A host with no recorded owner (an older local session) is the
+        // computer owner's only: anyone else gets a 404 and nothing is written.
+        assert!(host_allowed(None, Some("owner"), "owner"));
+        assert!(!host_allowed(None, Some("owner"), "someone-else"));
+        assert!(!host_allowed(None, None, "anyone"), "no known computer owner: nobody's");
+        assert!(host_allowed(Some("u1"), None, "u1"));
+        assert!(!host_allowed(Some("u1"), Some("u2"), "u2"), "a recorded owner wins over the computer owner");
+        // Unit tests run unpaired (no identity file), so the store refuses.
+        assert!(local_owner().is_none(), "test process must not see a paired identity");
+        let db = DbHandle::new_memory().unwrap();
+        let refused = create_or_resume(&db, "u1", &body("claude", "ses_unowned"), registry(), |_| true).unwrap_err();
+        assert_eq!(refused.0, StatusCode::NOT_FOUND);
+        assert_eq!(refused.1["error"], "host_not_found");
+        assert_eq!(list_for_host(&db, "u1", "ses_unowned").unwrap_err().0, StatusCode::NOT_FOUND);
+        assert!(db.get_session_metadata("ses_unowned").unwrap().is_none(), "nothing stored on a refused host");
+    }
+
+    #[test]
+    fn runtime_sessions_anchor_merge() {
+        let db = DbHandle::new_memory().unwrap();
+        crate::project_session_routes::register_owner(&db, "ses_m", "u1").unwrap();
+        let claude = create_or_resume(&db, "u1", &body("claude", "ses_m"), registry(), |_| true).unwrap();
+        let codex = create_or_resume(&db, "u1", &body("codex", "ses_m"), registry(), |_| true).unwrap();
+        let (claude_id, codex_id) = (claude["session"]["id"].as_str().unwrap(), codex["session"]["id"].as_str().unwrap());
+        // Pin the anchor times between the messages.
+        crate::code_session_status::update_bag(&db, "ses_m", |bag| {
+            for card in bag.get_mut(BAG_CARDS).unwrap().as_array_mut().unwrap() {
+                let at = if card["runtimeSessionId"] == claude_id { "2020-01-01T21:10:00Z" } else { "2020-01-01T21:12:00Z" };
+                card["anchoredAt"] = json!(at);
+            }
+            true
+        });
+        let ms = |at: &str| iso_ms(at).unwrap();
+        let msg = |id: &str, at: &str| (Some(ms(at)), json!({ "id": id, "role": "user", "timestamp": at, "metadata": { "parts": [] } }));
+        let messages = || vec![
+            msg("m1", "2020-01-01T21:09:00Z"),
+            msg("m2", "2020-01-01T21:10:00Z"), // same instant as the first anchor: the message stays first
+            msg("m3", "2020-01-01T21:11:00Z"),
+            msg("m4", "2020-01-01T21:13:00Z"),
+        ];
+        let bag = db.get_session_metadata("ses_m").unwrap();
+        let merged = merge_runtime_cards(messages(), bag.as_ref());
+        let ids: Vec<&str> = merged.iter().map(|m| m["id"].as_str().unwrap()).collect();
+        let claude_msg = format!("runtime-card:{claude_id}:1");
+        let codex_msg = format!("runtime-card:{codex_id}:1");
+        assert_eq!(ids, ["m1", "m2", claude_msg.as_str(), "m3", codex_msg.as_str(), "m4"]);
+        let card = &merged[2];
+        assert_eq!(card["role"], "assistant");
+        assert_eq!(card["timestamp"], "2020-01-01T21:10:00Z");
+        let part = &card["metadata"]["parts"][0];
+        assert_eq!(part["type"], "runtime_card");
+        assert_eq!(part["runtimeSessionId"], claude_id);
+        assert_eq!(part["anchoredAt"], "2020-01-01T21:10:00Z");
+        assert_eq!(part["anchorSeq"], 1);
+        // Stable ids: a reload gives the same list.
+        assert_eq!(merge_runtime_cards(messages(), bag.as_ref()), merged);
+        // A bring-back moves the anchor to the end with the next anchorSeq, under a new id.
+        create_or_resume(&db, "u1", &body("claude", "ses_m"), registry(), |_| true).unwrap();
+        let bag = db.get_session_metadata("ses_m").unwrap();
+        let merged = merge_runtime_cards(messages(), bag.as_ref());
+        let last = merged.last().unwrap();
+        assert_eq!(last["id"], format!("runtime-card:{claude_id}:2"));
+        assert_eq!(merged.len(), 6, "one card per runtime session");
+        // No bag, or no cards: the list is unchanged.
+        assert_eq!(merge_runtime_cards(messages(), None).len(), 4);
     }
 }
