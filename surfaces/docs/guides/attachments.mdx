@@ -12,6 +12,14 @@ Attach files in the composer the same way on the desktop app, on ai.allternit.co
 
 Files you attach on the project page, the bot launchpad, a bot's project page and in group chat now reach the bot. They are uploaded first, then sent with your message. This works the same on web, Desktop, iPhone and Android. The Gizzi terminal does it with `--file`, for example `gizzi orchestration coordinate <project> "look at this" --file a.png`.
 
+## Photos with no computer connected
+
+You can send a photo in chat even when no computer is connected. The iPhone app shrinks each photo (longest side 1568 pixels, JPEG) and sends it with your message to the model you picked; the photo shows in your message bubble. You can add up to 4 photos to one message.
+
+- **Other files need a computer.** PDFs, documents, video and audio are not sent without one. Connect a computer from **+** › **Computer**, then attach the file again.
+- **Not every brain reads photos.** If the model can't, the reply says "This model can't read photos. Pick another brain." Choose a different model and send again.
+- **Plans work too.** Photos go to your ChatGPT, Claude and Copilot plans as well as Allternit Cloud models. On-device and other-device models take text only and say so. Android ships in the same release.
+
 ## What you can attach
 
 Any file: documents, images, video, audio, archives, code and files with any extension, including dotfiles such as `.env.local`. On Desktop and in a desktop browser you can also attach a whole **folder**: choose **Add a folder** in the **+** menu, or drag a folder onto the chat. Phones can't pick folders, because iOS and Android browsers don't offer it.

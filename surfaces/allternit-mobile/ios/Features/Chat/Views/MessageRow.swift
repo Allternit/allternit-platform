@@ -481,6 +481,17 @@ struct MessageRow: View {
     @ViewBuilder
     private var bubble: some View {
         if message.role == "user" {
+          VStack(alignment: .trailing, spacing: 6) {
+            // Photos sent with no computer: the bubble shows them.
+            ForEach(Array(message.localImages.enumerated()), id: \.offset) { _, data in
+                if let image = UIImage(data: data) {
+                    Image(uiImage: image)
+                        .resizable().scaledToFill()
+                        .frame(width: 160, height: 160)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .accessibilityLabel("Attached photo")
+                }
+            }
             // History stores the sent text, tool tags included; show what was typed.
             Text(ToolOptionsStore.shared.strippedText(message.content))
                 .font(.system(size: 15))
@@ -491,6 +502,7 @@ struct MessageRow: View {
                 .background(userBubbleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .textSelection(.enabled)
                 .contextMenu { bubbleContextMenu }
+          }
         } else if message.isStreaming, message.content.isEmpty, message.reasoning.isEmpty,
                   message.toolCalls.isEmpty, message.toolStatus == nil {
             // Waiting on the first words: the working mark (web LiveStatusRow).

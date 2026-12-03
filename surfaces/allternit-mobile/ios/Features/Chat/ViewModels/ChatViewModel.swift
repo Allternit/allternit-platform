@@ -71,6 +71,9 @@ struct MessageRecord: Identifiable, Equatable, Sendable {
     /// Structured stream/transport failure rendered as an inline error card
     /// (ChatErrorCardView) instead of raw backend text in the bubble.
     var error: ChatError? = nil
+    /// Photos sent from this phone with no computer (prepared JPEGs): shown
+    /// in the user bubble and replayed to the model each turn.
+    var localImages: [Data] = []
     /// Set once, when the stream finishes normally — nil while streaming
     /// and nil for messages loaded from history (no live timing to derive
     /// it from).
@@ -925,8 +928,25 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             return
         }
         if let modelId = runtimeModelId, PersonModels.isPersonOnly(modelId) || routesCloudDirect(modelId) {
-            startPersonStream(text: trimmed, modelId: modelId,
-                              hasAttachments: !stagedAttachments.isEmpty || !(preparedRefs ?? []).isEmpty)
+            // Photos work with no computer: sent inline as image parts. Other files need a computer.
+            let photos = stagedAttachments.filter { $0.mediaType.hasPrefix("image/") }
+            let others = stagedAttachments.filter { !$0.mediaType.hasPrefix("image/") }
+            var blocked: String? = nil
+            var prepared: [Data] = []
+            if photos.count > PersonPhoto.maxCount {
+                blocked = "too_many_photos"
+            } else if !photos.isEmpty && !PersonPhoto.canCarry(model: modelId) {
+                blocked = "no_vision"
+            } else {
+                for photo in photos {
+                    if let data = PersonPhoto.prepare(photo.data) { prepared.append(data) } else { blocked = "photo_unreadable"; break }
+                }
+            }
+            if let userMessageId, let i = messages.firstIndex(where: { $0.id == userMessageId }) {
+                messages[i].localImages = prepared
+            }
+            if !(preparedRefs ?? []).isEmpty || !others.isEmpty { blocked = "files_need_computer" }
+            startPersonStream(text: trimmed, modelId: modelId, blockedCode: blocked)
             return
         }
         // "No computer" picked for this chat: only plan chats run.
@@ -1235,10 +1255,19 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         var out: [PersonChatMessage] = messages.compactMap { m in
             guard ["user", "assistant", "system"].contains(m.role), !m.isStreaming, m.error == nil else { return nil }
             let content = m.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            return content.isEmpty ? nil : PersonChatMessage(role: m.role, content: m.content)
+            return (content.isEmpty && m.localImages.isEmpty) ? nil : PersonChatMessage(role: m.role, content: m.content, images: m.localImages)
         }
-        if let last = out.last, last.role == "user" { out.removeLast() }
-        out.append(PersonChatMessage(role: "user", content: text))
+        // The last user turn is the one being sent (or retried): its photos ride with `text`.
+        var lastImages: [Data] = []
+        if let last = out.last, last.role == "user" { lastImages = last.images; out.removeLast() }
+        out.append(PersonChatMessage(role: "user", content: text, images: lastImages))
+        // Keep the newest photos only, so a long chat never grows past the cap.
+        var budget = PersonPhoto.maxCount
+        for i in out.indices.reversed() where !out[i].images.isEmpty {
+            let keep = min(budget, out[i].images.count)
+            out[i].images = Array(out[i].images.prefix(keep))
+            budget -= keep
+        }
         return out
     }
 
@@ -1255,11 +1284,15 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         return PlanThreadClient.isThreadId(sessionId)
     }
 
-    private func startPersonStream(text: String, modelId: String, hasAttachments: Bool) {
+    private func startPersonStream(text: String, modelId: String, blockedCode: String?) {
+        let hasAttachments = blockedCode != nil
         transientError = nil
         draftToRestore = nil
         // No tools here: the web search / research markers mean nothing to the vendor (a style prefix stays).
-        let history = Self.personHistory(messages, text: ToolOptionsStore.shared.withoutToolMarkers(text))
+        var history = Self.personHistory(messages, text: ToolOptionsStore.shared.withoutToolMarkers(text))
+        // A route that can't carry image parts (ChatGPT plan, on-device) gets text only.
+        if !PersonPhoto.canCarry(model: modelId) { history = history.map { PersonChatMessage(role: $0.role, content: $0.content) } }
+        let sendsPhotos = history.contains { !$0.images.isEmpty }
         let vendor = PersonModels.vendorName(for: modelId)
         let localOrigin = ACILocalImageStore.isLocal(currentSessionId) ? currentSessionId : nil
         let localOwner = ACILocalImageStore.shared.owner
@@ -1281,10 +1314,10 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         streamTask = Task { [weak self] in
             guard let self else { return }
             do {
-                if hasAttachments { throw PersonChatRefusal(code: "text_only", message: nil, vendor: vendor) }
+                if let blockedCode { throw PersonChatRefusal(code: blockedCode, message: nil, vendor: vendor) }
                 self.streamRequestStartedAt = Date()
                 self.streamFirstDeltaAt = nil
-                if let computer = BrowserComputerRegistry.shared.attached, let brain = Self.browserToolBrain(for: modelId) {
+                if !sendsPhotos, let computer = BrowserComputerRegistry.shared.attached, let brain = Self.browserToolBrain(for: modelId) {
                     try await self.runBrowserComputerTurn(computer: computer, brain: brain, model: modelId,
                                                           history: history, assistantId: assistantId)
                 } else {

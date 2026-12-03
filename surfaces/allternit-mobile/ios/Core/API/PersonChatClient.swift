@@ -1,10 +1,82 @@
 import Foundation
+import UIKit
 
 /// One chat message replayed to a person model (contract §9.3 D8: the whole
 /// history goes every turn; there is no session on a computer).
+/// `images` are already-prepared JPEGs (see `PersonPhoto`). With none, the
+/// wire `content` is the plain string; with some, it is the OpenAI chat
+/// content array: a text part, then one `image_url` data-URL part each.
 struct PersonChatMessage: Equatable, Sendable, Encodable {
     let role: String
     let content: String
+    var images: [Data] = []
+
+    private enum CodingKeys: String, CodingKey { case role, content }
+    private struct TextPart: Encodable { let type = "text"; let text: String }
+    private struct ImagePart: Encodable {
+        struct URLBox: Encodable { let url: String }
+        let type = "image_url"
+        let image_url: URLBox
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(role, forKey: .role)
+        if images.isEmpty { try c.encode(content, forKey: .content); return }
+        var parts = c.nestedUnkeyedContainer(forKey: .content)
+        if !content.isEmpty { try parts.encode(TextPart(text: content)) }
+        for image in images {
+            try parts.encode(ImagePart(image_url: .init(url: "data:image/jpeg;base64," + image.base64EncodedString())))
+        }
+    }
+}
+
+/// Photos sent to a model with no computer connected: downscaled so each
+/// stays well under ~1.5 MB on the wire (long edge 1568 px, JPEG 0.8).
+enum PersonPhoto {
+    static let maxCount = 4
+    static let longEdge: CGFloat = 1568
+    static let maxBytes = 1_500_000
+
+    /// nil when the data is not a readable image.
+    static func prepare(_ data: Data) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let size = image.size
+        let longest = max(size.width, size.height)
+        guard longest > 0 else { return nil }
+        let scale = min(1, longEdge / longest)
+        let target = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            UIColor.white.setFill()
+            UIRectFill(CGRect(origin: .zero, size: target))
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        var quality: CGFloat = 0.8
+        var out = resized.jpegData(compressionQuality: quality)
+        while let d = out, d.count > maxBytes, quality > 0.3 {
+            quality -= 0.15
+            out = resized.jpegData(compressionQuality: quality)
+        }
+        return out
+    }
+
+    /// True when `model`'s route can carry image parts: cloud-api chat completions
+    /// (plan, Copilot, Allternit Cloud) and the ChatGPT plan's Responses call.
+    /// On-device and other-device models read text only.
+    static func canCarry(model: String) -> Bool {
+        !OnDeviceModelId.isOnDevice(model) && !OtherDeviceModelId.isOtherDevice(model)
+    }
+
+    /// Server/vendor wording that says the model cannot read images.
+    static func isNoVision(code: String, message: String?) -> Bool {
+        if code == "no_vision" || code == "image_not_supported" || code == "unsupported_content_type" { return true }
+        let m = (message ?? "").lowercased()
+        return (m.contains("image") || m.contains("vision") || m.contains("multimodal"))
+            && (m.contains("not support") || m.contains("unsupported") || m.contains("does not accept") || m.contains("cannot") || m.contains("can't") || m.contains("text only") || m.contains("text-only"))
+    }
 }
 
 /// A person-model turn the server or OpenAI refused. Shown inline under the
@@ -29,6 +101,10 @@ struct PersonChatRefusal: Error, Equatable, Sendable {
         case "login_expired": return "Your \(vendor) sign-in expired. Sign in again in Settings › Connections."
         case "vendor_limited": return "\(vendor) didn't accept this message: your \(vendor) plan isn't active or its limit is used up. Check your \(vendor) subscription, or pick another brain."
         case "usage_limit": return "ChatGPT limit reached. It resets on OpenAI's schedule. Try again later, or pick another model."
+        case "no_vision": return "This model can't read photos. Pick another brain."
+        case "files_need_computer": return "Photos work without a computer. Other files need one: connect a computer in + › Computer, then attach the file again."
+        case "too_many_photos": return "Up to \(PersonPhoto.maxCount) photos per message. Remove some and send again."
+        case "photo_unreadable": return "That photo couldn't be read. Try another one."
         case "text_only": return "Your \(vendor) plan takes text only. Remove the attachment and send again."
         case "signed_out_allternit": return "Sign in to Allternit on this phone to use your \(vendor) plan."
         // Claude organization refusals (billing contract, linked/claude/*).
@@ -74,7 +150,7 @@ enum PersonChatEvent: Equatable, Sendable {
 /// Sends a person-model turn: plan and Copilot models to cloud-api
 /// `POST /v1/chat/completions` with `X-Allternit-Turn: person`, and
 /// `chatgpt/*` straight from the phone to OpenAI's Responses API. No tools,
-/// no attachments, history replayed.
+/// photos only (no files), history replayed.
 enum PersonChatClient {
     static func stream(model: String, messages: [PersonChatMessage]) -> AsyncThrowingStream<PersonChatEvent, Error> {
         AsyncThrowingStream { continuation in
@@ -127,7 +203,9 @@ enum PersonChatClient {
         guard let data = payload.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .none }
         if let error = object["error"] as? [String: Any] {
-            return .error(code: (error["code"] as? String) ?? "failed", message: error["message"] as? String)
+            let code = (error["code"] as? String) ?? "failed"
+            let message = error["message"] as? String
+            return .error(code: PersonPhoto.isNoVision(code: code, message: message) ? "no_vision" : code, message: message)
         }
         let choice = (object["choices"] as? [[String: Any]])?.first
         if let text = (choice?["delta"] as? [String: Any])?["content"] as? String, !text.isEmpty { return .delta(text) }
@@ -139,6 +217,7 @@ enum PersonChatClient {
         let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         let error = object?["error"] as? [String: Any]
         var code = (error?["code"] as? String) ?? (object?["error"] as? String) ?? Self.code(forStatus: status)
+        if PersonPhoto.isNoVision(code: code, message: error?["message"] as? String) { code = "no_vision" }
         // Any 402 is a credits refusal, even from a server that sends a flat body.
         if status == 402, code != "credits_exhausted" { code = "credits_required" }
         return PersonChatRefusal(code: code, message: error?["message"] as? String, vendor: vendor)
@@ -262,14 +341,31 @@ enum PersonChatClient {
     // MARK: - OpenAI Responses (chatgpt/*), from the phone
 
     static func responsesBody(model: String, messages: [PersonChatMessage]) throws -> Data {
+        /// Responses API shape: `input_text` + `input_image` parts when a message has photos.
+        struct Item: Encodable {
+            let role: String
+            let content: String
+            let images: [Data]
+            private enum CodingKeys: String, CodingKey { case role, content }
+            private struct TextPart: Encodable { let type = "input_text"; let text: String }
+            private struct ImagePart: Encodable { let type = "input_image"; let image_url: String }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(role, forKey: .role)
+                if images.isEmpty { try c.encode(content, forKey: .content); return }
+                var parts = c.nestedUnkeyedContainer(forKey: .content)
+                if !content.isEmpty { try parts.encode(TextPart(text: content)) }
+                for image in images { try parts.encode(ImagePart(image_url: "data:image/jpeg;base64," + image.base64EncodedString())) }
+            }
+        }
         struct Body: Encodable {
             let model: String
-            let input: [PersonChatMessage]
+            let input: [Item]
             let store: Bool
             let stream: Bool
         }
         let slug = model.hasPrefix("chatgpt/") ? String(model.dropFirst("chatgpt/".count)) : model
-        return try JSONEncoder().encode(Body(model: slug, input: messages, store: false, stream: true))
+        return try JSONEncoder().encode(Body(model: slug, input: messages.map { Item(role: $0.role, content: $0.content, images: $0.images) }, store: false, stream: true))
     }
 
     private static func streamChatGPT(model: String, messages: [PersonChatMessage],
@@ -305,7 +401,8 @@ enum PersonChatClient {
                 await MainActor.run { ChatGPTDeviceStore.shared.markExpired() }
                 throw PersonChatRefusal(code: "login_expired", message: nil, vendor: "ChatGPT")
             }
-            throw PersonChatRefusal(code: code ?? "failed", message: error?["message"] as? String, vendor: "ChatGPT")
+            let message = error?["message"] as? String
+            throw PersonChatRefusal(code: PersonPhoto.isNoVision(code: code ?? "", message: message) ? "no_vision" : (code ?? "failed"), message: message, vendor: "ChatGPT")
         }
         var completed = false
         for try await line in bytes.lines {
@@ -323,7 +420,7 @@ enum PersonChatClient {
                     await MainActor.run { ChatGPTDeviceStore.shared.markLimitReached() }
                     throw PersonChatRefusal(code: "usage_limit", message: nil, vendor: "ChatGPT")
                 }
-                throw PersonChatRefusal(code: code ?? "failed", message: message, vendor: "ChatGPT")
+                throw PersonChatRefusal(code: PersonPhoto.isNoVision(code: code ?? "", message: message) ? "no_vision" : (code ?? "failed"), message: message, vendor: "ChatGPT")
             case .incomplete(let reason)?:
                 throw PersonChatRefusal(code: "incomplete", message: reason, vendor: "ChatGPT")
             case .other?, nil:
