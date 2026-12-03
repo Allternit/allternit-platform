@@ -623,6 +623,44 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         startStream(text: streamText, runtimeModelId: runtimeModelId, effort: effort, stagedAttachments: attachments, userMessageId: userMessageId, clientLocation: location, personInitiated: personInitiated, imagePrompt: imagePrompt)
     }
 
+    /// Contract E: a message to a runtime (after @ a runtime, or a bot thread
+    /// whose bot runs on one). Starts or brings back the host chat's runtime
+    /// session, then sends. A `connect` answer shows the card's connect state
+    /// (the card reads it from the session) and sends nothing, so it is never an error.
+    func sendToRuntime(_ text: String, runtimeId: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isStreaming, !isCreatingSession else { return }
+        let userMessageId = UUID().uuidString
+        messages.append(MessageRecord(id: userMessageId, role: "user", content: trimmed))
+        isCreatingSession = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isCreatingSession = false }
+            do {
+                let hostId = try await self.ensureSessionId()
+                let kind: String
+                if self.sessionContext.agentId != nil { kind = "bot_thread" }
+                else if self.sessionContext.projectId != nil { kind = "project_thread" }
+                else if self.sessionContext.originSurface == "code" { kind = "code" }
+                else { kind = "chat" }
+                let client = RuntimeSessionsClient()
+                let started = try await client.start(runtimeId: runtimeId, host: RuntimeSessionHost(sessionId: hostId, kind: kind))
+                let session = started.session
+                let anchor = RuntimeCardAnchor(session: session)
+                let alreadyAnchored = self.messages.contains { m in m.runtimeCards.contains { c in c.runtimeSessionId == anchor.runtimeSessionId && c.anchorSeq == anchor.anchorSeq } }
+                if !alreadyAnchored {
+                    self.messages.append(MessageRecord(id: UUID().uuidString, role: "assistant", content: "", runtimeCards: [anchor]))
+                }
+                guard session.state != "connect" else { return }
+                try await client.send(id: session.id, text: trimmed)
+            } catch {
+                self.messages.removeAll { $0.id == userMessageId }
+                self.draftToRestore = trimmed
+                self.transientError = error.localizedDescription
+            }
+        }
+    }
+
     /// The first message on a picked computer (Start anywhere, plan step 18).
     /// Gizzi (`allternit`) → an engine session in that folder; this chat then
     /// streams to it on the usual path (approval cards and Stop as today).
@@ -1869,4 +1907,14 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
 private extension String {
     /// No standing instructions: the field stays off the request.
     var nilIfBlankForChat: String? { isEmpty ? nil : self }
+}
+
+
+extension RuntimeCardAnchor {
+    /// The anchor the client draws right after a start, before the server's own part is read back.
+    init(session: RuntimeSession) {
+        runtimeSessionId = session.id
+        anchoredAt = nil
+        anchorSeq = session.anchorSeq
+    }
 }

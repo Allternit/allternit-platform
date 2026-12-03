@@ -144,7 +144,11 @@ struct ChatView: View {
                 if let id = viewModel.currentSessionId { sessions.markSeen(id) }
             }
         }
-        .onDisappear { sessions.setActive(nil, streaming: viewModel.isStreaming) }
+        .onDisappear {
+            sessions.setActive(nil, streaming: viewModel.isStreaming)
+            // The "To:" target belongs to this chat; it never carries into another one.
+            RuntimeTargetStore.shared.clear()
+        }
     }
 
     private func startNewChat() {
@@ -362,6 +366,17 @@ struct ChatContentView: View {
             persona: OnboardingStore.shared.persona?.rawValue,
             permissionMode: (mode == .chat || mode == .cowork) ? permissionStore.pendingMode.rawValue : nil
         )
+    }
+
+    /// A bot thread whose bot runs on a runtime other than Allternit's own: its runs go to
+    /// that runtime's session without an @ (contract E). nil for Connected bots and custom harnesses.
+    private var botRuntimeTargetId: String? {
+        guard let bot = chatBot, BotBrainPickerSheet.connectedVendor(bot) == nil else { return nil }
+        let runtimes = RuntimeRegistryStore.shared.runtimes
+        let brain = RuntimeRegistry.resolveRuntime(bot.config?["botBrain"]?.jObject ?? [:], in: runtimes)
+        guard let id = brain["runtime"]?.jString, id != "custom",
+              let entry = RuntimeRegistry.get(id, in: runtimes), entry.category != "native" else { return nil }
+        return entry.id
     }
 
     /// Model for the next send: the user's manual picker choice always
@@ -976,6 +991,15 @@ struct ChatContentView: View {
             // sending (there is no default brain); a bot chat runs on the bot's.
             requiresModelPick: phoneRuns.armed == nil && sessionContext.agentId == nil && (modelStore.selectedModelId ?? "").isEmpty,
             onSend: { attachments in
+                // Contract E: a "To: <runtime>" chip, or a bot thread on a non-Allternit
+                // runtime (no @ needed), sends to the runtime session. The chip stays until cleared.
+                if phoneRuns.armed == nil, editingMessageId == nil, attachments.isEmpty,
+                   let runtimeId = RuntimeTargetStore.shared.target?.id ?? botRuntimeTargetId {
+                    let text = inputText
+                    inputText = ""
+                    viewModel.sendToRuntime(text, runtimeId: runtimeId)
+                    return
+                }
                 // A picked artifact mode: start its session, then send the text there.
                 if phoneRuns.armed == nil, editingMessageId == nil, attachments.isEmpty,
                    let launch = pendingArtifactLaunch(deck: deck) {
