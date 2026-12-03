@@ -626,6 +626,43 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         startStream(text: streamText, runtimeModelId: runtimeModelId, effort: effort, stagedAttachments: attachments, userMessageId: userMessageId, clientLocation: location, personInitiated: personInitiated, imagePrompt: imagePrompt)
     }
 
+    /// Starts (or brings back) the host chat's session on a runtime and anchors its card
+    /// in the thread. Creates the chat first when it has no session yet.
+    private func startAndAnchorRuntime(_ runtimeId: String) async throws -> RuntimeSession {
+        let hostId = try await ensureSessionId()
+        let kind: String
+        if sessionContext.agentId != nil { kind = "bot_thread" }
+        else if sessionContext.projectId != nil { kind = "project_thread" }
+        else if sessionContext.originSurface == "code" { kind = "code" }
+        else { kind = "chat" }
+        let started = try await RuntimeSessionsClient().start(runtimeId: runtimeId, host: RuntimeSessionHost(sessionId: hostId, kind: kind))
+        let session = started.session
+        let anchor = RuntimeCardAnchor(session: session)
+        let alreadyAnchored = messages.contains { m in m.runtimeCards.contains { c in c.runtimeSessionId == anchor.runtimeSessionId && c.anchorSeq == anchor.anchorSeq } }
+        if !alreadyAnchored {
+            messages.append(MessageRecord(id: UUID().uuidString, role: "assistant", content: "", runtimeCards: [anchor]))
+        }
+        return session
+    }
+
+    /// Opening a runtime from Apps › Runtimes: a new chat that shows the runtime's card at once
+    /// (a `connect` state shows the connect card), before any message is sent.
+    func startRuntimeCard(runtimeId: String, onStarted: @escaping (AgentSession?) -> Void,
+                          onFailed: @escaping (String) -> Void) {
+        guard !isCreatingSession else { return }
+        isCreatingSession = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isCreatingSession = false }
+            do {
+                _ = try await self.startAndAnchorRuntime(runtimeId)
+                onStarted(self.createdSession)
+            } catch {
+                onFailed(error.localizedDescription)
+            }
+        }
+    }
+
     /// Contract E: a message to a runtime (after @ a runtime, or a bot thread
     /// whose bot runs on one). Starts or brings back the host chat's runtime
     /// session, then sends. A `connect` answer shows the card's connect state
@@ -641,25 +678,12 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             guard let self else { return }
             defer { self.isCreatingSession = false }
             do {
-                let hostId = try await self.ensureSessionId()
-                let kind: String
-                if self.sessionContext.agentId != nil { kind = "bot_thread" }
-                else if self.sessionContext.projectId != nil { kind = "project_thread" }
-                else if self.sessionContext.originSurface == "code" { kind = "code" }
-                else { kind = "chat" }
-                let client = RuntimeSessionsClient()
-                let started = try await client.start(runtimeId: runtimeId, host: RuntimeSessionHost(sessionId: hostId, kind: kind))
-                let session = started.session
-                let anchor = RuntimeCardAnchor(session: session)
-                let alreadyAnchored = self.messages.contains { m in m.runtimeCards.contains { c in c.runtimeSessionId == anchor.runtimeSessionId && c.anchorSeq == anchor.anchorSeq } }
-                if !alreadyAnchored {
-                    self.messages.append(MessageRecord(id: UUID().uuidString, role: "assistant", content: "", runtimeCards: [anchor]))
-                }
+                let session = try await self.startAndAnchorRuntime(runtimeId)
                 onStarted?(self.createdSession)
                 guard session.state != "connect" else { return }
                 // The server stored the user's text as an ordinary message: swap the
                 // optimistic bubble to the stored id so a reload never shows it twice.
-                let sent = try await client.send(id: session.id, text: trimmed)
+                let sent = try await RuntimeSessionsClient().send(id: session.id, text: trimmed)
                 if let stored = sent.userMessageId, stored != userMessageId,
                    let i = self.messages.firstIndex(where: { $0.id == userMessageId }) {
                     self.messages[i].id = stored

@@ -87,6 +87,8 @@ struct ACIMcpAppsView: View {
     @ObservedObject private var hubStore = AgentHubStore.shared
     @Environment(\.openURL) private var openURL
     @State private var tab: Tab = .installed
+    /// Holds the chat being created for a runtime's card until it opens.
+    @State private var runtimeCardThread: ChatViewModel?
     @State private var query = ""
     @State private var searching = false
     @State private var filterOpen = false
@@ -430,13 +432,31 @@ struct ACIMcpAppsView: View {
         }
     }
 
-    /// Open = start a new chat on that runtime, whose first message brings its card
+    /// Open = start a new chat that shows that runtime's card right away (a connect state shows the connect card)
     /// (the Runtimes page's "New chat on …" path). A refusal shows its text as is.
     private func openRuntimeScreen(_ entry: RuntimeScreens.Entry) {
         model.notice = nil
-        if let refusal = RuntimeScreens.open(runtimeId: entry.runtimeId, registry: runtimeRegistry, chat: chatRuntime) {
-            model.notice = refusal
+        guard runtimeRegistry.runtime(entry.runtimeId) != nil else {
+            model.notice = "This runtime isn't in the list anymore."
+            return
         }
+        guard runtimeCardThread == nil else { return }
+        Haptics.selection()
+        let thread = ChatViewModel()
+        runtimeCardThread = thread
+        thread.startRuntimeCard(
+            runtimeId: entry.runtimeId,
+            onStarted: { session in
+                runtimeCardThread = nil
+                if let session {
+                    NotificationCenter.default.post(name: .openChatSession, object: nil, userInfo: ["sessionId": session.id])
+                }
+            },
+            onFailed: { message in
+                runtimeCardThread = nil
+                model.notice = FriendlyErrorMessage.from(message)
+            }
+        )
     }
 
     /// AppCard in its grid: logo, status, the one fact, the permission mode.
