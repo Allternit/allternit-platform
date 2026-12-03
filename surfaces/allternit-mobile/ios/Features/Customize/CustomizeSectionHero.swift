@@ -340,7 +340,9 @@ struct CatalogTabHero: View {
                 Text(spot.line)
                     .font(.system(size: 13))
                     .foregroundColor(Color("TextSecondary"))
-                    .lineLimit(2)
+                    // Two lines always reserved, so a one-line item doesn't change the
+                    // card's height and move the doors below when the spotlight turns.
+                    .lineLimit(2, reservesSpace: true)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
