@@ -22,7 +22,7 @@ class PlanThreadsTest {
         assertTrue(PlanThreadClient.isStored("allternit/glm-5.3"))
         assertFalse(PlanThreadClient.isStored("chatgpt/gpt-5"))
         assertFalse(PlanThreadClient.isStored("allternit/"))
-        assertFalse(PlanThreadClient.isStored("ondevice/bonsai"))
+        assertFalse(PlanThreadClient.isStored("ondevice/local-model"))
     }
 
     @Test
