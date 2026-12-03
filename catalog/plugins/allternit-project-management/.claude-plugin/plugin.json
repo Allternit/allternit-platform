@@ -1,0 +1,24 @@
+{
+  "id": "allternit-project-management",
+  "name": "allternit-project-management",
+  "displayName": "Project Management",
+  "description": "Run any project, not only software: write a charter, break work into tasks with range estimates, keep a risk register, report status in RAG, map responsibilities with a RACI and run retrospectives.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "project-management",
+  "keywords": [
+    "project-management",
+    "charter",
+    "wbs",
+    "risk",
+    "status",
+    "raci",
+    "retrospective"
+  ],
+  "reviewGate": false
+}
