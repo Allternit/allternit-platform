@@ -1744,9 +1744,14 @@
         "allternit-ai/src/views/library",
         "allternit-ai/src/views/design",
         "allternit-ai/src/views/chat",
-        "allternit-ai/src/components/artifact-share"
+        "allternit-ai/src/components/artifact-share",
+        "allternit/cmd/allternit-api/src/answer_pages.rs"
       ],
       "decisions": [
+        {
+          "on": "2026-12-03",
+          "note": "Answer pages in Artifacts (Eoj): pages the answer-me-with-html tool builds show under a Pages chip. artifacts.allternit.com keeps no public index (pages are unlisted); the list is read on the user's computer by allternit-api GET /api/v1/answer-pages and /answer-pages/:id/html from ~/.answer-me-with-html (artifacts-manifest.json + published/ + pages/). Cards preview the real page in a sandboxed iframe. Docs: guides/artifacts, api/answer-pages."
+        },
         {
           "on": "2026-11-25",
           "note": "Artifacts redesign (Eoj): one mode list (contracts/agent-modes/agent-modes-v1.json, generated Swift/Kotlin/TS) starts every kind of work; the Artifacts page is a library with a Your apps row and a Plans chip. Plans are artifacts of kind plan (id art_plan_<session>, Markdown body, plan_status open/approved/done in cloud-api migration 166), written by Gizzi plan_exit, left out of the default list, opened in the app with Approve / Revise / Ask a question, and opened from the terminal with allternit://artifact/<id> (gizzi artifact list --plans). Docs: guides/plan-approval, artifact-apps, cli/plan, api/artifacts-v2, tools/artifact-tools."

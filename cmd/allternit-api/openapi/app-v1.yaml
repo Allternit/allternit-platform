@@ -1201,6 +1201,53 @@ paths:
               schema: { $ref: "#/components/schemas/TurnNeighbors" }
         "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /api/v1/answer-pages:
+    get:
+      operationId: listAnswerPages
+      summary: Pages the answer-me-with-html tool built on this computer, newest first
+      description: |
+        Read from the `am` home on the computer (`$AM_HOME`, else `~/.answer-me-with-html`):
+        `artifacts-manifest.json` for published pages (public URL
+        `https://artifacts.allternit.com/<file>`, copy in `published/`) and `pages/` / `plans/`
+        for pages never published (`local: true`, no `url`; newest render per title).
+        The artifacts site has no public index, so this list exists only on the computer.
+        No `am` home means an empty list, never an error.
+      x-base: instance
+      x-handler: cmd/allternit-api/src/answer_pages.rs list
+      tags: [Artifacts]
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, default: 50, minimum: 1, maximum: 200 } }
+        - { name: cursor, in: query, required: false, description: "`nextCursor` from the previous page.", schema: { type: string } }
+        - { name: q, in: query, required: false, description: Case-insensitive match on title or file name., schema: { type: string } }
+      responses:
+        "200":
+          description: One page of the list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AnswerPageList" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/answer-pages/{id}/html:
+    get:
+      operationId: getAnswerPageHtml
+      summary: The HTML of one listed answer page
+      description: |
+        `id` must be the `id` of a page the list returns; it is compared, never joined onto a
+        path, so traversal ids answer 404. Served `text/html` with `Cache-Control: no-store` and
+        `Content-Security-Policy: sandbox allow-scripts allow-popups`. Pages over 32 MB answer 413.
+      x-base: instance
+      x-handler: cmd/allternit-api/src/answer_pages.rs html
+      tags: [Artifacts]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The page.
+          content:
+            text/html:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -1893,3 +1940,26 @@ components:
       required: [turns]
       properties:
         turns: { type: array, items: { $ref: "#/components/schemas/RawTurn" } }
+    AnswerPage:
+      type: object
+      description: answer_pages.rs `AnswerPage` (camelCase).
+      required: [id, title, file, publishedAt, updatedAt, url, local, unlisted, kind, lead, size]
+      properties:
+        id: { type: string, description: File name without `.html`; the key for the html route. }
+        title: { type: string }
+        file: { type: string }
+        publishedAt: { type: [string, "null"], format: date-time }
+        updatedAt: { type: [string, "null"], format: date-time }
+        url: { type: [string, "null"], description: "`https://artifacts.allternit.com/<file>` when published." }
+        local: { type: boolean, description: Only on this computer (never published). }
+        unlisted: { type: boolean }
+        kind: { type: [string, "null"], description: "`plan`, `review`, ... when known." }
+        lead: { type: [string, "null"] }
+        size: { type: [integer, "null"], description: Bytes. }
+    AnswerPageList:
+      type: object
+      required: [pages, nextCursor, total]
+      properties:
+        pages: { type: array, items: { $ref: "#/components/schemas/AnswerPage" } }
+        nextCursor: { type: [string, "null"] }
+        total: { type: integer }

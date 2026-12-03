@@ -972,6 +972,7 @@
                   "api/meetings",
                   "api/conversations",
                   "api/artifacts",
+                  "api/answer-pages",
                   "api/artifacts-v2",
                   "api/artifact-runtime",
                   "api/apps-mcp-2026",
