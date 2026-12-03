@@ -35,6 +35,10 @@ struct ListQuery {
     scope: Option<String>,
     /// How long an inbound message may sit before it counts as unanswered.
     minutes: Option<i64>,
+    /// `2` with `scope=ready` answers Ready v2 (`inbox_needs::ready_response_v2`): every
+    /// "needs you" kind Eoj picked, each with `readySeq` and `readyAnswer`, plus `kinds`.
+    /// Without it `scope=ready` answers exactly what it did before.
+    v: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -99,7 +103,12 @@ async fn list_inbox(
         );
     }
     if params.scope.as_deref() == Some("ready") {
-        return match crate::inbox_needs::ready_response(&conn, &user.user_id, needs_you) {
+        let answer = if params.v.as_deref() == Some("2") {
+            crate::inbox_needs::ready_response_v2(&conn, &user.user_id, needs_you)
+        } else {
+            crate::inbox_needs::ready_response(&conn, &user.user_id, needs_you)
+        };
+        return match answer {
             Ok(v) => (StatusCode::OK, Json(v)),
             Err(e) => {
                 tracing::error!("inbox: ready scope failed: {e}");
@@ -296,5 +305,106 @@ async fn create_inbox(
     ) {
         Ok(_) => (StatusCode::CREATED, Json(json!({"success": true, "id": id}))),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Failed to create"}))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use rusqlite::params;
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    async fn get(app: &Router, path: &str) -> Value {
+        let user = AuthUser {
+            user_id: "user-a".into(),
+            email: None,
+            name: None,
+            avatar_url: None,
+            tenant_id: None,
+            organization_id: None,
+            organization_role: None,
+            organization_slug: None,
+        };
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header("x-allternit-user-id", "user-a")
+                    .extension(user)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn ready_v1_answer_is_unchanged() {
+        let dir =
+            std::env::temp_dir().join(format!("allternit-inbox-routes-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = crate::test_helpers::app_state(&dir).await;
+        let rid = {
+            let c = st.db.connect().unwrap();
+            c.execute("INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('bot-a', 'user-a', 'Ledger', 'm', 'p', 1, '{}')", []).unwrap();
+            let t = chrono::Utc::now().to_rfc3339();
+            c.execute("INSERT INTO bot_threads (id, user_id, bot_id, title, status, status_line, last_activity_at, created_at, updated_at) VALUES ('t1', 'user-a', 'bot-a', 'Thread t1', 'needs_you', 'decide', ?1, ?1, ?1)", params![t]).unwrap();
+            let d = crate::inbox_needs::ReadyDraft {
+                bot_id: Some("bot-a"),
+                title: "Assign ALT-218",
+                body: "Assign Dana",
+                source: "linear",
+                ..Default::default()
+            };
+            crate::inbox_needs::insert_ready_action(&c, "user-a", &d)
+                .unwrap()
+                .0
+        };
+        let app = inbox_router().with_state(st.clone());
+
+        // v1: only ready_action, the same two keys and fields as before Ready v2.
+        let v1 = get(&app, "/inbox?scope=ready").await;
+        let keys: Vec<&String> = v1.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["items", "ready"]);
+        let items = v1["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            (items[0]["id"].as_str(), items[0]["kind"].as_str()),
+            (Some(format!("ready:{rid}").as_str()), Some("ready_action"))
+        );
+        assert_eq!(items[0]["readySeq"], 1);
+        assert!(items[0].get("readyAnswer").is_none());
+        assert_eq!(
+            v1["ready"],
+            json!({ "count": 1, "newestSeq": 1, "seenSeq": 0 })
+        );
+
+        // v2 is opt-in: the bot thread joins, with its answer and the kinds list.
+        let v2 = get(&app, "/inbox?scope=ready&v=2").await;
+        let thread = v2["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "thread:t1")
+            .unwrap();
+        assert_eq!(
+            (thread["readySeq"].as_i64(), thread["readyAnswer"].as_str()),
+            (Some(2), Some("reply"))
+        );
+        assert_eq!(v2["kinds"].as_array().unwrap().len(), 9);
+        assert_eq!(
+            v2["ready"],
+            json!({ "count": 2, "newestSeq": 2, "seenSeq": 0 })
+        );
+
+        // A v2 read (and its ledger) leaves the v1 answer exactly as it was.
+        assert_eq!(get(&app, "/inbox?scope=ready").await, v1);
     }
 }
