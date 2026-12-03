@@ -155,12 +155,14 @@ struct ComposerChatChips: View {
     }
     private var brainName: String {
         if modelStore.isLoading && modelStore.models.isEmpty { return "Loading…" }
-        let name = ComposerModelLabel.label(modelStore)
+        // On another runtime the chip shows what the send carries: the pick only if the runtime can run it.
+        let shown = RuntimeChatBrain.modelId(runtimeId: store.runtimeId, pick: modelStore.selectedModelId, in: registry.runtimes)
+        let name = shown == nil && store.runtimeId != "allternit" ? "Runtime default" : ComposerModelLabel.label(modelStore)
         return iconOnly ? ComposerAgentChips.short(name, 16) : name
     }
     /// The picked brain can't run in the picked runtime.
     private var misfit: String? {
-        guard let runtime, let providerId, !RuntimeRegistry.fits(runtime, providerId: providerId) else { return nil }
+        guard let runtime, let providerId, store.runtimeId == "allternit", !RuntimeRegistry.fits(runtime, providerId: providerId) else { return nil }
         return "brain can't run in \(runtimeName)"
     }
     /// Green when the runtime can run now; amber when it needs a step

@@ -592,6 +592,7 @@
 		8B406A4EC87E80FF761E0122 /* DoSnippetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A98F851131ECA9416D8AA39B /* DoSnippetView.swift */; };
 		8C2F9044918A32711F4B5360 /* BrainPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 186E3AEBE880BCF437CDB3CE /* BrainPage.swift */; };
 		8C81C2BD26C6C2E5D38BCCA3 /* ArtifactNewModeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EDC9BA111B9FC7A7B0998FB /* ArtifactNewModeSheet.swift */; };
+		A7C3E5D19B2F4A6081D3C5E8 /* RuntimeSessionsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C3E5D19B2F4A6081D3C5E7 /* RuntimeSessionsClient.swift */; };
 		8CB3086625EE546687479195 /* BotDesktopClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DBFFF88C78C5BA8F77511B1 /* BotDesktopClient.swift */; };
 		8CBEF9F3DC1435677DDB2A15 /* StageBackdropPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBFDDFD12AE0870C838F3F6D /* StageBackdropPicker.swift */; };
 		8D7FFF85E9F797023E749760 /* QuestionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F4E6B5D0968F3BE9B8526CB /* QuestionCardView.swift */; };
@@ -1752,6 +1753,7 @@
 		8D2F981BAB8DA4D88E6D557B /* CustomizeSectionHero.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomizeSectionHero.swift; sourceTree = "<group>"; };
 		8D80E9481A0E05CDE8521745 /* FriendlyStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendlyStateView.swift; sourceTree = "<group>"; };
 		8D90A49AA642A7DC0A22BD89 /* ProjectPadStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectPadStore.swift; sourceTree = "<group>"; };
+		A7C3E5D19B2F4A6081D3C5E7 /* RuntimeSessionsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeSessionsClient.swift; sourceTree = "<group>"; };
 		8DBFFF88C78C5BA8F77511B1 /* BotDesktopClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotDesktopClient.swift; sourceTree = "<group>"; };
 		8DED185DEB6F8D4E9AA9890F /* FilesShareFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesShareFlow.swift; sourceTree = "<group>"; };
 		8E01CE023D9AC41B3CDF4E3F /* AuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthManager.swift; sourceTree = "<group>"; };
@@ -2791,6 +2793,7 @@
 				23FE600559876CC86842DEFD /* AppearanceClient.swift */,
 				6B6DF79A8DF1C696DDC920B4 /* ArtifactsV2Client.swift */,
 				95325D38D6EC9F2414F24509 /* AutomationClient.swift */,
+				A7C3E5D19B2F4A6081D3C5E7 /* RuntimeSessionsClient.swift */,
 				8DBFFF88C78C5BA8F77511B1 /* BotDesktopClient.swift */,
 				1DCE29EFC670D9A532CF75D4 /* BotEventsClient.swift */,
 				3B3F96A628FFCDA4B7129AB5 /* BrainsClient.swift */,
@@ -5096,6 +5099,7 @@
 				4FDEEB8B0BE658FD8B6F7576 /* BotChatStage.swift in Sources */,
 				60A3805DE133AB358A79B223 /* BotColor.swift in Sources */,
 				9A77C24973D4626B29002595 /* BotDesktop.swift in Sources */,
+				A7C3E5D19B2F4A6081D3C5E8 /* RuntimeSessionsClient.swift in Sources */,
 				8CB3086625EE546687479195 /* BotDesktopClient.swift in Sources */,
 				4674951FBBC363018718581A /* BotDesktopStore.swift in Sources */,
 				9F2A806B898D5131E6E3560E /* BotDesktopView.swift in Sources */,

@@ -66,6 +66,9 @@ struct AgentSession: Decodable, Sendable, Identifiable {
     /// `metadata.sourceRef.harness` — the runtime the session runs on
     /// ("gizzi-tui", "claude-code", …). nil when not recorded.
     let sourceHarness: String?
+    /// `metadata.runtime` — the runtime the chat was started on (the composer
+    /// chip's pick; "allternit" for the default). nil when not recorded.
+    let runtime: String?
     /// `metadata.mission.label` — Gizzi /mission progress, "Mission · M2/5".
     /// nil when absent or malformed.
     let missionLabel: String?
@@ -125,6 +128,7 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         case archived
         case artifactSession
         case sourceRef
+        case runtime
         case mission
         case glance
         case needsInput
@@ -178,6 +182,7 @@ struct AgentSession: Decodable, Sendable, Identifiable {
             let sourceHarnessTag = ((try? metadata.decodeIfPresent(SourceRefTag.self, forKey: .sourceRef)) ?? nil)?.harness
             isTerminal = sourceHarnessTag == "gizzi-tui"
             sourceHarness = Self.clean(sourceHarnessTag)
+            runtime = Self.clean((try? metadata.decodeIfPresent(String.self, forKey: .runtime)) ?? nil)
             missionLabel = Self.clean(((try? metadata.decodeIfPresent(MissionTag.self, forKey: .mission)) ?? nil)?.label)
             glanceText = Self.clean(((try? metadata.decodeIfPresent(GlanceTag.self, forKey: .glance)) ?? nil)?.text)
             let worktree = ((try? metadata.decodeIfPresent(WorktreeTag.self, forKey: .worktree)) ?? nil)
@@ -206,6 +211,7 @@ struct AgentSession: Decodable, Sendable, Identifiable {
             artifactSessionKind = nil
             isTerminal = false
             sourceHarness = nil
+            runtime = nil
             missionLabel = nil
             glanceText = nil
             needsInput = false
