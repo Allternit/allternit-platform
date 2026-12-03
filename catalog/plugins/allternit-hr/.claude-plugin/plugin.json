@@ -1,0 +1,23 @@
+{
+  "id": "allternit-hr",
+  "name": "allternit-hr",
+  "displayName": "HR",
+  "description": "HR drafts for small teams without an HR department: job descriptions, interview kits, 30/60/90 onboarding plans, handbook policies, evidence-based performance reviews and people letters. Every output is a draft for review.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "hr",
+  "keywords": [
+    "hr",
+    "hiring",
+    "onboarding",
+    "policy",
+    "performance-review",
+    "letters"
+  ],
+  "reviewGate": true
+}
