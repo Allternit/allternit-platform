@@ -1,0 +1,23 @@
+{
+  "id": "allternit-office-excel",
+  "name": "allternit-office-excel",
+  "displayName": "Excel",
+  "description": "Spreadsheet skills that work in the Allternit add-in for Excel and on uploaded .xlsx and .csv files: formulas, data cleaning, pivots and summaries, charts, financial models, workbook audits and formatting.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "data",
+  "keywords": [
+    "excel",
+    "spreadsheet",
+    "formulas",
+    "xlsx",
+    "csv",
+    "charts"
+  ],
+  "reviewGate": false
+}
