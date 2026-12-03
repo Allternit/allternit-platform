@@ -405,8 +405,12 @@ struct ChatContentView: View {
     }
 
     private var modelForSend: String? {
-        if modelStore.didManuallySelectModel { return modelStore.selectedModelId }
-        return sessionContext.agentId == nil ? modelStore.selectedModelId : nil
+        // A plain chat on another runtime sends the brain its chip shows (RuntimeChatBrain), never a
+        // pick that runtime cannot run. Bot threads (agentId set) keep the existing rule.
+        let pick = (modelStore.didManuallySelectModel || sessionContext.agentId == nil) ? modelStore.selectedModelId : nil
+        guard sessionContext.agentId == nil else { return pick }
+        return RuntimeChatBrain.modelId(runtimeId: ChatRuntimeStore.shared.runtimeId, pick: pick,
+                                        in: RuntimeRegistryStore.shared.runtimes)
     }
 
     /// Code's terminal view renders the thread as a terminal session (dark,

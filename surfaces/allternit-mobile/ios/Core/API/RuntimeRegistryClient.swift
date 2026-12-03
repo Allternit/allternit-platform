@@ -711,3 +711,20 @@ final class RuntimeRegistryStore: ObservableObject {
         try? encoded.write(to: url, options: .atomic)
     }
 }
+
+
+/// The brain a chat on another runtime (Claude Code, Codex, Kimi...) runs on. ONE rule for the
+/// composer chip and the send, mirroring Desktop's runtimeChatBrainOf: the composer-wide pick (the
+/// main bot's brain) counts only when that runtime can run its provider, else no model (the
+/// runtime's own default). Allternit chats and bot threads keep the pick / their own brain.
+enum RuntimeChatBrain {
+    /// The model id ("provider/model") to show and send; nil = the runtime's default.
+    static func modelId(runtimeId: String?, pick: String?, in runtimes: [RuntimeEntry]) -> String? {
+        guard let runtimeId, !runtimeId.isEmpty, runtimeId != "allternit", runtimeId != "gizzi" else { return pick }
+        guard let pick, !pick.isEmpty else { return nil }
+        // A pick without a provider prefix cannot be matched to a runtime: do not carry it over.
+        guard let slash = pick.firstIndex(of: "/") else { return nil }
+        let entry = RuntimeRegistry.get(runtimeId, in: runtimes)
+        return RuntimeRegistry.fits(entry, providerId: String(pick[..<slash])) ? pick : nil
+    }
+}
