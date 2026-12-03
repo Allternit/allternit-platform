@@ -218,8 +218,10 @@ struct RuntimeLookView: View {
     let tokens: RuntimeLookTokens
     let messages: [MessageRecord]
     let isStreaming: Bool
-    let onSend: (String) -> Void
-    let onStop: () -> Void
+    var onSend: (String) -> Void = { _ in }
+    var onStop: () -> Void = {}
+    /// Off when the host pins its own composer under this screen (the chat's).
+    var showsComposer: Bool = true
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var draft = ""
@@ -264,7 +266,7 @@ struct RuntimeLookView: View {
                 .onChange(of: messages.last?.content) { _, _ in proxy.scrollTo("runtimeLookEnd", anchor: .bottom) }
                 .onAppear { proxy.scrollTo("runtimeLookEnd", anchor: .bottom) }
             }
-            composer
+            if showsComposer { composer }
         }
         .font(t.app ? body14 : mono)
         .foregroundColor(color("fg"))

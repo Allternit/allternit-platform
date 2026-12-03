@@ -338,6 +338,9 @@ struct ChatContentView: View {
     @Environment(\.chatBot) private var chatBot
     /// A background (StageBackdropView) is drawn behind this chat: the page fills step aside.
     @Environment(\.backdropUnderneath) private var backdropUnderneath
+    /// The Runtime view is on: the transcript is the runtime's screen; this chat's composer stays.
+    @Environment(\.runtimeScreen) private var runtimeScreen
+    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var modelStore = ModelStore.shared
     /// "Run on my phone": the armed phone and this chat's phone task cards.
     @ObservedObject private var phoneRuns = PhoneRunStore.shared
@@ -414,7 +417,7 @@ struct ChatContentView: View {
     private var isCodeThread: Bool { modeStore.mode == .code && onEnterTerminal != nil }
 
     private var showsLaunch: Bool {
-        launchStyle && viewModel.messages.isEmpty && !isTerminal
+        launchStyle && viewModel.messages.isEmpty && !isTerminal && runtimeScreen == nil
     }
 
     var body: some View {
@@ -713,6 +716,11 @@ struct ChatContentView: View {
                 })
             }
 
+            if let runtimeScreen {
+                RuntimeLookView(runtime: runtimeScreen.runtime, tokens: runtimeScreen.tokens,
+                                messages: viewModel.messages, isStreaming: viewModel.isStreaming,
+                                showsComposer: false)
+            } else {
             ScrollViewReader { scrollProxy in
                 ScrollView {
                     LazyVStack(spacing: 20) {
@@ -834,6 +842,7 @@ struct ChatContentView: View {
                     }
                 }
             }
+            }
 
             if editingMessageId != nil {
                 editingBanner
@@ -879,13 +888,15 @@ struct ChatContentView: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
                     .padding(.bottom, 8)
-                    .background(backdropUnderneath ? Color.clear : Color("BgPrimary"))
+                    .background(backdropUnderneath || runtimeScreen != nil ? Color.clear : Color("BgPrimary"))
             }
         }
         // A bot's chat wears its colour wash at the top (BotColorWash);
         // elsewhere this is the plain page.
         .background {
-            if isTerminal { (backdropUnderneath ? Color.clear : TerminalPalette.background).ignoresSafeArea() } else { BotWashedBackground().ignoresSafeArea() }
+            if isTerminal { (backdropUnderneath ? Color.clear : TerminalPalette.background).ignoresSafeArea() }
+            else if let runtimeScreen { runtimeScreen.background(colorScheme).ignoresSafeArea() }
+            else { BotWashedBackground().ignoresSafeArea() }
         }
     }
 

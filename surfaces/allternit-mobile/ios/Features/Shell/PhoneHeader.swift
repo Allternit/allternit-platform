@@ -110,16 +110,21 @@ struct PhoneHeaderCapsule<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
+        // The glass is 40 pt tall like the round ☰ / ‹ / ⋯ buttons beside it (their
+        // touch area is 44); the icons keep the 44 pt touch height.
         let row = HStack(spacing: 0) { content() }
             .padding(.horizontal, PhoneHeaderMetrics.capsulePad)
-            .frame(height: PhoneHeaderMetrics.barHeight)
-        if dark {
-            row
-                .background(Capsule().fill(Color.white.opacity(0.08)))
-                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
-        } else {
-            row.polishGlass(cornerRadius: PhoneHeaderMetrics.barHeight / 2)
+            .frame(height: PhoneHeaderMetrics.glassHeight)
+        Group {
+            if dark {
+                row
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
+            } else {
+                row.polishGlass(cornerRadius: PhoneHeaderMetrics.glassHeight / 2)
+            }
         }
+        .frame(height: PhoneHeaderMetrics.barHeight)
     }
 }
 
@@ -662,6 +667,8 @@ struct PhoneOverviewButton: View {
 /// that need to size around it.
 enum PhoneHeaderMetrics {
     static let barHeight: CGFloat = 44
+    /// The round glass buttons' drawn size (touch area is barHeight); capsules match it.
+    static let glassHeight: CGFloat = 40
     /// One icon slot inside the header capsule.
     static let capsuleIcon: CGFloat = 42
     static let capsulePad: CGFloat = 3

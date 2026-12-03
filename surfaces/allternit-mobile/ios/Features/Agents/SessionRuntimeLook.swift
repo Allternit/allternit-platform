@@ -36,6 +36,10 @@ final class SessionRuntimeLookModel: ObservableObject {
 
     /// The runtime a chat runs on, from its session metadata, else the picked chip.
     static func runtime(session: AgentSession?, picked: String?, in runtimes: [RuntimeEntry]) -> RuntimeEntry? {
+        #if DEBUG
+        // `-sample-runtime-look` (DEBUG only): every chat shows Claude Code's screen, for screenshots.
+        if launchArgumentEnabled(LaunchArgument.sampleRuntimeLook) { return RuntimeRegistry.get("claude", in: runtimes) }
+        #endif
         if let session {
             if let id = session.runtime, let r = RuntimeRegistry.get(id, in: runtimes) { return r }
             if let harness = session.sourceHarness, harness != "gizzi-tui",
@@ -141,8 +145,30 @@ struct SessionRuntimeSwitchIcons: View {
     }
 }
 
-/// Draws `content` (the chat) and, while the Runtime view is on, the runtime's
-/// look over it. The chat stays mounted and is hidden from touch and VoiceOver.
+/// What the chat's transcript draws while the Runtime view is on.
+struct RuntimeScreenInfo {
+    let runtime: RuntimeEntry
+    let tokens: RuntimeLookTokens
+    func background(_ scheme: ColorScheme) -> Color {
+        Color(hex: scheme == .dark ? tokens.dark.bg : tokens.light.bg)
+    }
+}
+
+private struct RuntimeScreenKey: EnvironmentKey { static let defaultValue: RuntimeScreenInfo? = nil }
+
+extension EnvironmentValues {
+    /// Set by `SessionRuntimeLook` while the Runtime view is on. `ChatContentView`
+    /// draws the runtime's screen in place of its transcript and keeps its own
+    /// composer (the same one the Allternit view uses) pinned under it.
+    var runtimeScreen: RuntimeScreenInfo? {
+        get { self[RuntimeScreenKey.self] }
+        set { self[RuntimeScreenKey.self] = newValue }
+    }
+}
+
+/// Hosts the chat. While the Runtime view is on, the chat's transcript is drawn
+/// as the runtime's screen (via `\.runtimeScreen`) and the chat's own composer
+/// stays at the bottom, sending into the same session. The chat stays mounted.
 struct SessionRuntimeLook<Content: View>: View {
     @ObservedObject var model: SessionRuntimeLookModel
     @ObservedObject var viewModel: ChatViewModel
@@ -150,30 +176,12 @@ struct SessionRuntimeLook<Content: View>: View {
     var enabled: Bool = true
     @ViewBuilder var content: () -> Content
 
-    @ReducedMotion private var reduceMotion
-
     var body: some View {
-        let tokens = enabled ? model.tokens : nil
-        content()
-            .opacity(tokens == nil ? 1 : 0)
-            .allowsHitTesting(tokens == nil)
-            .accessibilityHidden(tokens != nil)
-            .overlay {
-                if let runtime = model.runtime, let tokens {
-                    RuntimeLookView(
-                        runtime: runtime, tokens: tokens,
-                        messages: viewModel.messages, isStreaming: viewModel.isStreaming,
-                        onSend: { text in
-                            let models = ModelStore.shared
-                            viewModel.sendMessage(text, runtimeModelId: models.didManuallySelectModel ? models.selectedModelId : nil,
-                                                  effort: models.effortForSend)
-                        },
-                        onStop: { viewModel.stopStreaming() }
-                    )
-                    .transition(reduceMotion ? .identity : .opacity)
-                }
-            }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: tokens == nil)
+        let info: RuntimeScreenInfo? = {
+            guard enabled, let runtime = model.runtime, let tokens = model.tokens else { return nil }
+            return RuntimeScreenInfo(runtime: runtime, tokens: tokens)
+        }()
+        content().environment(\.runtimeScreen, info)
     }
 }
 

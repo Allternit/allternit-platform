@@ -46,6 +46,8 @@ enum LaunchArgument {
     /// `SampleURLProtocol`, for side-by-side and App Store screenshots.
     /// Combine with `-bots` / `-code` / `-open-aci` etc. to pick the screen.
     static let sampleWorkspace = "sample-workspace"
+    /// DEBUG only: every chat draws its Runtime view as Claude Code (screenshots).
+    static let sampleRuntimeLook = "sample-runtime-look"
 
     /// `-open-bot-detail[=<name>]` (DEBUG only): opens the bot detail page
     /// (BotPageView) for that sample bot (default Goldie, the first non-main

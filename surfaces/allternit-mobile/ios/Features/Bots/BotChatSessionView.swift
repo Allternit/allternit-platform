@@ -343,6 +343,9 @@ struct BotChatSessionView: View {
 
     /// The thread's runtime, from the bot's brain (contract normalizer).
     private var threadRuntime: RuntimeEntry? {
+        #if DEBUG
+        if launchArgumentEnabled(LaunchArgument.sampleRuntimeLook) { return registry.runtime("claude") }
+        #endif
         let brain = RuntimeRegistry.resolveRuntime(currentBot.config?["botBrain"]?.jObject ?? [:], in: registry.runtimes)
         return registry.runtime(brain["runtime"]?.jString)
     }
