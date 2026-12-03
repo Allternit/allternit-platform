@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
                             else -> WorkspaceShell(account = s.account, openSettingsOnStart = openSettingsOnStart, launch = shellLaunch)
                         }
                         else -> if (skippedAuth) {
-                            WorkspaceShell(account = null, launch = shellLaunch)
+                            WorkspaceShell(account = SampleWorkspace.account, launch = shellLaunch)
                         } else {
                             when (s) {
                                 AuthState.Starting, AuthState.Finishing -> CircularProgressIndicator(
@@ -321,6 +321,8 @@ class MainActivity : ComponentActivity() {
         fun enabled(key: String) = values.containsKey(key) && values[key]?.lowercase() != "false"
         fun value(key: String) = values[key]?.takeIf { it.isNotBlank() && it != "true" }
         if (enabled("skip-auth")) skippedAuth = true
+        // Debug sample workspace (Harbor Bakery, like iOS -sample-workspace): signed in on canned data, no network. See SampleWorkspace.
+        if (enabled("sample-workspace")) { SampleWorkspace.activate(applicationContext); if (SampleWorkspace.enabled) skippedAuth = true }
         val mode = value("shell-mode")?.let { ShellMode.fromRaw(it) } ?: when {
             enabled("chat") -> ShellMode.Home
             enabled("code") -> ShellMode.Code
