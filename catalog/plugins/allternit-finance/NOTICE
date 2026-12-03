@@ -1,0 +1,5 @@
+Adapted from Anthropic's finance plugin, Apache-2.0.
+
+Changes: skills and commands rewritten for Gizzi in Allternit's plain voice, each skill reshaped into Inputs, Steps, Output format and Rules, and each states that output is a draft for review and not financial, accounting or tax advice. Claude and Cowork references, connector placeholder files and plugins.anthropic.com links were removed.
+
+No .mcp.json is shipped. The upstream file listed Snowflake, Databricks, BigQuery, Slack, Microsoft 365, Google Calendar and Gmail servers; none of them is in Allternit's MCP directory (DIRECTORY_MCPS), and two had empty URLs. Users connect their own apps instead.

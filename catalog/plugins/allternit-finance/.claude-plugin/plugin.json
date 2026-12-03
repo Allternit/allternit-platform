@@ -1,0 +1,24 @@
+{
+  "id": "allternit-finance",
+  "name": "allternit-finance",
+  "displayName": "Finance",
+  "description": "Reconciliations, proposed journal entries, variance analysis, financial statement drafts, close planning and control-testing support. Every output is a draft for your accountant to review; nothing is posted, filed or paid.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit, adapted from Anthropic (Apache-2.0)"
+  },
+  "licence": "Apache-2.0",
+  "origin": "adapted",
+  "defaultOn": true,
+  "category": "finance",
+  "keywords": [
+    "finance",
+    "accounting",
+    "reconciliation",
+    "journal-entry",
+    "variance",
+    "close",
+    "sox"
+  ],
+  "reviewGate": true
+}
