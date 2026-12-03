@@ -177,7 +177,8 @@ internal fun ChatPage(
         sessionRuntime = metaText(sessionMeta, "runtime"),
         sourceHarness = metaText(sessionMeta?.get("sourceRef") as? kotlinx.serialization.json.JsonObject, "harness"),
         pickedRuntime = com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId,
-        hasSession = chat.currentSessionId != null,
+        // A chat started here keeps the picked runtime until its session record names one.
+        hasSession = chat.currentSessionId != null && chat.currentSessionId != chat.startedSessionId,
     )
     val runtimeLook = com.allternit.feature.chat.runtimes.rememberSessionRuntimeLook(lookRuntime)
     // A thread bound to a pane terminal shows that terminal, not a chat, so it has nothing to switch.
