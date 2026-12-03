@@ -1,0 +1,23 @@
+{
+  "id": "allternit-education",
+  "name": "allternit-education",
+  "displayName": "Education",
+  "description": "Skills for teachers, trainers and self-study learners: lesson plans, quizzes with answer keys, rubrics, study plans, step-by-step explanations and course outlines.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "education",
+  "keywords": [
+    "teaching",
+    "lesson-plan",
+    "quiz",
+    "rubric",
+    "study",
+    "course"
+  ],
+  "reviewGate": false
+}
