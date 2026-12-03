@@ -2,6 +2,11 @@ package com.allternit.feature.bots.runtimes
 
 import android.content.Context
 import com.allternit.feature.artifacts.LibraryNet
+import com.allternit.feature.chat.runtimes.LiveUi
+import com.allternit.feature.chat.runtimes.LineSeg
+import com.allternit.feature.chat.runtimes.LookLine
+import com.allternit.feature.chat.runtimes.LookTokens
+import com.allternit.feature.chat.runtimes.RuntimeEntry
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,74 +38,6 @@ import okhttp3.Request
  * refresh with nothing saved is "error" and the picker shows only the built-in Allternit runtime.
  * Every field is read tolerantly: a new server field never breaks the screen (unknown ones ignored).
  */
-
-/** One segment of a look line: text with {a} (argument), {r} (result) and {name} slots, and a role. */
-data class LineSeg(val text: String, val role: String)
-typealias LookLine = List<LineSeg>
-
-/** Look tokens (contract "Tokens" + "Token fields added in P1"). Colors are hex strings. */
-data class LookTokens(
-    val kind: String,
-    val bg: String, val fg: String, val mu: String, val ac: String,
-    val ac2: String?, val ok: String?, val err: String?,
-    val light: Map<String, String>,
-    /** `dark: true` marks a native-dark look; an object gives the dark palette of a light look. */
-    val darkFlag: Boolean?,
-    val darkPalette: Map<String, String>,
-    val banner: List<LookLine>,
-    val bigText: String?, val bigGrad: List<String>, val bigParts: LookLine,
-    val bannerBox: Boolean, val boxRole: String?,
-    val userStyle: String, val userFill: String?,
-    val prompt: String,
-    val steps: Map<String, List<LookLine>>,
-    val pre: List<LookLine>,
-    val stepBox: Boolean,
-    val answerGlyph: String?, val answerGlyphRole: String?, val answerRole: String?,
-    val input: String, val inputGlyph: String?, val inputGlyphRole: String?, val inputBorderRole: String?,
-    val placeholder: String,
-    val footerL: LookLine?, val footerM: LookLine?, val footerR: LookLine?,
-    val pillRole: String?,
-    val header: String?, val status: String?,
-    val radius: Int?, val sendSquare: Boolean,
-) {
-    val isApp: Boolean get() = kind == "app"
-}
-
-data class LiveUi(val label: String, val port: Int?)
-
-data class RuntimeEntry(
-    val id: String,
-    val name: String,
-    val vendor: String,
-    val category: String,
-    val tool: String?,
-    val aliases: List<String>,
-    /** Aliases of the runtime's CLI tool when the body carries them (the registry body has no `tools[]`). */
-    val toolAliases: List<String>,
-    val adapterKind: String,
-    /** null = "any" brain. */
-    val brains: List<String>?,
-    val access: List<String>,
-    val more: Boolean,
-    val statusLabel: String?,
-    val statusTone: String?,
-    val lookDefault: String,
-    val terminal: LookTokens?,
-    val desktop: LookTokens?,
-    val liveUi: LiveUi?,
-    val legacyHarness: String?,
-    val legacyUhp: List<String>,
-    val docs: String?,
-    /** Subscription plans allowed inside this runtime (registry `plans`); null on an older server, see [plansOf]. */
-    val plans: List<String>? = null,
-) {
-    /** The tokens for [look] (falls back to the other look, like web `runtimeTokens`). */
-    fun tokens(look: String? = null): LookTokens? {
-        val want = look ?: lookDefault
-        return (if (want == "desktop") desktop else terminal) ?: (if (want == "desktop") terminal else desktop)
-    }
-}
-
 /** Where the registry stands (web `useRuntimes` status). */
 sealed interface RegistryState {
     val runtimes: List<RuntimeEntry>
@@ -135,6 +72,10 @@ object RuntimeRegistry {
     /** `choices[]` from the last good body, null on an older server; read through [choicesOf]. */
     val choices: StateFlow<List<RuntimeChoice>?> = _choices.asStateFlow()
 
+    private val _installed = MutableStateFlow<Set<String>>(emptySet())
+    /** Runtime ids the host that runs allternit-api reports as installed (`installed[id].installed`, owner-only; empty when the body has none). */
+    val installed: StateFlow<Set<String>> = _installed.asStateFlow()
+
     private val _thinking = MutableStateFlow<ModelThinkingTable?>(null)
     /** The shared thinking table (null until the first fetch lands). */
     val thinking: StateFlow<ModelThinkingTable?> = _thinking.asStateFlow()
@@ -163,6 +104,7 @@ object RuntimeRegistry {
                             fetchedAt = (o["fetchedAt"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
                             _state.value = RegistryState.Ready(parseRuntimes(body), body.i("version") ?: 0)
                             _choices.value = parseChoices(body)
+                            _installed.value = parseInstalled(body)
                         }
                     }
                 }
@@ -186,6 +128,7 @@ object RuntimeRegistry {
                             fetchedAt = now
                             _state.value = RegistryState.Ready(list, body.i("version") ?: 0)
                             _choices.value = parseChoices(body)
+                            _installed.value = parseInstalled(body)
                             save(context, body)
                             null
                         }
@@ -246,6 +189,9 @@ object RuntimeRegistry {
 
     fun parseRuntimes(body: JsonObject): List<RuntimeEntry> =
         (body["runtimes"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::parseEntry) }
+
+    fun parseInstalled(body: JsonObject): Set<String> =
+        (body["installed"] as? JsonObject)?.filter { (_, v) -> ((v as? JsonObject)?.get("installed") as? JsonPrimitive)?.booleanOrNull == true }?.keys.orEmpty()
 
     /** `choices[]` of a body, or null when the body has none (older server). */
     fun parseChoices(body: JsonObject): List<RuntimeChoice>? =

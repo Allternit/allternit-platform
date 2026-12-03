@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import kotlinx.serialization.json.contentOrNull
 
 /** The composer attached [a]: hand it to the chat's upload staging with its own id (artifact lines are text, never uploaded). */
 internal fun stageComposerAttachment(chat: ChatViewModel, a: ComposerAttachment, runtimeModelId: String?) {
@@ -86,7 +87,8 @@ internal fun ChatPage(
     onPickPdf: (() -> Unit)? = null,
     onOpenArtifactId: ((String) -> Unit)? = null,
     /** A20: a Code thread replaces the chat header with the Code session bar (back, jump list, ⋯). */
-    codeSessionBar: (@Composable (title: String) -> Unit)? = null,
+    /** [runtimeSwitch] is the Runtime / Allternit switch icons; the bar puts them in its header capsule. */
+    codeSessionBar: (@Composable (title: String, runtimeSwitch: @Composable () -> Unit) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -163,6 +165,22 @@ internal fun ChatPage(
     }
 
     val title = store.sessions.firstOrNull { it.id == chat.currentSessionId }?.title.orEmpty()
+    // Runtime views everywhere (step 18): the runtime this chat runs on, found from the session metadata, its source
+    // harness, the composer's picked runtime (no session yet). The Runtime screen is the default when it has a look.
+    val runtimeRegistry by com.allternit.feature.bots.runtimes.RuntimeRegistry.state.collectAsState()
+    LaunchedEffect(Unit) { com.allternit.feature.bots.runtimes.RuntimeRegistry.load(pageContext) }
+    val sessionMeta = store.sessions.firstOrNull { it.id == chat.currentSessionId }?.metadata as? kotlinx.serialization.json.JsonObject
+    fun metaText(o: kotlinx.serialization.json.JsonObject?, k: String): String? = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+    val lookRuntime = com.allternit.feature.chat.runtimes.findSessionRuntime(
+        runtimes = runtimeRegistry.runtimes,
+        sessionRuntime = metaText(sessionMeta, "runtime"),
+        sourceHarness = metaText(sessionMeta?.get("sourceRef") as? kotlinx.serialization.json.JsonObject, "harness"),
+        pickedRuntime = com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId,
+        hasSession = chat.currentSessionId != null,
+    )
+    val runtimeLook = com.allternit.feature.chat.runtimes.rememberSessionRuntimeLook(lookRuntime)
+    // A thread bound to a pane terminal shows that terminal, not a chat, so it has nothing to switch.
+    val runtimeSwitch: @Composable () -> Unit = { if (chat.binding?.isTerminal != true) com.allternit.feature.chat.runtimes.SessionRuntimeSwitchIcons(runtimeLook) }
     // Wave H2: voice mode (iOS ChatView voiceHost): the bar over the composer, expanding to full screen. Like iOS,
     // the composer's voice button (and the home's, which opens this chat) starts it as the bar.
     val voiceContext = androidx.compose.ui.platform.LocalContext.current
@@ -178,7 +196,7 @@ internal fun ChatPage(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding().testTag("chatScreen")) {
         // G1: no ⋯ in the bar. The open chat's title (with a small chevron) opens its own menu.
-        if (codeSessionBar != null) codeSessionBar(title) else PhoneHeader(
+        if (codeSessionBar != null) codeSessionBar(title, runtimeSwitch) else PhoneHeader(
             title = if (chat.currentSessionId != null) title.ifBlank { "New chat" } else title,
             leading = menuButton,
             titleMenu = if (chat.currentSessionId != null) ({ expanded, dismiss ->
@@ -212,7 +230,11 @@ internal fun ChatPage(
                     }
                 }
             }) else null,
-            trailing = { com.allternit.feature.chat.BrowserImageLibrary(chat) },
+            trailing = {
+                // The switch is inside the white capsule, before the other icons.
+                runtimeSwitch()
+                com.allternit.feature.chat.BrowserImageLibrary(chat)
+            },
         )
         // Start anywhere (step 20): a thread bound to a CLI in a pane terminal shows that terminal with the
         // Code terminal composer; engine-bound threads stay in the chat feed (approvals, Stop).
@@ -231,7 +253,12 @@ internal fun ChatPage(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("boundThreadLine"),
             )
             com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
-        } else ChatScreen(
+        } else com.allternit.feature.chat.runtimes.SessionRuntimeLook(
+            model = runtimeLook, viewModel = chat, modifier = Modifier.weight(1f),
+            onSend = { text ->
+                chat.send(ChatSendRequest(text = text, personTurn = true, runtimeModelId = models.selectedId, effort = models.selected?.let { models.level(it) }))
+            },
+        ) { ChatScreen(
             viewModel = chat,
             backend = backend,
             callbacks = callbacks,
@@ -292,8 +319,8 @@ internal fun ChatPage(
                     onAttachmentsRestored = { chat.attachmentsToRestore = null },
                 )
             },
-            modifier = Modifier.weight(1f),
-        )
+            modifier = Modifier.fillMaxSize(),
+        ) }
     }
     com.allternit.feature.chat.voice.VoiceFullSlot(voiceHost, onEnd = endVoice)
     }

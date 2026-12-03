@@ -50,6 +50,8 @@ dependencies {
     implementation(project(":core:stream"))
     // AllternitAuth.tokenProvider for the instance and upload calls.
     implementation(project(":core:auth"))
+    // Runtime views everywhere: the per-runtime view and look choice is saved in DataStore (Prefs).
+    implementation(project(":core:data"))
     // rememberLauncherForActivityResult (save a run_code file where the person picks).
     implementation(libs.activity.compose)
     // In-app Custom Tab for URL-mode MCP questions.

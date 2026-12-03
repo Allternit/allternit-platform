@@ -1,4 +1,4 @@
-package com.allternit.feature.bots.runtimes
+package com.allternit.feature.chat.runtimes
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background

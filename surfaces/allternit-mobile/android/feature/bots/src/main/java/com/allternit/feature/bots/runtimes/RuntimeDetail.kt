@@ -41,6 +41,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
+import com.allternit.feature.chat.runtimes.LookItem
+import com.allternit.feature.chat.runtimes.LookStep
+import com.allternit.feature.chat.runtimes.RuntimeEntry
+import com.allternit.feature.chat.runtimes.RuntimeLookView
+import com.allternit.feature.chat.runtimes.runtimeScreenEntries
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.size
 import com.allternit.feature.artifacts.LibraryHeader
 import com.allternit.feature.artifacts.LibraryIconButton
 import com.allternit.feature.artifacts.LibraryLayout
@@ -154,6 +162,26 @@ fun RuntimeDetailScreen(
                 runtime.liveUi?.let { "${it.label}. Opens on your computer while a chat runs." } ?: "None. Its work shows in the chat.",
                 "runtimeDetailLive",
             )
+            // The Runtime screen line (iOS runtimeScreenLine): this runtime's own screen is an entry in Apps › Discover (and
+            // Installed). There is no route into that tab from here, so the line opens a chat on the runtime and says where the entry is.
+            runtimeScreenEntries(listOf(runtime), emptySet(), emptySet()).firstOrNull()?.let { entry ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral)
+                        .clickable(enabled = !starting, role = Role.Button, onClickLabel = "Open a chat on ${runtime.name} with its own screen") {
+                            starting = true
+                            blocked = null
+                            scope.launch { blocked = ChatRuntime.startOn(runtime); starting = false }
+                        }
+                        .heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 10.dp).testTag("runtimeDetailScreenLine"),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Runtime screen", color = c.textTertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${entry.looksLabel}. Listed in Apps › Discover. Open it to start a chat on ${runtime.name}.", color = c.textPrimary, fontSize = 14.sp)
+                    }
+                    Icon(painterResource(DesignR.drawable.ph_caret_right), null, tint = c.textTertiary, modifier = Modifier.size(14.dp))
+                }
+            }
             blocked?.let { res ->
                 val msg = runtimeCheckMessage(runtime, res)
                 if (msg != null) NoticeLine(

@@ -71,6 +71,9 @@ class BotAgentState internal constructor(val bot: BotRecord, private val scope: 
     val botBrain: JsonObject get() = config["botBrain"] as? JsonObject ?: JsonObject(emptyMap())
     val agentView: JsonObject? get() = config["agentView"] as? JsonObject
     val view: String get() = agentView.s("view") ?: "allternit"
+    /** The view and look the bot saved, or null when it never picked one (then the runtime-wide choice and the default apply). */
+    val savedView: String? get() = agentView.s("view")
+    val savedLook: String? get() = agentView.s("look")
 
     internal suspend fun load() {
         VendorGroupTurn.binding(bot.id)?.let { b -> if (b.isVendor) { connected = true; vendor = bot.vendorName(b.vendor) } }

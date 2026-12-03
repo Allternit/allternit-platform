@@ -62,6 +62,16 @@ import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.runtimes.RuntimeScreenEntry
+import com.allternit.feature.chat.runtimes.runtimeScreenEntries
+import com.allternit.feature.bots.BotsApi
+import com.allternit.feature.bots.BotsResult
+import com.allternit.feature.bots.runtimes.ChatRuntime
+import com.allternit.feature.bots.runtimes.RuntimeRegistry
+import com.allternit.feature.bots.runtimes.botRuntimeIds
+import com.allternit.feature.bots.runtimes.runtimeCheckMessage
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.heading
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -275,6 +285,24 @@ internal fun AciMcpAppsView(host: AciHost) {
     var limit by remember { mutableStateOf(48) }
     var collection by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(host.signedIn) { if (host.signedIn) model.refresh() }
+    // Runtime screens (contract A): every runtime with a look, installed on this computer or used by a bot.
+    val registry by RuntimeRegistry.state.collectAsState()
+    val installedRuntimes by RuntimeRegistry.installed.collectAsState()
+    var botRuntimes by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(Unit) { RuntimeRegistry.load(context) }
+    LaunchedEffect(host.signedIn, registry.runtimes) {
+        if (host.signedIn) (BotsApi.listAgents() as? BotsResult.Ok)?.let { r -> botRuntimes = botRuntimeIds(r.value.filter { it.isBot }, registry.runtimes) }
+    }
+    val screenEntries = remember(registry.runtimes, installedRuntimes, botRuntimes) { runtimeScreenEntries(registry.runtimes, installedRuntimes, botRuntimes) }
+    // Open starts a chat on that runtime (the Runtimes page's "New chat on" path); a refusal shows its text as is.
+    val openScreen: (RuntimeScreenEntry) -> Unit = { e ->
+        model.notice = null
+        scope.launch {
+            val r = registry.runtimes.firstOrNull { it.id == e.runtimeId }
+            if (r == null) model.notice = "This runtime isn't in the list anymore."
+            else ChatRuntime.startOn(r)?.let { check -> runtimeCheckMessage(r, check)?.let { model.notice = it } }
+        }
+    }
     LaunchedEffect(model.signIn) { model.signIn?.let { openExternal(context, it); model.signIn = null } }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
@@ -369,8 +397,10 @@ internal fun AciMcpAppsView(host: AciHost) {
                         Text("Apps", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 24.dp, bottom = 12.dp))
                         AciAppsShelf()
                     }
+                    AciRuntimeScreensRow(screenEntries.filter { it.installed && (q.isEmpty() || "${it.name} ${it.vendor} runtime screen".lowercase().contains(q)) }, grid, openScreen)
                 }
                 tab == McpTab.Discover -> {
+                    if (query.isBlank() && category == null && collection == null) AciRuntimeScreensRow(screenEntries, grid, openScreen)
                     val all = model.directory()
                     fun add(e: McpEntry) { if (!e.connected) scope.launch { model.signIn = if (e.shelfConnector) model.connectCatalog(e) else model.installServer(e.id, e.name, e.serverUrl.orEmpty()) } }
                     // The landing shelf (iOS DirectoryHero): curated collections above the list until a search, category or collection narrows it.
@@ -405,6 +435,37 @@ internal fun AciMcpAppsView(host: AciHost) {
     selected?.let { app -> AciInstalledAppSheet(app, model, onDismiss = { selected = null }) }
     if (miniOpen) {
         Dialog(onDismissRequest = { miniOpen = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { AciMiniAppsStore(onClose = { miniOpen = false }) }
+    }
+}
+
+/**
+ * The "Runtime screens" row (iOS ACIMcpAppsView.runtimeScreensRow): a runtime's own screen as an app entry. Discover lists
+ * every runtime that has a look, Installed the ones on this computer or used by a bot. Open starts a chat on it.
+ */
+@Composable
+private fun AciRuntimeScreensRow(entries: List<RuntimeScreenEntry>, grid: Boolean, onOpen: (RuntimeScreenEntry) -> Unit) {
+    if (entries.isEmpty()) return
+    val c = AllternitTheme.colors
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp).testTag("aciRuntimeScreens"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Runtime screens", color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.semantics { heading() })
+            Text(entries.size.toString(), color = c.textTertiary, fontSize = 12.sp)
+        }
+        val card: @Composable (RuntimeScreenEntry) -> Unit = { e ->
+            Row(
+                Modifier.fillMaxWidth().clickable { onOpen(e) }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AppLogo(e.name, id = e.runtimeId, size = 44.dp)
+                Box(Modifier.weight(1f)) {
+                    AciListRow(e.name, "Runtime screen · ${e.looksLabel}", if (e.installed) "Installed" else "Not installed", "aciRuntimeScreen-${e.runtimeId}")
+                }
+                AciGlassAction("Open", "aciRuntimeScreenOpen-${e.runtimeId}", "Open ${e.name}") { onOpen(e) }
+            }
+        }
+        if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(entries) { e -> AciRoundedCard(Modifier.fillMaxHeight()) { card(e) } }
+        else AciRoundedCard { entries.forEach { card(it) } }
+        Text("Screen by Allternit", color = c.textTertiary, fontSize = 11.sp)
     }
 }
 

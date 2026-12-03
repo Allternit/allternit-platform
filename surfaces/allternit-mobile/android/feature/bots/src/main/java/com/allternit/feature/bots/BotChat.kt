@@ -3,10 +3,11 @@ package com.allternit.feature.bots
 import androidx.compose.runtime.collectAsState
 import com.allternit.feature.bots.runtimes.AgentLayersModel
 import com.allternit.feature.bots.runtimes.BUILT_IN_ALLTERNIT
-import com.allternit.feature.bots.runtimes.RuntimeLookView
 import com.allternit.feature.bots.runtimes.RuntimeRegistry
-import com.allternit.feature.bots.runtimes.ViewSegmented
-import com.allternit.feature.bots.runtimes.lookItems
+import com.allternit.feature.chat.runtimes.SessionRuntimeLook
+import com.allternit.feature.chat.runtimes.SessionRuntimeSwitchIcons
+import com.allternit.feature.chat.runtimes.findSessionRuntime
+import com.allternit.feature.chat.runtimes.rememberSessionRuntimeLook
 import com.allternit.feature.bots.runtimes.rememberBotAgentState
 import com.allternit.core.design.AllternitSerif
 import android.net.Uri
@@ -146,6 +147,16 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     val agentRuntime = remember(agent.config, registry) {
         AgentLayersModel(agent.botBrain, agent.agentView, registry.runtimes.ifEmpty { listOf(BUILT_IN_ALLTERNIT) }, emptyList(), emptyList(), bot.id, bot.displayName, agent.connected, agent.vendor)
     }
+    // Runtime views everywhere (step 18): the shared host. The bot's runtime is its brain's; its saved view wins over the
+    // runtime-wide choice, and a tap is saved to the bot's config as well.
+    val lookRuntime = findSessionRuntime(
+        runtimes = registry.runtimes, sessionRuntime = null, sourceHarness = null, pickedRuntime = null,
+        hasSession = true, botRuntime = agentRuntime.runtime,
+    )
+    val runtimeLook = rememberSessionRuntimeLook(
+        lookRuntime, botView = agent.savedView, botLook = agent.savedLook,
+        onSave = { v, l -> agent.apply(agentRuntime.pickView(v, l)) },
+    )
 
     suspend fun resolve() {
         resolveError = null
@@ -275,6 +286,14 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     val moreButton: @Composable () -> Unit = {
         LibraryIconButton(com.allternit.core.design.R.drawable.ph_dots_three, "Thread options", "botThreadMenu", enabled = !acting) { menuOpen = true }
     }
+    // The Thread header's icons: the Runtime / Allternit switch sits in the white capsule before the ⋯ (a bot whose
+    // runtime has no look keeps the bare ⋯).
+    val threadIcons: @Composable () -> Unit = {
+        if (runtimeLook.hasLook) com.allternit.feature.artifacts.HeaderCapsule {
+            SessionRuntimeSwitchIcons(runtimeLook)
+            moreButton()
+        } else moreButton()
+    }
     val startNewThread = { prefill = ""; deck = DeckTab.Threads }
     // The chat column; on Threads and Tasks it runs inside BotDockFrame, which gives the header the list's scroll.
     val chatColumn: @Composable ColumnScope.(Modifier) -> Unit = { dockMod ->
@@ -288,16 +307,8 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                 Spacer(Modifier.weight(1f))
                 botPill()
                 Spacer(Modifier.weight(1f))
-                moreButton()
+                threadIcons()
             }
-            }
-            // View: Allternit / Runtime (plan D9; Split is desktop-only). Shown for a runtime with a look of its own.
-            val lookRuntime = agentRuntime.runtime?.takeIf { it.tokens(agentRuntime.look) != null }
-            if (deck == DeckTab.Thread && lookRuntime != null) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).testTag("botViewRow"), verticalAlignment = Alignment.CenterVertically) {
-                    Text(lookRuntime.name, color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    ViewSegmented(agent.view, runtimeLabel = if (agent.connected) "${bot.displayName} view" else "Runtime view") { v -> agent.apply(agentRuntime.pickView(v)) }
-                }
             }
             agent.error?.let { ErrorLine(it) }
             Box(Modifier.weight(1f).fillMaxWidth().then(dockMod)) {
@@ -305,11 +316,10 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                     DeckTab.Thread -> {
                         val sid = sessionId
                         when {
-                            sid != null && lookRuntime != null && agent.view == "runtime" -> RuntimeLookView(
-                                runtime = lookRuntime, look = agentRuntime.look, items = lookItems(vm.messages), isStreaming = vm.isStreaming,
-                                onSend = { text -> vm.send(ChatSendRequest(text)) }, onStop = vm::stopStreaming, botName = bot.displayName,
-                            )
-                            sid != null -> Column(Modifier.fillMaxSize()) {
+                            sid != null -> SessionRuntimeLook(
+                                runtimeLook, vm, Modifier.fillMaxSize(), botName = bot.displayName,
+                                onSend = { text -> vm.send(ChatSendRequest(text)) },
+                            ) { Column(Modifier.fillMaxSize()) {
                                 val stageNeeds = store.threads(bot.id).filter { it.group == "waiting" && it.currentSessionId != sid }
                                 val stageSuggestions = store.threads(bot.id).filter { it.status == "proposed" }
                                 if (onStage) BotChatStage(
@@ -333,7 +343,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
-                            }
+                            } }
                             resolveError != null -> FriendlyState(FriendlyStyle.Error, "Couldn't open ${bot.displayName}", resolveError ?: "", actionTitle = "Try again", onAction = { scope.launch { resolve() } }) {
                                 Icon(painterResource(com.allternit.core.design.R.drawable.ph_chat_circle), null, tint = AllternitStatic.StatusError, modifier = Modifier.size(28.dp))
                             }
