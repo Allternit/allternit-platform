@@ -236,14 +236,36 @@ struct ComposerView: View {
 
     @ObservedObject private var serverSkills = ServerSkillsStore.shared
 
+    /// Chat runs as the main bot, so another bot can't take a chat message:
+    /// the @ list says so and opens that bot in Bot mode instead (web
+    /// ChatComposer `chatBotGate`). Bot chats, the Bots home and artifact
+    /// sessions pick any bot.
+    private var chatBotGate: Bool {
+        modeStore.shellMode == .home && mode == .chat && chatBot == nil && topDeck == nil && artifactKind == nil
+    }
+
+    /// The gate's switch: drops the typed "@query", moves to Bot mode and
+    /// opens the picked bot there (nil = just the Bots home).
+    private func openInBotMode(_ botId: String?) {
+        ComposerEditorView.active?.dropMentionQuery()
+        mentionQuery = nil
+        Haptics.selection()
+        modeStore.setShellMode(.bots)
+        if let botId { BotModeStore.shared.pendingOpenBotId = botId }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Typing `@` opens the picker above the card (I18).
             if let mentionQuery, !mentionDismissed, !isTerminal {
-                AtMentionPicker(query: mentionQuery) { item in
-                    Haptics.light()
-                    ComposerTokens.pick(item)
-                }
+                AtMentionPicker(
+                    query: mentionQuery,
+                    onPick: { item in
+                        Haptics.light()
+                        ComposerTokens.pick(item)
+                    },
+                    onOpenInBotMode: chatBotGate ? { botId in openInBotMode(botId) } : nil
+                )
                 .padding(.horizontal, 8)
                 .padding(.bottom, 6)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
@@ -2128,6 +2150,9 @@ private struct MentionEmptyArt: View {
 struct AtMentionPicker: View {
     let query: String
     let onPick: (MentionPickerItem) -> Void
+    /// Set in plain chat (web `botGate`): bots other than the main bot are
+    /// dimmed, a tap opens them in Bot mode, and a notice says why.
+    var onOpenInBotMode: ((String?) -> Void)? = nil
 
     @ObservedObject private var source = MentionPickerSource.shared
     @ObservedObject private var skills = ServerSkillsStore.shared
@@ -2139,8 +2164,17 @@ struct AtMentionPicker: View {
     /// Fixed list height: the card does not jump while the query filters.
     private static let listHeight: CGFloat = 220
 
+    private var mainBotId: String? { bots.bots.first(where: \.isMainBot)?.id }
+
+    /// A bot row the chat can't take (gate on, not the main bot).
+    private func isGated(_ item: MentionPickerItem) -> Bool {
+        guard onOpenInBotMode != nil, case .mention(let mention) = item.payload, mention.kind == .bot else { return false }
+        return mention.id != mainBotId
+    }
+
     var body: some View {
         let rows = source.filtered(tab, query: query)
+        let showsBotNotice = onOpenInBotMode != nil && (tab == .bots || rows.contains(where: isGated))
         VStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -2159,6 +2193,27 @@ struct AtMentionPicker: View {
                 .padding(.horizontal, 10).padding(.vertical, 8)
             }
             Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
+            if showsBotNotice, let onOpenInBotMode {
+                HStack(spacing: 8) {
+                    Text("Chats run as your main bot. Other bots answer in Bot mode.")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("TextSecondary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { onOpenInBotMode(nil) } label: {
+                        Text("Switch to Bot mode")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Color("TextPrimary"))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Color("BgPanel"), in: Capsule())
+                            .overlay(Capsule().stroke(Color("BorderSubtle")))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 8).padding(.top, 6)
+            }
             if rows.isEmpty {
                 MentionEmptyArt(message: query.isEmpty ? "Nothing here yet" : "No match for “\(query)”")
                     .frame(height: Self.listHeight)
@@ -2166,9 +2221,17 @@ struct AtMentionPicker: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(rows) { item in
-                            Button { onPick(item) } label: { MentionPickerRow(item: item) }
+                            let gated = isGated(item)
+                            Button {
+                                if gated, case .mention(let mention) = item.payload {
+                                    onOpenInBotMode?(mention.id)
+                                } else {
+                                    onPick(item)
+                                }
+                            } label: { MentionPickerRow(item: item).opacity(gated ? 0.55 : 1) }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("\(item.title), \(item.tab.rawValue.dropLast())")
+                                .accessibilityHint(gated ? "Opens in Bot mode" : "")
                         }
                     }
                 }
