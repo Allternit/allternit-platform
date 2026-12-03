@@ -133,7 +133,8 @@ fun ChatRuntimeChip(
     val current = runtimes.runtime(ChatRuntime.runtimeId) ?: BUILT_IN_ALLTERNIT
     val botBrain = buildJsonObject {
         put("runtime", current.id)
-        brainKey?.split("/", limit = 2)?.takeIf { it.size == 2 }?.let { (p, m) -> put("modelRef", buildJsonObject { put("providerID", p); put("modelID", m) }) }
+        // On another runtime the chip shows what the send carries: the pick only when that runtime can run it.
+        runtimeChatModelId(current.id, brainKey, runtimes)?.split("/", limit = 2)?.takeIf { it.size == 2 }?.let { (p, m) -> put("modelRef", buildJsonObject { put("providerID", p); put("modelID", m) }) }
     }
     val model = AgentLayersModel(
         botBrain = botBrain, agentView = null, runtimes = runtimes, brains = brains, bots = emptyList(),

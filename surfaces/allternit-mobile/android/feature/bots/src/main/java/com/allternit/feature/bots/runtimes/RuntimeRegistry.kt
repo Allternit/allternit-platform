@@ -321,6 +321,19 @@ fun fits(runtime: RuntimeEntry?, providerId: String): Boolean {
 }
 
 /**
+ * The brain a plain chat on another runtime (Claude Code, Codex, Kimi...) runs on: ONE rule for the
+ * composer chip and the send, mirroring Desktop's runtimeChatBrainOf. The composer-wide pick
+ * ("provider/model", the main bot's brain) counts only when that runtime can run its provider, else
+ * null = no model sent, the runtime's own default. Allternit chats keep the pick.
+ */
+fun runtimeChatModelId(runtimeId: String?, pick: String?, runtimes: List<RuntimeEntry> = RuntimeRegistry.runtimes): String? {
+    if (runtimeId.isNullOrEmpty() || runtimeId == "allternit") return pick
+    if (pick.isNullOrEmpty()) return null
+    val provider = pick.substringBefore('/', missingDelimiterValue = "").ifEmpty { return null }
+    return if (fits(runtimes.runtime(runtimeId), provider)) pick else null
+}
+
+/**
  * Normalizer rule (contract), on a raw `botBrain` object; unknown keys are kept. With no `runtime`,
  * derive it: allternit_cloud -> allternit; native_harness + h -> the runtime whose legacy.harness or
  * id is h; uhp_harness -> the legacy.uhp match, else custom. With a runtime, recompute mode/harness.

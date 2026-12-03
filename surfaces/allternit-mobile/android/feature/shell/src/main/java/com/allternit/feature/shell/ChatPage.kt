@@ -306,7 +306,7 @@ internal fun ChatPage(
         com.allternit.feature.chat.runtimes.SessionRuntimeLook(
             model = runtimeLook, viewModel = chat, modifier = Modifier.weight(1f),
             onSend = { text ->
-                chat.send(ChatSendRequest(text = text, personTurn = true, runtimeModelId = models.selectedId, effort = models.selected?.let { models.level(it) }))
+                chat.send(ChatSendRequest(text = text, personTurn = true, runtimeModelId = com.allternit.feature.bots.runtimes.runtimeChatModelId(com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId, models.selectedId), effort = models.selected?.let { models.level(it) }))
             },
         ) { ChatScreen(
             viewModel = chat,
