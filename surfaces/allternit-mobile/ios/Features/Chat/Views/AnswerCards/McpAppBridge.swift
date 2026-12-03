@@ -412,6 +412,8 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         case "ui/open-link":
             // The built-in runtime card's terminal link is handled in-app: no Allow, no Safari.
             if app.isFirstParty, let raw = params?.at("url")?.jString, let id = Self.terminalLinkId(raw) {
+                // Optional `?title=Claude%20Code` names the Code tab; old links have none.
+                DeepLinkRouter.shared.pendingLiveTitle = Self.terminalLinkTitle(raw)
                 guard host?.bridgeOpenTerminal(id) == true else { return .object(["isError": .bool(true)]) }
                 return .object([:])
             }
@@ -551,6 +553,14 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard path.hasPrefix("/terminal/") else { return nil }
         let id = String(path.dropFirst("/terminal/".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return id.isEmpty || id.contains("/") ? nil : id
+    }
+
+    /// The optional `title` query of a terminal link; nil when absent or blank.
+    static func terminalLinkTitle(_ raw: String) -> String? {
+        guard let items = URLComponents(string: raw)?.queryItems,
+              let title = items.first(where: { $0.name == "title" })?.value?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return nil }
+        return String(title.prefix(40))
     }
 
     static func toolLabel(_ name: String) -> String {

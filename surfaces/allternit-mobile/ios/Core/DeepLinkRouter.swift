@@ -285,6 +285,14 @@ final class DeepLinkRouter: ObservableObject {
     /// A blocked push's target, waiting for the Code screen to take it.
     var pendingLiveTarget: OnYourComputer.PushTarget?
 
+    /// The tab title a runtime card's terminal link carried (`?title=Claude%20Code`); nil for old links.
+    var pendingLiveTitle: String?
+
+    func takeLiveTitle() -> String? {
+        defer { pendingLiveTitle = nil }
+        return pendingLiveTitle
+    }
+
     func takeLiveTarget() -> OnYourComputer.PushTarget? {
         defer { pendingLiveTarget = nil }
         return pendingLiveTarget

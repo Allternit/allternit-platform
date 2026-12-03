@@ -45,7 +45,9 @@ final class RuntimeSessionsClient: @unchecked Sendable {
     }
 
     /// `POST /runtime-sessions/:id/send` `{ text }` (202): to the attached terminal, else a headless turn.
-    func send(id: String, text: String) async throws {
+    /// Returns the stored user message's id (`userMessageId`, contract decision on a runtime send).
+    @discardableResult
+    func send(id: String, text: String) async throws -> RuntimeSessionSendResult {
         try await client.post(path: "runtime-sessions/\(Self.escape(id))/send", body: SendBody(text: text))
     }
 
@@ -103,6 +105,11 @@ final class RuntimeSessionsClient: @unchecked Sendable {
 // MARK: - Models (contract section B + deltas D-f, D-states)
 
 /// `host`: the chat the card lives in. `kind`: chat | bot_thread | project_thread | code.
+/// The 202 body of `POST /runtime-sessions/:id/send`.
+struct RuntimeSessionSendResult: Decodable, Sendable {
+    let userMessageId: String?
+}
+
 struct RuntimeSessionHost: Codable, Equatable, Sendable {
     var sessionId: String
     var kind: String

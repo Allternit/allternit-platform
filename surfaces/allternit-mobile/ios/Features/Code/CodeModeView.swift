@@ -629,11 +629,12 @@ struct CodeModeView: View {
     /// A blocked pane's push: its terminal opens in the Code shell; a pane
     /// with no terminal opens "On your computer" with its row.
     private func openLiveTarget() {
+        let linkTitle = DeepLinkRouter.shared.takeLiveTitle()
         guard let target = DeepLinkRouter.shared.takeLiveTarget() else { return }
         switch target {
         case .terminal(let id):
             Task { @MainActor in
-                if await terminalStore.attach(sessionId: id, title: "Terminal") {
+                if await terminalStore.attach(sessionId: id, title: linkTitle ?? "Terminal") {
                     closeSessionsView()
                     shellOpen = true
                 }

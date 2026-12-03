@@ -46,7 +46,7 @@ struct MessageRecord: Identifiable, Equatable, Sendable {
         }
     }
 
-    let id: String
+    var id: String
     let role: String // "user" | "assistant" | "system"
     var content: String
     var reasoning: String = ""
@@ -172,6 +172,8 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     /// Set by an edit-resend so the branch list reloads once its reply lands.
     private var reloadBranchesAfterStream = false
     @Published var currentSessionId: String? = nil
+    /// The session `ensureSessionId` made for this model (nil when it joined an existing one).
+    private(set) var createdSession: AgentSession? = nil
     /// True only during the first message's session-create POST; the
     /// composer disables send on it so a slow create can't double-send.
     @Published var isCreatingSession: Bool = false
@@ -434,6 +436,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                 : [:]
         )
         currentSessionId = session.id
+        createdSession = session
         return session.id
     }
 
@@ -627,7 +630,8 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     /// whose bot runs on one). Starts or brings back the host chat's runtime
     /// session, then sends. A `connect` answer shows the card's connect state
     /// (the card reads it from the session) and sends nothing, so it is never an error.
-    func sendToRuntime(_ text: String, runtimeId: String) {
+    func sendToRuntime(_ text: String, runtimeId: String, onStarted: ((AgentSession?) -> Void)? = nil,
+                       onFailed: ((String) -> Void)? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isStreaming, !isCreatingSession else { return }
         let userMessageId = UUID().uuidString
@@ -651,12 +655,20 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                 if !alreadyAnchored {
                     self.messages.append(MessageRecord(id: UUID().uuidString, role: "assistant", content: "", runtimeCards: [anchor]))
                 }
+                onStarted?(self.createdSession)
                 guard session.state != "connect" else { return }
-                try await client.send(id: session.id, text: trimmed)
+                // The server stored the user's text as an ordinary message: swap the
+                // optimistic bubble to the stored id so a reload never shows it twice.
+                let sent = try await client.send(id: session.id, text: trimmed)
+                if let stored = sent.userMessageId, stored != userMessageId,
+                   let i = self.messages.firstIndex(where: { $0.id == userMessageId }) {
+                    self.messages[i].id = stored
+                }
             } catch {
                 self.messages.removeAll { $0.id == userMessageId }
                 self.draftToRestore = trimmed
                 self.transientError = error.localizedDescription
+                onFailed?(error.localizedDescription)
             }
         }
     }

@@ -389,7 +389,7 @@ struct ACIMcpAppsView: View {
 
     // MARK: Runtime screens (contract A)
 
-    /// The "Runtime screens" row: Discover lists every runtime that has a look,
+    /// The "Runtimes" row (each one an MCP App): Discover lists every runtime that has a look,
     /// Installed only the ones on this computer or used by a bot.
     @ViewBuilder
     private func runtimeScreensRow(all: Bool) -> some View {
@@ -397,12 +397,12 @@ struct ACIMcpAppsView: View {
         let entries = RuntimeScreens.entries(runtimeRegistry.runtimes, installed: runtimeRegistry.installed, botRuntimeIds: botRuntimes)
             .filter { entry in
                 (all || entry.state == .installed)
-                    && (q.isEmpty || "\(entry.name) \(entry.vendor) runtime screen".lowercased().contains(q))
+                    && (q.isEmpty || "\(entry.name) \(entry.vendor) runtime".lowercased().contains(q))
             }
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Runtime screens")
+                    Text("Runtimes")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(Color("TextPrimary"))
                         .accessibilityAddTraits(.isHeader)
@@ -414,7 +414,7 @@ struct ACIMcpAppsView: View {
                     ForEach(entries) { entry in
                         PolishCard(
                             name: entry.name,
-                            description: "Runtime screen · \(entry.looksLabel)",
+                            description: "Runtime · MCP App · \(entry.looksLabel)",
                             status: entry.state == .installed ? .ok : .idle,
                             statusLabel: entry.state == .installed ? "Installed" : "Not installed",
                             footer: "Screen by Allternit",
@@ -430,8 +430,8 @@ struct ACIMcpAppsView: View {
         }
     }
 
-    /// Open = start a chat on that runtime (the Runtimes page's "New chat on …"
-    /// path). A refusal shows its text as is.
+    /// Open = start a new chat on that runtime, whose first message brings its card
+    /// (the Runtimes page's "New chat on …" path). A refusal shows its text as is.
     private func openRuntimeScreen(_ entry: RuntimeScreens.Entry) {
         model.notice = nil
         if let refusal = RuntimeScreens.open(runtimeId: entry.runtimeId, registry: runtimeRegistry, chat: chatRuntime) {

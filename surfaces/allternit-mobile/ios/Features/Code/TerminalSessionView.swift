@@ -103,6 +103,9 @@ struct TerminalSessionView: View {
     var agentMode = false
     /// Called with the parsed frame whenever it changes (nil = plain shell).
     var onAgentFrame: (@MainActor (AgentFrame?) -> Void)? = nil
+    /// "/" typed on an empty line at a plain shell (no agent frame): the runtime
+    /// list opens instead of sending it. While an agent runs, "/" passes through.
+    var onShellSlash: (@MainActor () -> Void)? = nil
     @StateObject private var latch = TerminalCtrlLatch()
     @StateObject private var reader = AgentFrameReader()
 
@@ -160,8 +163,14 @@ struct TerminalSessionView: View {
                     if agentMode { reader?.schedule() }
                 }
             },
-            onInput: { [weak session, weak latch] text in
+            onInput: { [weak session, weak latch, weak reader, onShellSlash] text in
                 guard let session else { return }
+                if text == "/", let onShellSlash, let reader, reader.frame == nil, reader.shellLineEmpty {
+                    onShellSlash()
+                    return
+                }
+                // Track whether the shell line is empty: Enter empties it, anything else fills it.
+                reader?.shellLineEmpty = text.contains("\r") || text.contains("\n")
                 session.send(latch?.transform(text) ?? text)
             },
             onResize: { [weak session] cols, rows in session?.resize(cols: cols, rows: rows) },
@@ -195,6 +204,8 @@ final class AgentFrameReader: ObservableObject {
     @Published private(set) var cellHeight: CGFloat = 0
     weak var view: TerminalView?
     var title = ""
+    /// True until something other than Enter is typed on the current shell line.
+    var shellLineEmpty = true
     private var pending = (rows: 0, seen: 0)
     private var timer: Task<Void, Never>?
 

@@ -171,6 +171,7 @@ struct PhoneCodeTerminal: View {
     @StateObject private var botsStore = TerminalBotsStore()
     @State private var botId: String? = nil
     @State private var isConnectPresented = false
+    @State private var slashTile: CodeTerminalStore.Tile?
 
     private var bot: TerminalBot? { botId.flatMap { id in botsStore.bots.first { $0.id == id } } }
 
@@ -196,6 +197,10 @@ struct PhoneCodeTerminal: View {
         }
         .sheet(isPresented: $isConnectPresented) {
             ConnectComputerSheet()
+        }
+        // "/" at a plain shell: the runtime list (step 32).
+        .sheet(item: $slashTile) { tile in
+            RuntimeSlashSheet(tile: tile) { name in store.noteAgent(name, for: tile.id) }
         }
     }
 
@@ -303,7 +308,8 @@ struct PhoneCodeTerminal: View {
             } else if let tile = store.selected {
                 // A coding agent in the shell gets the native composer (AgentComposerBar).
                 TerminalSessionView(session: tile.session, agentMode: true,
-                                    onAgentFrame: { [weak store] frame in store?.noteAgent(frame?.agent, for: tile.id) })
+                                    onAgentFrame: { [weak store] frame in store?.noteAgent(frame?.agent, for: tile.id) },
+                                    onShellSlash: { slashTile = tile })
                     .id(tile.id)
             } else if store.isStarting {
                 Text("Starting terminals…")
@@ -880,5 +886,92 @@ private struct PhoneBotPane: View {
             .multilineTextAlignment(.center)
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+
+// MARK: - "/" runtime list (plan step 32)
+
+/// "/" at a plain shell lists runtimes (installed first, then "Set up"). A pick
+/// creates the runtime session with `driver: terminal` in this terminal, the
+/// same session the chat card shows. Rows come from the registry the @ picker uses.
+private struct RuntimeSlashSheet: View {
+    let tile: CodeTerminalStore.Tile
+    let onStarted: (String) -> Void
+    @ObservedObject private var registry = RuntimeRegistryStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var startingId: String?
+    @State private var message: String?
+
+    private var rows: [(entry: RuntimeEntry, installed: Bool)] {
+        let all = registry.runtimes.filter { $0.category != "native" }
+        let flagged = all.map { (entry: $0, installed: registry.installed?[$0.id]?.installed == true) }
+        return flagged.filter(\.installed) + flagged.filter { !$0.installed }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let message {
+                    Text(message)
+                        .font(.system(size: 13))
+                        .foregroundColor(Theme.statusError)
+                }
+                ForEach(rows, id: \.entry.id) { row in
+                    Button { pick(row.entry) } label: {
+                        HStack(spacing: 10) {
+                            ModelProviderMark(providerId: row.entry.id, size: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.entry.name).font(.system(size: 15, weight: .medium))
+                                Text(row.installed ? "Runtime" : "Set up")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Color("TextSecondary"))
+                            }
+                            Spacer()
+                            if startingId == row.entry.id { ProgressView() }
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(startingId != nil)
+                    .accessibilityIdentifier("runtimeSlash-\(row.entry.id)")
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("Runtimes")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+        .onAppear { registry.refreshIfNeeded() }
+    }
+
+    private func pick(_ entry: RuntimeEntry) {
+        guard let terminalId = tile.session.ptyId else {
+            message = "This terminal isn't connected yet. Try again in a moment."
+            return
+        }
+        startingId = entry.id
+        message = nil
+        Task { @MainActor in
+            defer { startingId = nil }
+            do {
+                // The card lives in a Code chat; the runtime session binds to it and to this terminal.
+                let host = try await AgentChatClient(client: .shared).createSession(
+                    name: "\(entry.name)", originSurface: "code", sessionMode: "regular")
+                let started = try await RuntimeSessionsClient().start(
+                    runtimeId: entry.id, host: RuntimeSessionHost(sessionId: host.id, kind: "code"),
+                    driver: "terminal", terminalId: terminalId)
+                if started.session.state == "connect" {
+                    message = "\(entry.name) needs setup first. Open its card in the chat to continue."
+                    return
+                }
+                onStarted(entry.name)
+                dismiss()
+            } catch {
+                message = FriendlyErrorMessage.from(error.localizedDescription)
+            }
+        }
     }
 }
