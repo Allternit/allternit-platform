@@ -173,6 +173,7 @@ struct RuntimeDetailView: View {
     @State private var isNewBotPresented = false
     @State private var isPairingPresented = false
     @State private var look: String?
+    @State private var screenRefusal: String?
 
     private var runtime: RuntimeEntry? { registry.runtime(runtimeId) }
 
@@ -184,6 +185,7 @@ struct RuntimeDetailView: View {
                         header(r)
                         lookPreview(r)
                         facts(r)
+                        runtimeScreenLine(r)
                         availabilityNote(r)
                         actions(r)
                     }
@@ -319,6 +321,49 @@ struct RuntimeDetailView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Runtime screen
+
+    /// The "Runtime screen" line: this runtime's own screen is an entry in
+    /// Apps › Discover (and Installed); the line opens a chat on it.
+    @ViewBuilder
+    private func runtimeScreenLine(_ r: RuntimeEntry) -> some View {
+        if let entry = RuntimeScreens.entries([r], installed: registry.installed, botRuntimeIds: []).first {
+            let ready = chatRuntime.availability(r, installed: registry.installed) == .ready
+            Button {
+                if let refusal = RuntimeScreens.open(runtimeId: r.id, registry: registry, chat: chatRuntime) {
+                    screenRefusal = refusal
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Runtime screen")
+                            .font(.footnote)
+                            .foregroundColor(Color("TextTertiary"))
+                        Text("\(entry.looksLabel). Listed in Apps › Discover. Open it to start a chat on \(r.name).")
+                            .font(.subheadline)
+                            .foregroundColor(Color("TextPrimary"))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Color("TextTertiary"))
+                }
+                .frame(minHeight: 44)
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))
+                .opacity(ready ? 1 : 0.6)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens a chat on \(r.name) with its own screen")
+            .accessibilityIdentifier("runtime-screen-line")
+            .alert("Runtime screen", isPresented: Binding(get: { screenRefusal != nil }, set: { if !$0 { screenRefusal = nil } })) {
+                Button("OK", role: .cancel) { screenRefusal = nil }
+            } message: { Text(screenRefusal ?? "") }
+        }
     }
 
     // MARK: Availability + actions

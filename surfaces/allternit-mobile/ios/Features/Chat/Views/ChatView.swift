@@ -16,6 +16,13 @@ struct ChatView: View {
     @ObservedObject private var sessions = ShellSessionsStore.shared
     @ObservedObject private var pins = RailPinsStore.shared
     @ObservedObject private var brain = BrainStore.shared
+    @ObservedObject private var runtimeRegistry = RuntimeRegistryStore.shared
+    @ObservedObject private var chatRuntime = ChatRuntimeStore.shared
+    /// The chat's runtime screen (shared host); the switch sits in the header capsule.
+    @StateObject private var runtimeLook = SessionRuntimeLookModel()
+    /// The session a new chat in this view created: it keeps the picked runtime's
+    /// screen until its own record says which runtime it runs on.
+    @State private var startedHereSessionId: String?
     @State private var isShareLinkPresented = false
     /// The chat ⋯ menu (phone calm pass step 22; web PhoneChatMenu).
     @State private var isChatMenuOpen = false
@@ -55,6 +62,7 @@ struct ChatView: View {
                 onMenu: { isSidebarOpen = true }
             ) {
                 PhoneHeaderCapsule {
+                    SessionRuntimeSwitchIcons(model: runtimeLook)
                     // Home's Sessions view: every session, the same screen
                     // the rail's Recents › View all opens (.shellOpenOverview).
                     CodeSessionsButton(label: "Sessions") {
@@ -64,21 +72,37 @@ struct ChatView: View {
                 }
                 .padding(.trailing, 10)
             }
+            .modifier(RuntimeHeaderFill(model: runtimeLook))
             .popover(isPresented: $isChatMenuOpen, attachmentAnchor: .point(.leading), arrowEdge: .top) {
                 ChatMenuPopover(items: menuItems, onSelect: selectMenuItem, onClose: { isChatMenuOpen = false })
                     .presentationCompactAdaptation(.popover)
             }
 
-            ChatContentView(
-                sessionId: selectedSessionId,
-                viewModel: viewModel,
-                launchStyle: true,
-                chatMenuHoldsExtras: true,
-                onNewChat: startNewChat
-            )
+            SessionRuntimeLook(model: runtimeLook, viewModel: viewModel) {
+                ChatContentView(
+                    sessionId: selectedSessionId,
+                    viewModel: viewModel,
+                    launchStyle: true,
+                    chatMenuHoldsExtras: true,
+                    onNewChat: startNewChat
+                )
+            }
 
         }
         .background(Color("BgPrimary"))
+        // The runtime this chat runs on: its session metadata, else the picked chip.
+        .task(id: "\(viewModel.currentSessionId ?? selectedSessionId ?? "")|\(startedHereSessionId ?? "")|\(chatRuntime.runtimeId)|\(runtimeRegistry.runtimes.count)|\(sessions.sessions.count)") {
+            let id = viewModel.currentSessionId ?? selectedSessionId
+            let startedHere = id == nil || id == startedHereSessionId
+            runtimeLook.configure(runtime: SessionRuntimeLookModel.runtime(
+                session: sessions.session(id: id), picked: startedHere ? chatRuntime.runtimeId : nil,
+                in: runtimeRegistry.runtimes))
+        }
+        // The first message of a new chat creates its session: remember it, so the
+        // runtime screen doesn't drop back to Allternit before the session list knows it.
+        .onChange(of: viewModel.currentSessionId) { old, new in
+            if old == nil, let new, selectedSessionId == nil { startedHereSessionId = new }
+        }
         .sheet(isPresented: $isShareLinkPresented) {
             ThreadShareSheet(sessionId: viewModel.currentSessionId, title: title.isEmpty ? "Allternit" : title, messages: viewModel.messages)
         }
@@ -314,6 +338,9 @@ struct ChatContentView: View {
     @Environment(\.chatBot) private var chatBot
     /// A background (StageBackdropView) is drawn behind this chat: the page fills step aside.
     @Environment(\.backdropUnderneath) private var backdropUnderneath
+    /// The Runtime view is on: the transcript is the runtime's screen; this chat's composer stays.
+    @Environment(\.runtimeScreen) private var runtimeScreen
+    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var modelStore = ModelStore.shared
     /// "Run on my phone": the armed phone and this chat's phone task cards.
     @ObservedObject private var phoneRuns = PhoneRunStore.shared
@@ -378,8 +405,12 @@ struct ChatContentView: View {
     }
 
     private var modelForSend: String? {
-        if modelStore.didManuallySelectModel { return modelStore.selectedModelId }
-        return sessionContext.agentId == nil ? modelStore.selectedModelId : nil
+        // A plain chat on another runtime sends the brain its chip shows (RuntimeChatBrain), never a
+        // pick that runtime cannot run. Bot threads (agentId set) keep the existing rule.
+        let pick = (modelStore.didManuallySelectModel || sessionContext.agentId == nil) ? modelStore.selectedModelId : nil
+        guard sessionContext.agentId == nil else { return pick }
+        return RuntimeChatBrain.modelId(runtimeId: ChatRuntimeStore.shared.runtimeId, pick: pick,
+                                        in: RuntimeRegistryStore.shared.runtimes)
     }
 
     /// Code's terminal view renders the thread as a terminal session (dark,
@@ -390,7 +421,7 @@ struct ChatContentView: View {
     private var isCodeThread: Bool { modeStore.mode == .code && onEnterTerminal != nil }
 
     private var showsLaunch: Bool {
-        launchStyle && viewModel.messages.isEmpty && !isTerminal
+        launchStyle && viewModel.messages.isEmpty && !isTerminal && runtimeScreen == nil
     }
 
     var body: some View {
@@ -689,6 +720,11 @@ struct ChatContentView: View {
                 })
             }
 
+            if let runtimeScreen {
+                RuntimeLookView(runtime: runtimeScreen.runtime, tokens: runtimeScreen.tokens,
+                                messages: viewModel.messages, isStreaming: viewModel.isStreaming,
+                                showsComposer: false)
+            } else {
             ScrollViewReader { scrollProxy in
                 ScrollView {
                     LazyVStack(spacing: 20) {
@@ -810,6 +846,7 @@ struct ChatContentView: View {
                     }
                 }
             }
+            }
 
             if editingMessageId != nil {
                 editingBanner
@@ -855,13 +892,15 @@ struct ChatContentView: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
                     .padding(.bottom, 8)
-                    .background(backdropUnderneath ? Color.clear : Color("BgPrimary"))
+                    .background(backdropUnderneath || runtimeScreen != nil ? Color.clear : Color("BgPrimary"))
             }
         }
         // A bot's chat wears its colour wash at the top (BotColorWash);
         // elsewhere this is the plain page.
         .background {
-            if isTerminal { (backdropUnderneath ? Color.clear : TerminalPalette.background).ignoresSafeArea() } else { BotWashedBackground().ignoresSafeArea() }
+            if isTerminal { (backdropUnderneath ? Color.clear : TerminalPalette.background).ignoresSafeArea() }
+            else if let runtimeScreen { runtimeScreen.background(colorScheme).ignoresSafeArea() }
+            else { BotWashedBackground().ignoresSafeArea() }
         }
     }
 

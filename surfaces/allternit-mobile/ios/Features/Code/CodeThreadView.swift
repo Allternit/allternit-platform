@@ -33,6 +33,11 @@ struct CodeThreadChatView: View {
 
     @StateObject private var viewModel = ChatViewModel()
     @StateObject private var modelStore = ModelStore.shared
+    @ObservedObject private var sessionsStore = ShellSessionsStore.shared
+    @ObservedObject private var runtimeRegistry = RuntimeRegistryStore.shared
+    /// The thread's runtime screen (shared host), owned by CodeModeView so the
+    /// switch sits in its header capsule. Code's own Terminal look wins.
+    @ObservedObject var runtimeLook: SessionRuntimeLookModel
     @State private var didSendInitialPrompt = false
 
     /// Pending gizzi-code approval requests for this thread's session
@@ -48,14 +53,20 @@ struct CodeThreadChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             pendingPermissionBanner
-            ChatContentView(
-                sessionId: target.sessionId,
-                viewModel: viewModel,
-                terminalLook: terminal,
-                codeFolder: folder,
-                onLeaveTerminal: onLeaveTerminal,
-                onEnterTerminal: onEnterTerminal
-            )
+            SessionRuntimeLook(model: runtimeLook, viewModel: viewModel, enabled: !terminal) {
+                ChatContentView(
+                    sessionId: target.sessionId,
+                    viewModel: viewModel,
+                    terminalLook: terminal,
+                    codeFolder: folder,
+                    onLeaveTerminal: onLeaveTerminal,
+                    onEnterTerminal: onEnterTerminal
+                )
+            }
+        }
+        .task(id: "\(sessionId ?? "")|\(runtimeRegistry.runtimes.count)|\(sessionsStore.sessions.count)") {
+            runtimeLook.configure(runtime: SessionRuntimeLookModel.runtime(
+                session: sessionsStore.session(id: sessionId), picked: nil, in: runtimeRegistry.runtimes))
         }
         .background(backdropUnderneath ? Color.clear : (terminal ? TerminalPalette.background : Color("BgPrimary")))
         .task {

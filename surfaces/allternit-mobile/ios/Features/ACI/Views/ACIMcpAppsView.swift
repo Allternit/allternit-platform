@@ -82,6 +82,9 @@ struct ACIMcpAppsView: View {
 
     @StateObject private var model = ACIMcpAppsModel()
     @StateObject private var connect = DirectoryConnectModel()
+    @ObservedObject private var runtimeRegistry = RuntimeRegistryStore.shared
+    @ObservedObject private var chatRuntime = ChatRuntimeStore.shared
+    @ObservedObject private var hubStore = AgentHubStore.shared
     @Environment(\.openURL) private var openURL
     @State private var tab: Tab = .installed
     @State private var query = ""
@@ -376,10 +379,63 @@ struct ACIMcpAppsView: View {
                         }
                     }
                 }
+                if installedFilter == .all { runtimeScreensRow(all: false) }
             }
             .padding(.horizontal, 2)
             .padding(.top, 20)
             .padding(.bottom, 40)
+        }
+    }
+
+    // MARK: Runtime screens (contract A)
+
+    /// The "Runtime screens" row: Discover lists every runtime that has a look,
+    /// Installed only the ones on this computer or used by a bot.
+    @ViewBuilder
+    private func runtimeScreensRow(all: Bool) -> some View {
+        let botRuntimes = RuntimeScreens.botRuntimeIds(hubStore.agents, in: runtimeRegistry.runtimes)
+        let entries = RuntimeScreens.entries(runtimeRegistry.runtimes, installed: runtimeRegistry.installed, botRuntimeIds: botRuntimes)
+            .filter { entry in
+                (all || entry.state == .installed)
+                    && (q.isEmpty || "\(entry.name) \(entry.vendor) runtime screen".lowercased().contains(q))
+            }
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Runtime screens")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Color("TextPrimary"))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(entries.count.formatted())
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("TextTertiary"))
+                }
+                PolishCardGrid {
+                    ForEach(entries) { entry in
+                        PolishCard(
+                            name: entry.name,
+                            description: "Runtime screen · \(entry.looksLabel)",
+                            status: entry.state == .installed ? .ok : .idle,
+                            statusLabel: entry.state == .installed ? "Installed" : "Not installed",
+                            footer: "Screen by Allternit",
+                            radius: 20,
+                            onOpen: { openRuntimeScreen(entry) },
+                            logo: { ModelProviderMark(providerId: entry.runtimeId, size: 52) },
+                            action: { GlassPill(title: "Open") { openRuntimeScreen(entry) } }
+                        )
+                        .accessibilityIdentifier("runtimeScreen-\(entry.runtimeId)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Open = start a chat on that runtime (the Runtimes page's "New chat on …"
+    /// path). A refusal shows its text as is.
+    private func openRuntimeScreen(_ entry: RuntimeScreens.Entry) {
+        model.notice = nil
+        if let refusal = RuntimeScreens.open(runtimeId: entry.runtimeId, registry: runtimeRegistry, chat: chatRuntime) {
+            model.notice = refusal
         }
     }
 
@@ -456,6 +512,9 @@ struct ACIMcpAppsView: View {
                 if model.catalogState == .loading && model.catalog.isEmpty {
                     PolishCardSkeletons(count: 8)
                 } else {
+                    if route == .landing, q.isEmpty, category == nil, filter == .all {
+                        runtimeScreensRow(all: true)
+                    }
                     discoverBody(all)
                 }
             }
@@ -1355,5 +1414,66 @@ private struct ACIMcpBuildTab: View {
         case "published": return "Published"
         default: return state.replacingOccurrences(of: "_", with: " ").capitalized
         }
+    }
+}
+
+// MARK: - Runtime screens (contract A)
+
+/// A runtime that has its own screen (`look`), as an entry in MCP Apps. Derived
+/// on the phone from `GET /api/v1/runtimes`; no new route.
+enum RuntimeScreens {
+    enum State { case installed, discover }
+
+    struct Entry: Identifiable, Equatable {
+        var id: String { "runtime:\(runtimeId)" }
+        let runtimeId: String
+        let name: String
+        let vendor: String
+        let looks: [String]
+        let defaultLook: String
+        let liveApp: Bool
+        let state: State
+
+        var looksLabel: String {
+            looks.map { $0 == "desktop" ? "Desktop" : "Terminal" }.joined(separator: " · ")
+        }
+    }
+
+    /// Runtime ids the user's bots run on.
+    static func botRuntimeIds(_ agents: [AgentRecord], in runtimes: [RuntimeEntry]) -> Set<String> {
+        var out = Set<String>()
+        for agent in agents {
+            let brain = RuntimeRegistry.resolveRuntime(agent.config?["botBrain"]?.jObject ?? [:], in: runtimes)
+            if let id = brain["runtime"]?.jString { out.insert(id) }
+        }
+        return out
+    }
+
+    /// The contract rule: skip a runtime with no look; `looks` terminal then
+    /// desktop; installed when the host reports it or a bot uses it.
+    static func entries(_ runtimes: [RuntimeEntry], installed: [String: RuntimeInstallState]?, botRuntimeIds: Set<String>) -> [Entry] {
+        runtimes.compactMap { r in
+            var looks = RuntimeLookTokens.looks(r)
+            if looks.isEmpty, case .object(let o)? = r.look, o["pack"] != nil {
+                looks = [r.defaultLook]
+            }
+            guard !looks.isEmpty else { return nil }
+            let isInstalled = installed?[r.id]?.installed == true || botRuntimeIds.contains(r.id)
+            return Entry(runtimeId: r.id, name: r.name, vendor: r.vendor, looks: looks,
+                         defaultLook: looks.contains(r.defaultLook) ? r.defaultLook : looks[0],
+                         liveApp: r.hasLiveApp, state: isInstalled ? .installed : .discover)
+        }
+    }
+
+    /// Starts a chat on the runtime through the existing path (the picked
+    /// runtime, then `.shellNewChatOnRuntime`). Returns the refusal text, or nil.
+    @MainActor
+    static func open(runtimeId: String, registry: RuntimeRegistryStore, chat: ChatRuntimeStore) -> String? {
+        guard let r = registry.runtime(runtimeId) else { return "This runtime isn't in the list anymore." }
+        if let message = chat.availability(r, installed: registry.installed).message(r.name) { return message }
+        Haptics.selection()
+        chat.runtimeId = r.id
+        NotificationCenter.default.post(name: .shellNewChatOnRuntime, object: nil)
+        return nil
     }
 }
