@@ -159,6 +159,8 @@ class BotsHost(
     val mainBotPicker: (@Composable (onDismiss: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
     /** The account has no computer: the Bots home shows the one small chip above the composer; the composer draws no banner there. */
     val noComputer: () -> Boolean = { false },
+    /** A runtime card's `allternit://code/terminal/<id>` link: the shell attaches the Code terminal and switches to Code. */
+    val openTerminal: ((String) -> Unit)? = null,
 )
 
 /**
@@ -234,6 +236,7 @@ class BotsOfficeKit internal constructor(private val host: BotsHost, private val
                 onOpenSettings = host.openConnections,
                 onConnectConnector = { host.openConnections() },
                 onOpenArtifact = host.openArtifact,
+                onOpenTerminal = host.openTerminal,
             )
         }
         Box(modifier.testTag("officeSheetThread")) {

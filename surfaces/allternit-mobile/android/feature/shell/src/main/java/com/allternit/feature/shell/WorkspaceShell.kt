@@ -597,6 +597,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         },
         currentModel = { models.selectedId to models.selected?.let { models.level(it) } },
         noComputer = { store.noComputer },
+        openTerminal = { id -> openCodeTerminal(id) },
         backdrop = { botId, hex -> BotBackdrop(botId, hex) },
         openConnections = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
         openSignIn = { page = ShellPage.Settings },

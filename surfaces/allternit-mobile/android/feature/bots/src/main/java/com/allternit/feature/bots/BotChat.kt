@@ -112,6 +112,7 @@ private fun botCallbacks(host: BotsHost, vm: ChatViewModel, onPickModel: () -> U
         onOpenSettings = host.openConnections,
         onConnectConnector = { host.openConnections() },
         onOpenArtifact = host.openArtifact,
+        onOpenTerminal = host.openTerminal,
     )
 }
 

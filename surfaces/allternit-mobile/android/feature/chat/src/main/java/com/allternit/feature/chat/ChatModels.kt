@@ -57,6 +57,9 @@ data class ChatSendRequest(
     /** A server skill the message starts with (`/<id>`): sent as top-level `skill: {id, arguments?}`; the text stays as typed. */
     val skillId: String? = null,
     val skillArguments: String? = null,
+    /** The composer's sticky "To: <runtime>" target (contract E): the send goes to that runtime's session, not the chat's own assistant. */
+    val runtimeTargetId: String? = null,
+    val runtimeTargetName: String? = null,
 )
 
 /** iOS ToolCallRecord.State / MessageRecord.ToolStatus.State. */

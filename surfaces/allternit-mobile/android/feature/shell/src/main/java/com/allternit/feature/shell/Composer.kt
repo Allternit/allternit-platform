@@ -164,6 +164,9 @@ internal data class ComposerDraft(
     /** An enabled server skill the text starts with (`/<id>`); the text stays as typed. */
     val skillId: String? = null,
     val skillArguments: String? = null,
+    /** The sticky "To: <runtime>" chip (contract E): sends go to that runtime's session until the chip is cleared. */
+    val runtimeId: String? = null,
+    val runtimeName: String? = null,
 )
 
 /** Launch-state placeholders (iOS ComposerPlaceholders, web useRotatingPlaceholder.ts). */
@@ -488,13 +491,15 @@ internal fun Composer(
     var atTab by remember { mutableStateOf(AtTab.All) }
     var atForced by remember { mutableStateOf<AtTab?>(null) }
     var atDismissedAt by remember { mutableStateOf<Int?>(null) }
+    // Contract E: the sticky "To: <runtime>" target; sends go to that runtime until the chip's X clears it.
+    var runtimeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val atQuery = if (!rest) mentionQuery(fieldValue) else null
     val atOpen = atForced != null || (atQuery != null && atQuery.second.start != atDismissedAt)
     LaunchedEffect(atQuery == null) { if (atQuery == null) atDismissedAt = null }
     LaunchedEffect(atOpen) {
         if (!atOpen) return@LaunchedEffect
         if (atForced == null) atTab = AtTab.All
-        atSources.load(skillsOn)
+        atSources.load(skillsOn, context)
     }
     fun openAt(tab: AtTab) {
         atTab = tab
@@ -505,7 +510,14 @@ internal fun Composer(
         Haptics.perform(view, Haptics.Kind.Tap)
         val range = atQuery?.second
         val mention = item.mention()
-        if (mention != null) {
+        if (item.tab == AtTab.Runtimes) {
+            runtimeTarget = item.id to item.name
+            if (range != null) {
+                val t = fieldValue.text
+                onEditorChange(TextFieldValue(t.removeRange(range.start, range.end.coerceAtMost(t.length)), TextRange(range.start)))
+            }
+            runCatching { inputFocus.requestFocus() }
+        } else if (mention != null) {
             insertMention(mention, range)
         } else if (item.tab == AtTab.Artifacts) {
             // An artifact attaches (one text line on send, web attachedArtifactLine) and shows as a pinned pill.
@@ -600,6 +612,8 @@ internal fun Composer(
             onPhone = phoneArmed,
             webSearch = webSearch,
             research = research,
+            runtimeId = runtimeTarget?.first,
+            runtimeName = runtimeTarget?.second,
         )
         text = ""
         attachments.clear()
@@ -623,6 +637,9 @@ internal fun Composer(
     ) {
         if (phoneArmed) {
             Row(Modifier.padding(bottom = 6.dp)) { PhoneArmedChip(onClear = onClearPhone) }
+        }
+        runtimeTarget?.let { (_, name) ->
+            Row(Modifier.padding(bottom = 6.dp)) { RuntimeTargetChip(name, onClear = { runtimeTarget = null }) }
         }
         AnimatedVisibility(
             visible = chipVisible,
@@ -1056,6 +1073,27 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
         Text("On this phone", color = c.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Don't run on this phone", onClick = onClear), contentAlignment = Alignment.Center) {
             Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), contentDescription = "Don't run on this phone", tint = c.textPrimary, modifier = Modifier.size(10.dp))
+        }
+    }
+}
+
+/** Contract E: "To: <runtime> ✕". The target stays until the X clears it, then sends go to the chat's own assistant again. */
+@Composable
+private fun RuntimeTargetChip(name: String, onClear: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(c.fillNeutral)
+            .testTag("composerRuntimeChip")
+            .padding(start = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(painterResource(com.allternit.core.design.R.drawable.ph_desktop), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(12.dp))
+        Text("To: $name", color = c.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Send to Allternit again", onClick = onClear), contentAlignment = Alignment.Center) {
+            Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), contentDescription = "Clear runtime target", tint = c.textPrimary, modifier = Modifier.size(10.dp))
         }
     }
 }
@@ -1806,7 +1844,7 @@ internal fun Modifier.drawPills(
  * Settings Plugins page scans the computer's plugin folders through the files API, one call per folder), so a
  * Plugins tab would always be empty. Add it here when a plugin source exists.
  */
-internal enum class AtTab(val label: String) { All("All"), Connectors("Connectors"), Skills("Skills"), Artifacts("Artifacts"), Bots("Bots") }
+internal enum class AtTab(val label: String) { All("All"), Connectors("Connectors"), Skills("Skills"), Artifacts("Artifacts"), Bots("Bots"), Runtimes("Runtimes") }
 
 /** One row in the @ picker. An artifact row attaches the artifact; every other row inserts an @ mention. */
 internal data class AtItem(val tab: AtTab, val id: String, val name: String, val detail: String?, val icon: Int, val artifactKind: String? = null) {
@@ -1814,7 +1852,8 @@ internal data class AtItem(val tab: AtTab, val id: String, val name: String, val
         AtTab.Connectors -> ComposerMention(ComposerMention.Kind.Connector, id, name)
         AtTab.Skills -> ComposerMention(ComposerMention.Kind.Skill, id, name)
         AtTab.Bots -> ComposerMention(ComposerMention.Kind.Bot, id, name)
-        AtTab.Artifacts, AtTab.All -> null
+        // A runtime row is not text: it sets the composer's sticky "To:" target (contract E).
+        AtTab.Runtimes, AtTab.Artifacts, AtTab.All -> null
     }
 }
 
@@ -1862,12 +1901,14 @@ internal class AtSources {
     var skills by mutableStateOf<List<AtItem>?>(null); private set
     var artifacts by mutableStateOf<List<AtItem>?>(null); private set
     var bots by mutableStateOf<List<AtItem>?>(null); private set
+    /** Runtimes (contract E): installed ones first, then the "Set up" group. */
+    var runtimes by mutableStateOf<List<AtItem>?>(null); private set
     var notes by mutableStateOf<Map<AtTab, String>>(emptyMap()); private set
     private var loadedAt = 0L
 
     private fun note(tab: AtTab, text: String) { notes = notes + (tab to text) }
 
-    suspend fun load(skillsOn: Boolean): Unit = kotlinx.coroutines.coroutineScope {
+    suspend fun load(skillsOn: Boolean, context: android.content.Context? = null): Unit = kotlinx.coroutines.coroutineScope {
         if (connectors != null && System.currentTimeMillis() - loadedAt < 60_000) return@coroutineScope
         loadedAt = System.currentTimeMillis()
         notes = emptyMap()
@@ -1903,6 +1944,15 @@ internal class AtSources {
             }
         }
         launch {
+            if (context != null) runCatching { com.allternit.feature.bots.runtimes.RuntimeRegistry.load(context) }
+            val installed = com.allternit.feature.bots.runtimes.RuntimeRegistry.installed.value
+            val all = com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.filter { it.id != "allternit" && it.category != "native" }
+            val (ready, setUp) = all.partition { it.id in installed }
+            runtimes = (ready.map { AtItem(AtTab.Runtimes, it.id, it.name, "Installed", DesignR.drawable.ph_desktop) } +
+                setUp.map { AtItem(AtTab.Runtimes, it.id, it.name, "Set up", DesignR.drawable.ph_desktop) })
+                .also { if (it.isEmpty()) note(AtTab.Runtimes, "No runtimes yet.") }
+        }
+        launch {
             bots = when (val r = com.allternit.feature.bots.BotsApi.listAgents()) {
                 is com.allternit.feature.bots.BotsResult.Ok -> r.value.filter { it.id.isNotBlank() }
                     .map { AtItem(AtTab.Bots, it.id, it.name, it.description, DesignR.drawable.ph_user_circle) }
@@ -1917,13 +1967,14 @@ internal class AtSources {
         AtTab.Skills -> skills
         AtTab.Artifacts -> artifacts
         AtTab.Bots -> bots
-        AtTab.All -> listOf(connectors, skills, artifacts, bots).let { all -> if (all.all { it == null }) null else all.flatMap { it.orEmpty() } }
+        AtTab.Runtimes -> runtimes
+        AtTab.All -> listOf(connectors, skills, artifacts, bots, runtimes).let { all -> if (all.all { it == null }) null else all.flatMap { it.orEmpty() } }
     }
 
     /** All at rest shows the first three of each kind (iOS I18); a query searches every row. */
     fun shown(tab: AtTab, query: String): List<AtItem>? {
         if (tab == AtTab.All && query.isBlank()) {
-            val all = listOf(connectors, skills, artifacts, bots)
+            val all = listOf(connectors, skills, artifacts, bots, runtimes)
             return if (all.all { it == null }) null else all.flatMap { it.orEmpty().take(3) }
         }
         return items(tab)?.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }?.take(60)
@@ -1986,7 +2037,7 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                 else -> rows.forEach { item ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .clickable(role = Role.Button, onClickLabel = if (item.tab == AtTab.Artifacts) "Attach ${item.name}" else "Mention ${item.name}") { onPick(item) }
+                            .clickable(role = Role.Button, onClickLabel = if (item.tab == AtTab.Artifacts) "Attach ${item.name}" else if (item.tab == AtTab.Runtimes) "Send to ${item.name}" else "Mention ${item.name}") { onPick(item) }
                             .padding(horizontal = 14.dp, vertical = 8.dp).testTag("atRow_${item.tab.name}_${item.id}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

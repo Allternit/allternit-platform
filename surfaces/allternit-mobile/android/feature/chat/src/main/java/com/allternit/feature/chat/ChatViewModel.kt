@@ -458,7 +458,70 @@ class ChatViewModel(
     // MARK: Sending
 
     /** The composer's send (iOS sendMessage): optimistic user bubble, then [startStream]. */
+    /** Contract B client: runtime sessions for the "To:" chip and bot threads on another runtime. */
+    private val runtimeSessionsClient by lazy { com.allternit.feature.chat.runtimes.RuntimeSessionsClient(backend) }
+
+    /**
+     * Contract E: a send aimed at a runtime (the composer's "To:" chip, or a bot thread whose runtime is not Allternit)
+     * starts or brings back that runtime's session on this chat, sends the text into it, then reloads the transcript so
+     * the `runtime_card` anchor appears. A `connect`-state session is not an error: the card shows its connect state.
+     * The user's message stays a normal bubble.
+     */
+    private fun sendToRuntimeSession(runtimeId: String, runtimeName: String?, text: String) {
+        if (isCreatingSession) return
+        val local = MessageRecord(id = "rt-user-${System.currentTimeMillis()}", role = "user", content = text)
+        messages = messages + local
+        isCreatingSession = true
+        scope.launch {
+            try {
+                val sid = try { ensureSessionId(null) } catch (e: Exception) {
+                    messages = messages - local
+                    draftToRestore = text
+                    transientError = e.message ?: "Something went wrong. Try again."
+                    return@launch
+                }
+                val kind = if (sessionContext.agentId != null) "bot_thread" else "chat"
+                when (val r = runtimeSessionsClient.start(runtimeId, com.allternit.feature.chat.runtimes.RuntimeSessionHost(sid, kind))) {
+                    is ApiResult.Ok -> {
+                        val session = r.value.session
+                        // Connect state: the card (after the reload) shows how to connect; nothing is sent.
+                        if (session.state != "connect") {
+                            val sent = runtimeSessionsClient.send(session.id, text)
+                            if (sent !is ApiResult.Ok) {
+                                transientError = "Couldn't send to ${runtimeName ?: session.name.ifBlank { "the runtime" }}. Try again."
+                                draftToRestore = text
+                            }
+                        }
+                    }
+                    else -> {
+                        messages = messages - local
+                        draftToRestore = text
+                        transientError = "Couldn't reach ${runtimeName ?: "the runtime"}. Try again."
+                        return@launch
+                    }
+                }
+                // The anchor is written by the server; read the transcript back, keeping the typed bubble if the server did not store it.
+                when (val m = backend.listMessages(sid)) {
+                    is ApiResult.Ok -> if (currentSessionId == sid) {
+                        val rows = m.value.map(MessageRecord::fromWire)
+                        messages = if (rows.any { it.role == "user" && it.content.trim() == text.trim() }) rows else rows + local
+                    }
+                    else -> Unit
+                }
+            } finally {
+                isCreatingSession = false
+            }
+        }
+    }
+
     fun send(request: ChatSendRequest) {
+        // Contract E: the chip's target, else a bot thread on a non-Allternit runtime (no @ needed). Plain text only.
+        val botRuntime = (sessionContext.botBrain?.get("runtime") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "allternit" }
+        val target = request.runtimeTargetId ?: botRuntime
+        if (target != null && request.attachments.isEmpty() && request.text.isNotBlank() && !isStreaming) {
+            sendToRuntimeSession(target, request.runtimeTargetName, request.text.trim())
+            return
+        }
         request.imagePrompt?.takeIf { request.personTurn }?.let { lastImageText = it }
         if (request.browserImage) { sendBrowserImage(request); return }
         // Image mode: a chat with a runtime sends normally (image_prompt rides along); a phone-only chat

@@ -55,6 +55,8 @@ internal fun ComposerDraft.toChatRequest(): ChatSendRequest = ChatSendRequest(
     research = research,
     skillId = skillId,
     skillArguments = skillArguments,
+    runtimeTargetId = runtimeId,
+    runtimeTargetName = runtimeName,
 )
 
 /**
