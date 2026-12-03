@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
@@ -307,7 +306,8 @@ fun ProjectsListScreen(
             val cardGutter = Modifier.padding(horizontal = if (layout == LibraryLayout.Grid) 6.dp else 14.dp)
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Fixed(if (layout == LibraryLayout.Grid) 2 else 1),
+                // Deck: whole cards in as many columns as fit, wrapping and scrolling down (web Projects deck).
+                columns = when (layout) { LibraryLayout.Grid -> GridCells.Fixed(2); LibraryLayout.Deck -> GridCells.Adaptive(300.dp); else -> GridCells.Fixed(1) },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(start = if (layout == LibraryLayout.Grid) 8.dp else 0.dp, end = if (layout == LibraryLayout.Grid) 8.dp else 0.dp, top = 0.dp, bottom = com.allternit.feature.artifacts.LibraryOrbClearance),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -367,14 +367,21 @@ fun ProjectsListScreen(
                     }
                 }
                 if (signedIn && orgList?.noOrg == false) item(key = "scope", span = full) {
-                    Row(gutter.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp)).background(c.fillNeutral).padding(3.dp).testTag("projectsScope")) {
-                        ProjectScope.entries.forEach { sc ->
-                            val on = projScope == sc
-                            Box(
-                                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).background(if (on) c.bgPanel else Color.Transparent)
-                                    .clickable(role = Role.Tab) { projScope = sc }.semantics { selected = on }.testTag("projectsScope${sc.name}"),
-                                contentAlignment = Alignment.Center,
-                            ) { Text(sc.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    // Underline tabs (web Projects scope tabs): the picked one in ink with a 2 dp rule, on a hairline.
+                    Box(gutter.fillMaxWidth().padding(bottom = 8.dp).testTag("projectsScope")) {
+                        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(1.dp).background(c.borderSubtle))
+                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            ProjectScope.entries.forEach { sc ->
+                                val on = projScope == sc
+                                Column(
+                                    Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).heightIn(min = 40.dp).clickable(role = Role.Tab) { projScope = sc }.semantics { selected = on }.testTag("projectsScope${sc.name}"),
+                                    verticalArrangement = Arrangement.Bottom,
+                                ) {
+                                    Text(sc.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                                        modifier = Modifier.padding(top = 10.dp, bottom = 8.dp))
+                                    Box(Modifier.fillMaxWidth().height(2.dp).background(if (on) c.textPrimary else Color.Transparent, RoundedCornerShape(1.dp)))
+                                }
+                            }
                         }
                     }
                 }
@@ -411,11 +418,6 @@ fun ProjectsListScreen(
                     }
                     store.loaded && visible.isEmpty() && store.projects.isNotEmpty() -> item(key = "noresults", span = full) {
                         Text("No projects match your search.", color = c.textSecondary, fontSize = 15.sp, modifier = gutter.padding(vertical = 24.dp))
-                    }
-                    layout == LibraryLayout.Deck -> item(key = "deck", span = full) {
-                        LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(visible, key = { it.id }) { p -> ProjectCard(p, looks[p.id], LibraryLayout.Deck, Modifier.width(300.dp), visibilityOf(p), visibilityMessage[p.id], { setVisibility(p, it) }, { open(p) }, { actionsFor = p }) }
-                        }
                     }
                     else -> items(visible, key = { it.id }) { p -> ProjectCard(p, looks[p.id], layout, cardGutter, visibilityOf(p), visibilityMessage[p.id], { setVisibility(p, it) }, { open(p) }, { actionsFor = p }) }
                 }

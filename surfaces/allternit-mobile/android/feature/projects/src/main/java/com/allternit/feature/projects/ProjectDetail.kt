@@ -43,6 +43,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -297,50 +302,67 @@ fun ProjectDetailScreen(
         else -> Unit
     }
 
+    // One band in the folder's look colour (web project banner): breadcrumb, cover, title, pin, Customize and the
+    // tabs, with text in the scheme that reads on it, and a soft bottom edge into the page.
+    val band = color
+    val bandScheme = if (band.luminance() > 0.45f) com.allternit.core.design.AllternitColors.Light else com.allternit.core.design.AllternitColors.Dark
     Box(Modifier.fillMaxSize().background(c.bgPrimary)) {
         nav.backdrop(padScope)
+        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(band))
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().testTag("projectDetail")) {
-            Breadcrumb(project.title, onClose)
+            androidx.compose.runtime.CompositionLocalProvider(com.allternit.core.design.LocalAllternitColors provides bandScheme) {
+                Box(Modifier.fillMaxWidth().background(band)) { Breadcrumb(project.title, onClose) }
+            }
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FolderCover(look, project.title, project.mode, width = 46.dp, flat = true)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            project.title, color = c.textPrimary, fontSize = 28.sp, fontFamily = AllternitSerif, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("projectTitle").clickable(onClickLabel = "Rename project") { detailsOpen = true },
-                        )
-                        project.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = c.textSecondary, fontSize = 14.sp) }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LibraryIconButton(DesignR.drawable.ph_seal_check, if (project.isFavorite) "Unpin project" else "Pin project", "projectPin", tint = if (project.isFavorite) androidx.compose.ui.graphics.Color(0xFFEAB308) else null) {
-                        scope.launch { store.setFavorite(project, !project.isFavorite) }
-                    }
-                    Text(
-                        "Customize", color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clip(CircleShape).background(c.fillNeutral).testTag("projectCustomize").clickable { customizeOpen = true }.padding(horizontal = 14.dp, vertical = 12.dp),
-                    )
-                }
-                // Overview and Details always; Delegate and Board are views added with "+ Add view" (saved per project).
-                PillRow(listOf(DetailTab.Overview, DetailTab.Details) + added, tab, { it.label }, { "projectTab${it.name}" }) { t ->
-                    if (t == DetailTab.Delegate || t == DetailTab.Board) openPane(t) else tab = t
-                }
-                Box {
-                    Text(
-                        "+ Add view", color = c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.testTag("projectAddView").clickable(role = Role.Button) { viewMenu = true }.padding(vertical = 12.dp),
-                    )
-                    androidx.compose.material3.DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
-                        AddableViews.filter { it !in added }.forEach { v ->
-                            androidx.compose.material3.DropdownMenuItem(text = { Text("Add ${v.label}", color = c.textPrimary) }, onClick = {
-                                added = added + v; saveAddedViews(context, project.id, added); viewMenu = false; openPane(v)
-                            })
+                androidx.compose.runtime.CompositionLocalProvider(com.allternit.core.design.LocalAllternitColors provides bandScheme) {
+                    Column(
+                        Modifier.bleed(16.dp).testTag("projectBand")
+                            .background(Brush.verticalGradient(0f to band, 0.82f to band, 1f to band.copy(alpha = 0f)))
+                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        val c = AllternitTheme.colors
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            FolderCover(look, project.title, project.mode, width = 46.dp, flat = true)
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    project.title, color = c.textPrimary, fontSize = 28.sp, fontFamily = AllternitSerif, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("projectTitle").clickable(onClickLabel = "Rename project") { detailsOpen = true },
+                                )
+                                project.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = c.textSecondary, fontSize = 14.sp) }
+                            }
                         }
-                        added.forEach { v ->
-                            androidx.compose.material3.DropdownMenuItem(text = { Text("Remove ${v.label}", color = AllternitStatic.StatusError) }, onClick = {
-                                added = added - v; saveAddedViews(context, project.id, added); viewMenu = false
-                                if (tab == v) tab = DetailTab.Overview
-                            })
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LibraryIconButton(DesignR.drawable.ph_seal_check, if (project.isFavorite) "Unpin project" else "Pin project", "projectPin", tint = if (project.isFavorite) androidx.compose.ui.graphics.Color(0xFFEAB308) else null) {
+                                scope.launch { store.setFavorite(project, !project.isFavorite) }
+                            }
+                            Text(
+                                "Customize", color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clip(CircleShape).background(c.fillNeutral).testTag("projectCustomize").clickable { customizeOpen = true }.padding(horizontal = 14.dp, vertical = 12.dp),
+                            )
+                        }
+                        // Overview and Details always; Delegate and Board are views added with "+ Add view" (saved per project).
+                        PillRow(listOf(DetailTab.Overview, DetailTab.Details) + added, tab, { it.label }, { "projectTab${it.name}" }) { t ->
+                            if (t == DetailTab.Delegate || t == DetailTab.Board) openPane(t) else tab = t
+                        }
+                        Box {
+                            Text(
+                                "+ Add view", color = c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.testTag("projectAddView").clickable(role = Role.Button) { viewMenu = true }.padding(vertical = 12.dp),
+                            )
+                            androidx.compose.material3.DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
+                                AddableViews.filter { it !in added }.forEach { v ->
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("Add ${v.label}", color = c.textPrimary) }, onClick = {
+                                        added = added + v; saveAddedViews(context, project.id, added); viewMenu = false; openPane(v)
+                                    })
+                                }
+                                added.forEach { v ->
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("Remove ${v.label}", color = AllternitStatic.StatusError) }, onClick = {
+                                        added = added - v; saveAddedViews(context, project.id, added); viewMenu = false
+                                        if (tab == v) tab = DetailTab.Overview
+                                    })
+                                }
+                            }
                         }
                     }
                 }
@@ -583,9 +605,19 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
     var messages by remember(project.id) { mutableStateOf<List<ProjectMessage>>(emptyList()) }
     var sending by remember { mutableStateOf(false) }
     var serverThreads by remember(project.id) { mutableStateOf<List<ProjectThread>>(emptyList()) }
-    LaunchedEffect(project.id) {
+    // The project's own sessions answer the Sessions list first, inside 10 s; past that a clear error and Refresh
+    // (web ProjectSessions LOAD_TIMEOUT_MS), never an endless spinner.
+    var ownTried by remember(project.id) { mutableStateOf(false) }
+    var sessionsError by remember(project.id) { mutableStateOf<String?>(null) }
+    var sessionsRetry by remember(project.id) { mutableStateOf(0) }
+    LaunchedEffect(project.id, sessionsRetry) {
         while (true) {
-            ProjectMembershipClient.list(project.canonicalProjectId).onSuccess { canonicalSessions = it }
+            val own = kotlinx.coroutines.withTimeoutOrNull(10_000L) { ProjectMembershipClient.list(project.canonicalProjectId) }
+            when {
+                own == null -> if (canonicalSessions == null) sessionsError = "Loading sessions took too long. Check your connection, then refresh."
+                else -> own.onSuccess { canonicalSessions = it; sessionsError = null }
+            }
+            ownTried = true
             CoordinatorClient.messages(project.canonicalProjectId)?.let { messages = it }
             serverThreads = CoordinatorClient.threads(project.canonicalProjectId)
             status = CoordinatorClient.status(project.canonicalProjectId)
@@ -651,7 +683,15 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
                     }
                 })
                 Text("Sessions", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                if (store.loading && sessions.isEmpty()) LibrarySpinner("Loading sessions")
+                val sessionsLoading = sessions.isEmpty() && sessionsError == null && (!ownTried || (canonicalSessions == null && store.loading))
+                if (sessionsLoading) LibrarySpinner("Loading sessions")
+                else if (sessions.isEmpty() && sessionsError != null) Column(Modifier.fillMaxWidth().testTag("codeProjectSessionsError"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(sessionsError.orEmpty(), color = AllternitStatic.StatusError, fontSize = 13.sp)
+                    TextButton(onClick = {
+                        sessionsError = null; ownTried = false; sessionsRetry += 1
+                        scope.launch { store.load() }
+                    }) { Text("Refresh sessions") }
+                }
                 else if (sessions.isEmpty()) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     com.allternit.core.design.EmptyArt(com.allternit.core.design.EmptyArtKind.Sheets, size = 72.dp)
                     Text("No sessions yet. Start one to work on this project.", color = c.textSecondary, fontSize = 14.sp)
@@ -707,4 +747,11 @@ fun DesignProjectCanvasScreen(project: LibraryProject, store: ProjectsLibrarySto
             onClose = onClose,
         )
     }
+}
+
+/** Full-bleed past a parent's horizontal padding of [by] on each side (the project band reaches the screen edges). */
+private fun Modifier.bleed(by: androidx.compose.ui.unit.Dp): Modifier = layout { m, cs ->
+    val extra = by.roundToPx() * 2
+    val p = m.measure(cs.copy(minWidth = cs.maxWidth + extra, maxWidth = cs.maxWidth + extra))
+    layout(cs.maxWidth, p.height) { p.place(-extra / 2, 0) }
 }
