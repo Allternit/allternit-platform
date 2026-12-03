@@ -116,11 +116,30 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     /** Ready for you (step 23): the inbox hooks of the card the greeting slot shows, by card key. Null elsewhere. */
     cardHooks: ((cardKey: String) -> AnswerCardHooks?)? = null,
+    /** Bot thread header: true once the transcript top has moved more than 24 dp, false again under 8 dp (hysteresis). */
+    onTopScrolled: ((Boolean) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    if (onTopScrolled != null) {
+        val topReport = androidx.compose.runtime.rememberUpdatedState(onTopScrolled)
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        LaunchedEffect(list, density) {
+            val farPx = with(density) { 24.dp.toPx() }
+            val nearPx = with(density) { 8.dp.toPx() }
+            var scrolled = false
+            snapshotFlow {
+                if (list.firstVisibleItemIndex > 0) Float.MAX_VALUE else list.firstVisibleItemScrollOffset.toFloat()
+            }.collect { moved ->
+                val next = if (scrolled) moved >= nearPx else moved > farPx
+                if (next != scrolled) { scrolled = next; topReport.value(next) }
+            }
+        }
+        // Leaving the transcript (an empty chat, another tab) restores the full pill.
+        androidx.compose.runtime.DisposableEffect(list) { onDispose { topReport.value(false) } }
+    }
     // Follow the reply only while the reader is at the bottom; only their own drag releases it.
     var tail by remember { mutableStateOf(TailFollow()) }
     val tailConnection = remember {

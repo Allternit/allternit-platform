@@ -728,8 +728,9 @@ internal fun Composer(
                         val after = if (visual.text.isEmpty() || layout == null) 0f
                             else if (layout.getLineForOffset(visual.text.length - 1) == 0) layout.getBoundingBox(visual.text.length - 1).right else -1f
                         if (after >= 0f) Crossfade(targetState = placeholders[placeholderIndex % placeholders.size], animationSpec = tween(250), label = "placeholder") { p ->
-                            Text(
-                                p, color = c.textTertiary, fontSize = 16.sp, lineHeight = 24.sp,
+                            // "A://" in a placeholder ("Message A://…") draws as the pixel mark.
+                            com.allternit.core.design.BotNameText(
+                                p, color = c.textTertiary, fontSize = 16.sp,
                                 maxLines = if (rest || after > 0f) 1 else 3, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(start = with(androidx.compose.ui.platform.LocalDensity.current) { after.toDp() }),
                             )

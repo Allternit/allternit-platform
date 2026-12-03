@@ -618,6 +618,8 @@ fun LibrarySheet(
     trailing: LibrarySheetAction? = null,
     dockScroll: (() -> Float)? = null,
     barSubtitle: String? = null,
+    /** Replaces the plain [title] text on the plain (non-docking) sheet, e.g. a bot name that draws "A://" as the pixel mark. */
+    titleContent: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = AllternitTheme.colors
@@ -666,7 +668,8 @@ fun LibrarySheet(
             Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.width(36.dp).height(5.dp).clip(CircleShape).background(c.borderStrong))
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
-                    Text(title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+                    if (titleContent != null) Box(Modifier.semantics { heading() }) { titleContent() }
+                    else Text(title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         leading?.let { SheetText(it) }
                         Spacer(Modifier.weight(1f))
