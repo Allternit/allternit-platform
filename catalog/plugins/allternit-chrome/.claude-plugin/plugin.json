@@ -1,0 +1,22 @@
+{
+  "id": "allternit-chrome",
+  "name": "allternit-chrome",
+  "displayName": "Chrome",
+  "description": "Browser skills for the Allternit Chrome extension: research with cited pages, fill forms without submitting, capture pages, compare pages, run multi-step browser tasks with a plan first, and extract tables. Stops at logins, payments and anything irreversible.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "operations",
+  "keywords": [
+    "chrome",
+    "browser",
+    "research",
+    "forms",
+    "web"
+  ],
+  "reviewGate": false
+}
