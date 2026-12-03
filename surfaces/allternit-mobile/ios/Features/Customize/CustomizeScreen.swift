@@ -277,7 +277,7 @@ struct CustomizeScreen: View {
             }
             .navigationDestination(for: MoreSection.self) { more in
                 switch more {
-                case .mcpApps: ACIMcpAppsView(onMenu: { openLibraryDrawer($isSidebarOpen) })
+                case .mcpApps: ACIMcpAppsView()
                 case .mcps: McpServersSettingsView()
                 case .webhooks: WebhooksSettingsView()
                 }

@@ -17,11 +17,13 @@ import UIKit
 /// - `GET  connectors` (the catalog), `POST connectors/:id/connect`
 /// - `POST /api/mcp/apps` `tools/list` (on the person's computer)
 /// - `GET  miniapps/submissions` (Build › Your apps)
+///
+/// It is a page pushed on the Catalog's NavigationStack (Catalog › MCP › MCP
+/// Apps), so it must not open a NavigationStack of its own: a stack inside a
+/// pushed destination makes SwiftUI drop the push, and the Catalog stays put.
 struct ACIMcpAppsView: View {
-    /// Opens the drawer from the ☰ in the nav bar (or the shelf's own header).
     /// The "Make an MCP app" maker sheet (F).
     @State private var isMakerOpen = false
-    var onMenu: () -> Void = {}
     enum Tab: String, CaseIterable {
         case installed, discover, build, shelf
 
@@ -106,9 +108,10 @@ struct ACIMcpAppsView: View {
 
     var body: some View {
         Group {
-            // One header for all four tabs (N6): block title MCP APPS, ☰ +
-            // Search · Filter · View, and the standard sliding pill row.
-            NavigationStack {
+            // One header for all four tabs (N6): block title MCP APPS, back +
+            // Search · Filter · View, and the standard sliding pill row. The
+            // Catalog's stack gives it the back button.
+            Group {
                 DockingTitleScrollView(title: "MCP Apps", description: Self.subtitle) {
                     // The pinned bar pins at the scroll view's top edge, below the docked title.
                     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -136,9 +139,6 @@ struct ACIMcpAppsView: View {
                 // The docked title stops left of the capsule.
                 .phoneToolbarDock(icons: 3)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        PhoneMenuButton(round: true, onOpen: onMenu)
-                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         // The capsule: Search, Filter (a flat icon; its menu is the
                         // overlay below), then View.
