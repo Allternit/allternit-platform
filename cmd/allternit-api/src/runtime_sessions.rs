@@ -37,10 +37,21 @@
 //!   keeps the vendor session id across turns, so `resume: native` runtimes
 //!   pick up where they left off.
 //!
-//! Events, SSE (step 12) and the terminal driver (step 13) build on this file.
+//! * **Sync.** Writing or moving an anchor puts a `message_added` event on
+//!   `/agent-sessions/sync` for the host session, carrying the synthetic
+//!   message `runtime-card:<rs>:<anchorSeq>` (`card_message`). Clients already
+//!   add `message_added` messages to the open session, so other devices show
+//!   the card without a history reload.
+//! * **Events + stream (step 12).** `GET /runtime-sessions/:id/events` long
+//!   polls; `GET /runtime-sessions/:id/stream` is the same payloads as SSE.
+//!   Items come from the child session's transcript through
+//!   `runtime_session_items`.
+//!
+//! The terminal driver (step 13) builds on this file.
 
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -71,6 +82,8 @@ pub fn runtime_sessions_router() -> Router<Arc<AppState>> {
         .route("/runtime-sessions/:id", get(read).patch(patch))
         .route("/runtime-sessions/:id/send", post(send))
         .route("/runtime-sessions/:id/stop", post(stop))
+        .route("/runtime-sessions/:id/events", get(events))
+        .route("/runtime-sessions/:id/stream", get(stream))
 }
 
 // ─── Requests ────────────────────────────────────────────────────────────────
@@ -104,6 +117,19 @@ pub struct ListQuery {
 #[derive(Debug, Deserialize)]
 pub struct PatchBody {
     pub look: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsQuery {
+    /// Last item seq the client has (`after` in the contract text).
+    #[serde(default, alias = "after")]
+    pub since_seq: Option<u64>,
+    /// Longest wait for news, ms (`wait` in the contract text is seconds).
+    #[serde(default)]
+    pub wait_ms: Option<u64>,
+    #[serde(default)]
+    pub wait: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -343,6 +369,38 @@ fn check_host(db: &DbHandle, host: &str, user: &str) -> Result<(), Failure> {
 
 // ─── Anchors in the host's message list ─────────────────────────────────────
 
+/// The synthetic assistant message that carries one anchor, as clients read it
+/// from the message list and from the sync stream.
+fn card_message(id: &str, at: &str, seq: u64) -> Value {
+    let card = json!({ "type": "runtime_card", "runtimeSessionId": id, "anchoredAt": at, "anchorSeq": seq });
+    json!({
+        "id": format!("runtime-card:{id}:{seq}"),
+        "role": "assistant",
+        "content": "",
+        "thinking": Value::Null,
+        "timestamp": at,
+        "metadata": {
+            "agent": Value::Null, "model": Value::Null, "telemetry": Value::Null,
+            "handoff": Value::Null, "cloudContinue": Value::Null, "memoryRefs": Value::Null,
+            "parts": [card],
+            "error": Value::Null,
+            "runtimeCard": true,
+        }
+    })
+}
+
+/// Tell `/agent-sessions/sync` subscribers a card was anchored (or moved):
+/// the same `message_added` event a stored message gets, so open clients add
+/// the card to the host session now instead of at their next history load.
+fn emit_anchor_sync(host: &str, id: &str, at: &str, seq: u64) {
+    let mut event = card_message(id, at, seq);
+    if let Some(obj) = event.as_object_mut() {
+        obj.insert("type".into(), json!("message_added"));
+        obj.insert("session_id".into(), json!(host));
+    }
+    crate::code_session_status::broadcast(event);
+}
+
 /// Epoch ms of an RFC 3339 time (`anchoredAt`, a message `timestamp`).
 fn iso_ms(at: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(at).ok().map(|t| t.timestamp_millis())
@@ -373,21 +431,7 @@ pub fn merge_runtime_cards(messages: Vec<(Option<i64>, Value)>, bag: Option<&Val
             sessions.filter(|s| s.contains_key(id))?;
             let at = part["anchoredAt"].as_str().unwrap_or_default();
             let seq = part["anchorSeq"].as_u64().unwrap_or(0);
-            let card = json!({ "type": "runtime_card", "runtimeSessionId": id, "anchoredAt": at, "anchorSeq": seq });
-            let message = json!({
-                "id": format!("runtime-card:{id}:{seq}"),
-                "role": "assistant",
-                "content": "",
-                "thinking": Value::Null,
-                "timestamp": at,
-                "metadata": {
-                    "agent": Value::Null, "model": Value::Null, "telemetry": Value::Null,
-                    "handoff": Value::Null, "cloudContinue": Value::Null, "memoryRefs": Value::Null,
-                    "parts": [card],
-                    "error": Value::Null,
-                    "runtimeCard": true,
-                }
-            });
+            let message = card_message(id, at, seq);
             Some((iso_ms(at).unwrap_or(i64::MAX), seq, message))
         })
         .collect();
@@ -480,6 +524,7 @@ pub(crate) fn create_or_resume(
     let connect = connect_state(entry, registry, installed);
     let now = now_iso();
     let mut out: Option<Value> = None;
+    let mut anchored: Option<(String, u64)> = None;
     crate::code_session_status::update_bag(db, &body.host.session_id, |bag| {
         let existing = sessions_of(bag)
             .into_iter()
@@ -512,9 +557,13 @@ pub(crate) fn create_or_resume(
         };
         anchor(bag, &mut record, &now);
         put_record(bag, &record);
+        anchored = Some((record["id"].as_str().unwrap_or_default().to_string(), record["anchorSeq"].as_u64().unwrap_or(0)));
         out = Some(json!({ "session": public_view(&record), "resumed": resumed }));
         true
     });
+    if let Some((rs_id, seq)) = anchored {
+        emit_anchor_sync(&body.host.session_id, &rs_id, &now, seq);
+    }
     out.ok_or_else(|| fail(StatusCode::INTERNAL_SERVER_ERROR, "store_failed", "Could not save the runtime session."))
 }
 
@@ -745,6 +794,120 @@ pub(crate) async fn send_core(
     Ok((live, user_message_id, child))
 }
 
+// ─── Events ──────────────────────────────────────────────────────────────────
+
+const POLL_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+const WAIT_DEFAULT_MS: u64 = 25_000;
+const WAIT_MAX_MS: u64 = 55_000;
+
+/// The child session's transcript from the engine (empty before the first send).
+async fn fetch_child_messages(base: &str, child: &str) -> Vec<Value> {
+    let client = crate::agent_session_routes::gizzi_client(&HeaderMap::new());
+    let url = format!("{base}/v1/session/{}/messages", urlencoding::encode(child));
+    let Ok(response) = client.get(url).timeout(std::time::Duration::from_secs(5)).send().await else {
+        return Vec::new();
+    };
+    if !response.status().is_success() {
+        return Vec::new();
+    }
+    response.json::<Vec<Value>>().await.unwrap_or_default()
+}
+
+/// One events payload (contract §B): the envelope plus the items after
+/// `since`. Steps still running are always sent again so their result arrives.
+async fn events_snapshot(db: &DbHandle, user: &str, id: &str, since: u64, base: &str) -> Result<Value, Failure> {
+    let record = get_one(db, user, id)?;
+    let items = match record["sessionId"].as_str() {
+        Some(child) => crate::runtime_session_items::items_from_messages(&fetch_child_messages(base, child).await),
+        None => Vec::new(),
+    };
+    let seq = items.last().and_then(|i| i["seq"].as_u64()).unwrap_or(0);
+    let items: Vec<Value> = items
+        .into_iter()
+        .filter(|i| i["seq"].as_u64().unwrap_or(0) > since || i["status"] == "running")
+        .collect();
+    Ok(json!({
+        "seq": seq,
+        "state": record["state"],
+        "driver": record["driver"],
+        "terminalId": record["terminalId"],
+        "items": items,
+        "screen": Value::Null,
+    }))
+}
+
+/// Long poll: answers at once when there is news past `since` (or a step is
+/// running), else waits up to `wait_ms` for new items or a state change.
+pub(crate) async fn events_poll(
+    db: &DbHandle,
+    user: &str,
+    id: &str,
+    since: u64,
+    wait_ms: u64,
+    base: &str,
+) -> Result<Value, Failure> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(wait_ms.min(WAIT_MAX_MS));
+    let first = events_snapshot(db, user, id, since, base).await?;
+    let state_then = first["state"].clone();
+    let mut current = first;
+    loop {
+        let news = current["seq"].as_u64().unwrap_or(0) > since
+            || current["state"] != state_then
+            || current["items"].as_array().is_some_and(|i| !i.is_empty() && since == 0);
+        if news || tokio::time::Instant::now() >= deadline {
+            return Ok(current);
+        }
+        tokio::time::sleep(POLL_EVERY).await;
+        current = events_snapshot(db, user, id, since, base).await?;
+    }
+}
+
+async fn events(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    Query(query): Query<EventsQuery>,
+) -> Response {
+    let wait_ms = query.wait_ms.or(query.wait.map(|s| s.saturating_mul(1000))).unwrap_or(WAIT_DEFAULT_MS);
+    let base = crate::agent_session_routes::gizzi_base();
+    reply(events_poll(&state.db, &user.user_id, &id, query.since_seq.unwrap_or(0), wait_ms, &base).await)
+}
+
+/// SSE: the same payloads as `events`, one per change, starting with the
+/// current picture (or what is past `sinceSeq`).
+async fn stream(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    Query(query): Query<EventsQuery>,
+) -> Response {
+    let base = crate::agent_session_routes::gizzi_base();
+    let first = match events_snapshot(&state.db, &user.user_id, &id, query.since_seq.unwrap_or(0), &base).await {
+        Ok(first) => first,
+        Err(err) => return reply(Err(err)),
+    };
+    let db = state.db.clone();
+    let user_id = user.user_id.clone();
+    let mut since = query.since_seq.unwrap_or(0);
+    let body = async_stream::stream! {
+        let mut last_state = first["state"].clone();
+        since = since.max(first["seq"].as_u64().unwrap_or(0));
+        yield Ok::<_, std::convert::Infallible>(Event::default().data(first.to_string()));
+        loop {
+            tokio::time::sleep(POLL_EVERY).await;
+            let Ok(next) = events_snapshot(&db, &user_id, &id, since, &base).await else { break };
+            let seq = next["seq"].as_u64().unwrap_or(0);
+            let running = next["items"].as_array().is_some_and(|i| i.iter().any(|x| x["status"] == "running"));
+            if seq > since || next["state"] != last_state || running {
+                since = since.max(seq);
+                last_state = next["state"].clone();
+                yield Ok(Event::default().data(next.to_string()));
+            }
+        }
+    };
+    Sse::new(body).keep_alive(KeepAlive::default()).into_response()
+}
+
 // ─── Handlers ────────────────────────────────────────────────────────────────
 
 async fn create(
@@ -903,6 +1066,51 @@ mod tests {
         let id = first["session"]["id"].as_str().unwrap();
         assert_eq!(get_one(&db, "u2", id).unwrap_err().0, StatusCode::NOT_FOUND);
         assert_eq!(get_one(&db, "u1", id).unwrap()["id"], id);
+    }
+
+    #[test]
+    fn runtime_sessions_anchor_emits_sync() {
+        let db = DbHandle::new_memory().unwrap();
+        crate::project_session_routes::register_owner(&db, "ses_sync", "u1").unwrap();
+        let mut rx = crate::code_session_status::subscribe();
+        let first = create_or_resume(&db, "u1", &body("claude", "ses_sync"), registry(), |_| true).unwrap();
+        let id = first["session"]["id"].as_str().unwrap().to_string();
+        create_or_resume(&db, "u1", &body("claude", "ses_sync"), registry(), |_| true).unwrap();
+        // Other tests share the channel: keep this host's events only.
+        let mut seen = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if event["session_id"] == "ses_sync" {
+                seen.push(event);
+            }
+        }
+        assert_eq!(seen.len(), 2, "one event per anchor write (create, then move)");
+        assert_eq!(seen[0]["type"], "message_added");
+        assert_eq!(seen[0]["id"], format!("runtime-card:{id}:1"));
+        assert_eq!(seen[1]["id"], format!("runtime-card:{id}:2"));
+        assert_eq!(seen[1]["role"], "assistant");
+        let part = &seen[1]["metadata"]["parts"][0];
+        assert_eq!(part["type"], "runtime_card");
+        assert_eq!(part["runtimeSessionId"], id.as_str());
+        // The same id the message list merge gives the card.
+        let bag = db.get_session_metadata("ses_sync").unwrap();
+        let merged = merge_runtime_cards(Vec::new(), bag.as_ref());
+        assert_eq!(merged[0]["id"], seen[1]["id"]);
+    }
+
+    #[tokio::test]
+    async fn runtime_sessions_events_long_poll_and_items() {
+        let db = DbHandle::new_memory().unwrap();
+        crate::project_session_routes::register_owner(&db, "ses_ev", "u1").unwrap();
+        let out = create_or_resume(&db, "u1", &body("claude", "ses_ev"), registry(), |_| true).unwrap();
+        let id = out["session"]["id"].as_str().unwrap().to_string();
+        let (base, _log) = fake_engine().await;
+        // Before the first send there is no child: empty, and it times out fast.
+        let none = events_poll(&db, "u1", &id, 0, 50, &base).await.unwrap();
+        assert_eq!(none["seq"], 0);
+        assert_eq!(none["items"], json!([]));
+        assert_eq!(none["driver"], "headless");
+        assert!(none["screen"].is_null());
+        assert_eq!(events_poll(&db, "u2", &id, 0, 0, &base).await.unwrap_err().0, StatusCode::NOT_FOUND);
     }
 
     #[test]
