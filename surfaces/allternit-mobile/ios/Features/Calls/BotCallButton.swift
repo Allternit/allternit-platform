@@ -8,7 +8,7 @@ import SwiftUI
 /// A tap opens the list of people to call; the call screen takes over from
 /// there ("Calling…" with Cancel).
 struct BotCallButton: View {
-    enum Style { case toolbar, capsule, round }
+    enum Style { case toolbar, capsule, round, capsuleIcon }
 
     let botId: String
     var style: Style = .toolbar
@@ -30,6 +30,13 @@ struct BotCallButton: View {
                     Image(systemName: "phone")
                         .font(.system(size: 15, weight: .semibold))
                         .modifier(ThreadRoundButton())
+                case .capsuleIcon:
+                    // Inside the header capsule: a plain 17 pt icon in its slot.
+                    Image(systemName: "phone")
+                        .font(.system(size: 17))
+                        .foregroundColor(Color("TextPrimary"))
+                        .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
+                        .contentShape(Rectangle())
                 case .capsule:
                     Label("Call", systemImage: "phone")
                         .font(.subheadline.weight(.medium))
