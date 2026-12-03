@@ -5528,7 +5528,7 @@
       "label": "Runtime views",
       "product": "product:digital-twin",
       "status": "building",
-      "description": "Every runtime gets its own view of a bot's work: the View switch (Allternit / Runtime; a view saved as Split opens as Runtime) draws the runtime's terminal or app look from the registry's data-only look tokens, or frames its live web app from the user's computer. The runtime/brain picker sits beside it. Same feature on Desktop, web, PWA, iOS, Android and Gizzi.",
+      "description": "Every runtime gets its own view of a bot's work: the View switch (Allternit / Runtime / Split, Split hidden below 900 px) draws the runtime's terminal or app look from the registry's data-only look tokens, or frames its live web app from the user's computer. The runtime/brain picker sits beside it. Same feature on Desktop, web, PWA, iOS, Android and Gizzi.",
       "touches": [
         "allternit/cmd/allternit-api/src/cli_*",
         "allternit/cmd/allternit-api/src/runtime_live.rs",
@@ -6968,37 +6968,6 @@
       ]
     },
     {
-      "id": "feature:runtime-screens-everywhere",
-      "label": "Runtime screens everywhere",
-      "product": "product:ai-allternit",
-      "status": "building",
-      "description": "A runtime's own screen (terminal or desktop look) shows in Code sessions, plain chats and bot chats on Desktop, ai.allternit.com, the phone layout, the PWA, iOS and Android. It is the default view when the runtime has a look. One cycling icon in the top-row capsule switches Runtime and Allternit; Terminal/Desktop and App/Look icons join it when they apply. The choice is kept per runtime, and a bot's saved view wins. Each runtime with a look is also a Runtime screen entry in MCP Apps (Discover row, Installed, detail page, Settings link). Train-ready, not live.",
-      "touches": [
-        "allternit-ai/src/components/runtime-view",
-        "allternit-ai/src/components/view-switch",
-        "allternit-ai/src/lib/runtimes",
-        "allternit-ai/src/views/mini-apps",
-        "allternit-ai/src/views/code",
-        "allternit-ai/src/views/bots",
-        "allternit-ai/src/components/connect-kit",
-        "allternit/surfaces/allternit-mobile/ios/Features/Agents",
-        "allternit/surfaces/allternit-mobile/ios/Features/ACI/Views",
-        "allternit/surfaces/allternit-mobile/android/feature/bots",
-        "allternit/cmd/allternit-cloud-api/src/routes/runtimes_*",
-        "allternit/surfaces/docs/guides/runtime-views.mdx"
-      ],
-      "decisions": [
-        {
-          "on": "2026-12-03",
-          "note": "2026-12-03 Eoj: runtime views are app screens listed with MCP Apps, shown in Code/chats/bots on every surface, switch = cycling icon in the top-row capsule; Ready fed by all nine needs_you kinds. Files in the train-ready PRs (not on main yet): allternit-ai src/lib/runtimes/session-pack.ts and view-pref.ts, src/views/mini-apps/runtime-screens.ts and RuntimeScreenDetail.tsx, src/views/code/code-runtime-switch-slot.tsx (allternit-ai #1606-#1609); surfaces/allternit-mobile/ios/Features/Agents/SessionRuntimeLook.swift (platform #3575). Android runtime screens follow iOS."
-        }
-      ],
-      "evidence": [
-        "allternit/surfaces/docs/guides/runtime-views.mdx",
-        "allternit/surfaces/docs/guides/mcp-apps-status.mdx"
-      ]
-    },
-    {
       "id": "feature:ready-for-you-v2",
       "label": "Ready for you v2",
       "product": "product:ai-allternit",
@@ -7021,7 +6990,7 @@
       "decisions": [
         {
           "on": "2026-12-03",
-          "note": "2026-12-03 Eoj: runtime views are app screens listed with MCP Apps, shown in Code/chats/bots on every surface, switch = cycling icon in the top-row capsule; Ready fed by all nine needs_you kinds. Contract B: ?scope=ready&v=2 answers { items, ready, kinds }; V317 inbox_ready_seq is additive. Files in the train-ready PRs (not on main yet): migrations/V317__inbox_ready_seq.sql (platform #3572), ready_scan.rs changes (#3574), ReadySequenceView.swift and ReadySequence.kt (#3576), inbox-ready.ts (#3577), ReadyKindCard.tsx (allternit-ai #1610)."
+          "note": "2026-12-03 Eoj: Ready for you takes all nine needs_you kinds. Contract B: ?scope=ready&v=2 answers { items, ready, kinds }; V317 inbox_ready_seq is additive. Files in the train-ready PRs (not on main yet): migrations/V317__inbox_ready_seq.sql (platform #3572), ready_scan.rs changes (#3574), ReadySequenceView.swift and ReadySequence.kt (#3576), inbox-ready.ts (#3577), ReadyKindCard.tsx (allternit-ai #1610)."
         }
       ],
       "evidence": [

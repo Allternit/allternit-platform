@@ -46,7 +46,7 @@ curl https://api.allternit.com/v1/agents \
 | `metadata` | Your own JSON object, up to 8 KB. |
 | `runtime` | The runtime that runs the agent. Platform agents run on Allternit's hosted runtime, so the only value is `allternit` (the default; agents saved before this field existed read as `allternit`). Any other runtime from [`GET /api/v1/runtimes`](/api/runtimes) runs only on a computer and is refused with `runtime_not_available`: create that agent in the Allternit app instead. `model` stays the brain. See [Runtime rules](#runtime-rules). |
 | `access` | How the brain is paid for: `plan`, `key`, `local` or `credits` (`invalid_access` otherwise). Optional; `null` clears it. |
-| `agent_view` | How the agent's thread is shown: `{ "view": "allternit" \| "runtime", "look": "terminal" \| "desktop" }`, either key optional (`invalid_agent_view` otherwise). `agentView` is accepted as the request name too. `null` clears it. |
+| `agent_view` | How the agent's thread is shown: `{ "view": "allternit" \| "runtime" \| "split", "look": "terminal" \| "desktop" }`, either key optional (`invalid_agent_view` otherwise). `agentView` is accepted as the request name too. `null` clears it. |
 | `status` | `pending` until the project's hosted runtime holds the agent (it gets it with the first [conversation](/api/platform/conversations) message), then `ready`. |
 
 ### Runtime rules
