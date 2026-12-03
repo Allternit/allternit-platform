@@ -112,6 +112,16 @@ class AttachmentUploads(
         }
     }
 
+    /** A photo shrunk on the person route (data-URL ref) that now goes to a computer: forget the ref so Send uploads it for real. */
+    fun dropDataUrlRefs(inputs: List<ChatAttachmentInput>) {
+        for (input in inputs) {
+            val s = _states.value[input.id] as? AttachmentUploadState.Uploaded ?: continue
+            if (s.url?.startsWith("data:") != true) continue
+            entries[input.id]?.job = null
+            setState(input.id, AttachmentUploadState.Pending)
+        }
+    }
+
     /** After a send took the files: drop their entries without cancelling anything. */
     fun forget(ids: Collection<String>) {
         val drop = ids.filter { it !in held }

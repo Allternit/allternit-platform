@@ -11,9 +11,11 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -104,6 +106,10 @@ class PersonChatRefusal(val code: String, val detail: String?, val vendor: Strin
             "vendor_limited" -> "$vendor didn't accept this message: your $vendor plan isn't active or its limit is used up. Check your $vendor subscription, or pick another brain."
             "usage_limit" -> "ChatGPT limit reached. It resets on OpenAI's schedule. Try again later, or pick another model."
             "text_only" -> "Your $vendor plan takes text only. Remove the attachment and send again."
+            "files_need_computer" -> "Photos work without a computer. Other files need a computer connected."
+            "too_many_photos" -> "You can send up to ${PersonPhotos.MAX_PHOTOS} photos at once."
+            "photo_unreadable" -> "Couldn't read that photo. Try another."
+            "no_vision" -> "This model can't read photos. Pick another brain."
             "signed_out_allternit" -> "Sign in to Allternit on this phone to use your $vendor plan."
             "claude_link_not_billable" -> "Your Claude organization can't be billed. It must pay Anthropic directly. Check it in Settings › Connections, or pick another model."
             "claude_link_spend_limit" -> "Your Claude organization's spend limit is reached. Raise it at platform.claude.com/linked-platforms, or pick another model."
@@ -216,6 +222,7 @@ internal class CloudStreamReader(private val vendor: String) {
             402 -> "credits_required"
             403 -> "plan_person_only"
             429 -> "plan_rate"
+            400, 413, 415, 422 -> "bad_request"
             503 -> "runner_busy"
             else -> "failed"
         }
@@ -274,16 +281,40 @@ class PersonChatClient(private val http: OkHttpClient, private val baseUrl: () -
 
         fun text(role: String, content: String): JsonObject = buildJsonObject { put("role", role); put("content", content) }
 
+        /** A user message with photos (M7): `content` is a parts array, the text then one `image_url` data-URL part per photo. */
+        fun userWithImages(text: String, imageUrls: List<String>): JsonObject = buildJsonObject {
+            put("role", "user")
+            put("content", buildJsonArray {
+                add(buildJsonObject { put("type", "text"); put("text", text) })
+                imageUrls.forEach { url ->
+                    add(buildJsonObject { put("type", "image_url"); put("image_url", buildJsonObject { put("url", url) }) })
+                }
+            })
+        }
+
+        /** Codes a server uses when it simply did not accept the request: with photos attached they mean the model can't read them. */
+        val GENERIC_REJECTIONS = setOf("failed", "bad_request", "invalid_request", "invalid_request_error", "unsupported_content", "unsupported_image", "model_no_vision", "image_unsupported")
+
         /**
          * The history a person model gets each turn (iOS ChatViewModel.personHistory, D8: replayed, no resume): every
          * finished user, assistant and system message, with [text] as the last user message.
          */
-        fun history(messages: List<MessageRecord>, text: String): List<JsonObject> {
-            val out = messages.filter { it.role in setOf("user", "assistant", "system") && !it.isStreaming && it.error == null && it.content.isNotBlank() }
-                .map { text(it.role, it.content) }
+        fun history(messages: List<MessageRecord>, text: String, imageUrls: List<String> = emptyList()): List<JsonObject> {
+            val kept = messages.filter { it.role in setOf("user", "assistant", "system") && !it.isStreaming && it.error == null && it.content.isNotBlank() }
+            // Photos from earlier turns are replayed too, the newest 4 in all (this turn's first); older ones go as text only.
+            var room = PersonPhotos.MAX_PHOTOS - imageUrls.size
+            val replay = mutableMapOf<String, List<String>>()
+            for (m in kept.asReversed()) {
+                if (room <= 0) break
+                if (m.role != "user" || m.attachmentImages.isEmpty()) continue
+                val take = m.attachmentImages.takeLast(room)
+                replay[m.id] = take
+                room -= take.size
+            }
+            val out = kept.map { m -> replay[m.id]?.let { userWithImages(m.content, it) } ?: text(m.role, m.content) }
                 .toMutableList()
             if ((out.lastOrNull()?.get("role") as? JsonPrimitive)?.contentOrNull == "user") out.removeAt(out.size - 1)
-            out += text("user", text)
+            out += if (imageUrls.isEmpty()) text("user", text) else userWithImages(text, imageUrls)
             return out
         }
     }

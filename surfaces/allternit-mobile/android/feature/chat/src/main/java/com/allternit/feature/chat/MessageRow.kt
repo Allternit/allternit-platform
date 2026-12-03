@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalView
@@ -173,7 +174,12 @@ internal fun MessageRow(
                                 )
                             }
                         }
-                        if (message.attachmentNames.isNotEmpty()) {
+                        if (message.attachmentImages.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                message.attachmentImages.forEach { url -> SentPhotoThumb(url) }
+                            }
+                        }
+                        if (message.attachmentNames.isNotEmpty() && message.attachmentImages.isEmpty()) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 message.attachmentNames.forEach { name ->
                                     Row(
@@ -445,4 +451,20 @@ internal object Speaker {
     private fun speak(engine: TextToSpeech, id: String, text: String) {
         engine.speak(text.take(TextToSpeech.getMaxSpeechInputLength() - 1), TextToSpeech.QUEUE_FLUSH, null, id)
     }
+}
+
+/** A photo sent with a user turn: a 160 dp thumbnail decoded from its data URL (iOS MessageRow). */
+@androidx.compose.runtime.Composable
+private fun SentPhotoThumb(url: String) {
+    val bmp = androidx.compose.runtime.remember(url) {
+        runCatching {
+            val bytes = android.util.Base64.decode(url.substringAfter(','), android.util.Base64.DEFAULT)
+            val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)?.asImageBitmap()
+        }.getOrNull()
+    } ?: return
+    androidx.compose.foundation.Image(
+        bmp, contentDescription = "Photo you sent", contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        modifier = Modifier.size(160.dp).clip(RoundedCornerShape(12.dp)),
+    )
 }

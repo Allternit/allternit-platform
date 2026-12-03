@@ -249,6 +249,8 @@ data class MessageRecord(
     val perfStats: PerfStats? = null,
     /** Names of the files sent with a user turn (shown as chips under the bubble). */
     val attachmentNames: List<String> = emptyList(),
+    /** Photos sent with a no-computer user turn, as shrunk `data:image/jpeg` URLs: drawn as thumbnails in the bubble and replayed in history. */
+    val attachmentImages: List<String> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
     /** Wave H2: the feed's "Voice chat ended" card (iOS MessageRecord.voiceSummary); a local system row. */
     val voiceSummary: com.allternit.feature.chat.voice.VoiceSummary? = null,

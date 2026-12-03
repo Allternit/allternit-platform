@@ -162,7 +162,30 @@ class ChatViewModel(
             boundThread = binding != null || (currentSessionId == null && PendingStart.appliesTo(null, hasUserMessages)),
             phoneOnlyChat = currentSessionId?.startsWith("android-local-") == true,
         )
-        uploads.stage(input, uploadNow = early)
+        // M7: a photo on a no-computer send is shrunk into a data URL on attach (the same Uploading → Uploaded
+        // thumbnail reveal as an upload; nothing leaves the phone until Send). Files stay Pending.
+        val chatOnComputer = (currentSessionId != null && !PlanThreadClient.isThreadId(currentSessionId)) || binding != null
+        val personRoute = binding == null && currentSessionId?.startsWith("android-local-") != true && OnPhoneChat.keyOf(runtimeModelId) == null &&
+            runtimeModelId != null && SendRoutes.route(runtimeModelId, chatOnComputer, computerListsModel?.invoke(runtimeModelId)) == SendRoute.Person
+        if (!early && personRoute && isPhoto(input)) {
+            personPhotoIds += input.id
+            uploads.stage(input, uploadNow = true)
+        } else {
+            uploads.stage(input, uploadNow = early)
+        }
+    }
+
+    /** Attachment ids whose "upload" is a local shrink into a data URL (no-computer route). */
+    private val personPhotoIds = mutableSetOf<String>()
+
+    private fun isPhoto(a: ChatAttachmentInput): Boolean {
+        if (a.kind == "github" || a.kind == "artifact") return false
+        if (PersonPhotos.isImage(a.mediaType)) return true
+        if (a.mediaType != null && a.mediaType != "application/octet-stream") return false
+        val uri = a.uri ?: return a.kind == "photo" || a.kind == "image"
+        val type = runCatching { contentResolver.getType(Uri.parse(uri)) }.getOrNull()
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(a.name.substringAfterLast('.', "").lowercase())
+        return PersonPhotos.isImage(type)
     }
 
     /** The composer's remove (×): cancels its upload. Not for clearing the composer after a send. */
@@ -645,9 +668,12 @@ class ChatViewModel(
                 val direct = route == SendRoute.Person || (route == SendRoute.CheckComputer && backend.relay.resolve().let { it == RelayPick.NoComputer || (it is RelayPick.Failed && it.gate) })
                 if (direct && runtimeModelId != null) {
                     isCreatingSession = false
-                    runPersonTurn(runtimeModelId, text, hasAttachments = staged.isNotEmpty() || !preparedRefs.isNullOrEmpty(), assistantId)
+                    runPersonTurn(runtimeModelId, text, staged, preparedRefs.orEmpty(), assistantId, userMessageId)
                     return@launch
                 }
+                // A computer send uploads photos to /uploads, never the no-computer data-URL shrink.
+                personPhotoIds.removeAll(staged.map { it.id }.toSet())
+                uploads.dropDataUrlRefs(staged)
                 // Set before any upload, so Retry has the files even when an upload fails.
                 lastSent = LastSent(text, runtimeModelId, effort, staged, preparedRefs, tools)
 
@@ -788,20 +814,35 @@ class ChatViewModel(
     }
 
     /**
-     * One no-computer turn to cloud-api (iOS startPersonStream): history replayed, no session, no attachments.
+     * One no-computer turn to cloud-api (iOS startPersonStream): history replayed, no session. Photos ride the last
+     * user message as `image_url` data-URL parts (M7, at most 4); any other file is refused in plain words.
      * A refusal lands under the reply in plain words; a 402 card opens Cloud credits ([ChatScreen]).
      * Network failures go to [startStream]'s catch like any send.
      */
-    private suspend fun runPersonTurn(modelId: String, text: String, hasAttachments: Boolean, assistantId: String) {
+    private suspend fun runPersonTurn(modelId: String, text: String, staged: List<ChatAttachmentInput>, preparedRefs: List<AttachmentRef>, assistantId: String, userMessageId: String?) {
         val vendor = PersonModels.vendorName(modelId)
         lastSent = LastSent(text, modelId, null, emptyList(), emptyList(), null)
         requestStartedAt = System.currentTimeMillis()
         firstDeltaAt = null
+        var imageUrls = emptyList<String>()
         try {
-            if (hasAttachments) throw PersonChatRefusal("text_only", null, vendor)
+            // Retry hands back refs: a data URL is a photo already shrunk, any other ref is a file.
+            val readyPhotos = preparedRefs.filter { it.url?.startsWith("data:image/") == true }
+            if (preparedRefs.size > readyPhotos.size || staged.any { !isPhoto(it) }) throw PersonChatRefusal("files_need_computer", null, vendor)
+            if (staged.size + readyPhotos.size > PersonPhotos.MAX_PHOTOS) throw PersonChatRefusal("too_many_photos", null, vendor)
+            if (staged.isNotEmpty()) {
+                personPhotoIds += staged.map { it.id }
+                val refs = uploads.awaitRefs(staged)
+                imageUrls = readyPhotos.mapNotNull { it.url } + refs.mapNotNull { it.url }
+                lastSent = LastSent(text, modelId, null, staged, refs, null)
+            } else if (readyPhotos.isNotEmpty()) {
+                imageUrls = readyPhotos.mapNotNull { it.url }
+                lastSent = LastSent(text, modelId, null, emptyList(), readyPhotos, null)
+            }
             if (PlanThreadClient.isStored(modelId)) savePlanTurn("user", strippedText(text), modelId)
             // No tools here: the web search / research markers mean nothing to the vendor.
-            val history = PersonChatClient.history(messages.filter { it.id != assistantId }, strippedText(text))
+            if (imageUrls.isNotEmpty() && userMessageId != null) update(userMessageId) { it.copy(attachmentImages = imageUrls) }
+            val history = PersonChatClient.history(messages.filter { it.id != assistantId }, strippedText(text), imageUrls)
             val computer = BrowserComputerRegistry.executor
             val brain = Companion.browserToolBrain(modelId)
             if (computer != null && brain != null) {
@@ -813,7 +854,9 @@ class ChatViewModel(
             }
         } catch (r: PersonChatRefusal) {
             flushPending()
-            update(assistantId) { it.copy(error = r.card()) }
+            // The server only says "bad request" when the model can't take pictures: say so in plain words.
+            val shown = if (imageUrls.isNotEmpty() && r.code in PersonChatClient.GENERIC_REJECTIONS) PersonChatRefusal("no_vision", null, vendor) else r
+            update(assistantId) { it.copy(error = shown.card()) }
         }
         finishStreaming(assistantId)
         // The finished reply joins the stored chat (iOS startPersonStream); a refused or stopped turn stores nothing.
@@ -1152,6 +1195,11 @@ class ChatViewModel(
 
     private suspend fun uploadOne(a: ChatAttachmentInput): AttachmentRef {
         val (bytes, mediaType) = withContext(Dispatchers.IO) { readAttachment(a) } ?: throw SendException(uploadFailed(a.name))
+        if (a.id in personPhotoIds) {
+            // No computer: no /uploads. The ref carries the shrunk photo itself as a data URL.
+            val url = withContext(Dispatchers.Default) { PersonPhotos.dataUrl(bytes) } ?: throw SendException("Couldn't read ${a.name}. Try another photo.")
+            return AttachmentRef(url = url, mediaType = "image/jpeg", name = a.name)
+        }
         return when (val r = backend.upload(a.name, mediaType, bytes)) {
             is ApiResult.Ok -> AttachmentRef(url = r.value, mediaType = mediaType, name = a.name)
             else -> throw SendException(uploadFailed(a.name))
