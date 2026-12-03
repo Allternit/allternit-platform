@@ -25,7 +25,7 @@ flowchart TB
     BOT["Bot<br/><i>who it is</i><br/>name, soul, memory, phone"]
     RT["Runtime<br/><i>how it works</i><br/>Allternit, Claude Code, Codex, agy …"]
     BR["Brain<br/><i>how it thinks</i><br/>provider → model → settings"]
-    VW["View<br/><i>how you watch it</i><br/>Allternit · Runtime · Split"]
+    VW["View<br/><i>how you watch it</i><br/>Allternit · Runtime"]
   end
   ACC(["Access badge<br/>plan · API key · local · credits"])
   BR --- ACC
@@ -73,8 +73,8 @@ The same session can be drawn in more than one way:
 
 A runtime with a web app of its own (OpenCode, OpenClaw, Aider) can also open that app live inside Allternit on Desktop. See [Runtime views](/guides/runtime-views).
 
-<Frame caption="One session, two views. Left: the Runtime view in Claude Code's look. Right: the Allternit view, with the line that says it ran on Claude Code, that three tool calls passed policy and that it was saved to the record.">
-  <img src="/images/runtimes/split-claude-code.jpg" alt="Split view: Claude Code's terminal look on the left, the Allternit chat view on the right, showing the same three tool steps" />
+<Frame caption="One session, two views. Left: Claude Code's own terminal. Right: the same session in the Runtime view.">
+  <img src="/images/runtimes/compare-claude-code.jpg" alt="Side by side: real Claude Code terminal and Allternit's Claude Code Runtime view" />
 </Frame>
 
 ## Why the parts are separate

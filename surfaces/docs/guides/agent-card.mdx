@@ -85,7 +85,7 @@ flowchart TB
   F -- yes --> B["Pick or keep a brain"]
   F -- no --> SW["Brain switches to one that fits<br/>one-line note"]
   SW --> B
-  B --> V["Pick a view<br/>Allternit · Runtime · Split"]
+  B --> V["Pick a view<br/>Allternit · Runtime"]
   V --> S["Saved on the bot<br/>botBrain + agentView"]
 ```
 
@@ -104,7 +104,7 @@ A [connected bot](/guides/connected-bots) runs on its vendor's platform, such as
     The full card on the bot page and in **New agent**, with List, Grid and Deck. Compact chips in the chat composer. Desktop reads the runtime list from your computer, so it also knows which CLIs are installed and signed in.
   </Tab>
   <Tab title="ai.allternit.com and phone layout">
-    The same card. On a phone-width screen, Grid uses 2 columns, every target is at least 44 px, and Split is not offered. The runtime list comes from Allternit Cloud, so the card works with no computer.
+    The same card. On a phone-width screen, Grid uses 2 columns, every target is at least 44 px. The runtime list comes from Allternit Cloud, so the card works with no computer.
   </Tab>
   <Tab title="m.allternit.com app">
     The same build as the phone layout, sized for touch.

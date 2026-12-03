@@ -317,7 +317,7 @@ A bot's runtime and brain live in the agent's `config` ([Agents API](/api/agents
 | `botBrain.runtime` | The runtime `id` from the registry. |
 | `botBrain.access` | How this bot pays: `plan`, `key`, `local` or `credits`. |
 | `botBrain.autoSwitchedFrom` | Set when the picker changed the brain because the new runtime could not run the old one. The app shows a one-line note. |
-| `agentView` | Which view the bot opens in: `view` is `allternit`, `runtime` or `split`, and `look` is `terminal` or `desktop`. It is its own key, so saving `botBrain` never resets it. |
+| `agentView` | Which view the bot opens in: `view` is `allternit` or `runtime` (a saved `split` opens as `runtime`), and `look` is `terminal` or `desktop`. It is its own key, so saving `botBrain` never resets it. |
 | `botKind` | Read only, on `GET /api/v1/agents/:id` and the agent list. `connected` when the bot is run by another company's service (it has a vendor execution binding), otherwise `allternit`. It is computed on every read and never stored. |
 
 The fields `mode`, `harness`, `uhpHarnessId`, `nativeSessionId`, `modelRef` and `effort` are unchanged.

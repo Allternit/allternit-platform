@@ -7,13 +7,12 @@ Every runtime draws its work differently. Claude Code has its orange-bordered we
 
 This is the **View** part of [the agent model](/concepts/agent-model). It changes how a session is drawn, never what runs.
 
-## The three views
+## The two views
 
 | View | What you see | Where |
 |---|---|---|
 | **Allternit** | Our chat: your request, each tool step as a checked line, the answer, and the provenance line ("Ran on Claude Code · 3 tool calls passed policy · saved to the record"). | Every surface |
 | **Runtime** | The same session in the runtime's own look: its banner, prompt glyph, step lines, input box and footer. | Every surface |
-| **Split** | Both, side by side. | Screens 900 px wide and over |
 
 ### Where it shows
 
@@ -31,7 +30,7 @@ When the runtime has a look, a session opens on the **Runtime** view by default.
 
 ### The switch
 
-The switch is **one cycling icon** inside the top-row icon capsule, the same kind of button that cycles List, Grid and Deck. Each tap moves to the next view, and its label says what it will show ("Show as Allternit"). The order is **Runtime → Allternit → Split**. **Split** is offered only on a wide Desktop window (900 px and over), so on phones, the PWA and narrow windows the cycle is Runtime → Allternit.
+The switch is **one cycling icon** inside the top-row icon capsule, the same kind of button that cycles List, Grid and Deck. Each tap moves to the next view, and its label says what it will show ("Show as Allternit"). The cycle is **Runtime → Allternit**, the same on Desktop, web, the phone layout, the PWA, iOS and Android. There is no Split view.
 
 Where the capsule is:
 
@@ -49,11 +48,11 @@ The icons that belong to one screen sit in the same capsule, and only when they 
 
 ### What is remembered
 
-The choice is remembered **per runtime**. If you switch a Claude Code session to the Allternit view, the next Claude Code session opens that way too, while Codex keeps its own choice. A **bot's own saved view** (`agentView.view`) wins over the runtime-wide choice, so a bot you set to Split still opens in Split. The runtime choice is kept on the device (the browser or the app). The bot's saved view travels with the bot to your other devices. Split is hidden on screens under 900 px wide, so a bot saved as Split opens in the Runtime view on a phone or the PWA.
+The choice is remembered **per runtime**. If you switch a Claude Code session to the Allternit view, the next Claude Code session opens that way too, while Codex keeps its own choice. A **bot's own saved view** (`agentView.view`) wins over the runtime-wide choice, so a bot you set to Allternit still opens in Allternit. The runtime choice is kept on the device (the browser or the app). The bot's saved view travels with the bot to your other devices. A view saved earlier as Split opens as Runtime.
 
-<Frame caption="Split on Desktop: Claude Code's terminal look on the left, the Allternit view of the same run on the right.">
-  <img src="/images/runtimes/split-claude-code.jpg" alt="Split view of one Claude Code session: terminal look left, Allternit chat right" />
-</Frame>
+### Coding CLIs are Code sessions
+
+A runtime chat on a coding CLI (Claude Code, Codex, Kimi) is a Code session. It shows in the Code rail and opens in the Code view. The composer chip on a runtime chat shows the session's runtime and model. On Desktop and web the runtime look sits on the same column as the chat, so the two line up. On phones the composer stays under the runtime look.
 
 ## How one session becomes every view
 
@@ -98,9 +97,9 @@ Each look is compared side by side with the runtime's real screen before it ship
 
 ## On a phone
 
-The phone layout, the PWA, and the iPhone and Android apps cycle **Runtime → Allternit** (no Split) with the same icon in the white top capsule. iOS and Android work the same way. The look is drawn to fit the width, with the same tokens, and the chat stays mounted underneath so switching loses nothing.
+The phone layout, the PWA, and the iPhone and Android apps cycle **Runtime → Allternit** with the same icon in the white top capsule. iOS and Android work the same way. The look is drawn to fit the width, with the same tokens, and the chat stays mounted underneath so switching loses nothing.
 
-<Frame caption="Claude Code's Runtime view at phone width. Split is not offered.">
+<Frame caption="Claude Code's Runtime view at phone width.">
   <img src="/images/runtimes/phone-view-claude-code.jpg" alt="Claude Code Runtime view on a 390 px wide phone screen with a Runtime and Allternit switch" width="300" />
 </Frame>
 

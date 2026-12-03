@@ -5528,7 +5528,7 @@
       "label": "Runtime views",
       "product": "product:digital-twin",
       "status": "building",
-      "description": "Every runtime gets its own view of a bot's work: the View switch (Allternit / Runtime / Split, Split hidden below 900 px) draws the runtime's terminal or app look from the registry's data-only look tokens, or frames its live web app from the user's computer. The runtime/brain picker sits beside it. Same feature on Desktop, web, PWA, iOS, Android and Gizzi.",
+      "description": "Every runtime gets its own view of a bot's work: the View switch (Allternit / Runtime; a view saved as Split opens as Runtime) draws the runtime's terminal or app look from the registry's data-only look tokens, or frames its live web app from the user's computer. The runtime/brain picker sits beside it. Same feature on Desktop, web, PWA, iOS, Android and Gizzi.",
       "touches": [
         "allternit/cmd/allternit-api/src/cli_*",
         "allternit/cmd/allternit-api/src/runtime_live.rs",
@@ -6972,7 +6972,7 @@
       "label": "Runtime screens everywhere",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "A runtime's own screen (terminal or desktop look) shows in Code sessions, plain chats and bot chats on Desktop, ai.allternit.com, the phone layout, the PWA, iOS and Android. It is the default view when the runtime has a look. One cycling icon in the top-row capsule switches Runtime, Allternit and Split (Split only on wide Desktop); Terminal/Desktop and App/Look icons join it when they apply. The choice is kept per runtime, and a bot's saved view wins. Each runtime with a look is also a Runtime screen entry in MCP Apps (Discover row, Installed, detail page, Settings link). Train-ready, not live.",
+      "description": "A runtime's own screen (terminal or desktop look) shows in Code sessions, plain chats and bot chats on Desktop, ai.allternit.com, the phone layout, the PWA, iOS and Android. It is the default view when the runtime has a look. One cycling icon in the top-row capsule switches Runtime and Allternit; Terminal/Desktop and App/Look icons join it when they apply. The choice is kept per runtime, and a bot's saved view wins. Each runtime with a look is also a Runtime screen entry in MCP Apps (Discover row, Installed, detail page, Settings link). Train-ready, not live.",
       "touches": [
         "allternit-ai/src/components/runtime-view",
         "allternit-ai/src/components/view-switch",
