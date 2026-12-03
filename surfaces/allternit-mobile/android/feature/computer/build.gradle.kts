@@ -48,6 +48,8 @@ dependencies {
     implementation(project(":core:stream"))
     // PtySession + PtyTerminalView: the console Terminal tab reuses the Code shell over the relay (computers-console step 5.4).
     implementation(project(":feature:code"))
+    // Runtime views everywhere (step 19): the Runtime screens entries read the runtime registry and open a chat on a runtime.
+    implementation(project(":feature:bots"))
     implementation(libs.okhttp)
     // BackHandler (the browser and a run go back like the system Back on iOS swipe).
     implementation(libs.activity.compose)

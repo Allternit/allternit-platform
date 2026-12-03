@@ -664,6 +664,8 @@ fun CodeSessionBar(
     sessions: List<CodeSessionRow>,
     actions: CodeSessionBarActions,
     onTerminal: () -> Unit,
+    /** The Runtime / Allternit switch icons (runtime views everywhere); they sit first in the header's icon group. */
+    runtimeSwitch: @Composable () -> Unit = {},
 ) {
     val c = AllternitTheme.colors
     val view = androidx.compose.ui.platform.LocalView.current
@@ -711,6 +713,7 @@ fun CodeSessionBar(
             }
         }
         Row(Modifier, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            runtimeSwitch()
             CodeTerminalSwitch(onTerminal)
             Box {
                 Box(

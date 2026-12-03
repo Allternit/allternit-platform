@@ -592,7 +592,7 @@ internal fun Composer(
             skillId = skillHit?.first?.id,
             skillArguments = skillHit?.second,
             attachments = attachments.filter { it.kind != "artifact" },
-            modelId = models.selectedId,
+            modelId = com.allternit.feature.bots.runtimes.runtimeChatModelId(com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId, models.selectedId),
             modelLabel = models.selectedId?.let { models.chipLabel },
             effort = models.selected?.let { models.level(it) },
             agentMode = armedMode?.label,
@@ -1405,7 +1405,7 @@ internal fun CodeLaunchComposer(
         if (models.selectedId.isNullOrEmpty()) { pickerOpen = true; return }
         dictation.stop()
         Haptics.perform(view, Haptics.Kind.Tap)
-        val draft = ComposerDraft(text = trimmed, modelId = models.selectedId, modelLabel = models.chipLabel, effort = models.selected?.let { models.level(it) })
+        val draft = ComposerDraft(text = trimmed, modelId = com.allternit.feature.bots.runtimes.runtimeChatModelId(com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId, models.selectedId), modelLabel = models.chipLabel, effort = models.selected?.let { models.level(it) })
         text = ""
         onSend(draft)
     }

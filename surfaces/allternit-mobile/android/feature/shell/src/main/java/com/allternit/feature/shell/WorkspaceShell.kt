@@ -801,7 +801,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onOpenArtifact = { a ->
                                 page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = current)
                             },
-                            codeSessionBar = if (mode == ShellMode.Code) (codeSessionBar@{ barTitle: String ->
+                            codeSessionBar = if (mode == ShellMode.Code) (codeSessionBar@{ barTitle: String, runtimeSwitch: @Composable () -> Unit ->
                                 val sid = chat.currentSessionId
                                 var pins by remember(sid) { mutableStateOf(RailPinPrefs.pinned(context)) }
                                 val barScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -825,6 +825,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 }
                                 com.allternit.feature.code.CodeSessionBar(
                                     title = barTitle,
+                                    runtimeSwitch = runtimeSwitch,
                                     sessionId = sid,
                                     sessions = codeHost.sessions(),
                                     onTerminal = { codeRoute = com.allternit.feature.code.CodeRoute.Terminal },
@@ -1317,7 +1318,7 @@ private fun BotBackdrop(botId: String, colorHex: String?) {
  * Can [r] run a chat now (Harness & Bots 2.0)? A computer must answer (the chat relay), and its
  * `native-sessions/harnesses` row for the runtime's CLI must be present.
  */
-private suspend fun runtimeCheck(backend: com.allternit.feature.chat.ChatBackend, r: com.allternit.feature.bots.runtimes.RuntimeEntry): com.allternit.feature.bots.runtimes.RuntimeCheck {
+private suspend fun runtimeCheck(backend: com.allternit.feature.chat.ChatBackend, r: com.allternit.feature.chat.runtimes.RuntimeEntry): com.allternit.feature.bots.runtimes.RuntimeCheck {
     when (val pick = backend.relay.resolve()) {
         is com.allternit.feature.chat.RelayPick.Computer -> Unit
         com.allternit.feature.chat.RelayPick.NoComputer -> return com.allternit.feature.bots.runtimes.RuntimeCheck.NoComputer

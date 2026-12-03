@@ -81,6 +81,9 @@ class ChatViewModel(
     var isCreatingSession by mutableStateOf(false)
         private set
     var currentSessionId by mutableStateOf<String?>(null)
+    /** The session the first send of a new chat created here (not one opened from history). */
+    var startedSessionId by mutableStateOf<String?>(null)
+        private set
         private set
     /** Dismissible banner for load/send failures (iOS transientError). */
     var transientError by mutableStateOf<String?>(null)
@@ -1133,6 +1136,7 @@ class ChatViewModel(
         return when (val r = backend.createSession(name, ctx.originSurface, ctx.agentId, ctx.agentName, agentModeId ?: ctx.agentModeId, bound?.mode?.id ?: PendingStart.mode?.id ?: ctx.permissionMode, ctx.sessionMode, botBrain = ctx.botBrain, extraMetadata = extra)) {
             is ApiResult.Ok -> {
                 currentSessionId = r.value.id
+                startedSessionId = r.value.id
                 // The + sheet's Permission pick was for this chat only.
                 PendingStart.mode = null
                 onSessionsChanged()

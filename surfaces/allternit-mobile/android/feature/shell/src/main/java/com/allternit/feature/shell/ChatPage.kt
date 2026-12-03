@@ -1,5 +1,6 @@
 package com.allternit.feature.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import kotlinx.serialization.json.contentOrNull
 
 /** The composer attached [a]: hand it to the chat's upload staging with its own id (artifact lines are text, never uploaded). */
 internal fun stageComposerAttachment(chat: ChatViewModel, a: ComposerAttachment, runtimeModelId: String?) {
@@ -86,7 +88,8 @@ internal fun ChatPage(
     onPickPdf: (() -> Unit)? = null,
     onOpenArtifactId: ((String) -> Unit)? = null,
     /** A20: a Code thread replaces the chat header with the Code session bar (back, jump list, ⋯). */
-    codeSessionBar: (@Composable (title: String) -> Unit)? = null,
+    /** [runtimeSwitch] is the Runtime / Allternit switch icons; the bar puts them in its header capsule. */
+    codeSessionBar: (@Composable (title: String, runtimeSwitch: @Composable () -> Unit) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -153,6 +156,9 @@ internal fun ChatPage(
             fetch = { readyApi.fetch() },
             markSeen = { seq -> readyApi.markSeen(seq) },
             approve = { id, hash -> readyApi.approve(id, hash) },
+            deny = { id, hash -> readyApi.deny(id, hash) },
+            reply = { thread, text -> readyApi.reply(thread, text) },
+            resolve = { requestId, approve -> readyApi.resolve(requestId, approve) },
             snooze = { id -> readyApi.snooze(id) },
             dismiss = { id -> readyApi.dismiss(id) },
             onGlide = { _, skipped -> ReadySignals.glided(skipped) },
@@ -160,6 +166,23 @@ internal fun ChatPage(
     }
 
     val title = store.sessions.firstOrNull { it.id == chat.currentSessionId }?.title.orEmpty()
+    // Runtime views everywhere (step 18): the runtime this chat runs on, found from the session metadata, its source
+    // harness, the composer's picked runtime (no session yet). The Runtime screen is the default when it has a look.
+    val runtimeRegistry by com.allternit.feature.bots.runtimes.RuntimeRegistry.state.collectAsState()
+    LaunchedEffect(Unit) { com.allternit.feature.bots.runtimes.RuntimeRegistry.load(pageContext) }
+    val sessionMeta = store.sessions.firstOrNull { it.id == chat.currentSessionId }?.metadata as? kotlinx.serialization.json.JsonObject
+    fun metaText(o: kotlinx.serialization.json.JsonObject?, k: String): String? = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+    val lookRuntime = com.allternit.feature.chat.runtimes.findSessionRuntime(
+        runtimes = runtimeRegistry.runtimes,
+        sessionRuntime = metaText(sessionMeta, "runtime"),
+        sourceHarness = metaText(sessionMeta?.get("sourceRef") as? kotlinx.serialization.json.JsonObject, "harness"),
+        pickedRuntime = com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId,
+        // A chat started here keeps the picked runtime until its session record names one.
+        hasSession = chat.currentSessionId != null && chat.currentSessionId != chat.startedSessionId,
+    )
+    val runtimeLook = com.allternit.feature.chat.runtimes.rememberSessionRuntimeLook(lookRuntime)
+    // A thread bound to a pane terminal shows that terminal, not a chat, so it has nothing to switch.
+    val runtimeSwitch: @Composable () -> Unit = { if (chat.binding?.isTerminal != true) com.allternit.feature.chat.runtimes.SessionRuntimeSwitchIcons(runtimeLook) }
     // Wave H2: voice mode (iOS ChatView voiceHost): the bar over the composer, expanding to full screen. Like iOS,
     // the composer's voice button (and the home's, which opens this chat) starts it as the bar.
     val voiceContext = androidx.compose.ui.platform.LocalContext.current
@@ -173,9 +196,11 @@ internal fun ChatPage(
     }
     val endVoice: (Int) -> Unit = { seconds -> chat.appendVoiceSummary(seconds) }
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().statusBarsPadding().testTag("chatScreen")) {
+    // A runtime's screen: the header (and status bar) take its page colour, one surface.
+    val runtimeFill = com.allternit.feature.chat.runtimes.runtimePageColor(runtimeLook, enabled = chat.binding?.isTerminal != true)
+    Column(Modifier.fillMaxSize().then(if (runtimeFill != null) Modifier.background(runtimeFill) else Modifier).statusBarsPadding().testTag("chatScreen")) {
         // G1: no ⋯ in the bar. The open chat's title (with a small chevron) opens its own menu.
-        if (codeSessionBar != null) codeSessionBar(title) else PhoneHeader(
+        if (codeSessionBar != null) codeSessionBar(title, runtimeSwitch) else PhoneHeader(
             title = if (chat.currentSessionId != null) title.ifBlank { "New chat" } else title,
             leading = menuButton,
             titleMenu = if (chat.currentSessionId != null) ({ expanded, dismiss ->
@@ -209,44 +234,17 @@ internal fun ChatPage(
                     }
                 }
             }) else null,
-            trailing = { com.allternit.feature.chat.BrowserImageLibrary(chat) },
+            trailing = {
+                // The switch is inside the white capsule, before the other icons.
+                runtimeSwitch()
+                com.allternit.feature.chat.BrowserImageLibrary(chat)
+            },
         )
         // Start anywhere (step 20): a thread bound to a CLI in a pane terminal shows that terminal with the
         // Code terminal composer; engine-bound threads stay in the chat feed (approvals, Stop).
-        val bound = chat.binding
-        androidx.compose.runtime.DisposableEffect(bound, chat.currentSessionId) {
-            com.allternit.feature.chat.PendingStart.bound = bound
-            // A computer pick applies only to the chat it was made in (PendingStart.chatId).
-            com.allternit.feature.chat.PendingStart.openChatId = chat.currentSessionId
-            onDispose { com.allternit.feature.chat.PendingStart.bound = null; com.allternit.feature.chat.PendingStart.openChatId = null }
-        }
-        val boundTerminal = if (bound?.isTerminal == true) bound.terminalId else null
-        if (bound != null && boundTerminal != null) {
-            Text(
-                "${bound.runtime} · ${bound.folder.trimEnd('/').substringAfterLast('/')} · ${bound.deviceName}",
-                color = c.textSecondary, fontSize = 12.sp, maxLines = 1,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("boundThreadLine"),
-            )
-            com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
-        } else ChatScreen(
-            viewModel = chat,
-            backend = backend,
-            callbacks = callbacks,
-            editing = editingId != null,
-            onCancelEdit = {
-                editingId = null
-                prefill = ""
-            },
-            // T7: no dock inside the chat thread; its empty state keeps the plain mark greeting.
-            greeting = {
-                // Code threads keep their empty state; the Ready sequence belongs to the new-chat state.
-                if (codeSessionBar != null) com.allternit.feature.code.CodeEmptyState() else {
-                    ReadySequenceHost(ready, backend)
-                    LaunchGreeting(showMark = true)
-                }
-            },
-            cardHooks = { key -> ready.hooksFor(key) },
-            composer = {
+        // The one composer, drawn once below whichever view shows (Allternit chat or runtime look), so its draft, focus
+        // and attachments are one instance; the view switch only swaps the content above it.
+        val chatComposer: @Composable () -> Unit = {
                 com.allternit.feature.chat.voice.VoiceBarSlot(voiceHost, onEnd = endVoice)
                 Composer(
                     watchSessionId = chat.currentSessionId,
@@ -288,9 +286,51 @@ internal fun ChatPage(
                     restoreAttachments = restoredAttachments,
                     onAttachmentsRestored = { chat.attachmentsToRestore = null },
                 )
+        }
+        val bound = chat.binding
+        androidx.compose.runtime.DisposableEffect(bound, chat.currentSessionId) {
+            com.allternit.feature.chat.PendingStart.bound = bound
+            // A computer pick applies only to the chat it was made in (PendingStart.chatId).
+            com.allternit.feature.chat.PendingStart.openChatId = chat.currentSessionId
+            onDispose { com.allternit.feature.chat.PendingStart.bound = null; com.allternit.feature.chat.PendingStart.openChatId = null }
+        }
+        val boundTerminal = if (bound?.isTerminal == true) bound.terminalId else null
+        if (bound != null && boundTerminal != null) {
+            Text(
+                "${bound.runtime} · ${bound.folder.trimEnd('/').substringAfterLast('/')} · ${bound.deviceName}",
+                color = c.textSecondary, fontSize = 12.sp, maxLines = 1,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("boundThreadLine"),
+            )
+            com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
+        } else {
+        com.allternit.feature.chat.runtimes.SessionRuntimeLook(
+            model = runtimeLook, viewModel = chat, modifier = Modifier.weight(1f),
+            onSend = { text ->
+                chat.send(ChatSendRequest(text = text, personTurn = true, runtimeModelId = com.allternit.feature.bots.runtimes.runtimeChatModelId(com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId, models.selectedId), effort = models.selected?.let { models.level(it) }))
             },
-            modifier = Modifier.weight(1f),
-        )
+        ) { ChatScreen(
+            viewModel = chat,
+            backend = backend,
+            callbacks = callbacks,
+            editing = editingId != null,
+            onCancelEdit = {
+                editingId = null
+                prefill = ""
+            },
+            // T7: no dock inside the chat thread; its empty state keeps the plain mark greeting.
+            greeting = {
+                // Code threads keep their empty state; the Ready sequence belongs to the new-chat state.
+                if (codeSessionBar != null) com.allternit.feature.code.CodeEmptyState() else {
+                    ReadySequenceHost(ready, backend)
+                    LaunchGreeting(showMark = true)
+                }
+            },
+            cardHooks = { key -> ready.hooksFor(key) },
+            composer = {},
+            modifier = Modifier.fillMaxSize(),
+        ) }
+        chatComposer()
+        }
     }
     com.allternit.feature.chat.voice.VoiceFullSlot(voiceHost, onEnd = endVoice)
     }

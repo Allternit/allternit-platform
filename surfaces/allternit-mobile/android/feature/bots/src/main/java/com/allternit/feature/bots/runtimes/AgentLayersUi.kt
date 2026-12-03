@@ -412,7 +412,7 @@ private fun InitialTile(name: String, size: Dp) {
     }
 }
 
-/** View: Allternit / Runtime (Split is desktop-only, hidden below 900 px — plan D9). */
+/** View: Allternit / Runtime (Split was removed everywhere; a saved split reads as Allternit here). */
 @Composable
 fun ViewSegmented(view: String, runtimeLabel: String = "Runtime view", onPick: (String) -> Unit) {
     val c = AllternitTheme.colors

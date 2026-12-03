@@ -1,4 +1,4 @@
-package com.allternit.feature.bots.runtimes
+package com.allternit.feature.chat.runtimes
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -168,6 +168,8 @@ fun RuntimeLookView(
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
     botName: String? = null,
+    /** False when the app's own composer sits below the look (chats, Code threads, bots); true keeps the look's plain input (detail sample). */
+    showInput: Boolean = true,
 ) {
     val tk = runtime.tokens(look)
     val appDark = AllternitTheme.colors.bgPrimary.luminance() < 0.4f
@@ -299,7 +301,7 @@ fun RuntimeLookView(
     LaunchedEffect(items.size, items.lastOrNull()) { if (items.isNotEmpty()) listState.animateScrollToItem(items.size) }
 
     Column(modifier.fillMaxSize().background(p.bg).testTag("runtimeLookView").semantics { contentDescription = "${runtime.name} view" }) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(if (app) 12.dp else 8.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(if (app) 12.dp else 8.dp)) {
             item(key = "banner") { Banner() }
             items.forEach { entry ->
                 when (entry) {
@@ -323,7 +325,7 @@ fun RuntimeLookView(
                 }
             }
         }
-        LookComposer(tk, p, base, line, shade, isStreaming, onSend, onStop, label = "Message ${botName ?: runtime.name}", ::annotated)
+        if (showInput) LookComposer(tk, p, base, line, shade, isStreaming, onSend, onStop, label = "Message ${botName ?: runtime.name}", ::annotated)
     }
 }
 
@@ -400,3 +402,17 @@ private fun LookComposer(
     }
 }
 
+
+/**
+ * The runtime screen's page colour while its Runtime view shows, else null. The page
+ * around it (header and status bar included) paints this, so the header and the
+ * runtime screen are one surface with no colour step or line (Eoj 12-03).
+ */
+@Composable
+fun runtimePageColor(model: SessionRuntimeLookModel, enabled: Boolean = true): Color? {
+    val runtime = model.runtime ?: return null
+    if (!enabled || !model.showsRuntime) return null
+    val tk = runtime.tokens(model.look) ?: return null
+    val (light, dark) = remember(tk) { palettes(tk) }
+    return if (AllternitTheme.colors.bgPrimary.luminance() < 0.4f) dark.bg else light.bg
+}
