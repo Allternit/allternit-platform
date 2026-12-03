@@ -175,14 +175,17 @@ internal fun pagesMenuOf(mode: ShellMode, meetings: Boolean, onHome: () -> Unit,
                 RailRow("phones", "Phones", com.allternit.core.design.R.drawable.ph_device_mobile),
                 if (meetings) RailRow("meetings", "Meetings", com.allternit.core.design.R.drawable.ph_video_camera) else null,
             )
-        ShellMode.Bots -> railRows(ShellMode.Home).take(2)
+        // Bots: the pages live in Bots mode's own capsule menu (RAIL-SPEC section 5), so no shared rows here.
+        ShellMode.Bots -> emptyList()
         else -> railRows(mode)
     }
     val home = when (mode) {
         ShellMode.Home -> com.allternit.feature.artifacts.ModePage(MODE_HOME_PAGE, "Chat", com.allternit.core.design.R.drawable.ph_chat_circle, onHome)
         else -> com.allternit.feature.artifacts.ModePage(MODE_HOME_PAGE, "${mode.label} home", com.allternit.core.design.R.drawable.ph_house, onHome)
     }
-    return listOf(home) + rows.map { row -> com.allternit.feature.artifacts.ModePage(row.id, row.label, row.icon) { onOpen(row) } }
+    // ACI home opens from the mode switcher, not from a page row (RAIL-SPEC section 7); Bots has no home row either.
+    val homeRows = if (mode == ShellMode.Aci || mode == ShellMode.Bots) emptyList() else listOf(home)
+    return homeRows + rows.map { row -> com.allternit.feature.artifacts.ModePage(row.id, row.label, row.icon) { onOpen(row) } }
 }
 
 /** A 44dp header button (iOS PhoneIconButton). */

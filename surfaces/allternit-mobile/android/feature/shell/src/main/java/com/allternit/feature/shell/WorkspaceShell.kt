@@ -636,6 +636,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         noComputer = { store.noComputer },
         backdrop = { botId, hex -> BotBackdrop(botId, hex) },
         openConnections = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
+        replayIntro = { ModeIntroGate.replay(ShellMode.Bots) },
         openSignIn = { page = ShellPage.Settings },
         openArtifact = { a -> page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = page) },
         openProjectInLibrary = { id -> page = ShellPage.Project(id) },

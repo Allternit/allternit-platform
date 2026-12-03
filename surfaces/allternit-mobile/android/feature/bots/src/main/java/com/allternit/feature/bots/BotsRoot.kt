@@ -161,6 +161,8 @@ class BotsHost(
     val mainBotPicker: (@Composable (onDismiss: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
     /** The account has no computer: the Bots home shows the one small chip above the composer; the composer draws no banner there. */
     val noComputer: () -> Boolean = { false },
+    /** Pages menu "Replay intro": the shell shows Bots mode's intro sheet again. */
+    val replayIntro: () -> Unit = {},
 )
 
 /**
@@ -367,6 +369,7 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     var optionsOpen by remember { mutableStateOf(false) }
     var threadsOpen by remember { mutableStateOf(false) }
     var newProjectOpen by remember { mutableStateOf(false) }
+    var projectsOpen by remember { mutableStateOf(false) }
     // The drawer rail's "+" (and New pill > Create bot) asks the launchpad to open its new-bot sheet.
     var createBotTick by remember { mutableStateOf(0) }
 
@@ -417,9 +420,27 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
                     ) { nav.open(BotRoute.Threads(null)) }
                     if (store.waitingCount > 0) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp)) { Dot(AllternitStatic.StatusWarning, 7.dp) }
                 }
+                // RAIL-SPEC section 5: Office, Pause/Resume all, Connections, Replay intro, Projects, Group chats, then the
+                // Android-only rows (Threads, Agent hub, Decisions, Agent activity, Team messages). Every row closes the menu first.
                 com.allternit.feature.artifacts.ModePagesButton(extra = { dismiss ->
+                    @Composable
+                    fun item(label: String, icon: Int, tag: String, onClick: () -> Unit) = androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(label, color = c.textPrimary, fontSize = 15.sp) },
+                        leadingIcon = { Icon(painterResource(icon), null, tint = c.textPrimary, modifier = Modifier.size(20.dp)) },
+                        onClick = { dismiss(); onClick() },
+                        modifier = Modifier.testTag(tag),
+                    )
+                    if (host.officeFloor != null) item("Office", com.allternit.core.design.R.drawable.ph_house, "botsMenuOffice") { nav.open(BotRoute.Office) }
+                    item(
+                        if (pause.paused) "Resume all bots" else "Pause all bots",
+                        if (pause.paused) DesignR.drawable.ph_play_fill else com.allternit.core.design.R.drawable.ph_stop_fill, "botsMenuPause",
+                    ) { scope.launch { pause.toggle() } }
+                    item("Connections", DesignR.drawable.ph_plugs_connected, "botsMenuConnections") { host.openConnections() }
+                    item("Replay intro", DesignR.drawable.ph_clock_counter_clockwise, "botsMenuReplayIntro") { host.replayIntro() }
+                    item("Projects", DesignR.drawable.ph_folder, "botsMenuProjects") { store.refreshProjects(); projectsOpen = true }
+                    item("Group chats", com.allternit.core.design.R.drawable.ph_chat_circle, "botsMenuGroups") { nav.open(BotRoute.Groups) }
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(if (store.waitingCount > 0) "Bots options · ${store.waitingCount} waiting" else "Bots options", color = c.textPrimary, fontSize = 15.sp) },
+                        text = { Text(if (store.waitingCount > 0) "More · ${store.waitingCount} waiting" else "More", color = c.textPrimary, fontSize = 15.sp) },
                         leadingIcon = { Icon(painterResource(DesignR.drawable.ph_sliders_horizontal), null, tint = c.textPrimary, modifier = Modifier.size(20.dp)) },
                         onClick = { dismiss(); optionsOpen = true },
                         modifier = Modifier.testTag("botsOptions"),
@@ -464,6 +485,14 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
             is BotsResult.Failed -> Result.failure(IllegalStateException(r.message))
         }
     }
+    if (projectsOpen) LibrarySheet(title = "Projects", testTag = "botsProjectsSheet", onDismiss = { projectsOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { projectsOpen = false }) {
+        RowGroup(Modifier.padding(vertical = 8.dp)) {
+            NavRow("New project", DesignR.drawable.ph_plus, null, "botsProjectsNew", last = store.projects.isEmpty()) { projectsOpen = false; newProjectOpen = true }
+            store.projects.forEachIndexed { i, p ->
+                NavRow(p.title, DesignR.drawable.ph_folder, null, "botsProject_${p.id}", last = i == store.projects.lastIndex) { projectsOpen = false; nav.open(BotRoute.Project(p)) }
+            }
+        }
+    }
     if (threadsOpen) LibrarySheet(title = "Threads", testTag = "botsThreadsSheet", onDismiss = { threadsOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { threadsOpen = false }) {
         BotThreadsOverview(store, botId = null, title = "Welcome back.", modifier = Modifier.heightIn(max = 620.dp)) { t -> threadsOpen = false; nav.openThread(t) }
     }
@@ -485,18 +514,13 @@ private fun BotsOptionsSheet(
     waiting: Int, paused: Boolean, onDismiss: () -> Unit, onThreads: () -> Unit, onNewProject: () -> Unit, onOffice: (() -> Unit)?, onHub: () -> Unit, onDecisions: () -> Unit,
     onActivity: () -> Unit, onTeamReplay: () -> Unit, onGroups: () -> Unit, onTogglePause: () -> Unit, onConnections: () -> Unit,
 ) {
-    LibrarySheet(title = "Bots options", testTag = "botsOptionsSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
+    LibrarySheet(title = "More", testTag = "botsOptionsSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
         RowGroup(Modifier.padding(vertical = 8.dp)) {
-            NavRow("New project", DesignR.drawable.ph_plus, null, "botsOptionsNewProject", last = false, onClick = onNewProject)
             NavRow("Threads", com.allternit.core.design.R.drawable.ph_list, if (waiting > 0) "$waiting waiting" else null, "botsOptionsThreads", last = false, onClick = onThreads)
-            if (onOffice != null) NavRow("Office", com.allternit.core.design.R.drawable.ph_house, null, "botsOptionsOffice", last = false, onClick = onOffice)
             NavRow("Agent hub", com.allternit.core.design.R.drawable.ph_squares_four, null, "botsOptionsHub", last = false, onClick = onHub)
             NavRow("Decisions", com.allternit.core.design.R.drawable.ph_question, null, "botsOptionsDecisions", last = false, onClick = onDecisions)
             NavRow("Agent activity", com.allternit.core.design.R.drawable.ph_chat_circle, null, "botsOptionsActivity", last = false, onClick = onActivity)
-            NavRow("Team messages", com.allternit.core.design.R.drawable.ph_chat_circle, null, "botsOptionsTeamReplay", last = false, onClick = onTeamReplay)
-            NavRow("Group chats", com.allternit.core.design.R.drawable.ph_chat_circle, null, "botsOptionsGroups", last = false, onClick = onGroups)
-            NavRow(if (paused) "Resume all bots" else "Pause all bots", if (paused) DesignR.drawable.ph_play_fill else com.allternit.core.design.R.drawable.ph_stop_fill, null, "botsOptionsPause", last = false, onClick = onTogglePause)
-            NavRow("Connections", DesignR.drawable.ph_plugs_connected, null, "botsOptionsConnections", onClick = onConnections)
+            NavRow("Team messages", com.allternit.core.design.R.drawable.ph_chat_circle, null, "botsOptionsTeamReplay", onClick = onTeamReplay)
         }
         Gap(16.dp)
     }

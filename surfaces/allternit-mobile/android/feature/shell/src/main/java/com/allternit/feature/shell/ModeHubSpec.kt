@@ -87,8 +87,6 @@ internal object ModeHubSpec {
         HubSection("main-bot", "Main bot", "Main bot", DesignR.drawable.ph_star, HubTarget.Bots(BotsHint.MainBot), "Open main bot"),
         HubSection("bots", "Bots", "Bots", DesignR.drawable.ph_cpu /* Robot: none */, HubTarget.Bots(BotsHint.Root), "All bots"),
         HubSection("groups", "Group chats", "Groups", DesignR.drawable.ph_users_three, HubTarget.Bots(BotsHint.Groups), "All group chats"),
-        HubSection("office", "Office", "Office", DesignR.drawable.ph_buildings, HubTarget.Bots(BotsHint.Office), "Open Office"),
-        HubSection("bot-projects", "Projects", "Projects", folder, HubTarget.Bots(BotsHint.Root), "All projects"),
     )
     private val code = listOf(
         HubSection("sessions", "Sessions", "Sessions", DesignR.drawable.ph_terminal_window, HubTarget.AllChats, "All sessions"),
