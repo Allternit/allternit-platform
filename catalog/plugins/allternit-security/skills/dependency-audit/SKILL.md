@@ -51,3 +51,18 @@ Package, locked version, advisory ID and link, severity as published, fixed vers
 - Report severity as the source published it. Add your own reachability note separately.
 - Never claim the project has no vulnerable dependencies. Say that no advisories were found for the versions you checked, in the sources you checked.
 - Do not run install, update, or scan commands that change the lockfile or send code to a service without the user's go-ahead.
+
+## References
+
+- [references/ecosystems.md](references/ecosystems.md): lockfiles, advisory sources and read-only commands per ecosystem, plus how to judge reachability and upgrade risk.
+
+## Worked example (fictional: Northwind Bakery)
+
+```
+## Vulnerable packages
+- minimist 1.2.5 (via mkdirp, transitive), advisory: prototype pollution, fixed in 1.2.6.
+  Reachability: not used (only the build script calls it, with fixed arguments). Priority: low.
+  Upgrade: patch bump through the parent; run the build and the order tests.
+## Not checked: private registry packages; last search 2026-12-03
+```
+Northwind Bakery is a made-up app. Treat this as a draft for review, not advice.

@@ -66,3 +66,16 @@ Then add:
 - Do not send the answers to the customer. The user reviews and sends them, and the person who signs should read every line.
 - Contractual commitments (liability, breach notice times, data deletion dates) go to the user and their counsel. Mark them for review and do not agree to them in a draft.
 - If a questionnaire asks for secrets, such as keys, passwords, or detailed network maps, tell the user to decline or send them through a proper channel. Do not include them.
+
+## References
+
+- [references/question-map.md](references/question-map.md): question areas mapped to the evidence to supply, and how to handle unknowns.
+
+## Worked example (fictional: Northwind Bakery)
+
+```
+Q: Is customer data encrypted at rest?
+A (partial): Order data is encrypted at rest by our database host using its default encryption. Backups: unknown.
+To confirm: whether backups are encrypted. Ask: the owner of the hosting account. Evidence: backup settings screenshot.
+```
+Northwind Bakery is a made-up company. Draft for review, not advice; the user signs off.

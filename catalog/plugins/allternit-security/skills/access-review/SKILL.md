@@ -56,3 +56,18 @@ Date, systems covered, data used (exports, dates), what was not provided
 - Do not change permissions, disable accounts, or contact anyone. Present the actions and let the user decide.
 - Missing data is a finding. Say "last sign-in not provided" rather than assuming the account is active or stale.
 - Never state that access is correct or compliant. State what was reviewed and which items need a decision.
+
+## References
+
+- [references/providers.md](references/providers.md): read-only export steps per provider (Google Workspace, Microsoft 365 and Entra, GitHub, AWS IAM, Cloudflare, Slack).
+
+## Worked example (fictional: Northwind Bakery)
+
+```
+## Findings
+| System | Account | Issue | Risk | Action |
+| GitHub | dev-contractor-2 | admin on northwind-shop, contract ended in October | high | remove, confirm with owner |
+| AWS | ci-deploy key | no use in 140 days, no owner named | medium | confirm owner, then rotate or delete |
+## Systems not covered: Slack (no export given)
+```
+Northwind Bakery is a made-up business. Draft for review, not advice.

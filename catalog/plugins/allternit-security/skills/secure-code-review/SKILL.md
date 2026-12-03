@@ -63,3 +63,18 @@ Fix: snippet or steps
 - When you find a secret, mask it to the first 4 characters, give the location, and tell the user to rotate it. Never copy the full value into the report, a ticket, or a message.
 - Do not write a working exploit or proof of concept payload that attacks a live system. Describe the flaw and the fix. A small failing test the owner can run locally is fine.
 - "No findings" means nothing was found in what you read. It does not mean the code is secure.
+
+## References
+
+- [references/patterns.md](references/patterns.md): per-language risky patterns to search for and their safe fixes (JS/TS, Python, Go, Rust, Java, Swift/Kotlin, SQL, shell). Read the section for each language in the target.
+
+## Worked example (fictional: Northwind Bakery)
+
+```
+### [High] SQL built from a request parameter
+File: orders/search.js:42 | Confidence: confirmed
+What: the order search joins `req.query.name` into the SQL text.
+Why it matters: a visitor could read or change other customers' orders.
+Fix: db.query("SELECT * FROM orders WHERE name = $1 AND shop_id = $2", [name, shopId])
+```
+Northwind Bakery is a made-up app used only to show the shape. The finding is a draft for review, not advice.

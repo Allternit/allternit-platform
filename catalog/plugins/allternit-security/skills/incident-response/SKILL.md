@@ -59,3 +59,18 @@ Opened, severity (working), status
 - Never print a secret found in logs or files. Show the first 4 characters and say to rotate it.
 - Do not guess at the attacker or give attribution. Do not help with retaliation, such as hacking back.
 - Do not state that the incident is over or that data was not accessed unless the evidence shows it. Say what the evidence supports.
+
+## References
+
+- [references/runbooks.md](references/runbooks.md): runbooks for a leaked API key or secret, suspected ransomware, account takeover via phishing, and a lost or stolen laptop. Pick the one that fits, then fill the output format.
+
+## Worked example (fictional: Northwind Bakery)
+
+```
+# Incident runbook: leaked payment-provider key
+## Do now
+1. Rotate the key in the provider dashboard (changes a system: yes, needs approval).
+2. Export the provider's API log for the key before rotating (changes a system: no).
+## Draft messages: DRAFT internal note to the owner. Check your legal notification duties before telling customers.
+```
+Northwind Bakery is a made-up business. Draft for review, not advice.
