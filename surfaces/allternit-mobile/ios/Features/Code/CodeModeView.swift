@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Code mode root
 
@@ -56,6 +57,14 @@ struct CodeModeView: View {
     @State private var folder: CodeFolderInfo? = nil
     @ObservedObject private var backdrops = StageBackdropStore.shared
     @State private var isBackgroundPresented = false
+    /// The title menu's Share (the read-only share link), Send to my
+    /// devices (the app link in the system share sheet), Edit environment
+    /// and Delete (confirmed).
+    @State private var shareTarget: CodeShareTarget? = nil
+    @State private var isDevicesSharePresented = false
+    @State private var isEnvironmentPresented = false
+    @State private var isPairingPresented = false
+    @State private var isDeleteConfirmPresented = false
     @State private var draft = ""
     @State private var greeting = CodeModeView.greetings.randomElement() ?? "What's up next?"
     @AppStorage("allternit:code:show-usage") private var showUsage = false
@@ -184,6 +193,30 @@ struct CodeModeView: View {
         .sheet(isPresented: $isBackgroundPresented) {
             StageBackdropScopeSheet(scope: backdropScope, title: "\(folder?.name ?? "Code") background")
         }
+        .sheet(item: $shareTarget) { target in
+            ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
+        }
+        .sheet(isPresented: $isDevicesSharePresented) {
+            if let link = activeSessionLink {
+                ArtifactShareSheet(items: [link])
+                    .presentationDetents([.medium, .large])
+            }
+        }
+        .sheet(isPresented: $isEnvironmentPresented) {
+            CodeEnvironmentSheet(onPair: {
+                isEnvironmentPresented = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { isPairingPresented = true }
+            })
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $isPairingPresented) { RuntimePairingView() }
+        .confirmationDialog("Delete this session?", isPresented: $isDeleteConfirmPresented, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { if let activeSessionId { deleteSession(activeSessionId) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It can't be restored.")
+        }
         .task {
             await instanceStore.refreshIfNeeded()
             await loadSessions()
@@ -298,14 +331,13 @@ struct CodeModeView: View {
 
             // Batch 2: the view's icons sit in ONE capsule on the right.
             // Code home: Sessions · Code⇄Terminal · Pages. A thread: Panes ·
-            // session ⋯ · Code⇄Terminal. The shell has none (Back instead).
+            // Code⇄Terminal; its actions live in the title menu (R45). The
+            // shell has none (Back instead).
             if !shellOpen {
                 PhoneHeaderCapsule(dark: darkChrome) {
                     if inThread && !emptySession {
                         // Panes belong to a session: only once the thread has one.
                         if activeSessionId != nil { panesMenu(ink: ink) }
-                        // No ⋯ until the session exists (FEEDBACK 70).
-                        if activeSessionId != nil { sessionActionsMenu(ink: ink) }
                     } else {
                         // The Code sessions view, grown out of this icon.
                         CodeSessionsButton(tint: darkChrome ? .white : ink) { openSessionsView() }
@@ -334,21 +366,23 @@ struct CodeModeView: View {
     private func headerTitle(ink: Color) -> some View {
         if shellOpen {
             ShellHeaderTitle(ink: ink)
-        } else if inThread && !emptySession && !terminalLook {
-            Menu {
-                // I21: jump to any session.
-                ForEach(codeSessions.prefix(15)) { session in
-                    Button { open(sessionId: session.id) } label: {
-                        if session.id == activeSessionId {
-                            Label(session.displayTitle, systemImage: "checkmark")
-                        } else {
-                            Text(session.displayTitle)
-                        }
+        } else if inThread && !emptySession && terminalLook {
+            // A terminal keeps the GIZZI CODE title (84); its ˅ is the same
+            // session menu.
+            Menu { sessionMenuContent } label: {
+                HStack(spacing: 5) {
+                    ShellWordmark(mode: .code)
+                    if activeSessionId != nil {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(ink.opacity(0.6))
                     }
                 }
-                Divider()
-                Button(action: backToSessions) { Label("All sessions", systemImage: "list.bullet") }
-            } label: {
+            }
+            .disabled(activeSessionId == nil)
+            .accessibilityLabel("Session: \(threadTitle)")
+        } else if inThread && !emptySession {
+            Menu { sessionMenuContent } label: {
                 HStack(spacing: 5) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(threadTitle)
@@ -401,26 +435,93 @@ struct CodeModeView: View {
         return "Active"
     }
 
-    /// ⋯ on the session page: Rename, Pin, Fork, Delete (nothing else).
-    private func sessionActionsMenu(ink: Color) -> some View {
-        Menu {
-            Button(action: beginRename) { Label("Rename", systemImage: "pencil") }
+    /// The session title's ˅ menu (R45, the web's shared session menu):
+    /// the switcher, then every action in the shared order, Delete last.
+    /// Mark unread, Move to project and Background (the run) have no phone
+    /// handler yet, so they are left out rather than shown dead.
+    @ViewBuilder
+    private var sessionMenuContent: some View {
+        Section {
+            // I21: jump to any session.
+            ForEach(codeSessions.prefix(15)) { session in
+                Button { open(sessionId: session.id) } label: {
+                    if session.id == activeSessionId {
+                        Label(session.displayTitle, systemImage: "checkmark")
+                    } else {
+                        Text(session.displayTitle)
+                    }
+                }
+            }
+            Button(action: backToSessions) { Label("All sessions", systemImage: "list.bullet") }
+        }
+        Section {
+            Button(action: shareActive) { Label("Share", systemImage: "square.and.arrow.up") }
             Button(action: togglePinActive) {
                 Label(activeIsPinned ? "Unpin" : "Pin", systemImage: activeIsPinned ? "pin.slash" : "pin")
             }
+            Button(action: beginRename) { Label("Rename", systemImage: "pencil") }
             Button(action: forkActive) { Label("Fork", systemImage: "arrow.triangle.branch") }
-            Divider()
-            Button(role: .destructive) { if let activeSessionId { deleteSession(activeSessionId) } } label: {
+        }
+        Section {
+            Button { isDevicesSharePresented = true } label: {
+                Label("Send to my devices", systemImage: "iphone.and.arrow.forward")
+            }
+            Button(action: copyActiveLink) { Label("Copy link", systemImage: "link") }
+        }
+        Section {
+            Menu {
+                Button { selectView(.code) } label: {
+                    if terminalLook { Text("Code") } else { Label("Code", systemImage: "checkmark") }
+                }
+                Button { selectView(.terminal) } label: {
+                    if terminalLook { Label("Terminal", systemImage: "checkmark") } else { Text("Terminal") }
+                }
+            } label: {
+                Label(terminalLook ? "View: Terminal" : "View: Code",
+                      systemImage: terminalLook ? "terminal" : "chevron.left.forwardslash.chevron.right")
+            }
+            Button { isBackgroundPresented = true } label: { Label("Background", systemImage: "paintbrush") }
+            Button { isEnvironmentPresented = true } label: { Label("Edit environment", systemImage: "desktopcomputer") }
+            Button(action: archiveActive) { Label("Archive", systemImage: "archivebox") }
+        }
+        Section {
+            Button(role: .destructive) { isDeleteConfirmPresented = true } label: {
                 Label("Delete", systemImage: "trash")
             }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 17))
-                .foregroundColor(ink)
-                .frame(width: PhoneHeaderMetrics.capsuleIcon, height: PhoneHeaderMetrics.barHeight)
         }
-        .disabled(activeSessionId == nil)
-        .accessibilityLabel("Session actions")
+    }
+
+    /// The product link to this session (the web's `codeSessionLink`): every
+    /// shell opens `?session=<id>` for its signed-in owner.
+    private var activeSessionLink: URL? {
+        guard let activeSessionId else { return nil }
+        var components = URLComponents(string: "https://ai.allternit.com/")
+        components?.queryItems = [URLQueryItem(name: "session", value: activeSessionId)]
+        return components?.url
+    }
+
+    private func copyActiveLink() {
+        guard let link = activeSessionLink else { return }
+        UIPasteboard.general.url = link
+        Haptics.success()
+        UIAccessibility.post(notification: .announcement, argument: "Link copied")
+    }
+
+    /// Share: the read-only public link (ThreadShareSheet), from the
+    /// session's messages, as the drawer and overview hold menus do.
+    private func shareActive() {
+        guard let activeSessionId else { return }
+        let title = threadTitle
+        Haptics.light()
+        Task {
+            do {
+                let all = try await AgentChatClient().listMessages(sessionId: activeSessionId)
+                let records = all.map { MessageRecord(id: $0.id, role: $0.role, content: $0.content) }
+                shareTarget = CodeShareTarget(id: activeSessionId, title: title, messages: records)
+            } catch {
+                actionError = "Couldn't load “\(title)” to share: \(FriendlyErrorMessage.from(error.localizedDescription))"
+            }
+        }
     }
 
     private var activeIsPinned: Bool {
@@ -1054,4 +1155,11 @@ private struct ShellHeaderTitle: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(device?.name ?? "Computer"), \((device?.isOnline ?? false) ? "online" : "offline")")
     }
+}
+
+/// The session the title menu's Share opens the share-link sheet for.
+private struct CodeShareTarget: Identifiable {
+    let id: String
+    let title: String
+    let messages: [MessageRecord]
 }
