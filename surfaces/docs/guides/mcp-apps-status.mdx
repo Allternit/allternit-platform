@@ -14,6 +14,17 @@ MCP tools are documented in the [MCP guide](/tools/mcp). **MCP Apps** is the ope
 - **On the app's page.** A connected app whose server ships its own screens (Asana, Figma, Slack, Canva, Box, monday.com, Hex and others) gets a **From *app*** section on its page in MCP Apps › Discover and in Installed. It lists the screens that open without input; pick one to open it in the same frame chat uses. Nothing runs until you pick one, and changes still ask first. Screens that need input (a file, a search) open from chat, where the model fills them in.
 - **The app can talk to the chat.** An app can send a message to the chat as you (for example "Show me the overdue tasks"), and it can tell the model what you are looking at, such as which row you selected. That context reaches the model with your next message and is not shown in the transcript.
 
+## Runtime screens
+
+**Runtime screens** are app screens made by Allternit, not by a connected server. Each runtime that has a terminal or desktop look appears in MCP Apps with the footer "Screen by Allternit":
+
+- a **Runtime screens** row on **Discover**;
+- the same entry in **Installed** when the CLI is detected on your computer or one of your bots runs on that runtime;
+- a detail page with the looks (Terminal, Desktop), and **Open**, which starts a chat on that runtime;
+- a **Runtime screen** link from the runtime's page in Settings › Connections.
+
+Opening one starts a chat that draws the runtime's own screen. See [Runtime views](/guides/runtime-views) for where that screen shows and how to switch it. Status: ready for the next release, not yet live (allternit-ai #1607 for the web catalog, allternit-platform #3575 for iOS; Android follows the iOS behavior).
+
 ## Status (November 5, 2026)
 
 | Part | Status |

@@ -130,6 +130,34 @@ cloud-api never sends `installed`, so web, the phone layout, the PWA, iOS and An
 
 A client that gets a response with no `choices` (an older server) builds the same list from `runtimes` and `plans` with the same rule.
 
+## Runtime screen entries in MCP Apps
+
+Clients build the **Runtime screens** entries of MCP Apps from this response and the runtime ids of the user's bots. There is no extra route. For each runtime `r`:
+
+1. Skip it unless `r.look.pack`, `r.look.terminal` or `r.look.desktop` exists.
+2. `looks` is `"terminal"` when `look.terminal` exists, then `"desktop"` when `look.desktop` exists. A pack with neither token block uses `[look.default]`.
+3. `defaultLook` is `look.default` when it is in `looks`, else `looks[0]`.
+4. `liveApp` is true when `liveUi` is present.
+5. `state` is `installed` when `installed[r.id].installed` is true (owner only) or one of the user's bots runs on `r.id`. Otherwise `discover`.
+6. Open starts a chat on that runtime, the same call as the composer's runtime chip. A `422` or `409` is shown as is.
+
+```json
+{
+  "id": "runtime:codex",
+  "runtimeId": "codex",
+  "name": "Codex",
+  "vendor": "OpenAI",
+  "kind": "Runtime screen",
+  "looks": ["terminal", "desktop"],
+  "defaultLook": "terminal",
+  "liveApp": false,
+  "state": "installed",
+  "footer": "Screen by Allternit"
+}
+```
+
+Discover shows every entry in its own **Runtime screens** row. Installed also lists the entries whose `state` is `installed`. See [Runtime views](/guides/runtime-views#runtime-screens-in-mcp-apps).
+
 ## Which brains a runtime may use
 
 A plan login (a Claude, ChatGPT, Kimi, Gemini or Copilot subscription) belongs to that provider's own app. Most providers do not allow it inside another company's agent, so each runtime lists the plans it may use in `plans`:

@@ -1,6 +1,6 @@
 ---
 title: "Runtime views"
-description: "Watch a bot's work in the Allternit view, in the runtime's own view (its terminal or desktop look), or both side by side. Runtimes with a web app of their own can open it live on Desktop."
+description: "Watch a session in the Allternit view, in the runtime's own view (its terminal or desktop look), or both side by side, in Code, chats and bots. Runtimes with a web app of their own can open it live on Desktop."
 ---
 
 Every runtime draws its work differently. Claude Code has its orange-bordered welcome box and `⏺` tool lines. Codex has its `>_` header and "Explored / Edited / Ran" steps. Goose has a desktop app with tool rows in a box. In Allternit you can watch any bot's session the way its runtime draws it, the Allternit way, or both at once.
@@ -15,7 +15,41 @@ This is the **View** part of [the agent model](/concepts/agent-model). It change
 | **Runtime** | The same session in the runtime's own look: its banner, prompt glyph, step lines, input box and footer. | Every surface |
 | **Split** | Both, side by side. | Screens 900 px wide and over |
 
-Switch with the **Runtime · Allternit · Split** control at the top of a bot's session. The choice is saved on the bot (`agentView.view`), so it opens the same way next time and on your other devices. Split is hidden on screens under 900 px wide, which covers phones and the PWA; a bot saved as Split opens in the Runtime view there.
+### Where it shows
+
+The runtime screen is not only for bots. It shows in:
+
+- **Code sessions**, on Desktop, ai.allternit.com and the phone layout, the m.allternit.com PWA, and the iPhone and Android apps.
+- **Plain chats** that run on a runtime with a look, on every one of those surfaces. A chat on Allternit's own runtime, or on a runtime with no look, is unchanged.
+- **Bot chats**, on every one of those surfaces.
+
+The host's own composer stays under the screen, so you send, stop and attach the same way in every view. Gizzi Code is already a terminal and has no switch.
+
+### It opens on the Runtime view
+
+When the runtime has a look, a session opens on the **Runtime** view by default. A runtime with no look opens on the Allternit view and shows no switch.
+
+### The switch
+
+The switch is **one cycling icon** inside the top-row icon capsule, the same kind of button that cycles List, Grid and Deck. Each tap moves to the next view, and its label says what it will show ("Show as Allternit"). The order is **Runtime → Allternit → Split**. **Split** is offered only on a wide Desktop window (900 px and over), so on phones, the PWA and narrow windows the cycle is Runtime → Allternit.
+
+Where the capsule is:
+
+| Screen | Capsule that holds the icon |
+|---|---|
+| Code | The Code top icons (Sessions, Activity, Panes) |
+| Bot chat | The bot thread header's icon capsule, before the progress chip |
+| Plain chat | The top-right icon group, before Share |
+| iPhone and Android | The white capsule at the top of the chat or thread |
+
+The icons that belong to one screen sit in the same capsule, and only when they apply:
+
+- **Terminal · Desktop** appears when the runtime has both a terminal look and a desktop look.
+- **App · Look** appears on runtimes that have a live web app (Desktop only).
+
+### What is remembered
+
+The choice is remembered **per runtime**. If you switch a Claude Code session to the Allternit view, the next Claude Code session opens that way too, while Codex keeps its own choice. A **bot's own saved view** (`agentView.view`) wins over the runtime-wide choice, so a bot you set to Split still opens in Split. The runtime choice is kept on the device (the browser or the app). The bot's saved view travels with the bot to your other devices. Split is hidden on screens under 900 px wide, so a bot saved as Split opens in the Runtime view on a phone or the PWA.
 
 <Frame caption="Split on Desktop: Claude Code's terminal look on the left, the Allternit view of the same run on the right.">
   <img src="/images/runtimes/split-claude-code.jpg" alt="Split view of one Claude Code session: terminal look left, Allternit chat right" />
@@ -42,7 +76,7 @@ Because the look is data in the registry, not code in one app, every renderer dr
 
 ## Terminal looks and desktop looks
 
-Every runtime with a screen of its own has a **terminal look**: it copies the runtime's terminal (TUI) screen. Some also have a **desktop look** that copies their desktop app. Today OpenClaw, Goose and OpenHands have desktop looks, and they open in them by default. When a runtime has both, the Runtime view shows a **Terminal look · Desktop app look** switch, saved on the bot as `agentView.look`.
+Every runtime with a screen of its own has a **terminal look**: it copies the runtime's terminal (TUI) screen. Some also have a **desktop look** that copies their desktop app. Today OpenClaw, Goose and OpenHands have desktop looks, and they open in them by default. When a runtime has both, a **Terminal · Desktop** icon in the top capsule switches between them. For a bot, the choice is saved as `agentView.look`.
 
 <Frame caption="Goose in its desktop look: tool calls in one box, the answer under it, Goose's own input box.">
   <img src="/images/runtimes/desktop-look-goose.jpg" alt="Goose desktop look showing developer__text_editor and developer__shell tool rows and the answer" />
@@ -64,7 +98,7 @@ Each look is compared side by side with the runtime's real screen before it ship
 
 ## On a phone
 
-The phone layout, the PWA, and the iPhone and Android apps show **Runtime · Allternit** (no Split). The look is drawn to fit the width, with the same tokens.
+The phone layout, the PWA, and the iPhone and Android apps cycle **Runtime → Allternit** (no Split) with the same icon in the white top capsule. iOS and Android work the same way. The look is drawn to fit the width, with the same tokens, and the chat stays mounted underneath so switching loses nothing.
 
 <Frame caption="Claude Code's Runtime view at phone width. Split is not offered.">
   <img src="/images/runtimes/phone-view-claude-code.jpg" alt="Claude Code Runtime view on a 390 px wide phone screen with a Runtime and Allternit switch" width="300" />
@@ -89,6 +123,17 @@ How it works:
 - On the web, the PWA and phones, the app can't be reached yet, so you see the look with a line saying to open it on your computer.
 
 Developers: the start, status and stop routes are in [Runtimes API](/api/runtimes#a-runtimes-own-web-app).
+
+## Runtime screens in MCP Apps
+
+Each runtime that has a look also appears in **MCP Apps** as a **Runtime screen**, listed with the other apps so you can find it the same way:
+
+- **Discover** has its own **Runtime screens** row.
+- **Installed** also lists the ones you can use now: the CLI is detected on your computer, or one of your bots already runs on that runtime.
+- Each entry opens a detail page that shows the sample session in each of its looks. **Open** starts a chat on that runtime. If the runtime can't start (no computer, CLI not installed, signed out), the refusal is shown as it is.
+- **Settings › Connections › Runtimes**: a runtime's page has a **Runtime screen** line that links to the same entry.
+
+The catalog is built on the client from [`GET /api/v1/runtimes`](/api/runtimes#runtime-screen-entries-in-mcp-apps) and your bots' runtimes. There is no new route. It works the same on Desktop, ai.allternit.com, the PWA, iPhone and Android. See [MCP Apps integration status](/guides/mcp-apps-status#runtime-screens).
 
 ## Related
 

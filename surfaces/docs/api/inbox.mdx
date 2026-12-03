@@ -61,6 +61,71 @@ Items you can approve (`approval`, `held_send`, `email_draft`, `factory_approval
 
 Older clients ignore these keys.
 
+## Ready for you v2
+
+`GET /api/v1/inbox?scope=ready` is unchanged: `ready_action` items only, `{ items, ready }`. Add `v=2` for every ready kind.
+
+`GET /api/v1/inbox?scope=ready&v=2`
+
+```json
+{
+  "items": [
+    {
+      "id": "inb_8f21",
+      "kind": "email_draft",
+      "title": "Reply to Dana about the SOW",
+      "ready": true,
+      "readySeq": 42,
+      "readyAnswer": "approve",
+      "contentHash": "sha256:3b1c9e"
+    },
+    {
+      "id": "thr_77",
+      "kind": "thread",
+      "title": "Which logo file did you want?",
+      "ready": true,
+      "readySeq": 43,
+      "readyAnswer": "reply"
+    }
+  ],
+  "ready": { "count": 2, "newestSeq": 43, "seenSeq": 41 },
+  "kinds": ["ready_action", "email_draft", "approval", "held_send", "suggestion", "factory_approval", "gizzi_permission", "thread", "kernel_approval"]
+}
+```
+
+Each item is the needs-you item `collect()` already returns for its kind, plus `ready: true`, `readySeq` and `readyAnswer`. `kinds` lists the kinds this server includes.
+
+### Kinds and `readyAnswer`
+
+`readyAnswer` says how the item is answered, so a client picks a card without knowing every kind.
+
+| `readyAnswer` | Kinds | Card | Route |
+| --- | --- | --- | --- |
+| `approve` | `ready_action`, `email_draft`, `approval`, `held_send`, `suggestion`, `factory_approval`, `gizzi_permission` | Content, Approve, Deny | `POST /api/v1/inbox/{id}/approve` with the item's `contentHash` when it has one |
+| `reply` | `thread` | Reply box | `POST /api/v1/agent-sessions/{id}/messages` |
+| `resolve` | `kernel_approval` | Approve, Deny | The kernel's own resolve route |
+| `open` | any other kind | Title, summary, Open | none; open the item in Inbox |
+
+A `409` with `changed` from approve means the content changed since the card loaded: reload the card and ask again. Approve, dismiss and snooze routes do not change. `memory_import`, `failed_send`, `unanswered`, `missed_call`, `attention`, `vendor_result` and `draft` are left out of Ready for you.
+
+### The seq ledger and the seen marker
+
+`ready_action` rows already carry a `readySeq`. Other kinds take theirs from the `inbox_ready_seq` table (migration `V317`, additive): `(owner, item_id, seq, created_at)`, primary key `(owner, item_id)`.
+
+- The first v2 read that sees an item open gives it the next number for that owner. One item has exactly one number while it stays open.
+- When the item closes, its row is pruned. A reopened item gets a higher number, so it counts as new.
+- `ready_action` and the ledger share one counter.
+- `ready.count` is the number of ready items, `newestSeq` the highest number, `seenSeq` the seen marker. Clients show the sequence only when `newestSeq > seenSeq` and `count > 0`. When `ready` is missing, show nothing.
+- `POST /api/v1/inbox/ready/seen` with `{ "seq": 43 }` moves the marker forward. It never moves back, and it is clamped to the highest number across both counters.
+
+### Falling back to v1
+
+An older server ignores `v=2` and answers the v1 shape, with no `kinds`. A client treats an answer without `kinds` as v1: every item keeps the approve card it had.
+
+### Which apps the scan reads
+
+The scan that prepares `ready_action` drafts now also covers owners whose only connected apps are Settings › Connections links held by the open-connector sidecar (`connector_connections` with `backend = 'open_connector'` and `status = 'connected'`). Its tools are named `open-connector:<tool>` and are offered only when marked `readOnlyHint` and not held for confirmation. The sidecar's `/mcp` serves four fixed tools and none carries `readOnlyHint`, so such an owner is scanned and the scan stops with no tools, before any model call. Tools that are not read-only are left out, not offered as change tools.
+
 ## Act
 
 Every action is `POST /api/v1/inbox/:id/<action>`; `:id` is URL-encoded (`approval%3Aap1`). A missing, already handled or foreign item answers `404 {"error", "code":"NOT_FOUND"}`.
