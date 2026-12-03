@@ -14,7 +14,9 @@ import { PROMPT_SEGMENT_ORDER } from "./guardrail-defaults"
  * - history: the projected conversation.
  * - tail: anything that changes step to step (goal progress, validation
  *   retry notes, usage wrap-up). It goes AFTER history, never into the
- *   system block, so the cached prefix only grows.
+ *   system block, so the cached prefix only grows. The loop stores it on the
+ *   step's assistant message (`tail`) and later requests replay it in place,
+ *   so the history never loses it.
  */
 export namespace PromptSegments {
   export const ORDER = PROMPT_SEGMENT_ORDER
@@ -25,8 +27,11 @@ export namespace PromptSegments {
     return ordered
   }
 
-  function render(tail: string[]) {
-    return ["<system-reminder>", ...tail, "</system-reminder>"].join("\n")
+  /** The tail as one text block, or undefined when there is nothing to send. */
+  export function tailText(tail: string[] | undefined): string | undefined {
+    const items = (tail ?? []).filter((x) => x && x.trim())
+    if (!items.length) return undefined
+    return ["<system-reminder>", ...items, "</system-reminder>"].join("\n")
   }
 
   /**
@@ -36,9 +41,8 @@ export namespace PromptSegments {
    * user turns); otherwise it becomes its own user message.
    */
   export function withTail(history: ModelMessage[], tail: string[] | undefined): ModelMessage[] {
-    const items = (tail ?? []).filter((x) => x && x.trim())
-    if (!items.length) return history
-    const text = render(items)
+    const text = tailText(tail)
+    if (!text) return history
     let at = history.length
     while (at > 0 && history[at - 1].role === "assistant") at--
     // Only an assistant-only history (nothing to anchor on) puts the tail last.
@@ -53,6 +57,6 @@ export namespace PromptSegments {
           : [...prev.content, { type: "text" as const, text }]
       return [...before.slice(0, -1), { ...prev, content }, ...after]
     }
-    return [...before, { role: "user", content: text }, ...after]
+    return [...before, { role: "user", content: [{ type: "text" as const, text }] }, ...after]
   }
 }
