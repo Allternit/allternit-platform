@@ -5,7 +5,7 @@ description: "Generate an income statement, balance sheet or cash flow statement
 
 # Financial statements
 
-This is a draft for your review, not financial, accounting or tax advice. Draft for review, not advice. A qualified accountant must review the output before anyone relies on it, posts it, files it or shares it outside the company. Nothing here is filed, paid, posted or sent.
+This is a draft for your review, not financial, accounting or tax advice. A qualified accountant must review the output before anyone relies on it, posts it, files it or shares it outside the company. Nothing here is filed, paid, posted or sent.
 
 Build a statement in standard format from trial balance or ledger data, with comparatives and a list of items the reviewer must check. The output is a management draft, not a set of issued financial statements.
 

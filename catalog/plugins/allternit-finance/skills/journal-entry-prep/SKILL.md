@@ -5,7 +5,7 @@ description: "Prepare a proposed journal entry with debits, credits, support and
 
 # Journal entry prep
 
-This is a draft for your review, not financial, accounting or tax advice. Draft for review, not advice. A qualified accountant must review the output before anyone relies on it, posts it, files it or shares it outside the company. Nothing here is filed, paid, posted or sent.
+This is a draft for your review, not financial, accounting or tax advice. A qualified accountant must review the output before anyone relies on it, posts it, files it or shares it outside the company. Nothing here is filed, paid, posted or sent.
 
 Turn a transaction or period-end task into a balanced, documented proposed entry. The entry is a proposal. You never post it to a ledger and never mark it approved.
 

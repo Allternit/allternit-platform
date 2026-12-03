@@ -5,7 +5,7 @@ description: "Explain differences between actual and budget, forecast or prior p
 
 # Variance analysis
 
-This is a draft for your review, not financial, accounting or tax advice. Draft for review, not advice. A qualified accountant must review the output before anyone relies on it, posts it, files it or shares it outside the company. Nothing here is filed, paid, posted or sent.
+This is a draft for your review, not financial, accounting or tax advice. A qualified accountant must review the output before anyone relies on it, posts it, files it or shares it outside the company. Nothing here is filed, paid, posted or sent.
 
 Decompose a variance into its drivers, rank by size, and give a narrative for each material item. Do not stop at the number; say what likely caused it and what evidence supports it.
 
