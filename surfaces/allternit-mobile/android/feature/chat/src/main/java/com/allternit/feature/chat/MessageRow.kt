@@ -79,6 +79,10 @@ internal class RowActions(
     val onOpenSession: (String) -> Unit = {},
 )
 
+/** The server's synthetic runtime-card message: empty content, only runtime_card parts. Renders the card alone: no bubble, no actions. */
+internal val MessageRecord.isRuntimeCardOnly: Boolean
+    get() = content.isEmpty() && runtimeCards.isNotEmpty() && toolCalls.isEmpty() && reasoning.isEmpty()
+
 /**
  * One feed row (iOS MessageRow): user bubbles trail at up to 80% width; assistant replies are
  * full width with no bubble. Order: thinking, tool calls (or the status line), the tool cards
@@ -141,7 +145,7 @@ internal fun MessageRow(
                 }
 
                 // The bubble / reply.
-                if (!(message.content.isEmpty() && message.error != null)) {
+                if (!(message.content.isEmpty() && message.error != null) && !message.isRuntimeCardOnly) {
                     if (isUser) {
                         var menu by remember { mutableStateOf(false) }
                         Box {
@@ -236,7 +240,7 @@ internal fun MessageRow(
                     RuntimeCardPart(rsId, anchorKey, latest = runtimeLatest[rsId] == anchorKey, backend = backend)
                 }
                 message.artifacts.forEach { a -> ArtifactChip(a, actions.onOpenArtifact) }
-                if (!isUser && !message.isStreaming && message.error == null && message.role == "assistant") {
+                if (!isUser && !message.isStreaming && message.error == null && message.role == "assistant" && !message.isRuntimeCardOnly) {
                     MessageActionBar(message, isLastAssistant, actions.onRegenerate, actions.onShareLink)
                     message.perfStats?.let { p ->
                         Text(

@@ -273,6 +273,9 @@ internal val DeckModes: List<DeckMode> = AgentModes.modes("chat").map { e ->
 /** Which deck rides under the card (iOS ComposerDeckVariant): Full on Home, Compact in a chat, None on Bots. */
 internal enum class ComposerDeck { None, Compact, Full }
 
+/** Shown while a "To:" runtime chip is set (runtimes take text only). Same words as web and iOS. */
+internal const val RUNTIME_TEXT_ONLY_HINT = "Runtimes take text only. Clear To: to attach files"
+
 /** One-line rest pill, Runtime/Brain chips, and Tools behind an explicit sliders button. */
 @Composable
 internal fun Composer(
@@ -386,13 +389,18 @@ internal fun Composer(
     var editor by remember { mutableStateOf(TextFieldValue("")) }
     val pills = remember { PillLayout() }
 
+    // Contract E: the sticky "To: <runtime>" target; sends go to that runtime until the chip's X clears it.
+    var runtimeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // A runtime send is text only: attach is off while the chip is set, and files already attached block send
+    // (never dropped silently) until they are removed or the chip is cleared. Artifacts are text lines, so they pass.
+    val runtimeFilesBlocked = runtimeTarget != null && attachments.any { it.kind != "artifact" }
     val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
     val armedMode = DeckModes.firstOrNull { it.id == agentMode }
     // Tools opens only from the sliders button, regardless of typing/focus.
     val deckOpen = deck != ComposerDeck.None && !deckFolded
     // N14: the card sits in the layout above the field and steps aside while the field is focused.
     val chipVisible = noComputer && !chipDismissed && !focused
-    val canSend = hasDraft && !sendDisabled
+    val canSend = hasDraft && !sendDisabled && !runtimeFilesBlocked
 
     fun setDeckFolded(folded: Boolean) {
         Haptics.perform(view, Haptics.Kind.Tap)
@@ -491,8 +499,6 @@ internal fun Composer(
     var atTab by remember { mutableStateOf(AtTab.All) }
     var atForced by remember { mutableStateOf<AtTab?>(null) }
     var atDismissedAt by remember { mutableStateOf<Int?>(null) }
-    // Contract E: the sticky "To: <runtime>" target; sends go to that runtime until the chip's X clears it.
-    var runtimeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val atQuery = if (!rest) mentionQuery(fieldValue) else null
     val atOpen = atForced != null || (atQuery != null && atQuery.second.start != atDismissedAt)
     LaunchedEffect(atQuery == null) { if (atQuery == null) atDismissedAt = null }
@@ -588,7 +594,7 @@ internal fun Composer(
     fun send() {
         dictation.stop()
         // A turn needs words (iOS sendMessage guards on the trimmed text); files ride along.
-        if (text.isBlank() || sendDisabled || isStreaming) return
+        if (text.isBlank() || sendDisabled || isStreaming || runtimeFilesBlocked) return
         // No brain picked: the picker opens instead of sending (iOS requiresModelPick).
         if (models.selectedId.isNullOrEmpty() && armedMode?.id != "image") {
             pickerOpen = true
@@ -640,6 +646,9 @@ internal fun Composer(
         }
         runtimeTarget?.let { (_, name) ->
             Row(Modifier.padding(bottom = 6.dp)) { RuntimeTargetChip(name, onClear = { runtimeTarget = null }) }
+            if (runtimeFilesBlocked) {
+                Text(RUNTIME_TEXT_ONLY_HINT, color = AllternitTheme.colors.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp).testTag("composerRuntimeTextOnly"))
+            }
         }
         AnimatedVisibility(
             visible = chipVisible,
@@ -932,6 +941,7 @@ internal fun Composer(
                 research = it
                 prefs.edit().putBoolean("composer-research", it).apply()
             },
+            attachBlockedHint = if (runtimeTarget != null) RUNTIME_TEXT_ONLY_HINT else null,
             onAttach = { a ->
                 attachments += a
                 onStageAttachment(a, models.selectedId)

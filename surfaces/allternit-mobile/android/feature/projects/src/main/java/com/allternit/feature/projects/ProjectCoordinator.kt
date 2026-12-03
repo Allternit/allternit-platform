@@ -376,7 +376,7 @@ private fun ThreadChip(title: String, thread: ProjectThread?, onOpen: (ProjectTh
 fun CoordinatorComposer(
     sending: Boolean,
     runtimes: List<ProjectRuntimeOption> = emptyList(),
-    /** A send with the sticky "To:" chip set: (runtime id, text). Files are not sent to a runtime. */
+    /** A send with the sticky "To:" chip set: (runtime id, text). Runtimes take text only: the composer blocks send while files are attached. */
     onSendToRuntime: ((runtimeId: String, text: String) -> Unit)? = null,
     onSend: suspend (text: String, files: List<Uri>) -> Boolean,
 ) {
@@ -429,19 +429,24 @@ fun CoordinatorComposer(
                 }
             }
         }
+        // Runtimes take text only: attach is off while "To:" is set, and files already attached block send (never dropped).
+        val runtimeFilesBlocked = target != null && onSendToRuntime != null && files.isNotEmpty()
+        if (target != null && onSendToRuntime != null) {
+            Text("Runtimes take text only. Clear To: to attach files", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp).testTag("projectComposerRuntimeTextOnly"))
+        }
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.fillNeutral).border(1.dp, c.borderSubtle, RoundedCornerShape(22.dp)).padding(start = 4.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LibraryIconButton(DesignR.drawable.ph_paperclip, "Attach files", "projectComposerAttach", enabled = !busy && !sending && files.size < CoordinatorClient.MAX_FILES) { pick.launch(arrayOf("*/*")) }
+            LibraryIconButton(DesignR.drawable.ph_paperclip, "Attach files", "projectComposerAttach", enabled = target == null && !busy && !sending && files.size < CoordinatorClient.MAX_FILES) { pick.launch(arrayOf("*/*")) }
             Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
                 if (text.isEmpty()) Text("Ask your coordinator a question or start work…", color = c.textTertiary, fontSize = 15.sp)
                 BasicTextField(text, { text = it }, textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp), cursorBrush = SolidColor(c.textPrimary), modifier = Modifier.fillMaxWidth().testTag("projectComposerInput"))
             }
-            LibraryIconButton(DesignR.drawable.ph_arrow_up, "Send", "projectComposerSend", enabled = text.isNotBlank() && !sending && !busy) {
+            LibraryIconButton(DesignR.drawable.ph_arrow_up, "Send", "projectComposerSend", enabled = text.isNotBlank() && !sending && !busy && !runtimeFilesBlocked) {
                 val t = text.trim()
                 val to = target
-                if (to != null && onSendToRuntime != null) { onSendToRuntime(to.id, t); text = ""; files = emptyList(); return@LibraryIconButton }
+                if (to != null && onSendToRuntime != null) { onSendToRuntime(to.id, t); text = ""; return@LibraryIconButton }
                 busy = true
                 scope.launch {
                     if (onSend(t, files)) { text = ""; files = emptyList() }
