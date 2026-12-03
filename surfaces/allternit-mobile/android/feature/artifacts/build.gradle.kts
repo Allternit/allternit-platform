@@ -39,6 +39,8 @@ dependencies {
     api(project(":core:api"))
     // AllternitAuth.tokenProvider: the bearer for the artifact calls.
     implementation(project(":core:auth"))
+    // RuntimeRelay: which computer the Pages list asks (the relay URL itself is :core:api RuntimeProxy).
+    implementation(project(":feature:chat"))
     // BackHandler on the full-screen viewers.
     implementation(libs.activity.compose)
     // WebViewCompat.addWebMessageListener / addDocumentStartJavaScript, scoped to the web app origin.
