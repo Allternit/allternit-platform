@@ -1,0 +1,16 @@
+{
+  "id": "allternit-design",
+  "name": "allternit-design",
+  "displayName": "Design",
+  "description": "Product and UI design work: turn a request into a brief, review a screen, check accessibility with real numbers, audit a design system, map a user flow and write interface copy.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "design",
+  "keywords": ["design-brief", "ux-review", "accessibility", "design-system", "user-flow", "ui-copy"],
+  "reviewGate": false
+}
