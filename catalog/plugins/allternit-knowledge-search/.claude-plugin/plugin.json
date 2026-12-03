@@ -1,0 +1,16 @@
+{
+  "id": "allternit-knowledge-search",
+  "name": "allternit-knowledge-search",
+  "displayName": "Knowledge Search",
+  "description": "Search across your connected apps (docs, chat, email, drives, wikis, trackers) in one question, get an answer with sources and dates, and say which apps were searched and which were not connected.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit, adapted from Anthropic (Apache-2.0)"
+  },
+  "licence": "Apache-2.0",
+  "origin": "adapted",
+  "defaultOn": true,
+  "category": "knowledge",
+  "keywords": ["search", "knowledge", "digest", "sources", "wiki", "email", "chat"],
+  "reviewGate": false
+}

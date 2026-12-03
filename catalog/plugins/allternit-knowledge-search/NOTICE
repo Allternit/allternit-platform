@@ -1,0 +1,3 @@
+Adapted from Anthropic's enterprise-search plugin, Apache-2.0. The upstream LICENSE is in this folder.
+
+Changes: rewrote the three skills (search-strategy, knowledge-synthesis, source-management) and the search and digest commands for Gizzi in the Inputs / Steps / Output / Rules shape; replaced the connector placeholders with plain app categories; removed the CONNECTORS.md file and every Anthropic-hosted or third-party MCP url; added rules that every answer names its sources and dates, that unconnected apps are reported, and that private messages stay out of shared summaries. No .mcp.json is shipped: none of the upstream servers are in the Allternit directory, so apps are connected from Settings instead.
