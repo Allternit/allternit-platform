@@ -136,6 +136,21 @@ struct MainWorkspaceView: View {
                 break // Their live hosts reset their own session, even if selection is already nil.
             }
         }
+        // New pill → Incognito: a private chat (Home) or a private thread
+        // with the main bot (Bots), like web NewOrb `startIncognitoThread`.
+        .onReceive(NotificationCenter.default.publisher(for: .composerNewIncognito)) { _ in
+            switch modeStore.shellMode {
+            case .home:
+                selectedSessionId = nil
+                modeStore.selectBarItem(.chats)
+                NotificationCenter.default.post(name: .shellNewIncognitoChat, object: nil)
+            case .bots:
+                modeStore.selectBarItem(.agents)
+                hubBots.pendingIncognitoThread = true
+            case .code, .aci:
+                break
+            }
+        }
         .onChange(of: isSidebarOpen) { _, open in
             if open { Haptics.light(); isModeHubPresented = false }
         }

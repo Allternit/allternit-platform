@@ -40,6 +40,8 @@ struct ChatView: View {
     private var title: String {
         let id = viewModel.currentSessionId ?? selectedSessionId
         if let name = sessions.session(id: id)?.name, !name.isEmpty { return name }
+        // An incognito chat says so in the bar (web: the thread is "Incognito").
+        if viewModel.isIncognito { return "Incognito" }
         return ""
     }
 
@@ -128,6 +130,12 @@ struct ChatView: View {
         // selection was already nil (a just-sent chat has no selection).
         .onReceive(NotificationCenter.default.publisher(for: .shellNewChat)) { _ in
             startNewChat()
+        }
+        // The New pill's Incognito: a fresh chat stamped ephemeral, kept out
+        // of history.
+        .onReceive(NotificationCenter.default.publisher(for: .shellNewIncognitoChat)) { _ in
+            selectedSessionId = nil
+            viewModel.startNewSession(ephemeral: true)
         }
         // A sent first message names the chat (after its first reply): pick
         // up the new title when a turn settles.
