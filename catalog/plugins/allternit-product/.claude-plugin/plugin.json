@@ -1,0 +1,16 @@
+{
+  "id": "allternit-product",
+  "name": "allternit-product",
+  "displayName": "Product",
+  "description": "Product management work: feature specs, roadmaps, metrics reviews, research synthesis, competitor briefs and stakeholder updates. Everything is a draft for you to send or post.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit, adapted from Anthropic (Apache-2.0)"
+  },
+  "licence": "Apache-2.0",
+  "origin": "adapted",
+  "defaultOn": true,
+  "category": "product",
+  "keywords": ["product", "spec", "prd", "roadmap", "metrics", "research", "competitive"],
+  "reviewGate": false
+}

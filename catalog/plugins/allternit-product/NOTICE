@@ -1,0 +1,9 @@
+Adapted from Anthropic's product-management plugin, Apache-2.0.
+Changes: rewritten for Gizzi and Allternit. Skills and commands are reshaped
+into inputs, steps, output format and rules, written in plain Allternit voice.
+Tool and vendor references are made generic, all Anthropic- and Claude-specific
+references are removed, and the upstream .mcp.json is not shipped (its vendor
+MCP endpoints are not in the Allternit directory). Rules are added that forbid
+invented quotes, metrics and competitor facts, and that keep every output a
+draft: nothing is posted to a tracker or sent to a stakeholder. The original
+license is in LICENSE.
