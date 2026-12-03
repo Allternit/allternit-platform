@@ -705,7 +705,9 @@ struct BotChatSessionView: View {
             Button { isEditFormPresented = true } label: {
                 Label("Edit bot", systemImage: "pencil")
             }
-            Button { navigator.open(.page(bot.id)) } label: {
+            // The same Bot page the bot chip and the deck's Bot tab open, in
+            // this view (web: the gear sets the deck to Bot), not a second page.
+            Button { deckTab = .bot } label: {
                 Label("Bot settings", systemImage: "gearshape")
             }
             // The main bot can't be deleted here (web BotActionsMenu).
