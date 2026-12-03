@@ -49,6 +49,25 @@ Evidence: [what you examined]  Standard: WCAG 2.2 AA
 ## Not checked (list every area skipped and why)
 ```
 
+## Worked example (fictional: Northwind Bakery ordering app)
+
+```
+Evidence: source of CheckoutForm.tsx and theme.css, no live page  Standard: WCAG 2.2 AA
+## Failures
+| # | criterion | where | measured | fix |
+| 1 | 1.4.3 Contrast (Minimum) | Placeholder in "Pickup name" | #9A9A9A on #FFFFFF = 2.8:1 | Change to #6B6B6B (5.3:1) |
+| 2 | 3.3.2 Labels or Instructions | "Phone" input | placeholder only, no label | Add a visible label linked with for/id |
+## Passes with numbers
+| pair | colors | ratio | result |
+| Button text | #FFFFFF on #8A4B1F | 6.4:1 | pass (4.5:1) |
+## Needs a human
+Screen reader read-through of the order summary and the pickup-slot picker.
+## Not checked
+Zoom to 200 percent and dark theme: no running page.
+```
+
+Criterion-by-criterion method is in [references/wcag-checks.md](references/wcag-checks.md).
+
 ## Rules
 
 - Never say the product is "compliant", "accessible" or "passes WCAG". Say which checks passed on what you examined.

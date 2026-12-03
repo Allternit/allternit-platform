@@ -49,6 +49,29 @@ Date, owner, status (draft)
 ## Suggested next step
 ```
 
+## Worked example (fictional: Northwind Bakery ordering app)
+
+```
+# Design brief: Reorder last order
+Date 2026-12-03, owner: Priya (product), status: draft
+## Request
+User's words: "Let regulars order the same thing again fast." Restated: a one-tap path from the home screen to a checkout pre-filled with the customer's last order.
+## Users
+| who | goal | context | source |
+| Weekly regulars | Repeat the usual Saturday box | Phone, in a hurry | assumption |
+| Office managers | Repeat a catering order | Desktop | stated |
+## Goal
+User: order in under 30 seconds. Business: more repeat orders.
+## Success measure
+| measure | where from | baseline |
+| Time from open to paid | order logs | not known, needs pulling |
+## Scope
+In: reorder from home and order history. Out: editing saved orders. Later: subscriptions.
+## Open questions
+| question | why | who |
+| What if an item is sold out? | Changes the checkout design | Kitchen lead |
+```
+
 ## Rules
 
 - Never invent user research, quotes, personas or metrics. If there is no research, say so and list the cheapest way to get some.

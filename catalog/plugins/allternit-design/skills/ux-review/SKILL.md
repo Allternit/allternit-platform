@@ -46,6 +46,20 @@ Reviewed: [what, how, at what widths]  Task assumed: [task]
 ## Questions for the team
 ```
 
+## Worked example (fictional: Northwind Bakery ordering app)
+
+```
+Reviewed: screenshot of cart, phone width only  Task assumed: pay for a pickup order
+## Findings
+| # | severity | where | what I saw | why it matters | fix |
+| 1 | Major | Cart footer | Pickup time is a grey label that looks fixed; tapping does nothing visible | The user cannot tell the slot can be changed | Style it as a field with a chevron and the label "Change" |
+| 2 | Minor | Cart rows | "Remove" and "Edit" sit 8px apart | Likely mis-taps | Move "Remove" into a row menu |
+## Not seen
+Empty cart, sold-out item, desktop width.
+```
+
+Severity and heuristics detail is in [references/heuristics.md](references/heuristics.md).
+
 ## Rules
 
 - Base every finding on something visible. Quote the label or point to the element. Do not report problems you only suspect; put those under questions.

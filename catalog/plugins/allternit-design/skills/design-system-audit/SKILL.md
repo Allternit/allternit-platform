@@ -23,7 +23,7 @@ Check connected apps for the design file or docs page before asking.
 
 1. **Say what you will cover** and what you will skip, so the audit has a clear edge.
 2. **Read the existing tokens.** Find variables, theme files, config. These are the source of truth; anything that duplicates or bypasses them is a finding.
-3. **Inventory values** by searching the code (or reading screenshots):
+3. **Inventory values** by searching the code (or reading screenshots). For code, first run the read-only counter in [scripts/count_styles.py](scripts/count_styles.py) (`python3 scripts/count_styles.py <path>`; it prints distinct colors, font sizes, spacing and radii and writes nothing), then check what it cannot see:
    - Colors: every hex, rgb or named color; group near-duplicates (for example #333, #343434, #323232).
    - Type: font families, sizes, weights, line heights.
    - Spacing: margins, paddings, gaps; look for off-scale values (13px, 7px).
@@ -46,6 +46,26 @@ Evidence: [files or screenshots examined, how counted]
 ## Fix order (table: step / effort / visible to users?)
 ## Not covered
 ```
+
+## Worked example (fictional: Northwind Bakery ordering app)
+
+```
+Evidence: ran scripts/count_styles.py on src/ (84 files), then read theme.css
+## Inventory (colors)
+| value | count | where | maps to token |
+| #8A4B1F | 31 | buttons, links | --brand |
+| #8B4C20 | 4 | Cart.tsx | --brand (stray, off by 1) |
+| #FAF6F1 | 12 | page background | --surface |
+## Proposed tokens
+| name | value | replaces |
+| --space-3 | 12px | 11px (2), 13px (5), 12px (19) |
+## Fix order
+| step | effort | visible to users? |
+| Replace #8B4C20 with --brand | 10 min | no (1 level off) |
+| Fold 11px and 13px gaps into --space-3 | 1 hour | slightly |
+```
+
+The counting script is [scripts/count_styles.py](scripts/count_styles.py). Run it read-only with `python3 scripts/count_styles.py <path>` and use its table as the starting inventory, then check dynamic and generated values by hand.
 
 ## Rules
 

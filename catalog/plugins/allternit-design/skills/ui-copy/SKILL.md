@@ -44,6 +44,19 @@ Based on: [existing strings read, voice guide, or none]
 ## Needs a decision (facts missing, legal review, translation notes)
 ```
 
+## Worked example (fictional: Northwind Bakery ordering app)
+
+```
+| element | state | option A | option B | option C | recommended |
+| Error banner | Pickup slot full | That slot is full. Pick another time. | Sorry, no spots left at 9:00. Try 9:30 or later. | Slot unavailable. | B: says why and what to do next |
+| Button | Reorder | Reorder | Order again | Repeat last order | C: matches the order history label |
+## Terms used
+| word | meaning | keep consistent in |
+| Pickup slot | 30-minute collection window | cart, confirmation, emails |
+## Needs a decision
+Allergen wording needs the bakery owner's approval before it ships.
+```
+
 ## Rules
 
 - Do not promise outcomes the product cannot guarantee (no "instantly", "never fails", "guaranteed").

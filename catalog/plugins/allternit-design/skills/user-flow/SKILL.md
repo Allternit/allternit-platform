@@ -50,6 +50,21 @@ flowchart TD
 ## Gaps and open questions
 ````
 
+## Worked example (fictional: Northwind Bakery ordering app)
+
+```
+## Diagram
+flowchart TD
+  A[Home] -->|Reorder| B[Cart pre-filled]
+  B -->|item sold out| C[Swap or remove item]
+  C --> B
+  B -->|Pay| D[Confirmation]
+## Steps and states (excerpt)
+| # | step | user sees | empty | loading | error | success | next | basis |
+| 1 | Home | "Reorder Saturday box" button | No past orders: button hidden | Skeleton card | Order history failed: show "Browse menu" | Button | 2 | exists |
+| 2 | Cart pre-filled | 4 items, total, pickup slot | n/a | Spinner on total | "Sourdough is sold out. Swap or remove." | Pay button on | 3 | proposed |
+```
+
 ## Rules
 
 - Mark each step as "exists" (seen in the product or code) or "proposed". Do not present a guess as the current behavior.
