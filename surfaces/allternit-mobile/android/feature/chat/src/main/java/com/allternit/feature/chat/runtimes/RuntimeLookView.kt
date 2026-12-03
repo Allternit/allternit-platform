@@ -402,3 +402,17 @@ private fun LookComposer(
     }
 }
 
+
+/**
+ * The runtime screen's page colour while its Runtime view shows, else null. The page
+ * around it (header and status bar included) paints this, so the header and the
+ * runtime screen are one surface with no colour step or line (Eoj 12-03).
+ */
+@Composable
+fun runtimePageColor(model: SessionRuntimeLookModel, enabled: Boolean = true): Color? {
+    val runtime = model.runtime ?: return null
+    if (!enabled || !model.showsRuntime) return null
+    val tk = runtime.tokens(model.look) ?: return null
+    val (light, dark) = remember(tk) { palettes(tk) }
+    return if (AllternitTheme.colors.bgPrimary.luminance() < 0.4f) dark.bg else light.bg
+}

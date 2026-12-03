@@ -1,5 +1,6 @@
 package com.allternit.feature.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -194,7 +195,9 @@ internal fun ChatPage(
     }
     val endVoice: (Int) -> Unit = { seconds -> chat.appendVoiceSummary(seconds) }
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().statusBarsPadding().testTag("chatScreen")) {
+    // A runtime's screen: the header (and status bar) take its page colour, one surface.
+    val runtimeFill = com.allternit.feature.chat.runtimes.runtimePageColor(runtimeLook, enabled = chat.binding?.isTerminal != true)
+    Column(Modifier.fillMaxSize().then(if (runtimeFill != null) Modifier.background(runtimeFill) else Modifier).statusBarsPadding().testTag("chatScreen")) {
         // G1: no ⋯ in the bar. The open chat's title (with a small chevron) opens its own menu.
         if (codeSessionBar != null) codeSessionBar(title, runtimeSwitch) else PhoneHeader(
             title = if (chat.currentSessionId != null) title.ifBlank { "New chat" } else title,

@@ -376,6 +376,8 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     }
     Box(Modifier.fillMaxSize().testTag("botChatScreen")) {
         host.backdrop(bot.id, bot.accentHex)
+        // A runtime's screen on the thread: the header and page share its colour, no step.
+        com.allternit.feature.chat.runtimes.runtimePageColor(runtimeLook, enabled = deck == DeckTab.Thread)?.let { Box(Modifier.fillMaxSize().background(it)) }
         if (framed) BotDockFrame { dockMod -> Column(Modifier.fillMaxSize().statusBarsPadding()) { chatColumn(this, dockMod) } }
         else Column(Modifier.fillMaxSize().statusBarsPadding()) { chatColumn(this, Modifier) }
         // Full-screen voice mode on the bot stage (iOS fullScreenCover), over the whole bot chat.
