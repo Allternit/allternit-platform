@@ -61,3 +61,4 @@ Owner role / Backup role / Version / Last reviewed / Review due
 - Do not publish, send or save the SOP to a shared drive or wiki unless the user says so.
 - Do not change anything in a connected app.
 - Offer the /process-map command if the SOP reveals many handoffs or waits, and /runbook if the task repeats on a calendar.
+- Worked example: see [references/example.md](references/example.md).

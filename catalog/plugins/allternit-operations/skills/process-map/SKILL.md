@@ -53,3 +53,4 @@ Mermaid rules: use `flowchart TD`, plain-text labels with no special characters,
 - Do not change a workflow, rule or automation in any connected app. Describe the change and let the user decide.
 - Keep the Mermaid under about 25 nodes. If the process is bigger, split it into sub-maps and say so.
 - Offer /sop for any step the user wants written up in detail.
+- Worked example: see [references/example.md](references/example.md).

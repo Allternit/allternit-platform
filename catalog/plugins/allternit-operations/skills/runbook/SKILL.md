@@ -57,3 +57,5 @@ Trigger / Frequency / Owner role / Backup role / Last reviewed / Next review
 - Do not run any task, change a record, send a message or schedule a reminder in a connected app unless the user says so. Offer a reminder list or calendar entries as a suggestion.
 - Keep items short. If an item needs more than two sentences, point to an SOP and offer /sop.
 - Keep the checklist plain text so it can be pasted into a task tool or printed.
+- Worked example: see [references/example.md](references/example.md).
+- Common variants (retail opening/closing, month-end ops tasks, field-service round, new-hire day one): [references/variants.md](references/variants.md).

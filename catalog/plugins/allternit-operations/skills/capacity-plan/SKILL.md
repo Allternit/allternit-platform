@@ -54,3 +54,4 @@ If a spreadsheet, scheduling tool or ticketing system is connected, read it for 
 - Do not recommend layoffs, reduced hours or changes to someone's pay or schedule. Flag hiring, overtime, pay and labour-law questions (overtime rules, rest periods) for a human owner; this is a draft for review, not legal advice.
 - Do not change a schedule, roster or ticket queue in a connected app.
 - Be plain about uncertainty: if demand has a wide range, say the plan is sensitive to it.
+- Worked example: see [references/example.md](references/example.md).

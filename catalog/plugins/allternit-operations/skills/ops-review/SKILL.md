@@ -50,3 +50,5 @@ If a spreadsheet, data tool or ticketing system is connected, read it for the nu
 - Correlation is not cause. Keep "what the data shows" and "why we think so" in separate lines.
 - Show every calculation that is not a copy of a source number.
 - Do not send the review to anyone, post it to a channel, or update a dashboard or ticket unless the user says so.
+- Worked example: see [references/example.md](references/example.md).
+- Reusable scorecard: [references/scorecard-template.md](references/scorecard-template.md).

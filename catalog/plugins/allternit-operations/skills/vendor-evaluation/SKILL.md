@@ -53,3 +53,5 @@ Decision, budget, date, evaluator (the user)
 - Prices in different currencies, periods or tiers must be put on the same basis before comparing, with the working shown.
 - Flag contract signature, payment, data sharing and legal terms for a human owner. Suggest legal review of contract terms; this is a draft for review, not legal advice.
 - Do not contact vendors, request quotes, sign up for trials, order or pay unless the user asks, and then only after showing what will be sent.
+- Worked example: see [references/example.md](references/example.md).
+- Contract terms go to the Legal plugin's contract-review skill. This is a pointer, not a dependency.
