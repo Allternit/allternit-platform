@@ -315,7 +315,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                 Spacer(Modifier.weight(1f))
                 botPill()
                 Spacer(Modifier.weight(1f))
-                moreButton()
+                threadIcons()
             }
             }
             // View: Allternit / Runtime (plan D9; Split is desktop-only). Shown for a runtime with a look of its own.
