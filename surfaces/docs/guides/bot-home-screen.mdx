@@ -5,20 +5,55 @@ description: The Bots home on a phone, a session overview with your main bot, gr
 
 ## Bots home on a phone
 
-On a phone, the Bots home is a session overview, in the iPhone app, the Android app and the phone layout on ai.allternit.com and m.allternit.com. Allternit Desktop keeps its launchpad.
+On a phone, the Bots home is a session overview, in the iPhone app, the Android app and the phone layout on ai.allternit.com and m.allternit.com. Allternit Desktop opens a [landing of its own](#the-desktop-landing).
 
 - **Main bot.** Your main bot (Gizzi) is large at the top, always.
 - **Tapping a bot.** A bot on your computer opens its session. An account bot opens its page. The Gizzi placeholder, when you have no main bot yet, opens **Set up your main bot** (see [Pick a main bot](/guides/bot-setup-picker#set-up-your-main-bot-on-a-phone)).
 - **Promoted bots.** Under the main bot are up to 3 round avatars with names. Press and hold a bot row and drag it onto a slot to promote it; dropping on a filled slot swaps the two. A slot's **⋯** unpromotes. A fourth says "You can promote up to 3 bots. Unpromote one first." Promoted bots are saved on this device.
-- **Gallery.** Tapping **Templates** in the composer deck, or starting to type, opens a gallery with three tabs: **Bot templates**, **Marketplace** (team templates, each with "N bots" and a tagline) and **Routines** (your enabled routines; tap one to open its bot's chat). Inside another mode, the gallery reads "Mode templates". It is a two-column grid on a phone. It shows real templates and routines only.
+- **Gallery.** Tapping **Templates** in the composer deck, or starting to type, opens a gallery with three tabs (this is also where **Marketplace** and the **Add a connected bot** card live, see [Connected bots and Marketplace](#connected-bots-and-marketplace)): **Bot templates**, **Marketplace** (team templates, each with "N bots" and a tagline) and **Routines** (your enabled routines; tap one to open its bot's chat). Inside another mode, the gallery reads "Mode templates". It is a two-column grid on a phone. It shows real templates and routines only.
 - **Groups.** Bots are grouped below it: your own groups first, then **Unassigned**. On iPhone, groups come from group chats and projects. On the web phone they come from the section or team a bot is in.
 - **Rows.** Each bot session is one row: avatar, name, a tag for its runtime, the time, the last line and a dot. On iPhone the dot means the bot needs you, and account bots show as rows too. On Android there is no account-bots source yet.
 - **Composer.** The composer and its **To:** row stay as they were. The computer notice is a chip above the composer. There is one **New bot** control. A list, grid and deck switch is no longer in the Bots options on iPhone.
 - **Empty state.** With no bot sessions yet, the page says "No bot sessions yet" and shows the templates section and the composer, so you can start one.
-- **Header.** **☰** at the left, and **Sessions** and **Pages** in the capsule. **Sessions** opens your bot sessions with Search, Filter and View. **Pages** has Bots home, Projects and Artifacts.
+- **Header.** **☰** at the left, and **Sessions** and **Pages** in the capsule. See [The header capsule](#the-header-capsule).
 - **New project.** **New project** in Bots opens the same sheet as Projects.
 
 The web phone view is `PhoneBotsOverview.tsx` in `allternit-ai`, `src/fabric-session/phone/`. Its composer is the Launchpad composer, with the other Launchpad sections hidden by phone CSS.
+
+## The Bots rail
+
+The Bots rail is the same on Allternit Desktop, ai.allternit.com, and the phone app (iPhone and Android). From top to bottom:
+
+- **BOTS.** The label has a **+** that creates a bot. On a phone, **New** in the footer also has **Create bot**, next to **New thread** and **Quick task**.
+- **Main bot.** Your main bot tile, with the **Promote** circle and any promoted bots under it.
+- **Project folders.** Bots are organized by bot project, like the folders in Code. Each folder has a label, a caret that folds it, and a **+** that starts a new thread in that project. A bot that is in two projects shows under both. A project with no bots listed yet is left out; open it from **Projects** in the Pages menu. Whether a folder is open is remembered per folder.
+- **Not in a project.** Bots that are in no project, as a plain list. It is hidden when every bot is in a project.
+- **Group chats.** One row at the very bottom, with the number of unread messages and a **+** to start a group. It opens the Group chats page. No chat rows sit in the rail.
+
+Each bot row shows its avatar with a status dot (green while it works, yellow when it needs you), its name, the last line of its latest session and the time. A dot or count shows when one of its sessions has something unread. Choosing a row opens the bot's main chat.
+
+The rail no longer has a **Home** row, an **Office** row, a **Projects** section or a **⋯** menu. Each of those moved: see the Pages menu below.
+
+## The header capsule
+
+The capsule at the top right of the Bots header has two buttons.
+
+- **Sessions** opens your bot sessions overview, with **List**, **Grid** and **Deck**. A dot shows when a session needs you.
+- **Pages** opens a menu: **Office**, **Pause all bots** (it reads **Resume all bots** while paused), **Connections**, **Replay intro**, **Projects**, **Group chats**, and on the web **Open Allternit Bots**. Choosing a row closes the menu first. Projects has **New project** inside it.
+
+## Connected bots and Marketplace
+
+They are no longer in the rail. Expand the bottom deck, choose **Templates**, then the **Marketplace** tab, or the **Add a connected bot** card.
+
+## The Desktop landing
+
+On Allternit Desktop and ai.allternit.com, the Bots page opens as an overview: your main bot, bots in the same folders as the rail, one row per bot session, **New bot**, and the composer under it. Pick a bot, in the overview or in the rail, and the page splits: the overview stays on the left, and on the right are that bot's header (avatar, name, status, **New session**) and its sessions. Choose **All bots** at the top of the right side, or press Escape, to go back to the overview. Opening Bots from the BOTS label also goes back. The phone is unchanged: it is always the overview, and a tap opens the bot.
+
+## For developers
+
+- `src/lib/bots/bot-rail-groups.ts`, `groupBotsForRail`, holds the folder rules: a bot belongs to every non-archived project whose `botIds` contain it; a project with empty `botIds` uses the bots that have a live thread in it; unknown ids are ignored; folders sort by latest activity, then title; the main bot only shows as its tile; promoted bots stay in their folders but not in **Not in a project**.
+- `RailGroupHeader` (`shell/rail/RailGroupHeader.tsx`) is shared with the Code rail.
+- iOS `BotsDrawerRail.swift` and Android `BotsDrawerRail.kt` port the same rules. Change the three together.
 
 ## Add a bot to your Home Screen
 
@@ -26,7 +61,7 @@ Any bot can sit on your phone's Home Screen as its own icon, with the bot's avat
 
 ### Add a bot
 
-Open the bot's **⋯** menu (on Bot Home or in the Bots rail) and choose **Add to Home Screen**. The steps you see depend on where you are.
+Open the bot's **⋯** menu (on Bot Home or on a bot row in the Bots rail) and choose **Add to Home Screen**. The steps you see depend on where you are.
 
 **On a computer (Allternit Desktop or ai.allternit.com):** a QR code appears. Scan it with your phone's camera. The page that opens shows the last steps on the phone. You can also copy the link and send it to yourself.
 
