@@ -1,0 +1,24 @@
+{
+  "id": "allternit-security",
+  "name": "allternit-security",
+  "displayName": "Security",
+  "description": "Defensive security for small teams: threat models, secure code review, dependency audits, incident runbooks, access reviews and customer security questionnaires. Drafts for a security professional to confirm.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "security",
+  "keywords": [
+    "security",
+    "threat-model",
+    "code-review",
+    "dependencies",
+    "incident-response",
+    "access-review",
+    "questionnaire"
+  ],
+  "reviewGate": true
+}
