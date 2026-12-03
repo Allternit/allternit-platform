@@ -219,7 +219,7 @@ struct SetupGraphView: View {
         ZStack {
             SetupCoreRing(size: 116)
             AllternitOrbView(state: orb, size: 64, label: "A:// is \(orb.rawValue)")
-            (Text("A:// ") + Text("·").foregroundColor(SetupPalette.coral) + Text(" \(orb.rawValue)"))
+            (Text(Image(uiImage: AProtocolMark.image(height: 8, ink: UIColor(SetupPalette.mut)))) + Text(" ") + Text("·").foregroundColor(SetupPalette.coral) + Text(" \(orb.rawValue)"))
                 .font(SetupPalette.mono(10.5, .semibold))
                 .tracking(0.8)
                 .textCase(.uppercase)

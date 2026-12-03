@@ -710,7 +710,7 @@ struct MainBotSetupSheet: View {
                     } label: {
                         HStack(spacing: 8) {
                             if busy { ProgressView().tint(Color("BgPrimary")) }
-                            Text("Set up \(selectedName)").font(.system(size: 16, weight: .semibold))
+                            BotNameText("Set up \(selectedName)", size: 16, ink: "BgPrimary").font(.system(size: 16, weight: .semibold))
                         }
                         .foregroundColor(Color("BgPrimary"))
                         .frame(maxWidth: .infinity, minHeight: 50)
@@ -766,7 +766,7 @@ struct MainBotSetupSheet: View {
                         .background(Circle().fill(Color("FillNeutral")))
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                    BotNameText(title, size: 15).font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary"))
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.system(size: 12.5)).foregroundColor(Color("TextSecondary")).lineLimit(1)
                     }
