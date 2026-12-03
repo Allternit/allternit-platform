@@ -19,10 +19,14 @@ class ReadySequenceTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     @After fun stop() = scope.cancel()
 
-    private fun item(id: String, ready: Boolean = true, kind: String = "ready_action", approveInline: Boolean? = null, hash: String? = "h-$id") = InboxItem(
+    private fun item(
+        id: String, ready: Boolean = true, kind: String = "ready_action", approveInline: Boolean? = null, hash: String? = "h-$id",
+        answer: String? = null, threadId: String? = null, kernel: InboxItem.ReadyKernel? = null, text: String? = null,
+    ) = InboxItem(
         id = id, kind = kind, botId = "b", botName = "Bot", person = null, summary = "s", at = "", primaryAction = "approve", primaryLabel = "Send",
-        actions = listOf("approve"), severity = null, attentionKind = null, trust = null, sourceKind = null, text = null, contentHash = hash,
+        actions = listOf("approve"), severity = null, attentionKind = null, trust = null, sourceKind = null, text = text, contentHash = hash,
         subkind = null, phone = null, ready = ready, readySeq = 1, card = null, approveInline = approveInline,
+        readyAnswer = answer, threadId = threadId, kernel = kernel,
     )
 
     private class Calls {
@@ -30,13 +34,20 @@ class ReadySequenceTest {
         val approved = mutableListOf<Pair<String, String?>>()
         var glides = mutableListOf<Pair<Boolean, Int>>()
         var approveFailure: String? = null
+        var approveConflict = false
+        val denied = mutableListOf<Pair<String, String?>>()
+        val replies = mutableListOf<Pair<String, String>>()
+        val resolved = mutableListOf<Pair<String, Boolean>>()
     }
 
-    private fun model(calls: Calls, inbox: ReadyInbox?) = ReadySequenceModel(
+    private fun model(calls: Calls, inbox: ReadyInbox?, fetch: (suspend () -> ReadyInbox?)? = null) = ReadySequenceModel(
         scope = scope,
-        fetch = { inbox },
+        fetch = fetch ?: { inbox },
         markSeen = { calls.seen += it },
-        approve = { id, hash -> calls.approved += id to hash; ApproveOutcome(calls.approveFailure) },
+        approve = { id, hash -> calls.approved += id to hash; ApproveOutcome(calls.approveFailure, conflict = calls.approveConflict) },
+        deny = { id, hash -> calls.denied += id to hash; ApproveOutcome(null) },
+        reply = { thread, text -> calls.replies += thread to text; null },
+        resolve = { id, ok -> calls.resolved += id to ok; null },
         snooze = { null },
         dismiss = { null },
         onGlide = { a, s -> calls.glides += a to s },
@@ -122,12 +133,75 @@ class ReadySequenceTest {
         assertEquals(ReadyPhase.Home, m.phase)
     }
 
-    @Test fun parseReadyReadsCountsAndDerivesMissingOnes() {
-        fun obj(s: String) = Json.parseToJsonElement(s) as JsonObject
+    private fun obj(s: String) = Json.parseToJsonElement(s) as JsonObject
+
+    @Test fun parseReadyReadsTheServersCounts() {
         val full = ReadyApi.parseReady(obj("""{"items":[{"id":"x","kind":"ready_action","readySeq":3,"card":{"version":1}}],"ready":{"count":1,"newestSeq":3,"seenSeq":2}}"""))!!
         assertEquals(ReadyCounts(1, 3, 2), full.counts)
         assertTrue(full.items.single().isReady)
-        val derived = ReadyApi.parseReady(obj("""{"items":[{"id":"x","kind":"ready_action","readySeq":7}]}"""))!!
-        assertEquals(ReadyCounts(1, 7, 0), derived.counts)
+    }
+
+    @Test fun withoutReadyTheSequenceShowsNothing() {
+        // D14: the client never derives counts with seenSeq = 0.
+        assertNull(ReadyApi.parseReady(obj("""{"items":[{"id":"x","kind":"ready_action","readySeq":7}]}""")))
+    }
+
+    @Test fun v2AnswerReadsReadyAnswer() {
+        val r = ReadyApi.parseReady(obj("""{"items":[{"id":"t","kind":"thread","threadId":"th","ready":true,"readySeq":2,"readyAnswer":"reply"}],"ready":{"count":1,"newestSeq":2,"seenSeq":0},"kinds":["thread"]}"""))!!
+        assertEquals(ReadyAnswerKind.Reply, r.items.single().answerKind)
+        assertEquals("th", r.items.single().threadId)
+    }
+
+    @Test fun anAnswerWithoutKindsIsV1AndKeepsTheApproveCard() {
+        val r = ReadyApi.parseReady(obj("""{"items":[{"id":"a","kind":"ready_action","readySeq":1,"readyAnswer":"reply"}],"ready":{"count":1,"newestSeq":1,"seenSeq":0}}"""))!!
+        assertEquals(ReadyAnswerKind.Approve, r.items.single().answerKind)
+    }
+
+    @Test fun anUnknownAnswerOpens() {
+        assertEquals(ReadyAnswerKind.Open, item("x", kind = "attention", answer = "later").answerKind)
+        assertEquals(ReadyAnswerKind.Open, item("x", kind = "attention").answerKind)
+    }
+
+    @Test fun approveAndDenySendTheContentHash() = runBlocking {
+        val calls = Calls()
+        val m = model(calls, ReadyInbox(listOf(item("a", kind = "email_draft", answer = "approve"), item("b", kind = "email_draft", answer = "approve")), ReadyCounts(2, 3, 0)))
+        m.load()
+        m.answer()
+        m.denyCurrent()
+        assertEquals(listOf("a" to "h-a"), calls.approved)
+        assertEquals(listOf("b" to "h-b"), calls.denied)
+        assertEquals(ReadyPhase.Caught, m.phase)
+    }
+
+    @Test fun aReplyCardSendsToTheBotThread() = runBlocking {
+        val calls = Calls()
+        val m = model(calls, ReadyInbox(listOf(item("t", kind = "thread", answer = "reply", threadId = "th-9")), ReadyCounts(1, 2, 0)))
+        m.load()
+        m.sendReply("  The blue one  ")
+        assertEquals(listOf("th-9" to "The blue one"), calls.replies)
+        assertEquals(ReadyPhase.Caught, m.phase)
+    }
+
+    @Test fun aResolveCardUsesTheKernelRoute() = runBlocking {
+        val calls = Calls()
+        val k = InboxItem.ReadyKernel("rq1", "Deploy", "deploy", humanOnly = false)
+        val m = model(calls, ReadyInbox(listOf(item("k", kind = "kernel_approval", answer = "resolve", kernel = k)), ReadyCounts(1, 2, 0)))
+        m.load()
+        m.answer()
+        assertEquals(listOf("rq1" to true), calls.resolved)
+        assertTrue(calls.approved.isEmpty())
+    }
+
+    @Test fun aConflictReloadsTheCardInsteadOfFailing() = runBlocking {
+        val calls = Calls().also { it.approveConflict = true; it.approveFailure = "That changed since it was drafted. Skip it for now." }
+        var fresh = item("a", kind = "email_draft", answer = "approve")
+        var fetches = 0
+        val m = model(calls, null) { fetches += 1; ReadyInbox(listOf(fresh), ReadyCounts(1, 4, 0)) }
+        m.load()
+        fresh = item("a", kind = "email_draft", answer = "approve", text = "New text")
+        m.answer()
+        assertEquals(ReadyPhase.Feed, m.phase)
+        assertEquals("New text", m.item?.text)
+        assertEquals(2, fetches)
     }
 }

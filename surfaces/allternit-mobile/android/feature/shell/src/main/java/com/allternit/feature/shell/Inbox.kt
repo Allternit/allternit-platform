@@ -111,6 +111,8 @@ internal data class InboxItem(
     val kind: String,
     val botId: String,
     val botName: String,
+    /** The bot thread behind a `reply` card. */
+    val threadId: String? = null,
     val person: String?,
     val summary: String,
     val at: String,
@@ -129,6 +131,10 @@ internal data class InboxItem(
     /** Ready for you (CONTRACT.md section 7): drafted ahead by the ready scan. */
     val ready: Boolean = false,
     val readySeq: Int? = null,
+    /** Ready v2: how the sequence answers this item (approve, reply, resolve, open). Null on a v1 answer. */
+    val readyAnswer: String? = null,
+    /** A kernel approval behind the row (`readyAnswer == "resolve"`). */
+    val kernel: ReadyKernel? = null,
     /** The answer card (envelope v1 with `actions`); an unreadable one is null, never a lost row. */
     val card: JsonObject? = null,
     /** false = Answer must not approve from the sequence (open the item instead). */
@@ -137,6 +143,15 @@ internal data class InboxItem(
     /** In the Ready sequence and at the top of the Inbox. */
     val isReady: Boolean get() = kind == "ready_action" || ready
     val canApprove: Boolean get() = "approve" in actions
+    /** The card kind: the server's `readyAnswer`; a v1 item is a ready_action, so it approves. An unknown word opens. */
+    val answerKind: ReadyAnswerKind get() = when (readyAnswer) {
+        "approve" -> ReadyAnswerKind.Approve
+        "reply" -> ReadyAnswerKind.Reply
+        "resolve" -> ReadyAnswerKind.Resolve
+        "open" -> ReadyAnswerKind.Open
+        null -> if (kind == "ready_action") ReadyAnswerKind.Approve else ReadyAnswerKind.Open
+        else -> ReadyAnswerKind.Open
+    }
     /** An approval row (not a phone hold, not another agent's held send): the Team map shows who approves it. */
     val isApprovalKind: Boolean get() = !isPhoneAction && !isPeerHeld && (kind == "approval" || canApprove)
     val canRetry: Boolean get() = "retry" in actions
@@ -146,6 +161,9 @@ internal data class InboxItem(
     val isPhoneAction: Boolean get() = subkind == "phone_action"
     /** The hold id behind an `approval:<id>` item. */
     val holdId: String get() = if (id.startsWith("approval:")) id.removePrefix("approval:") else id
+
+    /** The kernel approval behind a `resolve` Ready card. */
+    data class ReadyKernel(val requestId: String, val actionSummary: String?, val actionClass: String?, val humanOnly: Boolean)
 
     /** `detail.phone` of a phone hold (every field optional). */
     data class PhoneHold(
@@ -182,6 +200,7 @@ internal data class InboxItem(
                 kind = o.s("kind").orEmpty(),
                 botId = o.s("botId").orEmpty(),
                 botName = o.s("botName").orEmpty(),
+                threadId = o.s("threadId"),
                 person = o.s("person"),
                 summary = displayName(o.s("summary")).orEmpty(),
                 at = o.s("at").orEmpty(),
@@ -198,6 +217,12 @@ internal data class InboxItem(
                 phone = phone,
                 ready = (o["ready"] as? JsonPrimitive)?.booleanOrNull == true,
                 readySeq = (o["readySeq"] as? JsonPrimitive)?.intOrNull,
+                readyAnswer = o.s("readyAnswer"),
+                kernel = (o["kernel"] as? JsonObject)?.let { k ->
+                    k.s("requestId")?.takeIf { it.isNotEmpty() }?.let {
+                        ReadyKernel(it, k.s("actionSummary"), k.s("actionClass"), (k["humanOnly"] as? JsonPrimitive)?.booleanOrNull == true)
+                    }
+                },
                 card = o["card"] as? JsonObject,
                 approveInline = (o["approveInline"] as? JsonPrimitive)?.booleanOrNull,
             )
@@ -215,16 +240,19 @@ internal data class ReadyCounts(val count: Int, val newestSeq: Int, val seenSeq:
     val shouldShow: Boolean get() = count > 0 && newestSeq > seenSeq
 }
 
+/** How a Ready item is answered (`readyAnswer` of Ready v2). */
+internal enum class ReadyAnswerKind { Approve, Reply, Resolve, Open }
+
 internal data class ReadyInbox(val items: List<InboxItem>, val counts: ReadyCounts)
 
 /** The ready scan's calls on the user's runtime. Every failure is a quiet "nothing": an older runtime has no ready scope. */
 /** What an inbox approve answered: [failure] null = done, else the plain reason; [answerLine] is `result.answerLine`. */
-internal class ApproveOutcome(val failure: String?, val answerLine: String? = null)
+internal class ApproveOutcome(val failure: String?, val answerLine: String? = null, val conflict: Boolean = false)
 
 internal class ReadyApi(private val backend: ChatBackend) {
     /** The scan's drafts, or null (older runtime, no computer, or any error): the new chat then shows nothing. */
     suspend fun fetch(): ReadyInbox? {
-        val r = backend.runtimeJson("GET", "/api/v1/inbox?scope=ready") as? RuntimeCall.Ok ?: return null
+        val r = backend.runtimeJson("GET", "/api/v1/inbox?scope=ready&v=2") as? RuntimeCall.Ok ?: return null
         return parseReady(r.body)
     }
 
@@ -237,16 +265,42 @@ internal class ReadyApi(private val backend: ChatBackend) {
      * Approve pinned by the content hash; a 409 means the item changed since it was drafted. [ApproveOutcome.failure]
      * null = done, else the plain reason; [ApproveOutcome.answerLine] is the response's `result.answerLine`, if any.
      */
-    suspend fun approve(id: String, contentHash: String?): ApproveOutcome {
+    suspend fun approve(id: String, contentHash: String?): ApproveOutcome = decide(id, contentHash, deny = false)
+
+    /** Deny, pinned by the same content hash as Approve. */
+    suspend fun deny(id: String, contentHash: String?): ApproveOutcome = decide(id, contentHash, deny = true)
+
+    /** Reply card: the text goes to the bot thread (`agent-sessions/:id/messages`). Failure null = sent. */
+    suspend fun reply(threadId: String, text: String): String? {
+        val escaped = URLEncoder.encode(threadId, "UTF-8").replace("+", "%20")
+        val body = buildJsonObject {
+            put("text", text)
+            put("metadata", buildJsonObject { put("time_zone", java.util.TimeZone.getDefault().id) })
+        }
+        return failureOf(backend.runtimeJson("POST", "/api/v1/agent-sessions/$escaped/messages", body.toString()), null)
+    }
+
+    /** Resolve card: answers the kernel approval through the relay's resolve route. Failure null = done. */
+    suspend fun resolve(requestId: String, approve: Boolean): String? {
+        val match = KernelApprovalClient.list()?.firstOrNull { it.requestId == requestId }
+            ?: return "That request is no longer waiting."
+        return when (val r = KernelApprovalClient.resolve(match, approve)) {
+            KernelResolve.Done -> null
+            is KernelResolve.Failed -> r.message
+        }
+    }
+
+    private suspend fun decide(id: String, contentHash: String?, deny: Boolean): ApproveOutcome {
         val body = buildJsonObject {
             put("surface", "app")
+            if (deny) put("decision", "deny")
             contentHash?.takeIf { it.isNotEmpty() }?.let { put("contentHash", it) }
         }
         val escaped = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
         val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString())
         val line = ((r as? RuntimeCall.Ok)?.body as? JsonObject)?.let { it["result"] as? JsonObject }
             ?.let { (it["answerLine"] as? JsonPrimitive)?.contentOrNull }?.trim()?.takeIf { it.isNotEmpty() }
-        return ApproveOutcome(failureOf(r, "That changed since it was drafted. Skip it for now."), line)
+        return ApproveOutcome(failureOf(r, "That changed since it was drafted. Skip it for now."), line, conflict = (r as? RuntimeCall.Http)?.status == 409)
     }
 
     suspend fun snooze(id: String): String? = post(id, "snooze", buildJsonObject { put("minutes", 60) })
@@ -273,18 +327,20 @@ internal class ReadyApi(private val backend: ChatBackend) {
     }
 
     companion object {
-        /** `{ items, ready: { count, newestSeq, seenSeq } }`. A row that does not parse is left out; missing counts are derived. */
+        /**
+         * `{ items, ready: { count, newestSeq, seenSeq }, kinds }`. A row that does not parse is left out. Without `kinds`
+         * the answer is v1: every item keeps today's approve card (its `readyAnswer` is dropped). Without `ready` there
+         * is nothing to show (null), like the web: counts are never derived on the client.
+         */
         fun parseReady(body: kotlinx.serialization.json.JsonElement): ReadyInbox? {
             val root = body as? JsonObject ?: return null
+            val c = root["ready"] as? JsonObject ?: return null
+            fun n(key: String) = (c[key] as? JsonPrimitive)?.intOrNull
+            val count = n("count") ?: return null
+            val v2 = root["kinds"] is JsonArray
             val items = (root["items"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(InboxItem::from) }
-            val c = root["ready"] as? JsonObject
-            fun n(key: String) = (c?.get(key) as? JsonPrimitive)?.intOrNull
-            val counts = if (c != null && n("count") != null) {
-                ReadyCounts(n("count") ?: 0, n("newestSeq") ?: 0, n("seenSeq") ?: 0)
-            } else {
-                ReadyCounts(items.size, items.mapNotNull { it.readySeq }.maxOrNull() ?: 0, 0)
-            }
-            return ReadyInbox(items, counts)
+                .map { if (v2 || it.readyAnswer == null) it else it.copy(readyAnswer = null) }
+            return ReadyInbox(items, ReadyCounts(count, n("newestSeq") ?: 0, n("seenSeq") ?: 0))
         }
     }
 }
