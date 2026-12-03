@@ -22,7 +22,7 @@ Beside it is the conversation itself: its greeting and starter suggestions for a
 - **Plan**: after **Plan it first**, the plan the bot wrote waits in a card. **Approve plan** tells it to go ahead and leaves plan mode. **Change it** lets you reply instead.
 - While it works with no checklist, its live steps show (searching, reading, writing). While the bot has an unfinished checklist, its steps show above the conversation with the current one marked. While it works on its computer, that computer shows live in the bot's place, with **Stop** and **Take over**.
 
-**When you send a message, start a task or scroll back through the conversation, the bot flies up into the thread top** and becomes the avatar beside its name and the chat's name. The conversation then takes the screen. **Tap that avatar to bring the bot back out.** The gear in the thread top opens the bot's **Settings** in the [Bot tab](#the-deck-above-the-composer). To go back, use the back arrow at the top of the sidebar; on phones, **Back** sits in the thread top.
+**When you send a message, start a task or scroll back through the conversation, the bot flies up into the thread top** and becomes the avatar beside its name and the chat's name. The conversation then takes the screen. **Tap that avatar to bring the bot back out.** On phones, **⋯ › Bot settings** opens the [Bot page](#opening-the-bot-page). To go back, use the back arrow at the top of the sidebar; on phones, **Back** sits in the thread top.
 
 **Tap the bot to talk** (voice starts in this chat). **Drop a file or link on the bot** to hand it work, or use **choose a file** (on phones, **Hand it a file**). The bot asks how to start:
 
@@ -60,7 +60,7 @@ The composer on a bot's home is the same as the composer in the bot's chat.
 
 ## The deck above the composer
 
-A bot's chat has four tabs in the tray above the composer: the open thread, **Threads**, **Tasks** and **Bot**. All four always fit on the screen. The open thread's name shrinks and is cut short with an ellipsis, down to a minimum width, so **Bot** is never cut off. The tray sits clear of the model chip on the card's top edge, and on a phone it is the same height as the bottom deck when that deck is open. The composer itself, the model and voice stay the same on every tab.
+A bot's chat has three tabs in the tray above the composer: **Main chat** (or the open thread's name), **Threads** and **Tasks**. All three always fit on the screen. The open thread's name shrinks and is cut short with an ellipsis, down to a minimum width. The bot's page is not a tab. See [Opening the Bot page](#opening-the-bot-page). Tap **Main chat** again while you are in it and the bot comes back onto its stage. The tray sits clear of the model chip on the card's top edge, and on a phone it is the same height as the bottom deck when that deck is open. The composer itself, the model and voice stay the same on every tab.
 
 Every composer in Bot mode is the same: Bot Home, a bot's chat and threads, group chats and Project home. Each has the same deck under the card: **Agent mode ▾ | Plugins ▾ | Artifacts ▾** ([pinned artifacts](/guides/pinned-artifacts)). The tabs above the card appear whenever a bot is in focus. On **Bot Home** they appear once you pick a bot in **To:**; tapping a tab opens that bot's chat on that tab. With **A:// · new project** in To: there are no tabs.
 
@@ -71,9 +71,28 @@ A mode you pick in the deck applies to your next messages. A plugin you pick sho
 | **The open thread** (its name, such as **Main chat**) | The chat: the bot beside its conversation, as described above. |
 | **Threads** | The bot's open threads as live cards, in a **grid** or a **deck** (the switch at the top right). **Main chat** comes first, as a full card the same size as the others. Each card shows the thread's latest status line, what it is doing (**Working**, **Needs you**, **Suggested**, **Queued**…), how many of its steps are done and when it last moved. **All projects** under the title filters by the bot's projects. A card scrolls when you point at it on Desktop (swipe inside it on phones), and its **⋯** has **Open**, **Rename** and **Mark done**. A suggested thread has **Take it** and **Not now**; any other card's **×** marks the thread done (on phones, swipe the card up). **New thread** asks what you want done and opens it as a new thread of its own (on phones, as a bottom sheet); the bot starts on your message there, never in Main chat. Typing in the composer while this tab is open does the same: the composer reads **Start a new thread…**. The count under the title (**3 open**) leaves out Main chat. Picking a card opens that thread here. See [All chats at a glance](/guides/session-overview). |
 | **Tasks** | When the open thread used subagents, **hand-off lanes** come first: a card for the bot and one per subagent type (Explore, Reviewer and so on) with what each is doing, and a lane per type (**Raven → Explore**) listing every task handed to it with **With Explore**, **Done** or **Failed**. Open a task to see the tools it ran. Phones stack the lanes. Below them, dropdowns. The open thread comes first, open, with its steps. A step that handed work to subagents shows how many, and opens to list them; each subagent opens to its task, its steps and how long it took. The bot's other threads with a plan follow, folded, each with its steps and **Open thread**. **Up next** (threads waiting their turn and the bot's next routine runs) is folded at the bottom. Main chat usually has no tasks of its own, so it lists the threads that do. |
-| **Bot** | The bot detail view: its header (photo, name, status, where it runs, **Open phone**, **Edit bot**) and **Artifacts**, **Routines**, **Memory** and **Settings**. This tab is the bot's page, not a chat: the composer steps aside and only the deck stays, so you can switch back. |
 
-**The Threads and Tasks frame.** Both tabs use the standard view frame on a phone. At rest the bar is **‹**, the bot's pill and **⋯**. Under it is a title row with the dot-word **THREADS** or **TASKS** and a capsule with Search, Filter, Layout and New. On Tasks, Layout shows or folds each thread's steps, and Filter narrows by status. Scroll and the bar docks to **‹**, a small avatar, the title and the same capsule, and the title letters roll as it docks. There is no large serif title, and no separate icons at the top right. The bot's chat header has no line under it: the chat runs up behind the header.
+**The phone header.** The header is one row and has no line, border or shadow under it. The capsule is one white capsule at the top right, with at most three icons. It replaces the separate round **⋯** and round Call button.
+
+- **Main chat.** **‹**, then the bot pill centred, then the capsule: **Bot**, **Call**, **⋯**. Scroll down the conversation and the pill shrinks to the bot's face with its status dot. Scroll back to the top and the full pill returns. The pill never covers the bot on its stage.
+- **Threads.** **‹**, then the dot-word **THREADS** in the header row, then the capsule: **Search**, **Layout**, **⋯**. There is no second row.
+- **Tasks.** **‹**, then the dot-word **TASKS** in the header row, then the capsule: **Search**, **Layout**, **⋯**. On iPhone the Layout slot is the toggle that shows or folds each thread's steps.
+
+**Filter** moved into **⋯** on Threads and Tasks, with a dot on **⋯** while a filter is on. To start a thread, type in the message box on the Threads tab.
+
+If the bot has a runtime switch, the Main chat capsule changes. With one switch icon it reads **Bot**, **Switch**, **⋯**, and Call moves into **⋯**. With two switch icons it reads **Switch**, **Look**, **⋯**, Call is in **⋯**, and the **Bot** icon steps out.
+
+### Opening the Bot page
+
+Three things open the Bot page, on every tab:
+
+- Tap the bot pill (full or shrunk).
+- Tap the **Bot** icon in the Main chat capsule.
+- Choose **⋯ › Bot settings**.
+
+The Bot page shows the bot's photo, name, status, where it runs, **Open phone** and **Edit bot**, then **Artifacts**, **Routines**, **Memory** and **Settings**. It is the bot's page, not a chat. The composer steps aside and the deck stays, so you can switch back. It has no line under its header area.
+
+**⋯** no longer has **Switch thread** or **Show bot**. Use the **Threads** tab to change thread, and tap **Main chat** in the deck to bring the bot back.
 
 A thread is its own chat with the bot. Tasks are the steps the bot is doing inside one thread, with subtasks; they are not separate threads. Sending a message from the Tasks tab returns you to the open thread so you see the reply; from the Threads tab it starts a new thread. In Main chat the composer reads **Message** and the bot's name; in another thread, **Steer this thread…**. A question the bot asks stays with its chat: it shows above the composer on the chat's tab, and the Threads tab shows that thread as **Needs you**.
 
@@ -95,8 +114,8 @@ On phones (the `ai.allternit.com` phone layout and the `m.allternit.com` PWA) th
   - In `BotChatSessionView` a mode pick sets the thread's `deckMode` and `setSelectedMode('bot', …)`. The send adds `[Execute in X mode]` (`decorateThreadMessage`).
   - A plugin pick becomes `DeckPluginChip`, and the next send adds `[Use name]`. **More plugins…** opens the plugin @ list (`onPickMention`).
   - Group chats and Project home use `views/bots/thread-deck/useBotComposerDeck.tsx`.
-- Bot Home top deck: `BotLaunchpadView` passes `BotThreadTopDeck` (Main chat · Threads · Tasks · Bot) as `ChatComposer`'s `topDeckContent` when To: has a bot. `ChatComposer` draws it as the same tray as `ThreadComposer`'s. A tab tap records `useDeckTabRequest` (valid 10 s) and opens the bot's chat. `BotChatSessionView` picks up the requested tab.
-- Deck: `src/views/bots/thread-deck/BotThreadTopDeck.tsx` (tabs `thread` · `threads` · `tasks` · `bot`), passed to `ThreadComposer` as `topDeck` (a tray tucked behind the card, like `CoworkTopDeck`). `BotChatSessionView` keeps `deckTab` per open chat and resets it when the session changes; the gear sets `deckTab="bot"` with Settings.
+- Bot Home top deck: `BotLaunchpadView` passes `BotThreadTopDeck` (Main chat · Threads · Tasks) as `ChatComposer`'s `topDeckContent` when To: has a bot. `ChatComposer` draws it as the same tray as `ThreadComposer`'s. A tab tap records `useDeckTabRequest` (valid 10 s) and opens the bot's chat. `BotChatSessionView` picks up the requested tab.
+- Deck: `src/views/bots/thread-deck/BotThreadTopDeck.tsx` (tabs `thread` · `threads` · `tasks`; `bot` is a content state with no deck button), passed to `ThreadComposer` as `topDeck` (a tray tucked behind the card, like `CoworkTopDeck`). `BotChatSessionView` keeps `deckTab` per open chat and resets it when the session changes; the gear sets `deckTab="bot"` with Settings.
 - Channel and vendor-pack threads open on `BotLiveStage` too: the conversation slot gets `ChannelThreadPane` with `hideComposer`, or `GatewayPackThread` with a `renderComposer` that only captures the pack's `send` (`packSendRef`). The shared `ThreadComposer` sends through it, so the vendor approve-and-retry still runs; incognito and `onSteer` are off for packed bots. While a vendor-backed bot's view is unknown (`useBotGateway` / `useThreadChannelState` loading, both cached and read on first render), the chat area waits instead of painting the wrong view.
 - On the Bot tab, `BotChatSessionView` renders the deck alone (`bot-deck-tray`) instead of `ThreadComposer`, and hides `ComposerLimitBar`.
 - The Bot tab's panel skips `topPad`; `BotHomeHero` pads its content by `--view-header-top` (56px in the thread) so its banner runs under the floating thread top. `ThreadHeader` gets `onBack` only on phones (the shell rail has Back elsewhere).
