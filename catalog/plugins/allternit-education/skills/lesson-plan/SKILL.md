@@ -47,6 +47,27 @@ Level, length, standard or curriculum (as given by the user)
 ## To check (facts, standards, or links the user should verify)
 ```
 
+## Levels
+
+- **Primary:** Blocks of 10 to 15 minutes, with a movement or hands-on break between them. Short sentences, concrete objects, one idea per block. Check understanding by showing, pointing or a quick oral answer, not by writing.
+- **Secondary:** Blocks of 15 to 20 minutes. Link to what was learned last lesson. Use written checks and pair talk. Name the exam skill the lesson builds, if there is one.
+- **University:** Longer blocks of 20 to 30 minutes. Assume reading was done before class and use the session to apply it: problems, case discussion, short critique. Checks can be a one-minute paper or a poll.
+- **Adult and workplace training:** Start with why the skill matters on the job. Use the learners' own examples and tasks. Keep theory short and practise long. Check with a real task, and say what learners will do differently on Monday.
+
+## Learners with accommodations and English-language learners
+
+Describe needs, never names or diagnoses. Ask the user what support is already agreed (for example extra time, larger print, a reader, a scribe, a quiet room, or a home-language glossary). If the user has an agreed plan, follow it; do not decide what a learner needs.
+
+- Give one adjustment for reading load (pre-teach key words, short instructions, a glossary), one for output (spoken or drawn answer, sentence starters, word bank) and one for time (extra minutes, chunked tasks).
+- For English-language learners, put the key words and a model sentence on the board, allow pair talk in the home language before the English answer, and separate the language goal from the content goal in the objectives.
+- Say which checks for understanding need no writing, so every learner can show what they know.
+- Do not lower the objective. Change how the learner gets there and shows it.
+- Do not guess a learner's needs from their name, accent or country. Ask the teacher.
+
+## Example
+
+A worked, filled example is in [references/example.md](references/example.md). Use it as a guide to length and detail, not as a template to copy.
+
 ## Rules
 
 - Do not invent standards codes, curriculum numbers, citations, page numbers or quotations. If you name a standard, say where the user should check it. Mark any fact that should be checked with "(check)".

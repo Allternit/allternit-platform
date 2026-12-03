@@ -44,6 +44,17 @@ Audience, length, format, standard (as given)
 ## To check (standards, prerequisites, and any facts to verify)
 ```
 
+## Levels
+
+- **Primary:** Plan by term or unit, not by module hours. Use themes, short units of 2 to 3 weeks, and low-stakes assessment such as observation and portfolios.
+- **Secondary:** Plan by unit with exam or curriculum objectives. Place assessments at unit ends and revision before exams. Allow for school holidays and mock exams.
+- **University:** Plan by week with credit hours: contact time, reading and independent work. State the assessment weights and where the first graded work falls so feedback arrives before the next one.
+- **Adult and workplace training:** Plan short modules that can run in half-days or online blocks. Include practice on the job, a manager sign-off where it fits, and a refresher date. Say how completion will be shown.
+
+## Example
+
+A worked, filled example is in [references/example.md](references/example.md). Use it as a guide to length and detail, not as a template to copy.
+
 ## Rules
 
 - Do not invent standards codes, curriculum numbers, citations, page numbers or quotations. If you name a standard, say where the user should check it. Mark any fact that should be checked with "(check)".

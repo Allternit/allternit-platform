@@ -45,6 +45,27 @@ Level, time, total marks
 
 Give the questions first and the key after a clear break, so the user can hand out the questions alone.
 
+## Levels
+
+- **Primary:** 5 to 8 questions, one short sentence each, with pictures or objects where possible. Use 3 options at most. Avoid negatives ("which is not...").
+- **Secondary:** 8 to 15 questions in mixed types. Include one or two that ask for working or a reason. Match the wording of the exam board the user names, without copying its questions.
+- **University:** Fewer, deeper questions. Mix multiple choice on concepts with short written answers that ask for argument or method. Give a mark scheme for each written answer.
+- **Adult and workplace training:** Base questions on realistic scenarios ("a customer says...", "you find the guard is missing..."). Say what the pass mark means for the job. Keep the quiz short enough to finish in a break.
+
+## Learners with accommodations and English-language learners
+
+Describe needs, never names or diagnoses. Ask the user what support is already agreed (for example extra time, larger print, a reader, a scribe, a quiet room, or a home-language glossary). If the user has an agreed plan, follow it; do not decide what a learner needs.
+
+- Offer an access version: plain wording, one idea per question, larger spacing, and optional extra time. Say what the extra time should be, and let the user decide.
+- For English-language learners, avoid idioms and double negatives, and test the subject skill, not the reading level. Offer a glossary of key terms, and mark the questions where language difficulty could hide what the learner knows.
+- Offer an oral or drawn option for written answers where the objective allows it.
+- Do not lower the objective. Change how the learner gets there and shows it.
+- Do not guess a learner's needs from their name, accent or country. Ask the teacher.
+
+## Example
+
+A worked, filled example is in [references/example.md](references/example.md). Use it as a guide to length and detail, not as a template to copy.
+
 ## Rules
 
 - Do not invent standards codes, curriculum numbers, citations, page numbers or quotations. If you name a standard, say where the user should check it. Mark any fact that should be checked with "(check)".

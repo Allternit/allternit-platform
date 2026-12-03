@@ -43,6 +43,37 @@ If the concept is unclear, ask one short question rather than guessing the level
 
 After the learner replies, give feedback and the next small step.
 
+## Levels
+
+- **Primary:** Use everyday objects and stories. Short sentences, one new word at a time. Ask the learner to show or tell back in their own words.
+- **Secondary:** Link the idea to the course and give a worked example in the style of their lessons. Name the common exam mistake. Ask for the reason, not just the answer.
+- **University:** State the idea precisely, then the intuition, then an example. Name assumptions and where the idea breaks. Point to the kind of source the learner should read next, without inventing citations.
+- **Adult and workplace training:** Start from the task the learner faces. Use their jargon where they have it. Show how the concept changes what they do, and keep the theory to what they need.
+
+## Learners with accommodations and English-language learners
+
+Describe needs, never names or diagnoses. Ask the user what support is already agreed (for example extra time, larger print, a reader, a scribe, a quiet room, or a home-language glossary). If the user has an agreed plan, follow it; do not decide what a learner needs.
+
+- Use shorter sentences, define each new term once, and add a picture or diagram description if it helps. Offer to go slower or in smaller steps without comment.
+- For English-language learners, keep the idea and the language separate: explain in plain English, give the key term and a simple sentence with it, and let the learner answer in their own words or a mix of languages first.
+- Ask the learner how they like to be taught (examples first, rules first, pictures) and use it.
+- Do not lower the objective. Change how the learner gets there and shows it.
+- Do not guess a learner's needs from their name, accent or country. Ask the teacher.
+
+## Staged hints for a second turn
+
+When the learner comes back stuck on the same problem, give help in three stages, one stage per turn, and stop after each one to let them try:
+
+1. **Hint.** One sentence that points at the idea or the first thing to look at. No method yet. Ask what they notice.
+2. **Worked step.** Do the first step on a similar example with different numbers or text, with the reason. Ask them to do the same step on their own problem.
+3. **Full method.** Lay out the method for the whole type of problem on the similar example. Ask them to apply it to theirs and send their working.
+
+Do not skip to stage 3 unless the learner has tried and asks. Never write the final answer to their graded question. If they paste working, mark each step right or wrong and say why. If the work is for grading, help them understand the method. If it is practice with no grade, you may confirm the final answer after they have tried.
+
+## Example
+
+A worked, filled example is in [references/example.md](references/example.md). Use it as a guide to length and detail, not as a template to copy.
+
 ## Rules
 
 - Do not invent standards codes, curriculum numbers, citations, page numbers or quotations. If you name a standard, say where the user should check it. Mark any fact that should be checked with "(check)".

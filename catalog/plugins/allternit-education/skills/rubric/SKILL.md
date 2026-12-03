@@ -42,6 +42,31 @@ Level, objectives assessed, total marks
 ## To check (anything tied to a school or national standard)
 ```
 
+## Levels
+
+- **Primary:** Three levels at most, with child-friendly labels and "I can" wording. Use pictures or symbols beside each level if the class is young. Judge effort and the main skill, not polish.
+- **Secondary:** Four levels. Tie criteria to the course or exam objectives the user names. Share the rubric with the task so students can self-check.
+- **University:** Four or five levels with weights. Separate content, argument, evidence and writing. Descriptors can use discipline terms. Say how the rubric maps to the grade bands the institution uses.
+- **Adult and workplace training:** Prefer "not yet competent / competent / exceeds" with observable on-the-job evidence. Say what a manager or assessor would see or read. Keep it to what the job needs.
+
+## Feedback on student work
+
+Use this when the user pastes a piece of student work and asks you to mark it against a rubric. Ask the user to use initials or "Student A", not full names.
+
+1. **Confirm the rubric.** Use the rubric the user gives, or build one first. Do not mark against criteria you made up on the spot without saying so.
+2. **Score each criterion.** Pick one level per criterion from the descriptors only. If the work sits between two levels, say so and give the lower level with the reason.
+3. **Quote the evidence.** For each score, quote or point to the exact part of the work that shows it. No score without evidence.
+4. **Name one strength.** One specific thing the work does well, in plain words.
+5. **Give one next step.** One action the student can take that moves the weakest criterion up a level. Keep it small enough to do next time.
+6. **Total and flag.** Add the marks by the rubric's weights. Flag anything that needs the teacher: possible plagiarism concerns, work that is off task, signs of distress, or marks near a grade border.
+7. **Hand back to the teacher.** Label the result as a proposed score. The teacher confirms every grade before the student sees it.
+
+Output for each piece: a table (criterion / level / evidence), the strength, the next step, the proposed total, and "Teacher to confirm".
+
+## Example
+
+A worked, filled example is in [references/example.md](references/example.md). Use it as a guide to length and detail, not as a template to copy.
+
 ## Rules
 
 - Do not invent standards codes, curriculum numbers, citations, page numbers or quotations. If you name a standard, say where the user should check it. Mark any fact that should be checked with "(check)".

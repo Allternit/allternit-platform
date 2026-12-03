@@ -43,6 +43,17 @@ Hours available, topics, starting level
 ## To check (exam format, syllabus, and dates the learner should confirm)
 ```
 
+## Levels
+
+- **Primary:** The plan is for the parent or teacher to run with the child. Sessions of 10 to 20 minutes, mostly games, reading aloud and short practice. No exam countdown.
+- **Secondary:** Sessions of 25 to 45 minutes with breaks, around school hours. Mix recall practice and past-paper style questions. Plan around several subjects at once.
+- **University:** Plan around lectures, readings and deadlines. Use longer deep-work blocks of 60 to 90 minutes. Put practice under exam conditions in the last weeks.
+- **Adult and workplace training:** Fit short sessions into the working week, for example 30 minutes before work. Plan for tiredness and missed days, and tie study to a certification date or job goal.
+
+## Example
+
+A worked, filled example is in [references/example.md](references/example.md). Use it as a guide to length and detail, not as a template to copy.
+
 ## Rules
 
 - Do not invent standards codes, curriculum numbers, citations, page numbers or quotations. If you name a standard, say where the user should check it. Mark any fact that should be checked with "(check)".
