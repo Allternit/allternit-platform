@@ -840,10 +840,14 @@ struct ComposerView: View {
 
     private var voiceButton: some View {
         Group {
+            // One end slot, as on Desktop: the dark round call button while
+            // the box is empty; the send arrow takes its place once there's text.
             Button(action: voiceModeTapped) {
                 Image(systemName: "waveform")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(Color("TextSecondary").opacity(isVoiceModeEnabled ? 1 : 0.4))
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Color("BgPrimary"))
+                    .frame(width: 34, height: 34)
+                    .background(Color("TextPrimary").opacity(isVoiceModeEnabled ? 1 : 0.35), in: Circle())
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
             }
@@ -1721,9 +1725,14 @@ final class ComposerTokenAttachment: NSTextAttachment {
             .font: UIFont.systemFont(ofSize: 12.5, weight: .semibold),
             .foregroundColor: textColor,
         ]
-        let label = token.label as NSString
+        // A name starting "A://" (the main bot) leads with the pixel mark,
+        // never the typed letters (web ComposerAgentChip / BotName).
+        let markHeight: CGFloat = 9
+        let mark: UIImage? = token.label.hasPrefix("A://") ? AProtocolMark.image(height: markHeight, ink: textColor) : nil
+        let markWidth: CGFloat = mark.map { $0.size.width + 2 } ?? 0
+        let label = (mark != nil ? String(token.label.dropFirst(4)) : token.label) as NSString
         let labelSize = label.size(withAttributes: attrs)
-        let labelWidth = min(ceil(labelSize.width), 160)
+        let labelWidth = min(ceil(labelSize.width), 160) + markWidth
         let at: NSString? = token.isMention ? "@" : nil
         let atWidth = at.map { ceil($0.size(withAttributes: attrs).width) } ?? 0
         let icon = iconImage(side: iconSide, tint: textColor, traits: traits)
@@ -1755,7 +1764,10 @@ final class ComposerTokenAttachment: NSTextAttachment {
                                      width: drawn.width, height: drawn.height))
             }
             x += iconSide + gap
-            label.draw(with: CGRect(x: x, y: (height - labelSize.height) / 2, width: labelWidth, height: labelSize.height),
+            if let mark {
+                mark.draw(at: CGPoint(x: x, y: (height - mark.size.height) / 2))
+            }
+            label.draw(with: CGRect(x: x + markWidth, y: (height - labelSize.height) / 2, width: labelWidth - markWidth, height: labelSize.height),
                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs, context: nil)
             x += labelWidth + gap
             if let close = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))?
