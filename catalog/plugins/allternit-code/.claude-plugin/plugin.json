@@ -1,0 +1,28 @@
+{
+  "id": "allternit-code",
+  "name": "allternit-code",
+  "displayName": "Code",
+  "description": "Everyday engineering skills: review a diff, debug from evidence, refactor safely, write tests that can fail, explain code, record design decisions, write PR descriptions and run blameless postmortems.",
+  "version": "0.1.0",
+  "author": "Allternit",
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "code",
+  "keywords": ["code-review", "debugging", "refactor", "testing", "pull-request", "postmortem"],
+  "reviewGate": false,
+  "skills": [
+    { "name": "architecture-notes", "path": "skills/architecture-notes/SKILL.md" },
+    { "name": "code-review", "path": "skills/code-review/SKILL.md" },
+    { "name": "debug", "path": "skills/debug/SKILL.md" },
+    { "name": "explain-code", "path": "skills/explain-code/SKILL.md" },
+    { "name": "incident-postmortem", "path": "skills/incident-postmortem/SKILL.md" },
+    { "name": "pr-description", "path": "skills/pr-description/SKILL.md" },
+    { "name": "refactor", "path": "skills/refactor/SKILL.md" },
+    { "name": "write-tests", "path": "skills/write-tests/SKILL.md" }
+  ],
+  "commands": [],
+  "agents": [],
+  "hooks": false,
+  "mcp": []
+}
