@@ -1,8 +1,8 @@
 {
   "id": "allternit-essentials",
   "name": "allternit-essentials",
-  "displayName": "Essentials",
-  "description": "Everyday work skills: summarize anything to the length you need, and turn a meeting transcript or rough notes into decisions, action items and open questions.",
+  "displayName": "Allternit Essentials",
+  "description": "Everyday work skills: summarize, research, write, review, plan, spreadsheets, slides, documents, PDFs, email drafts, data analysis, and meeting notes.",
   "version": "0.1.0",
   "author": {
     "name": "Allternit"
@@ -13,8 +13,17 @@
   "category": "essentials",
   "keywords": [
     "summarize",
-    "meetings",
-    "notes"
+    "research",
+    "write",
+    "review",
+    "plan",
+    "spreadsheet",
+    "slides",
+    "docs",
+    "pdf",
+    "email",
+    "data",
+    "meetings"
   ],
   "reviewGate": false
 }
