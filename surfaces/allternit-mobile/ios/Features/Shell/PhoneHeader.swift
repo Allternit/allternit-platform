@@ -250,7 +250,9 @@ enum PhonePage: String, CaseIterable {
     static func pages(for mode: ShellMode) -> [PhonePage] {
         switch mode {
         case .home: return [.chat, .projects, .artifacts, .automation, .catalog, .phones, .meetings]
-        case .bots: return [.botsHome, .projects, .artifacts]
+        // Bots mode has no shared pages: its menu is the actions only (Projects and
+        // Group chats are actions there; R75 Q4 D), so Projects is not listed twice.
+        case .bots: return []
         case .code: return [.codeHome, .projects, .artifacts, .automation]
         case .aci: return [.computers, .extensions, .teach]
         }
@@ -323,14 +325,14 @@ struct PhonePagesButton: View {
 
     private var menu: some View {
         VStack(alignment: .leading, spacing: 2) {
-            groupTitle("PAGES")
+            if !PhonePage.pages(for: mode).isEmpty { groupTitle("PAGES") }
             ForEach(PhonePage.pages(for: mode), id: \.self) { page in
                 Button { pick(page) } label: { pageRow(page) }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(shown == page ? .isSelected : [])
             }
             if !actions.isEmpty {
-                Divider().padding(.vertical, 4)
+                if !PhonePage.pages(for: mode).isEmpty { Divider().padding(.vertical, 4) }
                 if let actionsTitle { groupTitle(actionsTitle) }
                 ForEach(actions) { action in
                     Button { run(action) } label: {
