@@ -1,0 +1,23 @@
+{
+  "id": "allternit-operations",
+  "name": "allternit-operations",
+  "displayName": "Operations",
+  "description": "Day-to-day operations skills: write SOPs, map processes, compare vendors, plan capacity, run operations reviews and build recurring runbooks.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit"
+  },
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "operations",
+  "keywords": [
+    "sop",
+    "process",
+    "vendors",
+    "capacity",
+    "ops-review",
+    "runbook"
+  ],
+  "reviewGate": false
+}
