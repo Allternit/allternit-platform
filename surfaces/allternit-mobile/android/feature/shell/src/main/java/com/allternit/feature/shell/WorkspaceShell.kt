@@ -529,6 +529,13 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         }
     }
     val onPickPdf: () -> Unit = { pickPdf.launch(arrayOf("application/pdf")) }
+    // Catalog > MCP Apps > Make an MCP app: a new chat that sends the prompt, the same path as the home composer's send.
+    val startChatWithPrompt: (String) -> Unit = { prompt ->
+        val draft = ComposerDraft(text = prompt)
+        chat.startNewSession()
+        chat.send(draft.toChatRequest())
+        page = ShellPage.Chat(session = null, draft = draft)
+    }
     // The deck Artifacts menu's Open: that artifact in the library.
     val openArtifactId: (String) -> Unit = { id -> libraryStudio = null; libraryOpenId = id; libraryNonce++; page = ShellPage.Section(libraryRow) }
     // The studio's Chat pane: the shell's one chat, on the studio's session (iOS ArtifactStudioView).
@@ -972,6 +979,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                     connections = { _ -> },
                                     openPhoneControl = { page = ShellPage.Section(RailRow("phone-control", "Phone control", DesignR.drawable.ph_cpu)) },
                                     openModels = { page = ShellPage.Section(RailRow("models", "Models", DesignR.drawable.ph_cpu)) },
+                                    startChat = startChatWithPrompt,
                                 ),
                                 onBack = { page = ShellPage.Home },
                             )
@@ -1066,6 +1074,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 openModels = { page = ShellPage.Section(RailRow("models", "Models", DesignR.drawable.ph_cpu)) },
                                 // Files & devices → Open Cowork workspace (iOS sets the mode to Cowork; Android opens the Cowork section).
                                 openCowork = { page = ShellPage.Section(RailRow("cowork", "Cowork", DesignR.drawable.ph_desktop)) },
+                                startChat = startChatWithPrompt,
                             ),
                         )
                         ShellPage.AllChats -> SessionOverviewScreen(

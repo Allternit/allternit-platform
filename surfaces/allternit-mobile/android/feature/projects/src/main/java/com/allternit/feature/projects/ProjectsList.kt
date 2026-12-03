@@ -63,6 +63,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -298,6 +300,21 @@ fun ProjectsListScreen(
     val working = store.projects.sumOf { it.working }
     val needs = store.projects.sumOf { it.waiting }
 
+    // Item A: the Your projects / Organization row pins under the docked title once it scrolls past the bar. [scopeIndex]
+    // counts the grid items above it (page, hero, notice, computer/failures, label), the same conditions the grid uses.
+    val scopeShown = signedIn && orgList?.noOrg == false
+    val scopeIndex = 1 + (if (signedIn) 1 else 0) + (if (notice != null) 1 else 0) + (if (store.noComputer) 1 else store.failures.size) + (if (signedIn) 1 else 0)
+    val scopePinned by remember(scopeShown, scopeIndex) {
+        androidx.compose.runtime.derivedStateOf {
+            scopeShown && (gridState.firstVisibleItemIndex > scopeIndex || (gridState.firstVisibleItemIndex == scopeIndex && gridState.firstVisibleItemScrollOffset > 0))
+        }
+    }
+    fun pickScope(sc: ProjectScope) {
+        val wasPinned = scopePinned
+        projScope = sc
+        // Picked from the pinned row: the list opens at its start, the row still at the top.
+        if (wasPinned) scope.launch { gridState.scrollToItem(scopeIndex) }
+    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().testTag("projectsList")) {
             Box(Modifier.height(52.dp))
@@ -366,41 +383,27 @@ fun ProjectsListScreen(
                         }
                     }
                 }
-                if (signedIn && orgList?.noOrg == false) item(key = "scope", span = full) {
-                    // Underline tabs (web Projects scope tabs): the picked one in ink with a 2 dp rule, on a hairline.
-                    Box(gutter.fillMaxWidth().padding(bottom = 8.dp).testTag("projectsScope")) {
-                        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(1.dp).background(c.borderSubtle))
-                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            ProjectScope.entries.forEach { sc ->
-                                val on = projScope == sc
-                                Column(
-                                    Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).heightIn(min = 40.dp).clickable(role = Role.Tab) { projScope = sc }.semantics { selected = on }.testTag("projectsScope${sc.name}"),
-                                    verticalArrangement = Arrangement.Bottom,
-                                ) {
-                                    Text(sc.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                                        modifier = Modifier.padding(top = 10.dp, bottom = 8.dp))
-                                    Box(Modifier.fillMaxWidth().height(2.dp).background(if (on) c.textPrimary else Color.Transparent, RoundedCornerShape(1.dp)))
-                                }
-                            }
-                        }
-                    }
+                if (scopeShown) item(key = "scope", span = full) {
+                    ProjectsScopeRow(
+                        projScope,
+                        gutter.padding(bottom = 8.dp).then(if (scopePinned) Modifier.clearAndSetSemantics {} else Modifier),
+                        tag = "projectsScope",
+                    ) { pickScope(it) }
                 }
                 val orgRows = (orgList?.projects ?: emptyList()).filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
                 when {
                     signedIn && projScope == ProjectScope.Org && orgList?.noOrg == false -> {
-                        if (orgRows.isEmpty()) item(key = "orgempty", span = full) {
-                            Text("Nothing is shared with your organization yet.", color = c.textTertiary, fontSize = 13.sp, modifier = gutter.padding(vertical = 40.dp))
-                        } else items(orgRows, key = { "org:" + it.id }, span = { GridItemSpan(maxLineSpan) }) { row ->
-                            Column(
-                                gutter.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).background(c.bgPanel)
-                                    .border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(12.dp))
-                                    .clickable(role = Role.Button) { sharedSummary = row }.padding(horizontal = 12.dp, vertical = 10.dp).testTag("orgProject${row.id}"),
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                Text(row.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("Shared by ${row.ownerName ?: "a teammate"}", color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
+                        // Item B: the house empty state, and the same cards as Your projects (List · Grid · Deck).
+                        if (orgList?.projects.isNullOrEmpty()) item(key = "orgempty", span = full) {
+                            EmptyBox(
+                                "Nothing shared yet",
+                                "To share one, open a project and set its Visibility to Organization.",
+                                gutter.testTag("orgEmpty"),
+                                art = EmptyArtKind.People,
+                            )
+                        } else if (orgRows.isEmpty()) item(key = "orgnoresults", span = full) {
+                            Text("No shared projects match your search.", color = c.textSecondary, fontSize = 15.sp, modifier = gutter.padding(vertical = 24.dp))
+                        } else items(orgRows, key = { "org:" + it.id }) { row -> OrgProjectCard(row, layout, cardGutter) { sharedSummary = row } }
                     }
                     !signedIn -> item(key = "signedout", span = full) {
                         FriendlyState(FriendlyStyle.Empty, "Sign in to see your projects", "Projects are saved to your Allternit account.") {
@@ -422,6 +425,9 @@ fun ProjectsListScreen(
                     else -> items(visible, key = { it.id }) { p -> ProjectCard(p, looks[p.id], layout, cardGutter, visibilityOf(p), visibilityMessage[p.id], { setVisibility(p, it) }, { open(p) }, { actionsFor = p }) }
                 }
             }
+        }
+        if (scopePinned) Box(Modifier.statusBarsPadding().padding(top = 52.dp).fillMaxWidth().background(c.bgPrimary).testTag("projectsScopePinnedBar")) {
+            ProjectsScopeRow(projScope, Modifier.padding(horizontal = 14.dp), tag = "projectsScopePinned") { pickScope(it) }
         }
         // The block title docks into the bar as the page scrolls; the header sits on top of its band.
         // A short grid still docks at its bottom; one that does not overflow never docks.
@@ -505,22 +511,38 @@ fun ProjectsListScreen(
         var busy by remember(shared.id) { mutableStateOf(false) }
         var copyError by remember(shared.id) { mutableStateOf<String?>(null) }
         LibrarySheet(shared.title, "sharedProject", onDismiss = { sharedSummary = null }) {
+            // Item B: a read-only summary: the folder band, who shared it, its description, the instructions block, Make a copy.
+            val sc = AllternitTheme.colors
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Shared by ${shared.ownerName ?: "a teammate"}", color = AllternitTheme.colors.textSecondary, fontSize = 13.sp)
-                shared.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = AllternitTheme.colors.textPrimary, fontSize = 14.sp) }
+                Box(Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(16.dp)).background(sc.fillNeutral).testTag("sharedProjectBand"), contentAlignment = Alignment.Center) {
+                    FolderCover(null, shared.title, ProjectMode.Chat, width = 84.dp)
+                }
+                val updated = com.allternit.feature.artifacts.parseTime(shared.updatedAt).takeIf { it > 0 }?.let { com.allternit.feature.artifacts.relativeTime(it) }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(painterResource(DesignR.drawable.ph_buildings), null, tint = sc.textSecondary, modifier = Modifier.size(14.dp))
+                    Text("Shared by ${shared.ownerName ?: "a teammate"}" + (updated?.let { " \u00b7 $it" } ?: ""), color = sc.textSecondary, fontSize = 13.sp)
+                }
+                shared.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = sc.textPrimary, fontSize = 15.sp, lineHeight = 21.sp) }
                 shared.instructions?.takeIf { it.isNotBlank() }?.let { i ->
-                    Text("INSTRUCTIONS", color = AllternitTheme.colors.textTertiary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Text(i, color = AllternitTheme.colors.textPrimary, fontSize = 14.sp,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AllternitTheme.colors.bgPanel).padding(12.dp))
+                    Text("Instructions", color = sc.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+                    Text(i, color = sc.textPrimary, fontSize = 14.sp, lineHeight = 20.sp,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(sc.bgPanel).border(BorderStroke(1.dp, sc.borderSubtle), RoundedCornerShape(12.dp)).padding(12.dp))
                 }
-                LibraryRowButton(if (busy) "Copying\u2026" else "Make a copy", DesignR.drawable.ph_copy, "sharedProjectCopy", enabled = !busy) {
-                    busy = true; copyError = null
-                    scope.launch {
-                        try { makeCopy(shared); sharedSummary = null } catch (e: Exception) { copyError = "Could not make a copy. Try again." }
-                        busy = false
-                    }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (busy) sc.fillNeutral else sc.textPrimary)
+                        .clickable(enabled = !busy, role = Role.Button) {
+                            busy = true; copyError = null
+                            scope.launch {
+                                try { makeCopy(shared); sharedSummary = null } catch (e: Exception) { copyError = "Could not make a copy. Try again." }
+                                busy = false
+                            }
+                        }.testTag("sharedProjectCopy"),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    Icon(painterResource(DesignR.drawable.ph_copy), null, tint = if (busy) sc.textSecondary else sc.bgPrimary, modifier = Modifier.size(16.dp))
+                    Text(if (busy) "Copying\u2026" else "Make a copy", color = if (busy) sc.textSecondary else sc.bgPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 }
-                copyError?.let { Text(it, color = AllternitTheme.colors.textSecondary, fontSize = 13.sp) }
+                copyError?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
             }
         }
     }
@@ -641,6 +663,66 @@ private fun ProjectCard(p: LibraryProject, look: Appearance?, layout: LibraryLay
                 t?.let { Text(it, color = c.textSecondary, fontSize = 11.sp, modifier = Modifier.clip(CircleShape).background(c.fillNeutral).padding(horizontal = 8.dp, vertical = 3.dp)) }
                 more()
             }
+        }
+    }
+}
+
+/** Underline tabs (web Projects scope tabs): the picked one in ink with a 2 dp rule, on a hairline. */
+@Composable
+private fun ProjectsScopeRow(current: ProjectScope, modifier: Modifier, tag: String, onPick: (ProjectScope) -> Unit) {
+    val c = AllternitTheme.colors
+    Box(modifier.fillMaxWidth().testTag(tag)) {
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(1.dp).background(c.borderSubtle))
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            ProjectScope.entries.forEach { sc ->
+                val on = current == sc
+                Column(
+                    Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).heightIn(min = 48.dp).clickable(role = Role.Tab) { onPick(sc) }.semantics { selected = on }.testTag("$tag${sc.name}"),
+                    verticalArrangement = Arrangement.Bottom,
+                ) {
+                    Text(sc.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 8.dp))
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(if (on) c.textPrimary else Color.Transparent, RoundedCornerShape(1.dp)))
+                }
+            }
+        }
+    }
+}
+
+/** Desktop OrgProjectsOverview: a shared project drawn like a project card (folder cover, title, Shared by, preview, time). */
+@Composable
+private fun OrgProjectCard(row: SharedProjectSummary, layout: LibraryLayout, modifier: Modifier, onOpen: () -> Unit) {
+    val c = AllternitTheme.colors
+    val owner = row.ownerName ?: "a teammate"
+    val shape = RoundedCornerShape(if (layout == LibraryLayout.List) 12.dp else 14.dp)
+    val base = modifier.fillMaxWidth().clip(shape).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), shape)
+        .clickable(role = Role.Button, onClickLabel = "Open summary") { onOpen() }
+        .semantics(mergeDescendants = true) { contentDescription = "${row.title}, shared by $owner" }
+        .testTag("orgProject${row.id}")
+    val time = com.allternit.feature.artifacts.parseTime(row.updatedAt).takeIf { it > 0 }?.let { com.allternit.feature.artifacts.relativeTime(it) }
+    val shared: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(painterResource(DesignR.drawable.ph_buildings), null, tint = c.textSecondary, modifier = Modifier.size(11.dp))
+            Text("Shared by $owner", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    if (layout == LibraryLayout.List) {
+        Row(base.heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FolderCover(null, row.title, ProjectMode.Chat, width = 30.dp, flat = true)
+            Column(Modifier.weight(1f)) {
+                Text(row.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                shared()
+            }
+            time?.let { Text(it, color = c.textTertiary, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+        }
+    } else {
+        val deck = layout == LibraryLayout.Deck
+        Column(base.heightIn(min = if (deck) 360.dp else 250.dp).padding(if (deck) 16.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { FolderCover(null, row.title, ProjectMode.Chat, width = if (deck) 132.dp else 100.dp) }
+            Text(row.title, color = c.textPrimary, fontSize = if (deck) 17.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            shared()
+            Text(row.description?.takeIf { it.isNotBlank() } ?: "Shared with your organization", color = c.textSecondary, fontSize = 13.sp, maxLines = if (deck) 3 else 2, overflow = TextOverflow.Ellipsis)
+            time?.let { Text(it, color = c.textTertiary, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
         }
     }
 }

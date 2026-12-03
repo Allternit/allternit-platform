@@ -21,6 +21,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -430,8 +432,21 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
     }
     val c = AllternitTheme.colors
     val dockOffset = rememberDockOffset(scroll)
+    // Item A: the tab row pins under the docked title once it scrolls past the bar (52 dp). [tabRowY] is the row's top in
+    // the scrolled content; a tab picked while pinned opens at its start with the row still pinned.
+    var connScope by remember { mutableIntStateOf(0) }
+    val pinScope = rememberCoroutineScope()
+    val pinPx = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
+    var viewport by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var tabRowY by remember { mutableStateOf(-1f) }
+    val pinned by remember { androidx.compose.runtime.derivedStateOf { tabRowY >= 0f && scroll.value >= tabRowY - pinPx } }
+    fun pickTab(i: Int) {
+        val wasPinned = pinned
+        tab = i
+        if (wasPinned) pinScope.launch { scroll.scrollTo((tabRowY - pinPx).toInt().coerceAtLeast(0)) }
+    }
     Box(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().navigationBarsPadding().testTag("customizeScreen")) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+        Column(Modifier.fillMaxSize().onGloballyPositioned { viewport = it }.verticalScroll(scroll)) {
             Spacer(Modifier.height(52.dp))
             TabPage(
                 description = "Connectors and skills that shape what the agent can do.",
@@ -442,8 +457,18 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                 if (host.account == null) {
                     StateBox("Sign in to browse the Catalog", "Connectors and skills belong to your account.", "Sign in", host.onClose)
                 } else {
-                    CatalogTabRow(tab) { tab = it }
-                    if (query.isBlank()) CatalogTabHero(tab)
+                    CatalogTabRow(
+                        tab,
+                        Modifier.onGloballyPositioned { rc ->
+                            val v = viewport
+                            if (v != null && v.isAttached && rc.isAttached) tabRowY = v.localPositionOf(rc, androidx.compose.ui.geometry.Offset.Zero).y + scroll.value
+                        }.then(if (pinned) Modifier.clearAndSetSemantics {} else Modifier),
+                    ) { pickTab(it) }
+                    // Item E: a rotating featured hero per tab; More keeps the plain hero (it has nothing to feature).
+                    if (query.isBlank()) {
+                        if (tab == CATALOG_TAB_MORE) CatalogTabHero(tab)
+                        else CatalogFeaturedHero(host, tab, load, onOpenEntry = { open = it }, onOpenPlugins = { more = "plugins" })
+                    }
                     when (tab) {
                         CATALOG_TAB_SKILLS -> {
                             CatalogCapsSection(host, plugins = false, query, layout, onEdit = { editFile = it }, onManage = { more = "skills" })
@@ -451,7 +476,13 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                             CatalogBody(load, reload, tab, query, category, interactive, yours, layout) { open = it }
                         }
                         CATALOG_TAB_PLUGINS -> CatalogCapsSection(host, plugins = true, query, layout, onEdit = { editFile = it }, onManage = { more = "plugins" })
-                        CATALOG_TAB_MCP -> CatalogMcpTab(host, query, layout, onAddServer = { more = "mcpAdd" })
+                        CATALOG_TAB_MCP -> CatalogMcpTab(query, layout, load, reload, onOpenEntry = { open = it }, startChat = host.startChat)
+                        // MCP Apps C: Connectors holds sign-in apps and the tools-only servers that run on your computer.
+                        CATALOG_TAB_CONNECTORS -> {
+                            ConnectorScopeChips(connScope) { connScope = it }
+                            if (connScope != 2) CatalogBody(load, reload, tab, query, category, interactive, yours, layout) { open = it }
+                            if (connScope != 1) CatalogMcpServersSection(host, query, layout, onAddServer = { more = "mcpAdd" })
+                        }
                         CATALOG_TAB_COMMANDS -> CatalogCommandsTab(host, query, layout, onEdit = { editFile = it })
                         CATALOG_TAB_CLI -> CatalogCliToolsTab(host, query, layout)
                         CATALOG_TAB_WEBHOOKS -> CatalogWebhooksTab(query, layout, onOpen = { webhook = it }, onNew = { newWebhook = true })
@@ -460,6 +491,12 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                     }
                 }
             }
+        }
+        if (pinned && host.account != null) Box(
+            Modifier.padding(top = 52.dp).fillMaxWidth().background(c.bgPrimary).padding(horizontal = 14.dp).testTag("catalogTabsPinnedBar"),
+        ) {
+            CatalogTabRow(tab, tagPrefix = "catalogTabPinned") { pickTab(it) }
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(1.dp).background(c.borderSubtle))
         }
         // A1: Catalog docks 12 dp after the round back button, which reports its edge with dockLeadAnchor.
         CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {

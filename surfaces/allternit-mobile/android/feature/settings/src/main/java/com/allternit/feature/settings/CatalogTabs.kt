@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.heading
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -88,7 +90,7 @@ internal const val CATALOG_TAB_CLI = 6
 internal const val CATALOG_TAB_WEBHOOKS = 7
 internal const val CATALOG_TAB_MORE = 8
 
-internal val CATALOG_TABS = listOf("All", "Connectors", "Skills", "Plugins", "MCP", "Commands", "CLI tools", "Webhooks", "More")
+internal val CATALOG_TABS = listOf("All", "Connectors", "Skills", "Plugins", "MCP Apps", "Commands", "CLI tools", "Webhooks", "More")
 
 /** The Filter menu's Type icons and each tab's main glyph. */
 internal fun catalogTabIcon(i: Int): Int = when (i) {
@@ -107,16 +109,16 @@ internal fun catalogTabIcon(i: Int): Int = when (i) {
 
 /** The sideways-scrolling tab row (Desktop phone Catalog): the picked tab is in primary ink with an underline. */
 @Composable
-internal fun CatalogTabRow(tab: Int, onPick: (Int) -> Unit) {
+internal fun CatalogTabRow(tab: Int, modifier: Modifier = Modifier, tagPrefix: String = "catalogTabRow", onPick: (Int) -> Unit) {
     val c = AllternitTheme.colors
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp).testTag("catalogTabs"),
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp).testTag(if (tagPrefix == "catalogTabRow") "catalogTabs" else "${tagPrefix}s"),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         CATALOG_TABS.forEachIndexed { i, label ->
             val on = tab == i
             Column(
-                Modifier.width(IntrinsicSize.Max).heightIn(min = 44.dp).clickable(role = Role.Tab) { onPick(i) }.semantics { selected = on }.testTag("catalogTabRow_$i"),
+                Modifier.width(IntrinsicSize.Max).heightIn(min = 44.dp).clickable(role = Role.Tab) { onPick(i) }.semantics { selected = on }.testTag("${tagPrefix}_$i"),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -130,14 +132,14 @@ internal fun CatalogTabRow(tab: Int, onPick: (Int) -> Unit) {
 
 // MARK: - Hero
 
-private class HeroCopy(val suffix: String, val title: String, val line: String)
+internal class HeroCopy(val suffix: String, val title: String, val line: String)
 
 /** Desktop CatalogHero COPY, word for word; More is phone-only (Sources and Publish sit in Desktop's More menu). */
-private fun heroCopy(tab: Int): HeroCopy = when (tab) {
+internal fun heroCopy(tab: Int): HeroCopy = when (tab) {
     CATALOG_TAB_CONNECTORS -> HeroCopy("CONNECTORS", "Connect the apps you already use", "Once connected, Gizzi can read and act in them for you.")
     CATALOG_TAB_SKILLS -> HeroCopy("SKILLS", "Teach Gizzi how you work", "A skill is a short instruction file. Add one and Gizzi follows it every time.")
     CATALOG_TAB_PLUGINS -> HeroCopy("PLUGINS", "Take Allternit into your other tools", "Plugins bring Gizzi into Word, Excel and more, right where you work.")
-    CATALOG_TAB_MCP -> HeroCopy("MCP", "Apps and tools from MCP servers", "Some MCP servers bring an app with its own screen; others give Gizzi a new set of tools, like docs search, repos or a browser.")
+    CATALOG_TAB_MCP -> HeroCopy("MCP APPS", "Apps with their own screen", "MCP apps bring their own screen into Allternit. Open one in a chat, or make your own.")
     CATALOG_TAB_COMMANDS -> HeroCopy("COMMANDS", "Save a prompt as a slash command", "Type / in any chat to run one. Each command is a short file that Gizzi fills in for you.")
     CATALOG_TAB_CLI -> HeroCopy("CLI TOOLS", "Run coding agents as brains", "Install a coding CLI, sign in with your own plan, then pick it as the brain for any chat.")
     CATALOG_TAB_WEBHOOKS -> HeroCopy("WEBHOOKS", "Start a bot when something happens", "A webhook gives an app a private address. When it fires, your bot starts, and asks you before it acts.")
@@ -184,7 +186,7 @@ internal fun CatalogTabHero(tab: Int) {
 
 /** The tab's animated mark: the A:// hub tile in the middle of a neutral-fill frame, three glyph tiles slowly circling it. */
 @Composable
-private fun CatalogTabMark(tab: Int, reduced: Boolean) {
+internal fun CatalogTabMark(tab: Int, reduced: Boolean) {
     val c = AllternitTheme.colors
     val glyphs = heroGlyphs(tab)
     val turn = rememberInfiniteTransition(label = "catalogMark")
@@ -227,6 +229,10 @@ internal class CatalogItem(
     val onOpen: (() -> Unit)? = null,
     val action: String? = null,
     val onAction: (() -> Unit)? = null,
+    /** Drawn in place of the glyph tile: a plugin's Office tile or Computer Agent mark, an app's logo. Takes the tile size. */
+    val art: (@Composable (androidx.compose.ui.unit.Dp) -> Unit)? = null,
+    /** An MCP app's screen pack: Grid and Deck cards lead with the app's real screen. */
+    val screenPack: String? = null,
 )
 
 /** Deck: whole cards that wrap into rows (one per row on a phone, more on a wide screen) and scroll down with the page. */
@@ -253,7 +259,9 @@ internal fun CatalogItems(items: List<CatalogItem>, layout: LibraryLayout) {
             items.forEachIndexed { i, it ->
                 if (i > 0) SDivider()
                 val trailing = catalogItemTrailing(it)
-                SRow(it.title, "catalogItem_${it.key}", icon = it.icon, detail = it.detail, chevron = it.onOpen != null, onClick = it.onOpen, trailing = trailing)
+                val art = it.art
+                SRow(it.title, "catalogItem_${it.key}", icon = if (art == null) it.icon else null, detail = it.detail, chevron = it.onOpen != null, onClick = it.onOpen, trailing = trailing,
+                    leading = if (art != null) ({ art(28.dp) }) else null)
             }
         }
         LibraryLayout.Grid -> LibraryTwoColumnGrid(items) { CCard(Modifier.fillMaxHeight()) { CatalogItemCard(it, deck = false) } }
@@ -292,19 +300,25 @@ private fun CatalogActionButton(item: CatalogItem) {
 @Composable
 private fun CatalogItemCard(item: CatalogItem, deck: Boolean) {
     val c = AllternitTheme.colors
-    Column(
-        Modifier.fillMaxWidth().then(if (item.onOpen != null) Modifier.clickable(role = Role.Button) { item.onOpen?.invoke() } else Modifier)
-            .padding(14.dp).testTag("catalogCard_${item.key}"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            STile(item.icon, c.textPrimary, size = if (deck) 40.dp else 30.dp)
-            Spacer(Modifier.weight(1f))
-            catalogItemTrailing(item)?.invoke()
+    Column(Modifier.fillMaxWidth()) {
+        // MCP Apps C: a card leads with the app's real screen where one exists.
+        item.screenPack?.let { pack -> AppScreenThumb(pack, label = "${item.title} screen", onClick = item.onOpen) }
+        Column(
+            Modifier.fillMaxWidth().then(if (item.onOpen != null) Modifier.clickable(role = Role.Button) { item.onOpen?.invoke() } else Modifier)
+                .padding(14.dp).testTag("catalogCard_${item.key}"),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val tile = if (deck) 40.dp else 30.dp
+                val art = item.art
+                if (art != null) art(tile) else STile(item.icon, c.textPrimary, size = tile)
+                Spacer(Modifier.weight(1f))
+                catalogItemTrailing(item)?.invoke()
+            }
+            Text(item.title, color = c.textPrimary, fontSize = if (deck) 17.sp else 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            item.detail?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = if (deck) 5 else 2, overflow = TextOverflow.Ellipsis) }
+            if (deck && item.onOpen != null && (item.checked != null || item.action != null)) Text("Open", color = c.textTertiary, fontSize = 12.sp)
         }
-        Text(item.title, color = c.textPrimary, fontSize = if (deck) 17.sp else 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        item.detail?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = if (deck) 5 else 2, overflow = TextOverflow.Ellipsis) }
-        if (deck && item.onOpen != null && (item.checked != null || item.action != null)) Text("Open", color = c.textTertiary, fontSize = 12.sp)
     }
 }
 
@@ -331,6 +345,8 @@ internal fun CatalogCapsSection(host: SettingsHost, plugins: Boolean, query: Str
             CatalogItem(
                 key = "${kind}_${cap.name}", title = cap.name, detail = cap.dir, icon = catalogTabIcon(if (plugins) CATALOG_TAB_PLUGINS else CATALOG_TAB_SKILLS),
                 checked = on, busy = busy == cap.dir,
+                // Item D: Allternit's own plugins draw their real icons (Office tile, Computer Agent mark), never a puzzle piece or emoji.
+                art = if (plugins && (hasPluginArt(cap.name) || hasPluginArt(cap.dir))) ({ size -> PluginArt(if (hasPluginArt(cap.name)) cap.name else cap.dir, size) }) else null,
                 onToggle = { v ->
                     overrides = overrides + (cap.dir to v)
                     busy = cap.dir
@@ -376,26 +392,111 @@ private suspend fun loadMcpApps(): Load<List<McpAppRow>> {
 }
 
 /**
- * Desktop CatalogMcp: one MCP tab with two sections. Apps are MCP servers with their own screen (installed on the
- * account), then "Use Allternit in other apps". Servers are the tools-only servers on the computer (`GET /api/v1/mcp`),
- * one switch each (connect / disconnect, the MCP page's routes), and Add MCP server.
+ * Desktop CatalogMcp (MCP Apps C, Eoj 12-03): the MCP Apps tab is apps with their own screen. Your apps opens with
+ * "Make an MCP app" (describe it, Gizzi builds it in a new chat), then the apps installed on the account; Apps you can
+ * add lists the Catalog's apps that bring a screen, screen first on Grid and Deck. Tools-only servers live under
+ * Connectors > Runs on your computer ([CatalogMcpServersSection]).
  */
 @Composable
-internal fun CatalogMcpTab(host: SettingsHost, query: String, layout: LibraryLayout, onAddServer: () -> Unit) {
-    val scope = rememberCoroutineScope()
+internal fun CatalogMcpTab(
+    query: String, layout: LibraryLayout, entries: Load<List<CatEntry>>, retryEntries: () -> Unit,
+    onOpenEntry: (CatEntry) -> Unit, startChat: ((String) -> Unit)?,
+) {
     val q = query.trim()
-    SLabel("Apps")
+    var making by remember { mutableStateOf(false) }
+    SLabel("Your apps")
     val (apps, reloadApps) = rememberLoad("catalogMcpApps") { loadMcpApps() }
+    val catalog = (entries as? Load.Ready)?.value ?: emptyList()
+    val makeCard = CatalogItem(
+        key = "mcpMake", title = "Make an MCP app", detail = "Describe it and Gizzi builds it", icon = DesignR.drawable.ph_plus,
+        onOpen = { making = !making },
+    )
     LoadView(apps, reloadApps, "load your apps") { list ->
         val shown = list.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
-        if (shown.isEmpty()) SNote(if (q.isEmpty()) "No MCP apps yet. An app you add from a chat or from MCP Apps shows up here." else "No apps match \"$q\".")
-        else CatalogItems(shown.map { a ->
+        val rows = shown.map { a ->
             val mode = when (a.mode) { "always" -> "Runs without asking"; "never" -> "Off"; null -> null; else -> "Asks first" }
-            CatalogItem("mcpApp_${a.id}", a.name, listOfNotNull(if (a.connected) "Connected" else "Needs sign-in", mode).joinToString(" · "), DesignR.drawable.ph_squares_four)
+            val match = catalog.firstOrNull { it.connectorId == a.id || it.id == a.id || it.appId == a.id }
+            CatalogItem(
+                "mcpApp_${a.id}", a.name, listOfNotNull(if (a.connected) "Connected" else "Needs sign-in", mode).joinToString(" · "), DesignR.drawable.ph_squares_four,
+                onOpen = match?.let { e -> { onOpenEntry(e) } },
+                art = { size -> com.allternit.core.design.AppLogo(a.name, id = a.id, url = match?.iconUrl, size = size) },
+                screenPack = match?.screenPack,
+            )
+        }
+        CatalogItems((if (q.isEmpty() && startChat != null) listOf(makeCard) else emptyList()) + rows, layout)
+        if (making && startChat != null) McpAppMaker(onClose = { making = false }, startChat = startChat)
+        if (shown.isEmpty()) SNote(if (q.isEmpty()) "No MCP apps yet. An app you add here or from a chat shows up here." else "No apps match \"$q\".")
+    }
+    SLabel("Apps you can add")
+    LoadView(entries, retryEntries, "load the Catalog") { all ->
+        val add = all.filter { !it.isSkill && (it.screenPack != null || it.interactive) && (q.isEmpty() || it.name.contains(q, ignoreCase = true)) }
+            .sortedWith(compareBy<CatEntry> { if (it.screenPack != null) 0 else 1 }.thenByDescending { it.popularity })
+        if (add.isEmpty()) SNote(if (q.isEmpty()) "No apps with their own screen in the Catalog right now." else "No apps match \"$q\".")
+        else CatalogItems(add.map { e ->
+            CatalogItem(
+                "mcpDir_${e.id}", e.name, e.blurb ?: e.kindLine, DesignR.drawable.ph_squares_four, onOpen = { onOpenEntry(e) },
+                art = { size -> com.allternit.core.design.AppLogo(e.name, id = e.connectorId, url = e.iconUrl, size = size) },
+                screenPack = e.screenPack,
+            )
         }, layout)
     }
     if (q.isEmpty()) UseAllternitInOtherApps()
-    SLabel("Servers")
+}
+
+/** Desktop STARTERS and makeAppPrompt, word for word. */
+private val MCP_APP_STARTERS = listOf(
+    "Issue board" to "A board of issues grouped by status, with a card for each.",
+    "Sales chart" to "A chart of sales by week, with the totals above it.",
+    "Order tracker" to "A list of orders with where each one is on its way.",
+)
+
+internal fun makeAppPrompt(description: String): String =
+    "Make an MCP app: ${description.trim().trimEnd('.')}. Build the MCP server and its screen (MCP Apps UI) so it opens in this chat."
+
+/** The maker: a field, three starter chips and Build it, which starts a new chat with the prompt. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun McpAppMaker(onClose: () -> Unit, startChat: (String) -> Unit) {
+    val c = AllternitTheme.colors
+    var text by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.fillNeutral).padding(14.dp).testTag("catalogMcpMaker"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Make an MCP app", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).semantics { heading() })
+            Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onClose() }.padding(horizontal = 8.dp).testTag("catalogMcpMakerClose"), contentAlignment = Alignment.Center) {
+                Text("Close", color = c.textSecondary, fontSize = 13.sp)
+            }
+        }
+        SField("Describe the app and the screen it shows", text, "catalogMcpMakerField", { text = it }, singleLine = false)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MCP_APP_STARTERS.forEach { (label, starter) ->
+                Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Use $label") { text = starter }.testTag("catalogMcpStarter_$label"), contentAlignment = Alignment.Center) {
+                    Text(label, color = c.textPrimary, fontSize = 13.sp,
+                        modifier = Modifier.clip(CircleShape).border(1.dp, c.borderSubtle, CircleShape).padding(horizontal = 12.dp, vertical = 7.dp))
+                }
+            }
+        }
+        val ready = text.isNotBlank()
+        Box(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (ready) c.textPrimary else c.bgPrimary)
+                .clickable(enabled = ready, role = Role.Button) { startChat(makeAppPrompt(text)) }.testTag("catalogMcpBuild"),
+            contentAlignment = Alignment.Center,
+        ) { Text("Build it", color = if (ready) c.bgPrimary else c.textTertiary, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+        Text("Starts a chat with Gizzi. The app opens in that chat when it is built.", color = c.textTertiary, fontSize = 12.sp)
+    }
+}
+
+/**
+ * Connectors > Runs on your computer (MCP Apps C): the tools-only MCP servers on the computer (`GET /api/v1/mcp`), one
+ * switch each (connect / disconnect, the MCP page's routes), and Add MCP server.
+ */
+@Composable
+internal fun CatalogMcpServersSection(host: SettingsHost, query: String, layout: LibraryLayout, onAddServer: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val q = query.trim()
+    SLabel("Runs on your computer")
     val (servers, reloadServers) = rememberLoad("catalogMcpServers") { runtimeLoad(host, "GET", "/api/v1/mcp") }
     var busy by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -426,6 +527,26 @@ internal fun CatalogMcpTab(host: SettingsHost, query: String, layout: LibraryLay
     }
     SError(error)
     CCard(Modifier.padding(top = 4.dp)) { SRow("Add MCP server", "catalog_mcp_add", icon = DesignR.drawable.ph_plus, onClick = onAddServer) }
+}
+
+/** Connectors scope chips (MCP Apps C): All · Sign in · Runs on your computer. */
+internal val CONNECTOR_SCOPES = listOf("All", "Sign in", "Runs on your computer")
+
+@Composable
+internal fun ConnectorScopeChips(scope: Int, onPick: (Int) -> Unit) {
+    val c = AllternitTheme.colors
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("catalogConnectorScopes"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CONNECTOR_SCOPES.forEachIndexed { i, label ->
+            val on = scope == i
+            Box(
+                Modifier.heightIn(min = 48.dp).clickable(role = Role.Tab) { onPick(i) }.semantics { selected = on }.testTag("catalogConnectorScope_$i"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, color = if (on) c.bgPrimary else c.textPrimary, fontSize = 13.sp, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal, maxLines = 1,
+                    modifier = Modifier.clip(CircleShape).background(if (on) c.textPrimary else c.fillNeutral).padding(horizontal = 14.dp, vertical = 8.dp))
+            }
+        }
+    }
 }
 
 // MARK: - Commands
