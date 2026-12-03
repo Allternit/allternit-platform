@@ -300,7 +300,11 @@ internal fun AciMcpAppsView(host: AciHost) {
         scope.launch {
             val r = registry.runtimes.firstOrNull { it.id == e.runtimeId }
             if (r == null) model.notice = "This runtime isn't in the list anymore."
-            else ChatRuntime.startOn(r)?.let { check -> runtimeCheckMessage(r, check)?.let { model.notice = it } }
+            else {
+                val blocked = ChatRuntime.startOn(r)
+                if (blocked == null) ChatRuntime.onOpenCard?.invoke(r)
+                else runtimeCheckMessage(r, blocked)?.let { model.notice = it }
+            }
         }
     }
     LaunchedEffect(model.signIn) { model.signIn?.let { openExternal(context, it); model.signIn = null } }

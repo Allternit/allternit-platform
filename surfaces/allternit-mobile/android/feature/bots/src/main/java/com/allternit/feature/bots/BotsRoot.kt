@@ -102,6 +102,22 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import com.allternit.core.design.R as DesignR
 
+/**
+ * A launch-composer send aimed at a runtime ("To:" chip): the thread is created and opened first, then the open chat takes
+ * this request and routes it through [ChatViewModel.send] (its runtime-session path), so the bubble and the card appear.
+ */
+internal object PendingRuntimeSend {
+    var sessionId: String? = null
+    var request: ChatSendRequest? = null
+
+    fun take(sid: String): ChatSendRequest? {
+        val r = request
+        if (sessionId != sid || r == null) return null
+        sessionId = null; request = null
+        return r
+    }
+}
+
 /** What the composer slot gets from a Bots screen (iOS ComposerView with placeholderOverride / accentBorder). */
 data class BotComposerSpec(
     val placeholder: String,
@@ -637,10 +653,13 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                 is BotsResult.Ok -> u.value
                 is BotsResult.Failed -> { hint = u.message; prefill = text; restore = req.attachments; busy = false; return@launch }
             }
-            val bot = selected
+            val bot = selected ?: mainBot.takeIf { req.runtimeTargetId != null }
             if (bot != null) {
                 val sid = store.newThreadSession(bot, BotModeStore.projectTitle(text))
-                val sent = (sid as? BotsResult.Ok)?.let { BotsApi.sendUserMessage(it.value, text, refs) }
+                // A runtime target: open the thread and let its chat send into the runtime session (bubble + card), not a plain message.
+                val toRuntime = req.runtimeTargetId != null && sid is BotsResult.Ok
+                if (toRuntime) { PendingRuntimeSend.sessionId = (sid as BotsResult.Ok).value; PendingRuntimeSend.request = req.copy(text = text, attachments = emptyList()) }
+                val sent = if (toRuntime) sid else (sid as? BotsResult.Ok)?.let { BotsApi.sendUserMessage(it.value, text, refs) }
                 if (sid is BotsResult.Ok && sent is BotsResult.Ok) {
                     nav.open(BotRoute.Chat(bot.id, sid.value))
                     store.refreshThreads()

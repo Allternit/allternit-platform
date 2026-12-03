@@ -520,6 +520,32 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Apps > Runtimes open: starts (or brings back) the runtime's session on this chat with nothing sent, then reads the
+     * transcript back so the `runtime_card` anchor shows at once. A `connect`-state session shows its connect card.
+     */
+    fun openRuntimeCard(runtimeId: String, runtimeName: String?) {
+        if (isCreatingSession) return
+        isCreatingSession = true
+        scope.launch {
+            try {
+                val sid = try { ensureSessionId(null) } catch (e: Exception) {
+                    transientError = e.message ?: "Something went wrong. Try again."
+                    return@launch
+                }
+                val kind = if (sessionContext.agentId != null) "bot_thread" else "chat"
+                if (runtimeSessionsClient.start(runtimeId, com.allternit.feature.chat.runtimes.RuntimeSessionHost(sid, kind)) !is ApiResult.Ok) {
+                    transientError = "Couldn't reach ${runtimeName ?: "the runtime"}. Try again."
+                    return@launch
+                }
+                val m = backend.listMessages(sid)
+                if (m is ApiResult.Ok && currentSessionId == sid) messages = m.value.map(MessageRecord::fromWire)
+            } finally {
+                isCreatingSession = false
+            }
+        }
+    }
+
     fun send(request: ChatSendRequest) {
         // Contract E: the chip's target, else a bot thread on a non-Allternit runtime (no @ needed). Plain text only.
         val botRuntime = (sessionContext.botBrain?.get("runtime") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "allternit" }

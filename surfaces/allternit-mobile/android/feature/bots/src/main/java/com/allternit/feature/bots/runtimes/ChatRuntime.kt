@@ -69,6 +69,9 @@ object ChatRuntime {
     /** Starts a new chat on the runtime (shell: new session + open the chat page). */
     var onStart: ((RuntimeEntry) -> Unit)? = null
 
+    /** Apps > Runtimes: after [onStart], start the runtime's session in the new chat so its card shows at once. */
+    var onOpenCard: ((RuntimeEntry) -> Unit)? = null
+
     /** Opens the pair / computers screen. */
     var onPair: (() -> Unit)? = null
 

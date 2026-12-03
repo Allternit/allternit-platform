@@ -157,7 +157,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
         }
     }
     LaunchedEffect(bot.id, explicitSessionId, newThread) { if (!newThread) resolve() }
-    LaunchedEffect(sessionId) { sessionId?.let { vm.loadSession(it); docked = false } }
+    LaunchedEffect(sessionId) { sessionId?.let { vm.loadSession(it); docked = false; PendingRuntimeSend.take(it)?.let { req -> vm.send(req) } } }
     LaunchedEffect(vm.isStreaming) { if (vm.isStreaming) docked = true }
     LaunchedEffect(vm.transientError) {
         // A main chat that no longer loads: forget the pin so the next open makes a new one (iOS).

@@ -316,6 +316,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // the Code home, the tools and the terminal come from :feature:code.
     val codeStore = remember { com.allternit.feature.code.CodeStore(chatBackend) }
     var codeRoute by remember { mutableStateOf<com.allternit.feature.code.CodeRoute?>(null) }
+    // The terminal's "/" > Set up row opens Apps & Extensions; Back from there returns to the route it came from.
+    var codeReturnRoute by remember { mutableStateOf<com.allternit.feature.code.CodeRoute?>(null) }
     // A runtime card's `allternit://code/terminal/<id>` link: attach the Code terminal to that session and switch to Code.
     val openCodeTerminal: (String) -> Unit = { terminalId ->
         mode = ShellMode.Code
@@ -367,6 +369,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         openSession = { id -> codeRoute = null; openSessionId(id) },
         currentSessionId = { chat.currentSessionId },
         openConnections = {
+            codeReturnRoute = codeRoute
             codeRoute = null
             page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected))
         },
@@ -558,6 +561,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     remember { com.allternit.feature.office.OfficeFeature.install() }
     // Harness & Bots 2.0: the plain chat's Runtime chip and Connections > Runtimes start chats here.
     com.allternit.feature.bots.runtimes.ChatRuntime.onStart = { _ -> openSession(null) }
+    com.allternit.feature.bots.runtimes.ChatRuntime.onOpenCard = { r -> chat.openRuntimeCard(r.id, r.name) }
     com.allternit.feature.bots.runtimes.ChatRuntime.onPair = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) }
     com.allternit.feature.bots.runtimes.ChatRuntime.check = { r -> runtimeCheck(chatBackend, r) }
     com.allternit.feature.office.OfficeFeature.selectedModel = { models.selectedId to models.selected?.let { models.level(it) } }
@@ -637,7 +641,12 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         when {
             hubOpen -> hubOpen = false
             drawerOpen -> setDrawer(false)
-            else -> page = ShellPage.Home
+            else -> {
+                val fromSetUp = (page as? ShellPage.Section)?.row?.id == "connectors" && codeReturnRoute != null
+                page = ShellPage.Home
+                if (fromSetUp) codeRoute = codeReturnRoute
+                codeReturnRoute = null
+            }
         }
     }
 
