@@ -69,6 +69,7 @@ struct ChatView: View {
                 }
                 .padding(.trailing, 10)
             }
+            .modifier(RuntimeHeaderFill(model: runtimeLook))
             .popover(isPresented: $isChatMenuOpen, attachmentAnchor: .point(.leading), arrowEdge: .top) {
                 ChatMenuPopover(items: menuItems, onSelect: selectMenuItem, onClose: { isChatMenuOpen = false })
                     .presentationCompactAdaptation(.popover)

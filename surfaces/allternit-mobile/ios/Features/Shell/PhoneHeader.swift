@@ -23,6 +23,8 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
     /// A bot's colour on the Bots home: the bar shows its slice of the wash.
     @Environment(\.botTint) private var botTint
+    /// A runtime's screen fills the page: one background, no step (SessionRuntimeLook).
+    @Environment(\.phoneHeaderFill) private var headerFill
 
     var body: some View {
         // G1: one row. Menu left, wordmark/title left-aligned, the view's own
@@ -78,7 +80,9 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
         .frame(height: PhoneHeaderMetrics.barHeight)
         .padding(.horizontal, sectionStyle ? 12 : 6)
         .background {
-            if botTint != nil {
+            if let headerFill {
+                headerFill.ignoresSafeArea(edges: .top)
+            } else if botTint != nil {
                 BotWashedBackground().ignoresSafeArea(edges: .top)
             } else {
                 Color("BgPrimary").ignoresSafeArea(edges: .top)

@@ -331,7 +331,9 @@ struct CodeModeView: View {
         }
         .padding(.horizontal, 6)
         .frame(height: PhoneHeaderMetrics.barHeight)
-        .background((darkChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea(edges: .top))
+        .background(RuntimeLookFill(model: runtimeLook, enabled: inThread && !terminalLook) {
+            darkChrome ? TerminalPalette.background : Color("BgPrimary")
+        }.ignoresSafeArea(edges: .top))
         // Above the page so the button shadows fade out with no edge.
         .zIndex(1)
     }

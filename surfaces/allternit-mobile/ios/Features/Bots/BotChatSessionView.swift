@@ -111,11 +111,15 @@ struct BotChatSessionView: View {
             // bubbles, and the drawer while this chat is open. With a stage
             // background the screens above draw only the wash over it.
             .background {
-                if backdropVariant == "plain" {
-                    BotWashedBackground().ignoresSafeArea()
-                } else {
-                    StageBackdropView(variant: backdropVariant, colors: [colors.hex(for: bot)]).ignoresSafeArea()
+                // A runtime's screen: the header and the page share its colour.
+                RuntimeLookFill(model: runtimeLook, enabled: deckTab == .thread) {
+                    if backdropVariant == "plain" {
+                        BotWashedBackground()
+                    } else {
+                        StageBackdropView(variant: backdropVariant, colors: [colors.hex(for: bot)])
+                    }
                 }
+                .ignoresSafeArea()
             }
             .environment(\.botTint, colors.hex(for: bot))
             .claimsBotTint(bot.id)

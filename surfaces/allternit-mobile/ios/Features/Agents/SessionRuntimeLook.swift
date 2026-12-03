@@ -177,3 +177,47 @@ struct SessionRuntimeLook<Content: View>: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: tokens == nil)
     }
 }
+
+// MARK: - One background for the header and the runtime screen
+
+private struct PhoneHeaderFillKey: EnvironmentKey { static let defaultValue: Color? = nil }
+
+extension EnvironmentValues {
+    /// Set while a runtime's screen fills the page: the phone header paints this
+    /// colour instead of the app's, so the header and the page are one surface
+    /// (no line, no colour step between them).
+    var phoneHeaderFill: Color? {
+        get { self[PhoneHeaderFillKey.self] }
+        set { self[PhoneHeaderFillKey.self] = newValue }
+    }
+}
+
+extension SessionRuntimeLookModel {
+    /// The runtime screen's page colour, or nil while the Allternit view is on.
+    func pageFill(_ scheme: ColorScheme) -> Color? {
+        tokens.map { Color(hex: scheme == .dark ? $0.dark.bg : $0.light.bg) }
+    }
+}
+
+/// The runtime screen's page colour while the Runtime view is on, else `fallback`.
+struct RuntimeLookFill<Fallback: View>: View {
+    @ObservedObject var model: SessionRuntimeLookModel
+    var enabled: Bool = true
+    @ViewBuilder var fallback: () -> Fallback
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if enabled, let fill = model.pageFill(scheme) { fill } else { fallback() }
+    }
+}
+
+/// Gives the phone header the runtime screen's page colour while it shows.
+struct RuntimeHeaderFill: ViewModifier {
+    @ObservedObject var model: SessionRuntimeLookModel
+    var enabled: Bool = true
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content.environment(\.phoneHeaderFill, enabled ? model.pageFill(scheme) : nil)
+    }
+}
