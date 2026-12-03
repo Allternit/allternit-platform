@@ -138,7 +138,7 @@ private fun BarPill(model: BarViewModel) {
             .testTag("islandBar").semantics { contentDescription = BarWording.entry },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("A://", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.textPrimary, modifier = Modifier.padding(end = 8.dp))
+        com.allternit.core.design.AProtocolMark(height = 10.dp, ink = c.textPrimary, modifier = Modifier.padding(end = 8.dp))
         val intent = model.intent
         if (intent != null && model.step != BarViewModel.Step.Apps && model.step != BarViewModel.Step.Tools) {
             FlowRow(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {

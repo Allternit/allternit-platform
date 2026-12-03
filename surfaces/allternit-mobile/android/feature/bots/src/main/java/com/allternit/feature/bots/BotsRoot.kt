@@ -128,6 +128,8 @@ data class BotComposerSpec(
     val onTemplates: (() -> Unit)? = null,
     /** True while the composer has text (the Bots home gallery opens when typing starts). */
     val onTyping: ((Boolean) -> Unit)? = null,
+    /** Bots home: the + menu's Create a bot (null elsewhere hides the Bots group). */
+    val onCreateBot: (() -> Unit)? = null,
 )
 
 /**
@@ -159,6 +161,8 @@ class BotsHost(
     val mainBotPicker: (@Composable (onDismiss: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
     /** The account has no computer: the Bots home shows the one small chip above the composer; the composer draws no banner there. */
     val noComputer: () -> Boolean = { false },
+    /** Pages menu "Replay intro": the shell shows Bots mode's intro sheet again. */
+    val replayIntro: () -> Unit = {},
 )
 
 /**
@@ -348,7 +352,7 @@ internal class BotPauseModel(private val backend: ChatBackend) {
 enum class RosterLayout(val raw: String, val label: String) { List("list", "List"), Grid("grid", "Grid"), Deck("deck", "Deck") }
 
 /** Where the shell asks Bots mode to go on open (iOS BotModeStore.pendingOpenBotId / pendingRoute). */
-class BotsLaunch(val openBotId: String? = null, val route: BotRoute? = null, val projectId: String? = null, val openMain: Boolean = false, val openSessionId: String? = null, val resetRoot: Boolean = false)
+class BotsLaunch(val openBotId: String? = null, val route: BotRoute? = null, val projectId: String? = null, val openMain: Boolean = false, val openSessionId: String? = null, val resetRoot: Boolean = false, val createBot: Boolean = false)
 
 /**
  * Bots mode root (iOS BotsModeRootView): header "Bots" with search and the options sheet, the
@@ -365,9 +369,13 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     var optionsOpen by remember { mutableStateOf(false) }
     var threadsOpen by remember { mutableStateOf(false) }
     var newProjectOpen by remember { mutableStateOf(false) }
+    var projectsOpen by remember { mutableStateOf(false) }
+    // The drawer rail's "+" (and New pill > Create bot) asks the launchpad to open its new-bot sheet.
+    var createBotTick by remember { mutableStateOf(0) }
 
     LaunchedEffect(launch) {
-        if (launch.resetRoot) nav.reset()
+        if (launch.resetRoot || launch.createBot) nav.reset()
+        if (launch.createBot) createBotTick++
         launch.openBotId?.let { nav.reset(BotRoute.Chat(it, launch.openSessionId)) }
         launch.route?.let { nav.reset(it) }
         // allternit://call/main (iOS .callMain): the main bot's chat, or the bots list when there is none.
@@ -412,9 +420,27 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
                     ) { nav.open(BotRoute.Threads(null)) }
                     if (store.waitingCount > 0) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp)) { Dot(AllternitStatic.StatusWarning, 7.dp) }
                 }
+                // RAIL-SPEC section 5: Office, Pause/Resume all, Connections, Replay intro, Projects, Group chats, then the
+                // Android-only rows (Threads, Agent hub, Decisions, Agent activity, Team messages). Every row closes the menu first.
                 com.allternit.feature.artifacts.ModePagesButton(extra = { dismiss ->
+                    @Composable
+                    fun item(label: String, icon: Int, tag: String, onClick: () -> Unit) = androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(label, color = c.textPrimary, fontSize = 15.sp) },
+                        leadingIcon = { Icon(painterResource(icon), null, tint = c.textPrimary, modifier = Modifier.size(20.dp)) },
+                        onClick = { dismiss(); onClick() },
+                        modifier = Modifier.testTag(tag),
+                    )
+                    if (host.officeFloor != null) item("Office", com.allternit.core.design.R.drawable.ph_house, "botsMenuOffice") { nav.open(BotRoute.Office) }
+                    item(
+                        if (pause.paused) "Resume all bots" else "Pause all bots",
+                        if (pause.paused) DesignR.drawable.ph_play_fill else com.allternit.core.design.R.drawable.ph_stop_fill, "botsMenuPause",
+                    ) { scope.launch { pause.toggle() } }
+                    item("Connections", DesignR.drawable.ph_plugs_connected, "botsMenuConnections") { host.openConnections() }
+                    item("Replay intro", DesignR.drawable.ph_clock_counter_clockwise, "botsMenuReplayIntro") { host.replayIntro() }
+                    item("Projects", DesignR.drawable.ph_folder, "botsMenuProjects") { store.refreshProjects(); projectsOpen = true }
+                    item("Group chats", com.allternit.core.design.R.drawable.ph_chat_circle, "botsMenuGroups") { nav.open(BotRoute.Groups) }
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(if (store.waitingCount > 0) "Bots options · ${store.waitingCount} waiting" else "Bots options", color = c.textPrimary, fontSize = 15.sp) },
+                        text = { Text(if (store.waitingCount > 0) "More · ${store.waitingCount} waiting" else "More", color = c.textPrimary, fontSize = 15.sp) },
                         leadingIcon = { Icon(painterResource(DesignR.drawable.ph_sliders_horizontal), null, tint = c.textPrimary, modifier = Modifier.size(20.dp)) },
                         onClick = { dismiss(); optionsOpen = true },
                         modifier = Modifier.testTag("botsOptions"),
@@ -429,23 +455,18 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
                 actionTitle = "Sign in", onAction = host.openSignIn,
             ) { Icon(painterResource(com.allternit.core.design.R.drawable.ph_house), null, tint = c.accentPrimary, modifier = Modifier.size(28.dp)) }
         } else {
-            BotLaunchpad(host, store, nav, query, Modifier.weight(1f))
+            BotLaunchpad(host, store, nav, query, Modifier.weight(1f), createBotTick)
         }
     }
 
     if (optionsOpen) BotsOptionsSheet(
-        waiting = store.waitingCount, paused = pause.paused,
+        waiting = store.waitingCount,
         onDismiss = { optionsOpen = false },
         onThreads = { optionsOpen = false; threadsOpen = true },
-        onNewProject = { optionsOpen = false; newProjectOpen = true },
-        onOffice = if (host.officeFloor != null) ({ optionsOpen = false; nav.open(BotRoute.Office) }) else null,
         onHub = { optionsOpen = false; nav.open(BotRoute.Hub) },
         onDecisions = { optionsOpen = false; nav.open(BotRoute.Decisions) },
         onActivity = { optionsOpen = false; nav.open(BotRoute.Activity) },
         onTeamReplay = { optionsOpen = false; nav.open(BotRoute.TeamReplay) },
-        onGroups = { optionsOpen = false; nav.open(BotRoute.Groups) },
-        onTogglePause = { scope.launch { pause.toggle() } },
-        onConnections = { optionsOpen = false; host.openConnections() },
     )
     // SPEC batch 2 section 6: Bots New project is the regular New project sheet; the create call is BotsApi.createProject
     // (kind bot), and the project opens by its id.
@@ -457,6 +478,14 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
                 Result.success(Unit)
             }
             is BotsResult.Failed -> Result.failure(IllegalStateException(r.message))
+        }
+    }
+    if (projectsOpen) LibrarySheet(title = "Projects", testTag = "botsProjectsSheet", onDismiss = { projectsOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { projectsOpen = false }) {
+        RowGroup(Modifier.padding(vertical = 8.dp)) {
+            NavRow("New project", DesignR.drawable.ph_plus, null, "botsProjectsNew", last = store.projects.isEmpty()) { projectsOpen = false; newProjectOpen = true }
+            store.projects.forEachIndexed { i, p ->
+                NavRow(p.title, DesignR.drawable.ph_folder, null, "botsProject_${p.id}", last = i == store.projects.lastIndex) { projectsOpen = false; nav.open(BotRoute.Project(p)) }
+            }
         }
     }
     if (threadsOpen) LibrarySheet(title = "Threads", testTag = "botsThreadsSheet", onDismiss = { threadsOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { threadsOpen = false }) {
@@ -477,21 +506,16 @@ private fun PausedBanner() {
 /** iOS BotsOptionsPopover as a sheet (no menus): Threads, Agent hub, Decisions, Activity, Pause, Connections. */
 @Composable
 private fun BotsOptionsSheet(
-    waiting: Int, paused: Boolean, onDismiss: () -> Unit, onThreads: () -> Unit, onNewProject: () -> Unit, onOffice: (() -> Unit)?, onHub: () -> Unit, onDecisions: () -> Unit,
-    onActivity: () -> Unit, onTeamReplay: () -> Unit, onGroups: () -> Unit, onTogglePause: () -> Unit, onConnections: () -> Unit,
+    waiting: Int, onDismiss: () -> Unit, onThreads: () -> Unit, onHub: () -> Unit, onDecisions: () -> Unit,
+    onActivity: () -> Unit, onTeamReplay: () -> Unit,
 ) {
-    LibrarySheet(title = "Bots options", testTag = "botsOptionsSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
+    LibrarySheet(title = "More", testTag = "botsOptionsSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
         RowGroup(Modifier.padding(vertical = 8.dp)) {
-            NavRow("New project", DesignR.drawable.ph_plus, null, "botsOptionsNewProject", last = false, onClick = onNewProject)
             NavRow("Threads", com.allternit.core.design.R.drawable.ph_list, if (waiting > 0) "$waiting waiting" else null, "botsOptionsThreads", last = false, onClick = onThreads)
-            if (onOffice != null) NavRow("Office", com.allternit.core.design.R.drawable.ph_house, null, "botsOptionsOffice", last = false, onClick = onOffice)
             NavRow("Agent hub", com.allternit.core.design.R.drawable.ph_squares_four, null, "botsOptionsHub", last = false, onClick = onHub)
             NavRow("Decisions", com.allternit.core.design.R.drawable.ph_question, null, "botsOptionsDecisions", last = false, onClick = onDecisions)
             NavRow("Agent activity", com.allternit.core.design.R.drawable.ph_chat_circle, null, "botsOptionsActivity", last = false, onClick = onActivity)
-            NavRow("Team messages", com.allternit.core.design.R.drawable.ph_chat_circle, null, "botsOptionsTeamReplay", last = false, onClick = onTeamReplay)
-            NavRow("Group chats", com.allternit.core.design.R.drawable.ph_chat_circle, null, "botsOptionsGroups", last = false, onClick = onGroups)
-            NavRow(if (paused) "Resume all bots" else "Pause all bots", if (paused) DesignR.drawable.ph_play_fill else com.allternit.core.design.R.drawable.ph_stop_fill, null, "botsOptionsPause", last = false, onClick = onTogglePause)
-            NavRow("Connections", DesignR.drawable.ph_plugs_connected, null, "botsOptionsConnections", onClick = onConnections)
+            NavRow("Team messages", com.allternit.core.design.R.drawable.ph_chat_circle, null, "botsOptionsTeamReplay", onClick = onTeamReplay)
         }
         Gap(16.dp)
     }
@@ -504,7 +528,7 @@ private fun BotsOptionsSheet(
  * coordinates.
  */
 @Composable
-private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator, query: String, modifier: Modifier) {
+private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator, query: String, modifier: Modifier, createBotTick: Int = 0) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var selectedBotId by remember { mutableStateOf<String?>(null) }
@@ -528,6 +552,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     var galleryPinned by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) }
     var galleryTab by remember { mutableStateOf(GalleryTab.BotTemplates) }
+    var vendorOpen by remember { mutableStateOf(false) }
     // 75: the gallery closes by the Templates chip again or the visible close button; typing reopens it.
     var galleryHidden by remember { mutableStateOf(false) }
     // 77: a tapped bot template opens its detail card; a tapped team opens the team sheet.
@@ -540,6 +565,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     val appContext = LocalContext.current.applicationContext
 
     val bots = store.bots
+    LaunchedEffect(createBotTick) { if (createBotTick > 0) { newBotPicker = bots.isEmpty(); newBotOpen = true } }
     val mainBot = bots.firstOrNull { it.isMainBot }
     val mainName = mainBot?.displayName ?: "Gizzi"
     // 68: with no main-bot record after a good load, the 65 setup opens once on its own (Desktop BotModeRail.tsx:150-153).
@@ -676,6 +702,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                     botName = { id -> bots.firstOrNull { it.id == id }?.displayName },
                     onBotTemplate = { detailTemplate = it },
                     onTeam = { openTeam = it },
+                    onConnectedBot = { vendorOpen = true },
                     onClose = { galleryPinned = false; galleryHidden = true },
                     onRoutine = { r -> r.agentId?.let { nav.open(BotRoute.Chat(it, null)) } },
                 )
@@ -752,6 +779,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                     sendDisabled = busy, prefill = prefill, onPrefillConsumed = { prefill = null }, onSend = ::send,
                     onTemplates = { if (galleryOpen) { galleryPinned = false; galleryHidden = true } else { galleryHidden = false; galleryPinned = true } },
                     onTyping = { typing = it; if (it) galleryHidden = false },
+                    onCreateBot = { newBotPicker = bots.isEmpty(); newBotOpen = true },
                     restoreAttachments = restore, onAttachmentsRestored = { restore = null },
                 ),
             )
@@ -804,6 +832,12 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         BotTemplateDetailSheet(t, BundledTemplates.get(appContext).bots.firstOrNull { BundledTemplates.ID_PREFIX + it.id == t.id }, onDismiss = { detailTemplate = null }) { detailTemplate = null; createFromTemplate(t) }
     }
     openTeam?.let { t -> TeamTemplateSheet(t, BundledTemplates.get(appContext), remember(store) { TeamStarter { store.refreshAgents() } }, onDismiss = { openTeam = null }) }
+    // Bring a Connected bot: the same sheet the New bot form uses (BotForm VendorConnectSheet), opened from the gallery.
+    if (vendorOpen) VendorConnectSheet(offerMain = false, onDismiss = { vendorOpen = false }) { first, main ->
+        vendorOpen = false
+        scope.launch { store.refreshAll() }
+        (main ?: first)?.let { nav.open(BotRoute.Chat(it, null)) }
+    }
     if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }) { t -> templatesOpen = false; createFromTemplate(t) }
     accountPage?.let { b ->
         LibrarySheet(title = b.title, testTag = "botsAccountPage", onDismiss = { accountPage = null }, trailing = LibrarySheetAction("Done", bold = true) { accountPage = null }) {
@@ -980,17 +1014,20 @@ private fun BotsHomeGallery(
     botName: (String) -> String?,
     onBotTemplate: (AgentTemplate) -> Unit, onTeam: (TeamTemplate) -> Unit, onRoutine: (AutomationRoutine) -> Unit,
     showTabs: Boolean = true,
+    onConnectedBot: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     val bundled = BundledTemplates.cached()
-    data class Card(val key: String, val title: String, val sub: String, val chip: String?, val color: Color?, val team: Boolean, val onClick: () -> Unit)
+    data class Card(val key: String, val title: String, val sub: String, val chip: String?, val color: Color?, val team: Boolean, val onClick: () -> Unit, val icon: Int? = null)
     val cards = when (tab) {
         GalleryTab.BotTemplates -> botTemplates.map { t ->
             val b = bundled?.bots?.firstOrNull { BundledTemplates.ID_PREFIX + it.id == t.id }
             Card("t${t.id}", t.name, t.description, t.category?.takeIf { it.isNotBlank() }, b?.color?.let(::parseHex), false, { onBotTemplate(t) })
         }
-        GalleryTab.Marketplace -> teams.map { t -> Card("m${t.id}", t.title, "${t.botIds.size} bot${if (t.botIds.size == 1) "" else "s"} \u00B7 ${t.tagline}", null, null, true, { onTeam(t) }) }
+        GalleryTab.Marketplace -> listOfNotNull(
+            onConnectedBot?.let { Card("connected", "Add a connected bot", "Bring a bot from a product your computer is signed in to", null, null, false, it, DesignR.drawable.ph_plugs_connected) },
+        ) + teams.map { t -> Card("m${t.id}", t.title, "${t.botIds.size} bot${if (t.botIds.size == 1) "" else "s"} \u00B7 ${t.tagline}", null, null, true, { onTeam(t) }) }
         GalleryTab.Routines -> routines.map { r -> Card("r${r.id}", r.name, r.agentId?.let(botName) ?: "Routine", null, null, false, { onRoutine(r) }) }
     }
     Column(Modifier.fillMaxWidth().testTag("botsGallery").padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1010,7 +1047,7 @@ private fun BotsHomeGallery(
             contentAlignment = Alignment.Center,
           ) { Icon(painterResource(DesignR.drawable.ph_x), null, tint = c.textSecondary, modifier = Modifier.size(16.dp)) }
         } else Text("Start from a template", color = c.textTertiary, fontSize = 13.sp, modifier = Modifier.heightIn(min = 36.dp).wrapContentHeight(Alignment.CenterVertically))
-        if (cards.isEmpty()) Text(
+        if (cards.none { it.key != "connected" }) Text(
             when (tab) { GalleryTab.BotTemplates -> "No bot templates yet"; GalleryTab.Marketplace -> "No team templates yet"; GalleryTab.Routines -> "No routines are on yet" },
             color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 14.dp).testTag("botsGalleryEmpty"),
         )
@@ -1027,7 +1064,7 @@ private fun BotsHomeGallery(
                     ) {
                         Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(card.color ?: c.fillNeutral), contentAlignment = Alignment.Center) {
                             if (card.color != null) Text(card.title.take(1).uppercase(), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            else Icon(painterResource(if (card.team) DesignR.drawable.ph_users_three else DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
+                            else Icon(painterResource(card.icon ?: if (card.team) DesignR.drawable.ph_users_three else DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
                         }
                         Text(card.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (card.sub.isNotEmpty()) Text(card.sub, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

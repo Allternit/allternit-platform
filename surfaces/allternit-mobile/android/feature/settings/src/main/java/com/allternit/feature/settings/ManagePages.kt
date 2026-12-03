@@ -213,14 +213,15 @@ internal fun McpPage(host: SettingsHost, back: () -> Unit) {
 
 /** iOS WebhooksSettingsView: `GET webhook-triggers`, make one for a bot, see deliveries, delete. */
 @Composable
-internal fun WebhooksPage(host: SettingsHost, back: () -> Unit) {
+internal fun WebhooksPage(host: SettingsHost, back: () -> Unit, initial: JsonObject? = null, startCreating: Boolean = false) {
     val scope = rememberCoroutineScope()
     val (load, reload) = rememberLoad("webhooks") { Net.get("webhook-triggers").toLoad("load webhooks") }
     val (bots, _) = rememberLoad("webhook-bots") { Net.get("agents").toLoad("load your bots") }
-    var creating by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(startCreating) }
     var name by remember { mutableStateOf("") }
     var botId by remember { mutableStateOf<String?>(null) }
-    var selected by remember { mutableStateOf<JsonObject?>(null) }
+    // The Catalog's Webhooks tab opens one webhook straight away ([initial]); Back from it returns to the Catalog.
+    var selected by remember { mutableStateOf(initial) }
     var deliveries by remember { mutableStateOf<Load<JsonElement>>(Load.Loading) }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -228,7 +229,7 @@ internal fun WebhooksPage(host: SettingsHost, back: () -> Unit) {
     // Item 51 (11-30): the Catalog's capsule and top search on the list (the detail keeps the plain bar).
     val search = rememberPageSearch()
     SPage(
-        "Webhooks", tag = "settingsWebhooks", onBack = if (selected != null) ({ selected = null }) else back,
+        "Webhooks", tag = "settingsWebhooks", onBack = if (selected != null && initial == null) ({ selected = null }) else back,
         trailing = { if (selected == null) PageSearchCapsule(search, "Search webhooks", "webhooksSearch") },
         topSearch = if (selected == null) pageTopSearch(search, "Search webhooks", "webhooksSearchField") else null,
     ) {

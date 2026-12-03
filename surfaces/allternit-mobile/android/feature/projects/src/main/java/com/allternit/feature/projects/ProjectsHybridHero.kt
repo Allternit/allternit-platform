@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -61,7 +62,8 @@ import kotlinx.coroutines.launch
 import com.allternit.core.design.R as DesignR
 
 private val Ease = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
-private val Ideas = listOf("Launch the new pricing page by Friday", "Research local models for the phone app", "Client work: rebuild the booking site", "Build a weekly report bot")
+/** Three starter ideas under the empty field (web ProjectsStartHero IDEAS); a tap fills the name. */
+private val Ideas = listOf("Launch the new pricing page by Friday", "Rebuild the booking site for a client", "Research note-taking apps")
 private class Part(val name: String, val icon: Int, val empty: String)
 private val Parts = listOf(
     Part("Files", DesignR.drawable.ph_file, "No files yet"), Part("Chats", DesignR.drawable.ph_chats_circle, "No chats yet"),
@@ -97,22 +99,10 @@ internal fun ProjectsHybridHero(start: suspend (name: String, template: PadTempl
     val scope = rememberCoroutineScope()
     var live by remember { mutableStateOf(reduced) }
     LaunchedEffect(reduced) { if (!reduced) { delay(2400); live = true } else live = true }
+    // The field starts empty (no typed-out sample); only what the person types or picks creates a project.
     var own by remember { mutableStateOf<String?>(null) }
-    var typed by remember { mutableStateOf(if (reduced) Ideas[0] else "") }
-    val paused = !live || own != null
-    LaunchedEffect(reduced, paused) {
-        if (reduced) { typed = Ideas[0]; return@LaunchedEffect }
-        if (paused) return@LaunchedEffect
-        var idea = 0; var n = 0; var dir = 1
-        delay(700)
-        while (true) {
-            val s = Ideas[idea]; n += dir; typed = s.take(n)
-            var wait = if (dir == 1) 38L else 14L
-            if (dir == 1 && n >= s.length) { dir = -1; wait = 1800 } else if (dir == -1 && n <= 0) { dir = 1; idea = (idea + 1) % Ideas.size; wait = 350 }
-            delay(wait)
-        }
-    }
-    val name = own ?: typed
+    val name = own.orEmpty()
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     var chosen by remember { mutableStateOf<PadTemplate?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -152,46 +142,49 @@ internal fun ProjectsHybridHero(start: suspend (name: String, template: PadTempl
                         Text("One folder for its files, chats, tasks and artifacts.", color = c.textSecondary, fontSize = 12.5.sp)
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, c.borderStrong, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-                        BasicTextField(
-                            value = name, onValueChange = { own = it }, singleLine = true,
-                            textStyle = TextStyle(color = c.textPrimary, fontSize = 13.sp), cursorBrush = SolidColor(c.textPrimary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { go() }),
-                            modifier = Modifier.fillMaxWidth().testTag("projectsHeroInput").semantics { contentDescription = "Project name" },
-                        )
-                    }
-                    Box(
-                        Modifier.height(36.dp).clip(RoundedCornerShape(8.dp)).background(c.textPrimary).testTag("projectsHeroStart")
-                            .clickable(enabled = !busy, role = Role.Button, onClick = ::go).padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(if (busy) "Starting…" else "Start", color = c.bgPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
-                }
-                chosen?.let { Text("From the ${it.name} template", color = c.textTertiary, fontSize = 11.5.sp, modifier = Modifier.testTag("projectsHeroChosen")) }
-                error?.let { Text(it, color = com.allternit.core.design.AllternitStatic.StatusError, fontSize = 12.5.sp) }
-                // The preview: a folder tab that takes the typed name, then the four parts as rows (slide in, 0.4 s + 0.12 s each).
-                Column(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth(0.62f).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)).background(c.fillNeutral).padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(Modifier.size(9.dp).background(PolishGlass.Coral))
-                        Text(name.ifEmpty { " " } + if (reduced) "" else "|", color = c.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp, topEnd = 12.dp)).background(c.fillNeutral).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Parts.forEachIndexed { i, p ->
-                            val a = remember { Animatable(if (reduced) 1f else 0f) }
-                            LaunchedEffect(Unit) { if (!reduced) { delay(400L + i * 120L); a.animateTo(1f, tween(450, easing = Ease)) } }
-                            Row(
-                                Modifier.fillMaxWidth().alpha(a.value).offset(x = ((1f - a.value) * 24f).dp).clip(RoundedCornerShape(8.dp)).background(card)
-                                    .border(1.dp, c.borderSubtle, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(painterResource(p.icon), null, tint = c.textPrimary, modifier = Modifier.size(14.dp))
-                                Text(p.name, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text(p.empty, color = c.textTertiary, fontSize = 11.5.sp, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                // The field and Start, three idea chips under it, and the live folder beside them (web ProjectsStartHero).
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, c.borderStrong, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+                                if (name.isEmpty()) Text("Name your project", color = c.textTertiary, fontSize = 13.sp, maxLines = 1)
+                                BasicTextField(
+                                    value = name, onValueChange = { own = it }, singleLine = true,
+                                    textStyle = TextStyle(color = c.textPrimary, fontSize = 13.sp), cursorBrush = SolidColor(c.textPrimary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { go() }),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("projectsHeroInput").semantics { contentDescription = "Project name" },
+                                )
+                            }
+                            Box(
+                                Modifier.height(36.dp).clip(RoundedCornerShape(8.dp)).background(c.textPrimary).testTag("projectsHeroStart")
+                                    .clickable(enabled = !busy, role = Role.Button, onClick = ::go).padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) { Text(if (busy) "Starting…" else "Start", color = c.bgPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("projectsHeroIdeas")) {
+                            Ideas.forEach { idea ->
+                                Text(
+                                    idea, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.borderStrong, RoundedCornerShape(50))
+                                        .clickable(role = Role.Button, onClickLabel = "Use “$idea”") { own = idea; runCatching { focus.requestFocus() } }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
                             }
                         }
+                        chosen?.let { Text("From the ${it.name} template", color = c.textTertiary, fontSize = 11.5.sp, modifier = Modifier.testTag("projectsHeroChosen")) }
+                        error?.let { Text(it, color = com.allternit.core.design.AllternitStatic.StatusError, fontSize = 12.5.sp) }
+                    }
+                    // The folder this makes, named as you type.
+                    Column(
+                        Modifier.width(104.dp).clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(vertical = 10.dp, horizontal = 6.dp).testTag("projectsHeroFolder"),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val title = name.trim().ifEmpty { "Your project" }
+                        FolderCover(appearance = null, title = title, mode = ProjectMode.Chat, width = 80.dp, modifier = Modifier.semantics { contentDescription = "Folder preview: $title" })
+                        Text(
+                            if (name.isBlank()) "Your folder appears as you type" else "Files · Chats · Tasks · Artifacts",
+                            color = c.textTertiary, fontSize = 10.5.sp, lineHeight = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
                     }
                 }
             }
