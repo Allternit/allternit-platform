@@ -351,7 +351,7 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
         live.notice?.let { Text(it, color = AllternitStatic.StatusWarning, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("codeOverviewNotice")) }
         if (shown.isEmpty() && !computerSections) {
             EmptyState(
-                if (filter == null) "No threads yet" else "Nothing ${filter?.label?.lowercase()}",
+                if (filter == null) "No sessions yet" else "Nothing ${filter?.label?.lowercase()}",
                 "Start a thread from the composer and it appears here.",
                 art = EmptyArtKind.Envelope,
             )
@@ -374,11 +374,11 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
                     item(key = "computer-label") { SectionLabel("On your computer") }
                     overviewCells(layout, external, { "live-${it.sessionId}" }) { s, cell -> OnYourComputerRow(s, live, openTerminal, layout = com.allternit.core.design.SessionCardLayout.valueOf(cell.name)) }
                 }
-                if (computerSections) item(key = "threads-label") { SectionLabel("Threads") }
+                if (computerSections) item(key = "threads-label") { SectionLabel("Sessions") }
                 if (shown.isEmpty()) {
                     item(key = "threads-empty") {
                         InlineEmpty(
-                            if (filter == null) "No threads yet. Start one from the composer." else "Nothing ${filter?.label?.lowercase()}",
+                            if (filter == null) "No sessions yet. Start one from the composer." else "Nothing ${filter?.label?.lowercase()}",
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("codeOverviewNoThreads"),
                             art = EmptyArtKind.Envelope,
                         )

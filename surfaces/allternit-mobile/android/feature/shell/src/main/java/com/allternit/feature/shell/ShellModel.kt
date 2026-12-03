@@ -201,8 +201,8 @@ internal fun AgentSession.belongs(mode: ShellMode): Boolean {
     val surface = originSurface
     return when (mode) {
         ShellMode.Bots -> agentId != null
-        // Code and terminal sessions show in Recents in every mode, beside chats (web filterRailRecents).
-        ShellMode.Home -> agentId == null && (surface == "chat" || surface == "cowork" || surface.isEmpty() || surface == "code" || isTerminal)
+        // Code and terminal sessions belong to Code mode's Recents only (web filterRailRecents, Eoj 12-03).
+        ShellMode.Home -> agentId == null && !isTerminal && (surface == "chat" || surface == "cowork" || surface.isEmpty())
         ShellMode.Code -> agentId == null && (surface == "code" || isTerminal)
         ShellMode.Aci -> agentId == null && surface == "browser"
     }
