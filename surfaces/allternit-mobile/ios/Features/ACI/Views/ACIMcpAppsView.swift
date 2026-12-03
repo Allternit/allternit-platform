@@ -409,6 +409,7 @@ struct ACIMcpAppsView: View {
             logo: {
                 ZStack {
                     McpAppTint.color(for: app.name)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     AppLogoView(id: app.logoKey ?? app.appId, name: app.name, url: app.url, size: 76)
                         .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
                 }
@@ -727,6 +728,16 @@ final class ACIMcpAppsModel: ObservableObject {
         }
         installedIds = ids
         loaded = true
+        #if DEBUG
+        // `-mcp-sample-apps` (DEBUG only): sample installed apps for screenshots.
+        if launchArgumentEnabled("mcp-sample-apps") {
+            failure = nil
+            apps = [("Linear", "linear"), ("Notion", "notion"), ("Asana", "asana"), ("Figma", "figma")].map {
+                InstalledApp(appId: "mcp:\($0.1)", connectorId: $0.1, name: $0.0, url: nil, connected: true, logoKey: $0.1,
+                             description: "Sample app for screenshots.")
+            }
+        }
+        #endif
     }
 
     private static func isCancelled(_ error: Error?) -> Bool {

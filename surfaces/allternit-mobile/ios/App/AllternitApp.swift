@@ -293,6 +293,7 @@ struct AllternitApp: App {
             || launchArgumentEnabled("open-customize")
             || launchArgumentEnabled("customize-mcp-apps")
             || launchArgumentEnabled("open-mcp-maker")
+            || launchArgumentEnabled("mcp-sample-apps")
             || launchArgumentValue("customize-tab") != nil
             || launchArgumentEnabled("brain-spike-auto")
             || launchArgumentEnabled("chat")

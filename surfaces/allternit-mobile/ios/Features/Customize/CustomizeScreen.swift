@@ -65,7 +65,6 @@ struct CustomizeScreen: View {
     @State private var pinnedPick = false
     /// Bumped to scroll back to the tab row's rest spot.
     @State private var pinJump = 0
-    @State private var dockSlack: CGFloat = 0
     /// Connectors: All · Sign in · Runs on your computer (F).
     @State private var connectorChip: ConnectorChip = .all
     @State private var localServers: [McpServer]? = nil
@@ -197,9 +196,9 @@ struct CustomizeScreen: View {
                                     .pinnedRowHeader()
                             }
                         }
-                        .onPinnedRowChange($tabsPinned, dockSlack: $dockSlack)
+                        .onPinnedRowChange($tabsPinned)
                         .onChange(of: pinJump) { _, _ in
-                            proxy.scrollTo(Self.tabsAnchor, anchor: PinnedRow.jumpAnchor(slack: dockSlack))
+                            proxy.scrollTo(Self.tabsAnchor, anchor: PinnedRow.jumpAnchor)
                         }
                         #if DEBUG
                         // `-customize-pin-demo` (DEBUG only): scroll down so the

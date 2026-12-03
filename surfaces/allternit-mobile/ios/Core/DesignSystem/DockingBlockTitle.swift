@@ -1201,19 +1201,15 @@ extension View {
     }
 
     /// Reports whether the row is pinned (the header drawn below its rest spot).
-    /// `dockSlack` is how many points past the rest spot the page must scroll
-    /// for the title to finish docking (0 once the rest spot is far enough down).
-    func onPinnedRowChange(_ pinned: Binding<Bool>, dockSlack: Binding<CGFloat>? = nil) -> some View {
-        modifier(PinnedRowWatch(pinned: pinned, dockSlack: dockSlack))
+    func onPinnedRowChange(_ pinned: Binding<Bool>) -> some View {
+        modifier(PinnedRowWatch(pinned: pinned))
     }
 }
 
 private struct PinnedRowWatch: ViewModifier {
     @Binding var pinned: Bool
-    var dockSlack: Binding<CGFloat>?
     @State private var rest: CGFloat?
     @State private var header: CGFloat?
-    @State private var restMax: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
@@ -1225,13 +1221,6 @@ private struct PinnedRowWatch: ViewModifier {
         guard let rest, let header else { return }
         let now = header > rest + 1
         if now != pinned { pinned = now }
-        restMax = max(restMax, rest)
-        // Pinned: the header sits on the pin line, so rest spot above the
-        // page's top = restMax - header; the title needs `dock` of scroll.
-        if now, let dockSlack {
-            let slack = max(0, PolishTokens.dock - (restMax - header))
-            if abs(dockSlack.wrappedValue - slack) > 0.5 { dockSlack.wrappedValue = slack }
-        }
     }
 }
 
@@ -1239,11 +1228,9 @@ private struct PinnedRowWatch: ViewModifier {
 /// when that tab is short (a page's worth; the docking room covers the rest).
 enum PinnedRow {
     static let pickedMinHeight: CGFloat = 900
-}
-
-extension PinnedRow {
-    /// Scroll to the rest spot, plus what the title still needs to finish docking.
-    static func jumpAnchor(slack: CGFloat) -> UnitPoint {
-        UnitPoint(x: 0, y: -slack / max(1, UIScreen.main.bounds.height))
+    /// Scroll past the row's rest spot so the title finishes docking (the dock
+    /// distance less what the pinned row already scrolled), as a UnitPoint.
+    @MainActor static var jumpAnchor: UnitPoint {
+        UnitPoint(x: 0, y: -150 / max(1, UIScreen.main.bounds.height))
     }
 }

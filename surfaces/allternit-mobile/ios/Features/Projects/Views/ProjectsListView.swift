@@ -36,7 +36,6 @@ struct ProjectsListView: View {
     @State private var sharedSummary: SharedProjectSummary? = nil
     /// The scope row is pinned under the docked title; a pick there keeps room to stay pinned.
     @State private var scopePinned = false
-    @State private var dockSlack: CGFloat = 0
     @State private var pinnedPick = false
     @State private var showArchived = false
     @State private var detailProject: CoworkProject? = nil
@@ -418,13 +417,13 @@ struct ProjectsListView: View {
                     .pinnedRowHeader()
             }
         }
-        .onPinnedRowChange($scopePinned, dockSlack: $dockSlack)
+        .onPinnedRowChange($scopePinned)
         .onChange(of: scope) { _, _ in
             pinnedPick = scopePinned
             if scopePinned {
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(120))
-                    proxy.scrollTo(Self.scopeAnchor, anchor: PinnedRow.jumpAnchor(slack: dockSlack))
+                    proxy.scrollTo(Self.scopeAnchor, anchor: PinnedRow.jumpAnchor)
                 }
             }
         }
