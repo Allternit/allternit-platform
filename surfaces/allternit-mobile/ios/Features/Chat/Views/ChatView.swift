@@ -1015,8 +1015,11 @@ struct ChatContentView: View {
                 viewModel.stopStreaming()
             },
             onVoiceMode: {
+                // Same as Desktop (Eoj 12-03): in Chat the dark call button starts the
+                // full-screen call; a bot thread keeps its inline call, as Bot mode does there.
                 voiceHost.start(chat: viewModel, runtimeModelId: modelStore.selectedModelId,
-                                effort: modelStore.effortForSend, bot: chatBot, presentation: .bar)
+                                effort: modelStore.effortForSend, bot: chatBot,
+                                presentation: chatBot == nil ? .full : .bar)
             },
             onAgentModeChanged: { isOn in
                 if isOn, viewModel.currentSessionId == nil, viewModel.messages.isEmpty {
