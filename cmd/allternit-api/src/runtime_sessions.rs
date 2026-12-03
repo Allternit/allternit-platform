@@ -19,9 +19,10 @@
 //!   `{type: "runtime_card", runtimeSessionId, anchoredAt, anchorSeq}` in the
 //!   host bag's `runtimeCards` array: one per (host, runtime session). A
 //!   bring-back moves it (the old entry is removed, the new one goes at the
-//!   end) and bumps the session's `anchorSeq`. Hosts read the bag from the
-//!   session's `metadata`, place each part by `anchoredAt` among the
-//!   messages, and expand it into the `mcp-app` part of contract §C.
+//!   end) and bumps the session's `anchorSeq`. `GET /agent-sessions/:id/messages`
+//!   merges each anchor into the message list (`merge_runtime_cards`), so
+//!   clients read `runtime_card` parts there, never the metadata, and expand
+//!   them into the `mcp-app` part of contract §C.
 //! * **Refusals → connect.** The 422/409 refusals a plain runtime chat gets at
 //!   create (`bot_brain::plain_session_runtime`) become card state `connect`
 //!   with HTTP 200 and a `reason`. `no_computer` is set by the cloud side
