@@ -19,7 +19,9 @@ import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.height
 import androidx.glance.layout.padding
+import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -64,7 +66,12 @@ private fun BarWidgetBody(on: Boolean, jobTitle: String?, stateLine: String?) {
             .clickable(actionStartActivity(intent)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("A://TERNIT", style = TextStyle(color = ColorProvider(Secondary), fontSize = 9.sp, fontWeight = FontWeight.Bold))
+        // The pixel A://TERNIT wordmark as a vector (Glance cannot draw a Canvas), never typed out.
+        androidx.glance.Image(
+            provider = androidx.glance.ImageProvider(R.drawable.widget_wordmark),
+            contentDescription = "Allternit",
+            modifier = GlanceModifier.height(10.dp).width(102.dp),
+        )
         if (on && stateLine != null) {
             Text(jobTitle ?: BarWording.entry, style = TextStyle(color = ColorProvider(Primary), fontSize = 13.sp, fontWeight = FontWeight.Medium), maxLines = 1)
             Text(stateLine, style = TextStyle(color = ColorProvider(Secondary), fontSize = 11.sp), maxLines = 2)

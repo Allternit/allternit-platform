@@ -392,7 +392,7 @@ internal fun MeetFirstJobVisual(main: @Composable () -> Unit, other: (@Composabl
                 other()
             }
         }
-        Text(caption, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.ink, textAlign = TextAlign.Center)
+        com.allternit.core.design.BotNameText(caption, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.ink, textAlign = TextAlign.Center)
         if (expect != null) {
             Text(
                 androidx.compose.ui.text.buildAnnotatedString {
