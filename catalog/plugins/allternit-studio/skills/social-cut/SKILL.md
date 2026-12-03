@@ -60,3 +60,32 @@ you produced cut files or only a cut list.
 - Are timestamps in order and within the source length?
 - Are captions accurate against the transcript?
 - Is permission to post confirmed?
+
+## Edge cases
+
+- Source has overlapping speakers: avoid cuts that start or end mid-interruption.
+- Audio quality is poor: say so and plan captions as essential, not optional.
+- Clip needs context to make sense: add a 1-line on-screen setup instead of trimming harder.
+- Platform limits unknown: see references/formats.md and check the current platform specs before delivery.
+
+## Quality checks
+
+- Captions appear within 0.2 seconds of the spoken word and stay up at least 1 second.
+- Caption text is at least 40 px tall on a 1080 x 1920 frame and readable on a phone.
+- Key text and faces stay inside the safe area (see references/formats.md).
+- First frame has a hook; the last frame does not cut mid-word.
+
+## Standing rules
+
+- Never imitate a real person's voice or likeness without documented permission on file.
+- Never use copyrighted music, logos or footage the person has not supplied or confirmed rights to.
+- Never promise or guarantee reach, views, rankings or sales.
+- Generate images or video only when the person asks and a generation tool is connected. Otherwise stop at the written plan and say so.
+
+## Worked example
+
+See [references/example.md](references/example.md). Northwind Bakery spring launch: a 9:16 cut list with captions.
+
+## Platform formats
+
+See [references/formats.md](references/formats.md) for aspect ratios, safe areas and length norms. Check current platform specs before delivery.

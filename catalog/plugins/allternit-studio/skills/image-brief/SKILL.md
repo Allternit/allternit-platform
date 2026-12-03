@@ -64,3 +64,28 @@ two variations that change one thing each (angle, mood, or palette).
 - Is every requirement from the person present?
 - Are the ratio and the empty space for text stated?
 - Did you say what the user needs (a connected tool or the app's generator)?
+
+## Edge cases
+
+- Subject is a real person: ask for permission and a supplied photo. Do not write a prompt that recreates their face.
+- Request names a living artist's style: describe the qualities (line, palette, texture) instead of the name.
+- Image needs readable text: keep it to 1 to 4 words and plan to add text in layout, since generators often misspell.
+- No brand kit: ask for colours and mood first, or note the brief is generic.
+
+## Quality checks
+
+- Does the brief state subject, setting, light, framing, palette, aspect ratio and what to avoid?
+- Is there clear empty space where a headline will sit?
+- Would the image still read at phone size, about 360 px wide?
+- No logos or trademarked characters unless the person supplied them with rights.
+
+## Standing rules
+
+- Never imitate a real person's voice or likeness without documented permission on file.
+- Never use copyrighted music, logos or footage the person has not supplied or confirmed rights to.
+- Never promise or guarantee reach, views, rankings or sales.
+- Generate images or video only when the person asks and a generation tool is connected. Otherwise stop at the written plan and say so.
+
+## Worked example
+
+See [references/example.md](references/example.md). Northwind Bakery spring launch: one hero image brief.

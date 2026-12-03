@@ -59,3 +59,28 @@ missing.
 - Does the total of scene durations match the length?
 - Is the last scene a clear takeaway or next step?
 - Is a still or reduced-motion version included?
+
+## Edge cases
+
+- Script runs over 30 seconds: split into two pieces or cut a beat. Do not speed up the voiceover to fit.
+- No voiceover available: plan on-screen text with 2 seconds minimum per short line, and say narration is optional.
+- Complex process: limit to 5 beats. One idea per beat.
+- Voice requested in a real person's style: decline and offer a stock or synthetic voice that is not modelled on them.
+
+## Quality checks
+
+- Reading speed: on-screen text stays up long enough to read aloud twice at a normal pace.
+- Captions sit inside safe areas and contrast with the background at phone size.
+- Music, if any, is supplied or licensed. Otherwise leave it silent or use a licence-free track the person names.
+- Every beat has a duration and the durations add up to the target length.
+
+## Standing rules
+
+- Never imitate a real person's voice or likeness without documented permission on file.
+- Never use copyrighted music, logos or footage the person has not supplied or confirmed rights to.
+- Never promise or guarantee reach, views, rankings or sales.
+- Generate images or video only when the person asks and a generation tool is connected. Otherwise stop at the written plan and say so.
+
+## Worked example
+
+See [references/example.md](references/example.md). Northwind Bakery spring launch: a 30-second explainer beat sheet.

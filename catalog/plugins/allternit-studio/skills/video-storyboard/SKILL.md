@@ -61,3 +61,32 @@ applies. Do not claim a video was made when only a plan exists.
 - Can every voice-over line be spoken within its shot?
 - Is every needed asset listed, and is each marked have or needed?
 - Is there a clear call to action in the last shot?
+
+## Edge cases
+
+- Video longer than 3 minutes: storyboard in chapters and confirm each before detailing the next.
+- No footage and no budget: plan around screen capture, stills with motion, or text on colour.
+- Shots need real people: mark them as "needs release signed" and list who.
+- Format not stated: ask, or plan 16:9 first and list the 9:16 re-crop separately (see references/formats.md).
+
+## Quality checks
+
+- Each shot has a number, duration, framing, action, audio and on-screen text.
+- Durations add up to the target length within 2 seconds.
+- Text stays inside safe areas, and any text is legible at phone size.
+- Every asset in the list is supplied, licensed or marked to be created.
+
+## Standing rules
+
+- Never imitate a real person's voice or likeness without documented permission on file.
+- Never use copyrighted music, logos or footage the person has not supplied or confirmed rights to.
+- Never promise or guarantee reach, views, rankings or sales.
+- Generate images or video only when the person asks and a generation tool is connected. Otherwise stop at the written plan and say so.
+
+## Worked example
+
+See [references/example.md](references/example.md). Northwind Bakery spring launch: a storyboard table.
+
+## Platform formats
+
+See [references/formats.md](references/formats.md) for aspect ratios, safe areas and length norms. Check current platform specs before delivery.

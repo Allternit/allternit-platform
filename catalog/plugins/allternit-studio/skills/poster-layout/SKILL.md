@@ -62,3 +62,28 @@ that changes the dominant element.
 - Squint test: is the title still the first thing seen?
 - Is every word of text correct against what the person gave?
 - Is anything cut off, too close to the edge, or low in contrast?
+
+## Edge cases
+
+- Print size not given: ask for it and the bleed. Default to A3 or 11x17 in for posters and say so.
+- Too much copy: move detail to a QR code or link line, and keep the poster to headline, date, place and one action.
+- Photo supplied is low resolution: warn that 150 dpi at final size is the practical floor and ask for a larger file.
+- Event details unconfirmed: mark them TBC rather than guessing a date or price.
+
+## Quality checks
+
+- Keep text 5 mm (about 0.2 in) inside the trim, and extend backgrounds 3 mm past it for bleed.
+- Squint test: the headline is still the first thing read from 2 m away.
+- Contrast of every text and background pair is at least 4.5:1.
+- Smallest text is 9 pt or larger for print; check it at phone size if shared on social.
+
+## Standing rules
+
+- Never imitate a real person's voice or likeness without documented permission on file.
+- Never use copyrighted music, logos or footage the person has not supplied or confirmed rights to.
+- Never promise or guarantee reach, views, rankings or sales.
+- Generate images or video only when the person asks and a generation tool is connected. Otherwise stop at the written plan and say so.
+
+## Worked example
+
+See [references/example.md](references/example.md). Northwind Bakery spring launch: an A3 poster grid spec.

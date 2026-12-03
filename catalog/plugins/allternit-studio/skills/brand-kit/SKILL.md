@@ -60,3 +60,27 @@ open questions the person must settle.
 - Fonts have fallbacks and a licence note.
 - The voice section has real examples, not only adjectives.
 - Open questions are listed at the end.
+
+## Edge cases
+
+- No logo supplied: describe the wordmark in text and ask for the file. Do not draw one and present it as final.
+- Two conflicting palettes in existing material: list both, ask which is current, and note the other as legacy.
+- Fonts with no web or print licence: name a free substitute and mark it as a stand-in.
+- Brand is brand new: offer two directions, not five, and say what each trades off.
+
+## Quality checks
+
+- Text and background pairs meet a contrast ratio of at least 4.5:1 (3:1 for large text). State the pair and the ratio.
+- Check the kit at phone size: body text at 16 px or larger, logo still readable at 48 px wide.
+- Every colour has a role (background, text, accent, warning), not just a hex code.
+
+## Standing rules
+
+- Never imitate a real person's voice or likeness without documented permission on file.
+- Never use copyrighted music, logos or footage the person has not supplied or confirmed rights to.
+- Never promise or guarantee reach, views, rankings or sales.
+- Generate images or video only when the person asks and a generation tool is connected. Otherwise stop at the written plan and say so.
+
+## Worked example
+
+See [references/example.md](references/example.md). Northwind Bakery spring launch: a one-page brand kit sheet.
