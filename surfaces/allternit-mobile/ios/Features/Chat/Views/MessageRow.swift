@@ -253,7 +253,7 @@ struct MessageRow: View {
                                     .foregroundColor(Color("TextSecondary"))
                             }
                         }
-                        if (!message.content.isEmpty || message.error == nil) && !holdsBubble {
+                        if (!message.content.isEmpty || message.error == nil) && !holdsBubble && !message.isRuntimeCardOnly {
                             bubble
                         }
                         if run.status.isActive, run.step > 0 {
@@ -274,7 +274,7 @@ struct MessageRow: View {
                             .buttonStyle(.plain)
                         }
                     }
-                } else if (!message.content.isEmpty || message.error == nil) && !holdsBubble {
+                } else if (!message.content.isEmpty || message.error == nil) && !holdsBubble && !message.isRuntimeCardOnly {
                     bubble
                 }
 
@@ -337,7 +337,7 @@ struct MessageRow: View {
                 // Phase 8 action bar (Claude parity): copy / share / speak /
                 // 👍 / 👎 / retry under completed assistant replies. Hidden
                 // while streaming and on error cards (the card owns retry).
-                if message.role == "assistant", !message.isStreaming, message.error == nil {
+                if message.role == "assistant", !message.isStreaming, message.error == nil, !message.isRuntimeCardOnly {
                     MessageActionBar(
                         message: message,
                         isLastAssistant: isLastAssistant,
@@ -1414,5 +1414,13 @@ private struct McpTasksSection: View {
             guard let taskId = form.taskId else { return true }
             return store.tasks[taskId] == nil
         }
+    }
+}
+
+extension MessageRecord {
+    /// The server's synthetic runtime-card message: empty content, only runtime_card parts.
+    /// It renders the card alone: no bubble, no copy/share/speak/thumbs/retry actions.
+    var isRuntimeCardOnly: Bool {
+        content.isEmpty && !runtimeCards.isEmpty && toolCalls.isEmpty && reasoning.isEmpty
     }
 }

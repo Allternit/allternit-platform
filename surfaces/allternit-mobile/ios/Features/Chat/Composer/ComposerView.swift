@@ -216,8 +216,13 @@ struct ComposerView: View {
         SFSpeechRecognizer()?.isAvailable ?? false
     }
 
+    /// A runtime "To:" chip sends text only: files already staged block send (never dropped) until removed or the chip is cleared.
+    private var runtimeFilesBlocked: Bool {
+        runtimeTargetStore.target != nil && !isTerminal && !attachmentStore.attachments.isEmpty
+    }
+
     private var canSend: Bool {
-        hasDraft && !isSendDisabled && !isUsageLocked
+        hasDraft && !isSendDisabled && !isUsageLocked && !runtimeFilesBlocked
     }
 
     /// Launch screen: rotating suggestions (web useRotatingPlaceholder);
@@ -275,7 +280,16 @@ struct ComposerView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 6)
+                .padding(.bottom, runtimeFilesBlocked ? 2 : 6)
+                if runtimeFilesBlocked {
+                    Text(RuntimeTextOnly.hint)
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 6)
+                        .accessibilityIdentifier("composerRuntimeTextOnly")
+                }
             }
 
             // The computer chip (C4): no computer, can't reach it, waking, or a
@@ -2213,6 +2227,11 @@ struct AtMentionPicker: View {
 
 
 // MARK: - Sticky "To:" runtime target (contract E)
+
+/// Shown while a "To:" runtime chip is set and files are (or would be) attached. Same words as web and Android.
+enum RuntimeTextOnly {
+    static let hint = "Runtimes take text only. Clear To: to attach files"
+}
 
 struct RuntimeTarget: Equatable, Sendable {
     let id: String

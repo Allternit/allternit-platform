@@ -43,6 +43,7 @@ struct ComposerPlusSheet: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var startStore = SessionStartStore.shared
     @ObservedObject private var chatRuntime = ChatRuntimeStore.shared
+    @ObservedObject private var runtimeTargetStore = RuntimeTargetStore.shared
     @AppStorage(WaitingGamesStore.enabledKey) private var waitingGamesOn = true
     @State private var otherFolderPath = ""
     @State private var isTypingFolder = false
@@ -316,6 +317,8 @@ struct ComposerPlusSheet: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("plusSheetPhotos")
+                        .disabled(attachBlocked)
+                        .opacity(attachBlocked ? 0.4 : 1)
                     }
                 }
             }
@@ -325,11 +328,16 @@ struct ComposerPlusSheet: View {
         .padding(.bottom, 6)
     }
 
+    /// A runtime "To:" chip is set: runtimes take text only, so every attach control is off.
+    private var attachBlocked: Bool { runtimeTargetStore.target != nil }
+
     // MARK: - Root
 
     private var rootPage: some View {
         VStack(alignment: .leading, spacing: 12) {
             RecentPhotosStrip(loader: recentPhotos, onPick: stageRecentPhoto, onOpenLibrary: photosTapped)
+                .disabled(attachBlocked)
+                .opacity(attachBlocked ? 0.4 : 1)
 
             if let pickerError {
                 FriendlyInlineStateView(
@@ -341,19 +349,30 @@ struct ComposerPlusSheet: View {
             }
 
             PlusGroupHeader(title: "ADD")
+            if attachBlocked {
+                Text(RuntimeTextOnly.hint)
+                    .font(.system(size: 12))
+                    .foregroundColor(Color("TextSecondary"))
+                    .padding(.horizontal, 4)
+                    .accessibilityIdentifier("plusSheetAttachBlocked")
+            }
             PlusGroup {
                 PlusRow(icon: "camera", title: "Camera", testId: "plusSheetCamera") { cameraTapped() }
+                    .disabled(attachBlocked).opacity(attachBlocked ? 0.4 : 1)
                 PlusDivider()
                 PlusRow(icon: "doc.badge.plus", title: "Add files", testId: "plusSheetAddFiles") { isFilePickerPresented = true }
+                    .disabled(attachBlocked).opacity(attachBlocked ? 0.4 : 1)
                 PlusDivider()
                 PlusRow(icon: "link", title: "GitHub link", isActive: isGitHubInputVisible, testId: "plusSheetGithub") {
                     withAnimation(Motion.pick(Motion.deck, reduced: reduceMotion)) { isGitHubInputVisible.toggle() }
                 }
+                .disabled(attachBlocked).opacity(attachBlocked ? 0.4 : 1)
                 if isGitHubInputVisible {
                     githubField
                 }
                 PlusDivider()
                 PlusRow(icon: "scribble.variable", title: "Sketch") { isSketchPresented = true }
+                    .disabled(attachBlocked).opacity(attachBlocked ? 0.4 : 1)
                 if waitingGamesOn {
                     PlusDivider()
                     // The composer's gamepad button moved here (night N20).
