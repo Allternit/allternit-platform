@@ -37,7 +37,6 @@ import com.allternit.core.design.R as DesignR
  *  | Code  | code-artifacts | rail "artifacts-library"                                                  |
  *  | Code  | code-automation| rail "code-automations" (AutomationRoot)                                  |
  *  | ACI   | computers      | rail "computers" (AciRoot, AciTab.Computers)                              |
- *  | ACI   | mcp-apps       | rail "mcp-apps" (AciTab.Apps)                                             |
  *  | ACI   | extensions     | rail "browser-extensions" (AciTab.Extensions)                             |
  *  | ACI   | teach          | rail "site-apis" (AciNav.openTeach)                                       |
  *
@@ -99,7 +98,6 @@ internal object ModeHubSpec {
     )
     private val aci = listOf(
         HubSection("computers", "Computers", "Computers", DesignR.drawable.ph_desktop, HubTarget.Rail("computers"), "All computers"),
-        HubSection("mcp-apps", "MCP Apps", "Apps", DesignR.drawable.ph_squares_four, HubTarget.Rail("mcp-apps"), "All apps"),
         HubSection("extensions", "ACI Extensions", "Extensions", DesignR.drawable.ph_puzzle_piece, HubTarget.Rail("browser-extensions"), "All extensions"),
         HubSection("teach", "Teach", "Teach", DesignR.drawable.ph_record_fill, HubTarget.Rail("site-apis"), "Open Teach"),
     )

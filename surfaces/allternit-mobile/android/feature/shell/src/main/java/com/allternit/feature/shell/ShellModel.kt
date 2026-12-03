@@ -109,9 +109,9 @@ internal fun railRows(mode: ShellMode): List<RailRow> {
             RailRow("code-automations", "Automation Tasks", com.allternit.core.design.R.drawable.ph_clock),
         )
         ShellMode.Aci -> listOf(
-            RailRow("mcp-apps", "MCP Apps", DesignR.drawable.ph_plugs_connected),
-            RailRow("browser-extensions", "ACI Extensions", DesignR.drawable.ph_puzzle_piece),
+            // Web phone parity (7f6f3cba8): ACI pages are Computers, Extensions, Teach. MCP Apps live in Catalog.
             RailRow("computers", "Computers", DesignR.drawable.ph_desktop),
+            RailRow("browser-extensions", "ACI Extensions", DesignR.drawable.ph_puzzle_piece),
             RailRow("site-apis", "Teach", DesignR.drawable.ph_record_fill),
         )
         // iOS shows the bots rail (BotsDrawerRail) here; Bots mode arrives in a later step.

@@ -164,7 +164,7 @@ internal const val MODE_HOME_PAGE = "home"
 /**
  * The Pages button's list for a main mode (SPEC batch 2 section 2), with the drawer rail rows' destinations. Home: Chat,
  * Projects, Artifacts, Automation Tasks, Catalog (the Customize page), Phones, Meetings; Bots: Bots home, Projects,
- * Artifacts; Code: Code home, Projects, Artifacts, Automation Tasks; ACI: ACI home, MCP Apps, ACI Extensions, Computers,
+ * Artifacts; Code: Code home, Projects, Artifacts, Automation Tasks; ACI: ACI home, Computers, ACI Extensions,
  * Teach. [onHome] goes to the mode's home (clearing a pushed page or an open session); [onOpen] opens a rail page.
  */
 internal fun pagesMenuOf(mode: ShellMode, meetings: Boolean, onHome: () -> Unit, onOpen: (RailRow) -> Unit): List<com.allternit.feature.artifacts.ModePage> {
