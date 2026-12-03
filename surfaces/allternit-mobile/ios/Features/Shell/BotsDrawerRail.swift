@@ -2,8 +2,9 @@ import SwiftUI
 import UIKit
 
 /// The drawer in Bots mode: the desktop Bots rail, touch-sized (PhoneDrawer
-/// BotRail → ShellRail mode="bot" → BotModeRail). Top to bottom: Home and
-/// the rail's ⋯, the main bot tile, the promoted row, Projects, the Bots
+/// BotRail → ShellRail mode="bot" → BotModeRail). Top to bottom: the main
+/// bot tile (Home, Office and the old ⋯ moved to the Pages menu, the "+" on
+/// BOTS and the Bots gallery, R75), the promoted row, Projects, the Bots
 /// list, and Group chats pinned at the bottom above the drawer's footer.
 struct BotsDrawerRail: View {
     /// Opens a Bots screen and closes the drawer (nil route = the Bots home).
@@ -69,7 +70,6 @@ struct BotsDrawerRail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            topRow
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     mainBotTile
@@ -148,66 +148,6 @@ struct BotsDrawerRail: View {
         )) {
             Button("OK", role: .cancel) { railError = nil }
         } message: { Text(railError ?? "") }
-    }
-
-    // MARK: - Home and ⋯
-
-    private var topRow: some View {
-        HStack(spacing: 4) {
-            Button {
-                Haptics.light()
-                onOpen(nil)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "house").font(.system(size: 14))
-                    Text("Home").font(.system(size: 14, weight: .medium))
-                }
-                .foregroundColor(Color("TextPrimary"))
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color("FillNeutral")))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Button {
-                Haptics.light()
-                onOpen(.office)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "building.2").font(.system(size: 14))
-                    Text("Office").font(.system(size: 14, weight: .medium))
-                }
-                .foregroundColor(Color("TextPrimary"))
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color("FillNeutral")))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Office: your bots at their desks")
-            Spacer(minLength: 0)
-            // One ⋯: Create bot · Add a Connected bot · Marketplace · Replay intro (BotRailOverflow).
-            Menu {
-                Button { isNewBotPresented = true } label: { Label("Create bot", systemImage: "plus") }
-                Button { isVendorPresented = true } label: { Label("Add a Connected bot…", systemImage: "powerplug") }
-                Button { isTemplatesPresented = true } label: { Label("Marketplace", systemImage: "storefront") }
-                Button {
-                    onOpen(nil)
-                    BotsIntroStore.shared.replay()
-                } label: { Label("Replay intro", systemImage: "arrow.counterclockwise") }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("More")
-        }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 4)
     }
 
     // MARK: - Main bot
@@ -477,7 +417,7 @@ struct BotsDrawerRail: View {
 
     private var botsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("Bots", expanded: $botsExpanded)
+            sectionHeader("Bots", expanded: $botsExpanded, addLabel: "Create bot") { isNewBotPresented = true }
             if botsExpanded {
                 if bots.isEmpty {
                     Button { isNewBotPresented = true } label: {

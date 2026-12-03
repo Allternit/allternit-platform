@@ -247,6 +247,7 @@ struct HistorySidebarView: View {
     /// button (RailPullSearchButton observes it), never the whole rail.
     @State private var pull = RailPullModel()
     @State private var isQuickTaskPresented = false
+    @State private var isNewBotPresented = false
     @State private var isScheduledTaskPresented = false
     @State private var isMiniAppsPresented = false
     @State private var isComputersPresented = false
@@ -313,6 +314,14 @@ struct HistorySidebarView: View {
         }
         .sheet(isPresented: $isQuickTaskPresented) {
             QuickTaskSheet()
+        }
+        .sheet(isPresented: $isNewBotPresented) {
+            NewBotSheet { outcome in
+                Task {
+                    await botStore.refreshAll()
+                    if let botId = outcome.botIds.first { openBotChat(botId) }
+                }
+            }
         }
         .sheet(isPresented: $isScheduledTaskPresented) {
             CreateAutomationTaskSheet { name, prompt, schedule in
@@ -1003,7 +1012,8 @@ struct HistorySidebarView: View {
         case .aci:
             return [NewOption(id: "session", label: "New session", icon: "globe") { newItem() }, quickTask]
         case .bots:
-            return [NewOption(id: "thread", label: "New thread", icon: "bubble.left.and.text.bubble.right") { newItem() }, quickTask]
+            return [NewOption(id: "thread", label: "New thread", icon: "bubble.left.and.text.bubble.right") { newItem() }, quickTask,
+                    NewOption(id: "create-bot", label: "Create bot", icon: "plus") { isNewBotPresented = true }]
         }
     }
 
