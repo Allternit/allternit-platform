@@ -59,6 +59,65 @@ function checkLines(owner: string, lines: unknown) {
   }
 }
 
+// MCP app card fields: connect, terminal, desktopApp, banner slots + look.sample (PLAN-mcp-runtimes section 3 A).
+const CONNECT_KINDS = new Set(["cli", "acp", "stream", "app-server", "gateway", "mcp", "launch", "channel", "none"])
+const SLOTS = ["version", "model", "plan", "cwd"]
+function lineStrings(look: any): string[] {
+  const out: string[] = []
+  for (const side of ["terminal", "desktop"]) {
+    const t = look?.[side]
+    if (!t) continue
+    const lines: any[] = [...(t.banner ?? []), ...(t.pre ?? [])]
+    for (const s of ["l", "m", "r"]) if (t.footer?.[s]) lines.push(t.footer[s])
+    for (const ln of lines) if (Array.isArray(ln)) for (const seg of ln) if (Array.isArray(seg) && typeof seg[0] === "string") out.push(seg[0])
+  }
+  return out
+}
+function checkMcpAppFields(r: any) {
+  const id = r.id
+  const kind = r.connect?.kind
+  // 1
+  if (!CONNECT_KINDS.has(kind)) errors.push(`runtime "${id}": connect.kind "${kind}" is missing or unknown`)
+  if (kind === "launch" && !Object.values(r.connect?.launch ?? {}).some((u) => typeof u === "string" && u)) errors.push(`runtime "${id}": connect.kind launch needs a connect.launch URL`)
+  if (kind === "channel" && !r.connect?.channel?.via) errors.push(`runtime "${id}": connect.kind channel needs connect.channel.via`)
+  // 2
+  const unsupported = r.adapter?.kind === "unsupported"
+  if (unsupported && !["launch", "channel", "none"].includes(kind)) errors.push(`runtime "${id}": adapter unsupported needs connect.kind launch, channel or none (has "${kind}")`)
+  if (!unsupported && (kind === "launch" || kind === "channel")) errors.push(`runtime "${id}": connect.kind "${kind}" needs adapter.kind unsupported`)
+  // 3
+  if (r.tool != null) {
+    const argv = r.terminal?.argv
+    if (!Array.isArray(argv) || !argv.length || argv.some((a: unknown) => typeof a !== "string" || !a)) errors.push(`runtime "${id}": has a tool but terminal.argv is missing`)
+    const res = r.terminal?.resume
+    if (res != null && (!Array.isArray(res) || !res.some((a: unknown) => typeof a === "string" && a.includes("{id}")))) errors.push(`runtime "${id}": terminal.resume must be null or contain {id}`)
+    if (r.desktopApp == null) errors.push(`runtime "${id}": desktopApp is missing`)
+  }
+  const da = r.desktopApp
+  if (da != null) {
+    if (![true, false, "unverified"].includes(da.has)) errors.push(`runtime "${id}": desktopApp.has must be true, false or "unverified"`)
+    if (typeof da.checked !== "string") errors.push(`runtime "${id}": desktopApp.checked (date) is missing`)
+  }
+  // 4 and 5 (a web control UI, liveUi, counts as the GUI look)
+  const desk = r.look?.desktop
+  if (desk && !(da?.has === true && da.source && da.checked) && !r.liveUi) errors.push(`runtime "${id}": look.desktop needs desktopApp.has true with source and checked, or liveUi`)
+  if (da?.has === true && !desk) errors.push(`runtime "${id}": desktopApp.has is true but there is no look.desktop`)
+  // 6
+  const strs = lineStrings(r.look)
+  const sample = r.look?.sample
+  let usesSlot = false
+  for (const s of strs) {
+    for (const m of s.matchAll(/\{(version|model|plan|cwd)\}/g)) usesSlot = true
+    if (/~\/|\/Users\/|\bv\d+(\.\d+)+/.test(s)) errors.push(`runtime "${id}": banner/footer text "${s}" holds a hard-coded path or version; use a slot`)
+    if (sample) for (const k of SLOTS) if (typeof sample[k] === "string" && sample[k].length >= 3 && s.includes(sample[k])) errors.push(`runtime "${id}": banner/footer text "${s}" holds the sample ${k}; use {${k}}`)
+  }
+  if (usesSlot || sample) for (const k of SLOTS) if (typeof sample?.[k] !== "string" || !sample[k]) errors.push(`runtime "${id}": look.sample.${k} is missing`)
+  // 7
+  const def = r.look?.default
+  if (def === "launch") {
+    if (!["launch", "channel"].includes(kind) || r.look?.terminal || r.look?.desktop) errors.push(`runtime "${id}": look.default "launch" is only for launch/channel entries with no look`)
+  } else if (r.look?.[def] == null && id !== "allternit") errors.push(`runtime "${id}": look.default has no tokens`)
+}
+
 const PLAN_PROVIDERS = new Set(["claude", "chatgpt", "kimi", "gemini", "copilot"])
 
 for (const r of runtimes) {
@@ -82,8 +141,8 @@ for (const r of runtimes) {
     checkLines(`${o}.pre`, t.pre)
     for (const s of ["l", "m", "r"]) if (t.footer?.[s]) checkLines(`${o}.footer.${s}`, [t.footer[s]])
   }
-  if (r.look && r.look.default !== "terminal" && r.look.default !== "desktop") errors.push(`runtime "${r.id}": look.default must be terminal or desktop`)
-  if (r.look?.[r.look.default] == null && r.id !== "allternit") errors.push(`runtime "${r.id}": look.default has no tokens`)
+  if (r.look && !["terminal", "desktop", "launch"].includes(r.look.default)) errors.push(`runtime "${r.id}": look.default must be terminal, desktop or launch`)
+  checkMcpAppFields(r)
 }
 
 // choices[]: one cloud, one plan per provider in runtimes[].plans, one cli per runtime with a tool.

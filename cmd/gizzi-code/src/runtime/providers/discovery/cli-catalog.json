@@ -1848,8 +1848,18 @@
       "systemLayer": {
         "via": "none"
       },
+      "connect": {
+        "kind": "none",
+        "note": "Allternit's own runtime; there is nothing to connect."
+      },
       "look": {
-        "default": "terminal"
+        "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        }
       }
     },
     {
@@ -1876,8 +1886,32 @@
       "systemLayer": {
         "via": "append-flag"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Claude Code command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "claude"
+        ],
+        "resume": [
+          "claude",
+          "--resume",
+          "{id}"
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "2.1.4",
+          "model": "Opus 5.5",
+          "plan": "Claude Pro",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#1a1918",
@@ -1901,7 +1935,7 @@
                 "ac"
               ],
               [
-                "Claude Code v2.1",
+                "Claude Code v{version}",
                 "b"
               ]
             ],
@@ -1911,7 +1945,7 @@
                 "fg"
               ],
               [
-                "Opus 5.5 · Claude Pro",
+                "{model} · {plan}",
                 "mu"
               ]
             ],
@@ -1921,7 +1955,7 @@
                 "ac"
               ],
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -2075,8 +2109,32 @@
       "systemLayer": {
         "via": "append-flag"
       },
+      "connect": {
+        "kind": "app-server",
+        "note": "Starts the Codex app server on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "codex"
+        ],
+        "resume": [
+          "codex",
+          "resume",
+          "{id}"
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "0.171",
+          "model": "gpt-5-codex",
+          "plan": "ChatGPT Plus",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0c0c0c",
@@ -2105,13 +2163,13 @@
                 "b"
               ],
               [
-                " (v0.171)",
+                " (v{version})",
                 "mu"
               ]
             ],
             [
               [
-                "   ~/project",
+                "   {cwd}",
                 "mu"
               ]
             ]
@@ -2206,7 +2264,7 @@
           "footer": {
             "l": [
               [
-                "  gpt-5-codex · ~/project",
+                "  {model} · {cwd}",
                 "mu"
               ]
             ],
@@ -2240,8 +2298,32 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Qwen Code command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "qwen"
+        ],
+        "resume": [
+          "qwen",
+          "--resume",
+          "{id}"
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "0.21",
+          "model": "qwen3-coder",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0f0d17",
@@ -2270,7 +2352,7 @@
                 "b"
               ],
               [
-                " (v0.21)",
+                " (v{version})",
                 "mu"
               ]
             ],
@@ -2282,7 +2364,7 @@
             ],
             [
               [
-                "API Key | qwen3-coder",
+                "API Key | {model}",
                 "fg"
               ],
               [
@@ -2292,7 +2374,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -2368,13 +2450,13 @@
           "footer": {
             "l": [
               [
-                "~/project (main)",
+                "{cwd} (main)",
                 "ac"
               ]
             ],
             "r": [
               [
-                "qwen3-coder ",
+                "{model} ",
                 "ac"
               ],
               [
@@ -2412,8 +2494,32 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts Kimi Code on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "kimi"
+        ],
+        "resume": [
+          "kimi",
+          "--session",
+          "{id}"
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "kimi-k2",
+          "plan": "Kimi plan",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#131314",
@@ -2435,13 +2541,13 @@
             ],
             [
               [
-                "Directory: ~/project",
+                "Directory: {cwd}",
                 "mu"
               ]
             ],
             [
               [
-                "Model: kimi-k2",
+                "Model: {model}",
                 "mu"
               ]
             ]
@@ -2518,7 +2624,7 @@
           "footer": {
             "l": [
               [
-                "kimi-k2 · ~/project",
+                "{model} · {cwd}",
                 "mu"
               ]
             ],
@@ -2566,8 +2672,32 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts Antigravity on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "agy"
+        ],
+        "resume": [
+          "agy",
+          "--conversation",
+          "{id}"
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Gemini 3.1 Pro",
+          "plan": "Google AI Pro",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0e1117",
@@ -2583,7 +2713,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -2673,7 +2803,7 @@
                 "b"
               ],
               [
-                " · Gemini 3.1 Pro",
+                " · {model}",
                 "mu"
               ]
             ]
@@ -2710,8 +2840,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Cursor Agent command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "cursor-agent"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#181713",
@@ -2736,7 +2886,7 @@
             ],
             [
               [
-                "~/project · main",
+                "{cwd} · main",
                 "mu"
               ]
             ]
@@ -2848,8 +2998,32 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts Grok Build on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "grok"
+        ],
+        "resume": [
+          "grok",
+          "--resume",
+          "{id}"
+        ]
+      },
+      "desktopApp": {
+        "has": false,
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#000000",
@@ -2874,7 +3048,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -2950,7 +3124,7 @@
           "footer": {
             "l": [
               [
-                "grok · ~/project",
+                "grok · {cwd}",
                 "mu"
               ]
             ],
@@ -2991,8 +3165,32 @@
         "health": "/",
         "label": "OpenCode web app"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the OpenCode command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "opencode"
+        ],
+        "resume": [
+          "opencode",
+          "--session",
+          "{id}"
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Claude Sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0a0a0a",
@@ -3012,7 +3210,7 @@
           "banner": [
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -3092,7 +3290,7 @@
                 "pill"
               ],
               [
-                "  Claude Sonnet",
+                "  {model}",
                 "fg"
               ],
               [
@@ -3143,8 +3341,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the CodeBuddy command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "codebuddy"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0d0b1a",
@@ -3169,7 +3387,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -3245,7 +3463,7 @@
           "footer": {
             "l": [
               [
-                "auto · ~/project",
+                "auto · {cwd}",
                 "mu"
               ]
             ],
@@ -3279,8 +3497,28 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts Qoder CLI on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "qodercli"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0e0f10",
@@ -3309,7 +3547,7 @@
             ],
             [
               [
-                "cwd: ~/project",
+                "cwd: {cwd}",
                 "mu"
               ]
             ]
@@ -3427,7 +3665,7 @@
           "footer": {
             "l": [
               [
-                "auto · ~/project",
+                "auto · {cwd}",
                 "mu"
               ]
             ],
@@ -3463,8 +3701,28 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts Qoder CN on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "qoderclicn"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0e0f10",
@@ -3493,7 +3751,7 @@
             ],
             [
               [
-                "cwd: ~/project",
+                "cwd: {cwd}",
                 "mu"
               ]
             ]
@@ -3611,7 +3869,7 @@
           "footer": {
             "l": [
               [
-                "auto · ~/project",
+                "auto · {cwd}",
                 "mu"
               ]
             ],
@@ -3647,8 +3905,28 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts Kiro CLI on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "kiro-cli"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#1b1920",
@@ -3765,7 +4043,7 @@
             ],
             "r": [
               [
-                "~/project",
+                "{cwd}",
                 "ac"
               ],
               [
@@ -3814,8 +4092,28 @@
         "health": "/",
         "label": "OpenClaw Control UI"
       },
+      "connect": {
+        "kind": "gateway",
+        "note": "Connects to your OpenClaw gateway."
+      },
+      "terminal": {
+        "argv": [
+          "openclaw"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "desktop": {
           "kind": "app",
           "bg": "#0b0d14",
@@ -3897,8 +4195,28 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts Hermes on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "hermes"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0d1117",
@@ -3927,7 +4245,7 @@
                 "mu"
               ],
               [
-                "claude-sonnet",
+                "{model}",
                 "fg"
               ],
               [
@@ -3945,7 +4263,7 @@
                 "mu"
               ],
               [
-                "~/project",
+                "{cwd}",
                 "fg"
               ],
               [
@@ -4048,7 +4366,7 @@
           "footer": {
             "l": [
               [
-                "☤ claude-sonnet │ 12.4K/200K │ [██░░░░░░░░] 6% │ $0.06 │ 15m",
+                "☤ {model} │ 12.4K/200K │ [██░░░░░░░░] 6% │ $0.06 │ 15m",
                 "mu"
               ]
             ]
@@ -4084,8 +4402,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Pi command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "pi"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": false,
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#09090b",
@@ -4112,7 +4450,7 @@
                 "fg"
               ],
               [
-                "   ~/project",
+                "   {cwd}",
                 "mu"
               ]
             ]
@@ -4176,13 +4514,13 @@
           "footer": {
             "l": [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ],
             "r": [
               [
-                "claude-sonnet · ↑2.1k ↓640 · 4%",
+                "{model} · ↑2.1k ↓640 · 4%",
                 "mu"
               ]
             ]
@@ -4210,8 +4548,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Oh-My-Pi command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "omp"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#09090b",
@@ -4236,7 +4594,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -4312,7 +4670,7 @@
           "footer": {
             "l": [
               [
-                "auto · ~/project",
+                "auto · {cwd}",
                 "mu"
               ]
             ],
@@ -4346,8 +4704,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the DevEco Code command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "deveco"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#140a0c",
@@ -4363,7 +4741,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -4439,7 +4817,7 @@
           "footer": {
             "l": [
               [
-                "auto · ~/project",
+                "auto · {cwd}",
                 "mu"
               ]
             ],
@@ -4482,8 +4860,28 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts Trae CLI on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "traecli"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0e0f10",
@@ -4508,7 +4906,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -4584,7 +4982,7 @@
           "footer": {
             "l": [
               [
-                "auto · ~/project",
+                "auto · {cwd}",
                 "mu"
               ]
             ],
@@ -4618,8 +5016,28 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts QwenPaw on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "qwenpaw"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "2.0",
+          "model": "qwen3.7-max",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#2a1f1b",
@@ -4638,7 +5056,7 @@
           "banner": [
             [
               [
-                "QwenPaw 2.0 ",
+                "QwenPaw {version} ",
                 "b"
               ],
               [
@@ -4650,7 +5068,7 @@
                 "b"
               ],
               [
-                "  qwen3.7-max",
+                "  {model}",
                 "ac2"
               ],
               [
@@ -4761,8 +5179,28 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts Reasonix on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "reasonix"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0e0f10",
@@ -4787,7 +5225,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -4863,7 +5301,7 @@
           "footer": {
             "l": [
               [
-                "auto · ~/project",
+                "auto · {cwd}",
                 "mu"
               ]
             ],
@@ -4897,8 +5335,28 @@
       "systemLayer": {
         "via": "acp-session"
       },
+      "connect": {
+        "kind": "acp",
+        "note": "Starts MiniMax Code on your computer over ACP."
+      },
+      "terminal": {
+        "argv": [
+          "mcode"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0e0f10",
@@ -4923,7 +5381,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -4999,7 +5457,7 @@
           "footer": {
             "l": [
               [
-                "minimax · ~/project",
+                "minimax · {cwd}",
                 "mu"
               ]
             ],
@@ -5033,8 +5491,31 @@
       "systemLayer": {
         "via": "none"
       },
+      "connect": {
+        "kind": "launch",
+        "launch": {
+          "web": "https://deepseek.com/"
+        },
+        "note": "DeepSeek Harness cannot run from Allternit yet; open its page to use it."
+      },
+      "terminal": {
+        "argv": [
+          "dsh"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0b0e1a",
@@ -5059,7 +5540,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -5135,7 +5616,7 @@
           "footer": {
             "l": [
               [
-                "deepseek · ~/project",
+                "deepseek · {cwd}",
                 "mu"
               ]
             ],
@@ -5172,8 +5653,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Gemini CLI command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "gemini"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": false,
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Gemini 3.1 Pro",
+          "plan": "Google AI Pro",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0b0b0c",
@@ -5314,7 +5815,7 @@
           "footer": {
             "l": [
               [
-                "~/project",
+                "{cwd}",
                 "ac"
               ]
             ],
@@ -5362,8 +5863,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the GitHub Copilot CLI command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "copilot"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": false,
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Claude Sonnet",
+          "plan": "Copilot Pro",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#181818",
@@ -5407,7 +5928,7 @@
             ],
             [
               [
-                "~/project [⎇ main]",
+                "{cwd} [⎇ main]",
                 "b"
               ]
             ]
@@ -5553,8 +6074,28 @@
         "health": "/",
         "label": "Aider browser UI (experimental)"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Aider command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "aider"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": false,
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#000000",
@@ -5582,7 +6123,7 @@
             ],
             [
               [
-                "Main model: claude-sonnet with diff edit format",
+                "Main model: {model} with diff edit format",
                 "mu"
               ]
             ],
@@ -5691,8 +6232,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Amp command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "amp"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0c0a14",
@@ -5708,7 +6269,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -5788,7 +6349,7 @@
                 "pill"
               ],
               [
-                "  ~/project",
+                "  {cwd}",
                 "mu"
               ]
             ],
@@ -5831,8 +6392,30 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Goose command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "goose"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": true,
+        "name": "Goose Desktop",
+        "source": "https://goose-docs.ai",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "desktop": {
           "kind": "app",
           "bg": "#ffffff",
@@ -5912,8 +6495,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Crush command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "crush"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": false,
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Claude Sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#201f26",
@@ -5935,7 +6538,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ],
@@ -5945,7 +6548,7 @@
                 "mu"
               ],
               [
-                "Claude Sonnet",
+                "{model}",
                 "fg"
               ]
             ]
@@ -6096,8 +6699,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Cline command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "cline"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0e0f10",
@@ -6122,7 +6745,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -6198,7 +6821,7 @@
           "footer": {
             "l": [
               [
-                "auto · ~/project",
+                "auto · {cwd}",
                 "mu"
               ]
             ],
@@ -6232,8 +6855,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Kilo Code CLI command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "kilo"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "GPT-5.5",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0b0a09",
@@ -6325,7 +6968,7 @@
                 "mu"
               ],
               [
-                "· GPT-5.5 ",
+                "· {model} ",
                 "fg"
               ],
               [
@@ -6381,8 +7024,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Factory Droid command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "droid"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.16",
+          "model": "Opus 5.5",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#121212",
@@ -6401,7 +7064,7 @@
           "banner": [
             [
               [
-                "v1.16",
+                "v{version}",
                 "mu"
               ]
             ],
@@ -6517,7 +7180,7 @@
                 "ac"
               ],
               [
-                "  Opus 5.5 (Medium)",
+                "  {model} (Medium)",
                 "fg"
               ]
             ]
@@ -6551,8 +7214,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Augment Auggie command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "auggie"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#08110e",
@@ -6577,7 +7260,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -6653,7 +7336,7 @@
           "footer": {
             "l": [
               [
-                "auto · ~/project",
+                "auto · {cwd}",
                 "mu"
               ]
             ],
@@ -6697,8 +7380,28 @@
         "health": "/",
         "label": "OpenHands web app (Docker, not started by Allternit)"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the OpenHands CLI command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "openhands"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "desktop": {
           "kind": "app",
           "bg": "#0d0d0d",
@@ -6781,8 +7484,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Continue CLI command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "cn"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": false,
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#0b0f14",
@@ -6937,8 +7660,28 @@
       "systemLayer": {
         "via": "agents-md"
       },
+      "connect": {
+        "kind": "cli",
+        "note": "Runs the Warp Oz command installed on your computer."
+      },
+      "terminal": {
+        "argv": [
+          "oz"
+        ],
+        "resume": null
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-03"
+      },
       "look": {
         "default": "terminal",
+        "sample": {
+          "version": "1.0.0",
+          "model": "claude-sonnet",
+          "plan": "API key",
+          "cwd": "~/project"
+        },
         "terminal": {
           "kind": "tui",
           "bg": "#08121a",
@@ -6963,7 +7706,7 @@
             ],
             [
               [
-                "~/project",
+                "{cwd}",
                 "mu"
               ]
             ]
@@ -7039,7 +7782,7 @@
           "footer": {
             "l": [
               [
-                "auto · ~/project",
+                "auto · {cwd}",
                 "mu"
               ]
             ],
