@@ -329,6 +329,11 @@ impl LivePorts {
 /// `mcp_apps::normalize_name`, so no connector proxy prefix can be the same.
 const SIDECAR_PREFIX: &str = "open-connector:";
 
+/// The sidecar's guarded read tool as a scan names it. It runs one catalogue action with
+/// every request held to GET/HEAD/OPTIONS (the sidecar refuses anything else before it is
+/// sent), so the sidecar marks it `readOnlyHint`, unlike `execute_action`.
+const SIDECAR_READ_ACTION: &str = "open-connector:read_action";
+
 /// The sidecar tools a scan may use: only the read-only ones (the same allowlist as
 /// [`is_read_only`]), named with [`SIDECAR_PREFIX`]. Its other tools are left out, not
 /// offered as change tools: an approved draft runs through `card_write::run`, which reaches
@@ -576,6 +581,14 @@ fn scan_prompt(
     for t in reads.iter().take(TOOLS_SHOWN) {
         p += &tool_line(t);
         p.push('\n');
+    }
+    if reads
+        .iter()
+        .any(|t| t["name"].as_str() == Some(SIDECAR_READ_ACTION))
+    {
+        p += &format!(
+            "To read a Settings › Connections app: find the action with {SIDECAR_PREFIX}search_actions, get its input with {SIDECAR_PREFIX}get_action_guide, then call {SIDECAR_READ_ACTION} with {{\"actionId\", \"input\"}}.\n"
+        );
     }
     p += "\nChange tools (you may only propose these):\n";
     if writes.is_empty() {
@@ -1179,7 +1192,10 @@ mod tests {
     /// Runtime views everywhere, step 10: a Settings › Connections link made through the
     /// open-connector sidecar is only a `connector_connections` row. Its owner is scanned and
     /// the sidecar's read-only tools are offered and read; its other tools are never run or
-    /// staged.
+    /// staged. Scan reads (Eoj 12-03): the sidecar's `tools/list` marks `list_apps`,
+    /// `search_actions`, `get_action_guide` and the guarded `read_action` `readOnlyHint`, so
+    /// those four are offered (with the search → guide → read_action line) and
+    /// `execute_action` never is.
     #[tokio::test]
     async fn an_owner_with_only_an_open_connector_link_is_scanned_with_its_read_tools() {
         let st = setup().await;
@@ -1200,16 +1216,39 @@ mod tests {
             assert!(has_sidecar_link(&c, "user-s"));
             assert!(!has_sidecar_link(&c, "user-x"));
         }
+        // The sidecar's tools/list as services/open-connector/src/mcp.ts serves it.
+        let read_hint = json!({ "readOnlyHint": true, "destructiveHint": false });
+        let tool = |name: &str, annotations: Option<&Value>| {
+            let mut t = json!({ "name": name, "description": format!("{name} tool"), "inputSchema": { "type": "object" } });
+            if let Some(a) = annotations {
+                t["annotations"] = a.clone();
+            }
+            t
+        };
         let tools = sidecar_tools(vec![
-            json!({ "name": "gmail_list_messages", "description": "List messages", "inputSchema": { "type": "object" },
-                    "annotations": { "readOnlyHint": true } }),
-            json!({ "name": "execute_action", "description": "Run any action", "inputSchema": { "type": "object" } }),
+            tool("list_apps", Some(&read_hint)),
+            tool("search_actions", Some(&read_hint)),
+            tool("get_action_guide", Some(&read_hint)),
+            tool("read_action", Some(&read_hint)),
+            tool("execute_action", None),
         ]);
+        let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "open-connector:list_apps",
+                "open-connector:search_actions",
+                "open-connector:get_action_guide",
+                "open-connector:read_action",
+            ]
+        );
         let fake = Fake {
             tools,
             ..Fake::new(vec![
                 json!({ "step": "read", "tool": "open-connector:execute_action", "args": { "actionId": "gmail.send_message" } }),
-                json!({ "step": "read", "tool": "open-connector:gmail_list_messages", "args": {} }),
+                json!({ "step": "read", "tool": "open-connector:search_actions", "args": { "query": "unread", "service": "gmail" } }),
+                json!({ "step": "read", "tool": "open-connector:get_action_guide", "args": { "actionId": "gmail.list_messages" } }),
+                json!({ "step": "read", "tool": "open-connector:read_action", "args": { "actionId": "gmail.list_messages", "input": {} } }),
                 json!({ "step": "propose", "proposals": [{
                     "title": "Send the reply", "summary": "Reply to Dana.",
                     "tool": "open-connector:execute_action", "args": { "actionId": "gmail.send_message" }, "label": "Send"
@@ -1222,11 +1261,16 @@ mod tests {
         );
         assert_eq!(
             *fake.reads.lock().unwrap(),
-            ["open-connector:gmail_list_messages"]
+            [
+                "open-connector:search_actions",
+                "open-connector:get_action_guide",
+                "open-connector:read_action"
+            ]
         );
         let first = fake.prompts.lock().unwrap()[0].clone();
+        assert!(first.contains("- open-connector:read_action:"), "{first}");
         assert!(
-            first.contains("- open-connector:gmail_list_messages:"),
+            first.contains("then call open-connector:read_action with"),
             "{first}"
         );
         assert!(!first.contains("execute_action"), "{first}");
