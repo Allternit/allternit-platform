@@ -90,6 +90,8 @@ class SettingsHost(
     val startPage: String? = null,
     /** Starts a new chat with this prompt and opens it (Catalog > MCP Apps > Make an MCP app). Null hides the maker. */
     val startChat: ((String) -> Unit)? = null,
+    /** Catalog > MCP Apps > "Build and review apps": opens the full-screen app manager (Build, Review, Apps shelf). Null hides the row. */
+    val openAppManager: (() -> Unit)? = null,
 )
 
 /** One page in Settings (iOS SettingsPageID + `phone: {section, order}`). */

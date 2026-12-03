@@ -85,6 +85,8 @@ internal const val CATALOG_TAB_CONNECTORS = 1
 internal const val CATALOG_TAB_SKILLS = 2
 internal const val CATALOG_TAB_PLUGINS = 3
 internal const val CATALOG_TAB_MCP = 4
+/** Public alias so the shell can open the Catalog on its MCP Apps tab (mini-apps route, ACI deep links). */
+const val CATALOG_INITIAL_TAB_MCP = CATALOG_TAB_MCP
 internal const val CATALOG_TAB_COMMANDS = 5
 internal const val CATALOG_TAB_CLI = 6
 internal const val CATALOG_TAB_WEBHOOKS = 7
@@ -400,7 +402,7 @@ private suspend fun loadMcpApps(): Load<List<McpAppRow>> {
 @Composable
 internal fun CatalogMcpTab(
     query: String, layout: LibraryLayout, entries: Load<List<CatEntry>>, retryEntries: () -> Unit,
-    onOpenEntry: (CatEntry) -> Unit, startChat: ((String) -> Unit)?,
+    onOpenEntry: (CatEntry) -> Unit, startChat: ((String) -> Unit)?, openManager: (() -> Unit)? = null,
 ) {
     val q = query.trim()
     var making by remember { mutableStateOf(false) }
@@ -423,7 +425,12 @@ internal fun CatalogMcpTab(
                 screenPack = match?.screenPack,
             )
         }
-        CatalogItems((if (q.isEmpty() && startChat != null) listOf(makeCard) else emptyList()) + rows, layout)
+        // Web phone parity (7f6f3cba8): Build / Review of MCP apps open from here into a full-screen manager.
+        val manageCard = CatalogItem(
+            key = "mcpManage", title = "Build and review apps", detail = "Build, review and pin your apps", icon = DesignR.drawable.ph_stack,
+            onOpen = { openManager?.invoke() },
+        )
+        CatalogItems((if (q.isEmpty() && startChat != null) listOf(makeCard) else emptyList()) + (if (q.isEmpty() && openManager != null) listOf(manageCard) else emptyList()) + rows, layout)
         if (making && startChat != null) McpAppMaker(onClose = { making = false }, startChat = startChat)
         if (shown.isEmpty()) SNote(if (q.isEmpty()) "No MCP apps yet. An app you add here or from a chat shows up here." else "No apps match \"$q\".")
     }

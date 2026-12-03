@@ -311,6 +311,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     }
     // Wave F4a: the live view of a linked phone (iOS ACIComputersPane fullScreenCover PhoneLiveView).
     var phoneLive by remember { mutableStateOf<com.allternit.feature.computer.CloudPhone?>(null) }
+    // Catalog > MCP Apps > "Build and review apps": the full-screen manager over the Catalog.
+    var mcpManager by remember { mutableStateOf(false) }
 
     // Wave F1: Code mode (iOS CodeModeView). The thread is this shell's chat screen on a code session;
     // the Code home, the tools and the terminal come from :feature:code.
@@ -536,6 +538,18 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         chat.send(draft.toChatRequest())
         page = ShellPage.Chat(session = null, draft = draft)
     }
+    // The Catalog's host (the drawer's Catalog row, the mini-apps route): MCP Apps' "Build and review apps" opens the manager.
+    fun catalogHost() = com.allternit.feature.settings.SettingsHost(
+        account = account,
+        backend = chatBackend,
+        versionName = "",
+        onClose = { page = ShellPage.Settings },
+        connections = { _ -> },
+        openPhoneControl = { page = ShellPage.Section(RailRow("phone-control", "Phone control", DesignR.drawable.ph_cpu)) },
+        openModels = { page = ShellPage.Section(RailRow("models", "Models", DesignR.drawable.ph_cpu)) },
+        startChat = startChatWithPrompt,
+        openAppManager = { mcpManager = true },
+    )
     // The deck Artifacts menu's Open: that artifact in the library.
     val openArtifactId: (String) -> Unit = { id -> libraryStudio = null; libraryOpenId = id; libraryNonce++; page = ShellPage.Section(libraryRow) }
     // The studio's Chat pane: the shell's one chat, on the studio's session (iOS ArtifactStudioView).
@@ -927,10 +941,25 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 com.allternit.feature.computer.AciRoot(aciHost)
                             }
                             // The drawer's More menu opens Mini Apps (iOS HistorySidebarView MiniAppsStoreView).
-                            "mini-apps" -> com.allternit.feature.computer.AciMiniAppsStore(onClose = { page = ShellPage.Home })
-                            "mcp-apps", "browser-extensions", "computers" -> {
+                            // Web phone parity (7f6f3cba8): mini-apps and the old ACI "mcp-apps" deep link land in Catalog > MCP Apps.
+                            "mini-apps", "mcp-apps" -> {
+                                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                                    com.allternit.feature.settings.CustomizeRoot(
+                                        catalogHost(),
+                                        onBack = { page = ShellPage.Home },
+                                        initialTab = com.allternit.feature.settings.CATALOG_INITIAL_TAB_MCP,
+                                    )
+                                    if (mcpManager) androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary)) {
+                                        com.allternit.feature.computer.AciMcpAppsView(aciHost)
+                                        androidx.compose.material3.TextButton(
+                                            onClick = { mcpManager = false },
+                                            modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(8.dp),
+                                        ) { androidx.compose.material3.Text("Done") }
+                                    }
+                                }
+                            }
+                            "browser-extensions", "computers" -> {
                                 val aciTab = when (current.row.id) {
-                                    "mcp-apps" -> com.allternit.feature.computer.AciTab.Apps
                                     "browser-extensions" -> com.allternit.feature.computer.AciTab.Extensions
                                     else -> com.allternit.feature.computer.AciTab.Computers
                                 }
@@ -972,16 +1001,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             )
                             // Wave G2: Customize (iOS CustomizeScreen) and Connectors (iOS ConnectorsListView), from the drawer and the + sheet.
                             "customize" -> com.allternit.feature.settings.CustomizeRoot(
-                                com.allternit.feature.settings.SettingsHost(
-                                    account = account,
-                                    backend = chatBackend,
-                                    versionName = "",
-                                    onClose = { page = ShellPage.Settings },
-                                    connections = { _ -> },
-                                    openPhoneControl = { page = ShellPage.Section(RailRow("phone-control", "Phone control", DesignR.drawable.ph_cpu)) },
-                                    openModels = { page = ShellPage.Section(RailRow("models", "Models", DesignR.drawable.ph_cpu)) },
-                                    startChat = startChatWithPrompt,
-                                ),
+                                catalogHost(),
                                 onBack = { page = ShellPage.Home },
                             )
                             "connectors" -> com.allternit.feature.settings.ConnectorsRoot(onBack = { page = ShellPage.Home })
@@ -1337,6 +1357,8 @@ private fun launchSection(tab: String): RailRow? {
             "models" -> RailRow("models", "Models", DesignR.drawable.ph_cpu)
             "connectors" -> RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)
             "computers" -> RailRow("computers", "Computers", DesignR.drawable.ph_desktop)
+            // Not a rail row any more (web phone 7f6f3cba8); the route opens Catalog > MCP Apps.
+            "mcp-apps", "mini-apps" -> RailRow("mcp-apps", "MCP Apps", DesignR.drawable.ph_squares_four)
             else -> null
         }
 }

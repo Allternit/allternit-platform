@@ -390,8 +390,8 @@ fun ConnectorsRoot(onBack: () -> Unit) {
  * block title, search on the neutral fill, and a tab row whose underline follows the pick.
  */
 @Composable
-fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
+fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit, initialTab: Int = 0) {
+    var tab by remember { mutableIntStateOf(initialTab) }
     var query by remember { mutableStateOf("") }
     var interactive by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf<String?>(null) }
@@ -476,7 +476,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                             CatalogBody(load, reload, tab, query, category, interactive, yours, layout) { open = it }
                         }
                         CATALOG_TAB_PLUGINS -> CatalogCapsSection(host, plugins = true, query, layout, onEdit = { editFile = it }, onManage = { more = "plugins" })
-                        CATALOG_TAB_MCP -> CatalogMcpTab(query, layout, load, reload, onOpenEntry = { open = it }, startChat = host.startChat)
+                        CATALOG_TAB_MCP -> CatalogMcpTab(query, layout, load, reload, onOpenEntry = { open = it }, startChat = host.startChat, openManager = host.openAppManager)
                         // MCP Apps C: Connectors holds sign-in apps and the tools-only servers that run on your computer.
                         CATALOG_TAB_CONNECTORS -> {
                             ConnectorScopeChips(connScope) { connScope = it }
