@@ -136,7 +136,14 @@ class ProjectsNav(
     val openConnections: (() -> Unit)? = null,
     /** Opens the Automation hub, where routines and watches live. */
     val openRoutines: (() -> Unit)? = null,
+    /** The runtimes the coordinator composer can aim a send at (id, name); empty hides the "To:" picker. The shell owns the registry. */
+    val runtimes: () -> List<ProjectRuntimeOption> = { emptyList() },
+    /** A send with a "To:" runtime chip: the shell creates the project thread, opens it and sends through the runtime session. */
+    val onSendToRuntime: ((projectId: String, runtimeId: String, text: String) -> Unit)? = null,
 )
+
+/** One runtime the project composer can send to. */
+data class ProjectRuntimeOption(val id: String, val name: String)
 
 private enum class ProjectSort(val label: String) { Recent("Recent"), Name("Name"), Created("Created") }
 

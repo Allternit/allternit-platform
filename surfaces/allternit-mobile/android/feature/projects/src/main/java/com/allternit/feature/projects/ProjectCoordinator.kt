@@ -373,13 +373,20 @@ private fun ThreadChip(title: String, thread: ProjectThread?, onOpen: (ProjectTh
  * cleared only after it did, so a failed upload or post keeps both.
  */
 @Composable
-fun CoordinatorComposer(sending: Boolean, onSend: suspend (text: String, files: List<Uri>) -> Boolean) {
+fun CoordinatorComposer(
+    sending: Boolean,
+    runtimes: List<ProjectRuntimeOption> = emptyList(),
+    /** A send with the sticky "To:" chip set: (runtime id, text). Files are not sent to a runtime. */
+    onSendToRuntime: ((runtimeId: String, text: String) -> Unit)? = null,
+    onSend: suspend (text: String, files: List<Uri>) -> Boolean,
+) {
     val c = AllternitTheme.colors
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
     var files by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
+    var target by remember { mutableStateOf<ProjectRuntimeOption?>(null) }
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         files = (files + uris.filter { it !in files }).take(CoordinatorClient.MAX_FILES)
     }
@@ -391,6 +398,25 @@ fun CoordinatorComposer(sending: Boolean, onSend: suspend (text: String, files: 
             onRemove = { t -> if (!busy) files = files.filter { it.toString() != t.id } },
             modifier = Modifier.fillMaxWidth(),
         )
+        // Contract E: the Runtimes picker and the sticky "To: <runtime>" chip (cleared by its x).
+        if (onSendToRuntime != null && runtimes.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val t = target
+                if (t != null) Row(
+                    Modifier.clip(RoundedCornerShape(14.dp)).background(c.fillNeutral).border(1.dp, c.borderSubtle, RoundedCornerShape(14.dp)).padding(start = 10.dp, end = 4.dp).heightIn(min = 32.dp).testTag("projectComposerTo"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("To: ${t.name}", color = c.textPrimary, fontSize = 13.sp, maxLines = 1)
+                    Text("×", color = c.textSecondary, fontSize = 16.sp, modifier = Modifier.clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Clear runtime") { target = null }.padding(horizontal = 8.dp, vertical = 4.dp))
+                } else {
+                    Text("Send to", color = c.textTertiary, fontSize = 12.sp)
+                    runtimes.forEach { r ->
+                        Text(r.name, color = c.textSecondary, fontSize = 13.sp, maxLines = 1,
+                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp, c.borderSubtle, RoundedCornerShape(14.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Send to ${r.name}") { target = r }.heightIn(min = 32.dp).padding(horizontal = 10.dp, vertical = 6.dp))
+                    }
+                }
+            }
+        }
         val others = files - pictures.toSet()
         if (others.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             others.forEach { u ->
@@ -414,6 +440,8 @@ fun CoordinatorComposer(sending: Boolean, onSend: suspend (text: String, files: 
             }
             LibraryIconButton(DesignR.drawable.ph_arrow_up, "Send", "projectComposerSend", enabled = text.isNotBlank() && !sending && !busy) {
                 val t = text.trim()
+                val to = target
+                if (to != null && onSendToRuntime != null) { onSendToRuntime(to.id, t); text = ""; files = emptyList(); return@LibraryIconButton }
                 busy = true
                 scope.launch {
                     if (onSend(t, files)) { text = ""; files = emptyList() }

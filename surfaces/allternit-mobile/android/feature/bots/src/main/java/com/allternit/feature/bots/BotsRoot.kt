@@ -100,6 +100,8 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.allternit.core.design.R as DesignR
 
 /**
@@ -116,6 +118,23 @@ internal object PendingRuntimeSend {
         sessionId = null; request = null
         return r
     }
+}
+
+/**
+ * The generic project page's "To: <runtime>" send (shell callback): creates the project thread with the first team bot
+ * (fallback: the main bot) and queues the send for its chat. Returns (bot id, session id) to open, or null on failure.
+ */
+suspend fun BotModeStore.startProjectRuntimeThread(projectId: String, runtimeId: String, runtimeName: String?, text: String): Pair<String, String>? {
+    if (projects.none { it.id == projectId }) refreshProjects()
+    val bot = projects.firstOrNull { it.id == projectId }?.botIds?.firstNotNullOfOrNull { bot(it) } ?: agents.firstOrNull { it.isMainBot } ?: return null
+    val title = BotModeStore.projectTitle(text)
+    val sid = (newThreadSession(bot, title) as? BotsResult.Ok)?.value ?: return null
+    com.allternit.feature.artifacts.LibraryNet.send("POST", "threads", buildJsonObject {
+        put("botId", bot.id); put("title", title); put("sessionId", sid); put("createdBy", "user"); put("projectId", projectId)
+    })
+    PendingRuntimeSend.sessionId = sid
+    PendingRuntimeSend.request = ChatSendRequest(text = text, runtimeTargetId = runtimeId, runtimeTargetName = runtimeName)
+    return bot.id to sid
 }
 
 /** What the composer slot gets from a Bots screen (iOS ComposerView with placeholderOverride / accentBorder). */

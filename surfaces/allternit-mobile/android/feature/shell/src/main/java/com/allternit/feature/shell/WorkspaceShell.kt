@@ -2,6 +2,7 @@ package com.allternit.feature.shell
 
 import com.allternit.core.design.reportTapOff
 import androidx.activity.compose.BackHandler
+import com.allternit.feature.bots.startProjectRuntimeThread
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
@@ -471,6 +472,24 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             onConnect = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
             openConnections = { settingsStart = "subscriptions"; page = ShellPage.Settings },
             openRoutines = { page = ShellPage.Section(RailRow("automation-tasks", "Automation Tasks", DesignR.drawable.ph_clock)) },
+            runtimes = {
+                val installed = com.allternit.feature.bots.runtimes.RuntimeRegistry.installed.value
+                com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.filter { it.id in installed }.map { com.allternit.feature.projects.ProjectRuntimeOption(it.id, it.name) }
+            },
+            onSendToRuntime = { projectId, runtimeId, text ->
+                val name = com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.firstOrNull { it.id == runtimeId }?.name
+                scope.launch {
+                    val opened = botsStore.startProjectRuntimeThread(projectId, runtimeId, name, text)
+                    if (opened != null) {
+                        mode = ShellMode.Bots
+                        ShellModePrefs.save(context, ShellMode.Bots)
+                        botsLaunch = com.allternit.feature.bots.BotsLaunch(openBotId = opened.first, openSessionId = opened.second)
+                        page = ShellPage.Home
+                    } else {
+                        android.widget.Toast.makeText(context, "Couldn't start a thread for ${name ?: "the runtime"}. Try again.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
             openBotProject = { id ->
                 mode = ShellMode.Bots
                 ShellModePrefs.save(context, ShellMode.Bots)
