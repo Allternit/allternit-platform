@@ -65,3 +65,26 @@ Draft for review. Items to confirm: (list)
 - Keep personal employee or candidate data to what the task needs. Do not copy sensitive details (health, family, immigration status) into the output unless the user confirms they are needed.
 - Nothing is sent to an employee or candidate. The user reviews, edits and sends every document.
 - Mark every document as a draft and list the items the user must confirm before use.
+
+## Local rules
+
+Pay-range rules, wording limits and language rules differ by place. Read `references/jurisdictions.md` for US (federal plus "check your state"), UK, EU, Canada and Australia notes. Check locally; laws change.
+
+## Worked example (fictional: Northwind Bakery)
+
+Input: "Counter lead, Northwind Bakery, Leeds, UK, full time, GBP 26,000 to 29,000, early starts."
+
+```
+# Counter lead
+## Role summary
+Northwind Bakery is hiring a counter lead to run the shop floor from 5:30 a.m. and look after a team of four.
+## What you need
+- Experience serving customers in food retail
+- Can start at 5:30 a.m. five days a week
+## Pay and benefits
+GBP 26,000 to 29,000 a year [confirm benefits]
+## Equal opportunity and accommodations
+Tell us if you need any adjustment to apply or to interview.
+## Notes for the user
+Check right-to-work wording is not in the ad. Draft for review, not advice.
+```

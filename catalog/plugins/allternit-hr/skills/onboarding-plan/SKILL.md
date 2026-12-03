@@ -61,3 +61,22 @@ Draft for review. Items to confirm: (list)
 - Keep personal employee or candidate data to what the task needs. Do not copy sensitive details (health, family, immigration status) into the output unless the user confirms they are needed.
 - Nothing is sent to an employee or candidate. The user reviews, edits and sends every document.
 - Mark every document as a draft and list the items the user must confirm before use.
+
+## Local rules
+
+Read `references/jurisdictions.md` for US (check your state), UK, EU, Canada and Australia onboarding notes. Check locally; laws change.
+
+## Worked example (fictional: Northwind Bakery)
+
+```
+# Onboarding plan: Baker, starting Mon 13 Jan
+## Before day one
+- [ ] Uniform and locker (owner: shop manager)
+- [ ] Right-to-work and payroll forms (owner: owner)
+## Week one
+| Mon | Safety and hygiene induction, shadow the night baker | Know the oven and allergen rules |
+## Days 1 to 30
+Goal: bakes the core 5 items to spec, unsupervised by day 30. How we will know: manager tasting log.
+## Notes for the user
+Probation length is [placeholder]. Draft for review, not advice.
+```

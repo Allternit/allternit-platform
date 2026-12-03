@@ -62,3 +62,22 @@ Draft for review. Items to confirm: (list)
 - Keep personal employee or candidate data to what the task needs. Do not copy sensitive details (health, family, immigration status) into the output unless the user confirms they are needed.
 - Nothing is sent to an employee or candidate. The user reviews, edits and sends every document.
 - Mark every document as a draft and list the items the user must confirm before use.
+
+## Local rules
+
+Read `references/jurisdictions.md` for US (check your state), UK, EU, Canada and Australia notes. Check locally; laws change.
+
+## Worked example (fictional: Northwind Bakery)
+
+Input: manager notes on Sam, counter lead, Jan to Dec.
+
+```
+## Results against goals
+| Goal | Evidence | Assessment |
+| Cut waste 10% | Waste log: 14% lower from March to Nov | Exceeded |
+| Train two new staff | Both signed off in 6 weeks (training sheet) | Met |
+## Areas for growth
+Opening checklist missed on 3 dates (rota log: 4 Feb, 9 Jun, 2 Oct). Next step: agree a shared checklist by [date].
+## Notes for the user
+Evidence gap: no customer feedback in the notes. Draft for review, not advice.
+```

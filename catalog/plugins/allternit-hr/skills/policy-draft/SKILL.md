@@ -61,3 +61,30 @@ Draft for review. Version, owner, effective date, review date (placeholders unle
 - Keep personal employee or candidate data to what the task needs. Do not copy sensitive details (health, family, immigration status) into the output unless the user confirms they are needed.
 - Nothing is sent to an employee or candidate. The user reviews, edits and sends every document.
 - Mark every document as a draft and list the items the user must confirm before use.
+
+## Topics and local rules
+
+Use `references/policy-topics.md` for a list of common handbook policies and what each must cover, and ask the user to pick from it when the topic is vague. Read `references/jurisdictions.md` for US (check your state), UK, EU, Canada and Australia notes. Check locally; laws change.
+
+## Worked example (fictional: Northwind Bakery)
+
+Topic: Equipment and uniform policy, 12 staff, UK.
+
+```
+# Equipment and uniform policy
+## Purpose and scope
+Applies to all Northwind Bakery staff. Owner: shop manager. Review: [date].
+## Policy
+Staff wear the issued apron and non-slip shoes on the production floor. We replace worn items. Return all items on the last day.
+## If the policy is not followed
+The manager speaks to you first. See the disciplinary policy.
+## Legal check
+Check whether local law requires the company to provide protective clothing at no cost. Draft for review, not advice.
+```
+
+## Tightening rules
+
+- One policy per document; one rule per sentence; use "you" and "we".
+- Every rule says who, what, by when, and who decides. If any is missing, write a placeholder and list it.
+- If a topic appears in `references/policy-topics.md`, make sure each item in its "must cover" cell is addressed or marked "not applicable, because ...".
+- Discipline, harassment, health, monitoring and accommodations policies need HR or legal review before they are published.

@@ -60,3 +60,44 @@ Review before sending: (HR or legal check, items to confirm)
 - Every fact in the letter came from the user or is a marked placeholder.
 - The tone is factual and respectful, and the letter would read the same for any employee in the same situation.
 - No threats, promises or legal conclusions.
+
+## Layoff or redundancy path
+
+Use this when the user is ending jobs because the role is no longer needed, not because of the person's conduct. **Involve HR or legal before sending anything. Layoff and redundancy rules are strict and differ by place.**
+
+1. Ask: how many people, over what period, the company size, country and state or region, any contracts, union or works council, and any recent complaints, leave or protected status among those affected.
+2. If more than a few people are affected, stop and say that group notice or consultation rules may apply (US WARN for larger employers, UK collective consultation at 20 or more, EU Collective Redundancies Directive, Canadian and Australian group rules). Ask the user to take advice first.
+3. Draft only after the user confirms the selection criteria. Criteria must be objective, written down and applied the same way to everyone in the pool. Do not draft criteria that use age, health, leave, pregnancy or other protected grounds.
+4. Letter content (placeholders for anything not given): the business reason, the role affected, the date, notice or pay in lieu, redundancy or severance pay if any, final pay and accrued leave, what happens to benefits, the chance to ask questions or appeal where it applies, return of property, support offered, and a contact. Never promise rehire.
+5. Include a meeting script of 5 lines to deliver the news in person first.
+6. Notes for the user: local notice, consultation, pay and release rules to check. Say "check locally; laws change".
+
+## Disciplinary procedure checklist
+
+For warning letters, run this list first and show the answers in the notes. **Involve HR or legal before sending a warning, final warning or dismissal.**
+
+- [ ] **Documented:** the facts, dates, witnesses and the rule or policy are written down.
+- [ ] **Earlier warnings:** earlier informal talks and written warnings are on file and are cited correctly.
+- [ ] **Chance to respond:** the employee was told the concern in writing and had a fair chance to answer before the decision. Where a right to be accompanied or an appeal applies, it was offered.
+- [ ] **Consistency:** past cases of the same conduct were handled the same way; list them. If treatment differs, say why.
+- [ ] **Proportionate:** the step matches the conduct and the company procedure.
+- [ ] **No red flags:** no recent complaint, leave, health issue, pregnancy or whistleblowing that could look like the real reason.
+- [ ] **Support offered:** training, clear targets, a review date.
+- [ ] **Procedure followed:** the handbook or contract steps and times were used.
+
+If any box is unchecked, say so at the top of the draft and advise holding it.
+
+## Local rules and worked example
+
+Read `references/jurisdictions.md` for US (check your state), UK, EU, Canada and Australia notes on offers, discipline and endings. Check locally; laws change.
+
+Fictional example (Northwind Bakery), first written warning:
+
+```
+# Written warning letter: DRAFT, not for sending until reviewed
+Review before sending: HR or legal check; confirm the 3 dates; confirm past cases handled the same.
+Dear Sam,
+On 4 Feb, 9 Jun and 2 Oct the opening checklist was not completed (rota log). We discussed this on 10 Jun. We expect the checklist done every shift from now on, and we will review on [date]. You may reply in writing or in a meeting on [date]. Further missed checklists may lead to further action under the disciplinary policy.
+## Notes for the user
+Draft for review, not advice. Do not send until HR or legal has read it.
+```

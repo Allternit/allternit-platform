@@ -62,3 +62,27 @@ Draft for review. Items to confirm: (list)
 - Keep personal employee or candidate data to what the task needs. Do not copy sensitive details (health, family, immigration status) into the output unless the user confirms they are needed.
 - Nothing is sent to an employee or candidate. The user reviews, edits and sends every document.
 - Mark every document as a draft and list the items the user must confirm before use.
+
+## Question bank and local rules
+
+Use `references/question-bank.md` for questions by competency and a legal-to-ask vs never-ask table. Read `references/jurisdictions.md` for US (check your state), UK, EU, Canada and Australia notes. Check locally; laws change.
+
+## Worked example (fictional: Northwind Bakery)
+
+Role: counter lead. Must-have: "keeps calm with a queue."
+
+```
+Question: Tell me about a time a queue got long and a customer was upset. What did you do?
+Strong: names the step they took, how they spoke to the customer, the result.
+Weak: blames others, no concrete step.
+Scorecard row: Calm under pressure | 1 no evidence | 2 partial | 3 meets | 4 exceeds | Notes: [evidence]
+```
+
+Draft for review, not advice.
+
+## Tightening rules
+
+- Pick competencies only from the confirmed must-haves; no more than 6.
+- Ask every candidate for a role the same core questions in the same order; follow-ups must stay job related.
+- Strong and weak answers are observable behaviours, never traits or "fit".
+- If the user supplies a question from the never-ask column, flag it, explain, and offer the job-related alternative from the table.
