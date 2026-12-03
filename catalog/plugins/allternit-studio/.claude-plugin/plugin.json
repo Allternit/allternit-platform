@@ -4,7 +4,9 @@
   "displayName": "Allternit Studio",
   "description": "Make media and visual work with Gizzi: image briefs, video storyboards, motion explainers, poster layouts, brand kits and short vertical cuts.",
   "version": "0.1.0",
-  "author": "Allternit",
+  "author": {
+    "name": "Allternit"
+  },
   "licence": "Apache-2.0",
   "origin": "allternit",
   "defaultOn": true,
@@ -17,57 +19,5 @@
     "brand",
     "social"
   ],
-  "reviewGate": false,
-  "skills": [
-    {
-      "name": "brand-kit",
-      "path": "skills/brand-kit/SKILL.md"
-    },
-    {
-      "name": "image-brief",
-      "path": "skills/image-brief/SKILL.md"
-    },
-    {
-      "name": "motion-explainer",
-      "path": "skills/motion-explainer/SKILL.md"
-    },
-    {
-      "name": "poster-layout",
-      "path": "skills/poster-layout/SKILL.md"
-    },
-    {
-      "name": "social-cut",
-      "path": "skills/social-cut/SKILL.md"
-    },
-    {
-      "name": "video-storyboard",
-      "path": "skills/video-storyboard/SKILL.md"
-    }
-  ],
-  "commands": [
-    {
-      "name": "brand",
-      "path": "commands/brand.md"
-    },
-    {
-      "name": "film",
-      "path": "commands/film.md"
-    },
-    {
-      "name": "poster",
-      "path": "commands/poster.md"
-    },
-    {
-      "name": "reel",
-      "path": "commands/reel.md"
-    }
-  ],
-  "agents": [
-    {
-      "name": "studio-director",
-      "path": "agents/studio-director.md"
-    }
-  ],
-  "hooks": false,
-  "mcp": []
+  "reviewGate": false
 }
