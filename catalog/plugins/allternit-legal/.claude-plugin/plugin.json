@@ -1,0 +1,23 @@
+{
+  "id": "allternit-legal",
+  "name": "allternit-legal",
+  "displayName": "Legal",
+  "description": "NDA triage, contract review with redlines, compliance checks, risk assessment, meeting briefs and routine legal replies. Everything is a draft for an attorney to review, not legal advice.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit, adapted from Anthropic (Apache-2.0)"
+  },
+  "licence": "Apache-2.0",
+  "origin": "adapted",
+  "defaultOn": true,
+  "category": "legal",
+  "keywords": [
+    "legal",
+    "nda",
+    "contracts",
+    "compliance",
+    "risk",
+    "privacy"
+  ],
+  "reviewGate": true
+}

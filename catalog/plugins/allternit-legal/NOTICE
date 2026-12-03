@@ -1,0 +1,9 @@
+Allternit Legal
+Adapted from Anthropic's legal plugin, Apache-2.0. Licence text is in LICENSE.
+
+Changes:
+- Skills reshaped into Inputs, Steps, Output format and Rules, written for Gizzi in plain language.
+- Every skill states that output is a draft for attorney review, not legal advice, and requires that no case, statute or regulation is cited unless supplied or verified, that the jurisdiction is named, that privileged material stays in the conversation, and that nothing is signed, sent or filed.
+- The signature-request command only prepares a checklist and a draft message. It never sends a document for signature.
+- Removed references to other products and to the source plugin's connector placeholders.
+- No .mcp.json is shipped. The source plugin listed servers (Slack, Box, Egnyte, Atlassian, Microsoft 365, DocuSign, Google Calendar, Gmail) that are not in the Allternit directory of MCP servers. Skills use whatever connected apps the user already has.
