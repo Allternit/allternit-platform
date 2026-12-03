@@ -13,3 +13,6 @@ What is wrong on purpose:
   unquoted description with ": ", a listed skill that is not on disk, an MCP
   server only in .mcp.json, and a plugins.anthropic.com URL.
 - broken-copy: reuses the id broken-legal (duplicate id, id != folder name).
+- both: the first contract's plugin.json shape (author as a string; skills,
+  commands, agents, hooks and mcp lists), which Gizzi refuses to load.
+- the root has no .claude-plugin/marketplace.json.

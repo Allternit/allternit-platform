@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Generate catalog/catalog.json from catalog/plugins/*.
+"""Generate catalog/catalog.json and catalog/.claude-plugin/marketplace.json from catalog/plugins/*.
 
 Usage:
-  python3 catalog/scripts/build_catalog.py           # write catalog.json
-  python3 catalog/scripts/build_catalog.py --check   # exit 1 if catalog.json is stale
+  python3 catalog/scripts/build_catalog.py           # write both files
+  python3 catalog/scripts/build_catalog.py --check   # exit 1 if either file is stale
   python3 catalog/scripts/build_catalog.py --root <dir> --out <file>
+
+marketplace.json makes the catalog folder a Gizzi directory marketplace named
+"allternit" (one entry per plugin, source "./plugins/<id>").
 
 catalog.json is generated, never hand-edited. Plugins are sorted by id, their
 skills, commands and agents by name. Descriptions come from each file's
@@ -51,6 +54,14 @@ def build(root: Path) -> tuple[dict | None, list[str]]:
     return (None if errors else catalog), errors
 
 
+def build_marketplace(catalog: dict) -> tuple[dict, list[str]]:
+    marketplace = lib.build_marketplace(catalog["plugins"])
+    schema = lib.load_schema()
+    errors = [f"marketplace.json would not match the schema: {p} (run check_catalog.py for the cause)"
+              for p in lib.validate(marketplace, schema["$defs"]["marketplace"], schema)]
+    return marketplace, errors
+
+
 def render(catalog: dict) -> str:
     return json.dumps(catalog, indent=2, ensure_ascii=False) + "\n"
 
@@ -69,18 +80,28 @@ def main() -> int:
         for e in errors:
             print(f"FAIL {e}")
         return 1
-    text = render(catalog)
+    marketplace, errors = build_marketplace(catalog)
+    if errors:
+        for e in errors:
+            print(f"FAIL {e}")
+        return 1
+    market_out = root / lib.MARKETPLACE_REL
+    files = [(out, render(catalog)), (market_out, render(marketplace))]
     c = catalog["counts"]
     summary = f"{c['plugins']} plugin(s), {c['skills']} skill(s), {c['commands']} command(s), {c['agents']} agent(s), {c['defaultOn']} on by default"
     if args.check:
-        current = out.read_text(encoding="utf-8") if out.is_file() else None
-        if current != text:
-            print(f"FAIL {out.name} is stale or missing: run python3 catalog/scripts/build_catalog.py and commit it.")
+        stale = [path for path, text in files if (path.read_text(encoding="utf-8") if path.is_file() else None) != text]
+        for path in stale:
+            print(f"FAIL {lib.rel(path, root)} is stale or missing: run python3 catalog/scripts/build_catalog.py and commit it.")
+        if stale:
             return 1
-        print(f"OK: {out.name} is current ({summary}).")
+        print(f"OK: catalog.json and {lib.MARKETPLACE_REL.as_posix()} are current ({summary}).")
         return 0
-    out.write_text(text, encoding="utf-8")
-    print(f"Wrote {out} ({summary}).")
+    for path, text in files:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        print(f"Wrote {path}")
+    print(f"({summary}).")
     return 0
 
 

@@ -91,30 +91,7 @@ def nonblank_lines(text: str) -> int:
     return sum(1 for line in text.splitlines() if line.strip())
 
 
-def check_listed(report: Report, pid: str, pdir: Path, kind: str, listed: list, on_disk: list[Path], name_of) -> dict[str, Path]:
-    """Compare plugin.json's list of skills/commands/agents with the files on disk."""
-    found: dict[str, Path] = {}
-    for p in on_disk:
-        found[name_of(p)] = p
-    seen: set[str] = set()
-    for item in listed:
-        if not isinstance(item, dict):
-            continue
-        name, path = item.get("name"), item.get("path")
-        if name in seen:
-            report.add(pid, lib.MANIFEST_REL.as_posix(), f"{kind} '{name}' is listed twice")
-        seen.add(name)
-        if path and not (pdir / path).is_file():
-            report.add(pid, lib.MANIFEST_REL.as_posix(), f"{kind} '{name}' points to {path}, which does not exist")
-        elif name in found and path and lib.rel(found[name], pdir) != path:
-            report.add(pid, lib.MANIFEST_REL.as_posix(), f"{kind} '{name}' path should be {lib.rel(found[name], pdir)}")
-    for name, p in found.items():
-        if name not in seen:
-            report.add(pid, lib.rel(p, pdir), f"{kind} '{name}' is on disk but not listed in plugin.json")
-    return found
-
-
-def check_md(report: Report, pid: str, pdir: Path, path: Path, kind: str, need_name: bool, listed_desc: str | None) -> dict:
+def check_md(report: Report, pid: str, pdir: Path, path: Path, kind: str, need_name: bool) -> dict:
     where = lib.rel(path, pdir)
     data, problems, text = lib.read_md_entry(path)
     if data is None:
@@ -126,8 +103,6 @@ def check_md(report: Report, pid: str, pdir: Path, path: Path, kind: str, need_n
     for key in keys:
         if not data.get(key, "").strip():
             report.add(pid, where, f"frontmatter is missing '{key}'")
-    if listed_desc is not None and data.get("description") and listed_desc != data["description"]:
-        report.add(pid, where, "description differs from the one in plugin.json (drop it there or make them equal)")
     return data
 
 
@@ -141,6 +116,11 @@ def check_plugin(report: Report, root: Path, pdir: Path, schema: dict, args) -> 
         return pid, 0
     mpath = lib.MANIFEST_REL.as_posix()
     for problem in lib.validate(manifest, schema["$defs"]["plugin"], schema):
+        if any(problem == f"(top): unknown field '{k}'" for k in lib.OLD_SHAPE_KEYS):
+            continue  # reported below with the reason
+        report.add(pid, mpath, problem)
+    # plugin.json is also Gizzi's manifest: Gizzi refuses to load a plugin whose manifest fails its schema.
+    for problem in lib.gizzi_manifest_problems(manifest):
         report.add(pid, mpath, problem)
 
     if manifest.get("id") != pid:
@@ -151,8 +131,8 @@ def check_plugin(report: Report, root: Path, pdir: Path, schema: dict, args) -> 
     # Licence and origin.
     origin = manifest.get("origin")
     if origin == "adapted":
-        if manifest.get("author") != lib.ADAPTED_AUTHOR:
-            report.add(pid, mpath, f"adapted plugins must have author exactly \"{lib.ADAPTED_AUTHOR}\"")
+        if lib.author_name(manifest) != lib.ADAPTED_AUTHOR:
+            report.add(pid, mpath, f"adapted plugins must have author {{\"name\": \"{lib.ADAPTED_AUTHOR}\"}}")
         if manifest.get("licence") != "Apache-2.0":
             report.add(pid, mpath, "adapted plugins keep the upstream licence Apache-2.0")
         if not (pdir / "NOTICE").is_file():
@@ -163,25 +143,23 @@ def check_plugin(report: Report, root: Path, pdir: Path, schema: dict, args) -> 
             report.add(pid, "LICENSE", f"origin '{origin}' needs the upstream LICENSE file in the plugin folder")
         elif manifest.get("licence") == "Apache-2.0" and "Apache License" not in lic.read_text(encoding="utf-8", errors="replace"):
             report.add(pid, "LICENSE", "licence is Apache-2.0 but LICENSE is not the Apache License text")
-    if origin == "allternit" and manifest.get("author") == lib.ADAPTED_AUTHOR:
+    if origin == "allternit" and lib.author_name(manifest) == lib.ADAPTED_AUTHOR:
         report.add(pid, mpath, "origin 'allternit' but the author says adapted; set origin to 'adapted'")
 
     gated = manifest.get("category") in lib.REVIEW_GATE_CATEGORIES
     if gated and manifest.get("reviewGate") is not True:
         report.add(pid, mpath, f"category '{manifest.get('category')}' needs reviewGate: true (Eoj reads it before train ready)")
 
-    # Skills.
-    skills_listed = manifest.get("skills") if isinstance(manifest.get("skills"), list) else []
-    listed_desc = {s.get("name"): s.get("description") for s in skills_listed if isinstance(s, dict)}
-    skill_files = lib.discover_skills(pdir)
+    # Skills: Gizzi loads every skills/<name>/SKILL.md, so the folder is the list.
     for d in (pdir / "skills").iterdir() if (pdir / "skills").is_dir() else []:
         if d.is_dir() and not (d / "SKILL.md").is_file():
             report.add(pid, lib.rel(d, pdir), "skill folder has no SKILL.md")
-    skill_files = [p for p in skill_files if p.is_file()]
-    skills = check_listed(report, pid, pdir, "skill", skills_listed, skill_files, lambda p: p.parent.name)
+    skills = {p.parent.name: p for p in lib.discover_skills(pdir) if p.is_file()}
+    if not skills:
+        report.add(pid, "skills/", "a plugin needs at least one skills/<name>/SKILL.md")
     for name, path in skills.items():
         where = lib.rel(path, pdir)
-        data = check_md(report, pid, pdir, path, "skill", True, listed_desc.get(name))
+        data = check_md(report, pid, pdir, path, "skill", True)
         if data.get("name") and data["name"] != name:
             report.add(pid, where, f"frontmatter name '{data['name']}' must equal the folder name '{name}'")
         text = path.read_text(encoding="utf-8")
@@ -193,18 +171,14 @@ def check_plugin(report: Report, root: Path, pdir: Path, schema: dict, args) -> 
 
     # Commands and agents.
     for kind, sub, need_name in (("command", "commands", False), ("agent", "agents", True)):
-        listed = manifest.get(sub) if isinstance(manifest.get(sub), list) else []
-        ldesc = {c.get("name"): c.get("description") for c in listed if isinstance(c, dict)}
-        found = check_listed(report, pid, pdir, kind, listed, lib.discover_md(pdir, sub), lambda p: p.stem)
-        for name, path in found.items():
-            data = check_md(report, pid, pdir, path, kind, need_name, ldesc.get(name))
+        for path in lib.discover_md(pdir, sub):
+            name = path.stem
+            data = check_md(report, pid, pdir, path, kind, need_name)
             if need_name and data.get("name") and data["name"] != name:
                 report.add(pid, lib.rel(path, pdir), f"frontmatter name '{data['name']}' must equal the file name '{name}'")
 
     # Hooks.
     hooks_file = pdir / "hooks" / "hooks.json"
-    if bool(manifest.get("hooks")) != hooks_file.is_file():
-        report.add(pid, mpath, f"hooks is {str(bool(manifest.get('hooks'))).lower()} but hooks/hooks.json {'exists' if hooks_file.is_file() else 'does not exist'}")
     if hooks_file.is_file():
         try:
             hooks = json.loads(hooks_file.read_text(encoding="utf-8"))
@@ -213,27 +187,22 @@ def check_plugin(report: Report, root: Path, pdir: Path, schema: dict, args) -> 
         except json.JSONDecodeError as e:
             report.add(pid, "hooks/hooks.json", f"not valid JSON ({e})")
 
-    # MCP servers: plugin.json and .mcp.json must agree, and every URL must answer.
-    mcp_listed = [m for m in (manifest.get("mcp") or []) if isinstance(m, dict)]
+    # MCP servers: Gizzi reads them from .mcp.json; every URL must be https and answer.
     mcp_json, mcp_err = lib.read_mcp_json(pdir)
     if mcp_err:
         report.add(pid, ".mcp.json", mcp_err)
-    mcp_json = mcp_json or {}
-    listed_names = {m.get("name") for m in mcp_listed}
-    for name in sorted(set(mcp_json) - listed_names):
-        report.add(pid, ".mcp.json", f"server '{name}' is not listed in plugin.json mcp")
-    for m in mcp_listed:
-        name = m.get("name")
-        server = mcp_json.get(name)
-        if server is None:
-            report.add(pid, mpath, f"mcp '{name}' has no entry in .mcp.json (Gizzi reads servers from .mcp.json)")
-        elif isinstance(server, dict):
-            if m.get("url") and server.get("url") != m["url"]:
-                report.add(pid, ".mcp.json", f"server '{name}' url differs from plugin.json")
-            if m.get("command") and server.get("command") != m["command"]:
-                report.add(pid, ".mcp.json", f"server '{name}' command differs from plugin.json")
-    urls = {m["url"] for m in mcp_listed if isinstance(m.get("url"), str)}
-    urls |= {s["url"] for s in mcp_json.values() if isinstance(s, dict) and isinstance(s.get("url"), str)}
+    urls: set[str] = set()
+    for name, server in sorted((mcp_json or {}).items()):
+        if not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", name):
+            report.add(pid, ".mcp.json", f"server name '{name}' must be kebab-case")
+        if not isinstance(server, dict):
+            report.add(pid, ".mcp.json", f"server '{name}' must be an object")
+        elif isinstance(server.get("url"), str):
+            if not server["url"].startswith("https://"):
+                report.add(pid, ".mcp.json", f"server '{name}' url must be https://")
+            urls.add(server["url"])
+        elif not (isinstance(server.get("command"), str) and server["command"].strip()):
+            report.add(pid, ".mcp.json", f"server '{name}' needs a url or a command")
     if not args.offline:
         for url in sorted(urls):
             reason = url_problem(url)
@@ -285,6 +254,29 @@ def check_plugin(report: Report, root: Path, pdir: Path, schema: dict, args) -> 
     return pid, len(skills)
 
 
+def check_marketplace(report: Report, root: Path, schema: dict) -> None:
+    where = lib.MARKETPLACE_REL.as_posix()
+    path = root / lib.MARKETPLACE_REL
+    if not path.is_file():
+        report.add("catalog", where, "missing: run python3 catalog/scripts/build_catalog.py")
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        report.add("catalog", where, f"not valid JSON ({e})")
+        return
+    for problem in lib.validate(data, schema["$defs"]["marketplace"], schema):
+        report.add("catalog", where, problem)
+    if not isinstance(data, dict) or not isinstance(data.get("plugins"), list):
+        return
+    listed = {p.get("name") for p in data["plugins"] if isinstance(p, dict)}
+    folders = {d.name for d in lib.plugin_dirs(root)}
+    for pid in sorted(folders - listed):
+        report.add("catalog", where, f"plugin '{pid}' has no entry: run build_catalog.py")
+    for pid in sorted(listed - folders):
+        report.add("catalog", where, f"entry '{pid}' has no plugins/{pid} folder: run build_catalog.py")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", type=Path, default=lib.CATALOG_DIR, help="catalog root holding plugins/ and runs/")
@@ -321,6 +313,11 @@ def main() -> int:
     for d in dirs:
         _, n = check_plugin(report, root, d, schema, args)
         total_skills += n
+
+    # The generated marketplace.json (whole-catalog runs only: content runs on
+    # one plugin do not regenerate it; build_catalog.py --check catches staleness).
+    if not args.plugin:
+        check_marketplace(report, root, schema)
 
     modes = f"runs {'skipped' if args.no_runs else 'checked'}, MCP URLs {'skipped' if args.offline else 'checked'}"
     if report.lines:

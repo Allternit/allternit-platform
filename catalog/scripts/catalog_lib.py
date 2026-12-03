@@ -16,6 +16,16 @@ CATALOG_DIR = SCRIPTS_DIR.parent
 SCHEMA_PATH = CATALOG_DIR / "schema.json"
 
 MANIFEST_REL = Path(".claude-plugin") / "plugin.json"
+# The catalog folder is a Gizzi directory marketplace: this file sits at
+# <catalog root>/.claude-plugin/marketplace.json and Gizzi resolves each
+# plugin's "./plugins/<id>" source against the catalog root.
+MARKETPLACE_REL = Path(".claude-plugin") / "marketplace.json"
+MARKETPLACE_NAME = "allternit"
+MARKETPLACE_OWNER = {"name": "Allternit"}
+MARKETPLACE_DESCRIPTION = "Plugins Allternit ships in the Catalog."
+# Fields of the first contract (#3545 before the amendment). Gizzi's manifest
+# schema reads these keys with other shapes, so a plugin that has them fails to load.
+OLD_SHAPE_KEYS = ("skills", "commands", "agents", "hooks", "mcp", "mcpServers")
 ADAPTED_AUTHOR = "Allternit, adapted from Anthropic (Apache-2.0)"
 REVIEW_GATE_CATEGORIES = {"legal", "finance", "hr", "security"}
 REVIEW_GATE_LINE = "draft for review, not advice"
@@ -218,6 +228,81 @@ def read_mcp_json(plugin_dir: Path) -> tuple[dict | None, str | None]:
     return data, None
 
 
+def author_name(manifest: dict) -> str | None:
+    a = manifest.get("author")
+    return a.get("name") if isinstance(a, dict) else None
+
+
+def gizzi_manifest_problems(manifest: dict) -> list[str]:
+    """Problems Gizzi's PluginManifestSchema (cmd/gizzi-code/src/shared/utils/plugins/schemas.ts)
+    would raise. Gizzi refuses to load a plugin whose plugin.json fails it.
+
+    Gizzi drops unknown top-level keys, so only the keys it knows are checked.
+    """
+    out: list[str] = []
+    name = manifest.get("name")
+    if not isinstance(name, str) or not name:
+        out.append("Gizzi: name must be a non-empty string")
+    elif " " in name:
+        out.append("Gizzi: name cannot contain spaces")
+    for key in ("version", "description", "repository", "license"):
+        if key in manifest and not isinstance(manifest[key], str):
+            out.append(f"Gizzi: {key} must be a string")
+    if "author" in manifest:
+        a = manifest["author"]
+        if not isinstance(a, dict) or not isinstance(a.get("name"), str) or not a["name"]:
+            out.append('Gizzi: author must be an object with a name, e.g. {"name": "Allternit"}')
+        else:
+            for k in ("email", "url"):
+                if k in a and not isinstance(a[k], str):
+                    out.append(f"Gizzi: author.{k} must be a string")
+    if "homepage" in manifest and not (isinstance(manifest["homepage"], str) and re.match(r"^https?://\S+$", manifest["homepage"])):
+        out.append("Gizzi: homepage must be a URL")
+    if "keywords" in manifest and not (isinstance(manifest["keywords"], list) and all(isinstance(k, str) for k in manifest["keywords"])):
+        out.append("Gizzi: keywords must be a list of strings")
+    for key in OLD_SHAPE_KEYS:
+        if key in manifest:
+            out.append(f"'{key}' is the old contract shape and Gizzi reads it differently: remove it (Gizzi finds skills/, commands/, agents/, hooks/hooks.json and .mcp.json in the folder)")
+    return out
+
+
+def mcp_entries(plugin_dir: Path) -> list[dict]:
+    """catalog.json's mcp list, read from .mcp.json (the file Gizzi loads)."""
+    servers, _ = read_mcp_json(plugin_dir)
+    out = []
+    for name, server in sorted((servers or {}).items()):
+        if not isinstance(server, dict):
+            continue
+        item: dict = {"name": name}
+        if isinstance(server.get("url"), str):
+            item["url"] = server["url"]
+        elif isinstance(server.get("command"), str):
+            item["command"] = server["command"]
+            if isinstance(server.get("args"), list):
+                item["args"] = [str(a) for a in server["args"]]
+        out.append(item)
+    return out
+
+
+def build_marketplace(entries: list[dict]) -> dict:
+    """catalog/.claude-plugin/marketplace.json: the catalog as a Gizzi directory marketplace."""
+    return {
+        "name": MARKETPLACE_NAME,
+        "owner": MARKETPLACE_OWNER,
+        "metadata": {"description": MARKETPLACE_DESCRIPTION},
+        "plugins": [
+            {
+                "name": e["id"],
+                "source": f"./{e['path']}",
+                "description": e["description"],
+                "version": e["version"],
+                "category": e["category"],
+            }
+            for e in sorted(entries, key=lambda e: str(e.get("id")))
+        ],
+    }
+
+
 def rel(path: Path, base: Path) -> str:
     return os.path.relpath(path, base).replace(os.sep, "/")
 
@@ -243,7 +328,7 @@ def build_entry(plugin_dir: Path, manifest: dict) -> dict:
         "displayName": manifest.get("displayName"),
         "description": manifest.get("description"),
         "version": manifest.get("version"),
-        "author": manifest.get("author"),
+        "author": author_name(manifest),
         "licence": manifest.get("licence"),
         "origin": manifest.get("origin"),
         "defaultOn": manifest.get("defaultOn"),
@@ -260,7 +345,7 @@ def build_entry(plugin_dir: Path, manifest: dict) -> dict:
         "commands": commands,
         "agents": agents,
         "hooks": (plugin_dir / "hooks" / "hooks.json").is_file(),
-        "mcp": sorted(manifest.get("mcp") or [], key=lambda m: m.get("name", "")),
+        "mcp": mcp_entries(plugin_dir),
         "counts": {"skills": len(skills), "commands": len(commands), "agents": len(agents)},
     })
     return entry
