@@ -1317,7 +1317,7 @@ private fun BotBackdrop(botId: String, colorHex: String?) {
  * Can [r] run a chat now (Harness & Bots 2.0)? A computer must answer (the chat relay), and its
  * `native-sessions/harnesses` row for the runtime's CLI must be present.
  */
-private suspend fun runtimeCheck(backend: com.allternit.feature.chat.ChatBackend, r: com.allternit.feature.bots.runtimes.RuntimeEntry): com.allternit.feature.bots.runtimes.RuntimeCheck {
+private suspend fun runtimeCheck(backend: com.allternit.feature.chat.ChatBackend, r: com.allternit.feature.chat.runtimes.RuntimeEntry): com.allternit.feature.bots.runtimes.RuntimeCheck {
     when (val pick = backend.relay.resolve()) {
         is com.allternit.feature.chat.RelayPick.Computer -> Unit
         com.allternit.feature.chat.RelayPick.NoComputer -> return com.allternit.feature.bots.runtimes.RuntimeCheck.NoComputer
