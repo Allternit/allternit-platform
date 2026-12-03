@@ -1,0 +1,12 @@
+Adapted from Anthropic's customer-support plugin, Apache-2.0.
+Changes: rewritten for Gizzi and Allternit. Skills and commands are reshaped into
+Inputs, Steps, Output format and Rules, in plain Allternit voice. Tool and vendor
+references are made generic, and all Anthropic- and Claude-specific references are
+removed. The upstream .mcp.json and CONNECTORS.md are not shipped: none of its
+servers (Slack, Intercom, HubSpot, Guru, Atlassian, Notion, Microsoft 365, Google
+Calendar, Gmail) is in the Allternit directory of MCP servers, so this plugin has no
+.mcp.json and uses whatever support, chat, mail and knowledge apps the user has
+connected. Rules are added: replies are drafts only, no promised refunds, credits,
+fixes or dates, no invented policy, hand-off of legal, safety, security and billing
+disputes to a human, and minimal customer personal data. The original license is in
+LICENSE.

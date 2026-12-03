@@ -1,0 +1,16 @@
+{
+  "id": "allternit-support",
+  "name": "allternit-support",
+  "displayName": "Support",
+  "description": "Triage tickets, draft customer replies, package escalations, research customer questions and turn resolved issues into help articles. Every reply is a draft for you to send.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Allternit, adapted from Anthropic (Apache-2.0)"
+  },
+  "licence": "Apache-2.0",
+  "origin": "adapted",
+  "defaultOn": true,
+  "category": "support",
+  "keywords": ["support", "tickets", "triage", "escalation", "knowledge-base", "customer-replies"],
+  "reviewGate": false
+}
