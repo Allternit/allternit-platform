@@ -35,9 +35,7 @@ struct BotChatSessionView: View {
     @State private var isCallChooserPresented = false
     /// The View switch (Allternit / Runtime) and the look (terminal /
     /// desktop), saved to `config.agentView`; nil until changed here.
-    @State private var viewChoice: String? = nil
-    @State private var lookChoice: String? = nil
-    @State private var viewSaveError: String? = nil
+    @StateObject private var runtimeLook = SessionRuntimeLookModel()
     @EnvironmentObject private var navigator: BotNavigator
     @State private var isBackgroundPresented = false
     @State private var isEditFormPresented = false
@@ -94,7 +92,7 @@ struct BotChatSessionView: View {
     }
 
     /// The bot stands on its stage (the thread tab, not yet docked).
-    private var onStage: Bool { deckTab == .thread && !docked && sessionId != nil && runtimeTokens == nil }
+    private var onStage: Bool { deckTab == .thread && !docked && sessionId != nil && runtimeLook.tokens == nil }
 
     private var placeholder: String {
         switch deckTab {
@@ -153,6 +151,8 @@ struct BotChatSessionView: View {
                 await resolve()
             }
             .task { await InappCallStore.shared.loadCallableContacts(botId: bot.id) }
+            .onChange(of: threadRuntime, initial: true) { _, _ in syncRuntimeLook() }
+            .onChange(of: savedAgentView, initial: false) { _, _ in syncRuntimeLook() }
             .onChange(of: threadProjectId, initial: true) { _, projectId in viewModel.threadProjectId = projectId }
             .onDisappear { status.unsubscribe(botId: bot.id) }
             .onChange(of: viewModel.transientError) { _, error in
@@ -258,36 +258,17 @@ struct BotChatSessionView: View {
     private var chat: some View {
         if let sessionId {
             VStack(spacing: 0) {
-                ChatContentView(sessionId: sessionId, viewModel: viewModel,
-                                composerTopDeck: AnyView(deck), composerPlaceholder: placeholder,
-                                transcriptHeader: onStage ? AnyView(stage(sessionId: sessionId)) : nil,
-                                hidesStageHint: stageHasCards(sessionId: sessionId))
-                    .environment(\.chatBot, bot)
-                    .environment(\.chatBotOnStage, onStage)
-                    .environment(\.chatBotOpen, { other in navigator.open(.chat(botId: other.id, sessionId: nil)) })
-                    // The Runtime view draws over the chat, which stays mounted:
-                    // remounting it reloads the session and stops a running reply.
-                    .opacity(runtimeTokens == nil ? 1 : 0)
-                    .allowsHitTesting(runtimeTokens == nil)
-                    .accessibilityHidden(runtimeTokens != nil)
-                    .overlay {
-                        if let runtime = threadRuntime, let tokens = runtimeTokens {
-                            RuntimeLookView(
-                                runtime: runtime, tokens: tokens,
-                                messages: viewModel.messages, isStreaming: viewModel.isStreaming,
-                                onSend: { text in
-                                    let models = ModelStore.shared
-                                    viewModel.sendMessage(text, runtimeModelId: models.didManuallySelectModel ? models.selectedModelId : nil,
-                                                          effort: models.effortForSend)
-                                },
-                                onStop: { viewModel.stopStreaming() }
-                            )
-                            .transition(reduceMotion ? .identity : .opacity)
-                        }
-                    }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if threadLooks.isEmpty == false { viewSwitch }
+                // The Runtime view draws over the chat, which stays mounted
+                // (the shared host; its switch is in the header capsule).
+                SessionRuntimeLook(model: runtimeLook, viewModel: viewModel, enabled: deckTab == .thread) {
+                    ChatContentView(sessionId: sessionId, viewModel: viewModel,
+                                    composerTopDeck: AnyView(deck), composerPlaceholder: placeholder,
+                                    transcriptHeader: onStage ? AnyView(stage(sessionId: sessionId)) : nil,
+                                    hidesStageHint: stageHasCards(sessionId: sessionId))
+                        .environment(\.chatBot, bot)
+                        .environment(\.chatBotOnStage, onStage)
+                        .environment(\.chatBotOpen, { other in navigator.open(.chat(botId: other.id, sessionId: nil)) })
+                }
             }
         } else if let resolveError {
             FriendlyStateView(
@@ -349,7 +330,7 @@ struct BotChatSessionView: View {
         return live.live ? live.text : nil
     }
 
-    // MARK: - View switch (Allternit / Runtime)
+    // MARK: - View switch (Runtime / Allternit)
 
     /// The freshest copy of the bot (a picker save refreshes the hub row).
     private var currentBot: AgentRecord { hubStore.agents.first { $0.id == bot.id } ?? bot }
@@ -362,74 +343,17 @@ struct BotChatSessionView: View {
         return registry.runtime(brain["runtime"]?.jString)
     }
 
-    /// Looks the runtime has; none (Allternit) means no switch.
-    private var threadLooks: [String] { RuntimeLookTokens.looks(threadRuntime) }
-
-    private var viewMode: String {
-        let v = viewChoice ?? savedAgentView["view"]?.jString ?? "allternit"
-        // Split is not offered on a phone; a saved Split shows the Runtime view.
-        return v == "split" ? "runtime" : v
+    /// Feeds the shared host: the bot's runtime and its saved view first.
+    private func syncRuntimeLook() {
+        runtimeLook.configure(runtime: threadRuntime,
+                              botView: savedAgentView["view"]?.jString,
+                              botLook: savedAgentView["look"]?.jString)
+        runtimeLook.onSave = { view, look in saveView(view: view, look: look) }
     }
 
-    private var lookMode: String {
-        let want = lookChoice ?? savedAgentView["look"]?.jString ?? threadRuntime?.defaultLook ?? "terminal"
-        return threadLooks.contains(want) ? want : (threadLooks.first ?? "terminal")
-    }
-
-    /// The look to draw, only while the Runtime view is on.
-    private var runtimeTokens: RuntimeLookTokens? {
-        guard viewMode == "runtime", deckTab == .thread else { return nil }
-        return RuntimeLookTokens.of(threadRuntime, look: lookMode)
-    }
-
-    private var viewSwitch: some View {
-        HStack(spacing: 8) {
-            Text(threadRuntime?.name ?? "")
-                .font(.footnote)
-                .foregroundColor(Color("TextTertiary"))
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            if viewMode == "runtime", threadLooks.count > 1 {
-                Picker("Look", selection: Binding(get: { lookMode }, set: { saveView(view: viewMode, look: $0) })) {
-                    Image(systemName: "terminal").accessibilityLabel("Terminal").tag("terminal")
-                    Image(systemName: "macwindow").accessibilityLabel("Desktop").tag("desktop")
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 96)
-                .accessibilityLabel("Look")
-            }
-            Picker("View", selection: Binding(get: { viewMode }, set: { saveView(view: $0, look: lookMode) })) {
-                Text("Allternit").tag("allternit")
-                Text("Runtime").tag("runtime")
-            }
-            .pickerStyle(.segmented)
-            .fixedSize()
-            .accessibilityLabel("View")
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 4)
-        .frame(minHeight: 44)
-        .overlay(alignment: .bottomLeading) {
-            if let viewSaveError {
-                Text(viewSaveError)
-                    .font(.caption2)
-                    .foregroundColor(Theme.statusWarning)
-                    .padding(.horizontal, 14)
-                    .offset(y: 12)
-                    .accessibilityAddTraits(.isStaticText)
-            }
-        }
-    }
-
-    /// Shows the choice at once and saves it to `config.agentView` (whole
-    /// config, unknown keys kept), as the picker's View switch does.
+    /// Saves the choice to `config.agentView` (whole config, unknown keys
+    /// kept), as the picker's View switch does.
     private func saveView(view: String, look: String) {
-        Haptics.selection()
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-            viewChoice = view
-            lookChoice = look
-        }
-        viewSaveError = nil
         var config = currentBot.config ?? [:]
         config["agentView"] = .object(["view": .string(view), "look": .string(look)])
         let id = bot.id
@@ -437,7 +361,7 @@ struct BotChatSessionView: View {
             do {
                 try await hubStore.updateAgent(id: id, config: config)
             } catch {
-                viewSaveError = "Couldn't save the view. \(FriendlyErrorMessage.from(error.localizedDescription))"
+                actionError = "Couldn't save the view. \(FriendlyErrorMessage.from(error.localizedDescription))"
             }
         }
     }
@@ -557,6 +481,9 @@ struct BotChatSessionView: View {
                         HStack(spacing: 6) {
                             // Threads and Tasks rest exactly as ‹ · pill · ⋯;
                             // Call moves into ⋯ there.
+                            if !isListTab, runtimeLook.hasLook, deckTab == .thread {
+                                PhoneHeaderCapsule { SessionRuntimeSwitchIcons(model: runtimeLook) }
+                            }
                             if !isListTab { BotCallButton(botId: bot.id, style: .round) }
                             threadMenu
                         }

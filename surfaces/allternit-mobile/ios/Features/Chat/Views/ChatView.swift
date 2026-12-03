@@ -16,6 +16,10 @@ struct ChatView: View {
     @ObservedObject private var sessions = ShellSessionsStore.shared
     @ObservedObject private var pins = RailPinsStore.shared
     @ObservedObject private var brain = BrainStore.shared
+    @ObservedObject private var runtimeRegistry = RuntimeRegistryStore.shared
+    @ObservedObject private var chatRuntime = ChatRuntimeStore.shared
+    /// The chat's runtime screen (shared host); the switch sits in the header capsule.
+    @StateObject private var runtimeLook = SessionRuntimeLookModel()
     @State private var isShareLinkPresented = false
     /// The chat ⋯ menu (phone calm pass step 22; web PhoneChatMenu).
     @State private var isChatMenuOpen = false
@@ -55,6 +59,7 @@ struct ChatView: View {
                 onMenu: { isSidebarOpen = true }
             ) {
                 PhoneHeaderCapsule {
+                    SessionRuntimeSwitchIcons(model: runtimeLook)
                     // Home's Sessions view: every session, the same screen
                     // the rail's Recents › View all opens (.shellOpenOverview).
                     CodeSessionsButton(label: "Sessions") {
@@ -69,16 +74,25 @@ struct ChatView: View {
                     .presentationCompactAdaptation(.popover)
             }
 
-            ChatContentView(
-                sessionId: selectedSessionId,
-                viewModel: viewModel,
-                launchStyle: true,
-                chatMenuHoldsExtras: true,
-                onNewChat: startNewChat
-            )
+            SessionRuntimeLook(model: runtimeLook, viewModel: viewModel) {
+                ChatContentView(
+                    sessionId: selectedSessionId,
+                    viewModel: viewModel,
+                    launchStyle: true,
+                    chatMenuHoldsExtras: true,
+                    onNewChat: startNewChat
+                )
+            }
 
         }
         .background(Color("BgPrimary"))
+        // The runtime this chat runs on: its session metadata, else the picked chip.
+        .task(id: "\(viewModel.currentSessionId ?? selectedSessionId ?? "")|\(chatRuntime.runtimeId)|\(runtimeRegistry.runtimes.count)|\(sessions.sessions.count)") {
+            let id = viewModel.currentSessionId ?? selectedSessionId
+            runtimeLook.configure(runtime: SessionRuntimeLookModel.runtime(
+                session: sessions.session(id: id), picked: id == nil ? chatRuntime.runtimeId : nil,
+                in: runtimeRegistry.runtimes))
+        }
         .sheet(isPresented: $isShareLinkPresented) {
             ThreadShareSheet(sessionId: viewModel.currentSessionId, title: title.isEmpty ? "Allternit" : title, messages: viewModel.messages)
         }

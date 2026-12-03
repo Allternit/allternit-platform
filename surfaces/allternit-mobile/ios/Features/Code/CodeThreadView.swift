@@ -33,6 +33,10 @@ struct CodeThreadChatView: View {
 
     @StateObject private var viewModel = ChatViewModel()
     @StateObject private var modelStore = ModelStore.shared
+    @ObservedObject private var sessionsStore = ShellSessionsStore.shared
+    @ObservedObject private var runtimeRegistry = RuntimeRegistryStore.shared
+    /// The thread's runtime screen (shared host). Code's own Terminal look wins.
+    @StateObject private var runtimeLook = SessionRuntimeLookModel()
     @State private var didSendInitialPrompt = false
 
     /// Pending gizzi-code approval requests for this thread's session
@@ -48,14 +52,29 @@ struct CodeThreadChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             pendingPermissionBanner
-            ChatContentView(
-                sessionId: target.sessionId,
-                viewModel: viewModel,
-                terminalLook: terminal,
-                codeFolder: folder,
-                onLeaveTerminal: onLeaveTerminal,
-                onEnterTerminal: onEnterTerminal
-            )
+            SessionRuntimeLook(model: runtimeLook, viewModel: viewModel, enabled: !terminal) {
+                ChatContentView(
+                    sessionId: target.sessionId,
+                    viewModel: viewModel,
+                    terminalLook: terminal,
+                    codeFolder: folder,
+                    onLeaveTerminal: onLeaveTerminal,
+                    onEnterTerminal: onEnterTerminal
+                )
+            }
+        }
+        // The switch: the same cycling icons in a capsule at the top right of
+        // the thread (the session header itself is CodeModeView's).
+        .overlay(alignment: .topTrailing) {
+            if !terminal, runtimeLook.hasLook {
+                PhoneHeaderCapsule { SessionRuntimeSwitchIcons(model: runtimeLook) }
+                    .padding(.top, 6)
+                    .padding(.trailing, 10)
+            }
+        }
+        .task(id: "\(sessionId ?? "")|\(runtimeRegistry.runtimes.count)|\(sessionsStore.sessions.count)") {
+            runtimeLook.configure(runtime: SessionRuntimeLookModel.runtime(
+                session: sessionsStore.session(id: sessionId), picked: nil, in: runtimeRegistry.runtimes))
         }
         .background(backdropUnderneath ? Color.clear : (terminal ? TerminalPalette.background : Color("BgPrimary")))
         .task {
