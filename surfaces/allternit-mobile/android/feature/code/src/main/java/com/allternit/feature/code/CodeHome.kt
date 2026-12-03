@@ -320,13 +320,13 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
     }
     val computerSections = terminals.isNotEmpty() || external.isNotEmpty()
     val statuses = listOf(CodeSessionStatus.NeedsInput, CodeSessionStatus.Working, CodeSessionStatus.ReadyForReview, CodeSessionStatus.Done, CodeSessionStatus.Archived)
-    CodeScaffold(title = "Sessions", subtitle = "${all.count { it.status != CodeSessionStatus.Archived }} threads", onBack = onBack, backTag = "codeOverviewBack",
+    CodeScaffold(title = "Sessions", subtitle = "${all.count { it.status != CodeSessionStatus.Archived }} sessions", onBack = onBack, backTag = "codeOverviewBack",
         trailing = {
             // G1: plain Search and Filter icons. Item 9: Search drops the field in at the top; item 19: one Filter menu
             // (Status, then View with the one cycling layout button). A picked status shows its icon on coral.
-            com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search threads", "codeOverviewSearchButton") { searching = true }
+            com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search sessions", "codeOverviewSearchButton") { searching = true }
             com.allternit.feature.artifacts.LibraryFilterMenu(
-                open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter threads", testTag = "codeOverviewFilter",
+                open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter sessions", testTag = "codeOverviewFilter",
                 activeIcon = filter?.let(::statusIcon),
             ) {
                 com.allternit.feature.artifacts.LibraryFilterTitle("Status")
@@ -340,7 +340,7 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
             com.allternit.feature.artifacts.LayoutCycleButton(LibraryLayout.entries, layout, { it.label }, { layout = it; LibraryLayout.save(context, "code_overview", it) }, tag = "codeOverviewLayoutCycle")
         },
         topSearch = if (searching) ({
-            com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search threads", "codeOverviewSearch", onCancel = { query = ""; searching = false }) { query = it }
+            com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search sessions", "codeOverviewSearch", onCancel = { query = ""; searching = false }) { query = it }
         }) else null,
         // G1: no New in the header; the dark "+ New session" pill bottom-right hides while the list scrolls down.
         overlay = if (onNewSession != null) ({
@@ -629,7 +629,7 @@ fun CodeThreadTools(host: CodeHost, sessionId: String?, onRoute: (CodeRoute) -> 
                 }
                 CodeRow("Files", "Browse and edit the working folder", "codeTool-files") { go(CodeRoute.Files) }
                 CodeRow("Terminal", "Shell and Terminal bots", "codeTool-terminal") { go(CodeRoute.Terminal) }
-                CodeRow("All threads", "Filters, rename, archive", "codeTool-overview") { go(CodeRoute.Overview) }
+                CodeRow("All sessions", "Filters, rename, archive", "codeTool-overview") { go(CodeRoute.Overview) }
                 CodeRow("Scheduled", "Routines on your computer", "codeTool-scheduled") { go(CodeRoute.Scheduled) }
                 CodeRow("Usage", "Your Code activity", "codeTool-usage") { go(CodeRoute.Usage) }
                 CodeRow("Computer", "Where Code runs", "codeTool-computer") { go(CodeRoute.Computer) }
