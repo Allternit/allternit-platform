@@ -74,3 +74,162 @@ export function appViewFor(output: unknown): { url: string; file: string; title:
   const view = views.get(keyOf(output))
   return view ? { ...view, url: pathToFileURL(view.file).href } : undefined
 }
+
+// ---------------------------------------------------------------------------
+// Runtime session cards (CONTRACT-mcp-runtimes.md, sections B and C).
+// A runtime session is the card an MCP host draws as "Claude Code · MCP App".
+// In the terminal it is a text block, and `/runtime open` hands the terminal to
+// the real CLI in that same vendor session.
+// ---------------------------------------------------------------------------
+
+export interface RuntimeSessionRecord {
+  id: string
+  runtimeId: string
+  name: string
+  state: 'connect' | 'starting' | 'live' | 'idle' | 'failed'
+  connect?: { message?: string } | null
+  resumable?: boolean
+  vendorSessionId?: string | null
+  lastActiveAt?: string
+  /** Counts anchor writes; a card part below it is an earlier anchor. */
+  anchorSeq?: number
+}
+
+export interface RuntimeSessionItem {
+  kind: string
+  text?: string
+  tool?: string
+  arg?: string
+  result?: string
+}
+
+/** The `terminal` block of a catalog entry (contract A). Older catalogs have none. */
+export interface RuntimeTerminal {
+  argv: string[]
+  resume?: string[] | null
+}
+
+/** "5 min ago" style age, from an ISO time. Empty when unknown. */
+export function agoLabel(iso: string | undefined, now = Date.now()): string {
+  const t = iso ? Date.parse(iso) : NaN
+  if (!Number.isFinite(t)) return ''
+  const s = Math.max(0, Math.round((now - t) / 1000))
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`
+  return `${Math.floor(s / 86400)} d ago`
+}
+
+/** The last few lines a card shows (text and steps only). */
+export function lastCardLines(items: RuntimeSessionItem[] | undefined, max = 3): string[] {
+  const lines: string[] = []
+  for (const it of items ?? []) {
+    if (it.kind === 'text' && it.text) lines.push(...it.text.split('\n').filter(l => l.trim()))
+    else if (it.kind === 'step' && it.tool) lines.push(`${it.tool} ${it.arg ?? ''}${it.result ? ` · ${it.result}` : ''}`.trim())
+  }
+  return lines.slice(-max).map(l => (l.length > 100 ? `${l.slice(0, 99)}…` : l))
+}
+
+/** The card block for a runtime session: header, last lines, keys. */
+export function formatRuntimeCard(session: RuntimeSessionRecord, items?: RuntimeSessionItem[]): string {
+  const keys = session.state === 'live' ? `/runtime open ${session.runtimeId}  open · /runtime stop ${session.id}  stop` : `/runtime open ${session.runtimeId}  open`
+  const body = session.state === 'connect' ? [session.connect?.message ?? 'Not connected.'] : lastCardLines(items)
+  const age = agoLabel(session.lastActiveAt)
+  return [`${session.name} · MCP App · ${session.state}${age ? ` · ${age}` : ''}`, ...body.map(l => `  ${l}`), `  ${keys}`].join('\n')
+}
+
+/** An earlier anchor of the same session: one collapsed line. */
+export function formatCollapsedRuntimeCard(name: string, state: string): string {
+  return `${name} · MCP App · ${state} · moved below`
+}
+
+/** A `runtime_card` transcript part (contract D-g); the API merges these into the message list. */
+export interface RuntimeCardPart {
+  type: 'runtime_card'
+  runtimeSessionId: string
+  anchoredAt?: string
+  anchorSeq?: number
+}
+
+export function isRuntimeCardPart(p: unknown): p is RuntimeCardPart {
+  const x = p as { type?: unknown; runtimeSessionId?: unknown } | null
+  return !!x && x.type === 'runtime_card' && typeof x.runtimeSessionId === 'string'
+}
+
+/**
+ * The command that puts the real CLI in the card's session: the catalog's
+ * `terminal.resume` with `{id}` filled when there is a vendor session id,
+ * else `terminal.argv` (a new CLI session; `fresh` says so to the caller).
+ */
+export function runtimeOpenArgv(
+  terminal: RuntimeTerminal | undefined,
+  tool: string | null | undefined,
+  vendorSessionId: string | null | undefined,
+): { argv: string[]; fresh: boolean } | undefined {
+  const base = terminal?.argv?.length ? terminal.argv : tool ? [tool] : undefined
+  if (!base) return undefined
+  if (vendorSessionId && terminal?.resume?.length) {
+    return { argv: terminal.resume.map(a => a.replace('{id}', vendorSessionId)), fresh: false }
+  }
+  return { argv: base, fresh: true }
+}
+
+type ApiFetch = (path: string, init?: RequestInit) => Promise<Response | undefined>
+
+async function defaultApiFetch(path: string, init?: RequestInit): Promise<Response | undefined> {
+  const { fetchWithPlatformToken, platformApiBase } = await import('@/runtime/bots/platform-api')
+  return fetchWithPlatformToken(`${platformApiBase()}/api/v1${path}`, init)
+}
+
+/** Every runtime session of the signed-in user, newest first. Empty on any failure (no computer, signed out). */
+export async function listRuntimeSessions(host?: string, api: ApiFetch = defaultApiFetch): Promise<RuntimeSessionRecord[]> {
+  try {
+    const res = await api(`/runtime-sessions${host ? `?host=${encodeURIComponent(host)}` : ''}`)
+    if (!res?.ok) return []
+    const body = (await res.json()) as { sessions?: RuntimeSessionRecord[] }
+    return body.sessions ?? []
+  } catch {
+    return []
+  }
+}
+
+/** Start the runtime session, or bring back the host's. Undefined when the API cannot be reached. */
+export async function startRuntimeSession(
+  args: { runtimeId: string; hostSessionId: string; cwd?: string },
+  api: ApiFetch = defaultApiFetch,
+): Promise<RuntimeSessionRecord | undefined> {
+  try {
+    const res = await api('/runtime-sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ runtimeId: args.runtimeId, host: { sessionId: args.hostSessionId, kind: 'code' }, cwd: args.cwd, driver: 'terminal' }),
+    })
+    if (!res?.ok) return undefined
+    return ((await res.json()) as { session?: RuntimeSessionRecord }).session
+  } catch {
+    return undefined
+  }
+}
+
+/** One session with its newest items, for the card after the CLI exits. */
+export async function fetchRuntimeCard(id: string, api: ApiFetch = defaultApiFetch): Promise<{ session: RuntimeSessionRecord; items: RuntimeSessionItem[] } | undefined> {
+  try {
+    const s = await api(`/runtime-sessions/${encodeURIComponent(id)}`)
+    if (!s?.ok) return undefined
+    const session = ((await s.json()) as { session: RuntimeSessionRecord }).session
+    const e = await api(`/runtime-sessions/${encodeURIComponent(id)}/events?after=0&wait=0`)
+    const items = e?.ok ? (((await e.json()) as { items?: RuntimeSessionItem[] }).items ?? []) : []
+    return { session, items }
+  } catch {
+    return undefined
+  }
+}
+
+/** Stop the turn; the session goes idle, never away. */
+export async function stopRuntimeSession(id: string, api: ApiFetch = defaultApiFetch): Promise<boolean> {
+  try {
+    return !!(await api(`/runtime-sessions/${encodeURIComponent(id)}/stop`, { method: 'POST' }))?.ok
+  } catch {
+    return false
+  }
+}
