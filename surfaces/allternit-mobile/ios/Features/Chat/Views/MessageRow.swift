@@ -204,6 +204,11 @@ struct MessageRow: View {
                     }
                 }
 
+                // runtime_card: the built-in runtime card (chat, bot and project transcripts).
+                ForEach(message.runtimeCards) { anchor in
+                    RuntimeCardPartView(anchor: anchor)
+                }
+
                 // lookup: the fact card (weather, time zones, conversion, link,
                 // places, images) drawn from the tool part, never retyped by the model.
                 ForEach(message.toolCalls) { call in

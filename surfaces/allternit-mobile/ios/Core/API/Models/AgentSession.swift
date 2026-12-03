@@ -400,9 +400,15 @@ struct AgentSessionMessage: Decodable, Sendable, Identifiable {
         let run: RunCodeResult.Run?
         /// File parts: `source.uri`, `tool-call://<callID>` for an engine picture that belongs to that call's card.
         let sourceUri: String?
+        /// `runtime_card` parts (contract D-g): the runtime session the card shows,
+        /// when it was anchored here, and the session's anchor count at that write.
+        let runtimeSessionId: String?
+        let anchoredAt: String?
+        let anchorSeq: Int?
 
         private enum CodingKeys: String, CodingKey {
             case type, text, filename, url, tool, id, state, files, run, source
+            case runtimeSessionId, anchoredAt, anchorSeq
         }
 
         private struct Source: Decodable { let uri: String? }
@@ -419,6 +425,9 @@ struct AgentSessionMessage: Decodable, Sendable, Identifiable {
             files = (try? c.decodeIfPresent(LossyArray<RunCodeResult.File>.self, forKey: .files))??.elements
             run = (try? c.decodeIfPresent(RunCodeResult.Run.self, forKey: .run)) ?? nil
             sourceUri = ((try? c.decodeIfPresent(Source.self, forKey: .source)) ?? nil)?.uri
+            runtimeSessionId = (try? c.decodeIfPresent(String.self, forKey: .runtimeSessionId)) ?? nil
+            anchoredAt = (try? c.decodeIfPresent(String.self, forKey: .anchoredAt)) ?? nil
+            anchorSeq = (try? c.decodeIfPresent(Int.self, forKey: .anchorSeq)) ?? nil
         }
 
         /// gizzi tool state, as much as the rail draws. Never throws.

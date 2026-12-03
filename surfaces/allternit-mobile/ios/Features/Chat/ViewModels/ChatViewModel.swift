@@ -68,6 +68,9 @@ struct MessageRecord: Identifiable, Equatable, Sendable {
     var mcpTaskIds: [String] = []
     var mcpFormIds: [String] = []
     var artifacts: [ArtifactRecord] = []
+    /// Persisted `runtime_card` anchors (contract D-g): the built-in runtime card
+    /// each one draws, in order. Chat, bot and project transcripts share this.
+    var runtimeCards: [RuntimeCardAnchor] = []
     /// Structured stream/transport failure rendered as an inline error card
     /// (ChatErrorCardView) instead of raw backend text in the bubble.
     var error: ChatError? = nil
@@ -383,6 +386,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             reasoning: record.thinking ?? "",
             toolCalls: tools,
             artifacts: artifacts,
+            runtimeCards: parts.compactMap(RuntimeCardAnchor.init(part:)),
             createdAt: parseTimestamp(record.timestamp) ?? Date(),
             memoryRefs: Array((record.metadata?.memoryRefs ?? []).prefix(10))
         )

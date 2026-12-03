@@ -183,6 +183,9 @@ protocol McpAppBridgeHost: AnyObject {
     func bridgeRequestDisplayMode(_ mode: McpAppDisplayMode) -> McpAppDisplayMode
     /// `ui/message`: send `text` as the next user turn. False when it can't.
     func bridgeSendToModel(_ text: String) -> Bool
+    /// `ui/open-link` with `allternit://code/terminal/<id>` from the built-in runtime card:
+    /// attach that terminal in Code. False when the host can't.
+    func bridgeOpenTerminal(_ terminalId: String) -> Bool
     /// Shows Allow / Not now; true only when the person pressed Allow.
     func bridgeConfirm(_ ask: McpAppAsk) async -> Bool
 }
@@ -407,6 +410,11 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             return .object([:])
 
         case "ui/open-link":
+            // The built-in runtime card's terminal link is handled in-app: no Allow, no Safari.
+            if app.isFirstParty, let raw = params?.at("url")?.jString, let id = Self.terminalLinkId(raw) {
+                guard host?.bridgeOpenTerminal(id) == true else { return .object(["isError": .bool(true)]) }
+                return .object([:])
+            }
             guard let raw = params?.at("url")?.jString, let url = AnswerLinks.https(raw) else {
                 return .object(["isError": .bool(true)])
             }
@@ -536,6 +544,15 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     // MARK: Helpers
 
     /// "update_issue" -> "update issue".
+    /// The terminal id in `allternit://code/terminal/<id>[?rs=<runtimeSessionId>]`; nil for any other link.
+    static func terminalLinkId(_ raw: String) -> String? {
+        guard let parts = URLComponents(string: raw), parts.scheme?.lowercased() == "allternit", parts.host == "code" else { return nil }
+        let path = parts.path
+        guard path.hasPrefix("/terminal/") else { return nil }
+        let id = String(path.dropFirst("/terminal/".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return id.isEmpty || id.contains("/") ? nil : id
+    }
+
     static func toolLabel(_ name: String) -> String {
         let last = name.split(separator: "/").last.map(String.init) ?? name
         return last.replacingOccurrences(of: "_", with: " ")
