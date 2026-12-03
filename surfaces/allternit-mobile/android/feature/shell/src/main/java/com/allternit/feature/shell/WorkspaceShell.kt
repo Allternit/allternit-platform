@@ -132,7 +132,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     val scope = rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(Unit) { com.allternit.feature.chat.ChatHooks.onNotificationsGranted = { com.allternit.feature.push.AllternitPush.registerIfAuthorized(context) } }
 
-    var mode by remember { mutableStateOf(launch.mode ?: ShellModePrefs.load(context)) }
+    var mode by remember { mutableStateOf(launch.mode ?: if (account == null) ShellMode.Home else ShellModePrefs.load(context)) }
     // The home composer's voice button opens a new chat that starts voice mode once.
     var voiceOnOpen by remember { mutableStateOf(false) }
     /** A Settings page to open on top of the root ("subscriptions" = Connections); cleared when Settings closes. */
