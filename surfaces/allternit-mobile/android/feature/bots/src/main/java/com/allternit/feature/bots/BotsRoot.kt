@@ -530,6 +530,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     var galleryPinned by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) }
     var galleryTab by remember { mutableStateOf(GalleryTab.BotTemplates) }
+    var vendorOpen by remember { mutableStateOf(false) }
     // 75: the gallery closes by the Templates chip again or the visible close button; typing reopens it.
     var galleryHidden by remember { mutableStateOf(false) }
     // 77: a tapped bot template opens its detail card; a tapped team opens the team sheet.
@@ -678,6 +679,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                     botName = { id -> bots.firstOrNull { it.id == id }?.displayName },
                     onBotTemplate = { detailTemplate = it },
                     onTeam = { openTeam = it },
+                    onConnectedBot = { vendorOpen = true },
                     onClose = { galleryPinned = false; galleryHidden = true },
                     onRoutine = { r -> r.agentId?.let { nav.open(BotRoute.Chat(it, null)) } },
                 )
@@ -807,6 +809,12 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         BotTemplateDetailSheet(t, BundledTemplates.get(appContext).bots.firstOrNull { BundledTemplates.ID_PREFIX + it.id == t.id }, onDismiss = { detailTemplate = null }) { detailTemplate = null; createFromTemplate(t) }
     }
     openTeam?.let { t -> TeamTemplateSheet(t, BundledTemplates.get(appContext), remember(store) { TeamStarter { store.refreshAgents() } }, onDismiss = { openTeam = null }) }
+    // Bring a Connected bot: the same sheet the New bot form uses (BotForm VendorConnectSheet), opened from the gallery.
+    if (vendorOpen) VendorConnectSheet(offerMain = false, onDismiss = { vendorOpen = false }) { first, main ->
+        vendorOpen = false
+        scope.launch { store.refreshAll() }
+        (main ?: first)?.let { nav.open(BotRoute.Chat(it, null)) }
+    }
     if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }) { t -> templatesOpen = false; createFromTemplate(t) }
     accountPage?.let { b ->
         LibrarySheet(title = b.title, testTag = "botsAccountPage", onDismiss = { accountPage = null }, trailing = LibrarySheetAction("Done", bold = true) { accountPage = null }) {
@@ -983,17 +991,20 @@ private fun BotsHomeGallery(
     botName: (String) -> String?,
     onBotTemplate: (AgentTemplate) -> Unit, onTeam: (TeamTemplate) -> Unit, onRoutine: (AutomationRoutine) -> Unit,
     showTabs: Boolean = true,
+    onConnectedBot: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     val bundled = BundledTemplates.cached()
-    data class Card(val key: String, val title: String, val sub: String, val chip: String?, val color: Color?, val team: Boolean, val onClick: () -> Unit)
+    data class Card(val key: String, val title: String, val sub: String, val chip: String?, val color: Color?, val team: Boolean, val onClick: () -> Unit, val icon: Int? = null)
     val cards = when (tab) {
         GalleryTab.BotTemplates -> botTemplates.map { t ->
             val b = bundled?.bots?.firstOrNull { BundledTemplates.ID_PREFIX + it.id == t.id }
             Card("t${t.id}", t.name, t.description, t.category?.takeIf { it.isNotBlank() }, b?.color?.let(::parseHex), false, { onBotTemplate(t) })
         }
-        GalleryTab.Marketplace -> teams.map { t -> Card("m${t.id}", t.title, "${t.botIds.size} bot${if (t.botIds.size == 1) "" else "s"} \u00B7 ${t.tagline}", null, null, true, { onTeam(t) }) }
+        GalleryTab.Marketplace -> listOfNotNull(
+            onConnectedBot?.let { Card("connected", "Add a connected bot", "Bring a bot from a product your computer is signed in to", null, null, false, it, DesignR.drawable.ph_plugs_connected) },
+        ) + teams.map { t -> Card("m${t.id}", t.title, "${t.botIds.size} bot${if (t.botIds.size == 1) "" else "s"} \u00B7 ${t.tagline}", null, null, true, { onTeam(t) }) }
         GalleryTab.Routines -> routines.map { r -> Card("r${r.id}", r.name, r.agentId?.let(botName) ?: "Routine", null, null, false, { onRoutine(r) }) }
     }
     Column(Modifier.fillMaxWidth().testTag("botsGallery").padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1013,7 +1024,7 @@ private fun BotsHomeGallery(
             contentAlignment = Alignment.Center,
           ) { Icon(painterResource(DesignR.drawable.ph_x), null, tint = c.textSecondary, modifier = Modifier.size(16.dp)) }
         } else Text("Start from a template", color = c.textTertiary, fontSize = 13.sp, modifier = Modifier.heightIn(min = 36.dp).wrapContentHeight(Alignment.CenterVertically))
-        if (cards.isEmpty()) Text(
+        if (cards.none { it.key != "connected" }) Text(
             when (tab) { GalleryTab.BotTemplates -> "No bot templates yet"; GalleryTab.Marketplace -> "No team templates yet"; GalleryTab.Routines -> "No routines are on yet" },
             color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 14.dp).testTag("botsGalleryEmpty"),
         )
@@ -1030,7 +1041,7 @@ private fun BotsHomeGallery(
                     ) {
                         Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(card.color ?: c.fillNeutral), contentAlignment = Alignment.Center) {
                             if (card.color != null) Text(card.title.take(1).uppercase(), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            else Icon(painterResource(if (card.team) DesignR.drawable.ph_users_three else DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
+                            else Icon(painterResource(card.icon ?: if (card.team) DesignR.drawable.ph_users_three else DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
                         }
                         Text(card.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (card.sub.isNotEmpty()) Text(card.sub, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
