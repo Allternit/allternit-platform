@@ -187,3 +187,95 @@ struct HeroButtonLabel: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(solid ? .clear : palette.line, lineWidth: 1))
     }
 }
+
+// MARK: - Catalog tab hero
+
+/// The Catalog's top card on every tab (web CatalogHero, Eoj R9 B "light
+/// split"): a white card with a looping clip in a grey frame (tiles drift
+/// toward the A:// hub, which answers each one that docks), then the tab's
+/// A://TERNIT lockup with its sweep, a headline and one line. Neutral tokens
+/// plus the fixed coral core, so it looks the same in every mode. Reduced
+/// motion: the clip's final frame.
+struct CatalogTabHero: View {
+    /// The lockup suffix ("CATALOG", "MCP", "CLI TOOLS").
+    let suffix: String
+    let title: String
+    let line: String
+    /// SF Symbols for the drifting tiles (the tab's own kinds).
+    let tiles: [String]
+
+    @ReducedMotion private var reduceMotion
+    @State private var drift = false
+    @State private var pulse = false
+
+    /// Where each tile rests (fractions of the frame) and how far it drifts.
+    private static let spots: [(x: CGFloat, y: CGFloat, dx: CGFloat, dy: CGFloat)] = [
+        (0.12, 0.24, 10, 6), (0.86, 0.22, -8, 8), (0.16, 0.76, 8, -6), (0.84, 0.78, -10, -6), (0.5, 0.1, 0, 8),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GeometryReader { geo in
+                let size = geo.size
+                ZStack {
+                    ForEach(Array(tiles.prefix(Self.spots.count).enumerated()), id: \.offset) { i, symbol in
+                        let spot = Self.spots[i]
+                        Image(systemName: symbol)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color("TextSecondary"))
+                            .frame(width: 28, height: 28)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color("BgPanel")))
+                            .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+                            .position(x: size.width * spot.x + (drift ? spot.dx : 0),
+                                      y: size.height * spot.y + (drift ? spot.dy : 0))
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 2.6 + Double(i) * 0.35).repeatForever(autoreverses: true), value: drift)
+                    }
+                    AProtocolMark(height: 12)
+                        .frame(width: 48, height: 48)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
+                        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                        .shadow(color: .black.opacity(0.14), radius: 14, y: 8)
+                        .scaleEffect(pulse ? 1.06 : 1)
+                        .position(x: size.width / 2, y: size.height / 2)
+                }
+            }
+            .frame(height: 132)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("FillNeutral")))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .accessibilityHidden(true)
+
+            LockupSweep(suffix: suffix, height: 12)
+                .padding(.top, 16)
+            Text(title)
+                .font(.system(size: 18, weight: .semibold))
+                .tracking(-0.2)
+                .foregroundColor(Color("TextPrimary"))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+            Text(line)
+                .font(.system(size: 13.5))
+                .lineSpacing(2)
+                .foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+        }
+        .padding(12)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color("BgPanel")))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .task(id: reduceMotion) {
+            guard !reduceMotion else { drift = false; pulse = false; return }
+            drift = true
+            // The hub answers a docking tile every few seconds.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2.8))
+                if Task.isCancelled { break }
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.5)) { pulse = true }
+                try? await Task.sleep(for: .milliseconds(260))
+                withAnimation(.easeOut(duration: 0.3)) { pulse = false }
+            }
+        }
+    }
+}

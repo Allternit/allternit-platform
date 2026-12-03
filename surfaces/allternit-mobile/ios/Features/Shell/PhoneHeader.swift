@@ -445,7 +445,10 @@ struct PhonePagesButton: View {
         case .artifacts: store.selectBarItem(.artifacts)
         case .automation: store.selectBarItem(.automation)
         case .catalog: store.selectBarItem(.customize)
-        case .mcpApps: aci(.apps)
+        case .mcpApps:
+            // MCP Apps lives in Catalog › MCP now (web catalogScopeOf 'mini-apps').
+            CatalogTabRequest.open(.mcp, page: .mcpApps)
+            store.selectBarItem(.customize)
         case .extensions: aci(.extensions)
         case .computers: aci(.computers)
         case .teach:

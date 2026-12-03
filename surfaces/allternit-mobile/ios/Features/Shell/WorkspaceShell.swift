@@ -411,10 +411,16 @@ struct MainWorkspaceView: View {
                 } else { modeStore.selectBarItem(.projects) }
             }
         case .aci(let part):
+            // MCP Apps lives in Catalog › MCP now (web catalogScopeOf 'mini-apps').
+            if case .mcpApps = part {
+                CatalogTabRequest.open(.mcp, page: .mcpApps)
+                modeStore.selectBarItem(.customize)
+                return
+            }
             modeStore.selectBarItem(.aci)
             switch part {
             case .computers: ACINavStore.shared.open(.computers)
-            case .mcpApps: ACINavStore.shared.open(.apps)
+            case .mcpApps: break
             case .extensions: ACINavStore.shared.open(.extensions)
             case .teach: ACINavStore.shared.openTeach()
             }
