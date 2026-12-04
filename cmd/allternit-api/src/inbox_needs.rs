@@ -47,6 +47,8 @@
 //! [`ready_response`]; `POST /inbox/ready/seen {seq}` moves `inbox_ready_seen` (V314) forward
 //! only. Approve runs through the same handler and `contentHash` check as every other kind;
 //! a draft whose write is staged as a gateway approval (`approvalId`) decides that approval.
+//! An outside client's `runtime_start` request (`mcp_runtimes`) starts its runtime session
+//! on approve ([`crate::mcp_runtimes::start_approved`]); the answer carries `runtimeStart`.
 
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
@@ -899,7 +901,14 @@ async fn approve(
                         .and_then(|v| v["run"].get("answerLine"))
                         .cloned();
                     let decided = if approve { "approved" } else { "denied" };
-                    Ok(json!({ "state": decided, "approval": staged, "answerLine": line }))
+                    // An outside client's `runtime_start` request starts its session now
+                    // (once); a denied one stays denied and starts nothing.
+                    let runtime_start = if approve {
+                        crate::mcp_runtimes::start_approved(&state, &user.user_id, rid).await
+                    } else {
+                        None
+                    };
+                    Ok(json!({ "state": decided, "approval": staged, "answerLine": line, "runtimeStart": runtime_start }))
                 }
                 Ok(false) => Err(err(StatusCode::NOT_FOUND, "NOT_FOUND", "this item is already resolved")),
                 Err(e) => Err(err(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", &e.to_string())),

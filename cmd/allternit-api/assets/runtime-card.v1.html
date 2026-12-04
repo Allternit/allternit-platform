@@ -9,7 +9,7 @@
      Colors come from the runtime's catalog look tokens (look.terminal), light or dark by host theme.
      No line, border or shadow between the header and the body (CONTRACT D-k). */
   :root {
-    --bg: #18181b; --fg: #e8e8ea; --mu: #8a8a92; --ac: #d97757; --ac2: #d97757; --ok: #5fb57a; --err: #e85050;
+    --bg: #18181b; --fg: #e8e8ea; --mu: #8a8a92; --ac: #e8e8ea; --ac2: #e8e8ea; --fill: #3a3a41; --fillfg: #e8e8ea; --ok: #5fb57a; --err: #e85050;
     --tint: rgba(255,255,255,.07); --rule: rgba(255,255,255,.22);
     --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
     color-scheme: dark;
@@ -62,7 +62,7 @@
   .panel { padding: 4px 0 2px; }
   .panel .msg { color: var(--fg); }
   .panel a.act { display: inline-block; margin-top: 8px; color: var(--ac); text-decoration: underline; text-underline-offset: 3px; }
-  .mark { width: 18px; height: 18px; border-radius: 5px; background: var(--ac); color: var(--bg); display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 11px; flex: none; overflow: hidden; }
+  .mark { width: 18px; height: 18px; border-radius: 5px; background: var(--fill); color: var(--fillfg); display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 11px; flex: none; overflow: hidden; }
   .mark img { width: 100%; height: 100%; object-fit: contain; }
   .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .sub { color: var(--mu); font-weight: 400; }
@@ -77,8 +77,8 @@
   .btn { font: inherit; color: var(--fg); background: var(--tint); border: 0; border-radius: 6px; padding: 4px 10px; min-height: 28px; cursor: pointer; }
   .btn:hover:not(:disabled) { background: var(--rule); }
   .btn:disabled { opacity: .5; cursor: not-allowed; }
-  .btn.primary { background: var(--ac); color: #111; font-weight: 700; }
-  .btn.primary:hover:not(:disabled) { background: var(--ac); filter: brightness(1.08); }
+  .btn.primary { background: var(--fill); color: var(--fillfg); font-weight: 700; }
+  .btn.primary:hover:not(:disabled) { background: var(--fill); filter: brightness(1.08); }
   .btn.danger { color: var(--err); }
   button:focus-visible, a:focus-visible, .scroll:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
   .msgline { color: var(--mu); min-height: 1.55em; }
@@ -153,8 +153,9 @@
   }
 
   /* ---- tokens ---- */
-  var LIGHT_BASE = { bg: "#fbfbfa", fg: "#1d1d1b", mu: "#74746f", ok: "#1a7f37", err: "#cf222e" };
-  var DARK_BASE = { bg: "#18181b", fg: "#e8e8ea", mu: "#8a8a92", ok: "#5fb57a", err: "#e85050" };
+  /* fill = the neutral fill a filled control (primary button, mark) uses when the runtime has no accent token. */
+  var LIGHT_BASE = { bg: "#fbfbfa", fg: "#1d1d1b", mu: "#74746f", ok: "#1a7f37", err: "#cf222e", fill: "#dcdce0" };
+  var DARK_BASE = { bg: "#18181b", fg: "#e8e8ea", mu: "#8a8a92", ok: "#5fb57a", err: "#e85050", fill: "#3a3a41" };
   /* the look being drawn: session.look when the runtime has tokens for it, else terminal, else desktop */
   function lookKey() {
     var look = (S.runtime && S.runtime.look) || {};
@@ -173,15 +174,34 @@
     var base = light ? LIGHT_BASE : DARK_BASE;
     var o = light ? (t.light || {}) : {};
     function pick(k, dflt) { return o[k] || t[k] || dflt; }
+    var fg = pick("fg", base.fg), ac = pick("ac", null);
+    /* No accent token: accents fall back to the text colour and filled controls to the
+       neutral fill, never another runtime's colour. Text on a fill is whichever of
+       near-black / white reads best on it (AA, 4.5:1, for every catalog accent). */
+    var fill = ac || base.fill;
     return {
-      bg: o.bg || (light ? base.bg : t.bg || base.bg), fg: pick("fg", base.fg), mu: pick("mu", base.mu),
-      ac: pick("ac", "#d97757"), ac2: pick("ac2", pick("ac", "#d97757")), ok: pick("ok", base.ok), err: pick("err", base.err), t: t, rad: t.radius
+      bg: o.bg || (light ? base.bg : t.bg || base.bg), fg: fg, mu: pick("mu", base.mu),
+      ac: ac || fg, ac2: pick("ac2", ac || fg), ok: pick("ok", base.ok), err: pick("err", base.err),
+      fill: fill, fillfg: ac ? onFill(fill) : fg, t: t, rad: t.radius
     };
+  }
+  function lum(hex) {
+    var m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return null;
+    var h = m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1];
+    var c = [0, 2, 4].map(function (i) { var v = parseInt(h.substr(i, 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  }
+  function onFill(fill) {
+    var L = lum(fill);
+    if (L == null) return "#111111";
+    return (L + 0.05) / (0.0056 + 0.05) >= 1.05 / (L + 0.05) ? "#111111" : "#ffffff";
   }
   function applyTokens() {
     var k = tokens(), s = document.documentElement.style;
     s.setProperty("--bg", k.bg); s.setProperty("--fg", k.fg); s.setProperty("--mu", k.mu);
     s.setProperty("--ac", k.ac); s.setProperty("--ac2", k.ac2); s.setProperty("--ok", k.ok); s.setProperty("--err", k.err);
+    s.setProperty("--fill", k.fill); s.setProperty("--fillfg", k.fillfg);
     s.setProperty("--rad", (k.rad || 12) + "px");
     return k.t;
   }
@@ -387,12 +407,18 @@
     var l = rt.launch || {};
     return l.mac || l.web || l.win || null;
   }
+  /* One line for a launch-only runtime: where it runs, and that Allternit can't drive it. */
+  function launchLine(c) {
+    var app = S.runtime && S.runtime.desktopApp && S.runtime.desktopApp.name;
+    if (!app) { var m = /runs in (?:the )?(.+?) app\b/i.exec(c.message || ""); app = m && m[1]; }
+    return (app ? "Runs in the " + app + " app." : "Runs in its own app.") + " Allternit can't drive it.";
+  }
   function renderConnect(host) {
     var info = connectInfo(), c = info.c, a = c.action || {}, name = rtName();
     var launchOnly = c.reason === "launch_only" || a.kind === "launch" && info.kind === "launch";
     var p = el("div", "panel");
     p.setAttribute("data-panel", launchOnly ? "launch_only" : "connect");
-    p.appendChild(el("div", "msg", c.message || "This runtime is not connected."));
+    p.appendChild(el("div", "msg", launchOnly ? launchLine(c) : c.message || "This runtime is not connected."));
     var why = launchOnly ? "" : (REASON[c.reason] || "");
     if (why && (c.message || "").indexOf(why.slice(0, 22)) !== 0) p.appendChild(el("div", "why", why));
     if (launchOnly) {
@@ -402,8 +428,6 @@
         im.addEventListener("error", function () { if (im.parentNode) im.parentNode.removeChild(im); });
         p.appendChild(im);
       }
-      var vendor = (S.runtime && (S.runtime.vendor || info.rt.vendor)) || name;
-      p.appendChild(el("div", "why", "Runs in " + vendor + "; Allternit can't drive it."));
       var url = a.url || platformLaunch(info.rt);
       if (url) {
         var row = el("div", "btns");
