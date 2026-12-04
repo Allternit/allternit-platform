@@ -510,6 +510,7 @@ pub mod mcp_watch_store;
 pub mod mcp_feedback;
 pub mod mcp_event_automations;
 pub mod mcp_event_push;
+pub mod mcp_event_templates;
 pub mod mcp_wake;
 pub mod workflow_routes;
 pub mod workspace_routes;
