@@ -135,6 +135,7 @@ import { workerBus } from './workers/worker-bus.js';
 import { mcpHostManager } from './mcp-host-manager.js';
 import { isLimaInstalled, installLima, startVM, stopVM, getVMStatus } from './lima.js';
 import { computerUseDriverManager } from './computer-use-driver-manager.js';
+import { createStopAllHotkey } from './stop-all-hotkey.js';
 import { decisionRuntimeManager } from './decision-runtime-manager.js';
 import { acuGatewayManager } from './acu-gateway-manager.js';
 import { phoneRemoteManager } from './phone-remote-manager.js';
@@ -1929,6 +1930,8 @@ async function initializeBundledMode(): Promise<void> {
     runtimePackages().confirmHealthy();
     scheduleRuntimeUpdates();
     void registerThisComputer();
+    // Stop all hotkey: send a queued Stop all, read breaker.hotkey (stop-all-hotkey.ts).
+    void stopAllHotkey.apiUp();
     store.set('backend.lastLocalVersion', PLATFORM_MANIFEST.backend.version);
 
     // Step 2.5 — managed Fabric Transport worker (consumer-packaged Cowork
@@ -3544,6 +3547,14 @@ app.whenReady().then(async () => {
     log.warn(`[Main] Failed to register global hotkey: ${HUD_HOTKEY}. On macOS this usually means Allternit needs Accessibility permission in System Settings > Privacy & Security > Accessibility.`);
   }
 
+  // Global hotkey: ⌃⌥⌘. (Ctrl+Alt+Shift+. off macOS) → Stop all agents (stop-all-hotkey.ts, Agents wall D6).
+  // Halts this computer's driver first, then calls the API; queued when the API is down.
+  {
+    const stopAll = stopAllHotkey.start();
+    noteShortcutResult(stopAll.accelerator, stopAll.reason === 'ok' || stopAll.reason === 'fallback');
+    computerUseDriverManager.onControlChange((control, previous) => stopAllHotkey.driverControlChanged(control, previous));
+  }
+
   // Global hotkey: ⌘/Ctrl+Shift+R → toggle Teach recording (+ floating record bar)
   registerTeachHotkey();
 
@@ -3855,6 +3866,7 @@ async function shutdownAllServices(): Promise<void> {
     log.warn('[Main] gizzi daemon stop on quit failed', err);
   }
 
+  stopAllHotkey.stop();
   if (app.isReady()) {
     globalShortcut.unregisterAll();
   }
@@ -3977,6 +3989,36 @@ handleGuarded('backend:restart', async () => {
 });
 
 ipcMain.handle('computer-use-driver:get-status', () => computerUseDriverManager.getStatus());
+
+/**
+ * Stop all hotkey (Agents wall W9). Main owns it: the driver socket and the
+ * local API's spawn-time secret live here. Settings → Computers → Safety
+ * reads `stop-all-hotkey:status` and listens for `stop-all-hotkey:status-changed`.
+ */
+const stopAllHotkey = createStopAllHotkey({
+  platform: process.platform,
+  sessionType: process.env.XDG_SESSION_TYPE,
+  register: (accelerator, onPress) => globalShortcut.register(accelerator, onPress),
+  unregister: (accelerator) => globalShortcut.unregister(accelerator),
+  haltDriver: (reason) => computerUseDriverManager.haltAll(reason),
+  resumeDriver: () => computerUseDriverManager.resume(),
+  fetch: (url, init) => fetch(url, init),
+  apiBase: () => URLS.API,
+  authHeaders: () => {
+    const session = authManager.getSessionSnapshot();
+    return {
+      ...backendManager.getLocalAuthHeaders(session?.userId),
+      ...(session?.userEmail ? { 'x-allternit-user-email': session.userEmail } : {}),
+      // `computer_id: "this-device"` resolves to this computer by its device id.
+      ...coworkDeviceHeaders(coworkDevice),
+    };
+  },
+  notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
+  onStatus: (status) => broadcastToMainWindows('stop-all-hotkey:status-changed', status),
+  log,
+});
+handleGuarded('stop-all-hotkey:status', () => stopAllHotkey.status());
+handleGuarded('stop-all-hotkey:resume-local-driver', () => stopAllHotkey.resumeLocalDriver());
 ipcMain.handle('decision-runtime:get-status', () => decisionRuntimeManager.getStatus());
 
 // Phones (Lane 2a): Android over Wi-Fi, no cable — see phone-device-manager.ts

@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import log from 'electron-log';
 import { spawnSidecar } from './process-lifeline.js';
+import { driverCall } from './driver-rpc.js';
 
 export interface ComputerUseDriverStatus {
   available: boolean;
@@ -19,6 +20,27 @@ export interface ComputerUseDriverStatus {
   /** The Allternit Driver sidecar (arc + Cua engines) in front of Cua Driver. */
   allternitDriver?: { running: boolean; endpoint?: string; error?: string };
 }
+
+/**
+ * The driver's control state (allternit_driver/core.py `control()`, Agents
+ * wall D6/D7): `halted` after Stop all's local leg, `paused_for_person` when
+ * someone used this computer while an agent was acting. Both refuse every op
+ * until `resume`.
+ */
+export type DriverControlState = 'running' | 'halted' | 'paused_for_person';
+export interface DriverControl {
+  state: DriverControlState;
+  halt: { reason: string; since: number } | null;
+  person: { source: string; since: number } | null;
+}
+
+/** What `haltAll` did: `none` = no driver running here, so nothing to halt. */
+export type DriverHaltResult = { result: 'halted'; control: DriverControl } | { result: 'none' } | { result: 'failed'; error: string };
+
+/** Halt must answer fast: it is the first leg of Stop all and runs before the API call. */
+export const DRIVER_HALT_TIMEOUT_MS = 1000;
+/** How often Desktop reads the driver's control state (person-input pause, halt). */
+export const DRIVER_CONTROL_POLL_MS = 1500;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -149,6 +171,8 @@ class ComputerUseDriverManager {
   private driverEndpoint: string | null = null;
   private driverToken: string | null = null;
   private driverError: string | undefined;
+  private controlTimer: ReturnType<typeof setInterval> | null = null;
+  private lastControl: DriverControl | null = null;
 
   /** The staged sidecar: packaged resources, else the repo checkout in dev. */
   resolveAllternitDriver(): { dir: string; python: string } | null {
@@ -357,6 +381,9 @@ class ComputerUseDriverManager {
   }
 
   stop(): void {
+    // The control poll keeps running (unref'd): it reports null while no
+    // driver is up and picks a restarted one up again.
+    this.lastControl = null;
     this.driverChild?.kill('SIGTERM');
     this.driverChild = null;
     this.driverEndpoint = null;
@@ -401,6 +428,93 @@ class ComputerUseDriverManager {
   getAllternitDriverEndpoint(): { endpoint: string; token: string | null } | null {
     if (!this.driverAlive() || !this.driverEndpoint) return null;
     return { endpoint: this.driverEndpoint, token: this.driverToken };
+  }
+
+  // ---- control: halt / resume / person input (Agents wall D6/D7, driver B6) ----
+
+  /**
+   * Stop all, local leg: tell the driver to refuse every op and stop a running
+   * batch before its next step. Talks to the driver's own socket only, so it
+   * works with allternit-api hung and no network. Never throws.
+   */
+  async haltAll(reason = 'Stop all'): Promise<DriverHaltResult> {
+    const where = this.getAllternitDriverEndpoint();
+    if (!where) return { result: 'none' };
+    try {
+      const control = await driverCall<DriverControl>(where, 'halt', { reason }, DRIVER_HALT_TIMEOUT_MS);
+      this.noteControl(control);
+      log.info('[AllternitDriver] halted:', reason);
+      return { result: 'halted', control };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log.warn('[AllternitDriver] halt failed:', message);
+      return { result: 'failed', error: message };
+    }
+  }
+
+  /** Clear a halt and a person pause. Callers check that a person asked (a person's session). */
+  async resume(): Promise<DriverControl | null> {
+    const where = this.getAllternitDriverEndpoint();
+    if (!where) return null;
+    const control = await driverCall<DriverControl>(where, 'resume', {});
+    this.noteControl(control);
+    log.info('[AllternitDriver] resumed');
+    return control;
+  }
+
+  /** The last control state read from the driver; null while it is not up. */
+  getControl(): DriverControl | null {
+    return this.driverAlive() ? this.lastControl : null;
+  }
+
+  private controlListeners = new Set<(control: DriverControl | null, previous: DriverControl | null) => void>();
+
+  /**
+   * Called on every control state change (null = the driver went away). The
+   * driver pauses itself on person input (it has no push channel), so Desktop
+   * reads `status.control` every DRIVER_CONTROL_POLL_MS while it runs.
+   */
+  onControlChange(listener: (control: DriverControl | null, previous: DriverControl | null) => void): () => void {
+    this.controlListeners.add(listener);
+    this.controlTimer ??= setInterval(() => void this.pollControl(), DRIVER_CONTROL_POLL_MS);
+    this.controlTimer.unref?.();
+    return () => {
+      this.controlListeners.delete(listener);
+      if (this.controlListeners.size === 0 && this.controlTimer) {
+        clearInterval(this.controlTimer);
+        this.controlTimer = null;
+      }
+    };
+  }
+
+  private async pollControl(): Promise<void> {
+    const where = this.getAllternitDriverEndpoint();
+    if (!where) {
+      this.noteControl(null);
+      return;
+    }
+    try {
+      const status = await driverCall<{ control?: DriverControl }>(where, 'status', {});
+      // A driver without B6 has no control block: nothing to watch.
+      if (status?.control) this.noteControl(status.control);
+    } catch {
+      // A busy or restarting driver: try again next tick.
+    }
+  }
+
+  private noteControl(control: DriverControl | null): void {
+    const previous = this.lastControl;
+    this.lastControl = control;
+    const changed = (previous?.state ?? null) !== (control?.state ?? null)
+      || (previous?.person?.since ?? null) !== (control?.person?.since ?? null);
+    if (!changed) return;
+    for (const listener of this.controlListeners) {
+      try {
+        listener(control, previous);
+      } catch (error) {
+        log.warn('[AllternitDriver] control listener failed:', error);
+      }
+    }
   }
 
   getStatus(): ComputerUseDriverStatus {
