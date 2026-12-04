@@ -443,6 +443,7 @@ pub mod provider_routes;
 pub mod cli_catalog;
 pub mod picker_catalog;
 pub mod runtime_live;
+pub mod runtime_session_gateway;
 pub mod runtime_session_items;
 pub mod runtime_sessions;
 pub mod model_thinking;

@@ -48,7 +48,8 @@
 //!   `runtime_session_items`.
 //! * **Seq.** The events envelope `seq` counts items AND state changes:
 //!   `seq = itemsSeen + seqMarks.len()`. A change of `state`, `driver`,
-//!   `terminalId` or `connect` (any `with_record` write) adds a mark at the
+//!   `terminalId`, `connect`, `pause`, `block` or `window.available` (any
+//!   `with_record` write) adds a mark at the
 //!   item count seen so far, so a stop, a turn ending or an attach/detach
 //!   moves `seq` with no new item, and waiting polls and streams wake at once
 //!   (`wake`). Item `i` (1-based, in the merged list) has seq
@@ -67,6 +68,13 @@
 //!   vendor's session file, not this transcript), closes a terminal this API
 //!   started (a bound terminal is the user's and stays open), and leaves the
 //!   session `idle` and resumable.
+//! * **Gateway driver (vendor bot cards, step 6).** A catalog runtime with
+//!   `adapter.kind: "gateway"` (Grok Bot, ChatGPT dots, Claude Duet, Muse)
+//!   gets `driver: "gateway"`: the record adds `gateway`, `window`, `avatar`,
+//!   `pause` and `block` (CONTRACT-vendor-bot-cards.md 4b), send and stop run
+//!   the vendor turn through `gateway_runner`, and `POST …/connect` and
+//!   `POST …/window/input` (4c) drive sign-in, agent pick and the Live window.
+//!   All of it lives in `runtime_session_gateway`; this file only branches.
 
 use axum::extract::{ConnectInfo, Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -87,6 +95,8 @@ use crate::auth::AuthUser;
 use crate::bot_brain::{self, RUNTIME_NOT_INSTALLED};
 use crate::cli_catalog::{RuntimeEntry, RuntimeRegistry};
 use crate::db::DbHandle;
+use crate::gateway_vendor_host::{Auth, HttpCloudRelay};
+use crate::runtime_session_gateway as gateway;
 use crate::AppState;
 
 /// Host bag key: `{ "<rs id>": record }`.
@@ -108,6 +118,8 @@ pub fn runtime_sessions_router() -> Router<Arc<AppState>> {
         .route("/runtime-sessions/:id/events", get(events))
         .route("/runtime-sessions/:id/stream", get(stream))
         .route("/runtime-sessions/:id/terminal", post(attach).delete(detach))
+        .route("/runtime-sessions/:id/connect", post(connect))
+        .route("/runtime-sessions/:id/window/input", post(window_input))
         .route_layer(axum::middleware::from_fn(refuse_outside_clients))
 }
 
@@ -146,6 +158,9 @@ pub struct CreateBody {
     pub driver: Option<String>,
     #[serde(default)]
     pub terminal_id: Option<String>,
+    /// Gateway runtimes only (contract 4c): the account, agent and browser lane to use.
+    #[serde(default)]
+    pub gateway: Option<gateway::GatewayBody>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -155,7 +170,11 @@ pub struct ListQuery {
 
 #[derive(Debug, Deserialize)]
 pub struct PatchBody {
+    #[serde(default)]
     pub look: Option<String>,
+    /// Gateway cards: `official` | `fighter` | `<packId>/<spriteId>` (contract 4c).
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -187,9 +206,9 @@ pub struct SendBody {
     pub text: String,
 }
 
-type Failure = (StatusCode, Value);
+pub type Failure = (StatusCode, Value);
 
-fn fail(status: StatusCode, code: &str, message: &str) -> Failure {
+pub(crate) fn fail(status: StatusCode, code: &str, message: &str) -> Failure {
     (status, json!({ "error": code, "message": message }))
 }
 
@@ -298,6 +317,14 @@ pub(crate) fn connect_state(
 
 /// A new record (owner kept inside; never sent to clients).
 fn new_record(owner: &str, entry: &RuntimeEntry, body: &CreateBody, connect: Option<Value>, now: &str) -> Value {
+    let mut record = base_record(owner, entry, body, connect, now);
+    if gateway::is_gateway(entry) {
+        gateway::decorate_new(&mut record, entry, body.gateway.as_ref());
+    }
+    record
+}
+
+fn base_record(owner: &str, entry: &RuntimeEntry, body: &CreateBody, connect: Option<Value>, now: &str) -> Value {
     let looks = looks_of(entry);
     let launch_only = connect.as_ref().is_some_and(|c| c["reason"] == "launch_only");
     let look = if launch_only {
@@ -336,19 +363,30 @@ fn new_record(owner: &str, entry: &RuntimeEntry, body: &CreateBody, connect: Opt
 pub(crate) fn public_view(record: &Value) -> Value {
     let mut out = record.clone();
     if let Some(o) = out.as_object_mut() {
-        for key in INTERNAL_KEYS {
-            o.remove(key);
+        for key in INTERNAL_KEYS.iter().chain(gateway::HIDDEN_KEYS.iter()) {
+            o.remove(*key);
         }
     }
     out
 }
 
-/// Record keys kept server-side (never sent to clients).
-const INTERNAL_KEYS: [&str; 8] =
-    ["owner", "lastError", "itemsSeen", "childSeen", "seqMarks", "excerpts", "terminalOwned", "terminalSize"];
+/// Record keys kept server-side (never sent to clients). The gateway driver's
+/// own hidden keys (`runtime_session_gateway::HIDDEN_KEYS`) are removed too.
+const INTERNAL_KEYS: [&str; 10] = [
+    "owner",
+    "lastError",
+    "itemsSeen",
+    "childSeen",
+    "seqMarks",
+    "excerpts",
+    "terminalOwned",
+    "terminalSize",
+    "bindingToken",
+    "laneHandle",
+];
 
-/// Fields whose change a waiting events read must see.
-const WATCHED: [&str; 4] = ["state", "driver", "terminalId", "connect"];
+/// Fields (JSON pointers) whose change a waiting events read must see.
+const WATCHED: [&str; 7] = ["/state", "/driver", "/terminalId", "/connect", "/pause", "/block", "/window/available"];
 
 fn seq_of(record: &Value) -> u64 {
     record["itemsSeen"].as_u64().unwrap_or(0) + record["seqMarks"].as_array().map_or(0, |m| m.len() as u64)
@@ -358,7 +396,7 @@ fn seq_of(record: &Value) -> u64 {
 /// a watched field since `before` adds a mark at the item count seen so far.
 /// Returns whether `seq` moved (waiting reads must wake).
 fn settle_seq(before: &Value, record: &mut Value) -> bool {
-    if WATCHED.iter().any(|k| before[*k] != record[*k]) {
+    if WATCHED.iter().any(|p| before.pointer(p) != record.pointer(p)) {
         let seen = record["itemsSeen"].as_u64().unwrap_or(0);
         if !record["seqMarks"].is_array() {
             record["seqMarks"] = json!([]);
@@ -594,7 +632,7 @@ fn host_of(db: &DbHandle, id: &str) -> Option<String> {
 }
 
 /// Read-modify-write one record the caller owns. `f` returns the reply value.
-fn with_record<T>(
+pub(crate) fn with_record<T>(
     db: &DbHandle,
     user: &str,
     id: &str,
@@ -605,7 +643,7 @@ fn with_record<T>(
 
 /// `with_record`, plus the record as stored: `seq` settled after `f`, so a
 /// reply built from it carries the new seq.
-fn with_record_final<T>(
+pub(crate) fn with_record_final<T>(
     db: &DbHandle,
     user: &str,
     id: &str,
@@ -658,7 +696,19 @@ pub(crate) fn create_or_resume(
         return Err(fail(StatusCode::BAD_REQUEST, "runtime_is_assistant", "Allternit is the chat's own assistant, not a runtime card."));
     }
     check_host(db, &body.host.session_id, user)?;
-    let connect = connect_state(entry, registry, installed);
+    // A gateway card's connect state comes from its account (read here, outside the bag lock).
+    let facts = gateway::is_gateway(entry).then(|| {
+        let asked = body.gateway.as_ref();
+        gateway::lookup_account(
+            db,
+            user,
+            &gateway::adapter_of(entry, asked),
+            asked.and_then(|g| g.account_binding_id.as_deref()),
+            asked.and_then(|g| g.external_agent_id.as_deref()),
+        )
+    });
+    let connect = if facts.is_some() { None } else { connect_state(entry, registry, installed) };
+    let stamp = chrono::Utc::now();
     let now = now_iso();
     let mut out: Option<Value> = None;
     let mut anchored: Option<(String, u64)> = None;
@@ -670,6 +720,15 @@ pub(crate) fn create_or_resume(
             .filter(|r| r["host"]["sessionId"].as_str() == Some(body.host.session_id.as_str()))
             .max_by(|a, b| a["lastActiveAt"].as_str().cmp(&b["lastActiveAt"].as_str()));
         let (mut record, resumed, before) = match existing {
+            Some(mut record) if facts.is_some() => {
+                let before = record.clone();
+                // Bring back: the account is checked again (signed in since?).
+                if let Some(facts) = &facts {
+                    gateway::evaluate(&mut record, facts, stamp);
+                }
+                record["lastActiveAt"] = json!(now);
+                (record, true, before)
+            }
             Some(mut record) => {
                 let before = record.clone();
                 // Bring back: the refusal is checked again (installed since?).
@@ -693,7 +752,10 @@ pub(crate) fn create_or_resume(
                 (record, true, before)
             }
             None => {
-                let record = new_record(user, entry, body, connect.clone(), &now);
+                let mut record = new_record(user, entry, body, connect.clone(), &now);
+                if let Some(facts) = &facts {
+                    gateway::evaluate(&mut record, facts, stamp);
+                }
                 (record.clone(), false, record)
             }
         };
@@ -895,7 +957,7 @@ async fn ensure_child(
 /// (gizzi `noReply`: recorded, no model turn), tagged with the card. Returns
 /// the stored message id: clients swap their optimistic bubble for it, so a
 /// reload never shows the message twice and other devices see it.
-async fn store_host_message(base: &str, host: &str, text: &str, rs_id: &str) -> Result<String, Failure> {
+pub(crate) async fn store_host_message(base: &str, host: &str, text: &str, rs_id: &str) -> Result<String, Failure> {
     let client = crate::agent_session_routes::gizzi_client(&HeaderMap::new());
     let url = format!("{base}/v1/session/{}/message", urlencoding::encode(host));
     let payload = json!({
@@ -1328,6 +1390,10 @@ async fn events_snapshot(
         "terminalId": record["terminalId"],
         "items": items,
         "screen": screen_of(terms, &record).await,
+        "connect": record["connect"],
+        "pause": record.get("pause").cloned().unwrap_or(Value::Null),
+        "block": record.get("block").cloned().unwrap_or(Value::Null),
+        "window": gateway::envelope_window(&record),
     }))
 }
 
@@ -1519,10 +1585,23 @@ async fn patch(
     Path(id): Path<String>,
     Json(body): Json<PatchBody>,
 ) -> Response {
-    let Some(look) = body.look else {
-        return reply(Err(fail(StatusCode::BAD_REQUEST, "nothing_to_change", "Send { look }.")));
-    };
-    reply(set_look(&state.db, &user.user_id, &id, &look))
+    if body.look.is_none() && body.avatar.is_none() {
+        return reply(Err(fail(StatusCode::BAD_REQUEST, "nothing_to_change", "Send { look } or { avatar }.")));
+    }
+    let mut out = None;
+    if let Some(avatar) = &body.avatar {
+        match gateway::set_avatar(&state.db, &user.user_id, &id, avatar) {
+            Ok(v) => out = Some(v),
+            Err(err) => return reply(Err(err)),
+        }
+    }
+    if let Some(look) = &body.look {
+        out = Some(match set_look(&state.db, &user.user_id, &id, look) {
+            Ok(v) => v,
+            Err(err) => return reply(Err(err)),
+        });
+    }
+    reply(out.ok_or_else(|| fail(StatusCode::BAD_REQUEST, "nothing_to_change", "Send { look } or { avatar }.")))
 }
 
 async fn send(
@@ -1532,6 +1611,16 @@ async fn send(
     Json(body): Json<SendBody>,
 ) -> Response {
     let base = crate::agent_session_routes::gizzi_base();
+    if get_one(&state.db, &user.user_id, &id).is_ok_and(|r| gateway::is_gateway_record(&r)) {
+        let tx = crate::gateway_runner::transport(&state);
+        let rt = crate::thread_routes::GizziRuntime { db: state.db.clone() };
+        return match gateway::send(&state.db, tx, rt, &user.user_id, &id, &body.text, &base).await {
+            Ok((record, user_message_id)) => {
+                (StatusCode::ACCEPTED, Json(json!({ "session": public_view(&record), "userMessageId": user_message_id }))).into_response()
+            }
+            Err(err) => reply(Err(err)),
+        };
+    }
     let terms = &state.terminal_sessions;
     let (record, user_message_id, child) =
         match send_core(&state.db, terms, &user.user_id, &id, &body.text, &base, bot_brain::tool_installed).await {
@@ -1567,6 +1656,10 @@ async fn stop(
         Ok(record) => record,
         Err(err) => return reply(Err(err)),
     };
+    if gateway::is_gateway_record(&record) {
+        let tx = crate::gateway_runner::transport(&state);
+        return reply(gateway::stop(&state.db, tx.as_ref(), &user.user_id, &id).await);
+    }
     if let Some(tid) = attached(&record).map(str::to_string) {
         let r = state.terminal_sessions.input(&tid, "\u{3}").await;
         if r.status == 404 {
@@ -1610,6 +1703,44 @@ async fn detach(
     reply(detach_terminal(&state.db, &state.terminal_sessions, &user.user_id, &id).await)
 }
 
+/// `POST …/connect` (gateway cards, contract 4c): sign in, check, pick the
+/// vendor agent, reopen the vendor app.
+async fn connect(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    peer: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<gateway::ConnectBody>,
+) -> Response {
+    let relayed = crate::session_start_routes::is_relayed(&headers, peer.map(|c| c.0));
+    let tx = crate::gateway_runner::transport(&state);
+    let local = gateway::ForwardGateway { state: state.clone(), user: user.clone() };
+    let relay = HttpCloudRelay::from_env();
+    let auth = Auth::from_headers(&headers);
+    reply(gateway::connect(&state.db, tx.as_ref(), &relay, &local, &auth, &user.user_id, &id, relayed, body).await)
+}
+
+/// `POST …/window/input` (gateway cards, contract 4c O5): first party only
+/// (rule 1 here), then the card's rules and the lane's gateway.
+async fn window_input(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<gateway::WindowInputBody>,
+) -> Response {
+    if let Some(refused) = gateway::first_party_refusal(&state, &headers, &user, credential.is_some()).await {
+        return reply(Err(refused));
+    }
+    let local = gateway::ForwardGateway { state: state.clone(), user: user.clone() };
+    let relay = HttpCloudRelay::from_env();
+    let auth = Auth::from_headers(&headers);
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    reply(gateway::window_input(&state.db, &relay, &local, &auth, &user.user_id, &id, body, now_ms).await)
+}
+
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1632,6 +1763,7 @@ mod tests {
             cwd: Some("~/allternit".into()),
             driver: None,
             terminal_id: None,
+            gateway: None,
         }
     }
 
