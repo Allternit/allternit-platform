@@ -1,0 +1,48 @@
+{
+  "vendorId": "frockbot",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#e8366d",
+    "accentForeground": "#ffffff",
+    "surface": "#fdf9fb",
+    "surfaceMuted": "#f6eef2",
+    "border": "#eadde4",
+    "orb": "#e8366d",
+    "text": "#1e1c28",
+    "textMuted": "#6e6a7c",
+    "surfaceDark": "#1e1c28",
+    "textDark": "#ffffff",
+    "accentDark": "#ff5c91",
+    "borderDark": "#3a3648"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "step_done": "Done",
+    "composer_placeholder": "Say what you need"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "FrockBot",
+  "laneBadge": "API",
+  "skin": "frockbot",
+  "sources": [
+    "BRAND ONLY: refs/frockbot/banner.png (README banner): deep indigo-black #1e1c28, white heavy sans, pink #e8366d accent (serif italic 'the job.'), pastel animal bots with black face-plate. No app UI shot.",
+    "frockbot desktop skin. SOURCE: BRAND ONLY: refs/frockbot/banner.png (README banner): deep indigo-black #1e1c28, white heavy sans, pink #e8366d accent (serif italic 'the job.'), pastel animal bots with black face-plate. No app UI shot."
+  ]
+}

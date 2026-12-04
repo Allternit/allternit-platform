@@ -1,0 +1,48 @@
+{
+  "vendorId": "gemini-spark-subscription",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#0b57d0",
+    "accentForeground": "#ffffff",
+    "surface": "#ffffff",
+    "surfaceMuted": "rgba(31,31,31,.06)",
+    "border": "rgba(31,31,31,.12)",
+    "orb": "#0b57d0",
+    "text": "#1f1f1f",
+    "textMuted": "#5f6368",
+    "surfaceDark": "#000000",
+    "textDark": "#e3e3e3",
+    "accentDark": "#8ab4f8",
+    "borderDark": "rgba(227,227,227,.14)"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "step_done": "Done",
+    "composer_placeholder": "Ask Gemini"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "Gemini Spark",
+  "laneBadge": "UI bridge",
+  "skin": "gemini-spark",
+  "sources": [
+    "Real: Google Gemini iOS App Store shots (dark) in refs/gemini-spark. Light inferred. Spark has no shot of its own.",
+    "Gemini Spark skin (Spark lives inside the Google Gemini app). SOURCE (real): Google Gemini iOS App Store shots refs/gemini-spark/appstore-1..4 (iOS, DARK): black page, round hamburger button + \"Gemini Flash\" with chevron at top-left, user messages in dark-grey rounded bubbles (~#1e1f20, radius ~24px) right-aligned, assistant text with NO bubble in near-white, feedback row (thumbs, redo, more) + \"Gemini is AI and can make mistakes.\" caption, composer pill ~#1a1a1c with \"+\", \"Ask Gemini\", mic and a round blue (~#2745d1) waveform button. Blue accent ~#8ab4f8 on dark. INFERRED: the light theme (the shots are dark only): white page, user bubble #e9eef6, accent #0b57d0, black glyphs, from Google's public Material look. Spark has no screenshot of its own; this is the Gemini app look. FONT: Google Sans is not free to bundle; system sans (SF/Roboto-like) used instead. GAPS: approval card has no Gemini source (styled as a Gemini dark card, inferred); thumbs/redo row and AI-disclaimer are not drawn (no runtime data)."
+  ]
+}

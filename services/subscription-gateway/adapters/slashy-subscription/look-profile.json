@@ -1,0 +1,47 @@
+{
+  "vendorId": "slashy-subscription",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#4458d6",
+    "accentForeground": "#ffffff",
+    "surface": "#f7f8fd",
+    "surfaceMuted": "#e9edf9",
+    "border": "rgba(68,88,214,.16)",
+    "orb": "#4458d6",
+    "text": "#1a2040",
+    "textMuted": "#5f6a96",
+    "surfaceDark": "#11152b",
+    "textDark": "#eef0fb",
+    "accentDark": "#8da0ff",
+    "borderDark": "rgba(141,160,255,.2)"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "composer_placeholder": "Ask Slashy"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "Slashy",
+  "laneBadge": "UI bridge",
+  "skin": "slashy",
+  "sources": [
+    "BRAND ONLY: refs/slashy/og.jpg colours + wordmark; no real UI source",
+    "Slashy: BRAND ONLY (no real app screen found; refs/slashy/og.jpg is the site share image). Taken from it: lowercase \"s/ashy\" wordmark in electric blue #4458d6 (a grotesk sans, tight) over a painterly periwinkle sky (#8da6dc to #c9d3ee). Everything else (bubble shapes, composer, rows) is a plain neutral chat layout, NOT claimed to be Slashy's UI."
+  ]
+}

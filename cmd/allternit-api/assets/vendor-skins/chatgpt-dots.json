@@ -1,0 +1,19 @@
+{
+  "header": "stack",
+  "composerLeft": "+",
+  "composerRight": [
+    "mic"
+  ],
+  "send": "↑",
+  "placeholder": "Send a message",
+  "vars": {
+    "--dot": "#b8d648",
+    "--dot-fg": "#1a1a1a",
+    "--ac": "#6f8a14",
+    "--ac2": "#6f8a14"
+  },
+  "sources": [
+    "OpenAI Introducing-dots screenshots; dot colour sampled from the lime dot's user bubble",
+    "ChatGPT dots (OpenAI) skin. 12-04: checked against the live dots web page (a signed-in account, local only): user bubble = the dot's colour (sky blue #1aacf8 by default, lime here from OpenAI's public shot), dark palette now real. dot colour lime #b8d648 sampled from the Todd dot shot. SOURCE: OpenAI's own \"Introducing dots\" product screenshots (refs/dots/carousel-*.png), light only: white page, bot turns = light grey rounded bubbles (#f3f3f3), user turns = bubble in the dot's chosen colour (blue #4165e8 / lime #b8d648 in the shots), pill composer \"Send a message\" with + at left, mic, round send arrow in a tint of the dot colour, dot character at the top with its name. ChatGPT's own font (Soehne) is licensed and not on this Mac: system sans is used, the screenshots are SF-like. Dark page #171717 sampled from a real ChatGPT desktop window (local only); dark bubble colours INFERRED (look pack #2f2f2f / #ececec, no dark chat shot), approval \"Ask first\" card, step rows. The dot drawn here is a flat blob with eyes, not OpenAI's fuzzy 3D dot art."
+  ]
+}

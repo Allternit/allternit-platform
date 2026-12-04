@@ -1,0 +1,54 @@
+/* sidemates desktop skin. SOURCE: BRAND ONLY: README badges only (macOS app, status beta, colours #1d1f #1d1d1f ink and #6757d9 violet). No UI shot. */
+.card[data-vendor="sidemates"] { --bg:#ffffff;--fg:#1d1d1f;--mu:#6e6e73;--ac:#6757d9;--ac2:#6757d9;--fill:#1d1d1f;--fillfg:#ffffff;--tint:#f5f5f7;--rule:#e5e5ea;--ok:#1a7f37;--err:#cf222e;--sk-user-bg:#6757d9;--sk-user-fg:#ffffff;--sk-bot-bg:#f5f5f7;--sk-line:#e5e5ea;--sk-quiet:#6e6e73; font-family:-apple-system,BlinkMacSystemFont,"Inter","SF Pro Text",sans-serif; font-size:14.5px; line-height:22px; letter-spacing:0; background:var(--bg); color:var(--fg); border-radius:12px; border:1px solid var(--sk-line); padding:12px 14px; gap:8px;  }
+:host([data-theme="dark"]) .card[data-vendor="sidemates"] { --bg:#1d1d1f;--fg:#f5f5f7;--mu:#98989d;--ac:#8b7df0;--ac2:#8b7df0;--fill:#f5f5f7;--fillfg:#1d1d1f;--tint:#2c2c2e;--rule:#3a3a3c;--ok:#1a7f37;--err:#cf222e;--sk-user-bg:#6757d9;--sk-user-fg:#ffffff;--sk-bot-bg:#2c2c2e;--sk-line:#3a3a3c;--sk-quiet:#98989d; }
+[data-vendor="sidemates"] .rc-header { padding-bottom:2px;  }
+[data-vendor="sidemates"] .rc-mark { width:26px;height:26px;border-radius:50%;background:#6757d9; }
+[data-vendor="sidemates"] .rc-mark img { display:none; }
+[data-vendor="sidemates"] .rc-name { font-size:15px; font-weight:600;  }
+[data-vendor="sidemates"] .rc-sub { display:none; }
+[data-vendor="sidemates"] .rc-status { font-size:12px; line-height:16px; color:var(--mu); }
+[data-vendor="sidemates"] .rc-viewcap { background:var(--tint); color:var(--mu); font-size:12px; border-radius:999px; }
+[data-vendor="sidemates"] .rc-body { display:flex; flex-direction:column; gap:10px; padding:4px 0; max-height:none; overflow:visible; }
+[data-vendor="sidemates"] .rc-body > * { flex:none; }
+[data-vendor="sidemates"] .rc-body > .item, [data-vendor="sidemates"] .rc-body > .rc-stamp { margin-top:0; }
+[data-vendor="sidemates"] .item.rc-user { align-self:flex-end; max-width:min(80%,560px); background:var(--sk-user-bg); color:var(--sk-user-fg); border-radius:18px; padding:7px 13px; width:fit-content;  }
+[data-vendor="sidemates"] .rc-user .rc-user-text { color:inherit; }
+[data-vendor="sidemates"] .item.rc-bot { align-self:flex-start; max-width:88%; width:fit-content; color:var(--fg); background:var(--sk-bot-bg)!important;border-radius:18px;padding:8px 13px;  }
+[data-vendor="sidemates"] .rc-avatar { width:26px;height:26px;border-radius:50%;flex:none;background:var(--ac); }
+[data-vendor="sidemates"] .rc-stamp { display:flex; align-items:center; gap:10px; font-size:11px; line-height:14px; color:var(--mu);  }
+[data-vendor="sidemates"] .rc-stamp .rc-rule { flex:1; height:1px; background:var(--sk-line); }
+[data-vendor="sidemates"] .rc-stamp.rc-new { color:var(--ac); }
+[data-vendor="sidemates"] .rc-stamp.rc-new .rc-rule { background:var(--ac); opacity:.6; }
+[data-vendor="sidemates"] .rc-stamp.rc-stamp-top { justify-content:center; text-transform:none; letter-spacing:0; font-size:12px; }
+[data-vendor="sidemates"] .rc-step { display:flex; align-items:center; gap:8px; border:1px solid var(--sk-line); background:transparent; border-radius:8px; padding:5px 10px; font-size:13px; line-height:18px; color:var(--fg);  }
+[data-vendor="sidemates"] .rc-step .ln { min-height:0; font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:12.5px; }
+[data-vendor="sidemates"] .rc-step .ln span { color:inherit; }
+[data-vendor="sidemates"] .rc-step-status { margin-left:auto; opacity:.6; font-size:12.5px;  }
+[data-vendor="sidemates"] .rc-routine, [data-vendor="sidemates"] .rc-task { border:1px solid var(--sk-line); border-radius:12px; padding:8px 12px; align-items:center; font-size:13px; background:transparent;  }
+[data-vendor="sidemates"] .rc-tag { background:transparent; padding:0; color:var(--mu); font-size:12.5px; }
+[data-vendor="sidemates"] .rc-task-title { font-weight:500; }
+[data-vendor="sidemates"] .rc-task-when { color:var(--mu); font-size:12.5px; }
+[data-vendor="sidemates"] .rc-approval { background:transparent; border:1px solid var(--sk-line); border-radius:14px; padding:12px; font-size:13px; line-height:19px;  }
+[data-vendor="sidemates"] .rc-approval-title { font-weight:600; font-size:14px; }
+[data-vendor="sidemates"] .rc-approval-what { margin:4px 0 0; }
+[data-vendor="sidemates"] .rc-approval-detail { font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:12px; opacity:.7; }
+[data-vendor="sidemates"] .rc-approval-btns { gap:8px; margin-top:10px; }
+[data-vendor="sidemates"] .rc-approval .btn, [data-vendor="sidemates"] .rc-actions .btn { border:1px solid var(--sk-line); background:var(--bg); color:var(--fg); border-radius:999px; padding:5px 14px; font-size:13px; min-height:30px; font-weight:500;  }
+[data-vendor="sidemates"] .rc-approval .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+[data-vendor="sidemates"] .rc-approval .btn.danger { color:var(--fg); }
+[data-vendor="sidemates"] .rc-actions .btn.danger { color:var(--err); }
+[data-vendor="sidemates"] .rc-composer { border:1px solid var(--sk-line); border-radius:999px; padding:6px 6px 6px 16px; background:var(--bg); gap:8px; margin-top:4px;  }
+[data-vendor="sidemates"] .rc-comp-left, [data-vendor="sidemates"] .rc-comp-right { font-size:17px; color:var(--mu); line-height:32px; }
+[data-vendor="sidemates"] .rc-input { font-size:14px; color:var(--fg); }
+[data-vendor="sidemates"] .rc-send { width:32px; height:32px; border-radius:50%; border:0; background:#6757d9; color:#fff; font:inherit; font-size:16px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; }
+[data-vendor="sidemates"] .rc-send:disabled { opacity:.35; }
+[data-vendor="sidemates"] .rc-via, [data-vendor="sidemates"] .rc-footer { color:var(--mu); font-size:12px; line-height:16px; }
+[data-vendor="sidemates"] .rc-panel .btn { border-radius:999px; border:1px solid var(--sk-line); background:var(--bg); color:var(--fg); padding:6px 16px; }
+[data-vendor="sidemates"] .rc-panel .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="sidemates"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="sidemates"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="sidemates"] .trow .when, [data-vendor="sidemates"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="sidemates"] .rc-name { white-space: nowrap; }

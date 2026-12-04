@@ -168,7 +168,12 @@
             "Read your Grok bots and conversations",
             "Send messages as you"
           ],
-          "requiresUserOwnedSubscription": true
+          "requiresUserOwnedSubscription": true,
+          "hosts": [
+            "this_device"
+          ],
+          "window": "cdp",
+          "input": true
         }
       ],
       "permissions": {
@@ -186,6 +191,37 @@
         "unavailable": [
           "routine editing"
         ]
+      },
+      "runtime": {
+        "id": "grok-bot",
+        "name": "Grok Bot",
+        "vendor": "xAI",
+        "category": "personal",
+        "more": false,
+        "agents": "many",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "connector",
+          "status": "unverified",
+          "note": "Grok Bot plugins: live gate, not checked."
+        },
+        "launch": {
+          "web": "https://grok.com/product/bot"
+        },
+        "skin": "grok-bot",
+        "approval": "allow3",
+        "profiles": [
+          "xai-browser"
+        ],
+        "avatar": {
+          "options": [
+            "official",
+            "fighter",
+            "originals/pip-gray"
+          ]
+        },
+        "note": "Grok Bot runs in the Grok Bot desktop app on this computer.",
+        "docs": "https://grok.com/product/bot"
       }
     },
     {
@@ -250,7 +286,13 @@
           "permissionDescription": [
             "Run agents you built on the Claude API with your key",
             "For developers: this is not Claude Duet"
-          ]
+          ],
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -270,6 +312,34 @@
         "unavailable": [
           "account settings"
         ]
+      },
+      "runtime": {
+        "id": "claude-managed-agents",
+        "name": "Claude Managed Agents",
+        "vendor": "Anthropic",
+        "category": "personal",
+        "more": false,
+        "agents": "many",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://docs.claude.com/"
+        },
+        "skin": "claude-managed-agents",
+        "approval": "approve",
+        "profiles": [
+          "anthropic-key"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Developer lane: an Anthropic API key with Managed Agents."
       }
     },
     {
@@ -301,7 +371,19 @@
             "Message Claude Duet as you",
             "Read its replies, briefs and finished work in its thread"
           ],
-          "requiresUserOwnedSubscription": true
+          "requiresUserOwnedSubscription": true,
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "browsers": [
+            "chrome_profile",
+            "safari"
+          ],
+          "window": "cdp",
+          "windowSafari": "capture",
+          "input": true,
+          "verified": "2026-12-04"
         }
       ],
       "permissions": {
@@ -322,6 +404,38 @@
           "its cloud computer",
           "memory editing"
         ]
+      },
+      "runtime": {
+        "id": "claude-duet",
+        "name": "Claude Duet",
+        "vendor": "Anthropic",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "claude_code_mcp_add",
+          "status": "unverified",
+          "note": "Duet does not see claude.ai account connectors; it uses the tools of the computer it works on. Add the Allternit server to that computer's Claude Code (claude mcp add)."
+        },
+        "launch": {
+          "web": "https://claude.ai/duet"
+        },
+        "skin": "claude-duet",
+        "approval": "approve",
+        "profiles": [
+          "claude-duet-browser"
+        ],
+        "avatar": {
+          "options": [
+            "official",
+            "clawd-crew/clawd",
+            "fighter",
+            "duet-carry/coda"
+          ]
+        },
+        "note": "Claude Duet runs in claude.ai; Allternit drives your signed-in browser.",
+        "docs": "https://claude.com/product/claude-duet"
       }
     },
     {
@@ -371,7 +485,19 @@
             "Read your dots and chats",
             "Send messages as you"
           ],
-          "requiresUserOwnedSubscription": true
+          "requiresUserOwnedSubscription": true,
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "browsers": [
+            "chrome_profile",
+            "safari"
+          ],
+          "window": "cdp",
+          "windowSafari": "capture",
+          "input": true,
+          "verified": "2026-12-04"
         },
         {
           "id": "openai-desktop",
@@ -387,7 +513,12 @@
             "Drive the local ChatGPT app window"
           ],
           "termsWarning": "This drives the vendor app through its UI. It is fragile, can break when the app updates, and may conflict with the vendor's terms. Use only with your own subscription.",
-          "requiresUserOwnedSubscription": true
+          "requiresUserOwnedSubscription": true,
+          "hosts": [
+            "this_device"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -405,6 +536,38 @@
         "unavailable": [
           "dot cards editing"
         ]
+      },
+      "runtime": {
+        "id": "dots",
+        "name": "dots",
+        "vendor": "OpenAI",
+        "category": "personal",
+        "more": false,
+        "agents": "many",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "developer_mode",
+          "status": "unverified",
+          "note": "A dot sees ChatGPT's built-in apps. A custom connector is unconfirmed (live gate, 12-04)."
+        },
+        "launch": {
+          "web": "https://chatgpt.com/dots"
+        },
+        "skin": "chatgpt-dots",
+        "approval": "askfirst",
+        "profiles": [
+          "openai-browser",
+          "openai-desktop"
+        ],
+        "avatar": {
+          "options": [
+            "official",
+            "fighter",
+            "dot-friends/nimbus"
+          ]
+        },
+        "note": "dots live inside ChatGPT; Allternit drives your signed-in browser or the ChatGPT desktop app.",
+        "docs": "https://openai.com/index/introducing-dots/"
       }
     },
     {
@@ -433,7 +596,44 @@
           ],
           "permissionDescription": [
             "Read and send in the linked WhatsApp conversation"
-          ]
+          ],
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
+        },
+        {
+          "id": "meta-web",
+          "label": "Sign in to Muse",
+          "authType": "browser_session",
+          "lane": "browser",
+          "wireLane": "ui_bridge",
+          "adapterId": "meta-muse-web",
+          "adapterPending": true,
+          "guarantee": "best_effort",
+          "recommended": false,
+          "loginUrl": "https://ai.meta.com/muse/",
+          "scopes": [
+            "session"
+          ],
+          "permissionDescription": [
+            "Chat with Muse as you",
+            "Read the replies and activity in your Muse conversations"
+          ],
+          "requiresUserOwnedSubscription": true,
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "browsers": [
+            "chrome_profile",
+            "safari"
+          ],
+          "window": "cdp",
+          "windowSafari": "capture",
+          "input": true
         }
       ],
       "permissions": {
@@ -451,6 +651,37 @@
           "Muse memory",
           "other chats"
         ]
+      },
+      "runtime": {
+        "id": "muse",
+        "name": "Muse",
+        "vendor": "Meta",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "connector",
+          "status": "unverified",
+          "note": "Whether this bot can call Allternit's connector is not checked live yet."
+        },
+        "launch": {
+          "web": "https://ai.meta.com/muse/"
+        },
+        "skin": "meta-muse",
+        "approval": "approve",
+        "profiles": [
+          "meta-web",
+          "meta-whatsapp"
+        ],
+        "avatar": {
+          "options": [
+            "official",
+            "fighter"
+          ]
+        },
+        "note": "Muse is Meta's personal agent. The browser lane is built in a later step; until then Muse is reached over WhatsApp.",
+        "docs": "https://ai.meta.com/muse/"
       }
     },
     {
@@ -577,7 +808,13 @@
           ],
           "credentialLabel": "OpenMausBot paired session token",
           "credentialDescription": "Use the token from a separately paired OpenMausBot client. Allternit stores it encrypted and checks bot access before connecting. Pair with the OpenMausBot instance running on your connected computer.",
-          "credentialHelpUrl": "https://github.com/milind-soni/OpenMausBot"
+          "credentialHelpUrl": "https://github.com/milind-soni/OpenMausBot",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -600,6 +837,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "openmausbot",
+        "name": "OpenMausBot",
+        "vendor": "OpenMaus",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/milind-soni/OpenMausBot"
+        },
+        "skin": "openmausbot",
+        "approval": "approve",
+        "profiles": [
+          "openmausbot-paired"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -635,7 +900,13 @@
           ],
           "credentialLabel": "Codync local host token",
           "credentialDescription": "Use the local host token for the Codync instance running on your connected computer. Allternit stores it encrypted. Bots must use Ask for permission; persistent grants are not forwarded.",
-          "credentialHelpUrl": "https://github.com/leepokai/Codync"
+          "credentialHelpUrl": "https://github.com/leepokai/Codync",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -659,6 +930,34 @@
           "computer control",
           "atomic permission-mode guard"
         ]
+      },
+      "runtime": {
+        "id": "codync",
+        "name": "Codync",
+        "vendor": "Codync",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/leepokai/Codync"
+        },
+        "skin": null,
+        "approval": "approve",
+        "profiles": [
+          "codync-host"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -693,7 +992,13 @@
           ],
           "credentialLabel": "Hivekeep API client key",
           "credentialDescription": "Create an API client in Hivekeep with isolated conversation access. Use its hk_ key for the instance on your connected computer. Allternit stores the key encrypted. Review tool approvals in Hivekeep.",
-          "credentialHelpUrl": "https://github.com/MarlBurroW/hivekeep/blob/main/external-api.md"
+          "credentialHelpUrl": "https://github.com/MarlBurroW/hivekeep/blob/main/external-api.md",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -715,6 +1020,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "hivekeep",
+        "name": "Hivekeep",
+        "vendor": "Hivekeep",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/MarlBurroW/hivekeep/blob/main/external-api.md"
+        },
+        "skin": "hivekeep",
+        "approval": "approve",
+        "profiles": [
+          "hivekeep-client"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -749,7 +1082,13 @@
           ],
           "credentialLabel": "Invisible Dots API token",
           "credentialDescription": "Use the API token for the Invisible Dots server on your connected computer. Allternit stores it encrypted. Queued messages wait for a matched reply. Review tool approvals in Invisible Dots.",
-          "credentialHelpUrl": "https://github.com/feder-cr/invisible_dots"
+          "credentialHelpUrl": "https://github.com/feder-cr/invisible_dots",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -770,6 +1109,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "invisible-dots",
+        "name": "Invisible Dots",
+        "vendor": "Invisible Dots",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/feder-cr/invisible_dots"
+        },
+        "skin": "invisible-dots",
+        "approval": "askfirst",
+        "profiles": [
+          "invisible-dots-api"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -804,7 +1171,13 @@
           ],
           "credentialLabel": "OpenDots owner access token",
           "credentialDescription": "Configure an owner access token in your OpenDots instance and use that token here. CopilotKit Intelligence must already be configured in the vendor app. Allternit stores the token encrypted. Review approvals in OpenDots.",
-          "credentialHelpUrl": "https://github.com/CopilotKit/OpenDots"
+          "credentialHelpUrl": "https://github.com/CopilotKit/OpenDots",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -825,6 +1198,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "opendots-copilotkit",
+        "name": "OpenDots (CopilotKit)",
+        "vendor": "CopilotKit",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/CopilotKit/OpenDots"
+        },
+        "skin": "opendots-copilotkit",
+        "approval": "askfirst",
+        "profiles": [
+          "opendots-copilotkit-owner"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -858,7 +1259,13 @@
           ],
           "credentialLabel": "DSH Web launch token",
           "credentialDescription": "Use the 43-character launch token from your own DSH Web instance. Configure its loopback origin with SUBS_GATEWAY_DS_BOT_URL on your Sessions computer and select each bot’s model in DSH first.",
-          "credentialHelpUrl": "https://github.com/Fei2411/DeepSeek-Bot"
+          "credentialHelpUrl": "https://github.com/Fei2411/DeepSeek-Bot",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -879,6 +1286,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "ds-bot",
+        "name": "DS Bot",
+        "vendor": "DeepSeek",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/Fei2411/DeepSeek-Bot"
+        },
+        "skin": null,
+        "approval": "approve",
+        "profiles": [
+          "ds-bot-dsh"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -912,7 +1347,13 @@
           ],
           "credentialLabel": "OpenMuse access key",
           "credentialDescription": "Use your runtime’s OPENMUSE_ACCESS_KEY. OpenMuse must run in live mode with its agent configured. Conversation history lasts for this gateway session.",
-          "credentialHelpUrl": "https://github.com/CopilotKit/openmuse"
+          "credentialHelpUrl": "https://github.com/CopilotKit/openmuse",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -934,6 +1375,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "openmuse-copilotkit",
+        "name": "OpenMuse (CopilotKit)",
+        "vendor": "CopilotKit",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/CopilotKit/openmuse"
+        },
+        "skin": "openmuse-copilotkit",
+        "approval": "approve",
+        "profiles": [
+          "openmuse-copilotkit-access"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -969,7 +1438,13 @@
           "endpointPlaceholder": "https://agent.example.com/agent",
           "credentialLabel": "Token (optional)",
           "credentialDescription": "Enter the URL your agent\u2019s AG-UI endpoint accepts runs on: https on a public host, or http://127.0.0.1 for an agent on this computer. Add a bearer token if the agent asks for one. Conversation history lasts for this gateway session.",
-          "credentialHelpUrl": "https://docs.ag-ui.com"
+          "credentialHelpUrl": "https://docs.ag-ui.com",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -992,6 +1467,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "ag-ui",
+        "name": "AG-UI agent",
+        "vendor": "AG-UI",
+        "category": "personal",
+        "more": false,
+        "agents": "many",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://docs.ag-ui.com"
+        },
+        "skin": null,
+        "approval": "approve",
+        "profiles": [
+          "ag-ui-endpoint"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Any agent that speaks the AG-UI protocol."
       }
     },
     {
@@ -1025,7 +1528,13 @@
           ],
           "credentialLabel": "OpenBot Team session token",
           "credentialDescription": "Use the sessionToken returned by your host’s local Team API login. Configure its runtime-assigned loopback port with SUBS_GATEWAY_OPENBOT_NIGHTLY_URL on your Sessions computer.",
-          "credentialHelpUrl": "https://github.com/nightly-labs/OpenBot"
+          "credentialHelpUrl": "https://github.com/nightly-labs/OpenBot",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1046,6 +1555,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "openbot-nightly",
+        "name": "OpenBot Nightly",
+        "vendor": "Nightly Labs",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/nightly-labs/OpenBot"
+        },
+        "skin": null,
+        "approval": "approve",
+        "profiles": [
+          "openbot-nightly-team"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -1079,7 +1616,13 @@
           ],
           "credentialLabel": "Rakazo session and space",
           "credentialDescription": "Enter JSON with your own Better Auth bearer session and selected space: {\"token\":\"your session token\",\"spaceId\":\"your space ID\"}. Configure the API origin with SUBS_GATEWAY_RAKAZO_URL on the gateway runtime.",
-          "credentialHelpUrl": "https://github.com/elie222/rakazo"
+          "credentialHelpUrl": "https://github.com/elie222/rakazo",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1100,6 +1643,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "rakazo",
+        "name": "Rakazo",
+        "vendor": "Rakazo",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/elie222/rakazo"
+        },
+        "skin": "rakazo",
+        "approval": "approve",
+        "profiles": [
+          "rakazo-session"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -1133,7 +1704,13 @@
           ],
           "credentialLabel": "FrockBot debug token and admin user",
           "credentialDescription": "For self-hosted deployments you administer. Enter JSON: {\"token\":\"your DEBUG_TOKEN\",\"userId\":\"your admin user ID\"}. The gateway runtime needs SUBS_GATEWAY_FROCKBOT_URL and SUBS_GATEWAY_FROCKBOT_DEBUG_ENABLED=1. Use a dedicated deployment: this token can read other accounts on it.",
-          "credentialHelpUrl": "https://frockbot.com/open/"
+          "credentialHelpUrl": "https://frockbot.com/open/",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1155,6 +1732,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "frockbot",
+        "name": "FrockBot",
+        "vendor": "FrockBot",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://frockbot.com/open/"
+        },
+        "skin": "frockbot",
+        "approval": "approve",
+        "profiles": [
+          "frockbot-deployment-admin"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -1188,7 +1793,13 @@
           ],
           "credentialLabel": "Sidemates access key",
           "credentialDescription": "Use the access token from your Sidemates data folder or a paired device key. Configure its loopback address with SUBS_GATEWAY_SIDEMATES_URL on your Sessions computer.",
-          "credentialHelpUrl": "https://github.com/PrisacariuRobert/sidemates"
+          "credentialHelpUrl": "https://github.com/PrisacariuRobert/sidemates",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1209,6 +1820,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "sidemates",
+        "name": "Sidemates",
+        "vendor": "Sidemates",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/PrisacariuRobert/sidemates"
+        },
+        "skin": "sidemates",
+        "approval": "approve",
+        "profiles": [
+          "sidemates-access"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -1242,7 +1881,13 @@
           ],
           "credentialLabel": "nanoMuse server token",
           "credentialDescription": "Use the token in your nanoMuse data folder (server_token). Run nanomuse serve and configure its loopback address with SUBS_GATEWAY_NANOMUSE_URL. The phone app is not supported.",
-          "credentialHelpUrl": "https://github.com/nano-muse/nanoMuse"
+          "credentialHelpUrl": "https://github.com/nano-muse/nanoMuse",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1263,6 +1908,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "nanomuse",
+        "name": "nanoMuse",
+        "vendor": "nanoMuse",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/nano-muse/nanoMuse"
+        },
+        "skin": null,
+        "approval": "approve",
+        "profiles": [
+          "nanomuse-serve"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -1296,7 +1969,13 @@
           ],
           "credentialLabel": "Vellum pairing token",
           "credentialDescription": "Pair a client with your assistant runtime and paste its token. Configure the runtime’s loopback address with SUBS_GATEWAY_VELLUM_ASSISTANT_URL. Tokens are short-lived; pair again when it expires.",
-          "credentialHelpUrl": "https://github.com/vellum-ai/vellum-assistant"
+          "credentialHelpUrl": "https://github.com/vellum-ai/vellum-assistant",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1317,6 +1996,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "vellum-assistant",
+        "name": "Vellum Assistant",
+        "vendor": "Vellum",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/vellum-ai/vellum-assistant"
+        },
+        "skin": "vellum-assistant",
+        "approval": "approve",
+        "profiles": [
+          "vellum-assistant-pair"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -1348,7 +2055,18 @@
             "Run Gemini Spark tasks as you",
             "Read the replies in those conversations"
           ],
-          "requiresUserOwnedSubscription": true
+          "requiresUserOwnedSubscription": true,
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "browsers": [
+            "chrome_profile",
+            "safari"
+          ],
+          "window": "cdp",
+          "windowSafari": "capture",
+          "input": true
         }
       ],
       "permissions": {
@@ -1368,6 +2086,36 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "gemini-spark",
+        "name": "Gemini Spark",
+        "vendor": "Google",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "connector",
+          "status": "unverified",
+          "note": "Whether this bot can call Allternit's connector is not checked live yet."
+        },
+        "launch": {
+          "web": "https://gemini.google/overview/productivity/"
+        },
+        "skin": "gemini-spark",
+        "approval": "approve",
+        "profiles": [
+          "gemini-spark-browser"
+        ],
+        "avatar": {
+          "options": [
+            "official",
+            "fighter"
+          ]
+        },
+        "note": "Not checked live: no Spark account. Launch link unverified: the Spark page redirects to the generic Gemini page.",
+        "docs": "https://gemini.google/overview/productivity/"
       }
     },
     {
@@ -1399,7 +2147,18 @@
             "Chat with your Slashy assistant as you",
             "Read the replies in those conversations"
           ],
-          "requiresUserOwnedSubscription": true
+          "requiresUserOwnedSubscription": true,
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "browsers": [
+            "chrome_profile",
+            "safari"
+          ],
+          "window": "cdp",
+          "windowSafari": "capture",
+          "input": true
         }
       ],
       "permissions": {
@@ -1419,6 +2178,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "slashy",
+        "name": "Slashy",
+        "vendor": "Slashy",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "connector",
+          "status": "unverified",
+          "note": "Whether this bot can call Allternit's connector is not checked live yet."
+        },
+        "launch": {
+          "web": "https://www.slashy.com/"
+        },
+        "skin": "slashy",
+        "approval": "approve",
+        "profiles": [
+          "slashy-browser"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no Slashy account."
       }
     },
     {
@@ -1450,7 +2237,18 @@
             "Chat with your AbacusAI bots as you",
             "Read the replies in those conversations"
           ],
-          "requiresUserOwnedSubscription": true
+          "requiresUserOwnedSubscription": true,
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "browsers": [
+            "chrome_profile",
+            "safari"
+          ],
+          "window": "cdp",
+          "windowSafari": "capture",
+          "input": true
         }
       ],
       "permissions": {
@@ -1470,6 +2268,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "abacusai-bot",
+        "name": "Abacus.AI Bot",
+        "vendor": "Abacus.AI",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "connector",
+          "status": "unverified",
+          "note": "Whether this bot can call Allternit's connector is not checked live yet."
+        },
+        "launch": {
+          "web": "https://apps.abacus.ai/bot/"
+        },
+        "skin": "abacusai-bot",
+        "approval": "approve",
+        "profiles": [
+          "abacusai-browser"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no Abacus.AI account."
       }
     },
     {
@@ -1502,7 +2328,12 @@
           ],
           "credentialLabel": "Assistant phone number or iMessage address",
           "credentialDescription": "Allternit texts Iris from your own number using Messages on your Sessions computer (a Mac). Enter JSON {\"handle\":\"+1...\"} with the number you text Iris at. Requires SUBS_GATEWAY_MESSAGES_ENABLED=1 and Full Disk Access for the gateway so it can read replies.",
-          "credentialHelpUrl": "https://iris-agent.co/"
+          "credentialHelpUrl": "https://iris-agent.co/",
+          "hosts": [
+            "this_device"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1523,6 +2354,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "iris",
+        "name": "Iris",
+        "vendor": "Iris",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "launch": {
+          "web": "https://iris-agent.co/"
+        },
+        "skin": "iris",
+        "approval": "approve",
+        "profiles": [
+          "iris-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Iris lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
       }
     },
     {
@@ -1555,7 +2414,12 @@
           ],
           "credentialLabel": "Assistant phone number or iMessage address",
           "credentialDescription": "Allternit texts Poke from your own number using Messages on your Sessions computer (a Mac). Enter JSON {\"handle\":\"+1...\"} with the number you text Poke at. Requires SUBS_GATEWAY_MESSAGES_ENABLED=1 and Full Disk Access for the gateway so it can read replies.",
-          "credentialHelpUrl": "https://poke.com/"
+          "credentialHelpUrl": "https://poke.com/",
+          "hosts": [
+            "this_device"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1576,6 +2440,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "poke",
+        "name": "Poke",
+        "vendor": "Poke",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "launch": {
+          "web": "https://poke.com/"
+        },
+        "skin": "poke",
+        "approval": "approve",
+        "profiles": [
+          "poke-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Poke lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
       }
     },
     {
@@ -1608,7 +2500,12 @@
           ],
           "credentialLabel": "Assistant phone number or iMessage address",
           "credentialDescription": "Allternit texts Instinct from your own number using Messages on your Sessions computer (a Mac). Enter JSON {\"handle\":\"+1...\"} with the number you text Instinct at. Requires SUBS_GATEWAY_MESSAGES_ENABLED=1 and Full Disk Access for the gateway so it can read replies.",
-          "credentialHelpUrl": "https://instinct.com/"
+          "credentialHelpUrl": "https://instinct.com/",
+          "hosts": [
+            "this_device"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1629,6 +2526,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "instinct",
+        "name": "Instinct",
+        "vendor": "Instinct",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "launch": {
+          "web": "https://instinct.com/"
+        },
+        "skin": "instinct",
+        "approval": "approve",
+        "profiles": [
+          "instinct-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Instinct lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
       }
     },
     {
@@ -1661,7 +2586,12 @@
           ],
           "credentialLabel": "Assistant phone number or iMessage address",
           "credentialDescription": "Allternit texts Flip from your own number using Messages on your Sessions computer (a Mac). Enter JSON {\"handle\":\"+1...\"} with the number you text Flip at. Requires SUBS_GATEWAY_MESSAGES_ENABLED=1 and Full Disk Access for the gateway so it can read replies.",
-          "credentialHelpUrl": "https://fliptexts.com/"
+          "credentialHelpUrl": "https://fliptexts.com/",
+          "hosts": [
+            "this_device"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1682,6 +2612,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "flip",
+        "name": "Flip",
+        "vendor": "Flip",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "launch": {
+          "web": "https://fliptexts.com/"
+        },
+        "skin": "flip",
+        "approval": "approve",
+        "profiles": [
+          "flip-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Flip lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
       }
     },
     {
@@ -1714,7 +2672,12 @@
           ],
           "credentialLabel": "Assistant phone number or iMessage address",
           "credentialDescription": "Allternit texts Cue from your own number using Messages on your Sessions computer (a Mac). Enter JSON {\"handle\":\"+1...\"} with the number you text Cue at. Requires SUBS_GATEWAY_MESSAGES_ENABLED=1 and Full Disk Access for the gateway so it can read replies.",
-          "credentialHelpUrl": "https://cue.im/"
+          "credentialHelpUrl": "https://cue.im/",
+          "hosts": [
+            "this_device"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1735,6 +2698,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "cue",
+        "name": "Cue",
+        "vendor": "Cue",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "launch": {
+          "web": "https://cue.im/"
+        },
+        "skin": "cue",
+        "approval": "approve",
+        "profiles": [
+          "cue-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Cue lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
       }
     },
     {
@@ -1767,7 +2758,12 @@
           ],
           "credentialLabel": "Assistant phone number or iMessage address",
           "credentialDescription": "Allternit texts Pally from your own number using Messages on your Sessions computer (a Mac). Enter JSON {\"handle\":\"+1...\"} with the number you text Pally at. Requires SUBS_GATEWAY_MESSAGES_ENABLED=1 and Full Disk Access for the gateway so it can read replies.",
-          "credentialHelpUrl": "https://pally.com/"
+          "credentialHelpUrl": "https://pally.com/",
+          "hosts": [
+            "this_device"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1788,6 +2784,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "pally",
+        "name": "Pally",
+        "vendor": "Pally",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "launch": {
+          "web": "https://pally.com/"
+        },
+        "skin": "pally",
+        "approval": "approve",
+        "profiles": [
+          "pally-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Pally lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
       }
     },
     {
@@ -1821,7 +2845,13 @@
           ],
           "credentialLabel": "Gawkbot broker token",
           "credentialDescription": "Use the broker token from Gawkbot on your Sessions computer; set its address with SUBS_GATEWAY_GAWKBOT_URL. Terminal-session members show as unavailable; other office members can be messaged.",
-          "credentialHelpUrl": "https://gawk.bot/"
+          "credentialHelpUrl": "https://gawk.bot/",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1842,6 +2872,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "gawkbot",
+        "name": "gawkbot",
+        "vendor": "gawkbot",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://gawk.bot/"
+        },
+        "skin": null,
+        "approval": "approve",
+        "profiles": [
+          "gawkbot-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -1874,7 +2932,13 @@
           ],
           "credentialLabel": "Open Dots user ID",
           "credentialDescription": "Enter your Open Dots user_id. Open Dots has no access control of its own, so Allternit only connects to it on this computer (SUBS_GATEWAY_OPENDOTS_ANIL_URL, loopback). Its backend needs LOCAL_EXECUTION_ENABLED=true. Approvals stay in Open Dots.",
-          "credentialHelpUrl": "https://github.com/Anil-matcha/open-dots"
+          "credentialHelpUrl": "https://github.com/Anil-matcha/open-dots",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1895,6 +2959,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "opendots-anil",
+        "name": "Open Dots",
+        "vendor": "Anil-matcha",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/Anil-matcha/open-dots"
+        },
+        "skin": null,
+        "approval": "askfirst",
+        "profiles": [
+          "opendots-anil-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -1927,7 +3019,13 @@
           ],
           "credentialLabel": "Webhook endpoint and secret",
           "credentialDescription": "Enable a webhook endpoint in Munder Difflin and enter JSON {\"endpointId\":\"…\",\"secret\":\"…\"}. Messages go to the floor’s orchestrator, not a chosen agent.",
-          "credentialHelpUrl": "https://github.com/HarnessMD/munder-difflin"
+          "credentialHelpUrl": "https://github.com/HarnessMD/munder-difflin",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -1948,6 +3046,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "munder-difflin",
+        "name": "Munder Difflin",
+        "vendor": "Munder Difflin",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/HarnessMD/munder-difflin"
+        },
+        "skin": "munder-difflin",
+        "approval": "approve",
+        "profiles": [
+          "munder-difflin-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -1980,7 +3106,13 @@
           ],
           "credentialLabel": "Happy restore secret",
           "credentialDescription": "Enter JSON {\"secret\":\"…\"} with your Happy account’s restore secret (Happy → Settings → Account). Messages stay end-to-end encrypted; Allternit decrypts them with your key on the gateway.",
-          "credentialHelpUrl": "https://happy.engineering/"
+          "credentialHelpUrl": "https://happy.engineering/",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -2001,6 +3133,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "happy",
+        "name": "Happy",
+        "vendor": "Happy",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://happy.engineering/"
+        },
+        "skin": "happy",
+        "approval": "approve",
+        "profiles": [
+          "happy-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     },
     {
@@ -2034,7 +3194,13 @@
           ],
           "credentialLabel": "OpenBot origin and session",
           "credentialDescription": "Enter JSON {\"origin\":\"https://your-openbot-host\",\"sessionToken\":\"…\"} using the better-auth.session_token from your own signed-in OpenBot.",
-          "credentialHelpUrl": "https://github.com/CopilotKit/OpenBot"
+          "credentialHelpUrl": "https://github.com/CopilotKit/OpenBot",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "window": "none",
+          "input": false
         }
       ],
       "permissions": {
@@ -2055,6 +3221,34 @@
           "memory editing",
           "computer control"
         ]
+      },
+      "runtime": {
+        "id": "openbot-copilotkit",
+        "name": "OpenBot (CopilotKit)",
+        "vendor": "CopilotKit",
+        "category": "personal",
+        "more": false,
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "launch": {
+          "web": "https://github.com/CopilotKit/OpenBot"
+        },
+        "skin": "openbot-copilotkit",
+        "approval": "approve",
+        "profiles": [
+          "openbot-copilotkit-connect"
+        ],
+        "avatar": {
+          "options": [
+            "official"
+          ]
+        },
+        "note": "Not checked live: no install or account."
       }
     }
   ],

@@ -1,0 +1,68 @@
+/* ChatGPT dots (OpenAI) skin. 12-04: checked against the live dots web page (a signed-in account, local only): user bubble = the dot's colour (sky blue #1aacf8 by default, lime here from OpenAI's public shot), dark palette now real. dot colour lime #b8d648 sampled from the Todd dot shot. SOURCE: OpenAI's own "Introducing dots" product screenshots (refs/dots/carousel-*.png), light only:
+   white page, bot turns = light grey rounded bubbles (#f3f3f3), user turns = bubble in the dot's chosen colour (blue #4165e8 / lime #b8d648 in
+   the shots), pill composer "Send a message" with + at left, mic, round send arrow in a tint of the dot colour, dot character at the top
+   with its name. ChatGPT's own font (Soehne) is licensed and not on this Mac: system sans is used, the screenshots are SF-like.
+   Dark page #171717 sampled from a real ChatGPT desktop window (local only); dark bubble colours INFERRED (look pack #2f2f2f / #ececec, no dark chat shot), approval "Ask first" card, step rows.
+   The dot drawn here is a flat blob with eyes, not OpenAI's fuzzy 3D dot art. */
+.card[data-vendor="chatgpt-dots"] {
+  --dot: #b8d648; --dot-fg: #1a1a1a;
+  --bg: #ffffff; --fg: #0d0d0d; --mu: #6e6e73; --ac: #6f8a14; --ac2: #6f8a14;
+  --fill: #0d0d0d; --fillfg: #ffffff; --tint: #f3f3f3; --rule: #e5e5e5; --ok: #10a37f; --err: #cf222e;
+  --sk-bot: #f3f3f3; --sk-line: #e5e5e5;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif; font-size: 15px; line-height: 1.45;
+  background: var(--bg); color: var(--fg); border-radius: 16px; padding: 14px 16px 12px; gap: 10px; border: 1px solid var(--sk-line);
+}
+:host([data-theme="dark"]) .card[data-vendor="chatgpt-dots"] {
+  /* dark = live dots web page in Safari, 12-04 (page #101010, bot bubble #212121, composer #1e1e1e) */
+  --bg: #101010; --fg: #ececec; --mu: #9a9a9a; --tint: #212121; --rule: #2e2e2e; --fill: #ececec; --fillfg: #0d0d0d;
+  --sk-bot: #212121; --sk-line: #2e2e2e;
+}
+[data-vendor="chatgpt-dots"] .rc-header { flex-direction: column; align-items: center; justify-content: center; gap: 2px; position: relative; padding-top: 2px; }
+[data-vendor="chatgpt-dots"] .rc-who { flex: none; flex-direction: column; align-items: center; gap: 2px; }
+[data-vendor="chatgpt-dots"] .rc-mark, [data-vendor="chatgpt-dots"] .rc-avatar { }
+[data-vendor="chatgpt-dots"] .rc-mark { width: 46px; height: 42px; border-radius: 50% 50% 46% 46% / 54% 54% 46% 46%; flex: none; box-shadow: 0 3px 8px rgba(120,150,20,.35), inset 0 -4px 8px rgba(80,110,0,.18), inset 0 3px 6px rgba(255,255,255,.35); background:
+  radial-gradient(circle 3px at 35% 50%, #0d0d0d 96%, transparent 100%), radial-gradient(circle 3px at 65% 50%, #0d0d0d 96%, transparent 100%),
+  radial-gradient(circle 6.5px at 35% 48%, #fff 96%, transparent 100%), radial-gradient(circle 6.5px at 65% 48%, #fff 96%, transparent 100%),
+  radial-gradient(ellipse at 50% 30%, #d4e87a, var(--dot) 70%); }
+[data-vendor="chatgpt-dots"] .rc-mark img { display: none; }
+[data-vendor="chatgpt-dots"] .rc-name { font-size: 15px; font-weight: 500; }
+[data-vendor="chatgpt-dots"] .rc-sub { display: none; }
+[data-vendor="chatgpt-dots"] .rc-hright { margin: 0; flex-direction: row; justify-content: center; }
+[data-vendor="chatgpt-dots"] .rc-status { color: var(--mu); font-size: 13px; background: var(--bg); border: 1px solid var(--sk-line); border-radius: 12px; padding: 2px 12px; }
+[data-vendor="chatgpt-dots"] .rc-viewcap { position: absolute; right: 0; top: 0; background: var(--tint); color: var(--mu); }
+[data-vendor="chatgpt-dots"] .rc-body > * { flex: none; }
+[data-vendor="chatgpt-dots"] .rc-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+[data-vendor="chatgpt-dots"] .rc-body > .item { margin-top: 0; }
+[data-vendor="chatgpt-dots"] .item.rc-user { align-self: flex-end; width: fit-content; max-width: 78%; margin-left: auto; background: var(--dot); color: var(--dot-fg); border-radius: 22px; padding: 9px 18px; }
+[data-vendor="chatgpt-dots"] .rc-user .rc-user-text { color: inherit; }
+[data-vendor="chatgpt-dots"] .item.rc-bot { align-self: flex-start; width: fit-content; max-width: 88%; background: var(--sk-bot); color: var(--fg); border-radius: 22px; padding: 9px 18px; }
+[data-vendor="chatgpt-dots"] .rc-step { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--mu); padding-left: 4px; }
+[data-vendor="chatgpt-dots"] .rc-step::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
+[data-vendor="chatgpt-dots"] .rc-step .ln { min-height: 0; }
+[data-vendor="chatgpt-dots"] .rc-step .ln span { color: inherit; }
+[data-vendor="chatgpt-dots"] .rc-task, [data-vendor="chatgpt-dots"] .rc-routine { border: 1px solid var(--sk-line); border-radius: 14px; padding: 10px 14px; align-items: center; font-size: 14px; }
+[data-vendor="chatgpt-dots"] .rc-tag { background: transparent; padding: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--mu); }
+[data-vendor="chatgpt-dots"] .rc-task-title { font-weight: 500; }
+[data-vendor="chatgpt-dots"] .rc-approval { background: transparent; border: 1px solid var(--sk-line); border-radius: 16px; padding: 14px; font-size: 14px; line-height: 1.45; }
+[data-vendor="chatgpt-dots"] .rc-approval-title { font-weight: 600; }
+[data-vendor="chatgpt-dots"] .rc-approval-what { margin: 4px 0 0; }
+[data-vendor="chatgpt-dots"] .rc-approval-detail { opacity: .65; font-size: 13px; }
+[data-vendor="chatgpt-dots"] .rc-approval-btns { gap: 8px; margin-top: 10px; }
+[data-vendor="chatgpt-dots"] .rc-approval .btn, [data-vendor="chatgpt-dots"] .rc-actions .btn, [data-vendor="chatgpt-dots"] .rc-panel .btn { border: 1px solid var(--sk-line); background: var(--bg); color: var(--fg); border-radius: 999px; padding: 6px 16px; font-size: 14px; min-height: 32px; font-weight: 400; }
+[data-vendor="chatgpt-dots"] .btn.primary { background: var(--fill); color: var(--fillfg); border-color: var(--fill); }
+[data-vendor="chatgpt-dots"] .rc-actions .btn.danger { color: var(--err); }
+[data-vendor="chatgpt-dots"] .rc-composer { border: 1px solid var(--sk-line); border-radius: 28px; padding: 8px 8px 8px 14px; background: var(--bg); gap: 8px; margin-top: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+[data-vendor="chatgpt-dots"] .rc-comp-left { font-size: 22px; font-weight: 300; line-height: 32px; color: var(--fg); }
+[data-vendor="chatgpt-dots"] .rc-input { font-size: 15px; color: var(--fg); }
+[data-vendor="chatgpt-dots"] .rc-input::placeholder { color: #9b9ba1; }
+[data-vendor="chatgpt-dots"] .rc-comp-right { width: 18px; height: 22px; font-size: 0; flex: none; background: no-repeat center / contain url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230d0d0d' stroke-width='2' stroke-linecap='round'><rect x='9' y='3' width='6' height='11' rx='3'/><path d='M5 11a7 7 0 0 0 14 0M12 18v3'/></svg>"); }
+:host([data-theme="dark"]) [data-vendor="chatgpt-dots"] .rc-comp-right { filter: invert(1); }
+[data-vendor="chatgpt-dots"] .rc-send { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--dot); color: var(--dot-fg); font: inherit; font-size: 18px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; opacity: .55; }
+[data-vendor="chatgpt-dots"] .rc-via, [data-vendor="chatgpt-dots"] .rc-footer { color: var(--mu); font-size: 12px; }
+[data-vendor="chatgpt-dots"] .rc-body { max-height: none; overflow: visible; }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="chatgpt-dots"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="chatgpt-dots"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="chatgpt-dots"] .trow .when, [data-vendor="chatgpt-dots"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="chatgpt-dots"] .rc-name { white-space: nowrap; }

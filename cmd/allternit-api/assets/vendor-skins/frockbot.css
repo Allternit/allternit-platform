@@ -1,0 +1,54 @@
+/* frockbot desktop skin. SOURCE: BRAND ONLY: refs/frockbot/banner.png (README banner): deep indigo-black #1e1c28, white heavy sans, pink #e8366d accent (serif italic 'the job.'), pastel animal bots with black face-plate. No app UI shot. */
+.card[data-vendor="frockbot"] { --bg:#fdf9fb;--fg:#1e1c28;--mu:#6e6a7c;--ac:#e8366d;--ac2:#e8366d;--fill:#e8366d;--fillfg:#ffffff;--tint:#f6eef2;--rule:#eadde4;--ok:#1a7f37;--err:#cf222e;--sk-user-bg:#e8366d;--sk-user-fg:#ffffff;--sk-bot-bg:#f6eef2;--sk-line:#eadde4;--sk-quiet:#6e6a7c; font-family:-apple-system,BlinkMacSystemFont,"Inter","SF Pro Text",sans-serif; font-size:14.5px; line-height:22px; letter-spacing:0; background:var(--bg); color:var(--fg); border-radius:12px; border:1px solid var(--sk-line); padding:12px 14px; gap:8px;  }
+:host([data-theme="dark"]) .card[data-vendor="frockbot"] { --bg:#1e1c28;--fg:#ffffff;--mu:#a19dB2;--ac:#ff5c91;--ac2:#ff5c91;--fill:#e8366d;--fillfg:#ffffff;--tint:#2a2736;--rule:#3a3648;--ok:#1a7f37;--err:#cf222e;--sk-user-bg:#e8366d;--sk-user-fg:#ffffff;--sk-bot-bg:#2a2736;--sk-line:#3a3648;--sk-quiet:#a19dB2; }
+[data-vendor="frockbot"] .rc-header { padding-bottom:2px;  }
+[data-vendor="frockbot"] .rc-mark { width:28px;height:28px;border-radius:50%;background:#14121c;box-shadow:inset 0 0 0 3px #b79cf0; }
+[data-vendor="frockbot"] .rc-mark img { display:none; }
+[data-vendor="frockbot"] .rc-name { font-size:15px; font-weight:800;  }
+[data-vendor="frockbot"] .rc-sub { display:none; }
+[data-vendor="frockbot"] .rc-status { font-size:12px; line-height:16px; color:var(--mu); }
+[data-vendor="frockbot"] .rc-viewcap { background:var(--tint); color:var(--mu); font-size:12px; border-radius:999px; }
+[data-vendor="frockbot"] .rc-body { display:flex; flex-direction:column; gap:10px; padding:4px 0; max-height:none; overflow:visible; }
+[data-vendor="frockbot"] .rc-body > * { flex:none; }
+[data-vendor="frockbot"] .rc-body > .item, [data-vendor="frockbot"] .rc-body > .rc-stamp { margin-top:0; }
+[data-vendor="frockbot"] .item.rc-user { align-self:flex-end; max-width:min(80%,560px); background:var(--sk-user-bg); color:var(--sk-user-fg); border-radius:18px; padding:7px 13px; width:fit-content;  }
+[data-vendor="frockbot"] .rc-user .rc-user-text { color:inherit; }
+[data-vendor="frockbot"] .item.rc-bot { align-self:flex-start; max-width:88%; width:fit-content; color:var(--fg); background:var(--sk-bot-bg)!important;border-radius:18px;padding:8px 13px;  }
+[data-vendor="frockbot"] .rc-avatar { width:26px;height:26px;border-radius:50%;flex:none;background:var(--ac); }
+[data-vendor="frockbot"] .rc-stamp { display:flex; align-items:center; gap:10px; font-size:11px; line-height:14px; color:var(--mu);  }
+[data-vendor="frockbot"] .rc-stamp .rc-rule { flex:1; height:1px; background:var(--sk-line); }
+[data-vendor="frockbot"] .rc-stamp.rc-new { color:var(--ac); }
+[data-vendor="frockbot"] .rc-stamp.rc-new .rc-rule { background:var(--ac); opacity:.6; }
+[data-vendor="frockbot"] .rc-stamp.rc-stamp-top { justify-content:center; text-transform:none; letter-spacing:0; font-size:12px; }
+[data-vendor="frockbot"] .rc-step { display:flex; align-items:center; gap:8px; border:1px solid var(--sk-line); background:transparent; border-radius:8px; padding:5px 10px; font-size:13px; line-height:18px; color:var(--fg);  }
+[data-vendor="frockbot"] .rc-step .ln { min-height:0; font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:12.5px; }
+[data-vendor="frockbot"] .rc-step .ln span { color:inherit; }
+[data-vendor="frockbot"] .rc-step-status { margin-left:auto; opacity:.6; font-size:12.5px;  }
+[data-vendor="frockbot"] .rc-routine, [data-vendor="frockbot"] .rc-task { border:1px solid var(--sk-line); border-radius:12px; padding:8px 12px; align-items:center; font-size:13px; background:transparent;  }
+[data-vendor="frockbot"] .rc-tag { background:transparent; padding:0; color:var(--mu); font-size:12.5px; }
+[data-vendor="frockbot"] .rc-task-title { font-weight:500; }
+[data-vendor="frockbot"] .rc-task-when { color:var(--mu); font-size:12.5px; }
+[data-vendor="frockbot"] .rc-approval { background:transparent; border:1px solid var(--sk-line); border-radius:14px; padding:12px; font-size:13px; line-height:19px;  }
+[data-vendor="frockbot"] .rc-approval-title { font-weight:600; font-size:14px; }
+[data-vendor="frockbot"] .rc-approval-what { margin:4px 0 0; }
+[data-vendor="frockbot"] .rc-approval-detail { font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:12px; opacity:.7; }
+[data-vendor="frockbot"] .rc-approval-btns { gap:8px; margin-top:10px; }
+[data-vendor="frockbot"] .rc-approval .btn, [data-vendor="frockbot"] .rc-actions .btn { border:1px solid var(--sk-line); background:var(--bg); color:var(--fg); border-radius:999px; padding:5px 14px; font-size:13px; min-height:30px; font-weight:500;  }
+[data-vendor="frockbot"] .rc-approval .btn.primary { background:#e8366d; color:#fff; border-color:#e8366d; }
+[data-vendor="frockbot"] .rc-approval .btn.danger { color:var(--fg); }
+[data-vendor="frockbot"] .rc-actions .btn.danger { color:var(--err); }
+[data-vendor="frockbot"] .rc-composer { border:1px solid var(--sk-line); border-radius:999px; padding:6px 6px 6px 16px; background:var(--bg); gap:8px; margin-top:4px;  }
+[data-vendor="frockbot"] .rc-comp-left, [data-vendor="frockbot"] .rc-comp-right { font-size:17px; color:var(--mu); line-height:32px; }
+[data-vendor="frockbot"] .rc-input { font-size:14px; color:var(--fg); }
+[data-vendor="frockbot"] .rc-send { width:32px; height:32px; border-radius:50%; border:0; background:#e8366d; color:#fff; font:inherit; font-size:16px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; }
+[data-vendor="frockbot"] .rc-send:disabled { opacity:.35; }
+[data-vendor="frockbot"] .rc-via, [data-vendor="frockbot"] .rc-footer { color:var(--mu); font-size:12px; line-height:16px; }
+[data-vendor="frockbot"] .rc-panel .btn { border-radius:999px; border:1px solid var(--sk-line); background:var(--bg); color:var(--fg); padding:6px 16px; }
+[data-vendor="frockbot"] .rc-panel .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="frockbot"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="frockbot"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="frockbot"] .trow .when, [data-vendor="frockbot"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="frockbot"] .rc-name { white-space: nowrap; }

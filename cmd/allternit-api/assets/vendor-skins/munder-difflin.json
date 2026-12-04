@@ -1,0 +1,15 @@
+{
+  "header": "left",
+  "newRule": false,
+  "stamp": "",
+  "stampTop": "",
+  "stepStatus": "",
+  "composerLeft": "+",
+  "composerRight": [],
+  "send": "↑",
+  "placeholder": "ask me",
+  "sources": [
+    "refs/munder-difflin/command-center.png: cream #fbf3d6 chrome, pixel/slab mono headings in caps, 2px dark borders square corners, coloured column header bands (teal/amber/red/green), tabs with icons, agent portraits bottom, 'BOSS' tag. Pixel font not bundled (monospace stand-in). INFERRED: dark (night-map #1a1426) and chat bubbles.",
+    "munder-difflin desktop skin. SOURCE: refs/munder-difflin/command-center.png: cream #fbf3d6 chrome, pixel/slab mono headings in caps, 2px dark borders square corners, coloured column header bands (teal/amber/red/green), tabs with icons, agent portraits bottom, 'BOSS' tag. Pixel font not bundled (monospace stand-in). INFERRED: dark (night-map #1a1426) and chat bubbles."
+  ]
+}

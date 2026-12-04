@@ -1,0 +1,76 @@
+/* Claude Duet skin. SOURCE (real): 4 App Store shots refs/claude-duet/appstore-1..4 (iOS, light): cream page #f9f8f5, peach user bubble
+   (sampled ~#f7bca8), grey bot bubble ~#e9e7e4 radius ~20px, composer pill (white, "+", mic, black round waveform button), approval card
+   white with soft shadow + pill "Not now" (outline) / "Order" (black), centered round clay-mark avatar + round menu button at left.
+   Tokens (real, Claude.app): refs/claude-duet/tokens.md - clay #d97757, ink #141413, cream #faf9f5, dark #262624/#faf9f5.
+   INFERRED: dark mode = Claude.app dark tokens (no Duet dark shot). Font: Anthropic Sans is proprietary and not bundled; system sans used.
+   GAPS: approval labels stay Approve/Deny (adapter words, real says Not now/Order); channel chips ("Milk suppliers") and quick-reply chips have no
+   runtime data; 3-tab bar (Chat/Tasks/Make) is not in the card (view switch is a different thing). Mark is drawn approximately. */
+.card[data-vendor="claude-duet"] {
+  --bg:#faf9f5; --fg:#141413; --mu:#73726c; --ac:#d97757; --ac2:#d97757; --fill:#141413; --fillfg:#faf9f5; --tint:rgba(20,20,19,.07); --rule:rgba(20,20,19,.11);
+  --ok:#2d7a3e; --err:#b33a3a; --sk-user:#f7bca8; --sk-bot:#e9e7e4; --sk-card:#ffffff;
+  font-family: ui-sans-serif, -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; font-size:15px; line-height:21px;
+  background:var(--bg); color:var(--fg); border-radius:28px; border:1px solid var(--rule); padding:14px 14px 14px; gap:10px;
+}
+:host([data-theme="dark"]) .card[data-vendor="claude-duet"] {
+  --bg:#262624; --fg:#faf9f5; --mu:#c2c0b6; --fill:#faf9f5; --fillfg:#141413; --tint:rgba(250,249,245,.09); --rule:rgba(250,249,245,.12);
+  --ok:#6cc08b; --err:#e57373; --sk-user:#8f4a35; --sk-bot:#30302e; --sk-card:#30302e;
+}
+[data-vendor="claude-duet"] .rc-header { position:relative; flex-wrap:wrap; justify-content:center; min-height:96px; padding-top:2px; align-content:flex-start; }
+[data-vendor="claude-duet"] .rc-header::before { content:""; position:absolute; left:0; top:0; width:38px; height:38px; border-radius:50%; background:var(--sk-card) url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%236b6862' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M6 9h12M6 15h8'/%3E%3C/svg%3E") center/22px no-repeat; box-shadow:0 1px 4px rgba(20,20,19,.12), 0 0 0 1px var(--rule); }
+[data-vendor="claude-duet"] .rc-who { width:100%; justify-content:center; }
+[data-vendor="claude-duet"] .rc-mark { width:60px; height:60px; border-radius:50%; background:#fff url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='26' r='9' fill='%23d97757'/%3E%3Crect x='0' y='0' width='48' height='25' fill='%23fff' opacity='0'/%3E%3Cpath d='M12 25c4-4 8 3 12-1s8 3 12-1' stroke='%23141413' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") center/48px no-repeat; box-shadow:0 2px 10px rgba(20,20,19,.12), 0 0 0 1px var(--rule); }
+[data-vendor="claude-duet"] .rc-mark img, [data-vendor="claude-duet"] .rc-mark > * { display:none; }
+[data-vendor="claude-duet"] .rc-name, [data-vendor="claude-duet"] .rc-sub { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+[data-vendor="claude-duet"] .rc-hright { width:100%; justify-content:center; margin-top:2px; gap:8px; }
+[data-vendor="claude-duet"] .rc-status { font-size:12px; color:var(--mu); }
+[data-vendor="claude-duet"] .rc-viewcap { position:absolute; right:0; top:4px; background:var(--tint); color:var(--mu); border-radius:999px; font-size:12px; }
+[data-vendor="claude-duet"] .rc-body > * { flex:none; }
+[data-vendor="claude-duet"] .rc-body { display:flex; flex-direction:column; gap:10px; padding:2px 0; max-height:none; overflow:visible; }
+[data-vendor="claude-duet"] .rc-body > .item, [data-vendor="claude-duet"] .rc-body > .rc-stamp { margin-top:0; }
+[data-vendor="claude-duet"] .item.rc-user { align-self:flex-end; max-width:78%; width:fit-content; background:var(--sk-user); color:var(--fg); border-radius:20px; padding:10px 14px; margin-left:auto; }
+[data-vendor="claude-duet"] .rc-user .rc-user-text { color:inherit; }
+[data-vendor="claude-duet"] .item.rc-bot { align-self:flex-start; max-width:86%; width:fit-content; background:var(--sk-bot); color:var(--fg); border-radius:20px; padding:12px 16px; }
+[data-vendor="claude-duet"] .rc-stamp { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--mu); text-transform:none; letter-spacing:0; }
+[data-vendor="claude-duet"] .rc-stamp .rc-rule { flex:1; height:1px; background:var(--rule); }
+[data-vendor="claude-duet"] .rc-stamp.rc-new { color:var(--ac); } [data-vendor="claude-duet"] .rc-stamp.rc-new .rc-rule { background:var(--ac); opacity:.5; }
+[data-vendor="claude-duet"] .rc-step { display:flex; align-items:center; gap:8px; color:var(--mu); font-size:13px; line-height:18px; padding:0 6px 0 4px; }
+[data-vendor="claude-duet"] .rc-step::before { content:"\21b3"; font-size:13px; color:var(--mu); }
+[data-vendor="claude-duet"] .rc-step .ln { min-height:0; } [data-vendor="claude-duet"] .rc-step .ln span { color:inherit; }
+[data-vendor="claude-duet"] .rc-step-status { margin-left:auto; font-size:12px; }
+[data-vendor="claude-duet"] .rc-routine, [data-vendor="claude-duet"] .rc-task { background:var(--sk-card); border:1px solid var(--rule); border-radius:18px; padding:10px 14px; align-items:center; font-size:14px; }
+[data-vendor="claude-duet"] .rc-tag { background:#f6e2c4; color:#7a5a2c; border-radius:6px; padding:1px 7px; font-size:12px; }
+[data-vendor="claude-duet"] .rc-task-title { font-weight:500; } [data-vendor="claude-duet"] .rc-task-when { color:var(--mu); font-size:13px; }
+[data-vendor="claude-duet"] .rc-approval { background:var(--sk-card); border:0; border-radius:26px; padding:18px 18px 18px; box-shadow:0 4px 22px rgba(20,20,19,.14), 0 0 0 1px var(--rule); font-size:15px; line-height:21px; }
+[data-vendor="claude-duet"] .rc-approval-title { font-size:18px; line-height:24px; font-weight:600; letter-spacing:-.005em; }
+[data-vendor="claude-duet"] .rc-approval-what { margin:6px 0 0; color:var(--mu); }
+[data-vendor="claude-duet"] .rc-approval-detail { color:var(--mu); font-size:13px; opacity:.85; margin-top:4px; }
+[data-vendor="claude-duet"] .rc-approval-btns { display:flex; flex-direction:row-reverse; gap:10px; margin-top:16px; }
+[data-vendor="claude-duet"] .rc-approval .btn { flex:1; justify-content:center; text-align:center; min-height:46px; border-radius:999px; font-size:16px; font-weight:500; background:var(--sk-card); color:var(--fg); border:1px solid var(--rule); box-shadow:none; }
+[data-vendor="claude-duet"] .rc-approval .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+[data-vendor="claude-duet"] .rc-approval .btn.danger { color:var(--fg); }
+[data-vendor="claude-duet"] .rc-actions .btn { border-radius:999px; background:var(--tint); border:0; color:var(--fg); padding:6px 14px; font-weight:500; }
+[data-vendor="claude-duet"] .rc-actions .btn.danger { color:var(--err); }
+[data-vendor="claude-duet"] .rc-composer { background:var(--sk-card); border:1px solid var(--rule); border-radius:999px; box-shadow:0 2px 10px rgba(20,20,19,.07); padding:7px 8px 7px 16px; gap:10px; margin-top:4px; }
+[data-vendor="claude-duet"] .rc-comp-left { font-size:24px; font-weight:300; color:var(--fg); line-height:32px; }
+[data-vendor="claude-duet"] .rc-input { font-size:15px; color:var(--fg); }
+[data-vendor="claude-duet"] .rc-input::placeholder { color:var(--mu); opacity:.8; }
+[data-vendor="claude-duet"] .rc-comp-right { width:22px; height:22px; font-size:0; background:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6862' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3' fill='%236b6862'/%3E%3Cpath d='M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'/%3E%3C/svg%3E") center/20px no-repeat; flex:none; }
+[data-vendor="claude-duet"] .rc-comp-right > * { display:none; }
+[data-vendor="claude-duet"] .rc-send { width:40px; height:40px; border-radius:50%; border:0; background:var(--fill) url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg stroke='%23fff' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M5 10v4M8.5 7v10M12 4v16M15.5 8v8M19 10.5v3'/%3E%3C/g%3E%3C/svg%3E") center/22px no-repeat; font-size:0; color:transparent; cursor:pointer; flex:none; }
+:host([data-theme="dark"]) [data-vendor="claude-duet"] .rc-send { background-image:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg stroke='%23141413' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M5 10v4M8.5 7v10M12 4v16M15.5 8v8M19 10.5v3'/%3E%3C/g%3E%3C/svg%3E"); }
+:host([data-theme="dark"]) [data-vendor="claude-duet"] .rc-header::before { background-image:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23e3e3e3' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M6 9h12M6 15h12'/%3E%3C/svg%3E"); }
+:host([data-theme="dark"]) [data-vendor="claude-duet"] .rc-comp-right { background-image:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239a9a96' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3' fill='%239a9a96'/%3E%3Cpath d='M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'/%3E%3C/svg%3E"); }
+[data-vendor="claude-duet"] .rc-send:disabled { opacity:.9; }
+[data-vendor="claude-duet"] .rc-via, [data-vendor="claude-duet"] .rc-footer { color:var(--mu); font-size:12px; line-height:16px; text-align:center; }
+[data-vendor="claude-duet"] .rc-panel .btn { border-radius:999px; }
+[data-vendor="claude-duet"] .rc-panel .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="claude-duet"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="claude-duet"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="claude-duet"] .trow .when, [data-vendor="claude-duet"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="claude-duet"] .rc-name { white-space: nowrap; }
+
+/* Duet's squiggly line between sessions (the owner 12-04: "duet get the squiggly line that separates sessions"): the rule is a clay wave, not a hairline. */
+[data-vendor="claude-duet"] .rc-stamp .rc-rule, [data-vendor="claude-duet"] .rc-stamp.rc-new .rc-rule { height:8px; opacity:1; background: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='8' viewBox='0 0 16 8'%3E%3Cpath d='M0 4c2-3 6-3 8 0s6 3 8 0' fill='none' stroke='%23d97757' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") repeat-x left center / 16px 8px; }
+[data-vendor="claude-duet"] .rc-stamp.rc-new { color: var(--mu); }

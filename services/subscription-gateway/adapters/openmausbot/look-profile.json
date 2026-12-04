@@ -1,0 +1,48 @@
+{
+  "vendorId": "openmausbot",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#13a98b",
+    "accentForeground": "#ffffff",
+    "surface": "#ffffff",
+    "surfaceMuted": "#f3f3f4",
+    "border": "#e4e4e7",
+    "orb": "#13a98b",
+    "text": "#141414",
+    "textMuted": "#6d6d72",
+    "surfaceDark": "#090909",
+    "textDark": "#f2f2f2",
+    "accentDark": "#18b896",
+    "borderDark": "#262626"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "stamp_top": "Wed 12 Aug 2:21",
+    "composer_placeholder": "Message OpenMausBot"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "OpenMausBot",
+  "laneBadge": "Local",
+  "skin": "openmausbot",
+  "sources": [
+    "refs/openmausbot/hero.png, approval-card.png (dark): pure black #090909 page, #111 sidebar, grey rounded bubble, teal/green arrow-blob avatar with eyes, approval card = rounded dark card with lettered A-D option rows, pill composer 'Message <bot>'. INFERRED: user bubble colour, light palette.",
+    "openmausbot desktop skin. SOURCE: refs/openmausbot/hero.png, approval-card.png (dark): pure black #090909 page, #111 sidebar, grey rounded bubble, teal/green arrow-blob avatar with eyes, approval card = rounded dark card with lettered A-D option rows, pill composer 'Message <bot>'. INFERRED: user bubble colour, light palette."
+  ]
+}

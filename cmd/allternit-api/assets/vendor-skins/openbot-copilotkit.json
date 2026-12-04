@@ -1,0 +1,16 @@
+{
+  "header": "left",
+  "newRule": false,
+  "stamp": "",
+  "stampTop": "",
+  "stepStatus": "Done",
+  "composerLeft": "",
+  "composerRight": [],
+  "send": "↑",
+  "placeholder": "Ask anything",
+  "avatar": "dot",
+  "sources": [
+    "refs/opendots-copilotkit/now.png (same OpenBot app; its own logo is a text file, no UI shot): OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette.",
+    "openbot-copilotkit desktop skin. SOURCE: refs/opendots-copilotkit/now.png (same OpenBot app; its own logo is a text file, no UI shot): OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette."
+  ]
+}
