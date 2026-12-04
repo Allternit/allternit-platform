@@ -182,7 +182,7 @@ fn client() -> &'static reqwest::Client {
 fn generic_body(data: &Value) -> &'static str {
     let category = data.get("category").and_then(Value::as_str).unwrap_or("");
     match data.get("event").and_then(Value::as_str).unwrap_or("") {
-        _ if category.starts_with("APPROVAL_") => "A bot is waiting for your OK.",
+        _ if category.starts_with("APPROVAL_") || category == "MCP_EVENT_APPROVAL" => "A bot is waiting for your OK.",
         "approval.requested" => "A bot is waiting for your OK.",
         "message.received" => "New message",
         "thread.needs_user" => "A bot needs your answer.",
@@ -264,7 +264,7 @@ impl Focus {
     /// True when this alert (its `data`) goes out muted on the filtered device.
     pub fn mutes(&self, data: &Value) -> bool {
         let category = data.get("category").and_then(Value::as_str).unwrap_or("");
-        let approval = category.starts_with("APPROVAL_") || category == "ACI_APPROVAL" || data.get("event").and_then(Value::as_str) == Some("approval.requested");
+        let approval = category.starts_with("APPROVAL_") || category == "ACI_APPROVAL" || category == "MCP_EVENT_APPROVAL" || data.get("event").and_then(Value::as_str) == Some("approval.requested");
         if approval && self.allow_approvals {
             return false;
         }
