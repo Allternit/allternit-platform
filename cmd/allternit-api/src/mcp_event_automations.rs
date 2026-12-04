@@ -343,12 +343,30 @@ async fn action(
 }
 
 /// Acceptance and fan-out share a transaction. Jobs snapshot intent and survive subscription edits.
+/// Every rule runs as configured ([`enqueue_triaged`] with `Triage::Act`).
 pub fn enqueue(
     st: &AppState,
     owner: &str,
     sid: &str,
     event_id: &str,
     payload: &Value,
+) -> Result<(), String> {
+    enqueue_triaged(st, owner, sid, event_id, payload, crate::mcp_wake::Triage::Act)
+}
+
+/// [`enqueue`] after C5 triage: `Drop` records the receipt and starts no
+/// run; `Batch` collects into at least the 60 s window
+/// ([`crate::mcp_wake::BATCH_WINDOW_MS`]); `Act` keeps the rule's own batch
+/// setting. The loop guard (`data.own`, written at ingest by
+/// [`crate::mcp_wake::mark_own`], an own automation run or this rule's own id)
+/// and the `when` seam come first.
+pub fn enqueue_triaged(
+    st: &AppState,
+    owner: &str,
+    sid: &str,
+    event_id: &str,
+    payload: &Value,
+    triage: crate::mcp_wake::Triage,
 ) -> Result<(), String> {
     let mut c = conn(st)?;
     let tx = c
@@ -405,10 +423,19 @@ pub fn enqueue(
                 .pointer("/data/automationRuleId")
                 .and_then(Value::as_str)
                 == Some(rid.as_str())
+            // C8 seam: step 3.2 gives rules their `when` filters.
+            || !crate::mcp_wake::when_passes(None, payload)
+            || triage == crate::mcp_wake::Triage::Drop
         {
             continue;
         }
-        let batch: Option<(String, String, String)> = if rule.batch_seconds > 0 {
+        // A batched triage waits at least the 60 s window; the rule's own longer window stays.
+        let batch_seconds = if triage == crate::mcp_wake::Triage::Batch {
+            rule.batch_seconds.max((crate::mcp_wake::BATCH_WINDOW_MS / 1000) as u32)
+        } else {
+            rule.batch_seconds
+        };
+        let batch: Option<(String, String, String)> = if batch_seconds > 0 {
             tx.query_row("SELECT id,event_ids,payload FROM mcp_event_jobs WHERE rule_id=?1 AND rule_version=?2 AND status='batching' AND ready_at>?3 ORDER BY ready_at LIMIT 1",params![rid,version,timestamp],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|e|e.to_string())?
         } else {
             None
@@ -439,14 +466,14 @@ pub fn enqueue(
             );
         }
         let id = mcp_protocol::events::subscription_id(owner, &rid, event_id, &json!(version));
-        let status = if rule.batch_seconds > 0 {
+        let status = if batch_seconds > 0 {
             "batching"
         } else if rule.execution_mode == "REQUIRE_APPROVAL" {
             "awaiting_approval"
         } else {
             "queued"
         };
-        tx.execute("INSERT OR IGNORE INTO mcp_event_jobs(id,rule_id,subscription_id,user_id,rule_version,config,status,ready_at,event_ids,payload,connector_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id,rid,sid,owner,version,config,status,timestamp+i64::from(rule.batch_seconds),json!([event_id]).to_string(),json!([payload]).to_string(),cid]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT OR IGNORE INTO mcp_event_jobs(id,rule_id,subscription_id,user_id,rule_version,config,status,ready_at,event_ids,payload,connector_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id,rid,sid,owner,version,config,status,timestamp+i64::from(batch_seconds),json!([event_id]).to_string(),json!([payload]).to_string(),cid]).map_err(|e|e.to_string())?;
     }
     tx.execute(
         "DELETE FROM mcp_event_receipts WHERE received_at<?1",
@@ -578,7 +605,7 @@ pub async fn dispatch(st: &Arc<AppState>, executor: &dyn Executor) -> Result<(),
             finish(st, &id, "cancelled", None, Some("Bot access revoked"))?;
             continue;
         }
-        {
+        let run_id = {
             let mut connection = conn(st)?;
             let c = connection
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -633,6 +660,14 @@ pub async fn dispatch(st: &Arc<AppState>, executor: &dyn Executor) -> Result<(),
                     continue;
                 }
             }
+            // C5 budget (decision B): automation runs count toward the owner's
+            // 60 wakes a day and the $1.00 a day of recorded wake spend.
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            if let Some(reason) = crate::mcp_wake::check(&c, &owner, None, now_ms).map_err(|e| e.to_string())?.reason() {
+                c.execute("UPDATE mcp_event_jobs SET ready_at=?2,error=?3 WHERE id=?1",params![id,now+60,reason]).map_err(|e|e.to_string())?;
+                c.commit().map_err(|e| e.to_string())?;
+                continue;
+            }
             if c.execute("UPDATE mcp_event_jobs SET status='running',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND status='queued' AND NOT EXISTS(SELECT 1 FROM mcp_event_jobs WHERE status IN ('running','stopping'))",params![id]).map_err(|e|e.to_string())?==0{continue}
             c.execute(
                 "INSERT INTO mcp_event_attempts(job_id,rule_id,started_at) VALUES(?1,?2,?3)",
@@ -651,14 +686,30 @@ pub async fn dispatch(st: &Arc<AppState>, executor: &dyn Executor) -> Result<(),
                 params![run_id, rule.bot_id, owner],
             )
             .map_err(|e| e.to_string())?;
+            // Counted on the owner's day; its session becomes the runtime's own (loop guard).
+            crate::mcp_wake::take_for_run(&c, &owner, &run_id, now_ms).map_err(|e| e.to_string())?;
             c.commit().map_err(|e| e.to_string())?;
-        }
+            run_id
+        };
         let payload: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-        match tokio::time::timeout(
+        let result = tokio::time::timeout(
             std::time::Duration::from_secs(u64::from(rule.timeout_seconds)),
             executor.execute(st, &owner, &id, &rule, &payload),
         )
-        .await
+        .await;
+        {
+            let session = match &result {
+                Ok(Ok((_, session, _))) => Some(session.clone()),
+                _ => conn(st)?.query_row("SELECT session_id FROM mcp_event_jobs WHERE id=?1", params![id], |r| r.get::<_, Option<String>>(0)).optional().map_err(|e| e.to_string())?.flatten(),
+            };
+            let error = match &result {
+                Ok(Ok(_)) => None,
+                Ok(Err(e)) => Some(e.clone()),
+                Err(_) => Some("timed out".to_string()),
+            };
+            crate::mcp_wake::finish_run(&conn(st)?, &owner, &run_id, session.as_deref(), error.as_deref(), chrono::Utc::now().timestamp_millis()).map_err(|e| e.to_string())?;
+        }
+        match result
         {
             Ok(Ok((thread, session, output))) => {
                 let c = conn(st)?;
@@ -1103,6 +1154,24 @@ mod tests {
             )
             .unwrap();
         assert_eq!(status, "completed");
+    }
+    #[tokio::test]
+    async fn triage_batches_or_drops_rule_runs() {
+        use crate::mcp_wake::Triage;
+        let st = fixture().await;
+        let mut r = rule();
+        r.execution_mode = "ACCEPT_EDITS".into();
+        save(&st, OWNER, SID, "r-t", &r).unwrap();
+        let before = chrono::Utc::now().timestamp();
+        // A failed or "batch" triage collects into the 60 s window even with batchSeconds 0.
+        enqueue_triaged(&st, OWNER, SID, "t-batch", &json!({"data":{"subject":"Bug"}}), Triage::Batch).unwrap();
+        // A dropped event starts no run.
+        enqueue_triaged(&st, OWNER, SID, "t-drop", &json!({"data":{"subject":"Noise"}}), Triage::Drop).unwrap();
+        let c = conn(&st).unwrap();
+        let (status, ready, ids): (String, i64, String) = c.query_row("SELECT status, ready_at, event_ids FROM mcp_event_jobs WHERE rule_id='r-t'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((status.as_str(), ids.as_str()), ("batching", "[\"t-batch\"]"));
+        assert!(ready >= before + 60, "waits the window: {ready} vs {before}");
+        assert_eq!(c.query_row::<i64, _, _>("SELECT count(*) FROM mcp_event_jobs", [], |r| r.get(0)).unwrap(), 1, "the dropped event made no job");
     }
     #[tokio::test]
     async fn fanout_batches_dedupes_and_snapshots_intent() {

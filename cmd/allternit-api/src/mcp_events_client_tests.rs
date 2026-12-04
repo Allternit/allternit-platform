@@ -711,10 +711,28 @@ async fn a_webhook_watch_restored_from_the_store_unsubscribes_on_stop() {
     assert_eq!(ended.state, crate::mcp_watch_store::ENDED);
 }
 
-// ---------------------------------------------------------------- webhook watch wakes its chat (decision C)
+// ---------------------------------------------------------------- webhook watch wakes its chat (C5)
+
+/// Wait until the pipeline collected `n` events for `watch`, then close the
+/// 60 s window (the clock is the flush time) and run what is due.
+async fn close_window(fx: &Fx, watch: &str, n: i64) {
+    for _ in 0..250 {
+        let w = watch.to_string();
+        let total: Option<i64> = fx.state.db.connect().unwrap().query_row("SELECT total FROM mcp_wake_queue WHERE watch_id=?1", params![w], |r| r.get(0)).optional().unwrap();
+        if total >= Some(n) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let at = chrono::Utc::now().timestamp_millis() + crate::mcp_wake::BATCH_WINDOW_MS + 1;
+    let flushed = crate::mcp_wake::flush(&fx.state.db.connect().unwrap(), at).unwrap();
+    for f in flushed {
+        run_flushed(&fx.state, f).await;
+    }
+}
 
 #[tokio::test]
-async fn a_webhook_watch_wakes_its_chat_once_a_minute_and_stop_unsubscribes() {
+async fn a_webhook_watch_wakes_its_chat_once_per_window_with_ask_permissions_and_stop_unsubscribes() {
     let _events = owner_events_lock();
     let fx = fixture().await;
     // Fake gizzi: the watched session is open; each turn is recorded.
@@ -759,22 +777,19 @@ async fn a_webhook_watch_wakes_its_chat_once_a_minute_and_stop_unsubscribes() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let id = body["watch_id"].as_str().unwrap().to_string();
 
-    // First event: one turn in the chat.
+    // Two events in one window (no small lane: both batch): one turn, two lines.
     assert_eq!(fx.server.emit("email.received", "w-1", json!({ "message": "New mail: Hello" })).await, vec![200]);
-    for _ in 0..250 {
-        if !turns.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    // Second event inside the minute: a line only.
     assert_eq!(fx.server.emit("email.received", "w-2", json!({ "message": "New mail: Again" })).await, vec![200]);
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(turns.lock().unwrap().is_empty(), "no turn before the window closes");
+    close_window(&fx, &id, 2).await;
     let sent = turns.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "exactly one turn: {sent:?}");
     let text = sent[0]["parts"][0]["text"].as_str().unwrap();
-    assert!(text.starts_with("Event email.received from Fake Mail: New mail: Hello"), "{text}");
+    assert!(text.starts_with("2 email.received events from Fake Mail:\n- New mail: Hello\n- New mail: Again"), "{text}");
     assert!(text.contains("untrusted data") && text.ends_with("Reply with the subject."), "{text}");
+    // P1: the woken turn asks (gizzi's per-turn "on_demand" = its asking mode), never unattended.
+    assert_eq!(sent[0]["metadata"]["tools"]["toolAccess"], "on_demand", "{}", sent[0]);
+    assert!(sent[0]["metadata"].get("automation_run").is_none());
 
     let (_, list) = call(&fx, OWNER, "GET", "/watches?session_id=ses_watch", None).await;
     let view = &list["watches"][0];
@@ -796,6 +811,8 @@ async fn a_webhook_watch_wakes_its_chat_once_a_minute_and_stop_unsubscribes() {
     }))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(fx.server.emit("email.received", "w-3", json!({ "message": "New mail: Refused" })).await, vec![200]);
+    let refused = body["watch_id"].as_str().unwrap().to_string();
+    close_window(&fx, &refused, 1).await;
     let mut error = Value::Null;
     for _ in 0..250 {
         let (_, list) = call(&fx, OWNER, "GET", "/watches?session_id=ses_refused", None).await;
