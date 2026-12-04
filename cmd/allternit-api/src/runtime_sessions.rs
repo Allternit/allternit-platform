@@ -107,7 +107,7 @@ pub const BAG_SESSIONS: &str = "runtimeSessions";
 /// Host bag key: the persisted `runtime_card` anchor parts.
 pub const BAG_CARDS: &str = "runtimeCards";
 /// Keys a client metadata write may never set (server-owned).
-pub const SERVER_OWNED_BAG_KEYS: [&str; 2] = [BAG_SESSIONS, BAG_CARDS];
+pub const SERVER_OWNED_BAG_KEYS: [&str; 3] = [BAG_SESSIONS, BAG_CARDS, gateway::BAG_LINKS];
 
 const HOST_KINDS: [&str; 4] = ["chat", "bot_thread", "project_thread", "code"];
 const NATIVE_RESUME: [&str; 5] = ["claude", "codex", "qwen-cli", "opencode", "grok"];
@@ -125,12 +125,14 @@ pub fn runtime_sessions_router() -> Router<Arc<AppState>> {
         .route("/runtime-sessions/:id/window", get(window_frame))
         .route("/runtime-sessions/:id/window/input", post(window_input))
         .route("/runtime-sessions/:id/approvals/:approval_id/respond", post(respond))
+        .route("/runtime-sessions/:id/allows", get(gateway::allows_list_route))
+        .route("/runtime-sessions/:id/allows/:allow_id", axum::routing::delete(gateway::allows_revoke_route))
         .route_layer(axum::middleware::from_fn(refuse_outside_clients))
 }
 
 /// `…/approvals/:approvalId/respond`: answered by a person only (D5).
 fn is_respond_path(path: &str) -> bool {
-    path.ends_with("/respond") && path.contains("/approvals/")
+    (path.ends_with("/respond") && path.contains("/approvals/")) || path.contains("/allows")
 }
 
 /// Outside MCP clients reach runtime sessions only through `mcp/runtimes`

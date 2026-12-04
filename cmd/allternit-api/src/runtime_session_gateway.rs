@@ -1196,10 +1196,13 @@ async fn ready_next(db: &DbHandle, tx: &dyn AaiTransport, owner: &str, id: &str)
             Err(_) => Ok(json!({ "session": public_view(&get_one(db, owner, id)?) })),
         };
     }
-    land_state(db, owner, id, |r| {
+    let out = land_state(db, owner, id, |r| {
         r["gapReported"] = json!(false);
         set_state(r, "idle", Value::Null, Value::Null, Value::Null);
-    })
+    })?;
+    // D14: a tag that found this lane unreachable fires now, on connect-to-live.
+    fire_pending_wakes(db, owner, id).await;
+    Ok(out)
 }
 
 /// `POST /runtime-sessions/:id/connect` (contract 4c). `relayed` = the request
@@ -1935,7 +1938,209 @@ pub async fn respond(
         .map_err(respond_failure)?;
     let mut out = approval_settled(&state.db, owner, id)?;
     out["approval"] = json!({ "approvalId": answered["approvalId"], "state": answered["state"] });
+    // Gap 5: "Always allow" on the owner's own card is a standing allow for
+    // (owner, vendor bot, tool, target), unless it is a money or send-as-you action.
+    if option_id == "allow_always" && answered["state"] == "approved" {
+        let allow = crate::gateway_runner::create_standing_allow(&state.db, owner, approval_id, Some(id)).map_err(respond_failure)?;
+        if allow.is_none() {
+            out["allowNote"] = json!("Allowed once. Money and send-as-you actions always ask.");
+        }
+        out["allow"] = allow.unwrap_or(Value::Null);
+    }
     Ok(out)
+}
+
+// ─── Standing allows (gap 5; owner and person only, the same gate as respond) ──
+
+/// The card's vendor bot and thread, for the owner only (404 for anyone else).
+fn allow_card(db: &DbHandle, owner: &str, id: &str) -> Result<(String, String), Failure> {
+    let record = get_one(db, owner, id)?;
+    if !is_gateway_record(&record) {
+        return Err(fail(StatusCode::CONFLICT, "not_gateway", "This card is not a vendor bot."));
+    }
+    let bot = str_of(&record, "/gateway/vendorBotId").unwrap_or_default().to_string();
+    let thread = str_of(&record, "/gateway/threadId").unwrap_or_default().to_string();
+    Ok((bot, thread))
+}
+
+/// `GET /runtime-sessions/:id/allows` → `{ allows: [{ id, botId, tool, target, createdAt, uses }] }`.
+pub fn list_allows(db: &DbHandle, owner: &str, id: &str) -> Result<Value, Failure> {
+    let (bot, _) = allow_card(db, owner, id)?;
+    if bot.is_empty() {
+        return Ok(json!({ "allows": [] }));
+    }
+    let allows = crate::gateway_runner::list_standing_allows(db, owner, &bot).map_err(db_fail)?;
+    Ok(json!({ "allows": allows }))
+}
+
+/// `DELETE /runtime-sessions/:id/allows/:allowId` → `{ revoked: true, allows }`; 404 when not active.
+pub fn revoke_allow(db: &DbHandle, owner: &str, id: &str, allow_id: &str) -> Result<Value, Failure> {
+    let (bot, thread) = allow_card(db, owner, id)?;
+    if bot.is_empty() || !crate::gateway_runner::revoke_standing_allow(db, owner, &bot, allow_id, Some(&thread)).map_err(db_fail)? {
+        return Err(fail(StatusCode::NOT_FOUND, "allow_not_found", "No such standing allow on this card."));
+    }
+    let mut out = list_allows(db, owner, id)?;
+    out["revoked"] = json!(true);
+    Ok(out)
+}
+
+fn answer(result: Result<Value, Failure>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match result {
+        Ok(body) => (StatusCode::OK, axum::Json(body)).into_response(),
+        Err((status, body)) => (status, axum::Json(body)).into_response(),
+    }
+}
+
+/// Route: list the card's standing allows (owner, person only).
+pub async fn allows_list_route(
+    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    axum::extract::Extension(user): axum::extract::Extension<AuthUser>,
+    oauth: Option<axum::extract::Extension<crate::auth::OAuthAccessToken>>,
+    credential: Option<axum::extract::Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> axum::response::Response {
+    if let Err(refused) = human_gate(&state, &headers, &user, oauth.is_some(), credential.is_some()).await {
+        return answer(Err(refused));
+    }
+    answer(list_allows(&state.db, &user.user_id, &id))
+}
+
+/// Route: revoke one standing allow (owner, person only).
+pub async fn allows_revoke_route(
+    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    axum::extract::Extension(user): axum::extract::Extension<AuthUser>,
+    oauth: Option<axum::extract::Extension<crate::auth::OAuthAccessToken>>,
+    credential: Option<axum::extract::Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    axum::extract::Path((id, allow_id)): axum::extract::Path<(String, String)>,
+) -> axum::response::Response {
+    if let Err(refused) = human_gate(&state, &headers, &user, oauth.is_some(), credential.is_some()).await {
+        return answer(Err(refused));
+    }
+    answer(revoke_allow(&state.db, &user.user_id, &id, &allow_id))
+}
+
+// ─── Handoff links (`runtimeLinks`, D9) and wakes (D14) ──────────────────────
+
+/// Host bag key: the bot-to-bot strips, `{ "<linkId>": link }` (same store as
+/// `runtimeCards`, no migration). Server owned.
+pub const BAG_LINKS: &str = "runtimeLinks";
+
+/// Record one receipt on handoff link `link_id`, starting the link from `seed`
+/// when it is new (`{ from, to, via, traceId, taskId, direction }`). Receipts
+/// are ordered and a repeated state is not added twice. The same receipt goes
+/// to the card's thread as a `handoff.<state>` ledger row, so the card's items
+/// show the strip with its `traceId`. `flagged` is the injection screen's count.
+pub fn link_receipt(db: &DbHandle, owner: &str, card_id: &str, link_id: &str, seed: &Value, state: &str, flagged: u64) -> Result<Value, Failure> {
+    let at = now_iso();
+    let (link, record) = with_record_final(db, owner, card_id, |bag, record| {
+        let rid = record["id"].clone();
+        // The record changes too, so the bag is written and the long poll wakes.
+        record["lastLinkAt"] = json!(at);
+        let links = bag.entry(BAG_LINKS.to_string()).or_insert_with(|| json!({}));
+        if !links.is_object() {
+            *links = json!({});
+        }
+        let link = links.as_object_mut().expect("object").entry(link_id.to_string()).or_insert_with(|| {
+            let mut l = seed.clone();
+            l["linkId"] = json!(link_id);
+            l["receipts"] = json!([]);
+            l["screened"] = json!({ "flagged": 0 });
+            l["fromRuntimeSessionId"] = rid.clone();
+            l
+        });
+        let receipts = link["receipts"].as_array_mut().expect("array");
+        if receipts.last().map(|r| r["state"] != state).unwrap_or(true) {
+            receipts.push(json!({ "state": state, "at": at }));
+        }
+        if flagged > link["screened"]["flagged"].as_u64().unwrap_or(0) {
+            link["screened"]["flagged"] = json!(flagged);
+        }
+        Ok(link.clone())
+    })?;
+    if let (Some(bot), Some(thread)) = (str_of(&record, "/gateway/vendorBotId"), str_of(&record, "/gateway/threadId")) {
+        let ev = if flagged > 0 && state == "failed" { "handoff.held".to_string() } else { format!("handoff.{state}") };
+        crate::gateway_runner::led(
+            db,
+            bot,
+            thread,
+            None,
+            &ev,
+            ("system", "handoff"),
+            json!({ "link_id": link_id, "direction": link["direction"], "via": link["via"], "trace_id": link["traceId"], "task_id": link["taskId"],
+                    "peer_name": link["to"]["name"], "peer_runtime_session": link["to"]["runtimeSessionId"], "flagged": flagged, "at": at }),
+            Some(format!("handoff:{link_id}:{state}")),
+        );
+    }
+    Ok(link)
+}
+
+/// A wake that could not reach the lane now: kept on the target card until its
+/// next connect-to-live change (no poller, no scheduled job).
+pub fn queue_wake(db: &DbHandle, owner: &str, card_id: &str, wake: Value) -> Result<(), Failure> {
+    with_record(db, owner, card_id, |_, r| {
+        if !r["pendingWakes"].is_array() {
+            r["pendingWakes"] = json!([]);
+        }
+        let list = r["pendingWakes"].as_array_mut().expect("array");
+        if !list.iter().any(|w| w["linkId"] == wake["linkId"]) {
+            list.push(wake);
+        }
+        Ok(())
+    })
+}
+
+/// Pause chain: drop every pending wake of `chain_id` on this card. Returns how many.
+pub fn drop_chain_wakes(db: &DbHandle, owner: &str, card_id: &str, chain_id: &str) -> Result<usize, Failure> {
+    with_record(db, owner, card_id, |_, r| {
+        let Some(list) = r["pendingWakes"].as_array_mut() else { return Ok(0) };
+        let before = list.len();
+        list.retain(|w| w["chainId"] != chain_id);
+        Ok(before - list.len())
+    })
+}
+
+fn take_wakes(db: &DbHandle, owner: &str, card_id: &str) -> Vec<Value> {
+    with_record(db, owner, card_id, |_, r| Ok(r.get_mut("pendingWakes").map(Value::take).and_then(|v| v.as_array().cloned()).unwrap_or_default())).unwrap_or_default()
+}
+
+/// Wake a vendor card now: one `send` of `text` on its session. `Ok(true)` when
+/// the turn started; `Ok(false)` when the lane cannot be reached now (signed
+/// out, blocked, paused, no transport): the caller queues the wake.
+pub async fn wake_card(db: &DbHandle, owner: &str, card_id: &str, text: &str) -> Result<bool, Failure> {
+    let Some(tx) = crate::gateway_runner::installed_transport() else { return Ok(false) };
+    let rt = crate::thread_routes::GizziRuntime { db: db.clone() };
+    let base = crate::agent_session_routes::gizzi_base();
+    match send(db, tx, rt, owner, card_id, text, &base).await {
+        Ok(_) => Ok(true),
+        Err((status, _)) if matches!(status, StatusCode::CONFLICT | StatusCode::TOO_MANY_REQUESTS) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Connect-to-live: the card just became usable, so the wakes that waited for
+/// it fire now, in this request. A wake that still cannot reach the lane goes
+/// back on the card. Pause dropped a paused chain's wakes already.
+pub async fn fire_pending_wakes(db: &DbHandle, owner: &str, card_id: &str) -> usize {
+    let mut fired = 0;
+    for w in take_wakes(db, owner, card_id) {
+        let text = w["text"].as_str().unwrap_or_default().to_string();
+        let link = w["linkId"].as_str().unwrap_or_default().to_string();
+        match wake_card(db, owner, card_id, &text).await {
+            Ok(true) => {
+                fired += 1;
+                if let Some(from) = w["fromCard"].as_str() {
+                    let _ = link_receipt(db, owner, from, &link, &Value::Null, "delivered", 0);
+                }
+            }
+            _ => {
+                let _ = queue_wake(db, owner, card_id, w);
+            }
+        }
+    }
+    fired
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
