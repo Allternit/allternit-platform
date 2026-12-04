@@ -21,7 +21,9 @@ use tokio::sync::RwLock;
 use tracing::{debug, error, info, trace, warn};
 
 use crate::error::{McpError, Result, TransportError};
+use crate::events_stream::{self, RawStream, RawStreamItem, StreamRouter};
 use crate::protocol::{JsonRpcRequest, JsonRpcResponse};
+use crate::transport::streamable_http::{SseEvent, SseParser};
 use crate::transport::{McpTransport, TransportType};
 
 /// SSE transport for MCP communication
@@ -49,6 +51,11 @@ pub struct SseTransport {
     reconnect_config: ReconnectConfig,
     /// Current reconnection attempts
     reconnect_attempts: AtomicU64,
+    /// Notifications from the SSE stream that belong to no `events/stream`
+    notification_tx: tokio::sync::broadcast::Sender<Value>,
+    /// Open `events/stream` requests, by subscription id; their messages
+    /// arrive on the shared SSE stream
+    streams: Arc<StreamRouter>,
 }
 
 /// Configuration for SSE transport
@@ -131,6 +138,8 @@ impl SseTransport {
             closed: AtomicBool::new(false),
             reconnect_config: config.reconnect,
             reconnect_attempts: AtomicU64::new(0),
+            notification_tx: tokio::sync::broadcast::channel(events_stream::NOTIFICATION_BUFFER).0,
+            streams: Arc::new(StreamRouter::default()),
         });
 
         // Start the SSE listener task
@@ -264,11 +273,15 @@ impl SseTransport {
         let url = self.url(&self.sse_path);
         debug!("Connecting to SSE stream: {url}");
 
-        let headers = self.build_headers().await;
+        let mut headers = self.build_headers().await;
+        headers.insert(reqwest::header::ACCEPT, "text/event-stream".parse().unwrap());
+        // The stream outlives the client's per-request timeout; without this
+        // override it was cut (and notifications lost) every `timeout_secs`.
         let response = self
             .client
             .get(&url)
             .headers(headers)
+            .timeout(events_stream::STREAM_HTTP_TIMEOUT)
             .send()
             .await
             .map_err(|e| TransportError::Http {
@@ -286,52 +299,76 @@ impl SseTransport {
         }
 
         info!("SSE connection established");
+        // This function only returns once the stream is lost, so the attempt
+        // counter is reset here; otherwise ten drops over the transport's
+        // life stopped the listener (and every later notification) for good.
+        self.reconnect_attempts.store(0, Ordering::SeqCst);
 
-        // Process SSE events
+        // Process SSE events. Frames can span chunks (and a chunk can end
+        // inside a UTF-8 sequence), so bytes are buffered until a whole line.
         let mut stream = response.bytes_stream();
+        let mut parser = SseParser::default();
+        let mut pending: Vec<u8> = Vec::new();
 
-        while let Some(chunk) = stream.next().await {
+        let ended = loop {
+            let Some(chunk) = stream.next().await else {
+                break TransportError::Sse("Stream ended unexpectedly".to_string());
+            };
             if self.closed.load(Ordering::SeqCst) {
-                break;
+                break TransportError::Sse("transport closed".to_string());
             }
-
             match chunk {
                 Ok(bytes) => {
-                    if let Ok(text) = String::from_utf8(bytes.to_vec()) {
-                        self.process_sse_event(&text).await;
+                    pending.extend_from_slice(&bytes);
+                    let complete = pending.iter().rposition(|b| *b == b'\n' || *b == b'\r').map_or(0, |i| i + 1);
+                    if complete == 0 {
+                        continue;
+                    }
+                    let text = String::from_utf8_lossy(&pending[..complete]).into_owned();
+                    pending.drain(..complete);
+                    for event in parser.push(&text) {
+                        self.handle_sse_event(&event);
                     }
                 }
                 Err(e) => {
                     warn!("SSE stream error: {e}");
-                    return Err(TransportError::Sse(format!("Stream error: {e}")).into());
+                    break TransportError::Sse(format!("Stream error: {e}"));
                 }
             }
-        }
+        };
 
         warn!("SSE stream ended");
-        Err(TransportError::Sse("Stream ended unexpectedly".to_string()).into())
+        // Streams riding on this connection lost it; they reopen from their
+        // cursor on the next connection.
+        self.streams.close_all("SSE stream dropped");
+        Err(ended.into())
     }
 
-    /// Process SSE event data
-    async fn process_sse_event(&self, data: &str) {
-        for line in data.lines() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-
-            trace!("SSE event: {line}");
-
-            // SSE format: "data: {...}"
-            if let Some(json_str) = line.strip_prefix("data:") {
-                let json_str = json_str.trim();
-
-                // Try to parse as JSON-RPC notification
-                if let Ok(notification) = serde_json::from_str::<Value>(json_str) {
-                    debug!("Received SSE notification: {notification}");
-                    // TODO: Handle notifications (e.g., tool list changes)
+    /// Deliver one server-sent message: a stream's notification or answer to
+    /// its stream, any other notification to subscribers.
+    fn handle_sse_event(&self, event: &SseEvent) {
+        if event.data.is_empty() {
+            return;
+        }
+        // `endpoint` (and other non-JSON events) carry no JSON-RPC message.
+        let Ok(message) = serde_json::from_str::<Value>(&event.data) else {
+            trace!(event = ?event.event, "skipping non-JSON SSE event");
+            return;
+        };
+        let has_method = message.get("method").is_some();
+        let has_id = message.get("id").is_some();
+        match (has_method, has_id) {
+            (true, false) => {
+                if !self.streams.route_notification(&message) {
+                    debug!("SSE notification: {}", message.get("method").and_then(Value::as_str).unwrap_or_default());
+                    let _ = self.notification_tx.send(message);
                 }
             }
+            (false, true) => {
+                // Answers to plain requests come back in the POST body.
+                let _ = self.streams.route_response(&message);
+            }
+            _ => trace!("SSE server request ignored (not supported on HTTP+SSE)"),
         }
     }
 
@@ -443,6 +480,47 @@ impl McpTransport for SseTransport {
         Ok(())
     }
 
+    async fn open_stream(&self, method: &str, params: Option<Value>) -> Result<RawStream> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(McpError::ConnectionClosed);
+        }
+        let id = self.request_counter.fetch_add(1, Ordering::SeqCst);
+        // Route before POSTing: the stream's messages arrive on the SSE GET.
+        let mut rx = self.streams.register(id);
+        let request = JsonRpcRequest::new(id, method, params);
+        match self.send_post_request(&request).await {
+            // 202: everything follows on the SSE stream.
+            Ok(Value::Null) => {}
+            // A server that answered in the POST body ended the stream already.
+            Ok(result) => {
+                self.streams.remove(id);
+                let (tx, new_rx) = tokio::sync::mpsc::unbounded_channel();
+                let _ = tx.send(RawStreamItem::Result(result));
+                rx = new_rx;
+            }
+            Err(e) => {
+                self.streams.remove(id);
+                return Err(e);
+            }
+        }
+        let streams = self.streams.clone();
+        let client = self.client.clone();
+        let url = self.url(&self.post_path);
+        let headers = self.build_headers().await;
+        Ok(RawStream::new(id, rx, move || {
+            streams.remove(id);
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+            let body = events_stream::cancel_message(id);
+            runtime.spawn(async move {
+                let _ = client.post(&url).headers(headers).json(&body).send().await;
+            });
+        }))
+    }
+
+    fn subscribe_notifications(&self) -> Option<tokio::sync::broadcast::Receiver<Value>> {
+        Some(self.notification_tx.subscribe())
+    }
+
     async fn is_healthy(&self) -> bool {
         !self.closed.load(Ordering::SeqCst) && self.health_check().await
     }
@@ -519,5 +597,67 @@ mod tests {
 
         transport.reconnect_attempts.store(3, Ordering::SeqCst);
         assert!(!transport.should_reconnect());
+    }
+
+    /// Before the fix every notification on the SSE stream hit a TODO and
+    /// was dropped (and a frame cut across two chunks could never parse).
+    #[tokio::test]
+    async fn sse_stream_delivers_notifications_it_used_to_drop() {
+        use axum::{body::Body, response::Response, routing::get, Router};
+        use futures::stream;
+
+        let app = Router::new().route(
+            "/sse",
+            get(|| async {
+                let frames = vec![
+                    "event: endpoint\ndata: /message\n\n",
+                    "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/resources/upd",
+                    "ated\",\"params\":{\"uri\":\"file:///a\"}}\n\n",
+                    "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"t\",\"progress\":1,\"total\":2}}\n\n",
+                ];
+                // A pause first, so the test has subscribed before anything is sent.
+                let body = stream::iter(frames)
+                    .then(|frame| async move {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        Ok::<_, std::io::Error>(bytes::Bytes::from(frame))
+                    })
+                    .chain(stream::pending());
+                Response::builder()
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from_stream(body))
+                    .unwrap()
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let transport = SseTransport::new(SseConfig {
+            url: format!("http://{addr}"),
+            sse_path: None,
+            post_path: None,
+            auth_token: None,
+            timeout_secs: 60,
+            reconnect: ReconnectConfig::default(),
+            pin: None,
+        })
+        .unwrap();
+        let mut notes = crate::events_stream::ServerNotifications::new(
+            transport.subscribe_notifications().expect("SSE has notifications"),
+        );
+
+        let first = tokio::time::timeout(Duration::from_secs(5), notes.recv()).await.expect("notification in time");
+        assert_eq!(first, Some(crate::protocol::ServerNotification::ResourceUpdated { uri: "file:///a".into() }));
+        let second = tokio::time::timeout(Duration::from_secs(5), notes.recv()).await.expect("notification in time");
+        assert_eq!(
+            second,
+            Some(crate::protocol::ServerNotification::Progress {
+                token: serde_json::json!("t"),
+                progress: 1.0,
+                total: Some(2.0),
+                message: None,
+            })
+        );
+        transport.close().await.unwrap();
     }
 }
