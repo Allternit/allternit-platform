@@ -43,7 +43,9 @@ pub struct WatchRow {
     pub arguments: Value,
     pub session_id: String,
     pub bot_id: Option<String>,
-    /// `"poll"` or `"webhook"`.
+    /// `"poll"` (polls, or streams with `events/stream` when the server
+    /// pushes and the connector's shared session has a free stream slot) or
+    /// `"webhook"`. An empty `session_id` is a watch with no chat open.
     pub delivery: String,
     /// The events subscription a webhook watch created (C4).
     pub subscription_id: Option<String>,
