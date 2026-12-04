@@ -174,6 +174,10 @@ impl WatchRow {
             "lastWokeAt": null,
             "tooLargeCount": 0,
             "lastWakeError": null,
+            "budgetReached": null,
+            "lastWakeCount": null,
+            "wakeLimit": null,
+            "wakesToday": 0,
             "state": self.state,
             "stateReason": self.state_reason,
             // When the row last changed state (stopped, paused, resumed): the

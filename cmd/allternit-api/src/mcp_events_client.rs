@@ -1434,6 +1434,11 @@ struct WakeTarget {
     /// Why today's wakes are stopped by the budget (`budgetReached`); cleared
     /// by the next turn that runs.
     budget_reached: Mutex<Option<String>>,
+    /// Events carried by the last woken turn, wakes per day for this watch and
+    /// wakes used today; -1 until the first wake (view: null / null / 0).
+    last_wake_count: std::sync::atomic::AtomicI64,
+    wake_limit: std::sync::atomic::AtomicI64,
+    wakes_today: std::sync::atomic::AtomicI64,
     /// Recent event ids this watch already woke for (poll watches), so a
     /// replayed event never wakes the chat twice.
     seen: Mutex<std::collections::VecDeque<String>>,
@@ -1451,6 +1456,9 @@ impl WakeTarget {
             last_woke_at: Mutex::new(None),
             last_wake_error: Mutex::new(None),
             budget_reached: Mutex::new(None),
+            last_wake_count: std::sync::atomic::AtomicI64::new(-1),
+            wake_limit: std::sync::atomic::AtomicI64::new(-1),
+            wakes_today: std::sync::atomic::AtomicI64::new(0),
             seen: Mutex::new(Default::default()),
         }
     }
@@ -1555,7 +1563,11 @@ impl WatchEntry {
             "lastWokeAt": self.wake.as_ref().and_then(|w| w.last_woke_at.lock().ok().and_then(|g| g.clone())),
             "tooLargeCount": self.too_large.load(Relaxed),
             "lastWakeError": self.wake.as_ref().and_then(|w| w.last_wake_error.lock().ok().and_then(|g| g.clone())),
+            // Which limit stopped it: "watch" | "user" | "spend"; null otherwise.
             "budgetReached": self.wake.as_ref().and_then(|w| w.budget_reached.lock().ok().and_then(|g| g.clone())),
+            "lastWakeCount": self.wake.as_ref().map(|w| w.last_wake_count.load(Relaxed)).filter(|n| *n >= 0),
+            "wakeLimit": self.wake.as_ref().map(|w| w.wake_limit.load(Relaxed)).filter(|n| *n >= 0),
+            "wakesToday": self.wake.as_ref().map(|w| w.wakes_today.load(Relaxed)).unwrap_or(0),
             "state": store::ACTIVE,
             "stateReason": null,
             "stateAt": self.started_at,
@@ -2091,9 +2103,10 @@ fn placed_honors_ask(reply: &Result<serde_json::Value, String>) -> bool {
 /// the watch.
 async fn run_flushed(state: &Arc<AppState>, flushed: Flushed) {
     let t = match flushed {
-        Flushed::Stopped { watch_id, reason } => {
+        Flushed::Stopped { watch_id, reason, limit } => {
             debug!(watch = %watch_id, reason, "mcp watch: wake stopped by the budget");
-            set_budget_reached(&watch_id, Some(reason.to_string()));
+            set_budget_reached(&watch_id, Some(limit.to_string()));
+            refresh_wake_counts(state, &watch_id, None).await;
             pause_for_budget(state, &watch_id).await;
             crate::mcp_event_push::attention(state, &watch_id, "budget").await;
             return;
@@ -2101,6 +2114,7 @@ async fn run_flushed(state: &Arc<AppState>, flushed: Flushed) {
         Flushed::Turn(t) => t,
     };
     let (watch_id, owner, session, bot) = (t.batch.watch_id.clone(), t.batch.user_id.clone(), t.batch.session_id.clone(), t.batch.bot_id.clone());
+    refresh_wake_counts(state, &watch_id, Some(t.batch.total)).await;
     if !watches().lock().map(|w| w.contains_key(&watch_id)).unwrap_or(false) {
         crate::mcp_wake::finish_async(&state.db, t, Some("watch stopped".into())).await;
         return;
@@ -2167,6 +2181,25 @@ async fn pause_for_budget(state: &Arc<AppState>, watch_id: &str) {
     let id = watch_id.to_string();
     if let Err(e) = blocking(state, move |c| store::set_state(c, &id, store::PAUSED, Some(BUDGET_REASON))).await {
         warn!(error = %e, watch = %watch_id, "mcp watch store: budget pause failed");
+    }
+}
+
+/// Store a watch's wake counts on its running entry (the view's
+/// `lastWakeCount`, `wakeLimit`, `wakesToday`): `last` is the batch size of the
+/// turn that just started (None keeps the earlier one).
+async fn refresh_wake_counts(state: &Arc<AppState>, watch_id: &str, last: Option<i64>) {
+    let Some(owner) = watches().lock().ok().and_then(|w| w.get(watch_id).map(|e| e.user_id.clone())) else { return };
+    let id = watch_id.to_string();
+    let counts = blocking(state, move |c| crate::mcp_wake::watch_counts(c, &owner, &id, chrono::Utc::now().timestamp_millis())).await;
+    let Ok((limit, today)) = counts else { return };
+    let Ok(w) = watches().lock() else { return };
+    if let Some(t) = w.get(watch_id).and_then(|e| e.wake.as_ref()) {
+        use std::sync::atomic::Ordering::Relaxed;
+        t.wake_limit.store(limit, Relaxed);
+        t.wakes_today.store(today, Relaxed);
+        if let Some(n) = last {
+            t.last_wake_count.store(n, Relaxed);
+        }
     }
 }
 
@@ -2887,7 +2920,26 @@ pub(crate) async fn watch_views(state: &Arc<AppState>, user: &str, session: Opti
     let (uid, sid) = (user.to_string(), session.map(String::from));
     let stored = blocking(state, move |c| store::resumable_for(c, &uid, sid.as_deref())).await.unwrap_or_default();
     views.extend(stored.iter().filter(|r| !live.contains(&r.id)).map(WatchRow::view));
-    views
+    let owner = user.to_string();
+    let base = views.clone();
+    let filled = blocking(state, move |c| {
+        let now = chrono::Utc::now().timestamp_millis();
+        for v in views.iter_mut() {
+            let Some(id) = v["watchId"].as_str().map(str::to_string) else { continue };
+            let (limit, today) = crate::mcp_wake::watch_counts(c, &owner, &id, now)?;
+            v["wakeLimit"] = json!(limit);
+            v["wakesToday"] = json!(today);
+            if v["lastWakeCount"].is_null() {
+                v["lastWakeCount"] = json!(crate::mcp_wake::last_wake_count(c, &id)?);
+            }
+            if v["budgetReached"].is_null() && v["stateReason"] == "budget" {
+                v["budgetReached"] = json!(crate::mcp_wake::budget_reached_kind(c, &owner, &id, now)?);
+            }
+        }
+        Ok(views)
+    })
+    .await;
+    filled.unwrap_or(base)
 }
 
 /// The latest lines of `user`'s running watches, for the overview's `recent`
