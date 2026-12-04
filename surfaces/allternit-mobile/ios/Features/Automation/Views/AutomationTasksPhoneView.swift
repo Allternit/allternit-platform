@@ -778,7 +778,8 @@ struct AutomationTasksPhoneView: View {
             .foregroundColor(Color("TextTertiary"))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 40)
-        } else {
+        } else if !(activeTab == .all && statusTab == .all && !eventRows.isEmpty) {
+            // On All, event rows follow under "When something happens"; an empty-tasks box above them reads as "nothing set up".
             emptyState(
                 title: searchQuery.isEmpty ? "No automation tasks yet" : "No tasks match your search",
                 message: searchQuery.isEmpty
