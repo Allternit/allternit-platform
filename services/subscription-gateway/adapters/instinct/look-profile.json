@@ -1,0 +1,48 @@
+{
+  "vendorId": "instinct",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#0b84ff",
+    "accentForeground": "#ffffff",
+    "surface": "#ffffff",
+    "surfaceMuted": "#f2f2f7",
+    "border": "rgba(60,60,67,.18)",
+    "orb": "#0b84ff",
+    "text": "#000000",
+    "textMuted": "#8a8a8e",
+    "surfaceDark": "#000000",
+    "textDark": "#ffffff",
+    "accentDark": "#0b84ff",
+    "borderDark": "rgba(84,84,88,.6)"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "stamp_top": "iMessage",
+    "composer_placeholder": "Message Instinct"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "Instinct",
+  "laneBadge": "Local",
+  "skin": "instinct",
+  "sources": [
+    "refs/poke/hero-phone.jpg real Poke thread in Apple Messages; standard iOS Messages tokens",
+    "Apple Messages (iOS) skin, shared by poke, flip, cue, pally, instinct, iris: these bots live inside Messages, so the App look IS Messages. SOURCE: refs/poke/hero-phone.jpg (real Poke thread: centred avatar + name + chevron, grey incoming bubbles with tails, \"Delivered\" caption, \"+\" circle + \"Message <name>\" pill composer), refs/flip/og.jpg (standard blue outgoing). Tokens are the standard iOS Messages values: outgoing #0B84FF / white, incoming #E9E9EB / black (dark: #26262A / white, bg #000), SF Pro (system font), bubble radius ~18px, 17px text. INFERRED (no source): tail geometry (drawn as an SVG mask), dark-mode values (standard iOS), status caption under the name (needed for our state words). Poke's own thread shows a slate-blue outgoing bubble; we keep standard iMessage blue (--sk-user-bg) so all six read as Messages."
+  ]
+}

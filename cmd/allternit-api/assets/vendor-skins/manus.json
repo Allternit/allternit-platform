@@ -1,0 +1,7 @@
+{
+  "header": "left",
+  "sources": [
+    "Real: refs/manus/appstore-1.jpg (iOS) + b.png. Launch only. Dark inferred.",
+    "Manus skin (launch-only card: connect/launch panel + preview, no chat). SOURCE (real): iOS App Store shot refs/manus/appstore-1.jpg: light-grey page ~#f6f6f5, \"manus\" serif wordmark with a hand mark, bold sans headline, white rounded composer card, and the colour feature chips (Automation, App Builder, Docs, Slides, Video Editor, Game Dev, Website, Wide Research, Remote Control) tilted at the bottom. Preview = refs/manus/b.png. The chips are drawn here from that shot as an inline SVG (labels + colours copied, tilt approximate). The hand mark is NOT drawn (no clean source), so the wordmark stands alone. FONT: Manus serif is proprietary; ui-serif / Iowan Old Style / Georgia used. Dark mode INFERRED (no dark shot)."
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "header": "left",
+  "send": "↑",
+  "placeholder": "Ask {name}",
+  "sources": [
+    "BRAND ONLY: refs/slashy/og.jpg colours + wordmark; no real UI source",
+    "Slashy: BRAND ONLY (no real app screen found; refs/slashy/og.jpg is the site share image). Taken from it: lowercase \"s/ashy\" wordmark in electric blue #4458d6 (a grotesk sans, tight) over a painterly periwinkle sky (#8da6dc to #c9d3ee). Everything else (bubble shapes, composer, rows) is a plain neutral chat layout, NOT claimed to be Slashy's UI."
+  ]
+}

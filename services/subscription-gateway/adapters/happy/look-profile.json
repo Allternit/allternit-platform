@@ -1,0 +1,48 @@
+{
+  "vendorId": "happy",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#17171a",
+    "accentForeground": "#ffffff",
+    "surface": "#ffffff",
+    "surfaceMuted": "#f4f4f6",
+    "border": "rgba(0,0,0,.08)",
+    "orb": "#17171a",
+    "text": "#17171a",
+    "textMuted": "#7a7a84",
+    "surfaceDark": "#0f0f12",
+    "textDark": "#f2f2f5",
+    "accentDark": "#f2f2f5",
+    "borderDark": "rgba(255,255,255,.1)"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "stamp_top": "Today",
+    "composer_placeholder": "Search or message"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "Happy",
+  "laneBadge": "API",
+  "skin": "happy",
+  "sources": [
+    "refs/happy App Store shots 1-2; bubbles have no source",
+    "Happy (slopus, Claude Code mobile client) iOS look. SOURCE: refs/happy/appstore-1..2.jpg (white screen; header = white pill workspace switcher with round avatar, name and chevron, plus round gear button; content grouped in #f4f4f6 rounded 20px sections with ~40px rows, coloured squircle icons, small grey meta right, blue unread dots, uppercase grey section labels TODAY/YESTERDAY; bottom bar = white \"Search\" pill + round icon buttons with soft shadow; IBM Plex Sans type). NO SOURCE for the message bubbles (the chat screen is only seen under the model picker), so messages stay plain: user = soft grey rounded block, bot = plain text. INFERRED: dark-mode values, composer placeholder, step row = grouped-list row. No font bundled; falls back to system sans."
+  ]
+}

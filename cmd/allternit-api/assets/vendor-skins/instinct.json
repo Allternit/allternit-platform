@@ -1,0 +1,14 @@
+{
+  "header": "stack",
+  "stampTop": "iMessage",
+  "composerLeft": "+",
+  "composerRight": [
+    "mic"
+  ],
+  "send": "↑",
+  "placeholder": "Message {name}",
+  "sources": [
+    "refs/poke/hero-phone.jpg real Poke thread in Apple Messages; standard iOS Messages tokens",
+    "Apple Messages (iOS) skin, shared by poke, flip, cue, pally, instinct, iris: these bots live inside Messages, so the App look IS Messages. SOURCE: refs/poke/hero-phone.jpg (real Poke thread: centred avatar + name + chevron, grey incoming bubbles with tails, \"Delivered\" caption, \"+\" circle + \"Message <name>\" pill composer), refs/flip/og.jpg (standard blue outgoing). Tokens are the standard iOS Messages values: outgoing #0B84FF / white, incoming #E9E9EB / black (dark: #26262A / white, bg #000), SF Pro (system font), bubble radius ~18px, 17px text. INFERRED (no source): tail geometry (drawn as an SVG mask), dark-mode values (standard iOS), status caption under the name (needed for our state words). Poke's own thread shows a slate-blue outgoing bubble; we keep standard iMessage blue (--sk-user-bg) so all six read as Messages."
+  ]
+}
