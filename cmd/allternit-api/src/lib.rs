@@ -508,6 +508,7 @@ pub mod subscription_sync;
 pub mod webhook_subscription_routes;
 pub mod webhook_trigger_routes;
 pub mod mcp_events_client;
+pub mod mcp_watch_store;
 pub mod mcp_feedback;
 pub mod mcp_event_automations;
 pub mod workflow_routes;
