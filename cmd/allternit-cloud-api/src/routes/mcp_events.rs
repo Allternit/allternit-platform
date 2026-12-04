@@ -121,22 +121,25 @@ pub trait EventsStore: Send + Sync {
     async fn verify_callback(&self, url: &str, secret: &str, subscription_id: &str, challenge: &str) -> Result<(), CallbackError>;
 }
 
-/// Which error-code set this request gets. Official when the client sent an
-/// `Mcp-Name` header, declared the events extension in its `_meta` client
-/// capabilities, or runs protocol 2026-07-28 or later; otherwise Legacy.
-/// There is no client-name detection (pin P13).
-pub fn pick_dialect(has_mcp_name: bool, era: &mcp_protocol::Era, params: &Value) -> Dialect {
-    let declared = params
+/// Which error-code set this request gets. Official only when the client
+/// declared the events extension (`io.modelcontextprotocol/events`) in its
+/// client capabilities, which SEP-3415 clients do. Protocol version and the
+/// `Mcp-Name` header are not signals: ChatGPT speaks 2026-07-28 with its own
+/// events profile and documents -32015 for a failed callback check, so it
+/// must keep the Legacy set. There is no client-name detection (pin P13).
+pub fn pick_dialect(era: &mcp_protocol::Era, params: &Value) -> Dialect {
+    const EXT: &str = "io.modelcontextprotocol/events";
+    let in_meta = params
         .get("_meta")
         .and_then(|m| m.get(mcp_protocol::META_CLIENT_CAPABILITIES))
         .and_then(|c| c.get("extensions"))
-        .and_then(|e| e.get("io.modelcontextprotocol/events"))
+        .and_then(|e| e.get(EXT))
         .is_some();
-    let version = match era {
-        mcp_protocol::Era::Modern { version, .. } => Some(version.as_str()),
-        mcp_protocol::Era::Legacy { version } => version.as_deref(),
+    let in_era = match era {
+        mcp_protocol::Era::Modern { client_capabilities, .. } => client_capabilities.get("extensions").and_then(|e| e.get(EXT)).is_some(),
+        mcp_protocol::Era::Legacy { .. } => false,
     };
-    if has_mcp_name || declared || version.is_some_and(|v| v >= "2026-07-28") {
+    if in_meta || in_era {
         Dialect::Official
     } else {
         Dialect::Legacy
@@ -848,14 +851,16 @@ mod tests {
         let legacy_era = Era::Legacy { version: Some("2025-06-18".into()) };
         let modern = Era::Modern { version: "2026-07-28".into(), client_capabilities: json!({}) };
         let none = json!({});
-        assert_eq!(pick_dialect(false, &legacy_era, &none), Dialect::Legacy);
-        assert_eq!(pick_dialect(false, &Era::Legacy { version: None }, &none), Dialect::Legacy);
-        assert_eq!(pick_dialect(true, &legacy_era, &none), Dialect::Official);
-        assert_eq!(pick_dialect(false, &modern, &none), Dialect::Official);
+        assert_eq!(pick_dialect(&legacy_era, &none), Dialect::Legacy);
+        assert_eq!(pick_dialect(&Era::Legacy { version: None }, &none), Dialect::Legacy);
+        // ChatGPT: 2026-07-28, no events extension declared -> keeps -32015 etc.
+        assert_eq!(pick_dialect(&modern, &none), Dialect::Legacy);
         let declared = json!({ "_meta": { "io.modelcontextprotocol/clientCapabilities": { "extensions": { "io.modelcontextprotocol/events": {} } } } });
-        assert_eq!(pick_dialect(false, &legacy_era, &declared), Dialect::Official);
+        assert_eq!(pick_dialect(&legacy_era, &declared), Dialect::Official);
+        let modern_declared = Era::Modern { version: "2026-07-28".into(), client_capabilities: json!({ "extensions": { "io.modelcontextprotocol/events": {} } }) };
+        assert_eq!(pick_dialect(&modern_declared, &none), Dialect::Official);
         let other_ext = json!({ "_meta": { "io.modelcontextprotocol/clientCapabilities": { "extensions": { "io.modelcontextprotocol/ui": {} } } } });
-        assert_eq!(pick_dialect(false, &legacy_era, &other_ext), Dialect::Legacy);
+        assert_eq!(pick_dialect(&legacy_era, &other_ext), Dialect::Legacy);
     }
 
     #[tokio::test]

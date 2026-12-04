@@ -173,7 +173,7 @@ curl -X DELETE https://api.allternit.com/api/v1/mcp/events/subscriptions/sub_3f2
 
 ## Error codes
 
-Every `events/*` error uses one of two code sets. The server picks per request: the **official** set when the request has an `Mcp-Name` header, declares the `io.modelcontextprotocol/events` extension in its `_meta` client capabilities, or uses protocol version 2026-07-28 or later. Every other request gets the **legacy** set. Both sets mean the same thing; a client should map either to the same error.
+Every `events/*` error uses one of two code sets. The server picks per request: the **official** set when the client declares the `io.modelcontextprotocol/events` extension in its client capabilities. Every other request, including ChatGPT's events profile, gets the **legacy** set. Both sets mean the same thing; a client should map either to the same error.
 
 | Name | Official | Legacy | When |
 |---|---|---|---|
