@@ -1947,18 +1947,29 @@ const CANNOT_ASK_PLACED: &str = "This chat runs on another computer, which can't
 
 /// Why a woken turn cannot run with permissions set to ask (P1, decision 5),
 /// so it must not run at all: a vendor adapter or a terminal pane takes text
-/// only, and a chat placed on another computer goes through that server's
-/// `POST /agent-sessions/:id/messages`, whose `send_message_payload`
-/// (agent_session_routes.rs) keeps only allow-listed metadata keys and drops
-/// `metadata.tools`.
-fn cannot_ask(state: &AppState, owner: &str, bot_id: &str, session_id: &str) -> Option<&'static str> {
+/// only. A chat placed on another computer goes through that server's
+/// `POST /agent-sessions/:id/messages`; a current server forwards
+/// `metadata.tools.toolAccess: "on_demand"` (agent_session_routes::
+/// send_message_payload) and says so at `GET /fabric/event-turn-ask`
+/// (fabric_routes.rs). The placement record holds no usable version
+/// (`installed_version` is never written), so an older server, one that is
+/// unreachable, or one that does not answer true is refused.
+async fn cannot_ask(state: &AppState, owner: &str, bot_id: &str, session_id: &str) -> Option<&'static str> {
     if crate::bot_routing::terminal_binding(&state.db, bot_id).is_some() || crate::mcp_event_automations::target_supported(state, owner, bot_id).is_err() {
         return Some(CANNOT_ASK_BOT);
     }
-    if crate::placement::session_target(&state.db, session_id).is_some() {
-        return Some(CANNOT_ASK_PLACED);
+    if let Some(target) = crate::placement::session_target(&state.db, session_id) {
+        let reply = crate::placement::call(&target, reqwest::Method::GET, "/fabric/event-turn-ask", None).await;
+        if !placed_honors_ask(&reply) {
+            return Some(CANNOT_ASK_PLACED);
+        }
     }
     None
+}
+
+/// True only when the placed server answered that it forwards the ask setting.
+fn placed_honors_ask(reply: &Result<serde_json::Value, String>) -> bool {
+    reply.as_ref().ok().and_then(|v| v.get("eventTurnAsk")).and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// Start the turn of one due batch: one turn in the watched session, through
@@ -1988,7 +1999,7 @@ async fn run_flushed(state: &Arc<AppState>, flushed: Flushed) {
         crate::mcp_wake::finish_async(&state.db, t, Some("chat closed".into())).await;
         return;
     }
-    if let Some(why) = cannot_ask(state, &owner, &bot, &session) {
+    if let Some(why) = cannot_ask(state, &owner, &bot, &session).await {
         set_wake_result(&watch_id, Some(why.to_string()), false);
         crate::mcp_wake::finish_async(&state.db, t, Some(why.into())).await;
         return;

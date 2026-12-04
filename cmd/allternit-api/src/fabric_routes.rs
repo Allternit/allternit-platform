@@ -35,6 +35,7 @@ pub fn fabric_router() -> Router<Arc<AppState>> {
         .route("/fabric/directory", get(get_directory))
         .route("/fabric/workers/self", get(get_worker_manifest))
         .route("/fabric/leases", post(issue_lease))
+        .route("/fabric/event-turn-ask", get(event_turn_ask))
         .route("/session-worker/invoke", post(invoke_capability))
 }
 
@@ -294,6 +295,15 @@ async fn get_directory(
         return (StatusCode::OK, Json(local_directory())).into_response();
     }
     resp
+}
+
+/// Capability advertisement: this server forwards `metadata.tools.toolAccess:
+/// "on_demand"` on a relayed message (agent_session_routes::send_message_payload),
+/// so a woken event turn placed here really runs with permissions = ask. A
+/// server without this route (404) is older and does not; the other computer's
+/// event wake check (mcp_events_client::cannot_ask) reads this.
+async fn event_turn_ask() -> Json<Value> {
+    Json(json!({ "eventTurnAsk": true }))
 }
 
 async fn get_worker_manifest(

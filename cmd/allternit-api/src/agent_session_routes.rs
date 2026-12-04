@@ -2402,6 +2402,12 @@ fn send_message_payload(body: &SendMessageBody) -> serde_json::Value {
     if let Some(zone) = body.metadata.as_ref().and_then(crate::v1_routes::turn_time_zone) {
         payload["metadata"]["time_zone"] = json!(zone);
     }
+    // An event wake sets this turn's permissions to ask (`tools.toolAccess:
+    // "on_demand"`, mcp_wake::turn_metadata). Only that one stricter value
+    // passes; any other `tools` key or value is still dropped.
+    if body.metadata.as_ref().and_then(|m| m.pointer("/tools/toolAccess")).and_then(|v| v.as_str()) == Some("on_demand") {
+        payload["metadata"]["tools"] = json!({ "toolAccess": "on_demand" });
+    }
     // Foreground composer sends can invoke a person-confirmed local image
     // job regardless of their chat model. Persist-only notes grant nothing.
     if body.no_reply != Some(true) && body.metadata.as_ref().and_then(|m| m.get("turn")).and_then(|v| v.as_str()) == Some("person") {
@@ -3966,6 +3972,25 @@ mod send_message_payload_tests {
             "metadata": { "time_zone": "Mars/Olympus" }
         })));
         assert!(payload.get("metadata").is_none());
+    }
+
+    #[test]
+    fn only_the_asking_tool_access_passes_the_allow_list() {
+        let payload = send_message_payload(&body(serde_json::json!({
+            "text": "hi",
+            "metadata": { "tools": { "toolAccess": "on_demand", "bash": true } }
+        })));
+        assert_eq!(payload["metadata"], serde_json::json!({ "tools": { "toolAccess": "on_demand" } }));
+        for tools in [
+            serde_json::json!({ "toolAccess": "bypass" }),
+            serde_json::json!({ "toolAccess": "auto" }),
+            serde_json::json!({ "toolAccess": true }),
+            serde_json::json!({ "other": "on_demand" }),
+            serde_json::json!("on_demand"),
+        ] {
+            let payload = send_message_payload(&body(serde_json::json!({ "text": "hi", "metadata": { "tools": tools } })));
+            assert!(payload.get("metadata").is_none(), "{tools}");
+        }
     }
 
     #[test]
