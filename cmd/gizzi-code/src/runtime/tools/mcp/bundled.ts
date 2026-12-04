@@ -87,6 +87,17 @@ function allternitConnectorsServer(): Config.Mcp | undefined {
 }
 
 /**
+ * The bot this runtime runs as, from the env the bot runner sets when it
+ * launches a bot session (same source as computer-toolset runningAgent).
+ * Never from model output or tool arguments. A plain owner session has
+ * neither variable and sends no agent header.
+ */
+function sessionAgentHeaders(env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const id = (env.ALLTERNIT_AGENT_ID || env.ALLTERNIT_BOT_ID)?.trim()
+  return id ? { "x-allternit-agent-id": id } : {}
+}
+
+/**
  * The Allternit platform tool MCP: the gateway's own executable tool
  * registry (`cmd/allternit-api/src/tool_routes.rs` — document_to_markdown,
  * url_to_markdown, shell/file/http helpers) served over MCP by
@@ -111,6 +122,9 @@ function allternitToolsServer(): Config.Mcp | undefined {
       // The route also requires the user explicitly — tool executions are
       // scoped to this user (e.g. artifact reads in document_to_markdown).
       "x-allternit-user-id": process.env.ALLTERNIT_USER_ID ?? "local-dev-user",
+      // Board tools act as this bot (mcp_board_tools.rs reads the header,
+      // never tool arguments). Absent for a plain owner session.
+      ...sessionAgentHeaders(),
     },
     // The route authenticates by the static internal token, not OAuth —
     // skip gizzi's OAuth auto-detection.

@@ -5,6 +5,8 @@ const originalDisable = process.env.GIZZI_DISABLE_BUNDLED_MCPS
 const originalNpx = process.env.GIZZI_ALLOW_NPX_BUNDLED_MCPS
 const originalToken = process.env.ALLTERNIT_INTERNAL_SERVICE_TOKEN
 const originalUser = process.env.ALLTERNIT_USER_ID
+const originalAgent = process.env.ALLTERNIT_AGENT_ID
+const originalBot = process.env.ALLTERNIT_BOT_ID
 
 afterEach(() => {
   if (originalDisable === undefined) delete process.env.GIZZI_DISABLE_BUNDLED_MCPS
@@ -15,6 +17,10 @@ afterEach(() => {
   else process.env.ALLTERNIT_INTERNAL_SERVICE_TOKEN = originalToken
   if (originalUser === undefined) delete process.env.ALLTERNIT_USER_ID
   else process.env.ALLTERNIT_USER_ID = originalUser
+  if (originalAgent === undefined) delete process.env.ALLTERNIT_AGENT_ID
+  else process.env.ALLTERNIT_AGENT_ID = originalAgent
+  if (originalBot === undefined) delete process.env.ALLTERNIT_BOT_ID
+  else process.env.ALLTERNIT_BOT_ID = originalBot
 })
 
 describe("bundled MCP discovery", () => {
@@ -78,6 +84,20 @@ describe("bundled MCP discovery", () => {
       expect(tools.headers?.["x-allternit-user-id"]).toBe("local-dev-user")
       expect(tools.oauth).toBe(false)
     }
+  })
+
+  test("platform tools MCP carries the bot id header only for a bot session", () => {
+    process.env.ALLTERNIT_INTERNAL_SERVICE_TOKEN = "test-secret"
+    delete process.env.ALLTERNIT_AGENT_ID
+    delete process.env.ALLTERNIT_BOT_ID
+    const owner = bundledMcpServers()["allternit-tools"]
+    expect(owner?.type === "remote" && "x-allternit-agent-id" in (owner.headers ?? {})).toBe(false)
+
+    process.env.ALLTERNIT_AGENT_ID = "bot_abc"
+    const bot = bundledMcpServers()["allternit-tools"]
+    expect(bot?.type === "remote" && bot.headers?.["x-allternit-agent-id"]).toBe("bot_abc")
+    const connectors = bundledMcpServers()["allternit-connectors"]
+    expect(connectors?.type === "remote" && "x-allternit-agent-id" in (connectors.headers ?? {})).toBe(false)
   })
 
   test("lets users disable bundled servers or override one explicitly", () => {
