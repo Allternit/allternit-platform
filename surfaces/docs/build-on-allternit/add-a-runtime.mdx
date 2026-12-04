@@ -170,6 +170,19 @@ If the runtime ships its own web app, add `liveUi`:
 
 allternit-api starts it on the user's computer (`cmd/allternit-api/src/runtime_live.rs`), bound to that computer only, in the session's folder, waits up to 20 seconds for `health` to answer, and returns a `ui://allternit/live-app` resource that Desktop shows in the MCP Apps frame. If the app can't be bound to the computer (OpenHands runs in Docker on a fixed port), the route answers `501 live_unsupported` and apps show the look. Add the binding flags your CLI needs in `runtime_live.rs`.
 
+## Add a vendor bot lane
+
+Next build. A bot that runs on the vendor's site or app (Grok Bot, dots, Claude Duet) is a runtime with `adapter.kind: "gateway"`. The entry is generated from `gateway-catalog.json`; do not hand-edit the generated block.
+
+1. **Catalog `runtime` block.** Add the pack and profile to `gateway-catalog.json`, then run the generator. The entry gets `connect.kind: "gateway"`, a `gateway` block (`pack`, `agentNoun`, `profiles[]` with `adapterId`, `authType`, `hosts`, `browsers`, `window`, `input`, `guarantee`, `verified`, and `mcp.setup`), and `look.avatar`. A lane never checked live keeps `guarantee: "best_effort"` and `verified: null`.
+2. **Adapter.** Add the adapter in `services/subscription-gateway/adapters/<id>`. It answers the AAI calls (`agent.send`, `agent.health`, `agent.list` and the rest) and maps vendor errors to the codes the card reads: `AUTH_REQUIRED`, `RATE_LIMITED`, `LANE_BLOCKED`, `ADAPTER_DRIFT` and `VENDOR_UNAVAILABLE`. Never solve a challenge.
+3. **Selectors.** Put page selectors in `selectors/v1.yaml`. Record only what you saw on the real page; mark anything else inferred, and say "not checked live" in the adapter README.
+4. **Look profile.** Add the skin (`skins/<skinId>.json` and `.css`) and run `services/subscription-gateway/scripts/gen-look-profiles.mjs` so the adapter has a `look-profile.json`. `window: "none"` means `input: false`.
+5. **`app.relaunch` hook.** For a desktop app lane, register the hook through `AaiHost` so the card's **Reopen app** can quit the app and start it with a debug port. It is not an AAI operation enum value. It requires `consent: true`, and a lane without the hook answers `relaunch_unsupported`.
+6. If the lane has a live window, register its window source so Live window frames and input work.
+
+Run the registry check in step 5 below, then describe in the PR what was checked live and what was not.
+
 ## 5. Check it
 
 ```bash
@@ -203,5 +216,6 @@ Full shapes and errors: [Runtimes API](/api/runtimes).
 - [The agent model](/concepts/agent-model)
 - [Runtimes as MCP apps](/guides/runtime-views)
 - [Runtime sessions API](/api/runtime-sessions)
+- [Vendor bot cards](/guides/vendor-bot-cards)
 - [gizzi runtime](/cli/runtime)
 - [Conformance checklist](/build-on-allternit/conformance-checklist)
