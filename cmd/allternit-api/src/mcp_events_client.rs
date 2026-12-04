@@ -906,7 +906,7 @@ pub async fn run(state: Arc<AppState>) {
         crate::mcp_wake::drive(state.db.clone(), runner)
     };
     // A slow bot turn must not prevent subscription renewal or access revocation.
-    tokio::select! {_=lifecycle=>{},_=work=>{},_=wakes=>{}}
+    tokio::select! {_=lifecycle=>{},_=work=>{},_=wakes=>{},_=crate::mcp_event_push::run_digests(state.clone())=>{}}
 }
 
 // ---------------------------------------------------------------- ingest
@@ -1074,6 +1074,8 @@ pub async fn ingest(state: &Arc<AppState>, owner: &str, body: &Value) -> Result<
         None
     };
     crate::mcp_event_automations::enqueue_triaged(state, owner, &row.id, &event_id, &automation_payload, triage.unwrap_or(Triage::Act))?;
+    // Decision D: a raw event pushes only for an explicit Push pref, queues for Digest, and an own event never does.
+    crate::mcp_event_push::raw_event_bg(state, own, owner, &row.connector_id, &connector_name, &name, &event_line(&automation_payload)).await;
     // The ticket is a record for the bot (webhook_trigger_routes::create_mcp_ticket
     // writes a Rails ticket file; nothing turns it into a turn). An own event
     // gets none, so a future ticket event (task.updated) can never loop.

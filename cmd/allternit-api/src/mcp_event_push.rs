@@ -12,11 +12,13 @@
 //! on cloud-api). Tap targets are built there from `thread_id` and `bot_id`: the chat thread, or
 //! the Needs-you inbox when no thread is known.
 //!
+//! Digest-mode events wait in `event_digest_queue` (V333); [`run_digests`] sends one summary per
+//! user per digest window, counted from the first queued item (decision C).
+//!
 //! There is no "app is open" signal in the runtime, so a finished act wake always sends (subject
 //! to prefs); the phone and web push workers already hold a push while the app is in front.
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -113,31 +115,136 @@ pub fn act_wake_finished(c: &Connection, sink: &dyn PushSink, watch_id: &str, co
     true
 }
 
-/// A raw event. Only when the user chose Push for this exact `<connector>:<event>` key
-/// (the default is Digest, so nothing is sent otherwise).
-pub fn raw_event(c: &Connection, sink: &dyn PushSink, watch_id: &str, connector: &str, event: &str, line: &str) -> bool {
-    let row: Option<(String, String, Option<String>)> = c
-        .query_row("SELECT user_id, session_id, bot_id FROM mcp_watches WHERE id = ?1", params![watch_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .optional()
-        .ok()
-        .flatten();
-    let Some((user, session, bot)) = row else { return false };
-    if !wants_push(c, &user, &format!("{connector}:{event}")) {
+/// A raw event for `user`. Own events never push. The key is `<connectorId>:<event>`:
+/// Push sends one `mcp_event` now, Digest (the default) queues it for the summary, Mute does nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn raw_event(c: &Connection, sink: &dyn PushSink, own: bool, user: &str, connector_id: &str, connector: &str, event: &str, line: &str, now_ms: i64) -> bool {
+    if own {
         return false;
     }
-    let thread = thread_of(c, &user, &session);
-    let data = json!({ "kind": "mcp_event", "watch_id": watch_id, "connector": connector, "event": event, "line": line.chars().take(160).collect::<String>() });
-    sink.send(&user, with_target(data, thread.as_deref(), bot.as_deref()));
-    true
+    let key = format!("{connector_id}:{event}");
+    match mode_for(c, user, &key).unwrap_or(Mode::Digest) {
+        Mode::Push => {
+            let data = json!({ "kind": "mcp_event", "watch_id": key, "connector": connector, "event": event, "line": line.chars().take(160).collect::<String>() });
+            sink.send(user, data);
+            true
+        }
+        Mode::Digest => {
+            let _ = queue_digest(c, user, &key, connector, event, line, now_ms);
+            false
+        }
+        Mode::Mute => false,
+    }
 }
 
-fn pushed_approvals() -> &'static Mutex<HashSet<String>> {
-    static SET: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
-    SET.get_or_init(|| Mutex::new(HashSet::new()))
+/// Queue one event for the user's next digest and wake the timer.
+pub fn queue_digest(c: &Connection, user: &str, key: &str, connector: &str, event: &str, line: &str, now_ms: i64) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO event_digest_queue(user_id, key, connector, event, line, created_at) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![user, key, connector, event, line.chars().take(160).collect::<String>(), now_ms],
+    )?;
+    digest_wake().notify_one();
+    Ok(())
 }
 
-/// Push each job that is `awaiting_approval` (created in the last 2 hours) once per process.
-/// A restart can repeat one for a job still waiting inside that window.
+fn digest_wake() -> &'static tokio::sync::Notify {
+    static N: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+    N.get_or_init(tokio::sync::Notify::new)
+}
+
+/// "5 app events: 3 pr.opened (GitHub), 2 invoice.created (Stripe)", at most 160 chars.
+fn digest_line(groups: &[(String, String, i64)]) -> String {
+    let total: i64 = groups.iter().map(|g| g.2).sum();
+    let mut out = format!("{total} app event{}: ", if total == 1 { "" } else { "s" });
+    let mut shown = 0;
+    for (i, (connector, event, n)) in groups.iter().enumerate() {
+        let part = format!("{n} {event} ({connector})");
+        let sep = if i == 0 { "" } else { ", " };
+        let rest = groups.len() - i - 1;
+        let tail = if rest > 0 { format!(" and {rest} more") } else { String::new() };
+        if out.chars().count() + sep.len() + part.chars().count() + tail.chars().count() > 160 && i > 0 {
+            break;
+        }
+        out.push_str(sep);
+        out.push_str(&part);
+        shown = i + 1;
+    }
+    if shown < groups.len() {
+        out.push_str(&format!(" and {} more", groups.len() - shown));
+    }
+    out.chars().take(160).collect()
+}
+
+/// Send one summary push for every user whose window (from their first queued item) has ended
+/// at `now_ms`, and delete those rows. Returns the earliest remaining due time, if any.
+pub fn flush_digests(c: &Connection, sink: &dyn PushSink, now_ms: i64) -> rusqlite::Result<Option<i64>> {
+    let users: Vec<(String, i64)> = c
+        .prepare("SELECT user_id, MIN(created_at) FROM event_digest_queue GROUP BY user_id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut next: Option<i64> = None;
+    for (user, first) in users {
+        let window = crate::event_notify_prefs::digest_window_seconds(c, &user)?.max(1) * 1000;
+        let due = first + window;
+        if due > now_ms {
+            next = Some(next.map_or(due, |n| n.min(due)));
+            continue;
+        }
+        let max_id: i64 = c.query_row("SELECT MAX(id) FROM event_digest_queue WHERE user_id = ?1 AND created_at <= ?2", params![user, now_ms], |r| r.get(0))?;
+        let groups: Vec<(String, String, i64)> = c
+            .prepare("SELECT connector, event, COUNT(*) FROM event_digest_queue WHERE user_id = ?1 AND id <= ?2 GROUP BY connector, event ORDER BY COUNT(*) DESC, connector, event")?
+            .query_map(params![user, max_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        if !groups.is_empty() {
+            sink.send(&user, json!({ "kind": "mcp_event", "watch_id": "digest", "connector": "App events", "event": "digest", "line": digest_line(&groups) }));
+        }
+        c.execute("DELETE FROM event_digest_queue WHERE user_id = ?1 AND id <= ?2", params![user, max_id])?;
+        let left: Option<i64> = c.query_row("SELECT MIN(created_at) FROM event_digest_queue WHERE user_id = ?1", params![user], |r| r.get(0))?;
+        if let Some(f) = left {
+            next = Some(next.map_or(f + window, |n| n.min(f + window)));
+        }
+    }
+    Ok(next)
+}
+
+/// The digest timer: sleeps until the earliest due window (no fixed poll), woken by an insert.
+pub async fn run_digests(state: Arc<AppState>) {
+    loop {
+        let db = state.db.clone();
+        let next = tokio::task::spawn_blocking(move || {
+            let c = db.connect().ok()?;
+            flush_digests(&c, &CloudSink, chrono::Utc::now().timestamp_millis()).ok().flatten()
+        })
+        .await
+        .ok()
+        .flatten();
+        match next {
+            Some(due) => {
+                let wait = std::time::Duration::from_millis((due - chrono::Utc::now().timestamp_millis()).max(1) as u64);
+                tokio::select! { _ = tokio::time::sleep(wait) => {}, _ = digest_wake().notified() => {} }
+            }
+            None => digest_wake().notified().await,
+        }
+    }
+}
+
+/// Async edge for ingest: a raw event for `user` (own events never push).
+#[allow(clippy::too_many_arguments)]
+pub async fn raw_event_bg(state: &Arc<AppState>, own: bool, user: &str, connector_id: &str, connector: &str, event: &str, line: &str) {
+    if own {
+        return;
+    }
+    let (db, user, cid, connector, event, line) = (state.db.clone(), user.to_string(), connector_id.to_string(), connector.to_string(), event.to_string(), line.to_string());
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Ok(c) = db.connect() {
+            raw_event(&c, &CloudSink, false, &user, &cid, &connector, &event, &line, chrono::Utc::now().timestamp_millis());
+        }
+    })
+    .await;
+}
+
+/// Push each job that is `awaiting_approval` (created in the last 2 hours) once: the pushed
+/// marker is stored (`approval_push_marker`, V333), so a restart never repeats it.
 pub fn approvals_needed(c: &Connection, sink: &dyn PushSink) {
     let Ok(mut q) = c.prepare(
         "SELECT id, rule_id, user_id, connector_id, thread_id, json_extract(config,'$.botId'), json_extract(config,'$.instructions') \
@@ -150,7 +257,7 @@ pub fn approvals_needed(c: &Connection, sink: &dyn PushSink) {
         .map(|it| it.flatten().collect())
         .unwrap_or_default();
     for (job, rule, user, connector, thread, bot, instructions) in rows {
-        if !pushed_approvals().lock().map(|mut s| s.insert(job.clone())).unwrap_or(false) {
+        if c.execute("INSERT OR IGNORE INTO approval_push_marker(job_id) VALUES(?1)", params![job]).unwrap_or(0) == 0 {
             continue;
         }
         let summary = instructions.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "A bot is waiting for your OK".to_string());
@@ -199,6 +306,7 @@ pub async fn reauth_subscription(state: &Arc<AppState>, subscription_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     use crate::mcp_watch_store::{self as store, WatchRow};
 
     #[derive(Default)]
@@ -261,14 +369,69 @@ mod tests {
         assert_eq!((sent[0].1["kind"].as_str(), sent[0].1["reason"].as_str(), sent[0].1["watch_id"].as_str()), (Some("mcp_watch_attention"), Some("budget"), Some("w1")));
     }
 
+    const T0: i64 = 1_000_000;
+
     #[tokio::test]
-    async fn raw_event_sends_nothing_by_default() {
+    async fn raw_event_sends_nothing_by_default_and_queues() {
         let (c, sink) = (db().await, Mock::default());
-        watch(&c, "w1");
-        assert!(!raw_event(&c, &sink, "w1", "github", "pr.opened", "PR #1 opened"));
+        assert!(!raw_event(&c, &sink, false, "u1", "github", "GitHub", "pr.opened", "PR #1 opened", T0));
         assert!(sink.sent().is_empty());
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM event_digest_queue", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[tokio::test]
+    async fn push_key_sends_one_push_per_event_and_own_never_pushes() {
+        let (c, sink) = (db().await, Mock::default());
         set_pref(&c, "github:pr.opened", "push");
-        assert!(raw_event(&c, &sink, "w1", "github", "pr.opened", "PR #1 opened"));
+        assert!(raw_event(&c, &sink, false, "u1", "github", "GitHub", "pr.opened", "PR #1", T0));
+        assert!(raw_event(&c, &sink, false, "u1", "github", "GitHub", "pr.opened", "PR #2", T0));
+        assert!(!raw_event(&c, &sink, true, "u1", "github", "GitHub", "pr.opened", "own", T0));
+        let sent = sink.sent();
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|(_, d)| d["kind"] == "mcp_event"));
+    }
+
+    #[tokio::test]
+    async fn three_digest_events_in_one_window_send_one_push_and_mute_never_queues() {
+        let (c, sink) = (db().await, Mock::default());
+        set_pref(&c, "stripe:invoice.created", "mute");
+        raw_event(&c, &sink, false, "u1", "stripe", "Stripe", "invoice.created", "x", T0);
+        raw_event(&c, &sink, false, "u1", "github", "GitHub", "pr.opened", "a", T0);
+        raw_event(&c, &sink, false, "u1", "github", "GitHub", "pr.opened", "b", T0 + 1000);
+        raw_event(&c, &sink, false, "u1", "gmail", "Gmail", "mail.new", "c", T0 + 2000);
+        // Inside the window: nothing yet, and the next due time is the first item plus the window.
+        let next = flush_digests(&c, &sink, T0 + 60_000).unwrap();
+        assert!(sink.sent().is_empty());
+        assert_eq!(next, Some(T0 + 3_600_000));
+        // After the window: exactly one push, rows cleared.
+        assert_eq!(flush_digests(&c, &sink, T0 + 3_600_001).unwrap(), None);
+        let sent = sink.sent();
+        assert_eq!(sent.len(), 1);
+        let line = sent[0].1["line"].as_str().unwrap();
+        assert!(line.starts_with("3 app events: 2 pr.opened (GitHub)"), "{line}");
+        assert!(line.chars().count() <= 160);
+        assert_eq!(flush_digests(&c, &sink, T0 + 9_000_000).unwrap(), None);
+        assert_eq!(sink.sent().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn approval_push_marker_survives_restart() {
+        let dir = std::env::temp_dir().join(format!("allternit-evpush-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = crate::test_helpers::app_state(&dir).await;
+        let c = state.db.connect().unwrap();
+        c.execute(
+            "INSERT INTO mcp_event_jobs(id, rule_id, subscription_id, user_id, connector_id, rule_version, config, status, ready_at, event_ids, payload) VALUES('j1','r1','s1','u1','gmail',1,'{\"botId\":\"bot1\"}','awaiting_approval',0,'[]','[]')",
+            [],
+        )
+        .unwrap();
+        let sink = Mock::default();
+        approvals_needed(&c, &sink);
+        assert_eq!(sink.sent().len(), 1);
+        // A restart: a new store handle, nothing in memory.
+        let c2 = state.db.connect().unwrap();
+        approvals_needed(&c2, &sink);
         assert_eq!(sink.sent().len(), 1);
     }
 }
