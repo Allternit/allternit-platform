@@ -76,6 +76,11 @@ export namespace SessionCompaction {
     if (config.compaction?.prune === false) return
     log.info("pruning")
     const msgs = await Session.messages({ sessionID: input.sessionID })
+    // Clearing an old tool result edits history. On Claude models that bind thinking
+    // blocks to the conversation, that invalidates every later block (a 400 on enforced
+    // accounts). Compaction, which starts fresh from a summary, still runs.
+    const last = msgs.findLast((m) => m.info.role === "assistant")?.info as MessageV2.Assistant | undefined
+    if (last && ProviderTransform.bindsThinking(last.modelID)) return
     let total = 0
     let pruned = 0
     const toPrune = []

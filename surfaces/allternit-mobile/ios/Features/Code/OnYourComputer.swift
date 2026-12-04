@@ -141,6 +141,29 @@ enum OnYourComputer {
         return "blocked \(hours / 24)d"
     }
 
+    /// "~/code/app" for a path under the home folder (/Users/x, /home/x); other paths as they are.
+    static func tildePath(_ path: String) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 2, path.hasPrefix("/"), parts[0] == "Users" || parts[0] == "home" else { return path }
+        let rest = parts.dropFirst(2).joined(separator: "/")
+        return rest.isEmpty ? "~" : "~/" + rest
+    }
+
+    /// "started 3h ago" from the oldest holder's start time; nil when unknown.
+    static func startedAgo(_ session: LiveSession, now: Date = Date()) -> String? {
+        guard let text = session.holders.compactMap(\.startedAt).first, let date = parseISO(text) else { return nil }
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        if seconds < 60 { return "started just now" }
+        if seconds < 3600 { return "started \(seconds / 60)m ago" }
+        if seconds < 172_800 { return "started \(seconds / 3600)h ago" }
+        return "started \(seconds / 86_400)d ago"
+    }
+
+    /// Body lines: folder (~/…), app + pid, started ago.
+    static func bodyLines(_ session: LiveSession) -> [String] {
+        [session.cwd.isEmpty ? nil : tildePath(session.cwd), appLine(session), startedAgo(session)].compactMap { $0 }
+    }
+
     private static func parseISO(_ text: String) -> Date? {
         let plain = ISO8601DateFormatter()
         if let d = plain.date(from: text) { return d }
@@ -289,6 +312,7 @@ enum OnYourComputer {
 
     /// The row's name: the session's own, else its folder, else the CLI.
     static func displayName(_ session: LiveSession) -> String {
+        if let doing = session.doing?.trimmingCharacters(in: .whitespacesAndNewlines), !doing.isEmpty { return doing }
         let name = session.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !name.isEmpty { return name }
         let folder = basename(session.cwd)

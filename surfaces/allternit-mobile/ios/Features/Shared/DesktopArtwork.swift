@@ -254,10 +254,14 @@ struct PolishCard<Logo: View, Action: View, Extras: View, Controls: View>: View 
                                 Circle().fill(status.color).frame(width: 8, height: 8)
                                     .accessibilityLabel(statusLabel ?? "")
                             }
+                            // Two lines, then an ellipsis (web ViewItem `line-clamp-2
+                            // break-words`): long names no longer clip at one line.
                             Text(name)
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(Color("TextPrimary"))
-                                .lineLimit(1)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                             extras()
                         }
                         if let description, !description.isEmpty {

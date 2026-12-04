@@ -200,7 +200,7 @@ struct PhoneViewButton: View {
 enum PhonePage: String, CaseIterable {
     case chat, botsHome, codeHome, aciHome
     case projects, artifacts, automation, catalog, phones, meetings
-    case mcpApps, extensions, computers, teach
+    case extensions, computers, teach
 
     var label: String {
         switch self {
@@ -214,7 +214,6 @@ enum PhonePage: String, CaseIterable {
         case .catalog: return "Catalog"
         case .phones: return "Phones"
         case .meetings: return "Meetings"
-        case .mcpApps: return "MCP Apps"
         case .extensions: return "Extensions"
         case .computers: return "Computers"
         case .teach: return "Teach"
@@ -233,7 +232,6 @@ enum PhonePage: String, CaseIterable {
         case .catalog: return "slider.horizontal.3"
         case .phones: return "iphone"
         case .meetings: return "person.2.wave.2"
-        case .mcpApps: return "macwindow"
         case .extensions: return "puzzlepiece.extension"
         case .computers: return "desktopcomputer"
         case .teach: return "record.circle"
@@ -252,9 +250,11 @@ enum PhonePage: String, CaseIterable {
     static func pages(for mode: ShellMode) -> [PhonePage] {
         switch mode {
         case .home: return [.chat, .projects, .artifacts, .automation, .catalog, .phones, .meetings]
-        case .bots: return [.botsHome, .projects, .artifacts]
+        // Bots mode has no shared pages: its menu is the actions only (Projects and
+        // Group chats are actions there; R75 Q4 D), so Projects is not listed twice.
+        case .bots: return []
         case .code: return [.codeHome, .projects, .artifacts, .automation]
-        case .aci: return [.aciHome, .mcpApps, .extensions, .computers, .teach]
+        case .aci: return [.computers, .extensions, .teach]
         }
     }
 }
@@ -325,14 +325,14 @@ struct PhonePagesButton: View {
 
     private var menu: some View {
         VStack(alignment: .leading, spacing: 2) {
-            groupTitle("PAGES")
+            if !PhonePage.pages(for: mode).isEmpty { groupTitle("PAGES") }
             ForEach(PhonePage.pages(for: mode), id: \.self) { page in
                 Button { pick(page) } label: { pageRow(page) }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(shown == page ? .isSelected : [])
             }
             if !actions.isEmpty {
-                Divider().padding(.vertical, 4)
+                if !PhonePage.pages(for: mode).isEmpty { Divider().padding(.vertical, 4) }
                 if let actionsTitle { groupTitle(actionsTitle) }
                 ForEach(actions) { action in
                     Button { run(action) } label: {
@@ -445,7 +445,6 @@ struct PhonePagesButton: View {
         case .artifacts: store.selectBarItem(.artifacts)
         case .automation: store.selectBarItem(.automation)
         case .catalog: store.selectBarItem(.customize)
-        case .mcpApps: aci(.apps)
         case .extensions: aci(.extensions)
         case .computers: aci(.computers)
         case .teach:

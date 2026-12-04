@@ -41,10 +41,29 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     /// Ready for you (CONTRACT.md §7): drafted ahead by the ready scan.
     let ready: Bool?
     let readySeq: Int?
+    /// Ready v2: how the sequence answers this item (approve, reply, resolve, open).
+    /// Cleared by `fetchReady` when the runtime answered v1 (no `kinds`).
+    var readyAnswer: String?
+    /// A kernel approval behind the row (`readyAnswer == "resolve"`).
+    let kernel: ReadyKernel?
     /// The answer card (envelope v1 with `actions`); an unreadable card is nil, never a lost row.
     let card: LossyAnswerCard?
     /// false = Answer must not approve from the sequence (open the item instead).
     let approveInline: Bool?
+
+    struct ReadyKernel: Decodable, Equatable, Sendable {
+        let requestId: String
+        let actionSummary: String?
+        let actionClass: String?
+        let humanOnly: Bool?
+    }
+
+    /// The card kind: the server's `readyAnswer`; a v1 item is a ready_action, so it approves.
+    var answerKind: ReadyAnswerKind {
+        if let raw = readyAnswer, let kind = ReadyAnswerKind(rawValue: raw) { return kind }
+        if readyAnswer != nil { return .open }
+        return kind == "ready_action" ? .approve : .open
+    }
 
     /// A card the app can't read must not hide the item.
     struct LossyAnswerCard: Decodable, Equatable, Sendable {
@@ -68,6 +87,9 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     /// The hold id behind an `approval:<id>` item.
     var holdId: String { id.hasPrefix("approval:") ? String(id.dropFirst("approval:".count)) : id }
 }
+
+/// How a Ready item is answered (`readyAnswer` of Ready v2).
+enum ReadyAnswerKind: String, Equatable, Sendable { case approve, reply, resolve, open }
 
 /// `ready` of `GET /api/v1/inbox?scope=ready`: what the new-chat sequence and its show rule read.
 struct ReadyCounts: Decodable, Equatable, Sendable {
@@ -210,29 +232,40 @@ final class InboxClient: @unchecked Sendable {
         }
     }
 
-    /// The ready scan's drafts (`GET /api/v1/inbox?scope=ready`). nil = an older
-    /// runtime with no ready scope (404 / 503); the new-chat state then shows nothing.
+    /// The ready scan's drafts (`GET /api/v1/inbox?scope=ready&v=2`). nil = nothing to show:
+    /// an older runtime with no ready scope (404 / 503), or an answer without `ready`.
+    /// An answer without `kinds` is v1: every item keeps today's approve card.
     func fetchReady() async throws -> ReadyInbox? {
-        let request = try await client.authorizedRequest(path: "inbox?scope=ready")
+        let request = try await client.authorizedRequest(path: "inbox?scope=ready&v=2")
         do {
             let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
             try client.validate(response, data: data)
-            struct Lossy: Decodable {
-                let item: InboxItem?
-                init(from decoder: Decoder) throws { item = try? InboxItem(from: decoder) }
-            }
-            struct Body: Decodable { let items: [Lossy]?; let ready: ReadyCounts? }
             do {
-                let body = try JSONDecoder().decode(Body.self, from: data)
-                let items = (body.items ?? []).compactMap(\.item)
-                let counts = body.ready ?? ReadyCounts(count: items.count, newestSeq: items.compactMap(\.readySeq).max() ?? 0, seenSeq: 0)
-                return ReadyInbox(items: items, counts: counts)
+                return try Self.parseReady(data)
             } catch {
                 throw APIError.decoding(error)
             }
         } catch APIError.httpError(let status, _) where status == 404 || status == 503 {
             return nil
         }
+    }
+
+    /// Reads a ready answer. v2 = has `kinds`. Without `ready` there is nothing to show (nil).
+    static func parseReady(_ data: Data) throws -> ReadyInbox? {
+        struct Lossy: Decodable {
+            let item: InboxItem?
+            init(from decoder: Decoder) throws { item = try? InboxItem(from: decoder) }
+        }
+        struct Body: Decodable { let items: [Lossy]?; let ready: ReadyCounts?; let kinds: [String]? }
+        let body = try JSONDecoder().decode(Body.self, from: data)
+        guard let counts = body.ready else { return nil }
+        let v2 = body.kinds != nil
+        let items = (body.items ?? []).compactMap(\.item).map { item -> InboxItem in
+            var item = item
+            if !v2 { item.readyAnswer = nil }
+            return item
+        }
+        return ReadyInbox(items: items, counts: counts)
     }
 
     /// Posts the seen marker (`POST /api/v1/inbox/ready/seen`); the runtime only moves it forward.
@@ -272,6 +305,15 @@ final class InboxClient: @unchecked Sendable {
         try client.validate(response, data: data)
     }
 
+    /// Answers the kernel approval behind a Ready card through the relay's resolve route.
+    /// The request is matched on the relay list, so the route gets its runtime id.
+    func resolveKernelRequest(_ requestId: String, approve: Bool) async throws {
+        guard let match = try await kernelApprovals().first(where: { $0.requestId == requestId }) else {
+            throw APIError.httpError(statusCode: 409, message: nil)
+        }
+        try await resolveKernel(match, approve: approve)
+    }
+
     func approve(_ id: String) async throws { try await act(id, "approve") }
     /// Approve from the open item (the Review pane): `surface: "app"` and the
     /// hash it showed, so a hold that changed meanwhile answers 409.
@@ -292,6 +334,12 @@ final class InboxClient: @unchecked Sendable {
               let line = (result["answerLine"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !line.isEmpty else { return nil }
         return line
+    }
+    /// Deny from a Ready card, pinned by the same content hash as Approve (a changed item answers 409).
+    func denyReviewed(_ id: String, contentHash: String?) async throws {
+        var body: [String: Any] = ["surface": "app", "decision": "deny"]
+        if let contentHash, !contentHash.isEmpty { body["contentHash"] = contentHash }
+        try await act(id, "approve", body: body)
     }
     func deny(_ id: String) async throws { try await act(id, "approve", body: ["decision": "deny"]) }
     /// Also how a held message from an outside agent is refused.

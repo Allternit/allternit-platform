@@ -17,10 +17,13 @@
 //!   an outside client (OAuth client or API key) that would start a NEW
 //!   session writes a Ready for you item (`ready_action`, source and
 //!   `runtimeStart.kind` = `runtime_start`) and answers a pending state. Nothing
-//!   starts. After the owner approves it, the client's next identical start
-//!   runs with the approved runtime, host and folder (the retry's own `cwd` is
-//!   ignored) and uses the approval up. Continuing a session the owner already
-//!   has (same host and runtime, or by `runtimeSessionId`) needs no approval.
+//!   starts. Approving it in Ready for you starts the session right away, as
+//!   the owner, with the approved runtime, host and folder ([`start_approved`]),
+//!   uses the approval up and records the new session id on the item
+//!   (`runtimeStart.sessionId`). The client's next identical start then finds
+//!   that session and resumes it (the retry's own `cwd` is ignored). Continuing
+//!   a session the owner already has (same host and runtime, or by
+//!   `runtimeSessionId`) needs no approval.
 //! * **Built-in connector (D-c).** In Allternit's own clients the app bridge
 //!   (`POST /api/mcp/apps`) answers connector id [`CONNECTOR_ID`] in-process
 //!   through [`bridge`]: no `mcp_connectors` row, only app-visible tools, and
@@ -572,6 +575,65 @@ pub(crate) fn outside_start_gate(
     Ok(Gate::Pending { id, seq })
 }
 
+/// The owner approved a Ready for you item: when it is an outside
+/// `runtime_start` request, start that session now, in-process as the owner
+/// (the same `runtime_sessions` path a tool call uses), with the approved
+/// runtime, host and folder. Uses the approval up first, so a client retry
+/// racing the approval starts it at most once; on success the new session id
+/// goes into `runtimeStart.sessionId`. `None` = not a runtime start item.
+pub(crate) async fn start_approved(state: &Arc<AppState>, owner: &str, row_id: &str) -> Option<Value> {
+    let body = {
+        let conn = state.db.connect().ok()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT json_extract(metadata, '$.runtimeStart') FROM inbox_items
+                 WHERE id = ?1 AND user_id = ?2 AND type = ?3 AND json_extract(metadata, '$.source') = ?4",
+                params![row_id, owner, crate::inbox_needs::READY_KIND, START_KIND],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let request: Value = serde_json::from_str(&raw?).ok()?;
+        let Some(runtime) = request["runtimeId"].as_str().and_then(runtime_entry) else {
+            return Some(json!({ "state": "failed", "error": "unknown_runtime" }));
+        };
+        let host = request["hostSessionId"].as_str().unwrap_or("");
+        if !safe_id(host) {
+            return Some(json!({ "state": "failed", "error": "bad_host" }));
+        }
+        if !mark_used(&conn, row_id).unwrap_or(false) {
+            // The client's own retry got there first and started it.
+            return Some(json!({ "state": "already_started" }));
+        }
+        let kind = request["hostKind"].as_str().unwrap_or("chat");
+        create_body(runtime, host, kind, request["cwd"].as_str())
+    };
+    let (status, out) = api(state, owner, Method::POST, "/runtime-sessions", Some(body)).await;
+    let conn = state.db.connect().ok();
+    match out["session"]["id"].as_str().filter(|_| status.is_success()) {
+        Some(id) => {
+            if let Some(c) = &conn {
+                let _ = c.execute(
+                    "UPDATE inbox_items SET metadata = json_set(metadata, '$.runtimeStart.sessionId', ?1) WHERE id = ?2 AND user_id = ?3",
+                    params![id, row_id, owner],
+                );
+            }
+            Some(json!({ "state": "started", "session": out["session"], "resumed": out["resumed"] }))
+        }
+        None => {
+            // Not started: give the approval back so the client's retry can try again.
+            if let Some(c) = &conn {
+                let _ = c.execute(
+                    "UPDATE inbox_items SET metadata = json_set(metadata, '$.runtimeStart.usedAt', NULL) WHERE id = ?1 AND user_id = ?2",
+                    params![row_id, owner],
+                );
+            }
+            Some(json!({ "state": "failed", "error": out.get("error").cloned().unwrap_or(json!(status.as_u16())) }))
+        }
+    }
+}
+
 /// What the card shows while an outside start waits (no session yet).
 fn pending_result(runtime: &RuntimeEntry, id: &str, seq: i64) -> Value {
     let message = format!("Waiting for your approval in Ready for you. {} starts only after you approve.", runtime.name);
@@ -1101,6 +1163,78 @@ mod tests {
         assert_eq!(n, 1);
     }
 
+    async fn decide(st: &Arc<AppState>, approval: &str, decision: &str) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/inbox/{approval}/approve"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .extension(as_user("u1"))
+            .body(Body::from(json!({ "decision": decision }).to_string()))
+            .unwrap();
+        let resp = crate::inbox_needs::needs_router().with_state(st.clone()).oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 8 << 20).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// Approving the Ready for you item starts the session (once, with the
+    /// approved folder); the client's identical retry resumes that session.
+    /// A decline starts nothing and stays declined.
+    #[tokio::test]
+    async fn mcp_runtimes_approve_starts_once() {
+        let st = state().await;
+        crate::project_session_routes::register_owner(&st.db, "ses_ok", "u1").unwrap();
+        let args = json!({ "runtimeId": "claude", "hostSessionId": "ses_ok", "cwd": "~/work" });
+        let first = call_tool(&st, "u1", Some("claude-ai"), "start_runtime_session", &args).await;
+        let approval = first["structuredContent"]["approvalId"].as_str().unwrap().to_string();
+        assert_eq!(sessions_in(&st, "ses_ok"), 0);
+
+        let (status, out) = decide(&st, &approval, "approve").await;
+        assert_eq!(status, StatusCode::OK, "{out}");
+        assert_eq!(out["result"]["state"], "approved");
+        assert_eq!(out["result"]["runtimeStart"]["state"], "started", "{out}");
+        let started = out["result"]["runtimeStart"]["session"]["id"].as_str().unwrap().to_string();
+        assert!(started.starts_with("rs_"));
+        assert_eq!(out["result"]["runtimeStart"]["session"]["banner"]["cwd"], "~/work");
+        assert_eq!(sessions_in(&st, "ses_ok"), 1, "approve started exactly one session");
+        let c = st.db.connect().unwrap();
+        let (used, recorded): (Option<String>, Option<String>) = c
+            .query_row(
+                "SELECT json_extract(metadata, '$.runtimeStart.usedAt'), json_extract(metadata, '$.runtimeStart.sessionId') FROM inbox_items WHERE id = ?1",
+                params![approval.trim_start_matches("ready:")],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(used.is_some(), "the approval is used up");
+        assert_eq!(recorded.as_deref(), Some(started.as_str()));
+        // Approving again changes nothing.
+        assert_eq!(decide(&st, &approval, "approve").await.0, StatusCode::NOT_FOUND);
+
+        // The client's identical retry returns that session, resumed, with no new item.
+        let retry = call_tool(&st, "u1", Some("claude-ai"), "start_runtime_session", &json!({ "runtimeId": "claude", "hostSessionId": "ses_ok", "cwd": "/etc" })).await;
+        assert!(retry.get("isError").is_none(), "{retry}");
+        assert_eq!(retry["structuredContent"]["session"]["id"], started.as_str());
+        assert_eq!(retry["structuredContent"]["resumed"], true);
+        assert_eq!(retry["structuredContent"]["session"]["banner"]["cwd"], "~/work");
+        assert_eq!(sessions_in(&st, "ses_ok"), 1);
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM inbox_items WHERE user_id = 'u1' AND type = 'ready_action'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+
+        // Declined: nothing starts, and the client's retry is told so.
+        crate::project_session_routes::register_owner(&st.db, "ses_no", "u1").unwrap();
+        let no = json!({ "runtimeId": "codex", "hostSessionId": "ses_no" });
+        let asked = call_tool(&st, "u1", Some("claude-ai"), "start_runtime_session", &no).await;
+        let denied_id = asked["structuredContent"]["approvalId"].as_str().unwrap().to_string();
+        let (status, out) = decide(&st, &denied_id, "deny").await;
+        assert_eq!(status, StatusCode::OK, "{out}");
+        assert_eq!(out["result"]["state"], "denied");
+        assert!(out["result"]["runtimeStart"].is_null());
+        assert_eq!(sessions_in(&st, "ses_no"), 0);
+        let again = call_tool(&st, "u1", Some("claude-ai"), "start_runtime_session", &no).await;
+        assert_eq!(again["isError"], true, "{again}");
+        assert_eq!(sessions_in(&st, "ses_no"), 0);
+    }
+
     #[tokio::test]
     async fn mcp_runtimes_owner_starts_directly_and_outside_cannot_use_another_users_host() {
         let st = state().await;
@@ -1125,5 +1259,43 @@ mod tests {
         let claude = runtime_entry("claude").unwrap();
         assert!(install_command(claude).is_none());
         assert!(runtime_view("claude").get("installCommand").is_some());
+    }
+
+    /// The same outside-client token that `/api/v1/runtime-sessions` refuses
+    /// works through `/mcp/runtimes`: its in-process calls (`api()`) build a
+    /// fresh request without the `OAuthAccessToken` mark.
+    #[tokio::test]
+    async fn mcp_runtimes_inprocess_not_refused() {
+        let st = state().await;
+        let rs = owned_session(&st, "ses_inproc").await;
+        let app = Router::new()
+            .nest("/api/v1", crate::runtime_sessions::runtime_sessions_router())
+            .nest("/mcp", mcp_runtimes_router())
+            .layer(axum::middleware::from_fn_with_state(st.clone(), crate::auth::auth_middleware))
+            .with_state(st.clone());
+        let claims = json!({ "iss": CLERK_PROXY_ISSUER, "sub": "u1", "aud": resource_url(), "scope": "openid runtimes:act",
+                             "azp": "claude-ai", "iat": now(), "exp": now() + 300 });
+        let token = test_clerk_token_with_claims(&st.jwks, claims).await;
+        let post = |uri: String, body: Value| {
+            Request::builder()
+                .method(Method::POST)
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        // Direct: refused.
+        let resp = app.clone().oneshot(post(format!("/api/v1/runtime-sessions/{rs}/stop"), json!({}))).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        // Through mcp/runtimes: the tool runs the same route in-process.
+        let rpc = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": { "name": "stop_runtime_session", "arguments": { "runtimeSessionId": rs } } });
+        let resp = app.oneshot(post("/mcp/runtimes".into(), rpc)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 8 << 20).await.unwrap();
+        let out: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(out["result"].get("isError").is_none(), "{out}");
+        assert_eq!(out["result"]["structuredContent"]["session"]["id"], rs.as_str());
     }
 }

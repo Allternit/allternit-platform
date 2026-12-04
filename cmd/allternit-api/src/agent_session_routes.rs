@@ -1720,10 +1720,13 @@ async fn send_message(
     State(state): State<Arc<AppState>>,
     user: Option<axum::extract::Extension<AuthUser>>,
     credential: Option<axum::extract::Extension<crate::enterprise_auth::CredentialContext>>,
+    oauth: Option<axum::extract::Extension<crate::auth::OAuthAccessToken>>,
     headers: HeaderMap,
     Path(session_id): Path<String>,
     Json(body): Json<SendMessageBody>,
 ) -> impl IntoResponse {
+    // An outside client's OAuth token never types into an agent here; it uses the MCP servers.
+    if let Some(axum::extract::Extension(token)) = &oauth { return crate::auth::oauth_client_refused(token, "use_mcp", "Outside clients use the Allternit MCP servers"); }
     let role = body.role.clone().unwrap_or_else(|| "user".to_string());
     // A static assistant message recorded without a turn (a bot's greeting
     // in its new main chat): stored in gizzi as an assistant message, so it
@@ -1954,10 +1957,13 @@ fn permission_reply_payload(body: &serde_json::Value) -> Option<serde_json::Valu
 }
 
 async fn reply_permission(
+    oauth: Option<axum::extract::Extension<crate::auth::OAuthAccessToken>>,
     headers: HeaderMap,
     Path(request_id): Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
+    // An agent's permission ask is answered by the person, never an outside client's OAuth token.
+    if let Some(axum::extract::Extension(token)) = &oauth { return crate::auth::oauth_client_refused(token, "use_mcp", "Outside clients use the Allternit MCP servers"); }
     let Some(payload) = permission_reply_payload(&body) else {
         return (
             StatusCode::BAD_REQUEST,

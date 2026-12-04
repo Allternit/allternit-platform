@@ -80,4 +80,28 @@ Pages that list things share one header on Desktop: a block title, optional tabs
 3. **Layout** is one button. Each press moves to the next layout: List, Grid, Deck. The page remembers its layout. See [One view button](/architecture/view-switch).
 4. **New** starts a new item, where the page has one (for example **New project** or **New task**). A page with no filter or layout leaves that button out.
 
-Recents, Artifacts, Projects, Automation Tasks, Meetings, Catalog, Files, MCP Apps, Extensions, Connectors and Plugins use it. Computers and Teach have the header with Search and New only. Phones keep their own headers.
+Recents, Artifacts, Projects, Automation Tasks, Meetings, Catalog, Files, MCP Apps, Extensions, Connectors, Plugins and Freeweights Studio use it. Computers and Teach have the header with Search and New only. Phones keep their own headers.
+
+### The title docks on scroll
+
+On Desktop, scroll a page and its title shrinks into the top bar. The tabs and the toolbar capsule move up with it, so they stay in the bar while you read:
+
+- **The capsule stays at the right** of the bar. It limits how wide the docked title can be.
+- **The tabs start after the docked title** and stop 16 px before the capsule. Where there is not enough room, they fade out at the edge.
+- **Pick a tab from the docked bar** and the page opens on that tab, still docked. A short or loading tab gets extra room at the bottom so it can open docked. Scrolling back up releases the header.
+- **While the tabs rise** they slide clear of the pill at the top left, so they never sit under it.
+- **The title settles dark.** Its colour sweep on a long title stops after about half a second.
+- The docked title never hides behind the mode switcher, and with the rail collapsed it starts after the window's back, forward and sidebar buttons.
+
+The Sessions overview docks the same way, and Projects docks its **Your projects / Organization** row. A phone has its own headers, so this is Desktop only. See also [All chats at a glance](/guides/session-overview#list-grid-or-deck).
+
+### One page frame
+
+Projects, Artifacts, Automation Tasks and Freeweights Studio share one page frame, so they line up when you move between them:
+
+- A full-width header: the block title, then a one-line description under it. On Projects the description reads like "Your work, by folder · 15 open".
+- The tab row (or filter chips) under the header.
+- Content centred in one column. A hero column is 1152 px wide, and a grid or deck uses the width of the window. A list is centred and picks its own width.
+- **Freeweights Studio** has the header, description and tab row, and docks like the others.
+
+See [Projects screen](/guides/project-layouts#the-projects-screen-on-desktop) and [Artifacts](/guides/artifacts#how-the-page-is-laid-out).

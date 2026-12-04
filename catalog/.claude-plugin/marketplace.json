@@ -1,0 +1,18 @@
+{
+  "name": "allternit",
+  "owner": {
+    "name": "Allternit"
+  },
+  "metadata": {
+    "description": "Plugins Allternit ships in the Catalog."
+  },
+  "plugins": [
+    {
+      "name": "allternit-essentials",
+      "source": "./plugins/allternit-essentials",
+      "description": "Everyday work skills: summarize anything to the length you need, and turn a meeting transcript or rough notes into decisions, action items and open questions.",
+      "version": "0.1.0",
+      "category": "essentials"
+    }
+  ]
+}

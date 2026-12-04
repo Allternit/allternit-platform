@@ -20,13 +20,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,12 +119,21 @@ internal class ReadySequenceModel(
     private val markSeen: suspend (Int) -> Unit,
     /** (id, contentHash) -> failure null when done, else the plain reason (a 409 reads "changed since drafted"). */
     private val approve: suspend (String, String?) -> ApproveOutcome,
+    /** Deny (approve cards), pinned by the content hash: a 409 sets [ApproveOutcome.conflict]. */
+    private val deny: suspend (String, String?) -> ApproveOutcome,
+    /** Reply card: (bot thread id, text) goes to the bot thread; failure null = sent. */
+    private val reply: suspend (String, String) -> String?,
+    /** Resolve card: (kernel request id, approve) goes through the kernel resolve route; failure null = done. */
+    private val resolve: suspend (String, Boolean) -> String?,
     private val snooze: suspend (String) -> String?,
     private val dismiss: suspend (String) -> String?,
     /** Fires once per sequence, as it starts to glide home. */
     private val onGlide: (answeredAny: Boolean, skipped: Int) -> Unit = { _, _ -> },
     var haptic: (Haptics.Kind) -> Unit = {},
 ) {
+    /** Open card: shows the item in Inbox (set by the host; the sequence moves on). */
+    var openItem: (InboxItem) -> Unit = {}
+
     var phase by mutableStateOf(ReadyPhase.Idle)
         private set
     var queue by mutableStateOf<List<InboxItem>>(emptyList())
@@ -170,18 +183,81 @@ internal class ReadySequenceModel(
 
     // MARK: Moves
 
-    /** Answer on the row below the card (the item's primary action). */
+    /**
+     * Answer on the row below the card, by the item's `readyAnswer`: approve sends the content hash, resolve goes
+     * through the kernel route. Reply and open cards have their own buttons.
+     */
     suspend fun answer() {
         val current = item ?: return
         if (busy || current.approveInline == false) return
+        when (current.answerKind) {
+            ReadyAnswerKind.Approve -> perform(current) { approve(current.id, current.contentHash) }
+            ReadyAnswerKind.Resolve -> {
+                val kernel = current.kernel ?: return
+                perform(current) { ApproveOutcome(resolve(kernel.requestId, true)) }
+            }
+            ReadyAnswerKind.Reply, ReadyAnswerKind.Open -> return
+        }
+    }
+
+    /** Deny (approve and resolve cards): the item is answered and the next card arrives. */
+    suspend fun denyCurrent() {
+        val current = item ?: return
+        if (busy) return
+        when (current.answerKind) {
+            ReadyAnswerKind.Approve -> perform(current) { deny(current.id, current.contentHash) }
+            ReadyAnswerKind.Resolve -> {
+                val kernel = current.kernel ?: return
+                perform(current) { ApproveOutcome(resolve(kernel.requestId, false)) }
+            }
+            ReadyAnswerKind.Reply, ReadyAnswerKind.Open -> return
+        }
+    }
+
+    /** Reply card: the text goes to the bot thread. */
+    suspend fun sendReply(text: String) {
+        val current = item ?: return
+        val thread = current.threadId ?: return
+        val body = text.trim()
+        if (busy || current.answerKind != ReadyAnswerKind.Reply || body.isEmpty()) return
+        perform(current) { ApproveOutcome(reply(thread, body)) }
+    }
+
+    /** Open card: opens the item in Inbox and the sequence moves on. */
+    fun openCurrent() {
+        val current = item ?: return
+        if (busy) return
+        openItem(current)
+        cardAnswered(index, settle = false)
+    }
+
+    private suspend fun perform(current: InboxItem, call: suspend () -> ApproveOutcome) {
         busy = true
         error = null
         try {
-            val failure = approve(current.id, current.contentHash).failure
-            // A 409 = the item changed since it was drafted; say so and let the person skip it.
-            if (failure != null) error = failure else cardAnswered(index, settle = false)
+            val out = call()
+            when {
+                // A 409 = the item changed after it was drafted: reload the card.
+                out.conflict -> reloadCurrent(current)
+                out.failure != null -> error = out.failure
+                else -> cardAnswered(index, settle = false)
+            }
         } finally {
             busy = false
+        }
+    }
+
+    /** The item changed (409). Show the fresh card; a card that is gone leaves the queue. */
+    private suspend fun reloadCurrent(stale: InboxItem) {
+        val fresh = fetch()?.items?.firstOrNull { it.id == stale.id && it.isReady }
+        if (index >= queue.size || queue[index].id != stale.id) return
+        if (fresh != null) {
+            queue = queue.toMutableList().also { it[index] = fresh }
+            error = "This changed after it was drafted. Check it again."
+        } else {
+            queue = queue.filterIndexed { i, _ -> i != index }
+            error = null
+            if (index >= queue.size) finish(instant = false)
         }
     }
 
@@ -297,6 +373,16 @@ internal fun ReadySequenceHost(model: ReadySequenceModel, backend: ChatBackend) 
     val scope = rememberCoroutineScope()
     val owner = LocalContext.current as? LifecycleOwner
     model.haptic = { kind -> Haptics.perform(view, kind) }
+    val context = LocalContext.current
+    // Open: the item in Inbox, through the app's own inbox link (MainActivity routes allternit://inbox/<id>).
+    model.openItem = { item ->
+        runCatching {
+            context.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("allternit://inbox/" + android.net.Uri.encode(item.id)))
+                    .setPackage(context.packageName),
+            )
+        }
+    }
     LaunchedEffect(model) { model.load() }
     // Back from another app: a newer draft may have arrived.
     DisposableEffect(owner, model) {
@@ -367,66 +453,149 @@ private fun ReadySequenceView(model: ReadySequenceModel, backend: ChatBackend, r
     }
 }
 
+/**
+ * One card per `readyAnswer` (Ready v2; iOS ReadyKindCard, the web's ReadyKindCard.tsx): approve (content, Approve /
+ * Deny), reply (a reply box for a bot question), resolve (a kernel approval) and open (title, summary, Open). A v1
+ * item is an approve card. The sequence owns the header and what happens after an answer.
+ */
 @Composable
 private fun ReadyCard(item: InboxItem, model: ReadySequenceModel, backend: ChatBackend) {
     val c = AllternitTheme.colors
-    val view = LocalView.current
-    val scope = rememberCoroutineScope()
     val shape = RoundedCornerShape(18.dp)
-    val canAnswer = !model.busy && item.approveInline != false
+    // A reply card needs its thread; without one it can only be opened.
+    val kind = if (item.answerKind == ReadyAnswerKind.Reply && item.threadId == null) ReadyAnswerKind.Open else item.answerKind
+    var text by remember(item.id) { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(c.bgPrimary)
             .border(1.dp, c.borderStrong.copy(alpha = 0.4f), shape)
-            .padding(16.dp),
+            .padding(16.dp)
+            .testTag("readyKind-" + kind.name.lowercase()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val card = item.card
-        if (card != null) {
+        if (item.kind == "ready_action" && card != null) {
             com.allternit.feature.chat.AnswerEnvelopeCard(card, backend, sequenceCardKey(item))
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.person?.let { "${item.botName} · $it" } ?: item.botName, color = c.textSecondary, fontSize = 12.sp)
-                Text(item.summary, color = c.textPrimary, fontSize = 14.sp)
+                val kernel = item.kernel
+                if (kernel != null) {
+                    Text(kernel.actionSummary ?: item.summary, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    val line = listOfNotNull(
+                        kernel.actionClass?.replace('_', ' ')?.replaceFirstChar { it.uppercase() },
+                        if (kernel.humanOnly) "only you can approve" else null,
+                    ).joinToString(" · ")
+                    if (line.isNotEmpty()) Text(line, color = c.textSecondary, fontSize = 12.sp)
+                } else {
+                    Text(item.summary, color = c.textPrimary, fontSize = 14.sp)
+                }
+                val body = item.text
+                if (!body.isNullOrEmpty() && body != item.summary) {
+                    Text(
+                        body, color = c.textSecondary, fontSize = 13.sp,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.textPrimary.copy(alpha = 0.05f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
+        }
+        if (kind == ReadyAnswerKind.Reply) {
+            val box = RoundedCornerShape(12.dp)
+            BasicTextField(
+                value = text,
+                onValueChange = { text = it },
+                enabled = !model.busy,
+                textStyle = TextStyle(color = c.textPrimary, fontSize = 14.sp),
+                cursorBrush = SolidColor(c.textPrimary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clip(box)
+                    .border(1.dp, c.borderStrong.copy(alpha = 0.6f), box)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .semantics { contentDescription = "Your reply" }
+                    .testTag("readyReplyBox"),
+                decorationBox = { inner ->
+                    Box {
+                        if (text.isEmpty()) Text("Reply", color = c.textSecondary, fontSize = 14.sp)
+                        inner()
+                    }
+                },
+            )
         }
         model.error?.let { Text(it, color = c.textSecondary, fontSize = 12.5.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("readyError")) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .heightIn(min = 44.dp)
-                    .clip(CircleShape)
-                    .background(c.textPrimary.copy(alpha = if (canAnswer) 1f else 0.5f))
-                    .clickable(enabled = canAnswer, role = Role.Button) {
-                        Haptics.perform(view, Haptics.Kind.Tap)
-                        scope.launch {
-                            model.answer()
-                            if (model.error == null) Haptics.perform(view, Haptics.Kind.Success)
-                        }
+            val inline = item.approveInline != false
+            when (kind) {
+                ReadyAnswerKind.Reply -> ReadyPrimaryButton("Send", enabled = !model.busy && text.isNotBlank(), tag = "readyAnswer") {
+                    val t = text
+                    scope.launch { model.sendReply(t) }
+                }
+                ReadyAnswerKind.Resolve ->
+                    if (item.kernel == null) ReadyPrimaryButton("Open", !model.busy, "readyAnswer") { model.openCurrent() }
+                    else {
+                        ReadyPrimaryButton("Approve", !model.busy && inline, "readyAnswer") { scope.launch { model.answer() } }
+                        ReadyQuietButton("Deny", !model.busy, "readyDeny") { scope.launch { model.denyCurrent() } }
                     }
-                    .padding(horizontal = 16.dp)
-                    .testTag("readyAnswer"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    if (item.primaryAction == "approve" && item.primaryLabel.isNotBlank()) item.primaryLabel else "Approve",
-                    color = c.bgPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                )
+                ReadyAnswerKind.Approve ->
+                    if (item.canApprove && inline) {
+                        ReadyPrimaryButton(
+                            if (item.primaryAction == "approve" && item.primaryLabel.isNotBlank()) item.primaryLabel else "Approve",
+                            !model.busy, "readyAnswer",
+                        ) { scope.launch { model.answer() } }
+                        ReadyQuietButton(
+                            when (item.kind) { "email_draft" -> "Don't send"; "suggestion" -> "Not now"; else -> "Deny" },
+                            !model.busy, "readyDeny",
+                        ) { scope.launch { model.denyCurrent() } }
+                    } else ReadyPrimaryButton("Open", !model.busy, "readyAnswer") { model.openCurrent() }
+                ReadyAnswerKind.Open -> ReadyPrimaryButton("Open", !model.busy, "readyAnswer") { model.openCurrent() }
             }
-            Box(
-                Modifier
-                    .heightIn(min = 44.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = !model.busy, role = Role.Button) {
-                        Haptics.perform(view, Haptics.Kind.Tap)
-                        model.skip()
-                    }
-                    .padding(horizontal = 12.dp)
-                    .testTag("readySkip"),
-                contentAlignment = Alignment.Center,
-            ) { Text("Skip", color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            ReadyQuietButton("Skip", !model.busy, "readySkip") { model.skip() }
         }
     }
+}
+
+@Composable
+private fun ReadyPrimaryButton(label: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    val view = LocalView.current
+    Box(
+        Modifier
+            .heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .background(c.textPrimary.copy(alpha = if (enabled) 1f else 0.5f))
+            .clickable(enabled = enabled, role = Role.Button) {
+                Haptics.perform(view, Haptics.Kind.Tap)
+                onClick()
+            }
+            .padding(horizontal = 16.dp)
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = c.bgPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+}
+
+@Composable
+private fun ReadyQuietButton(label: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    val view = LocalView.current
+    Box(
+        Modifier
+            .heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button) {
+                Haptics.perform(view, Haptics.Kind.Tap)
+                onClick()
+            }
+            .padding(horizontal = 12.dp)
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
 }

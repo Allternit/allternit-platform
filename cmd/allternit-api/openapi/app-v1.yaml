@@ -936,6 +936,85 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
         default: { $ref: "#/components/responses/Error" }
+  /catalog:
+    get:
+      operationId: getCatalog
+      summary: The plugin Catalog (catalog/catalog.json)
+      description: |
+        The generated `catalog/catalog.json` as is (shape: `catalog/schema.json`
+        → `$defs.catalog`). cloud-api and allternit-api serve the same file;
+        the plugin folders behind it are installed only on the computer.
+      x-base: api
+      x-handler: cmd/allternit-api/src/catalog_routes.rs get_catalog
+      tags: [Catalog]
+      responses:
+        "200":
+          description: The catalog.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Catalog" }
+        default: { $ref: "#/components/responses/Error" }
+  /plugins/catalog/installed:
+    get:
+      operationId: listInstalledCatalogPlugins
+      summary: Catalog plugins turned on for Gizzi on this computer
+      description: Ids whose `enabledPlugins["<id>@allternit"]` is true in `~/.gizzi/settings.json`. Read only.
+      x-base: api
+      x-handler: cmd/allternit-api/src/plugin_catalog_install.rs installed
+      tags: [Catalog]
+      responses:
+        "200":
+          description: The installed ids.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstalledCatalogPlugins" }
+        default: { $ref: "#/components/responses/Error" }
+  /plugins/catalog/install:
+    post:
+      operationId: installCatalogPlugin
+      summary: Turn a catalog plugin on for Gizzi
+      description: |
+        Writes the embedded catalog to `~/.gizzi/allternit-catalog` (a
+        directory marketplace named `allternit`) when it changed, registers it
+        under `extraKnownMarketplaces.allternit`, and sets
+        `enabledPlugins["<id>@allternit"] = true`. Every other settings key is
+        kept. 404 `plugin_install_failed` for an id not in the catalog; 500
+        when settings.json is not a JSON object (it is left unchanged).
+      x-base: api
+      x-handler: cmd/allternit-api/src/plugin_catalog_install.rs install
+      tags: [Catalog]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CatalogPluginId" }
+      responses:
+        "200":
+          description: Turned on.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogPluginChange" }
+        default: { $ref: "#/components/responses/Error" }
+  /plugins/catalog/uninstall:
+    post:
+      operationId: uninstallCatalogPlugin
+      summary: Turn a catalog plugin off for Gizzi
+      description: Sets `enabledPlugins["<id>@allternit"] = false`. The startup seed never turns it back on.
+      x-base: api
+      x-handler: cmd/allternit-api/src/plugin_catalog_install.rs uninstall
+      tags: [Catalog]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CatalogPluginId" }
+      responses:
+        "200":
+          description: Turned off.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogPluginChange" }
+        default: { $ref: "#/components/responses/Error" }
   /knowledge/flags:
     get:
       operationId: listKnowledgeFlags
@@ -1201,6 +1280,53 @@ paths:
               schema: { $ref: "#/components/schemas/TurnNeighbors" }
         "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /api/v1/answer-pages:
+    get:
+      operationId: listAnswerPages
+      summary: Pages the answer-me-with-html tool built on this computer, newest first
+      description: |
+        Read from the `am` home on the computer (`$AM_HOME`, else `~/.answer-me-with-html`):
+        `artifacts-manifest.json` for published pages (public URL
+        `https://artifacts.allternit.com/<file>`, copy in `published/`) and `pages/` / `plans/`
+        for pages never published (`local: true`, no `url`; newest render per title).
+        The artifacts site has no public index, so this list exists only on the computer.
+        No `am` home means an empty list, never an error.
+      x-base: instance
+      x-handler: cmd/allternit-api/src/answer_pages.rs list
+      tags: [Artifacts]
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, default: 50, minimum: 1, maximum: 200 } }
+        - { name: cursor, in: query, required: false, description: "`nextCursor` from the previous page.", schema: { type: string } }
+        - { name: q, in: query, required: false, description: Case-insensitive match on title or file name., schema: { type: string } }
+      responses:
+        "200":
+          description: One page of the list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AnswerPageList" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/answer-pages/{id}/html:
+    get:
+      operationId: getAnswerPageHtml
+      summary: The HTML of one listed answer page
+      description: |
+        `id` must be the `id` of a page the list returns; it is compared, never joined onto a
+        path, so traversal ids answer 404. Served `text/html` with `Cache-Control: no-store` and
+        `Content-Security-Policy: sandbox allow-scripts allow-popups`. Pages over 32 MB answer 413.
+      x-base: instance
+      x-handler: cmd/allternit-api/src/answer_pages.rs html
+      tags: [Artifacts]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The page.
+          content:
+            text/html:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /runtime-sessions:
     post:
       operationId: createRuntimeSession
@@ -1331,6 +1457,96 @@ paths:
       responses:
         "200":
           description: The card after the stop.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/events:
+    get:
+      operationId: getRuntimeSessionEvents
+      summary: Long poll. Answers at once when there is news past sinceSeq (a new item, a state change, a running step on a first read, or a screen revision other than screenRev), else waits up to waitMs. Items keep their seq; later state changes number after them
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs events
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: sinceSeq, in: query, required: false, schema: { type: integer, default: 0 }, description: "Last seq the client has. Alias: after." }
+        - { name: after, in: query, required: false, schema: { type: integer }, description: Alias of sinceSeq. }
+        - { name: waitMs, in: query, required: false, schema: { type: integer, default: 25000, maximum: 55000 }, description: "Longest wait in ms (capped at 55000)." }
+        - { name: wait, in: query, required: false, schema: { type: integer }, description: "Alias of waitMs in whole seconds." }
+        - { name: screenRev, in: query, required: false, schema: { type: integer }, description: The screen.revision the client already draws; a different one answers at once. }
+      responses:
+        "200":
+          description: The envelope and the items after sinceSeq.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionEvents" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/stream:
+    get:
+      operationId: streamRuntimeSessionEvents
+      summary: Server-sent events. Each data line is one RuntimeSessionEvents payload, sent first for the current picture (or past sinceSeq), then on every item, state or screen change
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs stream
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: sinceSeq, in: query, required: false, schema: { type: integer, default: 0 } }
+        - { name: after, in: query, required: false, schema: { type: integer }, description: Alias of sinceSeq. }
+      responses:
+        "200":
+          description: text/event-stream of RuntimeSessionEvents JSON.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/terminal:
+    post:
+      operationId: attachRuntimeSessionTerminal
+      summary: Start the runtime's CLI (resuming the vendor session when known) in a new terminal and attach (driver terminal). Idempotent while attached. 409 runtime_busy while a turn runs. Refused with 403 when start-anywhere is off for the caller
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs attach
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cols: { type: integer, minimum: 1 }
+                rows: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The terminal and the card.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [terminalId, session]
+                properties:
+                  terminalId: { type: string }
+                  session: { $ref: "#/components/schemas/RuntimeSession" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: detachRuntimeSessionTerminal
+      summary: Save the last screen as one terminal_excerpt item, close the terminal when this API started it (a bound terminal is the user's and stays open), and go back to headless, idle and resumable. Idempotent when not attached
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs detach
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The card after the detach.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
@@ -2028,6 +2244,144 @@ components:
       required: [turns]
       properties:
         turns: { type: array, items: { $ref: "#/components/schemas/RawTurn" } }
+    Catalog:
+      type: object
+      description: "catalog/catalog.json; full shape in catalog/schema.json → $defs.catalog."
+      required: [schemaVersion, generatedBy, counts, plugins]
+      properties:
+        schemaVersion: { type: integer, const: 1 }
+        generatedBy: { type: string }
+        counts:
+          type: object
+          required: [plugins, skills, commands, agents, defaultOn]
+          properties:
+            plugins: { type: integer }
+            skills: { type: integer }
+            commands: { type: integer }
+            agents: { type: integer }
+            defaultOn: { type: integer }
+        plugins: { type: array, items: { $ref: "#/components/schemas/CatalogPlugin" } }
+    CatalogPlugin:
+      type: object
+      required: [id, name, displayName, description, version, author, licence, origin, defaultOn, category, reviewGate, path, skills, commands, agents, hooks, mcp, counts]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        displayName: { type: string }
+        description: { type: string }
+        version: { type: string }
+        author: { type: string }
+        licence: { type: string }
+        origin: { type: string, enum: [allternit, adapted, anthropic, partner] }
+        defaultOn: { type: boolean }
+        category: { type: string }
+        reviewGate: { type: boolean }
+        cover: { type: string }
+        homepage: { type: string }
+        path: { type: string }
+        skills: { type: array, items: { $ref: "#/components/schemas/CatalogFile" } }
+        commands: { type: array, items: { $ref: "#/components/schemas/CatalogFile" } }
+        agents: { type: array, items: { $ref: "#/components/schemas/CatalogFile" } }
+        hooks: { type: boolean }
+        mcp: { type: array, items: { type: object, additionalProperties: true } }
+        counts:
+          type: object
+          required: [skills, commands, agents]
+          properties:
+            skills: { type: integer }
+            commands: { type: integer }
+            agents: { type: integer }
+    CatalogFile:
+      type: object
+      required: [name, description, path]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        path: { type: string }
+    CatalogPluginId:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, description: "A catalog plugin id, e.g. allternit-essentials." }
+    InstalledCatalogPlugins:
+      type: object
+      required: [marketplace, installed]
+      properties:
+        marketplace: { type: string, const: allternit }
+        installed: { type: array, items: { type: string } }
+    CatalogPluginChange:
+      type: object
+      required: [id, enabled, plugin, installed, agentReloaded]
+      properties:
+        id: { type: string }
+        enabled: { type: boolean }
+        plugin: { type: string, description: "The enabledPlugins key, <id>@allternit." }
+        installed: { type: array, items: { type: string } }
+        agentReloaded: { type: boolean }
+    AnswerPage:
+      type: object
+      description: answer_pages.rs `AnswerPage` (camelCase).
+      required: [id, title, file, publishedAt, updatedAt, url, local, unlisted, kind, lead, size]
+      properties:
+        id: { type: string, description: File name without `.html`; the key for the html route. }
+        title: { type: string }
+        file: { type: string }
+        publishedAt: { type: [string, "null"], format: date-time }
+        updatedAt: { type: [string, "null"], format: date-time }
+        url: { type: [string, "null"], description: "`https://artifacts.allternit.com/<file>` when published." }
+        local: { type: boolean, description: Only on this computer (never published). }
+        unlisted: { type: boolean }
+        kind: { type: [string, "null"], description: "`plan`, `review`, ... when known." }
+        lead: { type: [string, "null"] }
+        size: { type: [integer, "null"], description: Bytes. }
+    AnswerPageList:
+      type: object
+      required: [pages, nextCursor, total]
+      properties:
+        pages: { type: array, items: { $ref: "#/components/schemas/AnswerPage" } }
+        nextCursor: { type: [string, "null"] }
+        total: { type: integer }
+    RuntimeSessionEvents:
+      type: object
+      required: [seq, state, driver, terminalId, items, screen]
+      properties:
+        seq: { type: integer }
+        state: { type: string, enum: [connect, idle, live] }
+        driver: { type: string, enum: [headless, terminal] }
+        terminalId: { type: [string, "null"] }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/RuntimeSessionItem" }
+        screen:
+          oneOf:
+            - { type: "null" }
+            - { $ref: "#/components/schemas/RuntimeSessionScreen" }
+    RuntimeSessionScreen:
+      type: object
+      description: The attached terminal's visible rows as plain text. Null in events when not attached or the read fails.
+      required: [rows, cols, cursor, styled, revision]
+      properties:
+        rows: { type: array, items: { type: string } }
+        cols: { type: integer }
+        cursor: { type: "null", description: The engine's text read has no cursor; always null. }
+        styled: { type: boolean, enum: [false] }
+        revision: { type: integer }
+    RuntimeSessionItem:
+      type: object
+      description: One transcript item. kind user, text, step or terminal_excerpt; fields beyond seq and kind depend on kind.
+      required: [seq, kind]
+      properties:
+        seq: { type: integer }
+        kind: { type: string, enum: [user, text, step, terminal_excerpt] }
+        text: { type: string, description: "user, text and terminal_excerpt (rows joined by newline)." }
+        final: { type: boolean, description: text only. }
+        tool: { type: string, description: step only. }
+        arg: { type: string, description: step only. }
+        result: { type: string, description: step only. }
+        status: { type: string, description: "step only: running or done." }
+        rows: { type: array, items: { type: string }, description: terminal_excerpt only. }
+        terminalId: { type: string, description: terminal_excerpt only. }
+        at: { type: string, format: date-time, description: terminal_excerpt only. }
     CreateRuntimeSessionBody:
       type: object
       required: [runtimeId, host]
@@ -2041,13 +2395,14 @@ components:
             kind: { type: string, enum: [chat, bot_thread, project_thread, code] }
         cwd: { type: string }
         driver: { type: string, enum: [terminal] }
-        terminalId: { type: string }
+        terminalId: { type: string, description: "With driver terminal: bind this existing terminal and type the CLI command into it. 409 terminal_busy when a program other than the shell holds it; 404 terminal_not_found; 409 terminal_attached when the card is open in another terminal." }
     CreateRuntimeSessionResponse:
       type: object
       required: [session, resumed]
       properties:
         session: { $ref: "#/components/schemas/RuntimeSession" }
         resumed: { type: boolean, description: True when an existing card for this host and runtime was brought back. }
+        terminalId: { type: string, description: Set when driver terminal was asked for and the terminal is attached. }
     RuntimeSessionResponse:
       type: object
       required: [session]

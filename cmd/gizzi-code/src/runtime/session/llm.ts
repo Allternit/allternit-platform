@@ -239,11 +239,12 @@ export namespace LLM {
         message: input.user,
       },
       {
-        temperature: input.model.capabilities.temperature
+        // Claude Opus 4.7+ and every Claude 5.x model return a 400 on any sampling parameter.
+        temperature: input.model.capabilities.temperature && !ProviderTransform.rejectsSampling(input.model)
           ? (input.agent.temperature ?? ProviderTransform.temperature(input.model))
           : undefined,
-        topP: input.agent.topP ?? ProviderTransform.topP(input.model),
-        topK: ProviderTransform.topK(input.model),
+        topP: ProviderTransform.rejectsSampling(input.model) ? undefined : (input.agent.topP ?? ProviderTransform.topP(input.model)),
+        topK: ProviderTransform.rejectsSampling(input.model) ? undefined : ProviderTransform.topK(input.model),
         options,
       },
     )

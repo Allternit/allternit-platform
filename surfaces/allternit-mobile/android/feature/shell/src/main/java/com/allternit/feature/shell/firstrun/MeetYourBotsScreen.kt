@@ -444,7 +444,7 @@ private fun MeetIntroStage(model: MeetYourBotsModel) {
             .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.coral.copy(alpha = 0.22f), c.coral.copy(alpha = 0.04f)))))
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             androidx.compose.animation.AnimatedContent(lines[line], transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) }, label = "meet-bubble") { text ->
-                Text(text, fontSize = 14.sp, color = c.ink, modifier = Modifier.padding(horizontal = 32.dp)
+                com.allternit.core.design.BotNameText(text, fontSize = 14.sp, color = c.ink, modifier = Modifier.padding(horizontal = 32.dp)
                     .background(c.bg, RoundedCornerShape(16.dp)).border(1.dp, c.line, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp).testTag("meet-intro-bubble"))
             }
             Spacer(Modifier.height(14.dp))
@@ -533,7 +533,8 @@ private fun KeyTile(model: MeetYourBotsModel, key: String, size: androidx.compos
 
 @Composable
 private fun H2(text: String) {
-    Text(text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.36).sp, color = setupColors.ink,
+    // The main bot is often "A://": draw it as the pixel mark (BotNameText), never typed out.
+    com.allternit.core.design.BotNameText(text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, style = androidx.compose.ui.text.TextStyle(letterSpacing = (-0.36).sp), color = setupColors.ink,
         modifier = Modifier.semantics { heading() })
 }
 
@@ -559,7 +560,7 @@ private fun MeetPrimary(text: String, disabled: Boolean = false, tag: String? = 
         Modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.ink.copy(alpha = if (disabled) 0.35f else 1f), RoundedCornerShape(12.dp))
             .clickable(enabled = !disabled, onClick = onClick).then(if (tag != null) Modifier.testTag(tag) else Modifier),
         contentAlignment = Alignment.Center,
-    ) { Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.bg) }
+    ) { com.allternit.core.design.BotNameText(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.bg) }
 }
 
 @Composable
@@ -591,12 +592,12 @@ private fun StartStep(model: MeetYourBotsModel) {
     val setup = model.entry == MeetEntry.Setup
     Text(if (setup) "BOTS" else "BOT MODE · ${model.leader.uppercase()}", style = mono(11.5.sp, FontWeight.SemiBold), letterSpacing = 1.4.sp,
         color = c.coral, modifier = Modifier.padding(bottom = 10.dp))
-    Text(if (setup) "Your bots hand work to each other." else "Welcome to ${model.leader}’s team.", fontSize = 30.sp, lineHeight = 34.sp,
+    com.allternit.core.design.BotNameText(if (setup) "Your bots hand work to each other." else "Welcome to ${model.leader}’s team.", fontSize = 30.sp, style = androidx.compose.ui.text.TextStyle(lineHeight = 34.sp),
         fontWeight = FontWeight.SemiBold, color = c.ink, modifier = Modifier.semantics { heading() })
-    Text(
+    com.allternit.core.design.BotNameText(
         if (setup) "Pick ready-made bots, choose who leads them, and see when they’ll work. You approve what goes out."
         else "${model.leader.replaceFirstChar { it.uppercase() }} leads your bots. Add a few, see their week, and give ${model.leader} a first job.",
-        fontSize = 16.sp, lineHeight = 22.sp, color = c.sub, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
+        fontSize = 16.sp, style = androidx.compose.ui.text.TextStyle(lineHeight = 22.sp), color = c.sub, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
     )
     if (model.rosterState == MeetYourBotsModel.RosterState.Loading) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -666,7 +667,7 @@ internal fun MainStep(model: MeetYourBotsModel) {
     }
     Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         LeaderTile(model, 28.dp)
-        Text(bubble, fontSize = 13.5.sp, color = c.ink, modifier = Modifier.weight(1f).background(c.fill, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 9.dp))
+        com.allternit.core.design.BotNameText(bubble, fontSize = 13.5.sp, color = c.ink, modifier = Modifier.weight(1f).background(c.fill, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 9.dp))
     }
     MonoLabel("Allternit")
     PickGrid {
@@ -903,7 +904,7 @@ private fun DoneStep(model: MeetYourBotsModel) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("▸ ${row.key}", style = mono(12.sp), color = Color(0xFF7C7C86), modifier = Modifier.width(96.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(row.value, style = mono(12.sp, FontWeight.SemiBold), color = if (row.bad) Color(0xFFF19A9A) else Color(0xFFD4D4D8))
+                        com.allternit.core.design.BotNameText(row.value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = mono(12.sp, FontWeight.SemiBold), color = if (row.bad) Color(0xFFF19A9A) else Color(0xFFD4D4D8))
                         row.detail?.let { Text(it, style = mono(11.sp), color = Color(0xFFA1A1AA)) }
                     }
                     if (row.key == "status" && !row.bad) Text("●", fontSize = 12.sp, color = if (row.busy) c.coral else Color(0xFF5FD39B))
@@ -941,7 +942,7 @@ private fun CheckRow(done: Boolean, title: String, detail: String?) {
             contentAlignment = Alignment.Center,
         ) { if (done) Text("✓", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = c.ink)
+            com.allternit.core.design.BotNameText(title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = c.ink)
             if (!detail.isNullOrEmpty()) Text(detail, fontSize = 12.sp, color = c.mut)
         }
     }

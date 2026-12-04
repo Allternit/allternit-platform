@@ -1,0 +1,20 @@
+{
+  "id": "broken-legal",
+  "name": "Broken Legal",
+  "displayName": "Broken Legal",
+  "description": "A plugin that breaks every rule on purpose.",
+  "version": "1.0",
+  "author": "Anthropic",
+  "origin": "adapted",
+  "defaultOn": true,
+  "category": "legal",
+  "reviewGate": false,
+  "skills": [
+    { "name": "nda-review", "path": "skills/nda-review/SKILL.md" },
+    { "name": "missing-skill", "path": "skills/missing-skill/SKILL.md" }
+  ],
+  "commands": [],
+  "agents": [],
+  "hooks": true,
+  "mcp": [{ "name": "contracts", "url": "https://plugins.anthropic.com/mcp/legal-contracts" }]
+}
