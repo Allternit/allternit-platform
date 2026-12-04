@@ -9,12 +9,18 @@
 //!   with no `run_id` is a one-off and makes no row.
 //! * [`on_run_started`] / [`on_run_ended`]: `aci_routes::start_run` (ACU
 //!   planning runs and phone web runs) and the end of their task.
+//! * [`subtask_started`] / [`SubtaskRun`]: the child run of a `run_subtask`,
+//!   `run_skill` or `run_parallel` / best-of-N subtask loop, with
+//!   `parent_run_id` set (plan step B4).
 //!
-//! A live run with no call for [`IDLE_TTL_SECS`] (the control-lease TTL)
+//! `driver` (V321) says who drives a run: `server` (a task of this process:
+//! ACU, phone web, a subtask loop) or `client` (a toolset client). A live
+//! `client` run with no call for [`IDLE_TTL_SECS`] (the control-lease TTL)
 //! ends as `done` with `stop_reason` `idle` ([`sweep_idle`]); a run waiting on
-//! the person (`needs_you`, `paused`) ends after [`WAITING_TTL_SECS`]. Runs the
-//! server itself drives (ACU, phone web) are exempt while their task lives:
-//! a planning step can take longer than the lease TTL.
+//! the person (`needs_you`, `paused`) ends after [`WAITING_TTL_SECS`]. A
+//! `server` run is never swept: a planning step can take longer than the
+//! lease TTL. At API start a `server` run whose task is gone ends as `failed`
+//! with `stop_reason` [`RESTART_REASON`] ([`end_orphaned_after_restart`]).
 //!
 //! Owner scoping: every read and write is by `owner` (the caller's user id).
 //! A toolset call that names another owner's `run_id` never touches that row.
@@ -31,6 +37,10 @@
 //! * `agent.ended` `{run_id, status, stop_reason, agent}` (`agent` is null
 //!   for a stopped phone run that has no row).
 //! * `breaker.changed` `{breaker}` (`computer_breaker::state_json`).
+//! * `computer.subtask` `{phase, run_id, parent_run_id, goal, message?}`: a
+//!   subtask child run `started`, ran a `step`, or `finished` (`message` is
+//!   its summary). `goal` and `message` are masked like logged goals
+//!   ([`mask_text`]).
 //!
 //! Stop: [`stop_run`] is the one stop path (`/computer-agents/:run_id/stop`,
 //! `/aci/stop/:id`); [`stop_all`] stops every live run of the owner.
@@ -74,6 +84,13 @@ pub const LIST_LIMIT: i64 = 200;
 /// The `stop_reason` of a run ended by [`sweep_idle`]. Only such a run comes
 /// back to life when its agent calls again.
 pub const IDLE_REASON: &str = "idle";
+/// The `stop_reason` of a server-driven run whose task an API restart ended.
+/// Such a run also comes back (as `client`-driven) when it calls again: an
+/// ACU run lives on in the ACU process.
+pub const RESTART_REASON: &str = "api_restart";
+/// `driver` values (V321).
+pub const DRIVER_SERVER: &str = "server";
+pub const DRIVER_CLIENT: &str = "client";
 
 const RUN_ID_MAX: usize = 128;
 const LINK_MAX: usize = 200;
@@ -87,9 +104,21 @@ pub const END_STATUSES: [&str; 3] = ["stopped", "done", "failed"];
 /// Owner-wide events: `(owner, {type, ts, data})`.
 pub static AGENT_EVENTS: Lazy<tokio::sync::broadcast::Sender<(String, Value)>> = Lazy::new(|| tokio::sync::broadcast::channel(512).0);
 
-/// Runs the server drives itself (ACU planning, phone web) while their task
-/// is alive: exempt from the idle sweep.
+/// Runs `aci_routes::start_run` started (ACU planning, phone web) whose task
+/// is alive in this process: a stop cancels the ACU engine's run only for
+/// these, and the restart cleanup leaves them alone. (The idle sweep reads the
+/// stored `driver` instead.)
 static SERVER_DRIVEN: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+
+/// Subtask child runs whose loop is alive in this process.
+static SUBTASKS: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+
+/// The server-driven runs alive in this process (both sets above).
+fn live_tasks() -> HashSet<String> {
+    let mut live = SERVER_DRIVEN.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    live.extend(SUBTASKS.lock().unwrap_or_else(|p| p.into_inner()).iter().cloned());
+    live
+}
 
 // ---------------------------------------------------------------- model
 
@@ -261,14 +290,14 @@ pub fn record_step(conn: &mut Connection, s: &StepRecord) -> rusqlite::Result<St
     let changed = match &existing {
         None => {
             tx.execute(
-                "INSERT INTO computer_agent_runs (run_id, owner, computer_id, computer_name, target, bot_id, agent_name, session_id, thread_id, project_id, app, status, step_count, step, frame_step_id, started_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'working', 1, ?12, ?13, ?14, ?14)",
+                "INSERT INTO computer_agent_runs (run_id, owner, computer_id, computer_name, target, bot_id, agent_name, session_id, thread_id, project_id, app, status, step_count, step, frame_step_id, started_at, updated_at, driver)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'working', 1, ?12, ?13, ?14, ?14, 'client')",
                 params![s.run_id, s.owner, s.computer_id, s.computer_name, s.target, s.bot_id, s.agent_name, s.session_id, s.thread_id, s.project_id, s.app, s.step, s.frame_step_id, at],
             )?;
             true
         }
         Some((owner, ..)) if owner != &s.owner => return Ok(StepOutcome::Ignored),
-        Some((_, _, Some(_), reason)) if reason.as_deref() != Some(IDLE_REASON) => return Ok(StepOutcome::Ignored),
+        Some((_, _, Some(_), reason)) if !matches!(reason.as_deref(), Some(IDLE_REASON | RESTART_REASON)) => return Ok(StepOutcome::Ignored),
         Some((_, status, ended_at, _)) => {
             tx.execute(
                 "UPDATE computer_agent_runs SET
@@ -281,6 +310,7 @@ pub fn record_step(conn: &mut Connection, s: &StepRecord) -> rusqlite::Result<St
                     thread_id = COALESCE(?8, thread_id),
                     project_id = COALESCE(?9, project_id),
                     app = COALESCE(?10, app),
+                    driver = CASE WHEN ended_at IS NOT NULL AND stop_reason = 'api_restart' THEN 'client' ELSE COALESCE(driver, 'client') END,
                     status = 'working', stop_reason = NULL, ended_at = NULL,
                     step_count = step_count + 1,
                     step = COALESCE(?11, step),
@@ -297,8 +327,9 @@ pub fn record_step(conn: &mut Connection, s: &StepRecord) -> rusqlite::Result<St
     Ok(StepOutcome::Recorded { run, changed })
 }
 
-/// A run the server starts itself (`aci_routes::start_run`). A run id that
-/// already exists is left alone.
+/// A run the server starts itself (`aci_routes::start_run`), stored with
+/// `driver = 'server'`. A run id that already exists is left alone, except
+/// that a live one of the same owner becomes server-driven.
 #[derive(Debug, Clone, Default)]
 pub struct NewRun {
     pub run_id: String,
@@ -314,11 +345,16 @@ pub struct NewRun {
 pub fn insert_run(conn: &Connection, n: &NewRun) -> rusqlite::Result<Option<AgentRun>> {
     let at = now();
     let added = conn.execute(
-        "INSERT INTO computer_agent_runs (run_id, owner, computer_id, computer_name, target, bot_id, thread_id, status, step_count, step, started_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'working', 0, ?8, ?9, ?9) ON CONFLICT(run_id) DO NOTHING",
+        "INSERT INTO computer_agent_runs (run_id, owner, computer_id, computer_name, target, bot_id, thread_id, status, step_count, step, started_at, updated_at, driver)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'working', 0, ?8, ?9, ?9, 'server') ON CONFLICT(run_id) DO NOTHING",
         params![n.run_id, n.owner, n.computer_id, n.computer_name, n.target, n.bot_id, n.thread_id, n.step, at],
     )?;
     if added == 0 {
+        // The row is left alone, but the server drives the run from now on.
+        conn.execute(
+            "UPDATE computer_agent_runs SET driver = 'server' WHERE run_id = ?1 AND owner = ?2 AND ended_at IS NULL",
+            params![n.run_id, n.owner],
+        )?;
         return Ok(None);
     }
     get_run(conn, &n.owner, &n.run_id)
@@ -354,20 +390,21 @@ pub fn end_run(conn: &Connection, owner: &str, run_id: &str, status: &str, reaso
     get_run(conn, owner, run_id)
 }
 
-/// End every live run that has gone quiet (see the module doc). Returns the
-/// ended rows, every owner's.
-pub fn sweep_idle(conn: &Connection, exempt: &HashSet<String>) -> rusqlite::Result<Vec<AgentRun>> {
+/// End every live client-driven run that has gone quiet (see the module
+/// doc); a `driver = 'server'` row is never swept. Returns the ended rows,
+/// every owner's.
+pub fn sweep_idle(conn: &Connection) -> rusqlite::Result<Vec<AgentRun>> {
     let (idle, waiting) = (ago(IDLE_TTL_SECS), ago(WAITING_TTL_SECS));
     let stale: Vec<(String, String)> = conn
         .prepare(
-            "SELECT run_id, owner FROM computer_agent_runs WHERE ended_at IS NULL AND (
+            "SELECT run_id, owner FROM computer_agent_runs WHERE ended_at IS NULL AND (driver IS NULL OR driver != 'server') AND (
                 (status = 'working' AND updated_at < ?1) OR (status IN ('needs_you', 'paused') AND updated_at < ?2))
              LIMIT 500",
         )?
         .query_map(params![idle, waiting], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut ended = Vec::new();
-    for (run_id, owner) in stale.into_iter().filter(|(r, _)| !exempt.contains(r)) {
+    for (run_id, owner) in stale {
         if let Some(run) = end_run(conn, &owner, &run_id, "done", Some(IDLE_REASON))? {
             ended.push(run);
         }
@@ -623,32 +660,271 @@ pub(crate) async fn on_run_ended(db: &DbHandle, owner: &str, run_id: &str, statu
     }
 }
 
+// ---------------------------------------------------------------- subtasks
+
+/// Mask text that leaves the server in an event: vault secrets and
+/// key-shaped strings, then the goal masking (`key=value` credentials) every
+/// logged goal and safety event gets (`aci_safety::mask_sensitive_data`).
+pub(crate) fn mask_text(text: &str, secrets: &[String]) -> String {
+    let mut spans = crate::computer_safety::find_pii(text, &["secret"], secrets);
+    spans.sort_by_key(|s| s.0);
+    let (mut out, mut at) = (String::with_capacity(text.len()), 0);
+    for (s, e, _) in spans {
+        let s = s.max(at);
+        if e <= s {
+            continue;
+        }
+        out.push_str(&text[at..s]);
+        out.push_str("[secret redacted]");
+        at = e;
+    }
+    out.push_str(&text[at..]);
+    crate::aci_safety::mask_sensitive_data(&out)
+}
+
+/// A subtask child run as it starts. `goal` is raw; it is masked here.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NewSubtask {
+    pub run_id: String,
+    pub parent_run_id: String,
+    pub owner: String,
+    pub computer_id: Option<String>,
+    pub computer_name: Option<String>,
+    pub target: String,
+    pub bot_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub goal: String,
+    /// The loop's steps run under the parent's run id (a single
+    /// `run_subtask` / `run_skill`), so this row counts them itself.
+    pub count_steps: bool,
+}
+
+/// Write (or restart) a child row: `parent_run_id` set, server-driven, live,
+/// its step the masked goal. A run id another owner holds is left alone
+/// (`None`). A `run_parallel` child id (`<parent>:s1`) repeats across fan-outs
+/// of one parent, so an existing row of the same owner starts over.
+pub(crate) fn insert_subtask(conn: &Connection, n: &NewSubtask, goal: &str) -> rusqlite::Result<Option<AgentRun>> {
+    let at = now();
+    conn.execute(
+        "INSERT INTO computer_agent_runs (run_id, owner, computer_id, computer_name, target, bot_id, agent_name, parent_run_id, status, step_count, step, started_at, updated_at, driver)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'working', 0, ?9, ?10, ?10, 'server')
+         ON CONFLICT(run_id) DO UPDATE SET
+            computer_id = excluded.computer_id, computer_name = excluded.computer_name, target = excluded.target,
+            bot_id = excluded.bot_id, agent_name = excluded.agent_name, parent_run_id = excluded.parent_run_id,
+            status = 'working', stop_reason = NULL, ended_at = NULL, step_count = 0, step = excluded.step,
+            frame_step_id = NULL, started_at = excluded.started_at, updated_at = excluded.updated_at, driver = 'server'
+         WHERE computer_agent_runs.owner = excluded.owner",
+        params![n.run_id, n.owner, n.computer_id, n.computer_name, n.target, n.bot_id, n.agent_name, n.parent_run_id, clip(Some(goal), 120), at],
+    )?;
+    get_run(conn, &n.owner, &n.run_id)
+}
+
+/// Count one step on a child row whose steps run under its parent's run id
+/// (a single `run_subtask` / `run_skill`). `None` when the row is ended.
+fn count_subtask_step(conn: &Connection, owner: &str, run_id: &str, step: &str) -> rusqlite::Result<Option<AgentRun>> {
+    let n = conn.execute(
+        "UPDATE computer_agent_runs SET step_count = step_count + 1, step = ?3, updated_at = ?4 WHERE run_id = ?1 AND owner = ?2 AND ended_at IS NULL",
+        params![run_id, owner, step, now()],
+    )?;
+    if n == 0 {
+        return Ok(None);
+    }
+    get_run(conn, owner, run_id)
+}
+
+/// How a subtask body's `status` ends its child row: `(row status, stop_reason)`.
+/// A loop that handed the goal back to the planner (escalated, use_api,
+/// needs_confirmation) ran as asked: `done` with that reason.
+pub(crate) fn subtask_end(status: &str) -> (&'static str, Option<&'static str>) {
+    match status {
+        "done" => ("done", None),
+        "escalated" => ("done", Some("escalated")),
+        "use_api" => ("done", Some("use_api")),
+        "needs_confirmation" => ("done", Some("needs_confirmation")),
+        "stopped" => ("stopped", Some("stopped")),
+        "paused" => ("stopped", Some("paused")),
+        "denied" => ("failed", Some("denied")),
+        _ => ("failed", Some("error")),
+    }
+}
+
+/// The one-line summary a `finished` event carries for a subtask body (or
+/// the driver error that ended it), before masking.
+pub(crate) fn subtask_summary(out: Result<&Value, &str>) -> String {
+    let body = match out {
+        Ok(b) => b,
+        Err(e) => return format!("Failed: {e}"),
+    };
+    let status = body.get("status").and_then(Value::as_str).unwrap_or("failed");
+    let actions = body.get("actions").and_then(Value::as_u64).unwrap_or(0);
+    let acts = if actions == 1 { "1 action".to_string() } else { format!("{actions} actions") };
+    let head = match status {
+        "done" => format!("Done in {acts}"),
+        "escalated" => format!("Handed back to the planner after {acts}"),
+        "use_api" => "Handed to an API call; the screen is untouched".to_string(),
+        "needs_confirmation" => format!("Waiting for the person to confirm a step, after {acts}"),
+        "paused" => format!("Paused after {acts}"),
+        "stopped" => format!("Stopped after {acts}"),
+        "denied" => format!("A step was not allowed, after {acts}"),
+        other => format!("Ended {other} after {acts}"),
+    };
+    match body.get("reason").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) => format!("{head}: {r}"),
+        None => format!("{head}."),
+    }
+}
+
+/// One live subtask child run: sends its `computer.subtask` events and ends
+/// its row. Dropped without [`SubtaskRun::finished`] (the call's future was
+/// cancelled), it ends the row as `failed` (`cancelled`).
+pub(crate) struct SubtaskRun {
+    db: DbHandle,
+    owner: String,
+    run_id: String,
+    parent_run_id: String,
+    goal: String,
+    secrets: Vec<String>,
+    /// The child's steps run under the parent's run id, so `on_step` does not
+    /// count them on this row: [`SubtaskRun::step`] does.
+    count_steps: bool,
+    ended: bool,
+}
+
+impl SubtaskRun {
+    fn event(&self, phase: &str, message: Option<&str>) {
+        let mut data = json!({ "phase": phase, "run_id": self.run_id, "parent_run_id": self.parent_run_id, "goal": self.goal });
+        if let Some(m) = message {
+            data["message"] = json!(m);
+        }
+        publish(&self.owner, "computer.subtask", data);
+    }
+
+    /// One step of the loop ran. `message` is plain server text (what kind of
+    /// step), never screen or model text.
+    pub(crate) async fn step(&self, message: &str) {
+        if self.count_steps {
+            let (db, o, r, m) = (self.db.clone(), self.owner.clone(), self.run_id.clone(), message.to_string());
+            match tokio::task::spawn_blocking(move || count_subtask_step(&db.connect()?, &o, &r, &m)).await {
+                Ok(Ok(_)) => {}
+                other => tracing::warn!(run_id = %self.run_id, ?other, "subtask step not counted"),
+            }
+        }
+        self.event("step", Some(message));
+    }
+
+    /// The child run was stopped on its own (`/computer-agents/<child>/stop`):
+    /// a single subtask's steps run under its parent's run id, so the
+    /// breaker gate on those steps does not see it.
+    pub(crate) async fn stopped(&self) -> bool {
+        let (db, o, r) = (self.db.clone(), self.owner.clone(), self.run_id.clone());
+        matches!(
+            tokio::task::spawn_blocking(move || get_run(&db.connect()?, &o, &r)).await,
+            Ok(Ok(Some(run))) if run.status == "stopped"
+        )
+    }
+
+    /// The loop ended: end the row with [`subtask_end`] (a row a stop already
+    /// ended stays as the stop left it) and send `finished` with the masked
+    /// summary.
+    pub(crate) async fn finished(mut self, out: Result<&Value, &str>) {
+        self.ended = true;
+        let status = match out {
+            Ok(b) => b.get("status").and_then(Value::as_str).unwrap_or("failed").to_string(),
+            Err(_) => "failed".to_string(),
+        };
+        let summary = mask_text(&subtask_summary(out), &self.secrets).chars().take(400).collect::<String>();
+        self.end(&status).await;
+        self.event("finished", Some(&summary));
+    }
+
+    async fn end(&self, status: &str) {
+        SUBTASKS.lock().unwrap_or_else(|p| p.into_inner()).remove(&self.run_id);
+        let (row_status, reason) = subtask_end(status);
+        let (db, o, r) = (self.db.clone(), self.owner.clone(), self.run_id.clone());
+        match tokio::task::spawn_blocking(move || end_run(&db.connect()?, &o, &r, row_status, reason)).await {
+            Ok(Ok(Some(run))) => publish_ended(&run),
+            Ok(Ok(None)) => {}
+            other => tracing::warn!(run_id = %self.run_id, ?other, "subtask row not ended"),
+        }
+    }
+}
+
+impl Drop for SubtaskRun {
+    fn drop(&mut self) {
+        if self.ended {
+            return;
+        }
+        SUBTASKS.lock().unwrap_or_else(|p| p.into_inner()).remove(&self.run_id);
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let me = SubtaskRun {
+            db: self.db.clone(),
+            owner: self.owner.clone(),
+            run_id: self.run_id.clone(),
+            parent_run_id: self.parent_run_id.clone(),
+            goal: self.goal.clone(),
+            secrets: Vec::new(),
+            count_steps: false,
+            ended: true,
+        };
+        rt.spawn(async move {
+            me.end("cancelled").await;
+            me.event("finished", Some("Cancelled: the call that ran the subtask ended."));
+        });
+    }
+}
+
+/// A subtask loop starts a child run: write the row (`parent_run_id` set),
+/// send `agent.upserted` and `computer.subtask` `started`.
+pub(crate) async fn subtask_started(db: &DbHandle, n: NewSubtask) -> SubtaskRun {
+    let secrets: Vec<String> = crate::aci_credentials::CREDENTIALS.screening_secrets(&n.owner).into_iter().map(|(_, v, _)| v).collect();
+    let goal = mask_text(&n.goal, &secrets).chars().take(LINK_MAX).collect::<String>();
+    SUBTASKS.lock().unwrap_or_else(|p| p.into_inner()).insert(n.run_id.clone());
+    let sub = SubtaskRun {
+        db: db.clone(),
+        owner: n.owner.clone(),
+        run_id: n.run_id.clone(),
+        parent_run_id: n.parent_run_id.clone(),
+        goal: goal.clone(),
+        secrets,
+        count_steps: n.count_steps,
+        ended: false,
+    };
+    let (db, g) = (db.clone(), goal);
+    match tokio::task::spawn_blocking(move || insert_subtask(&db.connect()?, &n, &g)).await {
+        Ok(Ok(Some(run))) => publish_upserted(&run),
+        Ok(Ok(None)) => {}
+        other => tracing::warn!(run_id = %sub.run_id, ?other, "subtask row could not be written"),
+    }
+    sub.event("started", None);
+    sub
+}
+
 /// Run [`sweep_idle`] and send `agent.ended` for each run it ended.
 pub async fn sweep_and_publish(db: &DbHandle) {
-    let exempt = SERVER_DRIVEN.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let db = db.clone();
-    match tokio::task::spawn_blocking(move || sweep_idle(&db.connect()?, &exempt)).await {
+    match tokio::task::spawn_blocking(move || sweep_idle(&db.connect()?)).await {
         Ok(Ok(ended)) => ended.iter().for_each(publish_ended),
         other => tracing::warn!(?other, "computer agent idle sweep failed"),
     }
 }
 
-/// At start: a live phone web run (`target = 'phone'`) was driven by a task
-/// of the API process that is gone, so it ends as `failed` (`api_restart`)
-/// instead of waiting out the idle sweep as `done`. Returns the ended rows.
+/// At start: a live server-driven run (`driver = 'server'`, or a phone row
+/// from before V321) whose task is not alive in this process (`live`) was
+/// driven by a task of the API process that is gone (ACU watcher, phone web,
+/// subtask loop), so it ends as `failed` ([`RESTART_REASON`]) instead of
+/// staying open forever. Returns the ended rows.
 ///
-/// ACU runs keep running in the ACU process and call the toolset again with
-/// their run id; their row is not told apart from a client-driven one, so
-/// they still take the idle path (ended `done`/`idle` after 120 s of quiet,
-/// back to `working` on their next call).
-pub fn end_orphaned_after_restart(conn: &Connection) -> rusqlite::Result<Vec<AgentRun>> {
+/// An ACU run keeps running in the ACU process; if it calls the toolset
+/// again with its run id, [`record_step`] brings the row back as
+/// client-driven, so the idle sweep ends it when it goes quiet.
+pub fn end_orphaned_after_restart(conn: &Connection, live: &HashSet<String>) -> rusqlite::Result<Vec<AgentRun>> {
     let orphans: Vec<(String, String)> = conn
-        .prepare("SELECT run_id, owner FROM computer_agent_runs WHERE ended_at IS NULL AND target = 'phone' LIMIT 500")?
+        .prepare("SELECT run_id, owner FROM computer_agent_runs WHERE ended_at IS NULL AND (driver = 'server' OR (driver IS NULL AND target = 'phone')) LIMIT 500")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut ended = Vec::new();
-    for (run_id, owner) in orphans {
-        if let Some(run) = end_run(conn, &owner, &run_id, "failed", Some("api_restart"))? {
+    for (run_id, owner) in orphans.into_iter().filter(|(r, _)| !live.contains(r)) {
+        if let Some(run) = end_run(conn, &owner, &run_id, "failed", Some(RESTART_REASON))? {
             ended.push(run);
         }
     }
@@ -660,7 +936,8 @@ pub fn end_orphaned_after_restart(conn: &Connection) -> rusqlite::Result<Vec<Age
 pub fn spawn_idle_sweeper(state: Arc<AppState>, mut shutdown: tokio::sync::broadcast::Receiver<()>) {
     tokio::spawn(async move {
         let db = state.db.clone();
-        match tokio::task::spawn_blocking(move || end_orphaned_after_restart(&db.connect()?)).await {
+        let live = live_tasks();
+        match tokio::task::spawn_blocking(move || end_orphaned_after_restart(&db.connect()?, &live)).await {
             Ok(Ok(ended)) => ended.iter().for_each(publish_ended),
             other => tracing::warn!(?other, "computer agent restart cleanup failed"),
         }
@@ -1329,8 +1606,8 @@ mod computer_agents_tests {
         step(&st, "user-a", "navigate", "run-s", "Opening", None).await;
         let conn = st.db.connect().unwrap();
         conn.execute("UPDATE computer_agent_runs SET updated_at = ?1", params![ago(IDLE_TTL_SECS + 5)]).unwrap();
-        let exempt: HashSet<String> = ["run-s".to_string()].into();
-        let ended = sweep_idle(&conn, &exempt).unwrap();
+        conn.execute("UPDATE computer_agent_runs SET driver = 'server' WHERE run_id = 'run-s'", []).unwrap();
+        let ended = sweep_idle(&conn).unwrap();
         assert_eq!(ended.iter().map(|r| r.run_id.as_str()).collect::<Vec<_>>(), vec!["run-q"]);
         let q = get_run(&conn, "user-a", "run-q").unwrap().unwrap();
         assert_eq!((q.status.as_str(), q.stop_reason.as_deref()), ("done", Some(IDLE_REASON)));
@@ -1343,5 +1620,61 @@ mod computer_agents_tests {
         end_run(&conn, "user-a", "run-q", "done", Some("finished")).unwrap();
         step(&st, "user-a", "left_click", "run-q", "Late", None).await;
         assert_eq!(get_run(&conn, "user-a", "run-q").unwrap().unwrap().step_count, 2);
+    }
+
+    /// Plan step B4: a subtask child row has `parent_run_id`; a server-driven
+    /// row (an ACU run, a subtask child) survives the idle sweep that ends a
+    /// quiet client run; after a restart (nothing alive in memory) both end
+    /// `failed` / `api_restart`; an ACU run that calls again comes back as
+    /// client-driven; a stop of the parent stops a live child.
+    #[tokio::test]
+    async fn computer_subtask_events_server_rows_survive_sweep_and_end_on_restart() {
+        let st = setup("subrestart").await;
+        let sub = |id: &str, parent: &str| NewSubtask {
+            run_id: id.into(),
+            parent_run_id: parent.into(),
+            owner: "user-a".into(),
+            computer_id: Some("computer-1".into()),
+            target: "this_device".into(),
+            goal: "Fill the form".into(),
+            ..Default::default()
+        };
+        let child = subtask_started(&st.db, sub("par-1:s1", "par-1")).await;
+        on_run_started(&st.db, NewRun { run_id: "acu-restart-1".into(), owner: "user-a".into(), target: "browser".into(), ..Default::default() }).await;
+        step(&st, "user-a", "navigate", "client-1", "Opening", None).await;
+        let conn = st.db.connect().unwrap();
+        let row = get_run(&conn, "user-a", "par-1:s1").unwrap().expect("child row");
+        assert_eq!((row.parent_run_id.as_deref(), row.status.as_str(), row.step.as_deref()), (Some("par-1"), "working", Some("Fill the form")));
+
+        conn.execute("UPDATE computer_agent_runs SET updated_at = ?1", params![ago(IDLE_TTL_SECS + 5)]).unwrap();
+        let swept = sweep_idle(&conn).unwrap();
+        assert_eq!(swept.iter().map(|r| r.run_id.as_str()).collect::<Vec<_>>(), vec!["client-1"]);
+        assert!(get_run(&conn, "user-a", "par-1:s1").unwrap().unwrap().is_live());
+        assert!(get_run(&conn, "user-a", "acu-restart-1").unwrap().unwrap().is_live());
+
+        // A simulated restart: no task of the new process is alive.
+        let mut ended: Vec<String> = end_orphaned_after_restart(&conn, &HashSet::new()).unwrap().into_iter().map(|r| r.run_id).collect();
+        ended.sort();
+        assert_eq!(ended, vec!["acu-restart-1".to_string(), "par-1:s1".to_string()]);
+        for id in ["acu-restart-1", "par-1:s1"] {
+            let r = get_run(&conn, "user-a", id).unwrap().unwrap();
+            assert_eq!((r.status.as_str(), r.stop_reason.as_deref()), ("failed", Some(RESTART_REASON)), "{id}");
+        }
+        // The ACU process still runs it: its next call brings the row back,
+        // now swept like any client run.
+        step(&st, "user-a", "navigate", "acu-restart-1", "Still going", None).await;
+        assert!(get_run(&conn, "user-a", "acu-restart-1").unwrap().unwrap().is_live());
+        let driver: String = conn.query_row("SELECT driver FROM computer_agent_runs WHERE run_id = 'acu-restart-1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(driver, DRIVER_CLIENT);
+        drop(child);
+
+        // A stop of the parent stops its live child.
+        let kid = subtask_started(&st.db, sub("par-2:s1", "par-2")).await;
+        step(&st, "user-a", "navigate", "par-2", "Fanning out", None).await;
+        let out = stop_run(&st, "user-a", "par-2", None, &crate::computer_breaker::Actor::new("person")).await.unwrap();
+        assert_eq!(out.status, "stopped");
+        assert_eq!(get_run(&conn, "user-a", "par-2:s1").unwrap().unwrap().status, "stopped");
+        kid.finished(Ok(&json!({ "status": "stopped", "actions": 0 }))).await;
+        assert_eq!(get_run(&conn, "user-a", "par-2:s1").unwrap().unwrap().status, "stopped");
     }
 }
