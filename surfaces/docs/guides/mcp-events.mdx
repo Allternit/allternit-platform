@@ -21,6 +21,9 @@ Both advertise `"events": { "listChanged": false }` in `server/discover`. The ed
 | `approval.requested` | An agent is waiting for you to approve an action. | `bot_id`, `thread_id` |
 | `approval.resolved` | An approval was granted or denied. | `bot_id`, `thread_id` |
 | `agent.run.completed` | An agent run finished. | `bot_id` |
+| `routine.failed` | A routine run failed. `data` has `routineId`, `title`, `trigger`, `error`, `durationMs`. | `bot_id` |
+| `routine.paused` | A routine was paused after repeated failures. `data` has `routineId`, `title`, `consecutiveFailures`, `reason`. | `bot_id` |
+| `computer.alert` | A computer crossed one of your alert rules (offline, high CPU, full disk). `data` has `computerId`, `rule`, `value`. | `computerId` |
 | `thread.needs_user` | A bot's thread needs you (a question, a held email, a blocked task). | `bot_id`, `thread_id` |
 | `message.received` | A new inbound message on one of your bots' channels. | `bot_id`, `thread_id`, `channel` |
 | `call.ended` | A phone or in-app call with a bot ended. | `bot_id` |
