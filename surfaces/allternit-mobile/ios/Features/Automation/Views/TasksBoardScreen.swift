@@ -230,11 +230,10 @@ struct TasksBoardScreen: View {
             if card.isBlocked {
                 BlockedBadge(text: card.blockedLabel)
             }
-            let actions = cardActions(card)
-            if !actions.isEmpty {
+            if hasActions(card) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { actions }
-                    VStack(alignment: .leading, spacing: 2) { actions }
+                    HStack(spacing: 6) { cardActions(card) }
+                    VStack(alignment: .leading, spacing: 2) { cardActions(card) }
                 }
             }
         }
@@ -243,6 +242,12 @@ struct TasksBoardScreen: View {
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))
         .accessibilityElement(children: .contain)
+    }
+
+    private func hasActions(_ card: TaskBoardCard) -> Bool {
+        card.runtimeSessionId != nil
+            || (viewerIsOwner && card.chain != nil)
+            || (viewerIsOwner && card.column == .inReview && card.status != "failed")
     }
 
     /// Open live card, Pause chain / Resume, Mark done. Pause, Resume and Mark done are the owner's tap only.
