@@ -1031,7 +1031,7 @@ struct SettingsView: View {
             Button("Open Agent Hub") {
                 dismiss()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    modeStore.selectBarItem(.agents)
+                    modeStore.openBotsRail()
                 }
             }
             .buttonStyle(SettingsQuietButtonStyle())

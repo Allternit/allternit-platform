@@ -201,7 +201,7 @@ struct InfrastructureSettingsView: View {
     private var agentsSection: some View {
         Section {
             Button(action: {
-                modeStore.selectBarItem(.agents)
+                modeStore.openBotsRail()
             }) {
                 HStack {
                     Text("agent | bot hub")

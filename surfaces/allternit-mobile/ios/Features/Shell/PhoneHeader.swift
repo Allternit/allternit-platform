@@ -252,8 +252,10 @@ enum PhonePage: String, CaseIterable {
     /// are actions there; R75 Q4 D).
     static func pages(for mode: ShellMode) -> [PhonePage] {
         switch mode {
-        case .home: return [.chat, .projects, .artifacts, .automation, .catalog, .phones, .meetings]
-        case .code: return [.codeHome, .projects, .artifacts, .automation]
+        // Home and Code list only their own home row, then More (ACI holds every
+        // view; Shell IA 12-04 "Pages menu"). The ACI-view cases stay for ACI's own pages.
+        case .home: return [.chat]
+        case .code: return [.codeHome]
         case .aci: return [.computers, .extensions, .teach]
         case .bots: return [] // the Bots rail's scope, not a mode
         }
@@ -319,7 +321,7 @@ struct PhonePagesButton: View {
         .sheet(isPresented: $isPhonesPresented) {
             PhonesSheet { botId in
                 BotModeStore.shared.pendingOpenPhoneBotId = botId
-                modeStore.selectBarItem(.agents)
+                modeStore.openBotsRail()
             }
         }
     }
@@ -331,6 +333,22 @@ struct PhonePagesButton: View {
                 Button { pick(page) } label: { pageRow(page) }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(shown == page ? .isSelected : [])
+            }
+            if mode == .home || mode == .code {
+                Button { pickMore() } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "ellipsis").font(.system(size: 15)).frame(width: 22)
+                        Text("More").font(.system(size: 15))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundColor(Color("TextPrimary"))
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens ACI, where every view lives")
+                .accessibilityIdentifier("pagesMore")
             }
             if !actions.isEmpty {
                 if !PhonePage.pages(for: mode).isEmpty { Divider().padding(.vertical, 4) }
@@ -421,6 +439,17 @@ struct PhonePagesButton: View {
         }
     }
 
+    /// More: the same action as the drawer's More row, opens ACI.
+    private func pickMore() {
+        Haptics.light()
+        open = false
+        let store = modeStore
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(320))
+            store.selectBarItem(.aci)
+        }
+    }
+
     private func run(_ action: PhonePageAction) {
         Haptics.light()
         open = false
@@ -439,7 +468,7 @@ struct PhonePagesButton: View {
         }
         switch page {
         case .chat: store.selectBarItem(.chats)
-        case .botsHome: store.selectBarItem(.agents)
+        case .botsHome: store.openBotsRail()
         case .codeHome: store.selectBarItem(.code)
         case .aciHome: aci(.agent)
         case .projects: store.selectBarItem(.projects)
