@@ -10,7 +10,10 @@
  * knows (NotFound or Unsupported, either dialect) goes `lapsed`: it is not
  * polled again until the user re-creates it.
  *
- * Push (`events/stream`) is N/A in a terminal; poll only.
+ * Servers that offer `events/stream` are streamed (SSE notifications: active,
+ * event, heartbeat, error, terminated). A silent stream (no heartbeat for twice
+ * the advertised interval) is dropped and reconnected from the stored cursor; a
+ * stream that fails before `active` marks the watch poll-only for this session.
  *
  * The wire types mirror `@allternit/mcp-events` (EventEnvelope, error codes).
  * gizzi-code does not depend on that package yet, so they are restated here
@@ -49,7 +52,13 @@ export interface EventsPollResult {
 /** The part of the SDK client this needs (the real Client satisfies it). */
 export interface EventsClient {
   request(req: { method: string; params?: Record<string, unknown> }, resultSchema: any, options?: any): Promise<any>
+  /** Present when the transport can deliver notifications: enables `events/stream`. Returns an unsubscribe. */
+  onNotification?(method: string, handler: (params: any) => void): () => void
 }
+
+const STREAM_NOTIFICATIONS = ["active", "event", "heartbeat", "error", "terminated"] as const
+const DEFAULT_HEARTBEAT_MS = 30_000
+const STREAM_RECONNECT_MS = 2_000
 
 export type WatchState = "active" | "paused" | "lapsed"
 export type WatchStateReason = "budget" | "lapsed" | "stopped"
@@ -90,6 +99,16 @@ export interface ListenerOptions {
   /** Passed to `request` as the result schema (zod passthrough in production). */
   resultSchema?: unknown
   onError?: (watch: Watch, message: string) => void
+}
+
+/** Reads the watch file without a running listener (the CLI and the TUI row use this). */
+export async function readWatches(file: string): Promise<Watch[]> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(file, "utf8")) as FileShape
+    return parsed?.version === 1 && parsed.watches ? Object.values(parsed.watches) : []
+  } catch {
+    return []
+  }
 }
 
 export function utcDay(d: Date): string {
@@ -137,6 +156,9 @@ export class EventsListener {
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private running = false
   private busy = new Set<string>()
+  private streams = new Map<string, AbortController>()
+  private noStream = new Set<string>()
+  private ingestChain = new Map<string, Promise<unknown>>()
 
   constructor(private readonly opts: ListenerOptions) {}
 
@@ -197,6 +219,7 @@ export class EventsListener {
     const watch = this.data.watches[id]
     if (!watch) return false
     this.clearTimer(id)
+    this.streams.get(id)?.abort()
     delete this.data.watches[id]
     await this.save()
     return true
@@ -212,6 +235,31 @@ export class EventsListener {
   shutdown() {
     this.running = false
     for (const id of [...this.timers.keys()]) this.clearTimer(id)
+    for (const ac of this.streams.values()) ac.abort()
+  }
+
+  /**
+   * Re-reads the file so a watch added or stopped by `gizzi mcp events` in another
+   * process takes effect in this session. In-memory state wins for watches that
+   * are already running (they hold the live cursor).
+   */
+  async sync() {
+    if (!this.loaded) return this.load()
+    const disk = await readWatches(this.opts.file)
+    const ids = new Set(disk.map((w) => w.id))
+    for (const id of Object.keys(this.data.watches)) {
+      if (!ids.has(id)) {
+        this.clearTimer(id)
+        this.streams.get(id)?.abort()
+        delete this.data.watches[id]
+      }
+    }
+    for (const w of disk) {
+      if (!this.data.watches[w.id]) {
+        this.data.watches[w.id] = w
+        if (this.running && w.state === "active") this.schedule(w, 0)
+      }
+    }
   }
 
   private clearTimer(id: string) {
@@ -224,13 +272,83 @@ export class EventsListener {
     this.clearTimer(watch.id)
     if (!this.running) return
     const t = setTimeout(() => {
-      void this.pollOnce(watch.id).then((next) => {
+      void this.tick(watch.id).then((next) => {
         const current = this.data.watches[watch.id]
         if (current && current.state === "active") this.schedule(current, next)
       })
     }, ms)
     if (typeof t === "object" && "unref" in t) (t as { unref(): void }).unref()
     this.timers.set(watch.id, t)
+  }
+
+  /** One turn of a watch's loop: a stream connection when the server offers one, else one poll. */
+  private async tick(id: string): Promise<number> {
+    const watch = this.data.watches[id]
+    if (!watch || watch.state !== "active") return DEFAULT_POLL_MS
+    if (!this.noStream.has(id) && !this.streams.has(id)) {
+      const client = (await this.opts.clients())[watch.server]
+      if (client?.onNotification) return this.streamOnce(watch, client)
+    }
+    return this.pollOnce(id)
+  }
+
+  /** One stream connection, from the stored cursor. Resolves when it ends; the caller reconnects. */
+  private async streamOnce(watch: Watch, client: EventsClient): Promise<number> {
+    const ac = new AbortController()
+    this.streams.set(watch.id, ac)
+    let activated = false
+    let heartbeatMs = DEFAULT_HEARTBEAT_MS
+    let lastBeat = Date.now()
+    const unsubs = STREAM_NOTIFICATIONS.map((kind) =>
+      client.onNotification!(`notifications/events/${kind}`, (params: any) => {
+        lastBeat = Date.now()
+        if (kind === "active") {
+          activated = true
+          if (typeof params?.heartbeatMs === "number") heartbeatMs = params.heartbeatMs
+          if (watch.cursor === null && params?.cursor !== undefined) watch.cursor = params.cursor
+          if (params?.truncated === true) watch.truncated = true
+        } else if (kind === "event" && params?.eventId) {
+          void this.ingest(watch, [params as EventOccurrence])
+        } else if (kind === "error" || kind === "terminated") {
+          ac.abort()
+        }
+      }),
+    )
+    const watchdog = setInterval(() => {
+      if (Date.now() - lastBeat > 2 * heartbeatMs) ac.abort()
+    }, 5_000)
+    if (typeof watchdog === "object" && "unref" in watchdog) (watchdog as { unref(): void }).unref()
+    try {
+      await client.request(
+        { method: "events/stream", params: { name: watch.event, arguments: watch.args ?? {}, cursor: watch.cursor } },
+        this.opts.resultSchema ?? {},
+        { signal: ac.signal },
+      )
+      return STREAM_RECONNECT_MS
+    } catch (err) {
+      if (ac.signal.aborted) return STREAM_RECONNECT_MS
+      const code = errorCode(err)
+      const message = err instanceof Error ? err.message : String(err)
+      watch.lastError = message
+      if (code !== undefined && LAPSE_CODES.has(code)) {
+        watch.state = "lapsed"
+        watch.stateReason = "lapsed"
+        await this.save()
+        this.opts.onError?.(watch, message)
+        return DEFAULT_POLL_MS
+      }
+      // Never reached `active`: this server does not stream. Poll it for the rest of the session.
+      if (!activated) {
+        this.noStream.add(watch.id)
+        return 0
+      }
+      this.opts.onError?.(watch, message)
+      return STREAM_RECONNECT_MS
+    } finally {
+      clearInterval(watchdog)
+      for (const u of unsubs) u()
+      if (this.streams.get(watch.id) === ac) this.streams.delete(watch.id)
+    }
   }
 
   /** One poll for one watch. Returns the delay before the next poll. Exposed for tests and `list`-style refreshes. */
@@ -245,6 +363,51 @@ export class EventsListener {
     } finally {
       this.busy.delete(id)
     }
+  }
+
+  /** Delivers a batch (serialized per watch). Returns true when the budget paused the watch. */
+  private ingest(watch: Watch, incoming: EventOccurrence[]): Promise<boolean> {
+    const run = (this.ingestChain.get(watch.id) ?? Promise.resolve()).then(() => this.ingestNow(watch, incoming))
+    this.ingestChain.set(watch.id, run.catch(() => undefined))
+    return run
+  }
+
+  private async ingestNow(watch: Watch, incoming: EventOccurrence[]): Promise<boolean> {
+    if (watch.state !== "active") return false
+    const today = utcDay(this.now())
+    if (watch.day !== today) {
+      watch.day = today
+      watch.deliveredToday = 0
+    }
+    const events = incoming.filter((e) => e?.eventId && !watch.seen.includes(e.eventId))
+    const room = Math.max(0, watch.perDay - watch.deliveredToday)
+    const take = events.slice(0, room)
+    const dropped = events.length - take.length
+
+    if (take.length > 0) {
+      const lines = take.slice(0, MAX_LINES_PER_DELIVERY).map(eventLine)
+      const text = wrapEvents(watch, lines, take.length - lines.length)
+      await this.opts.deliver(text)
+      watch.deliveredToday += take.length
+      watch.seen = [...watch.seen, ...take.map((e) => e.eventId)].slice(-MAX_SEEN_IDS)
+      watch.lastEventAt = take[take.length - 1].timestamp
+      watch.lastError = undefined
+    }
+
+    if (dropped > 0 || (room === 0 && events.length > 0)) {
+      // Budget reached: pause. The cursor stays where it was, so nothing is skipped silently
+      // beyond today's limit; resuming picks up from here.
+      watch.state = "paused"
+      watch.stateReason = "budget"
+      await this.save()
+      this.streams.get(watch.id)?.abort()
+      return true
+    }
+    // Streamed events carry their own cursor; the poll path sets it from the result.
+    const last = take[take.length - 1]
+    if (last?.cursor != null) watch.cursor = last.cursor
+    if (take.length > 0) await this.save()
+    return false
   }
 
   private async poll(watch: Watch): Promise<number> {
@@ -280,29 +443,7 @@ export class EventsListener {
       return DEFAULT_POLL_MS
     }
 
-    const events = (result.events ?? []).filter((e) => e?.eventId && !watch.seen.includes(e.eventId))
-    const room = Math.max(0, watch.perDay - watch.deliveredToday)
-    const take = events.slice(0, room)
-    const dropped = events.length - take.length
-
-    if (take.length > 0) {
-      const lines = take.slice(0, MAX_LINES_PER_DELIVERY).map(eventLine)
-      const text = wrapEvents(watch, lines, take.length - lines.length)
-      await this.opts.deliver(text)
-      watch.deliveredToday += take.length
-      watch.seen = [...watch.seen, ...take.map((e) => e.eventId)].slice(-MAX_SEEN_IDS)
-      watch.lastEventAt = take[take.length - 1].timestamp
-      watch.lastError = undefined
-    }
-
-    if (dropped > 0 || (room === 0 && events.length > 0)) {
-      // Budget reached: pause. The cursor stays where it was, so nothing is skipped silently
-      // beyond today's limit; resuming (4.6) picks up from here.
-      watch.state = "paused"
-      watch.stateReason = "budget"
-      await this.save()
-      return DEFAULT_POLL_MS
-    }
+    if (await this.ingest(watch, result.events ?? [])) return DEFAULT_POLL_MS
 
     if (result.cursor !== undefined) watch.cursor = result.cursor
     watch.truncated = result.truncated === true ? true : undefined
