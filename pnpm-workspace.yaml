@@ -74,6 +74,11 @@ packages:
   # See surfaces/computer-embed/README.md.
   - '!surfaces/computer-embed'
   - '!surfaces/computer-embed/**'
+  # admin.allternit.com SPA: built on Cloudflare Pages from a bare clone of this repo by
+  # scripts/build-admin-site.sh with `npm ci` from its own package-lock.json, so it must not
+  # need (or join) the root pnpm install. See surfaces/admin.allternit.com/app/package.json.
+  - '!surfaces/admin.allternit.com/app'
+  - '!surfaces/admin.allternit.com/app/**'
   # Motion cloud renderer — runs on the cloud-api host, installed there with
   # `npm ci` from its own package-lock (deploy-contabo.sh). Managed via plain
   # npm, not pnpm; cmd/*/*/* would otherwise pull it in and break the root
