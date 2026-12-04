@@ -35,6 +35,9 @@ curl https://<cloud-api>/api/v1/runtimes
       "plans": ["claude"],
       "more": false,
       "systemLayer": { "via": "append-flag" },
+      "connect": { "kind": "cli", "note": "Runs the claude command on your computer." },
+      "terminal": { "argv": ["claude"], "resume": ["claude", "--resume", "{id}"] },
+      "desktopApp": { "has": true, "name": "Claude desktop (Claude Code tab)", "platforms": ["mac", "win"], "source": "https://code.claude.com/docs", "checked": "2026-12-03" },
       "look": { "default": "terminal", "terminal": { "kind": "tui", "bg": "#1a1918" } },
       "docs": "https://code.claude.com/docs"
     }
@@ -57,11 +60,18 @@ The example is shortened. A real `look` carries the full set of tokens.
 | `more` | `true` puts it under "More" in the picker. |
 | `status` | An optional note to show, such as "API key or Enterprise only". |
 | `systemLayer.via` | How Allternit adds its rules to the runtime's own prompt. It only ever appends. |
-| `look` | Data-only drawing tokens for the runtime's own view (terminal or desktop). Clients draw them; the server never reads them and passes them through unchanged. |
+| `look` | Data-only drawing tokens for the runtime's card (terminal or desktop). Clients draw them; the server never reads them and passes them through unchanged. Banner text uses the slots `{version}`, `{model}`, `{plan}` and `{cwd}`, which the live session fills in; `look.sample` holds example values for the catalog page, which labels them as a sample. `look.default` is `terminal`, `desktop` or `launch` (a runtime with nothing to draw). |
+| `connect` | How the runtime's card connects, used by the runtime card (see [Runtimes as MCP apps](/guides/runtime-views)). `kind` is `cli`, `acp`, `stream`, `app-server`, `gateway`, `mcp`, `launch`, `channel` or `none`. `launch` holds one URL per platform (`mac`, `win`, `web`, `ios`, `android`) for a runtime you open in its own app; `channel` names the chat app it lives in (`via`: `slack`, `teams` or `whatsapp`) with one sentence of `note`. `note` is the sentence the card shows in its connect state. |
+| `terminal` | The real command that runs the CLI in a terminal. `argv` starts it. `resume` (or `null`) starts it again on a saved vendor session, with `{id}` standing in for the vendor session id. Every runtime that has a `tool` has `terminal.argv`. |
+| `desktopApp` | Whether the vendor has a desktop app. `has` is `true`, `false` or `"unverified"`, with the app `name`, its `platforms`, the `source` page and the date `checked`. A runtime whose `has` is `true` and that has a screenshot also has a `look.desktop`. |
 | `liveUi` | Present when the runtime has a web app of its own that can run on your computer. |
 | `legacy` | Older ids that map to this runtime: `harness` and `uhp`. |
 
-Clients ignore fields they do not know, so new fields can be added without a new version.
+Clients ignore fields they do not know, so new fields can be added without a new version. `connect`, `terminal`, `desktopApp` and `look.sample` are optional: an older catalog without them still parses.
+
+The catalog lists 43 runtimes in the next release, including launch-only entries for vendor bots (Grok bot, Muse, Claude Duet, dots, Gemini Spark, Manus, Perplexity Computer). Those have `adapter.kind: "unsupported"` and a `connect.kind` of `launch` or `channel`; Allternit opens or names them and does not drive them.
+
+`GET /api/v1/runtimes` also fills `installed[id].version` from the tool's own `--version` (2 second limit, cached 10 minutes). It was `null` before. The sessions that use these fields are in [Runtime sessions API](/api/runtime-sessions).
 
 ### Caching
 
@@ -278,8 +288,7 @@ A bot's runtime and brain live in the agent's `config` ([Agents API](/api/agents
       "runtime": "claude",
       "access": "plan",
       "autoSwitchedFrom": "codex"
-    },
-    "agentView": { "view": "runtime", "look": "terminal" }
+    }
   }
 }
 ```
@@ -289,7 +298,7 @@ A bot's runtime and brain live in the agent's `config` ([Agents API](/api/agents
 | `botBrain.runtime` | The runtime `id` from the registry. |
 | `botBrain.access` | How this bot pays: `plan`, `key`, `local` or `credits`. |
 | `botBrain.autoSwitchedFrom` | Set when the picker changed the brain because the new runtime could not run the old one. The app shows a one-line note. |
-| `agentView` | Which view the bot opens in: `view` is `allternit`, `runtime` or `split`, and `look` is `terminal` or `desktop`. It is its own key, so saving `botBrain` never resets it. |
+| `agentView` | A setting from the earlier full-screen runtime view. Bot threads no longer use it. The server still accepts and returns it, so older apps keep working. It is its own key, so saving `botBrain` never resets it. |
 | `botKind` | Read only, on `GET /api/v1/agents/:id` and the agent list. `connected` when the bot is run by another company's service (it has a vendor execution binding), otherwise `allternit`. It is computed on every read and never stored. |
 
 The fields `mode`, `harness`, `uhpHarnessId`, `nativeSessionId`, `modelRef` and `effort` are unchanged.
