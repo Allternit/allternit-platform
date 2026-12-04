@@ -252,7 +252,7 @@ export function formatRuntimeCard(session: RuntimeSessionRecord, items?: Runtime
   }
   const pending = pendingApprovals(items)
   if (pending.length) body.push(`Answer it yourself: /runtime respond ${session.id}  (press a number, then y to confirm)`)
-  if (gateway && session.window?.available) body.push(`Live window: ${runtimeCardLink(session.id)}  (opens in Allternit; not drawn here)`)
+  if (gateway && session.window?.available) body.push(`Live window: ${runtimeCardLink(session.id)}  (opens in Allternit; not drawn here)  ·  /runtime card ${session.id}`)
   if (gateway && session.gateway?.guarantee === 'best_effort') body.push('Best effort: read from the vendor page.')
   const age = agoLabel(session.lastActiveAt)
   return [`${session.name} · MCP App · ${session.state}${age ? ` · ${age}` : ''}`, ...body.map(l => `  ${l}`), `  ${keys}`].join('\n')
