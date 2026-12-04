@@ -1025,6 +1025,7 @@
         "allternit/cmd/allternit-api/src/event_notify_prefs.rs",
         "allternit/cmd/allternit-api/src/ledger_signal.rs",
         "allternit/cmd/allternit-api/src/runtime_events.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/allternit_events.rs",
         "allternit/cmd/allternit-api/src/webhook_subscription_routes.rs",
         "allternit-ai/src/lib/app-screens",
         "allternit-ai/src/components/app-screens",
