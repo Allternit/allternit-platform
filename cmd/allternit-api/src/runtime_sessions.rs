@@ -1384,6 +1384,22 @@ async fn events_snapshot(
         Some(child) => crate::runtime_session_items::items_from_messages(&fetch_child_messages(base, child).await),
         None => Vec::new(),
     };
+    // A gateway card: the vendor side comes from the thread's ledger rows
+    // (plan step 7, D7), the user's own messages from the transcript.
+    let gateway = record["driver"] == gateway::DRIVER;
+    let child = if gateway {
+        match (record["gateway"]["vendorBotId"].as_str(), record["gateway"]["threadId"].as_str()) {
+            (Some(bot), Some(thread)) => {
+                let rows = crate::runtime_session_gateway_items::read_ledger_rows(db, bot, thread)
+                    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, "ledger_unreadable", &e))?;
+                let ledger = crate::runtime_session_gateway_items::items_from_rows(&rows, Some(bot));
+                crate::runtime_session_gateway_items::merge_with_transcript(child, ledger)
+            }
+            _ => child,
+        }
+    } else {
+        child
+    };
     let count = child.len() as u64;
     let record = with_record(db, user, id, |_, r| {
         let child_seen = r["childSeen"].as_u64().unwrap_or(0).max(count);
@@ -1396,7 +1412,11 @@ async fn events_snapshot(
     })?;
     let items: Vec<Value> = merged_items(child, &record)
         .into_iter()
-        .filter(|i| i["seq"].as_u64().unwrap_or(0) > since || i["status"] == "running")
+        .filter(|i| {
+            i["seq"].as_u64().unwrap_or(0) > since
+                || i["status"] == "running"
+                || (gateway && crate::runtime_session_gateway_items::needs_resend(i))
+        })
         .collect();
     Ok(json!({
         "seq": seq_of(&record),
