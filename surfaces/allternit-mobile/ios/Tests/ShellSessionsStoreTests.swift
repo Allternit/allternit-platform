@@ -118,3 +118,59 @@ final class ShellIASpecTests: XCTestCase {
                        ["New chat", "New Code session", "New automation task", "New project", "New section"])
     }
 }
+
+/// Shell IA step I1: Bots is a rail, not a mode; a saved Bots mode migrates once.
+final class ShellIABotsRailTests: XCTestCase {
+    func testPickableModesAreHomeCodeACI() {
+        XCTAssertEqual(ShellMode.pickable, [.home, .code, .aci])
+        XCTAssertEqual(ModeHubSpec.modes, [.home, .code, .aci])
+        XCTAssertFalse(ModeHubSpec.sections.contains { $0.mode == .bots })
+    }
+
+    func testMigratedShellMode() {
+        for raw in ["bots", "Bots", "bot"] {
+            let m = AppModeStore.migratedShellMode(raw)
+            XCTAssertEqual(m?.picked, .home, raw)
+            XCTAssertEqual(m?.botsRail, true, raw)
+            XCTAssertEqual(m?.migrated, true, raw)
+        }
+        XCTAssertEqual(AppModeStore.migratedShellMode("code")?.picked, .code)
+        XCTAssertEqual(AppModeStore.migratedShellMode("code")?.migrated, false)
+        XCTAssertNil(AppModeStore.migratedShellMode("nope"))
+    }
+
+    @MainActor
+    func testSavedBotsOpensHomeWithBotsRailAndWritesBack() throws {
+        let suite = "ShellIABotsRailTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("bots", forKey: AppModeStore.shellStorageKey)
+
+        let store = AppModeStore(defaults: defaults)
+        XCTAssertEqual(store.pickedMode, .home)
+        XCTAssertTrue(store.botsRail)
+        XCTAssertEqual(store.shellMode, .bots)
+        XCTAssertEqual(store.activeTab, .agents)
+        XCTAssertEqual(defaults.string(forKey: AppModeStore.shellStorageKey), "home")
+        XCTAssertTrue(defaults.bool(forKey: AppModeStore.botsRailStorageKey))
+    }
+
+    @MainActor
+    func testPickingAModeLeavesTheBotsRail() throws {
+        let suite = "ShellIABotsRailTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("code", forKey: AppModeStore.shellStorageKey)
+
+        let store = AppModeStore(defaults: defaults)
+        store.openBotsRail()
+        XCTAssertEqual(store.shellMode, .bots)
+        XCTAssertEqual(store.pickedMode, .code)
+        store.closeBotsRail()
+        XCTAssertFalse(store.botsRail)
+        XCTAssertEqual(store.shellMode, .code)
+        store.setShellMode(.bots) // legacy pick: Home with the Bots rail
+        XCTAssertEqual(store.pickedMode, .home)
+        XCTAssertTrue(store.botsRail)
+    }
+}
