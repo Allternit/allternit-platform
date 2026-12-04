@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team board</title>
+<style>
+  /* Team board View (MCP App, ui://allternit/team-board.v1.html). One file, no external fetches.
+     Three views of one board: Board columns, Needs you, By bot. Light or dark by host theme.
+     White or graphite with a neutral fill, never tan. No line, border or shadow under the header.
+     Vendor and bot text is only ever set with textContent. */
+  :root {
+    --bg: #18181b; --fg: #e8e8ea; --mu: #9a9aa3; --tint: rgba(255,255,255,.07); --rule: rgba(255,255,255,.2);
+    --ok: #5fb57a; --err: #e85050; --warn: #e0a43c; --pfill: #e8e8ea; --pfg: #18181b;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #ffffff; --fg: #1d1d1f; --mu: #6b6b73; --tint: rgba(0,0,0,.05); --rule: rgba(0,0,0,.16);
+    --ok: #1a7f37; --err: #cf222e; --warn: #9a6700; --pfill: #1d1d1f; --pfg: #ffffff;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: var(--fg); }
+  .card { background: var(--bg); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; }
+  .ttl { font-weight: 650; font-size: 15px; }
+  .ttl .sub { font-weight: 400; color: var(--mu); margin-left: 8px; font-size: 12px; }
+  .tabs { display: inline-flex; gap: 2px; background: var(--tint); border-radius: 9px; padding: 2px; max-width: 100%; }
+  .tab { font: inherit; color: var(--mu); background: transparent; border: 0; border-radius: 7px; padding: 4px 12px; min-height: 28px; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+  .tab[aria-selected="true"] { background: var(--bg); color: var(--fg); font-weight: 600; }
+  .tab .n { font-size: 11px; background: var(--warn); color: var(--bg); border-radius: 999px; padding: 0 6px; min-width: 18px; text-align: center; font-weight: 700; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; align-items: start; }
+  .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .colh { display: flex; align-items: baseline; gap: 6px; color: var(--mu); font-size: 12px; font-weight: 600; padding: 0 2px; }
+  .colh .n { font-weight: 400; }
+  .empty { color: var(--mu); font-size: 12px; padding: 8px 10px; background: var(--tint); border-radius: 10px; opacity: .8; }
+  .t { background: var(--tint); border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .t .tt { font-weight: 550; overflow-wrap: anywhere; }
+  .t.done .tt { color: var(--mu); font-weight: 400; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+  .pill { font-size: 11px; line-height: 1.4; color: var(--mu); background: var(--bg); border-radius: 999px; padding: 1px 8px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .pill.who { color: var(--fg); }
+  .pill.warn { color: var(--warn); font-weight: 600; }
+  .pill.bad { color: var(--err); font-weight: 600; }
+  .pill.ok { color: var(--ok); }
+  .why { font-size: 12px; color: var(--mu); overflow-wrap: anywhere; }
+  .why.bad { color: var(--err); }
+  .btns { display: flex; flex-wrap: wrap; gap: 5px; }
+  .btn { font: inherit; font-size: 12px; color: var(--fg); background: var(--bg); border: 0; border-radius: 7px; padding: 3px 10px; min-height: 28px; cursor: pointer; }
+  .btn:hover:not(:disabled) { filter: brightness(.95); }
+  :root[data-theme="dark"] .btn:hover:not(:disabled) { filter: brightness(1.25); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn.primary { background: var(--pfill); color: var(--pfg); font-weight: 650; }
+  .btn.danger { color: var(--err); }
+  button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  .bots { display: flex; flex-direction: column; gap: 14px; }
+  .bot { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .both { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .both .nm { font-weight: 650; }
+  .both .btn { background: var(--tint); margin-left: auto; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mu); flex: none; }
+  .dot.needs_approval { background: var(--warn); } .dot.live { background: var(--ok); } .dot.blocked, .dot.failed { background: var(--err); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; align-items: start; }
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  .msgline { color: var(--mu); font-size: 12px; min-height: 18px; }
+  .msgline.err { color: var(--err); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (max-width: 520px) {
+    .card { padding: 12px; }
+    .cols { grid-template-columns: 1fr; }
+    .tabs { width: 100%; } .tab { flex: 1 1 0; justify-content: center; padding: 4px 6px; }
+    .grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(function () {
+  "use strict";
+
+  var TOOLS = { view: "board_view", act: "board_act" };
+  var COLS = [["backlog", "Backlog"], ["todo", "To do"], ["in-progress", "In progress"], ["in-review", "In review"], ["done", "Done"]];
+  var WHY = { review: "Waiting for your review", approval: "A bot asks your approval", proposed: "Proposed, waiting for you to release it",
+              handoff_held: "A handoff note was held", hop_limit: "The chain stopped at its hop limit", thread: "A thread waits for you" };
+  var root = document.getElementById("root");
+  var nextId = 1, pending = {};
+  var S = { view: "board", data: {}, msg: "", msgErr: false, busy: {}, dev: false, loading: false };
+
+  function send(msg) { window.parent.postMessage(msg, "*"); }
+  function request(method, params) {
+    var id = nextId++;
+    return new Promise(function (resolve, reject) { pending[id] = { resolve: resolve, reject: reject }; send({ jsonrpc: "2.0", id: id, method: method, params: params }); });
+  }
+  function notify(method, params) { send({ jsonrpc: "2.0", method: method, params: params || {} }); }
+  function callTool(name, args) {
+    return request("tools/call", { name: name, arguments: args }).then(function (r) {
+      if (r && r.isError) {
+        var er = new Error("tool error"), sc = r.structuredContent, tx = r.content && r.content[0] && r.content[0].text;
+        er.detail = (sc && (sc.error || sc.code)) || ""; er.text = (sc && sc.message) || tx || "";
+        throw er;
+      }
+      return (r && r.structuredContent) || null;
+    });
+  }
+
+  /* dev-only fixture hook: window.__TEAM_BOARD_FIXTURE__ = { board, needs_you, by_bot }, opened as file:// or
+     localhost with ?fixture=1 (optional &theme=dark|light, &view=board|needs_you|by_bot). Ignored on every other origin. */
+  function devFixture() {
+    var loc = window.location;
+    var local = loc.protocol === "file:" || loc.hostname === "localhost" || loc.hostname === "127.0.0.1";
+    if (!local || !/[?&]fixture=/.test(loc.search)) return null;
+    return window.__TEAM_BOARD_FIXTURE__ || null;
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = String(text);
+    return e;
+  }
+
+  /* ---- data ---- */
+  var byNode = {};
+  function indexCards(list) {
+    (list || []).forEach(function (c) { if (c && typeof c === "object" && c.nodeId) byNode[c.nodeId] = c; });
+  }
+  function ingest(d) {
+    if (!d || !d.view) return;
+    S.data[d.view] = d;
+    if (d.view === "board") {
+      (d.waves || []).forEach(function (w) { indexCards(w.nodes); });
+      var sm = d.summary || {};
+      ["now", "next", "needsYou"].forEach(function (k) { indexCards(sm[k]); });
+      (d.columns || []).forEach(function (c) { indexCards(c.cards); });
+    } else if (d.view === "needs_you") indexCards(d.cards);
+    else { (d.bots || []).forEach(function (b) { indexCards(b.cards); }); indexCards(d.unassigned); }
+  }
+  function card(x) { return typeof x === "string" ? byNode[x] : x; }
+  function cards(list) { return (list || []).map(card).filter(Boolean); }
+  function viewer() {
+    var d = S.data[S.view] || S.data.board || S.data.needs_you || S.data.by_bot || {};
+    return d.viewer || {};
+  }
+  function needsCount() {
+    var n = S.data.needs_you, b = S.data.board;
+    if (n && n.cards) return n.cards.length;
+    if (b && b.summary && b.summary.needsYou) return b.summary.needsYou.length;
+    return 0;
+  }
+  function load(view) {
+    if (S.dev) { S.view = view; render(); return; }
+    S.view = view; S.loading = !S.data[view]; render();
+    callTool(TOOLS.view, { view: view }).then(function (d) { ingest(d); S.loading = false; render(); })
+      .catch(function () { S.loading = false; say("The board did not load. Try again.", true); });
+  }
+  function refresh() {
+    if (S.dev) return;
+    ["board", "needs_you", "by_bot"].forEach(function (v) {
+      if (v !== S.view && !S.data[v]) return;
+      callTool(TOOLS.view, { view: v }).then(function (d) { ingest(d); render(); }).catch(function () {});
+    });
+  }
+
+  /* ---- actions ---- */
+  function say(m, err) { S.msg = m || ""; S.msgErr = !!err; render(); }
+  var REFUSALS = { human_only: "Only you can do that, from an Allternit app.", first_party_only: "Only the card in an Allternit app can do that.",
+                   already_claimed: "Another bot already holds that task.", not_in_review: "That task is not In review any more." };
+  function act(key, args, done) {
+    if (S.busy[key]) return;
+    if (S.dev) return say("Dev fixture: this would call board_act with " + JSON.stringify(args) + ".");
+    S.busy[key] = true; say("Working…");
+    callTool(TOOLS.act, args).then(function (d) {
+      delete S.busy[key];
+      if (done) return done(d);
+      say(""); refresh();
+    }).catch(function (e) {
+      delete S.busy[key];
+      say(REFUSALS[e && e.detail] || (e && e.text) || "That did not work. Try again.", true);
+    });
+  }
+  function openLive(sid) {
+    act("open:" + sid, { action: "open_card", runtimeSessionId: sid }, function (d) {
+      say("");
+      if (d && d.link) request("ui/open-link", { url: d.link }).catch(function () { say("The live card did not open.", true); });
+    });
+  }
+
+  /* ---- drawing ---- */
+  function btn(label, cls, fn, disabled) {
+    var b = el("button", "btn" + (cls ? " " + cls : ""), label);
+    b.type = "button"; if (disabled) b.disabled = true;
+    b.addEventListener("click", fn);
+    return b;
+  }
+
+  function ownerName(c) { return c.owner && c.owner.name ? c.owner.name : null; }
+
+  function taskCard(c, ctx) {
+    var v = viewer(), col = c.column || "backlog";
+    var t = el("div", "t" + (col === "done" ? " done" : ""));
+    t.appendChild(el("div", "tt", c.title || c.taskId));
+    var meta = el("div", "row");
+    if (ownerName(c) && ctx !== "bot") meta.appendChild(el("span", "pill who", ownerName(c)));
+    if (c.blocked) meta.appendChild(el("span", "pill bad", "Blocked"));
+    if (c.chain && c.chain.paused) meta.appendChild(el("span", "pill warn", "Chain paused"));
+    if (c.needsYou && ctx !== "needs") meta.appendChild(el("span", "pill warn", "Needs you"));
+    if (c.botsMayPickUp && !c.owner) meta.appendChild(el("span", "pill ok", "Open to bots"));
+    if (c.chain) meta.appendChild(el("span", "pill", "Hop " + c.chain.hops + " of " + c.chain.limit));
+    if (c.files && c.files.length) meta.appendChild(el("span", "pill", c.files.length + (c.files.length === 1 ? " file" : " files")));
+    if (col === "done" && c.status === "failed") meta.appendChild(el("span", "pill bad", "Failed"));
+    if (meta.childNodes.length) t.appendChild(meta);
+    if (c.blocked && c.blocked.note) t.appendChild(el("div", "why bad", c.blocked.note));
+    if (ctx === "needs" && c.needsYouWhy && WHY[c.needsYouWhy.kind] && !(c.blocked && c.blocked.note)) t.appendChild(el("div", "why", WHY[c.needsYouWhy.kind]));
+
+    var b = el("div", "btns"), tid = c.taskId;
+    var kinds = c.needsYouWhy && c.needsYouWhy.kind;
+    if (col === "in-review" && v.canReview) {
+      b.appendChild(btn("Approve", "primary", function () { act("rv:" + tid, { action: "review", taskId: tid, decision: "approve" }); }));
+      b.appendChild(btn("Request changes", "", function () { act("rc:" + tid, { action: "review", taskId: tid, decision: "changes" }); }));
+    }
+    if (c.blocked && c.blocked.reason === "hop_limit" && c.chain && v.canPause) {
+      b.appendChild(btn("Raise limit to " + (c.chain.limit + 5), "primary", function () { act("lm:" + c.chain.id, { action: "limit", chainId: c.chain.id, limit: Math.min(100, c.chain.limit + 5) }); }));
+    }
+    if (c.chain && v.canPause && (col === "in-progress" || c.chain.paused)) {
+      if (c.chain.paused) b.appendChild(btn("Resume chain", "primary", function () { act("rs:" + c.chain.id, { action: "resume", chainId: c.chain.id }); }));
+      else b.appendChild(btn("Pause chain", "", function () { act("ps:" + c.chain.id, { action: "pause", chainId: c.chain.id }); }));
+    }
+    if (v.canRelease && col !== "done" && col !== "in-review") {
+      if (c.blocked && c.blocked.reason === "owner") b.appendChild(btn("Lift hold", "", function () { act("hd:" + tid, { action: "hold", taskId: tid, held: false }); }));
+      else if (!c.owner && !c.botsMayPickUp) b.appendChild(btn("Release to bots", kinds === "proposed" ? "primary" : "", function () { act("rl:" + tid, { action: "release", taskId: tid, botsMayPickUp: true }); }));
+      else if (!c.owner && c.botsMayPickUp) b.appendChild(btn("Take back", "", function () { act("rl:" + tid, { action: "release", taskId: tid, botsMayPickUp: false }); }));
+      if (!c.blocked && !c.owner && col === "todo") b.appendChild(btn("Hold", "", function () { act("hd:" + tid, { action: "hold", taskId: tid, held: true }); }));
+    }
+    if (col === "backlog" && !c.owner && !c.blocked && kinds !== "proposed") b.appendChild(btn("Move to To do", "", function () { act("mv:" + tid, { action: "move", taskId: tid, column: "todo" }); }));
+    if (col === "todo" && !c.owner && !c.blocked) b.appendChild(btn("Start", "", function () { act("mv:" + tid, { action: "move", taskId: tid, column: "in-progress" }); }));
+    if (c.runtimeSessionId && ctx !== "bot") b.appendChild(btn("Open live card", "", function () { openLive(c.runtimeSessionId); }));
+    if (b.childNodes.length) t.appendChild(b);
+    return t;
+  }
+
+  function viewBoard(d) {
+    var wrap = el("div", "cols");
+    var by = {};
+    (d.columns || []).forEach(function (c) { by[c.id] = c; });
+    COLS.forEach(function (def) {
+      var col = by[def[0]] || { cards: [] };
+      var list = cards(col.cards);
+      var c = el("div", "col");
+      var h = el("div", "colh"); h.appendChild(el("span", "", col.label || def[1])); h.appendChild(el("span", "n", list.length)); c.appendChild(h);
+      if (!list.length) c.appendChild(el("div", "empty", "Nothing here"));
+      list.forEach(function (x) { c.appendChild(taskCard(x, "board")); });
+      wrap.appendChild(c);
+    });
+    return wrap;
+  }
+
+  function viewNeeds(d) {
+    var list = cards(d.cards);
+    if (!list.length) return el("div", "empty", "Nothing waits for you.");
+    var w = el("div", "grid");
+    list.forEach(function (c) { w.appendChild(taskCard(c, "needs")); });
+    return w;
+  }
+
+  var STATE = { needs_approval: "Needs approval", live: "Live", paused: "Paused", blocked: "Blocked", failed: "Failed", idle: "Idle" };
+  function viewBots(d) {
+    var w = el("div", "bots");
+    (d.bots || []).forEach(function (bot) {
+      var sec = el("div", "bot");
+      var h = el("div", "both");
+      h.appendChild(el("span", "dot " + (bot.state || ""))); h.appendChild(el("span", "nm", bot.name || bot.botId));
+      h.appendChild(el("span", "pill", STATE[bot.state] || bot.state || ""));
+      if (bot.runtimeSessionId) h.appendChild(btn("Open live card", "", function () { openLive(bot.runtimeSessionId); }));
+      sec.appendChild(h);
+      var list = cards(bot.cards), g = el("div", "grid");
+      if (!list.length) g.appendChild(el("div", "empty", "No tasks"));
+      list.forEach(function (c) { g.appendChild(taskCard(c, "bot")); });
+      sec.appendChild(g); w.appendChild(sec);
+    });
+    var un = cards(d.unassigned);
+    var sec2 = el("div", "bot"), h2 = el("div", "both");
+    h2.appendChild(el("span", "nm", "Unassigned")); h2.appendChild(el("span", "pill", un.length));
+    sec2.appendChild(h2);
+    var g2 = el("div", "grid");
+    if (!un.length) g2.appendChild(el("div", "empty", "No unassigned tasks"));
+    un.forEach(function (c) { g2.appendChild(taskCard(c, "bot")); });
+    sec2.appendChild(g2); w.appendChild(sec2);
+    return w;
+  }
+
+  function render() {
+    var focus = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("data-tab");
+    while (root.firstChild) root.removeChild(root.firstChild);
+    var c = el("div", "card");
+    var head = el("div", "head");
+    var ttl = el("div", "ttl", "Team board");
+    var b = S.data.board, total = 0;
+    if (b && b.columns) b.columns.forEach(function (x) { total += (x.cards || []).length; });
+    if (b) ttl.appendChild(el("span", "sub", total + (total === 1 ? " task" : " tasks")));
+    head.appendChild(ttl);
+    var tabs = el("div", "tabs"); tabs.setAttribute("role", "tablist");
+    [["board", "Board"], ["needs_you", "Needs you"], ["by_bot", "By bot"]].forEach(function (t) {
+      var tb = el("button", "tab", t[1]); tb.type = "button"; tb.setAttribute("role", "tab"); tb.setAttribute("data-tab", t[0]);
+      tb.setAttribute("aria-selected", S.view === t[0] ? "true" : "false");
+      if (t[0] === "needs_you" && needsCount() > 0) { var n = el("span", "n", needsCount()); n.setAttribute("aria-label", needsCount() + " waiting"); tb.appendChild(n); }
+      tb.addEventListener("click", function () { if (S.view !== t[0]) load(t[0]); });
+      tabs.appendChild(tb);
+    });
+    head.appendChild(tabs); c.appendChild(head);
+
+    var d = S.data[S.view];
+    if (!d) c.appendChild(el("div", "empty", S.loading ? "Loading the board…" : "No board yet."));
+    else if (S.view === "board") c.appendChild(viewBoard(d));
+    else if (S.view === "needs_you") c.appendChild(viewNeeds(d));
+    else c.appendChild(viewBots(d));
+
+    var ml = el("div", "msgline" + (S.msgErr ? " err" : ""), S.msg); ml.setAttribute("role", "status"); ml.setAttribute("aria-live", "polite");
+    if (!S.msg) ml.className += " sr";
+    c.appendChild(ml);
+    root.appendChild(c);
+    if (focus) { var f = root.querySelector('[data-tab="' + focus + '"]'); if (f) f.focus(); }
+    reportSize();
+  }
+
+  var lastH = 0;
+  function reportSize() {
+    var h = Math.ceil(document.documentElement.scrollHeight), w = Math.ceil(document.documentElement.scrollWidth);
+    if (h === lastH) return;
+    lastH = h; notify("ui/notifications/size-changed", { width: w, height: h });
+  }
+
+  /* ---- host ---- */
+  function setTheme(th) {
+    document.documentElement.setAttribute("data-theme", th === "dark" ? "dark" : "light");
+    document.documentElement.style.colorScheme = th === "dark" ? "dark" : "light";
+  }
+  function applyHost(result) {
+    var ctx = result && result.hostContext;
+    if (ctx && ctx.theme) setTheme(ctx.theme);
+  }
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) return;
+    var msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && !msg.method) {
+      var p = pending[msg.id];
+      if (p) { delete pending[msg.id]; msg.error ? p.reject(msg.error) : p.resolve(msg.result); }
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-result") {
+      var sc = (msg.params || {}).structuredContent;
+      if (sc && sc.view) { ingest(sc); S.view = sc.view; render(); }
+    } else if (msg.method === "ui/notifications/host-context-changed") {
+      applyHost({ hostContext: msg.params });
+    } else if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    }
+  });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) refresh(); });
+  if (window.ResizeObserver) new ResizeObserver(reportSize).observe(document.documentElement);
+
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) setTheme("light"); else setTheme("dark");
+
+  var fx = devFixture();
+  if (fx) {
+    S.dev = true;
+    var th = /[?&]theme=(dark|light)/.exec(window.location.search);
+    if (th) setTheme(th[1]);
+    ["board", "needs_you", "by_bot"].forEach(function (k) { if (fx[k]) ingest(fx[k]); });
+    var vw = /[?&]view=(board|needs_you|by_bot)/.exec(window.location.search);
+    if (vw) S.view = vw[1];
+    render();
+    return;
+  }
+
+  render();
+  request("ui/initialize", { appInfo: { name: "allternit-team-board", version: "1.0.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" })
+    .then(function (result) { applyHost(result); notify("ui/notifications/initialized"); if (!S.data.board) load("board"); })
+    .catch(function () { if (!S.data.board) load("board"); });
+})();
+</script>
+</body>
+</html>

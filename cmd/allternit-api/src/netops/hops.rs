@@ -188,6 +188,24 @@ fn find_by_key(conn: &Connection, owner: &str, key: &str) -> Option<Admit> {
 /// The loop guard and the first receipt (`stored`). Never blocks on anything
 /// but the database.
 pub fn admit(conn: &Connection, hop: &HopIn) -> Admit {
+    admit_capped(conn, hop, MAX_DEPTH)
+}
+
+/// The deepest hop recorded on trace `trace_id` that was not held: how many
+/// hand-offs a task chain has made (contract 4e rule 2; `chain.id` is the trace id).
+pub fn chain_depth(conn: &Connection, owner: &str, trace_id: &str) -> i64 {
+    conn.query_row(
+        "SELECT COALESCE(MAX(depth), 0) FROM agent_hops WHERE owner = ?1 AND trace_id = ?2 AND state != 'held'",
+        params![owner, trace_id],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
+}
+
+/// [`admit`] with the depth cap of a task chain (contract 4e rule 2: the chain's
+/// `limit`, default 10) instead of [`MAX_DEPTH`]. The pair limit and the cycle
+/// check stay on top. A hop past the cap is held with reason `depth`.
+pub fn admit_capped(conn: &Connection, hop: &HopIn, depth_cap: i64) -> Admit {
     // A NULL key bypasses the UNIQUE(owner, idempotency_key) index, so a keyless
     // send gets a derived one: an identical retry in the same minute replays.
     let key = hop.idempotency_key.clone().unwrap_or_else(|| auto_key(hop, Utc::now().timestamp()));
@@ -231,8 +249,8 @@ pub fn admit(conn: &Connection, hop: &HopIn) -> Admit {
 
     let held = if recent >= PAIR_LIMIT {
         Some(("pair_limit", format!("Held: these two bots have already passed {PAIR_LIMIT} messages in {PAIR_WINDOW_MINS} minutes. It may be a loop; check in before they continue.")))
-    } else if depth > MAX_DEPTH {
-        Some(("depth", format!("Held: this hand-off is {MAX_DEPTH} bots deep. Stop and ask the owner before going further.")))
+    } else if depth > depth_cap {
+        Some(("depth", format!("Held: this hand-off is {depth_cap} bots deep. Stop and ask the owner before going further.")))
     } else if cycle {
         Some(("cycle", "Held: this sends the same request back to a bot that already has it on this chain.".to_string()))
     } else {
@@ -517,6 +535,30 @@ mod tests {
 
     fn hop(from: &str, to: &str, text: &str, key: Option<&str>, tp: Option<String>) -> HopIn {
         HopIn { owner: "u".into(), via: "message_agent".into(), from_kind: "bot".into(), from_id: from.into(), to_bot_id: to.into(), thread_id: Some(format!("th-{to}")), idempotency_key: key.map(str::to_string), traceparent: tp, text: text.into() }
+    }
+
+    #[test]
+    fn a_chain_cap_holds_the_hop_past_it_and_depth_counts_only_hops_that_went() {
+        let c = conn();
+        let mut tp: Option<String> = None;
+        let mut trace = String::new();
+        // Distinct bot pairs, so the pair limit never trips: only the cap can.
+        for n in 1..=10 {
+            match admit_capped(&c, &hop(&format!("b{n}"), &format!("b{}", n + 1), &format!("step {n}"), None, tp.clone()), 10) {
+                Admit::Go { trace: t, depth, .. } => {
+                    assert_eq!(depth, n);
+                    trace = t.trace_id.clone();
+                    tp = Some(t.header());
+                }
+                other => panic!("hop {n}: {other:?}"),
+            }
+        }
+        assert_eq!(chain_depth(&c, "u", &trace), 10);
+        let Admit::Held { reason, .. } = admit_capped(&c, &hop("b11", "b12", "step 11", None, tp.clone()), 10) else { panic!("hop 11 must be held") };
+        assert_eq!(reason, "depth");
+        assert_eq!(chain_depth(&c, "u", &trace), 10, "a held hop is not counted");
+        // Outside a chain the old cap (8) still applies.
+        assert!(matches!(admit(&c, &hop("x9", "x10", "deep", None, tp)), Admit::Held { .. }));
     }
 
     #[test]
