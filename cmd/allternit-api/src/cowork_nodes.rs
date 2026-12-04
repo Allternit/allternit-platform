@@ -488,6 +488,13 @@ pub enum Created {
 
 /// Create a task node. A repeated id returns the existing task.
 pub async fn create(rails: &RailsState, user_id: &str, workspace_id: &str, task_id: &str, f: &TaskFields, dry_run: bool) -> CoworkResult<Created> {
+    create_with_states(rails, user_id, workspace_id, task_id, f, &[], dry_run).await
+}
+
+/// [`create`] that writes `states` (node state pairs such as `proposed_by`) in
+/// the same ledger write as the node, so the task never exists without them.
+/// A repeated id returns the existing task and writes no states.
+pub async fn create_with_states(rails: &RailsState, user_id: &str, workspace_id: &str, task_id: &str, f: &TaskFields, states: &[(&str, String)], dry_run: bool) -> CoworkResult<Created> {
     if !valid_task_id(task_id) {
         return Err(CoworkError::usage(format!("task id {task_id:?} isn't valid"), "Use letters, digits, '-', '_', '.' or ':' (at most 128)."));
     }
@@ -500,7 +507,8 @@ pub async fn create(rails: &RailsState, user_id: &str, workspace_id: &str, task_
         return Err(CoworkError::new("refused", format!("task id {task_id:?} is taken"), "Create it without an id, or with a different one."));
     }
     let dag = dag_id(user_id, workspace_id);
-    let muts = create_mutations(user_id, workspace_id, task_id, None, f)?;
+    let mut muts = create_mutations(user_id, workspace_id, task_id, None, f)?;
+    muts.extend(states.iter().map(|(k, v)| set_state(&node_id(task_id), k, v)));
     if dry_run {
         let mut records = vec![format!("ensure DAG {dag}")];
         records.extend(muts.iter().map(describe));
@@ -541,6 +549,205 @@ pub async fn delete(rails: &RailsState, user_id: &str, task_id: &str) -> CoworkR
     let events = ledger_events(rails).await?;
     let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
     apply(rails, &dag, "cowork task deleted", vec![DagMutation::DeleteNode { node_id: node.node_id }]).await
+}
+
+// ─── Team board writes (vendor bot cards step 10, contract 4e) ───────────────
+
+/// One node state value, for the board (`claim_owner_id`, `chain_id`, …).
+pub fn state_of<'a>(node: &'a DagNode, key: &str) -> Option<&'a str> {
+    st(node, key)
+}
+
+/// Who claimed a task (contract 4e `owner`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaimOwner {
+    /// `bot` or `user`.
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+}
+
+impl ClaimOwner {
+    pub fn json(&self) -> Value {
+        json!({ "kind": self.kind, "id": self.id, "name": self.name })
+    }
+    fn of(node: &DagNode) -> Option<Self> {
+        let id = st(node, "claim_owner_id")?;
+        Some(Self { kind: st(node, "claim_owner_kind").unwrap_or("bot").to_string(), id: id.to_string(), name: st(node, "claim_owner_name").unwrap_or(id).to_string() })
+    }
+}
+
+/// Claim task `task_id` for `who`, atomically under the write lock (4e rule 1):
+/// `Ok(Ok(task))` for the first claimer (and for the same claimer again),
+/// `Ok(Err(owner))` when someone else holds it: the route answers `409
+/// already_claimed { owner }`.
+pub async fn claim_task(rails: &RailsState, user_id: &str, task_id: &str, who: &ClaimOwner) -> CoworkResult<std::result::Result<Task, ClaimOwner>> {
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    if let Some(held) = ClaimOwner::of(&node) {
+        if held.id != who.id {
+            return Ok(Err(held));
+        }
+        return Ok(Ok(task_of(&dag, &node)));
+    }
+    if node_closed(&node.status) {
+        return Err(CoworkError::new("refused", format!("task {task_id} is closed"), "Move it back to todo first."));
+    }
+    let nid = node.node_id.clone();
+    let muts = vec![
+        set_state(&nid, "claim_owner_kind", &who.kind),
+        set_state(&nid, "claim_owner_id", &who.id),
+        set_state(&nid, "claim_owner_name", &who.name),
+        set_state(&nid, "claimed_at", &now()),
+    ];
+    apply(rails, &dag, "board task claimed", muts).await?;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    Ok(Ok(task_of(&dag, &node)))
+}
+
+/// Set node states on a task under the write lock (chain id, hop count,
+/// limit, paused, blocked; 4e: "node states in the ledger, no new table").
+/// Answers the node as written.
+pub async fn set_task_states(rails: &RailsState, user_id: &str, task_id: &str, pairs: &[(&str, String)]) -> CoworkResult<(String, DagNode)> {
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    let muts: Vec<DagMutation> = pairs.iter().filter(|(k, v)| st(&node, k) != Some(v.as_str())).map(|(k, v)| set_state(&node.node_id, k, v)).collect();
+    apply(rails, &dag, "board task state", muts).await?;
+    let events = ledger_events(rails).await?;
+    find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))
+}
+
+/// A bot moves a task (4e `move_task`, `report_result`): only to todo, in
+/// progress or in review. Done is the owner's: a bot asking for it is
+/// refused, and nothing is written.
+pub async fn bot_move(rails: &RailsState, user_id: &str, task_id: &str, column: &str) -> CoworkResult<Task> {
+    let status = match TaskStatus::parse(column) {
+        Some(s @ (TaskStatus::Todo | TaskStatus::InProgress | TaskStatus::InReview)) => s,
+        _ => return Err(CoworkError::new("refused", format!("a bot can't move a task to {column}"), "Move it to in-review; the owner closes it.")),
+    };
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    if node_closed(&node.status) {
+        return Err(CoworkError::new("refused", format!("task {task_id} is closed"), "Only the owner reopens it."));
+    }
+    apply(rails, &dag, "board task moved by a bot", status_mutations(&node.node_id, &node.status, status)?).await?;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    Ok(task_of(&dag, &node))
+}
+
+// ─── Team board states (vendor cards step 11, contract 4e) ───────────────────
+
+/// Set by the owner only (release to bots): bots may claim and work the task.
+pub fn bots_may_pick_up(node: &DagNode) -> bool {
+    st(node, "bots_may_pick_up") == Some("true")
+}
+
+/// `(reason, note)` while the task is blocked: `hop_limit`, `injection_hold` or `owner`.
+pub fn blocked_of(node: &DagNode) -> Option<(String, String)> {
+    let reason = st(node, "blocked_reason")?;
+    Some((reason.to_string(), st(node, "blocked_note").unwrap_or_default().to_string()))
+}
+
+/// The owner releases a task to bots, or takes it back (4e `botsMayPickUp`).
+pub async fn release_task(rails: &RailsState, user_id: &str, task_id: &str, may: bool) -> CoworkResult<Task> {
+    let (dag, node) = set_task_states(rails, user_id, task_id, &[("bots_may_pick_up", may.to_string())]).await?;
+    Ok(task_of(&dag, &node))
+}
+
+/// The owner holds a task (`Some(note)`: blocked with reason `owner`) or lifts
+/// any hold (`None`: a hop-limit or injection hold too, once the owner looked).
+pub async fn set_hold(rails: &RailsState, user_id: &str, task_id: &str, hold: Option<&str>) -> CoworkResult<Task> {
+    let pairs: Vec<(&str, String)> = match hold {
+        Some(note) => vec![("blocked_reason", "owner".to_string()), ("blocked_note", note.chars().take(300).collect())],
+        None => vec![("blocked_reason", String::new()), ("blocked_note", String::new())],
+    };
+    let (dag, node) = set_task_states(rails, user_id, task_id, &pairs).await?;
+    Ok(task_of(&dag, &node))
+}
+
+/// The owner moves a task to any column, Done included (the only path to
+/// Done: [`bot_move`] refuses it). Reopens a closed task when moved back.
+pub async fn owner_move(rails: &RailsState, user_id: &str, task_id: &str, column: &str) -> CoworkResult<Task> {
+    let status = parse_status(column)?;
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    apply(rails, &dag, "board task moved by the owner", status_mutations(&node.node_id, &node.status, status)?).await?;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    Ok(task_of(&dag, &node))
+}
+
+/// Most characters in one attached file (text only) and most files on a task.
+pub const FILE_MAX_CHARS: usize = 64 * 1024;
+pub const FILES_PER_TASK: usize = 20;
+const COMMENTS_PER_TASK: usize = 50;
+
+/// The task's files, `[{ fileId, name, size, mime, by }]` (node state `files`;
+/// the text is in `file_<fileId>`). Tasks carry no other file list.
+pub fn files_of(node: &DagNode) -> Vec<Value> {
+    st(node, "files").and_then(|f| serde_json::from_str::<Vec<Value>>(f).ok()).unwrap_or_default()
+}
+
+fn file_key(file_id: &str) -> String {
+    format!("file_{file_id}")
+}
+
+/// Attach a text file to one task. Name: 1 to 120 characters, no path parts.
+pub async fn attach_file(rails: &RailsState, user_id: &str, task_id: &str, name: &str, mime: &str, content: &str, by: &str) -> CoworkResult<Value> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 120 || name.contains(['/', '\\']) || name.contains("..") {
+        return Err(CoworkError::usage("that file name is not allowed", "Use a plain name of at most 120 characters."));
+    }
+    if content.chars().count() > FILE_MAX_CHARS {
+        return Err(CoworkError::usage("that file is too long", format!("Attach text of at most {FILE_MAX_CHARS} characters.")));
+    }
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    let mut files = files_of(&node);
+    if files.len() >= FILES_PER_TASK {
+        return Err(CoworkError::usage("this task has too many files", format!("A task holds at most {FILES_PER_TASK} files.")));
+    }
+    let file_id = format!("f_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let entry = json!({ "fileId": file_id, "name": name, "size": content.len(), "mime": if mime.trim().is_empty() { "text/plain" } else { mime.trim() }, "by": by });
+    files.push(entry.clone());
+    let muts = vec![set_state(&node.node_id, "files", &Value::Array(files).to_string()), set_state(&node.node_id, &file_key(&file_id), content)];
+    apply(rails, &dag, "board task file attached", muts).await?;
+    Ok(entry)
+}
+
+/// Read one file of this task. A file id that is not on this task is refused
+/// (a file of another task reads like a missing one).
+pub fn read_task_file(node: &DagNode, file_id: &str) -> CoworkResult<(Value, String)> {
+    let entry = files_of(node).into_iter().find(|f| f["fileId"] == file_id);
+    match entry {
+        Some(e) => Ok((e, st(node, &file_key(file_id)).unwrap_or_default().to_string())),
+        None => Err(CoworkError::new("refused", format!("no file {file_id} on this task"), "Read only files attached to this task.")),
+    }
+}
+
+/// Add a comment to a task (kept as node state, newest last, at most 50).
+pub async fn add_comment(rails: &RailsState, user_id: &str, task_id: &str, by: &str, text: &str) -> CoworkResult<Value> {
+    let text: String = text.trim().chars().take(2000).collect();
+    if text.is_empty() {
+        return Err(CoworkError::usage("a comment needs text", "Write what you want to say."));
+    }
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    let mut all: Vec<Value> = st(&node, "comments").and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+    let entry = json!({ "by": by, "at": now(), "text": text });
+    all.push(entry.clone());
+    let skip = all.len().saturating_sub(COMMENTS_PER_TASK);
+    let all: Vec<Value> = all.into_iter().skip(skip).collect();
+    apply(rails, &dag, "board task comment", vec![set_state(&node.node_id, "comments", &Value::Array(all).to_string())]).await?;
+    Ok(entry)
 }
 
 // ─── The read model (`tasks` table) ─────────────────────────────────────────
@@ -1340,5 +1547,44 @@ mod tests {
         let (st, _) = call(&app, "DELETE", "user-a", "/api/v1/tasks/t-new", None).await;
         assert_eq!(st, StatusCode::NO_CONTENT);
         assert!(find(&ledger_events(&state.rails).await.unwrap(), "user-a", "t-new").is_none());
+    }
+
+    // ------------------------------------------------------------ team board (step 10)
+
+    async fn board_task(state: &crate::AppState, id: &str) {
+        let f = TaskFields { title: Some("Board task".into()), ..Default::default() };
+        create(&state.rails, "user-a", "ws1", id, &f, false).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn task_chain_two_claims_give_one_owner_and_one_already_claimed() {
+        let _g = SERIAL.lock().await;
+        let state = setup().await;
+        board_task(&state, "t-claim").await;
+        let a = ClaimOwner { kind: "bot".into(), id: "bot-a".into(), name: "dots".into() };
+        let b = ClaimOwner { kind: "bot".into(), id: "bot-b".into(), name: "Duet".into() };
+        let (ra, rb) = tokio::join!(claim_task(&state.rails, "user-a", "t-claim", &a), claim_task(&state.rails, "user-a", "t-claim", &b));
+        let (ra, rb) = (ra.unwrap(), rb.unwrap());
+        assert_eq!(ra.is_ok() as u8 + rb.is_ok() as u8, 1, "exactly one claim wins");
+        let loser = if ra.is_ok() { rb.unwrap_err() } else { ra.unwrap_err() };
+        let (_, node) = find(&ledger_events(&state.rails).await.unwrap(), "user-a", "t-claim").unwrap();
+        assert_ne!(state_of(&node, "claim_owner_id"), Some(loser.id.as_str()), "the loser is named, not stored");
+        // The winner claiming again is the same answer, not a second owner.
+        let winner = if loser.id == "bot-a" { &b } else { &a };
+        assert!(claim_task(&state.rails, "user-a", "t-claim", winner).await.unwrap().is_ok());
+        assert_eq!(state_of(&node, "claim_owner_id"), Some(winner.id.as_str()));
+    }
+
+    #[tokio::test]
+    async fn task_chain_a_bot_move_never_reaches_done() {
+        let _g = SERIAL.lock().await;
+        let state = setup().await;
+        board_task(&state, "t-move").await;
+        let t = bot_move(&state.rails, "user-a", "t-move", "in-review").await.unwrap();
+        assert_eq!(t.status, "in-review");
+        let e = bot_move(&state.rails, "user-a", "t-move", "done").await.unwrap_err();
+        assert_eq!(e.code, "refused");
+        let (_, node) = find(&ledger_events(&state.rails).await.unwrap(), "user-a", "t-move").unwrap();
+        assert_eq!(task_status_of(&node), TaskStatus::InReview, "nothing was written");
     }
 }
