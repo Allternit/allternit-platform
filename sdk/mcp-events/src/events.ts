@@ -9,7 +9,10 @@ import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import { parseSecret } from "./webhooks.js";
 
-/** `events/*` error codes (draft extension; implementation-defined range). */
+/**
+ * Legacy `events/*` error codes (-32011..-32015). Kept under the original
+ * name so existing importers keep compiling; same set as `LegacyEventsErrorCode`.
+ */
 export const EventsErrorCode = {
   NotFound: -32011,
   Forbidden: -32012,
@@ -18,6 +21,40 @@ export const EventsErrorCode = {
   CallbackEndpointError: -32015,
 } as const;
 export type EventsErrorCode = (typeof EventsErrorCode)[keyof typeof EventsErrorCode];
+
+/** Legacy dialect codes (same values as `EventsErrorCode`). */
+export const LegacyEventsErrorCode = EventsErrorCode;
+export type LegacyEventsErrorCode = EventsErrorCode;
+
+/** Official `events/*` error codes (-32023..-32027). */
+export const OfficialEventsErrorCode = {
+  NotFound: -32023,
+  Forbidden: -32024,
+  ResourceExhausted: -32025,
+  Unsupported: -32026,
+  CallbackEndpointError: -32027,
+} as const;
+export type OfficialEventsErrorCode =
+  (typeof OfficialEventsErrorCode)[keyof typeof OfficialEventsErrorCode];
+
+/** Which error-code set a peer speaks. Mirrors `mcp_protocol::events::Dialect`. */
+export type Dialect = "official" | "legacy";
+
+/** The one kind both code sets map to. */
+export type EventsErrorKind = keyof typeof OfficialEventsErrorCode;
+
+/** Codes for a dialect (mirrors `codes_for(dialect)`). */
+export function codesFor(dialect: Dialect): Readonly<Record<EventsErrorKind, number>> {
+  return dialect === "official" ? OfficialEventsErrorCode : LegacyEventsErrorCode;
+}
+
+/** Map an official or legacy code to its error kind; undefined for any other code. */
+export function eventsErrorKind(code: number): EventsErrorKind | undefined {
+  for (const kind of Object.keys(OfficialEventsErrorCode) as EventsErrorKind[]) {
+    if (OfficialEventsErrorCode[kind] === code || LegacyEventsErrorCode[kind] === code) return kind;
+  }
+  return undefined;
+}
 
 /** Largest event body a receiver must accept (ChatGPT: 256 KiB). */
 export const MAX_EVENT_BYTES = 262_144;
