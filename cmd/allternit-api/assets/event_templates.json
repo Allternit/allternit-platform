@@ -153,11 +153,11 @@
       "author": "Allternit",
       "id": "factory-run-completed",
       "title": "Watch finished runs",
-      "description": "Watch for agent and Factory runs that finish, except cancelled ones.",
+      "description": "Watch for Factory runs whose nodes have all ended.",
       "source": {
         "kind": "allternit"
       },
-      "event": "agent.run.completed",
+      "event": "factory.run.completed",
       "mode": "watch",
       "when": [
         {
@@ -166,22 +166,22 @@
           "value": "cancelled"
         }
       ],
-      "instruction": "Say which runs finished, which failed and the one thing to look at first."
+      "instruction": "Say whether the run finished or failed, how many nodes failed, and the one thing to look at first."
     },
     {
       "origin": "allternit",
       "author": "Allternit",
       "id": "intention-due",
       "title": "Reminders that come due",
-      "description": "Wake a bot when a reminder you set lands in your inbox.",
+      "description": "Wake a bot when a reminder you set comes due.",
       "source": {
         "kind": "allternit"
       },
-      "event": "inbox.item.created",
+      "event": "intention.due",
       "mode": "wake",
       "when": [
         {
-          "path": "summary",
+          "path": "title",
           "op": "exists",
           "value": true
         }
@@ -193,20 +193,20 @@
       "author": "Allternit",
       "id": "computer-stopped",
       "title": "Watch stopped computers",
-      "description": "Watch for a computer that stops running and needs you.",
+      "description": "Watch for a cloud computer that stops.",
       "source": {
         "kind": "allternit"
       },
-      "event": "attention.opened",
+      "event": "computer.status.changed",
       "mode": "watch",
       "when": [
         {
-          "path": "kind",
+          "path": "status",
           "op": "eq",
-          "value": "lane_down"
+          "value": "stopped"
         }
       ],
-      "instruction": "Say which computer stopped, since when, and the link to restart it. Do not restart it."
+      "instruction": "Say which computer stopped, the reason, and the link to start it again. Do not start it."
     }
   ]
 }
