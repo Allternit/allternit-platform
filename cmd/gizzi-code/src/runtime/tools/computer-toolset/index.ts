@@ -10,15 +10,31 @@
  *
  * Target computer: GIZZI_COMPUTER_ID (default `this-device`).
  * See adapter.ts for which adapter each model gets.
+ *
+ * Agents wall (plan D8, step G2):
+ * - every call carries `session_id` = the ROOT gizzi session (parentID walked
+ *   up), so agents started inside Task / subtask sessions show in that chat;
+ *   `run_id` stays the session that drives the calls;
+ * - when one model turn has 2+ calls that may need approval, they are listed
+ *   once (POST .../toolset/preflight) and the person answers ONE grouped
+ *   prompt; each grouped call is then sent with `approval_grant` and the very
+ *   same `input` object it was listed with (the grant is bound to its hash);
+ * - `run_stopped` / `breaker_paused` end the turn's tool loop, no retry;
+ * - when the session that drove the calls goes idle, its runs are ended
+ *   (POST /computer-agents/:run_id/end), best effort.
  */
 import { Tool } from "@/runtime/tools/builtins/tool"
 import { Log } from "@/shared/util/log"
-import { CONTRACTS, type ToolsetName, type ToolsetRequest, type ToolsetResult } from "./contract.gen"
-import { chooseAdapter, enabledMembers, enabledV2Members, toolDescription, toolDescriptionV2, toolParameters, V2_STRUCTURED_MEMBERS, type ModelRef } from "./adapter"
-import { httpExecutor, type ExecutorClient } from "./executor-client"
+import { CONTRACTS, type ToolsetName, type ToolsetResult } from "./contract.gen"
+import { chooseAdapter, enabledMembers, enabledV2Members, mayNeedApproval, toolDescription, toolDescriptionV2, toolParameters, V2_STRUCTURED_MEMBERS, type ModelRef } from "./adapter"
+import { httpExecutor, type ExecutorClient, type ExecutorReply, type ExecutorRequest, type PreflightAnswer, type PreflightReply } from "./executor-client"
 import { BROWSER_STATE_CLOSE, BROWSER_STATE_OPEN } from "./anthropic-native"
 import { PermissionNext } from "@/runtime/tools/guard/permission/next"
-import { credentialAsk, credentialOf, watchNeedsYou, type Listener } from "./needs-you"
+import { batchAsk, credentialAsk, credentialOf, watchNeedsYou, type Listener } from "./needs-you"
+import { endAgentRun } from "./agents-client"
+import { Bus } from "@/shared/bus"
+import { SessionStatus } from "@/runtime/session/status"
+import { MessageV2 } from "@/runtime/session/message-v2"
 
 const log = Log.create({ service: "computer-toolset" })
 
@@ -90,6 +106,311 @@ function nextCallIndex(turn: string): number {
   callIndexes.set(turn, i + 1)
   if (callIndexes.size > 500) callIndexes.delete(callIndexes.keys().next().value!)
   return i
+}
+
+type CallCtx = Pick<Tool.Context, "sessionID" | "messageID" | "abort" | "ask">
+
+/**
+ * The run was stopped (`run_stopped`) or agents are paused (`breaker_paused`).
+ * A RejectedError, so the processor ends the turn's tool loop instead of
+ * letting the model try again (the same path as a person's Deny).
+ */
+export class AgentHaltedError extends PermissionNext.RejectedError {
+  constructor(
+    readonly code: "run_stopped" | "breaker_paused",
+    message: string,
+  ) {
+    super()
+    this.message = message
+  }
+}
+
+/** The plain message for a stop / pause answer, or undefined for any other reply. */
+export function haltOf(status: number, body: { error?: string; message?: string; content?: Array<{ type: string; text?: string }> }): AgentHaltedError | undefined {
+  if (status !== 409) return undefined
+  if (body.error === "run_stopped") return new AgentHaltedError("run_stopped", "The agent was stopped.")
+  if (body.error !== "breaker_paused") return undefined
+  // The server text reads "Computer use is paused (<reason>). Stop now ...".
+  const text = [...(body.content ?? []).map((c) => c.text ?? ""), body.message ?? ""].join(" ")
+  const reason = /paused \(([^)]+)\)/.exec(text)?.[1]?.trim()
+  return new AgentHaltedError(
+    "breaker_paused",
+    reason ? `Agents are paused: ${reason}. Resume from the Allternit app.` : "Agents are paused. Resume from the Allternit app.",
+  )
+}
+
+/** Root gizzi session per session id (the parentID walk), so each call doesn't walk again. */
+const roots = new Map<string, string>()
+
+/**
+ * The top session of the thread `sessionID` belongs to: agents started inside
+ * a child session (Task tool, subtask) report the root, which is what the
+ * chat pane filters on. Falls back to the session itself when the store
+ * can't be read.
+ */
+export async function rootSession(sessionID: string): Promise<string> {
+  const hit = roots.get(sessionID)
+  if (hit) return hit
+  const root = await import("@/runtime/integrations/question")
+    .then(({ Question }) => Question.rootSessionID(sessionID))
+    .catch(() => sessionID)
+  roots.set(sessionID, root)
+  if (roots.size > 500) roots.delete(roots.keys().next().value!)
+  return root
+}
+
+/** Runs a session drove this turn: ended when that session goes idle. */
+const driven = new Map<string, { runs: Set<string>; halted: Set<string>; abort: AbortSignal; off: () => void }>()
+
+function trackRun(ctx: CallCtx, runId: string) {
+  let d = driven.get(ctx.sessionID)
+  if (!d) {
+    let off: () => void
+    try {
+      off = Bus.subscribe(SessionStatus.Event.Status, (e) => {
+        // After this publish finishes: unsubscribing inside Bus.publish's loop would skip the next subscriber.
+        if (e.properties.sessionID === ctx.sessionID && e.properties.status.type === "idle") queueMicrotask(() => void endDrivenRuns(ctx.sessionID))
+      })
+    } catch {
+      return // No instance (a bare test call): nothing to end.
+    }
+    d = { runs: new Set(), halted: new Set(), abort: ctx.abort, off }
+    driven.set(ctx.sessionID, d)
+  }
+  d.abort = ctx.abort
+  d.runs.add(runId)
+}
+
+function markHalted(sessionID: string, runId: string | undefined) {
+  if (runId) driven.get(sessionID)?.halted.add(runId)
+}
+
+/**
+ * The turn that drove these runs finished: mark each one done (or failed when
+ * the turn was cancelled). A stopped or paused run is left as the server has
+ * it. Best effort, short timeout, errors ignored.
+ */
+async function endDrivenRuns(sessionID: string) {
+  const d = driven.get(sessionID)
+  if (!d) return
+  driven.delete(sessionID)
+  d.off()
+  const body = d.abort.aborted ? ({ status: "failed", reason: "The turn was cancelled." } as const) : ({ status: "done" } as const)
+  await Promise.all(
+    [...d.runs].filter((r) => !d.halted.has(r)).map((r) => endAgentRun(r, body, 3_000).catch(() => undefined)),
+  )
+}
+
+/** One executor call; a stop / pause answer ends the turn (AgentHaltedError). */
+async function send(deps: RunDeps, req: ExecutorRequest, ctx: CallCtx): Promise<ExecutorReply> {
+  const reply = await deps.executor.run(deps.computerId, req, ctx.abort)
+  const halt = haltOf(reply.status, reply.body)
+  if (halt) {
+    markHalted(ctx.sessionID, req.run_id)
+    log.info("toolset call halted", { member: req.member, error: halt.code })
+    throw halt
+  }
+  return reply
+}
+
+/**
+ * What a call learns from its turn's preflight:
+ * - solo: send it as before (allowed, single, or no preflight happened);
+ * - grant: the person approved the group; send with this `approval_grant`;
+ * - refused: it would fail before any approval; its message is the result;
+ * - fail: the group's prompt or approval failed (Deny, nobody to ask, stop).
+ */
+type GroupOutcome =
+  | { kind: "solo" }
+  | { kind: "grant"; approvalId: string; note?: string }
+  | { kind: "refused"; error?: string; message: string }
+  | { kind: "fail"; error: unknown }
+
+interface GroupEntry {
+  toolset: ToolsetName
+  /** The exact request the call will send: its `input` object goes to preflight unchanged. */
+  req: ExecutorRequest
+  ctx: CallCtx
+  settle(outcome: GroupOutcome): void
+}
+
+interface TurnGroup {
+  entries: GroupEntry[]
+  opened: number
+  timer?: ReturnType<typeof setTimeout>
+  /** Computer tool calls of this turn whose input is still streaming. */
+  streaming: Set<string>
+  off?: () => void
+  closed: boolean
+}
+
+/** Quiet time after the last sibling joined (or finished streaming) before the group is listed. */
+export const GROUP_QUIET_MS = 250
+/** The longest a call waits for its siblings. */
+export const GROUP_MAX_MS = 3_000
+const COMPUTER_TOOLS = new Set(["computer", "computer_v2", "browser"])
+const groups = new Map<string, TurnGroup>()
+
+/**
+ * Wait for this turn's sibling calls that may need approval, then list them
+ * all in one preflight. The AI SDK starts each call as soon as its input has
+ * streamed, so the group stays open while another computer call of the same
+ * assistant message is still streaming, then for a short quiet window, capped
+ * at GROUP_MAX_MS. One toolset per group, so the permission rules for that
+ * toolset apply to its prompt.
+ */
+function joinTurnGroup(toolset: ToolsetName, req: ExecutorRequest, ctx: CallCtx, deps: RunDeps): Promise<GroupOutcome> {
+  const key = [deps.computerId, req.run_id, req.turn_id, toolset].join("\n")
+  let g = groups.get(key)
+  if (!g || g.closed) {
+    const group: TurnGroup = { entries: [], opened: Date.now(), streaming: new Set(), closed: false }
+    g = group
+    groups.set(key, group)
+    const touch = () => !group.closed && armGroup(key, group, deps)
+    const note = (part: MessageV2.Part) => {
+      if (part.type !== "tool" || part.messageID !== ctx.messageID || !COMPUTER_TOOLS.has(part.tool)) return false
+      if (part.state.status === "pending") group.streaming.add(part.callID)
+      else group.streaming.delete(part.callID)
+      return true
+    }
+    try {
+      group.off = Bus.subscribe(MessageV2.Event.PartUpdated, (e) => note(e.properties.part) && touch())
+      // A sibling that started streaming before this call got here.
+      void MessageV2.parts(ctx.messageID)
+        .then((parts) => parts.filter((p) => p.type === "tool" && p.state.status === "pending" && note(p)).length > 0 && touch())
+        .catch(() => undefined)
+    } catch {
+      // No instance: the quiet window alone decides.
+    }
+  }
+  const group = g
+  return new Promise<GroupOutcome>((resolve) => {
+    group.entries.push({ toolset, req, ctx, settle: resolve })
+    armGroup(key, group, deps)
+  })
+}
+
+function armGroup(key: string, g: TurnGroup, deps: RunDeps) {
+  if (g.timer) clearTimeout(g.timer)
+  const left = g.opened + GROUP_MAX_MS - Date.now()
+  g.timer = setTimeout(
+    () => {
+      if (g.streaming.size > 0 && Date.now() < g.opened + GROUP_MAX_MS) return armGroup(key, g, deps)
+      g.closed = true
+      if (groups.get(key) === g) groups.delete(key)
+      g.off?.()
+      void settleGroup(g.entries, deps).catch((error) => g.entries.forEach((e) => e.settle({ kind: "fail", error })))
+    },
+    Math.max(0, Math.min(GROUP_QUIET_MS, left)),
+  )
+}
+
+/** List the group (2+ calls) once, ask the person once, and tell each call what to do. */
+async function settleGroup(entries: GroupEntry[], deps: RunDeps): Promise<void> {
+  const solo = () => entries.forEach((e) => e.settle({ kind: "solo" }))
+  if (entries.length < 2 || !deps.executor.preflight) return solo()
+  const lead = entries[0]
+  let reply: PreflightReply
+  try {
+    reply = await deps.executor.preflight(
+      deps.computerId,
+      {
+        run_id: lead.req.run_id,
+        turn_id: lead.req.turn_id,
+        calls: entries.map((e) => ({
+          toolset: e.req.toolset,
+          member: e.req.member,
+          // The same object the real call sends: no copy, no re-ordered keys.
+          input: e.req.input,
+          call_index: e.req.call_index,
+          ...(e.req.model_frame ? { model_frame: e.req.model_frame } : {}),
+          coordinate_space: e.req.coordinate_space,
+        })),
+      },
+      lead.ctx.abort,
+    )
+  } catch (err) {
+    log.info("preflight failed; calls ask one by one", { error: err instanceof Error ? err.message : String(err) })
+    return solo()
+  }
+  const halt = haltOf(reply.status, reply.body)
+  if (halt) {
+    markHalted(lead.ctx.sessionID, lead.req.run_id)
+    return entries.forEach((e) => e.settle({ kind: "fail", error: halt }))
+  }
+  // 404: a runtime from before the route. Anything else odd: ask one by one, as before.
+  if (reply.status !== 200 || !Array.isArray(reply.body.calls)) {
+    if (reply.status !== 404) log.info("preflight answered oddly; calls ask one by one", { status: reply.status, error: reply.body.error })
+    return solo()
+  }
+  const answers = new Map<number, PreflightAnswer>(reply.body.calls.map((a) => [a.index, a]))
+  const grouped = entries.filter((_, i) => answers.get(i)?.status === "grouped" && answers.get(i)?.approval_id)
+  const card = reply.body.approval
+  const approvalId = card?.approval_id ?? answers.get(entries.indexOf(grouped[0]))?.approval_id
+  let granted: { note?: string } | undefined
+  let failure: unknown
+  if (grouped.length && card && approvalId) {
+    try {
+      const { scope } = await batchAsk(
+        { ...card, approval_id: approvalId },
+        {
+          permission: `computer_toolset.${lead.toolset}`,
+          patterns: [...new Set(grouped.map((e) => `${e.toolset}.${e.req.member}`))],
+          count: grouped.length,
+          toolset: lead.toolset,
+          computer: deps.computerId,
+        },
+        lead.ctx,
+        deps.executor,
+      )
+      granted = await recordGroupApproval(approvalId, scope, grouped.length, lead.ctx, deps)
+    } catch (err) {
+      failure = err
+    }
+  }
+  let noted = false
+  entries.forEach((e, i) => {
+    const a = answers.get(i)
+    if (a?.status === "refused") {
+      return e.settle({ kind: "refused", error: a.error, message: a.message || `${e.req.member} can't run (${a.error ?? "refused"}).` })
+    }
+    if (a?.status === "grouped" && a.approval_id) {
+      if (failure !== undefined) return e.settle({ kind: "fail", error: failure })
+      if (granted) {
+        const note = !noted ? granted.note : undefined
+        noted = true
+        return e.settle({ kind: "grant", approvalId: a.approval_id, note })
+      }
+    }
+    e.settle({ kind: "solo" })
+  })
+}
+
+/**
+ * Record the person's answer to a grouped prompt. "For this task" needs a
+ * person's session on the server: a 403 (forbidden_caller / person_required)
+ * approves the group once and says that For this task is set from the app.
+ */
+async function recordGroupApproval(
+  approvalId: string,
+  scope: "once" | "task",
+  count: number,
+  ctx: CallCtx,
+  deps: RunDeps,
+): Promise<{ note?: string }> {
+  const fail = () => new Error(`The ${count} actions were approved here but the approval couldn't be recorded; they did not run.`)
+  if (!deps.executor.approveWith) {
+    if (!(await deps.executor.approve(approvalId, ctx.abort))) throw fail()
+    return {}
+  }
+  let res = await deps.executor.approveWith(approvalId, scope, ctx.abort)
+  let note = scope === "task" && res.ok && res.scope === "once" ? res.note : undefined
+  if (!res.ok && scope === "task" && res.status === 403) {
+    res = await deps.executor.approveWith(approvalId, "once", ctx.abort)
+    note = `For this task can only be turned on from the Allternit app, so these ${count} actions were approved once.`
+  }
+  if (!res.ok) throw fail()
+  return { note }
 }
 
 export interface ToolsetOutput {
@@ -197,11 +518,13 @@ async function runToolsetCallInner(
   const frameKey = `${ctx.sessionID}:${toolset}`
   const actor = runningAgent()
   const stepText = typeof step === "string" ? step.trim().slice(0, 120) : ""
-  const req: ToolsetRequest & { rerun_of?: string } = {
+  const sessionId = await rootSession(ctx.sessionID)
+  const req: ExecutorRequest = {
     toolset,
     member,
     input,
     run_id: route?.runId ?? ctx.sessionID,
+    session_id: sessionId,
     ...(route ? { rerun_of: route.rerunOf } : {}),
     turn_id: ctx.messageID,
     call_index: nextCallIndex(`${ctx.messageID}:${toolset}`),
@@ -211,12 +534,33 @@ async function runToolsetCallInner(
     ...(actor.agent_name ? { agent_name: actor.agent_name } : {}),
     ...(stepText ? { step: stepText } : {}),
   }
-  let reply = await deps.executor.run(deps.computerId, req, ctx.abort)
+  trackRun(ctx, req.run_id!)
+  // A sibling of other approval-class calls in this turn: list them together
+  // first, so the person answers one grouped prompt instead of N.
+  let first = req
+  let groupNote: string | undefined
+  if (deps.executor.preflight && mayNeedApproval(toolset, member)) {
+    const outcome = await joinTurnGroup(toolset, req, ctx, deps)
+    if (outcome.kind === "fail") throw outcome.error
+    if (outcome.kind === "refused") {
+      return {
+        title: `${toolset} ${member}`,
+        output: outcome.message,
+        metadata: { toolset, member, refused: true, error: outcome.error, truncated: false },
+      }
+    }
+    if (outcome.kind === "grant") {
+      // The same request object, `input` included: the grant is bound to its hash.
+      first = { ...req, approval_grant: outcome.approvalId }
+      groupNote = outcome.note
+    }
+  }
+  let reply = await send(deps, first, ctx)
   // The app in front holds a lower tier than this step needs: ask the person
   // for that tier, record it with request_access, then run the step once more.
   if (reply.body.error === "access_required" && accessOf(reply.body)?.entries?.length) {
-    await grantAccessFor(member, req.call_index, reply.body, stepText, ctx, deps)
-    reply = await deps.executor.run(deps.computerId, req, ctx.abort)
+    await grantAccessFor(member, req.call_index, reply.body, stepText, ctx, deps, sessionId)
+    reply = await send(deps, first, ctx)
   }
   const cred = (reply.status === 409 || reply.status === 403) && reply.body.approval_id ? credentialOf(reply.body) : undefined
   let approveScope: "run" | undefined
@@ -255,7 +599,7 @@ async function runToolsetCallInner(
     if (!(await deps.executor.approve(reply.body.approval_id, ctx.abort, approveScope))) {
       throw new Error(`${member} was approved here but the approval couldn't be recorded; it did not run.`)
     }
-    reply = await deps.executor.run(deps.computerId, { ...req, approval_grant: reply.body.approval_id }, ctx.abort)
+    reply = await send(deps, { ...req, approval_grant: reply.body.approval_id }, ctx)
   }
   const body = reply.body
   if (body.screen?.frame_width && body.screen?.frame_height) {
@@ -267,7 +611,8 @@ async function runToolsetCallInner(
     if (body.error === "tier_exceeded") throw new Error(tierExceeded(message))
     throw new Error(message || body.message || `${member} failed (HTTP ${reply.status})`)
   }
-  return renderResult(toolset, member, body)
+  const out = renderResult(toolset, member, body)
+  return groupNote ? { ...out, output: `${groupNote}\n${out.output}` } : out
 }
 
 function tierExceeded(message: string): string {
@@ -303,6 +648,7 @@ async function grantAccessFor(
   stepText: string,
   ctx: Pick<Tool.Context, "sessionID" | "messageID" | "abort" | "ask">,
   deps: RunDeps,
+  sessionId?: string,
 ): Promise<void> {
   const access = accessOf(body)!
   const needed = access.needed_tier ?? "click"
@@ -323,23 +669,24 @@ async function grantAccessFor(
       access: { entries, reason, needed_tier: needed, granted_tier: access.granted_tier, expires_in_secs: access.expires_in_secs },
     },
   })
-  const request: ToolsetRequest = {
+  const request: ExecutorRequest = {
     toolset: "computer",
     member: "request_access",
     input: { entries: entries.map((e) => ({ bundle_id: e.bundle_id, tier: e.tier })), reason },
     run_id: ctx.sessionID,
+    ...(sessionId ? { session_id: sessionId } : {}),
     turn_id: ctx.messageID,
     // The step's own index: the executor halts a turn's later calls after a
     // failed one, and this request stands in for the refused step.
     call_index: callIndex,
     coordinate_space: "pixels",
   }
-  let reply = await deps.executor.run(deps.computerId, request, ctx.abort)
+  let reply = await send(deps, request, ctx)
   if (reply.status === 409 && reply.body.error === "approval_required" && reply.body.approval_id) {
     if (!(await deps.executor.approve(reply.body.approval_id, ctx.abort))) {
       throw new Error(`Access was approved here but the approval couldn't be recorded; ${member} did not run.`)
     }
-    reply = await deps.executor.run(deps.computerId, { ...request, approval_grant: reply.body.approval_id }, ctx.abort)
+    reply = await send(deps, { ...request, approval_grant: reply.body.approval_id }, ctx)
   }
   if (reply.body.is_error || reply.status >= 400) {
     const why = textOf(reply.body)

@@ -143,6 +143,22 @@ export function enabledMembers(toolset: ToolsetName, enabled?: Set<string>): Too
 const PIXEL_MEMBERS = new Set<string>(CONTRACTS.computer.members.map((m) => m.name))
 export const V2_STRUCTURED_MEMBERS: readonly ToolsetMemberSpec[] = COMPUTER_V2_CONTRACT.members.filter((m) => !PIXEL_MEMBERS.has(m.name))
 
+/**
+ * Whether a call of this member can stop for a person's approval: its
+ * contract confirm rule is not "never", or it is risky or irreversible (the
+ * server's safety check can ask for those, e.g. `act` deleting items). Only
+ * these calls wait to be listed in a turn's preflight (index.ts); reversible
+ * read-only members (screenshot, read_ui, ...) go straight to the executor.
+ * The server still decides per call; this is only the client's filter.
+ */
+export function mayNeedApproval(toolset: ToolsetName, member: string): boolean {
+  const spec =
+    CONTRACTS[toolset].members.find((m) => m.name === member) ??
+    (toolset === "computer" ? V2_STRUCTURED_MEMBERS.find((m) => m.name === member) : undefined)
+  if (!spec) return false
+  return spec.confirm !== "never" || spec.risk !== "reversible"
+}
+
 /** The v2 structured members the target actually runs (pixel members stay on the `computer` tool). */
 export function enabledV2Members(enabled?: Set<string>): ToolsetMemberSpec[] {
   return V2_STRUCTURED_MEMBERS.filter((m) => (enabled ? enabled.has(m.name) : m.default_enabled))

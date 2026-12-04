@@ -28,6 +28,62 @@ export interface ExecutorReply {
   }
 }
 
+/**
+ * A toolset request as gizzi sends it: the contract body plus `session_id`
+ * (the root gizzi session, so the Agents wall chat pane can find the run)
+ * and `rerun_of` (a run the person moved after a block).
+ */
+export type ExecutorRequest = ToolsetRequest & { session_id?: string; rerun_of?: string }
+
+/** One call in POST /computers/:id/toolset/preflight: the fields of the real call, with the same `input` object. */
+export interface PreflightCall {
+  toolset: ToolsetRequest["toolset"]
+  member: string
+  input: Record<string, unknown>
+  call_index?: number
+  model_frame?: { width: number; height: number }
+  coordinate_space?: ToolsetRequest["coordinate_space"]
+}
+
+/** The answer for one listed call, by its position (`index`) in `calls`. */
+export interface PreflightAnswer {
+  index: number
+  call_index?: number
+  member: string
+  status: "allowed" | "grouped" | "single" | "refused"
+  approval_id?: string
+  action_hash?: string
+  task_grant_id?: string
+  error?: string
+  message?: string
+}
+
+/** The grouped approval card (same fields as the `computer.confirmation_required` `kind: "batch"` event). Server text only. */
+export interface ApprovalCard {
+  approval_id?: string
+  kind?: string
+  count?: number
+  title?: string
+  message?: string
+  items?: Array<{ label: string; action_hash?: string; label_source?: string }>
+  action_class?: string | null
+  task_grant_offered?: boolean
+}
+
+export interface PreflightReply {
+  status: number
+  body: { calls?: PreflightAnswer[]; approval?: ApprovalCard | null; error?: string; message?: string }
+}
+
+/** POST /aci/handoff/:id/approve with a scope: what took effect (a `task` ask can come back `once` with a `note`). */
+export interface ApproveReply {
+  ok: boolean
+  status: number
+  scope?: string
+  note?: string
+  error?: string
+}
+
 /** One frame of GET /computers/:id/toolset/events (event name `computer.action`; read `type`). */
 export interface ComputerEvent {
   type: string
@@ -53,12 +109,24 @@ export interface ToolsetSchema {
 }
 
 export interface ExecutorClient {
-  run(computerId: string, req: ToolsetRequest, signal?: AbortSignal): Promise<ExecutorReply>
+  run(computerId: string, req: ExecutorRequest, signal?: AbortSignal): Promise<ExecutorReply>
   schema(computerId: string, toolset: "computer" | "browser", signal?: AbortSignal): Promise<ToolsetSchema | undefined>
   /** `scope: "run"` = allow this credential name + domain for this run only. */
   approve(approvalId: string, signal?: AbortSignal, scope?: "run"): Promise<boolean>
   // The calls below are optional so a scripted fake can leave them out; the
   // needs-you watcher (needs-you.ts) does nothing without `events`.
+  /**
+   * List a turn's sibling calls before sending them (plan D8); nothing runs.
+   * Without it (or on a 404 from a runtime that predates the route) each call
+   * asks on its own, as before.
+   */
+  preflight?(
+    computerId: string,
+    body: { run_id?: string; turn_id?: string; calls: PreflightCall[] },
+    signal?: AbortSignal,
+  ): Promise<PreflightReply>
+  /** Approve with an explicit scope: `once`, or `task` ("For this task", only when the card offered it). */
+  approveWith?(approvalId: string, scope: "once" | "task", signal?: AbortSignal): Promise<ApproveReply>
   deny?(approvalId: string, signal?: AbortSignal): Promise<boolean>
   events?(computerId: string, signal: AbortSignal): AsyncIterable<ComputerEvent>
   humanDone?(computerId: string, signal?: AbortSignal): Promise<boolean>
@@ -114,6 +182,22 @@ export const httpExecutor: ExecutorClient = {
   async approve(approvalId, signal, scope) {
     const res = await platformFetch("POST", `/api/aci/handoff/${enc(approvalId)}/approve`, scope ? { scope } : {}, { signal, timeoutMs: 10_000 })
     return res.ok
+  },
+  async preflight(computerId, body, signal) {
+    const res = await platformFetch("POST", `/api/v1/computers/${enc(computerId)}/toolset/preflight`, body, { signal, timeoutMs: 30_000 })
+    const text = await res.text()
+    let parsed: PreflightReply["body"] = {}
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = { message: text }
+    }
+    return { status: res.status, body: parsed }
+  },
+  async approveWith(approvalId, scope, signal) {
+    const res = await platformFetch("POST", `/api/aci/handoff/${enc(approvalId)}/approve`, { scope }, { signal, timeoutMs: 10_000 })
+    const body = (await res.json().catch(() => ({}))) as { scope?: string; note?: string; error?: string }
+    return { ok: res.ok, status: res.status, scope: body.scope, note: body.note, error: body.error }
   },
   async deny(approvalId, signal) {
     const res = await platformFetch("POST", `/api/aci/handoff/${enc(approvalId)}/deny`, {}, { signal, timeoutMs: 10_000 })

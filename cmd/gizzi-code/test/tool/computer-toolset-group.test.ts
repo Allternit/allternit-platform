@@ -1,0 +1,152 @@
+import { describe, expect, test } from "bun:test"
+import { Instance } from "../../src/project/instance"
+import { Session } from "../../src/runtime/session"
+import { Identifier } from "../../src/shared/id/id"
+import { tmpdir } from "../fixture/fixture"
+import { runToolsetCall } from "../../src/runtime/tools/computer-toolset"
+
+/**
+ * Agents wall G2: the root-session walk behind `session_id`, and a turn's
+ * grouped approval redeemed with the identical input. Real session store and
+ * real tool code; only the executor (allternit-api, the network edge) is a
+ * scripted fake.
+ */
+
+const screen = { width: 1440, height: 900, scale: 1 }
+const ok = (text: string) => ({ status: 200, body: { is_error: false, content: [{ type: "text", text }], screen } })
+
+function makeCtx(sessionID: string, messageID = Identifier.ascending("message")) {
+  const asks: any[] = []
+  const ctx = {
+    sessionID,
+    messageID,
+    callID: "",
+    agent: "build",
+    abort: AbortSignal.any([]),
+    messages: [],
+    metadata: () => {},
+    ask: async (req: any) => {
+      asks.push(req)
+    },
+  }
+  return { ctx, asks }
+}
+
+function executor(extra: Record<string, unknown> = {}) {
+  const runs: any[] = []
+  const preflights: any[] = []
+  const approvals: Array<{ id: string; scope: string }> = []
+  return {
+    runs,
+    preflights,
+    approvals,
+    client: {
+      async run(_id: string, req: any) {
+        runs.push(req)
+        return ok(`${req.member} done`)
+      },
+      async schema() {
+        return undefined
+      },
+      async approve(id: string) {
+        approvals.push({ id, scope: "once" })
+        return true
+      },
+      ...extra,
+    } as any,
+  }
+}
+
+describe("computer toolset G2", () => {
+  test("a call from a grandchild session sends the root session as session_id and keeps its own run_id", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const root = await Session.create({})
+        const child = await Session.create({ parentID: root.id })
+        const grandchild = await Session.create({ parentID: child.id })
+        const fake = executor()
+        const { ctx } = makeCtx(grandchild.id)
+        await runToolsetCall("computer", { action: "screenshot" }, ctx as any, {
+          executor: fake.client,
+          computerId: "this-device",
+          grid: false,
+        })
+        expect(fake.runs).toHaveLength(1)
+        expect(fake.runs[0].session_id).toBe(root.id)
+        expect(fake.runs[0].run_id).toBe(grandchild.id)
+      },
+    })
+  })
+
+  test("two sibling calls ask once, then each is sent with the grant and the identical input", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await Session.create({})
+        const fake = executor({
+          async preflight(_id: string, body: any) {
+            fake.preflights.push(body)
+            return {
+              status: 200,
+              body: {
+                calls: body.calls.map((c: any, index: number) => ({
+                  index,
+                  call_index: c.call_index,
+                  member: c.member,
+                  status: "grouped",
+                  approval_id: "ap_batch",
+                  action_hash: `h${index}`,
+                })),
+                approval: {
+                  approval_id: "ap_batch",
+                  kind: "batch",
+                  count: 2,
+                  title: "Ada wants to type 2 things in Notes",
+                  items: [
+                    { label: "Type into Title", action_hash: "h0", label_source: "screen" },
+                    { label: "Type into Body", action_hash: "h1", label_source: "screen" },
+                  ],
+                  action_class: "computer.type@com.apple.Notes",
+                  task_grant_offered: true,
+                },
+              },
+            }
+          },
+          async approveWith(id: string, scope: string) {
+            fake.approvals.push({ id, scope })
+            return { ok: true, status: 200, scope }
+          },
+        })
+        const { ctx, asks } = makeCtx(session.id)
+        const deps = { executor: fake.client, computerId: "this-device", grid: false }
+        const [a, b] = await Promise.all([
+          runToolsetCall("computer", { action: "type", text: "Groceries", step: "type the title" }, ctx as any, deps),
+          runToolsetCall("computer", { action: "type", text: "milk, eggs", step: "type the body" }, ctx as any, deps),
+        ])
+        expect([a.output, b.output]).toEqual(["type done", "type done"])
+
+        // One preflight listing both calls, one prompt, one approval.
+        expect(fake.preflights).toHaveLength(1)
+        expect(fake.preflights[0].calls.map((c: any) => c.input.text)).toEqual(["Groceries", "milk, eggs"])
+        expect(asks).toHaveLength(1)
+        expect(asks[0].metadata.kind).toBe("batch")
+        expect(asks[0].metadata.summary).toBe("Ada wants to type 2 things in Notes\n1. Type into Title\n2. Type into Body")
+        expect(asks[0].metadata.options.map((o: any) => o.label)).toEqual(["Approve 2", "For this task", "Deny"])
+        expect(fake.approvals).toEqual([{ id: "ap_batch", scope: "once" }])
+
+        // Each real call redeems the grant with exactly the input it was listed with.
+        expect(fake.runs).toHaveLength(2)
+        for (const [i, listed] of fake.preflights[0].calls.entries()) {
+          const sent = fake.runs.find((r: any) => r.call_index === listed.call_index)
+          expect(sent.approval_grant).toBe("ap_batch")
+          expect(sent.input).toEqual(listed.input)
+          expect(JSON.stringify(sent.input)).toBe(JSON.stringify(listed.input))
+          expect(Object.keys(sent.input)).toEqual(Object.keys(fake.preflights[0].calls[i].input))
+        }
+      },
+    })
+  })
+})

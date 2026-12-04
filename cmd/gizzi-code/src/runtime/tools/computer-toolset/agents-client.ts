@@ -1,6 +1,6 @@
 /**
  * Client for the Agents wall routes in allternit-api (`/api/v1/computer-agents`):
- * list, live events, stop one, stop all, breaker read and resume. Every path
+ * list, live events, stop one, stop all, run end, breaker read and resume. Every path
  * lives here so a route rename is a one-line fix. Uses the same credentials
  * and API base as the executor client (platformFetch).
  */
@@ -62,10 +62,10 @@ export class AgentsApiError extends Error {
 const enc = encodeURIComponent
 const BASE = "/api/v1/computer-agents"
 
-async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+async function call<T>(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = 15_000): Promise<T> {
   let res: Response
   try {
-    res = await platformFetch(method, path, body, { timeoutMs: 15_000 })
+    res = await platformFetch(method, path, body, { timeoutMs })
   } catch (e) {
     if (e instanceof PlatformSignedOutError) throw new AgentsApiError(401, "Sign in with gizzi login")
     throw new AgentsApiError(0, "Could not reach the Allternit API. Check your connection and try again.")
@@ -97,6 +97,19 @@ export function stopAgent(runId: string, reason?: string): Promise<{ run_id: str
 
 export function stopAll(reason?: string): Promise<{ stopped: number; run_ids: string[]; epoch?: number }> {
   return call("POST", `${BASE}/stop-all`, { reason: reason ?? "Stopped from gizzi", source: "cli" })
+}
+
+/**
+ * The driving client marks its run finished (`done` or `failed`). Best effort:
+ * callers pass a short timeout and ignore errors; the server ends idle runs on
+ * its own too.
+ */
+export function endAgentRun(
+  runId: string,
+  body: { status?: "done" | "failed"; reason?: string } = {},
+  timeoutMs = 3_000,
+): Promise<unknown> {
+  return call("POST", `${BASE}/${enc(runId)}/end`, body, timeoutMs)
 }
 
 export function getBreaker(): Promise<Breaker> {
