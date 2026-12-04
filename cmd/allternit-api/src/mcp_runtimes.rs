@@ -1126,4 +1126,42 @@ mod tests {
         assert!(install_command(claude).is_none());
         assert!(runtime_view("claude").get("installCommand").is_some());
     }
+
+    /// The same outside-client token that `/api/v1/runtime-sessions` refuses
+    /// works through `/mcp/runtimes`: its in-process calls (`api()`) build a
+    /// fresh request without the `OAuthAccessToken` mark.
+    #[tokio::test]
+    async fn mcp_runtimes_inprocess_not_refused() {
+        let st = state().await;
+        let rs = owned_session(&st, "ses_inproc").await;
+        let app = Router::new()
+            .nest("/api/v1", crate::runtime_sessions::runtime_sessions_router())
+            .nest("/mcp", mcp_runtimes_router())
+            .layer(axum::middleware::from_fn_with_state(st.clone(), crate::auth::auth_middleware))
+            .with_state(st.clone());
+        let claims = json!({ "iss": CLERK_PROXY_ISSUER, "sub": "u1", "aud": resource_url(), "scope": "openid runtimes:act",
+                             "azp": "claude-ai", "iat": now(), "exp": now() + 300 });
+        let token = test_clerk_token_with_claims(&st.jwks, claims).await;
+        let post = |uri: String, body: Value| {
+            Request::builder()
+                .method(Method::POST)
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        // Direct: refused.
+        let resp = app.clone().oneshot(post(format!("/api/v1/runtime-sessions/{rs}/stop"), json!({}))).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        // Through mcp/runtimes: the tool runs the same route in-process.
+        let rpc = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": { "name": "stop_runtime_session", "arguments": { "runtimeSessionId": rs } } });
+        let resp = app.oneshot(post("/mcp/runtimes".into(), rpc)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 8 << 20).await.unwrap();
+        let out: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(out["result"].get("isError").is_none(), "{out}");
+        assert_eq!(out["result"]["structuredContent"]["session"]["id"], rs.as_str());
+    }
 }
