@@ -100,7 +100,7 @@ function checkMcpAppFields(r: any) {
   // 4 and 5 (a web control UI, liveUi, counts as the GUI look)
   const desk = r.look?.desktop
   if (desk && !(da?.has === true && da.source && da.checked) && !r.liveUi) errors.push(`runtime "${id}": look.desktop needs desktopApp.has true with source and checked, or liveUi`)
-  if (da?.has === true && !desk) errors.push(`runtime "${id}": desktopApp.has is true but there is no look.desktop`)
+  if (da?.has === true && !desk && !(typeof da.note === "string" && da.note.startsWith("no look:"))) errors.push(`runtime "${id}": desktopApp.has is true but there is no look.desktop (or a desktopApp.note starting "no look:")`)
   // 6
   const strs = lineStrings(r.look)
   const sample = r.look?.sample
