@@ -32,10 +32,25 @@ Defaults from `src/main/config.ts`:
 |---|---|
 | Toggle Quick Chat mini-window | `Cmd/Ctrl+Shift+A` |
 | Toggle HUD window | `Cmd/Ctrl+Shift+H` (fallback `Alt+Shift+H`) |
+| Stop all agents | `⌃⌥⌘.` (Control+Option+Command+.) on Mac, `Ctrl+Alt+Shift+.` on Windows and Linux |
 
 The Quick Chat window loads the workspace UI with `/?mini=1`.
 
 If another app already owns one of these chords, Allternit can't register it and the shortcut does nothing. The tray menu then lists the chord as "in use by another app", and the HUD shows a notice naming the chord that failed, so you can free it in the other app or use the fallback. Developers: `shell.hud.getPrefs()` returns `hotkeys: [{ accelerator, registered }]` for the HUD and Quick Chat chords.
+
+### Stop all
+
+The Stop all key stops every agent that is driving a computer, from any app. When you press it, Desktop does three things in order:
+
+1. It halts the computer-use driver on this computer over the driver's own local socket. This does not wait on the Allternit API, so it works offline.
+2. It asks the API to stop all your agent runs (`POST /api/v1/computer-agents/stop-all`, 2 second timeout). Agents on your other computers stop too.
+3. If the API can't be reached, Desktop keeps the request and retries when the API is back, and every 10 seconds for 2 minutes.
+
+A notification says "Stopped N agents", or "Stopped this Mac's agent. Couldn't reach Allternit; will retry." when the API was out of reach.
+
+After a Stop all, the driver on this computer stays stopped and refuses every action until you resume it. The banner "Stopped on this Mac · Resume" shows at the top of the Agents tab in Computers and at the top of the chat's agents pane. Click **Resume** to let agents drive again. Agents never resume themselves.
+
+You can change the key in Settings → Computers → Safety. A key that another app already holds is never taken: Desktop tries the default key, and if that fails too, Safety shows "Hotkey unavailable: taken by another app". The key you saved is read when the API starts, so a change applies after a restart. Developers: the contract is in [Agents wall contract](/dev/agents-wall-contract).
 
 ## Menu bar icon
 
