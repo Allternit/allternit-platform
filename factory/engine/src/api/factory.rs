@@ -626,7 +626,7 @@ struct EventsQ {
 /// Server-Sent Events. Each ledger fact that is an API.md event is sent with
 /// its ledger event id as the SSE id, so `Last-Event-ID` replays exactly what
 /// was missed. `agent.state` events are live facts (pane state, not ledger
-/// events) and carry no id. Reads the ledger when a line is appended (or every 30 s as a fallback) and looks at the panes once a second.
+/// events) and carry no id. Reads the ledger when a line is appended (or its files change on disk, or every 30 s as a fallback) and looks at the panes once a second.
 async fn events_h(State(state): S, headers: HeaderMap, Query(q): Query<EventsQ>) -> Response {
     let last = header(&headers, "last-event-id").or(q.after);
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(256);
@@ -644,11 +644,14 @@ async fn events_h(State(state): S, headers: HeaderMap, Query(q): Query<EventsQ>)
         let mut appended = crate::ledger::ledger::subscribe_appends();
         let mut last_read = std::time::Instant::now();
         let mut read_ledger = true;
+        let mut seen_print = ledger.fingerprint();
         loop {
-            // The ledger is read when a line was appended, or after the fallback
-            // tick (covers a writer in another process). Panes keep their 1 s look.
+            // The ledger is read when a line was appended in this process, when
+            // its files changed on disk (a writer in another process), or after
+            // the fallback. Panes keep their 1 s look.
             if read_ledger {
                 last_read = std::time::Instant::now();
+                seen_print = ledger.fingerprint();
             }
             if let Ok(events) = if read_ledger { ledger.query(LedgerQuery::default()).await } else { Err(anyhow::anyhow!("no read")) } {
                 let after = cursor.clone().unwrap_or_default();
@@ -681,13 +684,22 @@ async fn events_h(State(state): S, headers: HeaderMap, Query(q): Query<EventsQ>)
             }
             read_ledger = tokio::select! {
                 changed = appended.changed() => changed.is_ok(),
-                _ = tokio::time::sleep(PANE_TICK) => last_read.elapsed() >= LEDGER_FALLBACK,
+                _ = tokio::time::sleep(PANE_TICK) => {
+                    let now = ledger.fingerprint();
+                    should_read_ledger(false, seen_print != now, last_read.elapsed())
+                }
             };
         }
     });
     Sse::new(tokio_stream::wrappers::ReceiverStream::new(rx))
         .keep_alive(KeepAlive::default())
         .into_response()
+}
+
+/// Whether the events stream reads the ledger now: an in-process append signal,
+/// a changed ledger file (another process wrote), or the last-resort fallback.
+fn should_read_ledger(signalled: bool, files_changed: bool, since_last_read: Duration) -> bool {
+    signalled || files_changed || since_last_read >= LEDGER_FALLBACK
 }
 
 /// How often the panes are looked at for `agent.state`.
@@ -1261,4 +1273,18 @@ async fn node_proof(
 /// The workspace root this server reads (for tests and the proxy's health).
 pub fn root_of(state: &ServiceState) -> PathBuf {
     state.root_dir.clone()
+}
+
+#[cfg(test)]
+mod ledger_read_tests {
+    use super::*;
+
+    #[test]
+    fn a_ledger_file_change_without_a_signal_triggers_a_read() {
+        let s1 = Duration::from_secs(1);
+        assert!(should_read_ledger(false, true, s1), "another process appended");
+        assert!(should_read_ledger(true, false, s1), "in-process append signal");
+        assert!(!should_read_ledger(false, false, s1), "nothing changed: no read");
+        assert!(should_read_ledger(false, false, LEDGER_FALLBACK), "fallback");
+    }
 }
