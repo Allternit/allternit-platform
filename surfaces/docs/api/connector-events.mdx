@@ -123,7 +123,7 @@ Signed like `POST /api/v1/runtime/events` (see [MCP Events › forwarding](/guid
 
 ### `POST /mcp/events/callback/:key` (public)
 
-[Standard Webhooks](https://www.standardwebhooks.com) signed with the subscription's secret (`webhook-id`, `webhook-timestamp`, `webhook-signature`).
+[Standard Webhooks](https://www.standardwebhooks.com) signed with the subscription's secret (`webhook-id`, `webhook-timestamp`, `webhook-signature`). The signature is checked first; every answer below it only applies to a correctly signed request.
 
 | Case | Answer |
 |---|---|
@@ -132,7 +132,8 @@ Signed like `POST /api/v1/runtime/events` (see [MCP Events › forwarding](/guid
 | signature missing or wrong, timestamp more than 5 minutes off | `401` |
 | not a JSON object | `400` |
 | `{"type":"verification","challenge":"…"}` | `200 {"challenge":"…"}` |
-| `eventId` (else `webhook-id`) already accepted | `200 {"status":"duplicate"}` |
+| `eventId` (else `webhook-id`) already accepted | `200 {"status":"duplicate"}`. Checked before the limits below, so a retry of an event we already hold gets `2xx` even when the queue is full or the subscription is over its rate. |
+| more than 120 new events in the last minute for this subscription | `429` with `Retry-After: 60` |
 | 1000 events already waiting for the runtime | `429` |
 | an event, or a `terminated` envelope | `200 {"status":"accepted"}`, queued; a `terminated` envelope also ends the subscription |
 
