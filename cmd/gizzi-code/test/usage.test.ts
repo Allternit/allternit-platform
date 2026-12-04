@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
-import { Usage, USAGE_NOTICE } from "../src/runtime/services/usage/usage"
+import { Usage, USAGE_NOTICE, readShareFlag } from "../src/runtime/services/usage/usage"
 
 type Call = { url: string; init?: RequestInit }
 
@@ -101,6 +101,20 @@ describe("usage sharing", () => {
     expect(await Usage.firstRunNotice(dir)).toBeUndefined()
     setup({ token: "tok" })
     expect(await Usage.firstRunNotice(dir)).toBe(USAGE_NOTICE)
+    expect(await Usage.firstRunNotice(dir)).toBeUndefined()
+  })
+
+  test("readShareFlag reads usage.share=false from a config file (comments allowed)", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "usage-cfg-"))
+    const file = path.join(dir, "gizzi.jsonc")
+    await fs.writeFile(file, '// mine\n{ "usage": { "share": false } }')
+    expect(await readShareFlag([path.join(dir, "missing.json"), file])).toBe(false)
+    expect(await readShareFlag([path.join(dir, "missing.json")])).toBeUndefined()
+  })
+
+  test("first-run notice does not print when config says usage.share=false", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "usage-"))
+    setup({ token: "tok", share: false })
     expect(await Usage.firstRunNotice(dir)).toBeUndefined()
   })
 })

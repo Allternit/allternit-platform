@@ -55,6 +55,26 @@ export function resetForTest() {
   timer = undefined
 }
 
+/** Direct read of `usage.share`: project files override the global config. */
+export async function readShareFlag(
+  files: string[] = [
+    path.join(GlobalPaths.config, "gizzi.json"),
+    path.join(GlobalPaths.config, "gizzi.jsonc"),
+    path.join(process.cwd(), "gizzi.json"),
+    path.join(process.cwd(), "gizzi.jsonc"),
+  ],
+): Promise<boolean | undefined> {
+  const { parse } = await import("jsonc-parser")
+  let value: boolean | undefined
+  for (const file of files) {
+    try {
+      const share = (parse(await fs.readFile(file, "utf8")) as any)?.usage?.share
+      if (typeof share === "boolean") value = share
+    } catch {}
+  }
+  return value
+}
+
 async function defaults(): Promise<UsageDeps> {
   if (deps) return deps
   const { cloudOrigin, cloudInferenceToken } = await import("@/runtime/providers/discovery/allternit-cloud")
@@ -62,7 +82,15 @@ async function defaults(): Promise<UsageDeps> {
   const { Installation } = await import("@/shared/installation")
   deps = {
     token: cloudInferenceToken,
-    configShare: async () => (await Config.get()).usage?.share,
+    configShare: async () => {
+      // Inside a project Instance the merged config answers. Before one exists
+      // (the first-run notice runs at startup) read the key directly from the
+      // global config and the working directory's gizzi.json{,c}.
+      try {
+        return (await Config.get()).usage?.share
+      } catch {}
+      return readShareFlag()
+    },
     origin: cloudOrigin,
     version: Installation.VERSION,
     fetch,
@@ -174,4 +202,4 @@ export async function firstRunNotice(stateDir = GlobalPaths.state): Promise<stri
   return USAGE_NOTICE
 }
 
-export const Usage = { configure, flush, sessionStarted, command, firstRunNotice, cleanName, resetForTest }
+export const Usage = { configure, flush, sessionStarted, command, firstRunNotice, readShareFlag, cleanName, resetForTest }
