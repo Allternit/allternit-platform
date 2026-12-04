@@ -258,6 +258,7 @@ class MainActivity : ComponentActivity() {
         val tap = com.allternit.feature.push.AllternitPush.readTap(intent) ?: return
         val nonce = System.nanoTime()
         val url = tap.url.orEmpty()
+        val mcpThread = tap.mcpThread
         shellLaunch = when {
             // AllternitOS kernel approval (KERNEL_APPROVAL): its row in Needs you, never answered from the notification.
             tap.kernelApproval != null -> ShellLaunch(sheet = "inbox", kernelApproval = tap.kernelApproval, nonce = nonce)
@@ -269,7 +270,7 @@ class MainActivity : ComponentActivity() {
             tap.computer != null -> ShellLaunch(mode = ShellMode.Aci, tab = "computers", computerId = tap.computer, nonce = nonce)
             tap.inboxItem != null -> ShellLaunch(sheet = "inbox", inboxItem = tap.inboxItem, nonce = nonce)
             // MCP event pushes (#3661): the chat thread they name, or the Needs-you inbox when the runtime sent none.
-            tap.mcpThread != null -> ShellLaunch(mode = ShellMode.Bots, botId = tap.mcpThread.first, sessionId = tap.mcpThread.second, nonce = nonce)
+            mcpThread != null -> ShellLaunch(mode = ShellMode.Bots, botId = mcpThread.first, sessionId = mcpThread.second, nonce = nonce)
             tap.mcpInbox -> ShellLaunch(sheet = "inbox", nonce = nonce)
             tap.event == "approval.requested" -> ShellLaunch(sheet = "inbox", nonce = nonce)
             url.contains("settings") -> ShellLaunch(tab = "settings", nonce = nonce)
