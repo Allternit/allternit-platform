@@ -1,0 +1,78 @@
+/* Apple Messages (iOS) skin, shared by poke, flip, cue, pally, instinct, iris: these bots live inside Messages, so the App look IS Messages.
+   SOURCE: refs/poke/hero-phone.jpg (real Poke thread: centred avatar + name + chevron, grey incoming bubbles with tails, "Delivered" caption,
+   "+" circle + "Message <name>" pill composer), refs/flip/og.jpg (standard blue outgoing). Tokens are the standard iOS Messages values:
+   outgoing #0B84FF / white, incoming #E9E9EB / black (dark: #26262A / white, bg #000), SF Pro (system font), bubble radius ~18px, 17px text.
+   INFERRED (no source): tail geometry (drawn as an SVG mask), dark-mode values (standard iOS), status caption under the name (needed for our state words).
+   Poke's own thread shows a slate-blue outgoing bubble; we keep standard iMessage blue (--sk-user-bg) so all six read as Messages. */
+.card[data-vendor="instinct"] {
+  --bg: #ffffff; --fg: #000000; --mu: #8a8a8e; --ac: #0b84ff; --ac2: #0b84ff;
+  --fill: #0b84ff; --fillfg: #ffffff; --tint: #f2f2f7; --rule: rgba(60,60,67,.18); --ok: #1a7f37; --err: #ff3b30;
+  --sk-user-bg: #0b84ff; --sk-user-fg: #ffffff; --sk-bot-bg: #e9e9eb; --sk-bot-fg: #000000; --sk-line: rgba(60,60,67,.22); --sk-quiet: #8a8a8e;
+  font-family: -apple-system, "SF Pro Text", "SF Pro", BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-size: 17px; line-height: 22px; letter-spacing: -.01em;
+  background: var(--bg); color: var(--fg); border-radius: 18px; border: 1px solid var(--sk-line); padding: 10px 12px 10px; gap: 8px;
+}
+:host([data-theme="dark"]) .card[data-vendor="instinct"] {
+  --bg: #000000; --fg: #ffffff; --mu: #98989d; --tint: #1c1c1e; --rule: rgba(84,84,88,.6);
+  --sk-bot-bg: #26262a; --sk-bot-fg: #ffffff; --sk-line: rgba(84,84,88,.5); --sk-quiet: #98989d;
+}
+[data-vendor="instinct"] .rc-header { flex-direction: column; align-items: center; justify-content: center; gap: 2px; position: relative; padding: 2px 0 4px; }
+[data-vendor="instinct"] .rc-who { flex: none; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+[data-vendor="instinct"] .rc-mark { width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: var(--tint); display: inline-flex; align-items: center; justify-content: center; font-weight: 600; color: var(--mu); }
+[data-vendor="instinct"] .rc-mark img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+[data-vendor="instinct"] .rc-name { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0; color: var(--fg); }
+[data-vendor="instinct"] .rc-name::after { content: "\203A"; color: var(--sk-quiet); margin-left: 3px; font-size: 13px; }
+[data-vendor="instinct"] .rc-sub { display: none; }
+[data-vendor="instinct"] .rc-hright { position: static; width: 100%; display: flex; justify-content: center; gap: 6px; }
+[data-vendor="instinct"] .rc-status { font-size: 11px; line-height: 14px; color: var(--sk-quiet); background: none; padding: 0; }
+[data-vendor="instinct"] .rc-viewcap { position: absolute; top: 0; right: 0; background: var(--tint); color: var(--mu); font-size: 11px; border-radius: 999px; padding: 2px 8px; border: 0; }
+[data-vendor="instinct"] .rc-stamp-top { justify-content: center; text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 600; color: var(--sk-quiet); }
+[data-vendor="instinct"] .rc-body { display: flex; flex-direction: column; gap: 3px; padding: 6px 4px 2px; max-height: none; overflow: visible; }
+[data-vendor="instinct"] .rc-body > * { flex: none; }
+[data-vendor="instinct"] .rc-body > .item, [data-vendor="instinct"] .rc-body > .rc-stamp { margin-top: 0; }
+[data-vendor="instinct"] .item.rc-user, [data-vendor="instinct"] .item.rc-bot { position: relative; width: fit-content; max-width: 75%; padding: 7px 13px 8px; border-radius: 18px; font-size: 17px; line-height: 22px; }
+[data-vendor="instinct"] .item.rc-user { align-self: flex-end; margin-left: auto; margin-right: 6px; background: var(--sk-user-bg); color: var(--sk-user-fg); }
+[data-vendor="instinct"] .item.rc-bot { align-self: flex-start; margin-left: 6px; background: var(--sk-bot-bg); color: var(--sk-bot-fg); }
+[data-vendor="instinct"] .rc-user .rc-user-text { color: inherit; }
+[data-vendor="instinct"] .item.rc-user::before, [data-vendor="instinct"] .item.rc-bot::before { content: ""; position: absolute; bottom: 0; width: 18px; height: 18px; background: inherit; -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'><path d='M0 0h8c0 7 3 12 10 17-7 1.500-13 .5-18-5z'/></svg>") no-repeat center / 100% 100%; mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'><path d='M0 0h8c0 7 3 12 10 17-7 1.500-13 .5-18-5z'/></svg>") no-repeat center / 100% 100%; }
+[data-vendor="instinct"] .item.rc-user::before { right: -6px; }
+[data-vendor="instinct"] .item.rc-bot::before { left: -6px; transform: scaleX(-1); }
+/* tail only on the last bubble of a run */
+[data-vendor="instinct"] .item.rc-user:has(+ .item.rc-user)::before, [data-vendor="instinct"] .item.rc-bot:has(+ .item.rc-bot)::before { display: none; }
+/* Delivered under the last sent bubble */
+[data-vendor="instinct"] .item.rc-user:not(:has(~ .item.rc-user)) { margin-bottom: 18px; }
+[data-vendor="instinct"] .item.rc-user:not(:has(~ .item.rc-user))::after { content: "Delivered"; position: absolute; right: 2px; bottom: -17px; font-size: 11px; line-height: 14px; font-weight: 500; color: var(--sk-quiet); letter-spacing: 0; }
+[data-vendor="instinct"] .rc-stamp { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 11px; line-height: 14px; color: var(--sk-quiet); margin: 6px 0 !important; }
+[data-vendor="instinct"] .rc-stamp .rc-rule { display: none; }
+[data-vendor="instinct"] .rc-stamp.rc-new { color: var(--sk-quiet); }
+[data-vendor="instinct"] .rc-step { align-self: flex-start; display: flex; align-items: center; gap: 8px; margin: 2px 6px; background: var(--tint); border: 0; border-radius: 12px; padding: 5px 11px; font-size: 13px; line-height: 18px; color: var(--mu); }
+[data-vendor="instinct"] .rc-step .ln { min-height: 0; font-family: inherit; font-size: 12px; }
+[data-vendor="instinct"] .rc-step .ln span { color: inherit; }
+[data-vendor="instinct"] .rc-step-status { margin-left: auto; opacity: .7; font-size: 12px; }
+[data-vendor="instinct"] .rc-routine, [data-vendor="instinct"] .rc-task { background: var(--tint); border: 0; border-radius: 14px; padding: 8px 12px; align-items: center; font-size: 14px; }
+[data-vendor="instinct"] .rc-tag { background: transparent; padding: 0; color: var(--mu); font-size: 13px; }
+[data-vendor="instinct"] .rc-task-title { font-weight: 600; }
+[data-vendor="instinct"] .rc-task-when { color: var(--mu); font-size: 13px; }
+/* Approval: Messages has no such UI, so it reads as an incoming bubble with iOS-style tinted buttons */
+[data-vendor="instinct"] .rc-approval { align-self: flex-start; max-width: 82%; margin-left: 6px; background: var(--sk-bot-bg); color: var(--sk-bot-fg); border: 0; border-radius: 18px; padding: 10px 14px 12px; font-size: 15px; line-height: 20px; }
+[data-vendor="instinct"] .rc-approval-title { font-weight: 600; }
+[data-vendor="instinct"] .rc-approval-what { margin: 3px 0 0; }
+[data-vendor="instinct"] .rc-approval-detail { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; opacity: .65; }
+[data-vendor="instinct"] .rc-approval-btns { gap: 8px; margin-top: 10px; }
+[data-vendor="instinct"] .rc-approval .btn, [data-vendor="instinct"] .rc-actions .btn { border: 0; background: var(--bg); color: var(--ac); border-radius: 999px; padding: 6px 14px; font-size: 15px; font-weight: 500; min-height: 32px; }
+[data-vendor="instinct"] .rc-approval .btn.primary { background: var(--ac); color: #fff; }
+[data-vendor="instinct"] .rc-approval .btn.danger, [data-vendor="instinct"] .rc-actions .btn.danger { color: var(--err); }
+[data-vendor="instinct"] .rc-composer { border: 0; box-shadow: none; background: transparent; padding: 4px 0 0; gap: 8px; align-items: center; position: relative; margin-top: 6px; }
+[data-vendor="instinct"] .rc-comp-left { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--tint); color: var(--mu); display: inline-flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 300; line-height: 1; }
+[data-vendor="instinct"] .rc-input { flex: 1; min-width: 0; border: 1px solid var(--sk-line); border-radius: 999px; padding: 6px 38px 6px 14px; font-size: 17px; line-height: 20px; min-height: 32px; background: var(--bg); color: var(--fg); }
+[data-vendor="instinct"] .rc-comp-right { flex: none; width: 18px; height: 22px; font-size: 0; margin-left: -36px; margin-right: 12px; background: no-repeat center / contain url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a8e' stroke-width='2' stroke-linecap='round'><rect x='9' y='3' width='6' height='11' rx='3'/><path d='M5 11a7 7 0 0 0 14 0M12 18v3'/></svg>"); }
+[data-vendor="instinct"] .rc-send { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--ac); color: #fff; font: inherit; font-size: 17px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+[data-vendor="instinct"] .rc-send:disabled { opacity: .35; }
+[data-vendor="instinct"] .rc-via, [data-vendor="instinct"] .rc-footer { color: var(--sk-quiet); font-size: 11px; line-height: 14px; text-align: center; }
+[data-vendor="instinct"] .rc-panel .btn { border-radius: 999px; border: 0; background: var(--tint); color: var(--ac); padding: 7px 16px; font-size: 15px; font-weight: 500; }
+[data-vendor="instinct"] .rc-panel .btn.primary { background: var(--ac); color: #fff; }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="instinct"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="instinct"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="instinct"] .trow .when, [data-vendor="instinct"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="instinct"] .rc-name { white-space: nowrap; }

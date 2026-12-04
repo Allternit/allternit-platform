@@ -1,0 +1,72 @@
+/* Meta Muse skin. SOURCE (real): 4 App Store shots refs/meta-muse/appstore-1..4 + official renders chat-mobile-mac.jpg / goals-ideas.jpg (iOS, light):
+   white page fading to pale blue at the bottom, round hamburger button left, centred beige Muse avatar with a white "Muse" pill under it,
+   grey bot bubble ~#e8e8ea radius ~24px, pale blue user bubble ~#cfe4fb, slate text ~#1c2b33, Checkout approval card: white radius ~26px,
+   soft shadow, grey "Deny" pill left + filled blue gradient "Allow" pill right, composer pill (white, "+", "Message", mic).
+   INFERRED: dark mode (no dark shot): neutral graphite. Font: Meta's own sans is not bundled; system sans used (the real face is a Helvetica-like grotesque).
+   GAPS: approval labels stay Approve/Deny (adapter words; real says Deny/Allow); order preview image + payment row have no runtime data; avatar is drawn approx. */
+.card[data-vendor="meta-muse"] {
+  --bg:#ffffff; --fg:#1c2b33; --mu:#68737a; --ac:#1668e8; --ac2:#1668e8; --fill:#1668e8; --fillfg:#ffffff; --tint:rgba(28,43,51,.06); --rule:rgba(28,43,51,.10);
+  --ok:#1a7f37; --err:#cf222e; --sk-user:#cfe4fb; --sk-bot:#e8e8ea; --sk-card:#ffffff; --sk-grad:linear-gradient(180deg,#fff 0%,#fff 55%,#e8f1fd 100%);
+  font-family: ui-sans-serif, -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; font-size:15.5px; line-height:22px;
+  background:var(--sk-grad); color:var(--fg); border-radius:30px; border:1px solid var(--rule); padding:14px 14px 14px; gap:10px;
+}
+:host([data-theme="dark"]) .card[data-vendor="meta-muse"] {
+  --bg:#17181a; --fg:#eceff1; --mu:#a2abb1; --ac:#5b9bff; --ac2:#5b9bff; --fill:#2f6ff0; --tint:rgba(236,239,241,.08); --rule:rgba(236,239,241,.12);
+  --ok:#6cc08b; --err:#ff8a80; --sk-user:#244a7d; --sk-bot:#2a2c2f; --sk-card:#222427; --sk-grad:linear-gradient(180deg,#17181a 0%,#17181a 60%,#1b2433 100%);
+}
+[data-vendor="meta-muse"] .rc-header { position:relative; flex-wrap:wrap; justify-content:center; min-height:96px; align-content:flex-start; }
+[data-vendor="meta-muse"] .rc-header::before { content:""; position:absolute; left:0; top:0; width:42px; height:42px; border-radius:50%; background:var(--sk-card) url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%231c2b33' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M6 9h12M6 15h12'/%3E%3C/svg%3E") center/24px no-repeat; box-shadow:0 1px 6px rgba(28,43,51,.12); }
+:host([data-theme="dark"]) [data-vendor="meta-muse"] .rc-header::before { background-image:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23e3e3e3' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M6 9h12M6 15h12'/%3E%3C/svg%3E"); }
+:host([data-theme="dark"]) [data-vendor="meta-muse"] .rc-comp-right { background-image:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239a9a96' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3' fill='%239a9a96'/%3E%3Cpath d='M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'/%3E%3C/svg%3E"); }
+[data-vendor="meta-muse"] .rc-who { width:100%; flex-direction:column; justify-content:center; align-items:center; gap:0; }
+[data-vendor="meta-muse"] .rc-mark { width:58px; height:58px; border-radius:0; background:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M10 40c0-18 6-30 14-30s14 12 14 30z' fill='%23d9c3a0'/%3E%3Ccircle cx='20' cy='27' r='1.6' fill='%234a3b2a'/%3E%3Ccircle cx='28' cy='27' r='1.6' fill='%234a3b2a'/%3E%3Cpath d='M12 17c3-8 21-8 24 0c-8-4-16-4-24 0z' fill='%23f0e4cf'/%3E%3C/svg%3E") center/58px no-repeat; z-index:1; }
+[data-vendor="meta-muse"] .rc-mark img, [data-vendor="meta-muse"] .rc-mark > * { display:none; }
+[data-vendor="meta-muse"] .rc-name { background:var(--sk-card); border-radius:999px; padding:5px 14px; margin-top:-8px; font-size:15px; font-weight:500; box-shadow:0 1px 6px rgba(28,43,51,.10); }
+[data-vendor="meta-muse"] .rc-sub { display:none; }
+[data-vendor="meta-muse"] .rc-hright { width:100%; justify-content:center; gap:8px; margin-top:4px; }
+[data-vendor="meta-muse"] .rc-status { font-size:12px; color:var(--mu); }
+[data-vendor="meta-muse"] .rc-viewcap { position:absolute; right:0; top:4px; background:var(--tint); color:var(--mu); border-radius:999px; font-size:12px; }
+[data-vendor="meta-muse"] .rc-body { display:flex; flex-direction:column; gap:10px; padding:2px 0; max-height:none; overflow:visible; }
+[data-vendor="meta-muse"] .rc-body > * { flex:none; }
+[data-vendor="meta-muse"] .rc-body > .item, [data-vendor="meta-muse"] .rc-body > .rc-stamp { margin-top:0; }
+[data-vendor="meta-muse"] .item.rc-user { align-self:flex-end; max-width:80%; width:fit-content; background:var(--sk-user); color:var(--fg); border-radius:24px; padding:11px 16px; margin-left:auto; }
+[data-vendor="meta-muse"] .rc-user .rc-user-text { color:inherit; }
+[data-vendor="meta-muse"] .item.rc-bot { align-self:flex-start; max-width:88%; width:fit-content; background:var(--sk-bot); color:var(--fg); border-radius:24px; padding:13px 18px; }
+[data-vendor="meta-muse"] .rc-stamp { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--mu); text-transform:none; letter-spacing:0; }
+[data-vendor="meta-muse"] .rc-stamp .rc-rule { flex:1; height:1px; background:var(--rule); }
+[data-vendor="meta-muse"] .rc-stamp.rc-new { color:var(--ac); } [data-vendor="meta-muse"] .rc-stamp.rc-new .rc-rule { background:var(--ac); opacity:.5; }
+[data-vendor="meta-muse"] .rc-step { display:flex; align-items:center; gap:8px; background:var(--sk-card); border-radius:18px; padding:8px 14px; font-size:13.5px; line-height:18px; box-shadow:0 0 0 1px var(--rule); }
+[data-vendor="meta-muse"] .rc-step .ln { min-height:0; } [data-vendor="meta-muse"] .rc-step .ln span { color:inherit; }
+[data-vendor="meta-muse"] .rc-step-status { margin-left:auto; color:var(--mu); font-size:12.5px; }
+[data-vendor="meta-muse"] .rc-routine, [data-vendor="meta-muse"] .rc-task { background:var(--sk-card); border-radius:20px; padding:11px 16px; align-items:center; font-size:14px; box-shadow:0 0 0 1px var(--rule); }
+[data-vendor="meta-muse"] .rc-tag { background:var(--tint); color:var(--mu); border-radius:999px; padding:1px 9px; font-size:12px; }
+[data-vendor="meta-muse"] .rc-task-title { font-weight:500; } [data-vendor="meta-muse"] .rc-task-when { color:var(--mu); font-size:13px; }
+[data-vendor="meta-muse"] .rc-approval { background:var(--sk-card); border:0; border-radius:28px; padding:18px 16px 16px; box-shadow:0 2px 16px rgba(28,43,51,.10), 0 0 0 1px var(--rule); font-size:14px; line-height:20px; }
+[data-vendor="meta-muse"] .rc-approval-title { font-size:16px; line-height:22px; font-weight:600; padding-left:34px; position:relative; }
+[data-vendor="meta-muse"] .rc-approval-title::before { content:""; position:absolute; left:0; top:1px; width:24px; height:24px; background:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231c2b33' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4h2.5l2 11h10l2-8H7'/%3E%3Ccircle cx='9' cy='19' r='1.2'/%3E%3Ccircle cx='17' cy='19' r='1.2'/%3E%3C/svg%3E") center/22px no-repeat; }
+:host([data-theme="dark"]) [data-vendor="meta-muse"] .rc-approval-title::before { filter:invert(.9); }
+[data-vendor="meta-muse"] .rc-approval-what { margin:8px 0 0; color:var(--mu); }
+[data-vendor="meta-muse"] .rc-approval-detail { background:var(--tint); border-radius:16px; padding:10px 14px; margin-top:10px; font-size:13px; color:var(--fg); }
+[data-vendor="meta-muse"] .rc-approval-btns { display:flex; flex-direction:row-reverse; gap:10px; margin-top:14px; }
+[data-vendor="meta-muse"] .rc-approval .btn { flex:1; justify-content:center; text-align:center; min-height:46px; border-radius:999px; font-size:16px; font-weight:500; background:var(--sk-bot); color:var(--fg); border:0; box-shadow:none; }
+[data-vendor="meta-muse"] .rc-approval .btn.primary { background:linear-gradient(90deg,#1565e6,#4f4fe0); color:#fff; }
+[data-vendor="meta-muse"] .rc-approval .btn.danger { color:var(--fg); }
+[data-vendor="meta-muse"] .rc-actions .btn { border-radius:999px; background:var(--sk-bot); border:0; color:var(--fg); padding:6px 14px; font-weight:500; }
+[data-vendor="meta-muse"] .rc-actions .btn.danger { color:var(--err); }
+[data-vendor="meta-muse"] .rc-composer { background:var(--sk-card); border:0; border-radius:999px; box-shadow:0 2px 14px rgba(28,43,51,.12); padding:8px 10px 8px 18px; gap:10px; margin-top:4px; }
+[data-vendor="meta-muse"] .rc-comp-left { font-size:26px; font-weight:300; line-height:32px; color:var(--fg); }
+[data-vendor="meta-muse"] .rc-input { font-size:16px; color:var(--fg); }
+[data-vendor="meta-muse"] .rc-input::placeholder { color:var(--mu); opacity:.8; }
+[data-vendor="meta-muse"] .rc-comp-right { width:24px; height:24px; font-size:0; background:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3' fill='%238a8f98'/%3E%3Cpath d='M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'/%3E%3C/svg%3E") center/20px no-repeat; flex:none; }
+[data-vendor="meta-muse"] .rc-comp-right > * { display:none; }
+[data-vendor="meta-muse"] .rc-send { width:34px; height:34px; border-radius:50%; border:0; background:var(--fill); color:#fff; font:inherit; font-size:17px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; }
+[data-vendor="meta-muse"] .rc-send:disabled { opacity:.3; }
+[data-vendor="meta-muse"] .rc-via, [data-vendor="meta-muse"] .rc-footer { color:var(--mu); font-size:12px; line-height:16px; text-align:center; }
+[data-vendor="meta-muse"] .rc-panel .btn { border-radius:999px; }
+[data-vendor="meta-muse"] .rc-panel .btn.primary { background:linear-gradient(90deg,#1565e6,#4f4fe0); color:#fff; border-color:transparent; }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="meta-muse"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="meta-muse"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="meta-muse"] .trow .when, [data-vendor="meta-muse"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="meta-muse"] .rc-name { white-space: nowrap; }

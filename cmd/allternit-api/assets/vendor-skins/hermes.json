@@ -1,0 +1,17 @@
+{
+  "header": "left",
+  "newRule": false,
+  "stamp": "",
+  "stampTop": "",
+  "stepStatus": "",
+  "composerLeft": "+",
+  "composerRight": [
+    "🎙︎"
+  ],
+  "send": "↑",
+  "placeholder": "Message {name}…",
+  "sources": [
+    "refs/hermes/desktop-preview.png (Hermes Desktop beta preview, light). Seen: white bordered rectangular user message boxes (~4px radius), plain agent text with bold lead-ins, grey 'Run Command' tool line, blue uppercase section labels, white composer with + / mic / black round send. INFERRED: dark palette (look-pack #0d1117), approval + task rows.",
+    "hermes desktop skin. SOURCE: refs/hermes/desktop-preview.png (Hermes Desktop beta preview, light). Seen: white bordered rectangular user message boxes (~4px radius), plain agent text with bold lead-ins, grey 'Run Command' tool line, blue uppercase section labels, white composer with + / mic / black round send. INFERRED: dark palette (look-pack #0d1117), approval + task rows."
+  ]
+}

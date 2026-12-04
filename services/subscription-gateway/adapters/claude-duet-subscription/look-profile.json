@@ -1,0 +1,47 @@
+{
+  "vendorId": "claude-duet-subscription",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#d97757",
+    "accentForeground": "#faf9f5",
+    "surface": "#faf9f5",
+    "surfaceMuted": "rgba(20,20,19,.07)",
+    "border": "rgba(20,20,19,.11)",
+    "orb": "#d97757",
+    "text": "#141413",
+    "textMuted": "#73726c",
+    "surfaceDark": "#262624",
+    "textDark": "#faf9f5",
+    "accentDark": "#d97757",
+    "borderDark": "rgba(250,249,245,.12)"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "composer_placeholder": "Message Claude Duet"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "Claude Duet",
+  "laneBadge": "UI bridge",
+  "skin": "claude-duet",
+  "sources": [
+    "Real: 4 App Store shots refs/claude-duet + Claude.app tokens. Dark inferred from Claude.app dark tokens. 12-04: squiggle session separator per the owner.",
+    "Claude Duet skin. SOURCE (real): 4 App Store shots refs/claude-duet/appstore-1..4 (iOS, light): cream page #f9f8f5, peach user bubble (sampled ~#f7bca8), grey bot bubble ~#e9e7e4 radius ~20px, composer pill (white, \"+\", mic, black round waveform button), approval card white with soft shadow + pill \"Not now\" (outline) / \"Order\" (black), centered round clay-mark avatar + round menu button at left. Tokens (real, Claude.app): refs/claude-duet/tokens.md - clay #d97757, ink #141413, cream #faf9f5, dark #262624/#faf9f5. INFERRED: dark mode = Claude.app dark tokens (no Duet dark shot). Font: Anthropic Sans is proprietary and not bundled; system sans used. GAPS: approval labels stay Approve/Deny (adapter words, real says Not now/Order); channel chips (\"Milk suppliers\") and quick-reply chips have no runtime data; 3-tab bar (Chat/Tasks/Make) is not in the card (view switch is a different thing). Mark is drawn approximately."
+  ]
+}

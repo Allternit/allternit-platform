@@ -1,0 +1,64 @@
+/* Abacus.AI Bot = ChatLLM iOS look. SOURCE: refs/abacusai-bot/appstore-1..3.jpg (header with round hamburger, centred agent name + icon, round edit/more pair;
+   user message = small grey-lavender rounded bubble top-right; bot reply = plain text with small avatar + label; "3 steps >" row; grey artifact card with
+   View/Export/Publish; rounded white composer "Write something...", "+" left, mic, round violet send; lavender-to-white page wash). Violet #7b5cf0 sampled from send button.
+   INFERRED: dark-mode values, bubble radius, step row styling. */
+.card[data-vendor="abacusai-bot"] {
+  --bg: #f4f1fd; --fg: #1c1b22; --mu: #6f6c7c; --ac: #7b5cf0; --ac2: #7b5cf0; --fill: #7b5cf0; --fillfg: #ffffff;
+  --tint: rgba(255,255,255,.7); --rule: rgba(60,50,110,.12); --ok: #1a7f37; --err: #cf222e;
+  --sk-user-bg: #e6e4f0; --sk-user-fg: #1c1b22; --sk-line: rgba(60,50,110,.12); --sk-quiet: #8d8a9a; --sk-card: #ebe9f1;
+  font-family: -apple-system, "SF Pro Text", "Inter", BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 21px;
+  background: linear-gradient(180deg, #ebe4fc 0%, #f6f3fd 38%, #ffffff 100%); color: var(--fg); border-radius: 22px; border: 1px solid var(--sk-line); padding: 12px 14px; gap: 8px;
+}
+:host([data-theme="dark"]) .card[data-vendor="abacusai-bot"] {
+  --bg: #17151f; --fg: #f1eff7; --mu: #a29fb2; --ac: #9a82ff; --ac2: #9a82ff; --fill: #8b6cf6; --tint: rgba(255,255,255,.07); --rule: rgba(255,255,255,.1);
+  --sk-user-bg: #2a2736; --sk-user-fg: #f1eff7; --sk-line: rgba(255,255,255,.1); --sk-quiet: #8d8a9a; --sk-card: #24212e;
+  background: linear-gradient(180deg, #241d3a 0%, #17151f 45%); }
+[data-vendor="abacusai-bot"] .rc-header { flex-direction: column; align-items: center; justify-content: center; position: relative; padding: 0 0 4px; min-height: 36px; gap: 2px; }
+[data-vendor="abacusai-bot"] .rc-header::before { content: "\2630"; position: absolute; left: 0; top: 0; width: 34px; height: 34px; border-radius: 50%; background: var(--tint); box-shadow: 0 1px 4px rgba(60,50,110,.12); display: flex; align-items: center; justify-content: center; font-size: 15px; color: var(--mu); }
+[data-vendor="abacusai-bot"] .rc-who { flex: none; gap: 6px; justify-content: center; }
+[data-vendor="abacusai-bot"] .rc-mark { width: 20px; height: 20px; border-radius: 50%; overflow: hidden; background: var(--tint); }
+[data-vendor="abacusai-bot"] .rc-mark img { width: 100%; height: 100%; object-fit: cover; }
+[data-vendor="abacusai-bot"] .rc-name { font-size: 14px; font-weight: 500; }
+[data-vendor="abacusai-bot"] .rc-name::after { content: " \2303"; font-size: 11px; color: var(--mu); }
+[data-vendor="abacusai-bot"] .rc-sub { display: none; }
+[data-vendor="abacusai-bot"] .rc-hright { align-self: center; display: flex; gap: 6px; align-items: center; justify-content: center; margin-top: 2px; }
+[data-vendor="abacusai-bot"] .rc-status { font-size: 11px; color: var(--mu); }
+[data-vendor="abacusai-bot"] .rc-viewcap { position: absolute; right: 0; top: 0; height: 34px; width: 34px; overflow: hidden; white-space: nowrap; text-indent: 0; background: var(--tint); box-shadow: 0 1px 4px rgba(60,50,110,.12); color: var(--mu); font-size: 0; border: 0; padding: 0; border-radius: 999px; }
+[data-vendor="abacusai-bot"] .rc-stamp-top { display: none; }
+[data-vendor="abacusai-bot"] .rc-body { display: flex; flex-direction: column; gap: 10px; padding: 8px 0 2px; max-height: none; overflow: visible; }
+[data-vendor="abacusai-bot"] .rc-body > * { flex: none; }
+[data-vendor="abacusai-bot"] .item.rc-user { align-self: flex-end; max-width: 82%; width: fit-content; background: var(--sk-user-bg); color: var(--sk-user-fg); border-radius: 14px; padding: 9px 13px; font-size: 14px; }
+[data-vendor="abacusai-bot"] .rc-user .rc-user-text { color: inherit; }
+[data-vendor="abacusai-bot"] .item.rc-bot { align-self: stretch; background: transparent; padding: 0 2px; font-size: 14px; line-height: 22px; }
+[data-vendor="abacusai-bot"] .item.rc-bot::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; margin-bottom: 4px; background: radial-gradient(circle at 35% 35%, #b9a6ff, #7b5cf0); }
+[data-vendor="abacusai-bot"] .rc-stamp { display: none; }
+[data-vendor="abacusai-bot"] .rc-step { display: flex; align-items: center; gap: 8px; background: transparent; border: 0; padding: 0 2px; font-size: 12px; line-height: 18px; color: var(--sk-quiet); }
+[data-vendor="abacusai-bot"] .rc-step::before { content: "\2713"; width: 16px; height: 16px; border-radius: 50%; background: var(--fill); color: #fff; font-size: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+[data-vendor="abacusai-bot"] .rc-step .ln { min-height: 0; } [data-vendor="abacusai-bot"] .rc-step .ln span { color: inherit; }
+[data-vendor="abacusai-bot"] .rc-step-status { margin-left: auto; font-size: 12px; }
+[data-vendor="abacusai-bot"] .rc-routine, [data-vendor="abacusai-bot"] .rc-task { background: var(--sk-card); border: 0; border-radius: 12px; padding: 9px 12px; align-items: center; font-size: 13px; }
+[data-vendor="abacusai-bot"] .rc-tag { background: transparent; color: var(--ac); padding: 0; font-size: 12px; }
+[data-vendor="abacusai-bot"] .rc-task-title { font-weight: 600; } [data-vendor="abacusai-bot"] .rc-task-when { color: var(--mu); font-size: 12px; }
+[data-vendor="abacusai-bot"] .rc-approval { background: var(--sk-card); border: 0; border-radius: 12px; padding: 10px 12px 8px; font-size: 13px; line-height: 19px; }
+[data-vendor="abacusai-bot"] .rc-approval-title { font-weight: 600; font-size: 13px; }
+[data-vendor="abacusai-bot"] .rc-approval-what { margin: 2px 0 0; } [data-vendor="abacusai-bot"] .rc-approval-detail { font-size: 12px; color: var(--mu); }
+[data-vendor="abacusai-bot"] .rc-approval-btns { gap: 4px; margin-top: 8px; }
+[data-vendor="abacusai-bot"] .rc-approval .btn, [data-vendor="abacusai-bot"] .rc-actions .btn { background: transparent; border: 0; color: var(--fg); font-size: 12px; font-weight: 400; padding: 5px 10px; min-height: 28px; border-radius: 999px; }
+[data-vendor="abacusai-bot"] .rc-approval .btn.primary { color: var(--ac); font-weight: 600; }
+[data-vendor="abacusai-bot"] .rc-approval .btn.danger, [data-vendor="abacusai-bot"] .rc-actions .btn.danger { color: var(--err); }
+[data-vendor="abacusai-bot"] .rc-composer { background: var(--bg); border: 1px solid var(--sk-line); border-radius: 20px; box-shadow: 0 2px 10px rgba(60,50,110,.1); padding: 10px 10px 8px 14px; gap: 8px; margin-top: 6px; }
+[data-vendor="abacusai-bot"] .rc-comp-left { font-size: 20px; color: var(--mu); font-weight: 300; line-height: 30px; }
+[data-vendor="abacusai-bot"] .rc-input { font-size: 14px; color: var(--fg); }
+[data-vendor="abacusai-bot"] .rc-comp-right { width: 16px; height: 20px; font-size: 0; background: no-repeat center / contain url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236f6c7c' stroke-width='2' stroke-linecap='round'><rect x='9' y='3' width='6' height='11' rx='3'/><path d='M5 11a7 7 0 0 0 14 0M12 18v3'/></svg>"); }
+[data-vendor="abacusai-bot"] .rc-send { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--fill); color: #fff; font: inherit; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
+[data-vendor="abacusai-bot"] .rc-send:disabled { opacity: .4; }
+[data-vendor="abacusai-bot"] .rc-via, [data-vendor="abacusai-bot"] .rc-footer { color: var(--sk-quiet); font-size: 11px; line-height: 15px; }
+[data-vendor="abacusai-bot"] .rc-panel .btn { border-radius: 999px; border: 0; background: var(--tint); color: var(--ac); padding: 7px 16px; box-shadow: 0 1px 4px rgba(60,50,110,.12); }
+[data-vendor="abacusai-bot"] .rc-panel .btn.primary { background: var(--fill); color: #fff; }
+[data-vendor="abacusai-bot"] .rc-viewcap::before { content: "\2026"; font-size: 15px; }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="abacusai-bot"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="abacusai-bot"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="abacusai-bot"] .trow .when, [data-vendor="abacusai-bot"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="abacusai-bot"] .rc-name { white-space: nowrap; }

@@ -1,0 +1,47 @@
+{
+  "vendorId": "rakazo",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#1a84ff",
+    "accentForeground": "#ffffff",
+    "surface": "#ffffff",
+    "surfaceMuted": "rgba(0,0,0,.05)",
+    "border": "#e4e4e7",
+    "orb": "#1a84ff",
+    "text": "#1c1c1c",
+    "textMuted": "#6b6b70",
+    "surfaceDark": "#232323",
+    "textDark": "#f2f2f2",
+    "accentDark": "#3d9bff",
+    "borderDark": "#3a3a3c"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "composer_placeholder": "Message Rakazo"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "Rakazo",
+  "laneBadge": "Local",
+  "skin": "rakazo",
+  "sources": [
+    "refs/rakazo/pages.png (+mobile.png, groups.png): dark #232323 pane, centered pill chrome, white text, rounded cards with 1px border, blue accent (#1a84ff), green success banner. Chat bubble/composer shapes INFERRED from chrome (pill input with + and round up-arrow seen in the page footer).",
+    "rakazo desktop skin. SOURCE: refs/rakazo/pages.png (+mobile.png, groups.png): dark #232323 pane, centered pill chrome, white text, rounded cards with 1px border, blue accent (#1a84ff), green success banner. Chat bubble/composer shapes INFERRED from chrome (pill input with + and round up-arrow seen in the page footer)."
+  ]
+}
