@@ -649,6 +649,7 @@ class AciAgentClient(private val backend: ChatBackend) {
 
     /** Starts a run on a computer: `POST /api/v1/computers/:id/runs {task, rerun_of}`. Returns the new run id. */
     suspend fun startComputerRun(computerId: String, task: String, rerunOf: String? = null, runtimeId: String? = null): String? {
+        com.allternit.core.api.ActivityClient.track("aci.task_run", "count" to 1)
         val body = buildJsonObject {
             put("task", task)
             if (rerunOf != null) put("rerun_of", rerunOf)

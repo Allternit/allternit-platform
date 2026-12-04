@@ -222,11 +222,45 @@ internal fun PrivacyPage(host: SettingsHost, back: () -> Unit, push: (String) ->
     var confirm by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
+    // Usage and email (CONTRACT section 4 and 10): bound to GET/PUT /api/v1/me/usage-prefs, optimistic, reverted on a failed save.
+    val usagePrefs = remember { com.allternit.core.api.UsagePrefsClient(LibraryNet.okHttp, LibraryNet.config.cloudBaseUrl) }
+    var prefs by remember { mutableStateOf(com.allternit.core.api.UsagePrefs()) }
+    var prefsFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(host.account?.userId) { if (host.account != null) usagePrefs.read()?.let { prefs = it } }
+    fun setPref(key: String, on: Boolean) {
+        val before = prefs
+        prefs = when (key) {
+            "share_usage" -> prefs.copy(shareUsage = on)
+            "tips_email" -> prefs.copy(tipsEmail = on)
+            else -> prefs.copy(newsletter = on)
+        }
+        prefsFailed = false
+        if (key == "share_usage") com.allternit.core.api.ActivityClient.setSharing(on)
+        scope.launch {
+            val saved = usagePrefs.write(key, on)
+            if (saved != null) prefs = saved else {
+                prefs = before
+                prefsFailed = true
+                if (key == "share_usage") com.allternit.core.api.ActivityClient.setSharing(before.shareUsage)
+            }
+        }
+    }
     SPage("Privacy", tag = "settingsPrivacy", onBack = back) {
         AppLockRow()
         SCard(Modifier.padding(top = 12.dp)) {
             SToggleRow("Improve the model for everyone", "privacy_improve", improve, detail = "Allow your chats to be used to improve Allternit's models. Saved on this device.",
                 onChange = { improve = it; SettingsPrefs.setImproveModel(context, it) })
+        }
+        if (host.account != null) {
+            SLabel("Usage and email")
+            SCard {
+                SToggleRow("Share usage to improve Allternit", "privacyShareUsage", prefs.shareUsage, detail = "Sends which features you use, never what you write.", onChange = { setPref("share_usage", it) })
+                SDivider()
+                SToggleRow("Tips by email", "privacyTipsEmail", prefs.tipsEmail, detail = "Occasional emails with bots and guides for how you use Allternit.", onChange = { setPref("tips_email", it) })
+                SDivider()
+                SToggleRow("Monthly product update", "privacyNewsletter", prefs.newsletter, detail = "One short email a month on what's new. Off until you turn it on.", onChange = { setPref("newsletter", it) })
+            }
+            if (prefsFailed) SNote("Couldn't save that. Your choice was put back.")
         }
         SCard(Modifier.padding(top = 12.dp)) {
             SRow("Connected apps", "privacyConnectedApps", icon = DesignR.drawable.ph_app_window, onClick = { push("connected-apps") })
