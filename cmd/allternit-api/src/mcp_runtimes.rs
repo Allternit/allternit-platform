@@ -29,6 +29,13 @@
 //!   through [`bridge`]: no `mcp_connectors` row, only app-visible tools, and
 //!   the caller must own the runtime session named in the call (403 if not).
 //!   The owner acting in their own card is first-party: no approval.
+//! * **Person proof through the bridge (gap A).** The in-process calls carry
+//!   the incoming request's proof and machine-marker headers ([`Origin`]), so
+//!   the respond route's `human_gate` (and the window routes' first-party
+//!   check) see the owner's own session under authority enforce. Nothing is
+//!   minted: no proof in, no proof through. A bridge call that came with an
+//!   outside client's OAuth token or an API key is that outside client
+//!   (`client` set), so `runtime_session_respond` answers `human_only`.
 
 use std::sync::Arc;
 
@@ -284,6 +291,23 @@ pub fn tool_descriptors() -> Vec<Value> {
             "_meta": ui_meta(&["app"], false)
         }),
         json!({
+            "name": "runtime_session_window",
+            "title": "Live window frame",
+            "description": "The newest frame of a vendor bot's Live window (a JPEG image), or nothing when no frame is newer than after. Long poll up to waitMs.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "runtimeSessionId": session_arg(),
+                    "after": { "type": "integer", "minimum": 0 },
+                    "waitMs": { "type": "integer", "minimum": 0, "maximum": crate::runtime_session_gateway::MAX_WINDOW_WAIT_MS }
+                },
+                "required": ["runtimeSessionId"],
+                "additionalProperties": false
+            },
+            "annotations": annotations(true),
+            "_meta": ui_meta(&["app"], false)
+        }),
+        json!({
             "name": "runtime_session_window_input",
             "title": "Type into the Live window",
             "description": "Mouse, key and text input into a vendor bot's Live window, while the person is looking at it (rev = the frame they see).",
@@ -429,10 +453,59 @@ fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) && !id.contains("..")
 }
 
+/// Headers an in-process call carries over from the request that made it:
+/// the person proofs (`authorization`, `x-allternit-human-proof`) and every
+/// machine marker (so a machine caller is still refused, never upgraded).
+const CARRIED_HEADERS: [&str; 6] = [
+    "authorization",
+    crate::subscription_routes::HUMAN_PROOF_HEADER,
+    "x-allternit-internal-token",
+    crate::mcp_edge_relay::CLIENT_HEADER,
+    "x-allternit-run-id",
+    "x-allternit-agent-id",
+];
+
+/// Who is behind a tool call (gap A): the incoming request's proof headers,
+/// its API key, and whether it was an outside client. The default is a call
+/// with no request behind it (no proof).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Origin {
+    headers: HeaderMap,
+    credential: Option<CredentialContext>,
+    /// An outside client: its OAuth client id, or `api-key:<id>`.
+    client: Option<String>,
+}
+
+impl Origin {
+    /// From the owner's request (the app bridge, `POST /mcp/runtimes`).
+    pub(crate) fn from_request(headers: &HeaderMap, oauth: Option<&crate::auth::OAuthAccessToken>, credential: Option<&CredentialContext>) -> Self {
+        let mut carried = HeaderMap::new();
+        for name in CARRIED_HEADERS {
+            for value in headers.get_all(name) {
+                carried.append(header::HeaderName::from_static(name), value.clone());
+            }
+        }
+        let client = oauth.map(|t| t.client.clone()).or_else(|| credential.map(|c| format!("api-key:{}", c.credential_id)));
+        Origin { headers: carried, credential: credential.cloned(), client }
+    }
+}
+
 /// One request to `runtime_sessions_router` as `user_id`: the same handlers,
 /// owner checks and refusals as `/api/v1/runtime-sessions*`.
 async fn api(state: &Arc<AppState>, user_id: &str, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    api_from(state, user_id, &Origin::default(), method, uri, body).await
+}
+
+/// [`api`] carrying the origin's proof headers and API key, so the route's
+/// own person and first-party checks judge the real caller.
+async fn api_from(state: &Arc<AppState>, user_id: &str, origin: &Origin, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
     let mut builder = Request::builder().method(method).uri(uri).extension(as_user(user_id));
+    if let Some(c) = &origin.credential {
+        builder = builder.extension(c.clone());
+    }
+    if let Some(h) = builder.headers_mut() {
+        h.extend(origin.headers.clone());
+    }
     let body = match body {
         Some(b) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");
@@ -746,12 +819,37 @@ fn list_runtimes(status: &std::collections::HashMap<String, (bool, bool)>) -> Va
 /// Run one tool as `user_id`. `client` is the outside client behind the call
 /// (`None` = the owner's own app or chat).
 pub async fn call_tool(state: &Arc<AppState>, user_id: &str, client: Option<&str>, name: &str, args: &Value) -> Value {
-    match call_tool_inner(state, user_id, client, name, args).await {
+    call_tool_from(state, user_id, client, &Origin::default(), name, args).await
+}
+
+/// [`call_tool`] for a call made by a request (`origin`): the vendor card
+/// tools reach their routes with its proof headers.
+pub(crate) async fn call_tool_from(state: &Arc<AppState>, user_id: &str, client: Option<&str>, origin: &Origin, name: &str, args: &Value) -> Value {
+    match call_tool_inner(state, user_id, client, origin, name, args).await {
         Ok(v) | Err(v) => v,
     }
 }
 
-async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&str>, name: &str, args: &Value) -> Result<Value, Value> {
+/// A frame route answer as a tool result: the JPEG as an image block plus
+/// `{ frame, rev }`; 204 is `{ frame: null, rev: after }` and no image.
+fn frame_result((status, body): (StatusCode, Value), after: u64) -> Value {
+    if status == StatusCode::NO_CONTENT || (status.is_success() && body.is_null()) {
+        return tool_ok("No newer frame.", json!({ "frame": Value::Null, "rev": after }));
+    }
+    if !status.is_success() {
+        return from_route((status, body), "");
+    }
+    let rev = body["rev"].as_u64().unwrap_or(after);
+    json!({
+        "content": [
+            { "type": "image", "data": body["data"], "mimeType": body["mime"].as_str().unwrap_or("image/jpeg") },
+            { "type": "text", "text": format!("Frame {rev}.") }
+        ],
+        "structuredContent": { "frame": body, "rev": rev }
+    })
+}
+
+async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&str>, origin: &Origin, name: &str, args: &Value) -> Result<Value, Value> {
     match name {
         "list_runtimes" => Ok(list_runtimes(&crate::cli_catalog::owner_cli_status().await)),
         "open_runtime_session" => {
@@ -830,7 +928,7 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
             if let Some(avatar) = avatar {
                 patch["avatar"] = json!(avatar);
             }
-            Ok(from_route(api(state, user_id, Method::PATCH, &format!("/runtime-sessions/{id}"), Some(patch)).await, "Look changed."))
+            Ok(from_route(api_from(state, user_id, origin, Method::PATCH, &format!("/runtime-sessions/{id}"), Some(patch)).await, "Look changed."))
         }
         "runtime_session_terminal" => {
             let id = session_id_arg(args)?;
@@ -850,7 +948,7 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
             if let Some(agent) = str_arg(args, "externalAgentId") {
                 body["externalAgentId"] = json!(agent);
             }
-            Ok(from_route(api(state, user_id, Method::POST, &format!("/runtime-sessions/{id}/connect"), Some(body)).await, "Done."))
+            Ok(from_route(api_from(state, user_id, origin, Method::POST, &format!("/runtime-sessions/{id}/connect"), Some(body)).await, "Done."))
         }
         "runtime_session_respond" => {
             // D5: an outside client never answers an approval, whatever its scope.
@@ -861,7 +959,7 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
             let approval = str_arg(args, "approvalId").filter(|a| safe_id(a)).ok_or_else(|| tool_error("approvalId is required."))?;
             let option = str_arg(args, "optionId").ok_or_else(|| tool_error("optionId is required."))?;
             Ok(from_route(
-                api(state, user_id, Method::POST, &format!("/runtime-sessions/{id}/approvals/{approval}/respond"), Some(json!({ "optionId": option }))).await,
+                api_from(state, user_id, origin, Method::POST, &format!("/runtime-sessions/{id}/approvals/{approval}/respond"), Some(json!({ "optionId": option }))).await,
                 "Answered.",
             ))
         }
@@ -874,9 +972,19 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
             let events = args.get("events").filter(|e| e.is_array()).cloned().ok_or_else(|| tool_error("events is required."))?;
             let interacting = args.get("interacting").and_then(Value::as_bool).unwrap_or(false);
             Ok(from_route(
-                api(state, user_id, Method::POST, &format!("/runtime-sessions/{id}/window/input"), Some(json!({ "rev": rev, "interacting": interacting, "events": events }))).await,
+                api_from(state, user_id, origin, Method::POST, &format!("/runtime-sessions/{id}/window/input"), Some(json!({ "rev": rev, "interacting": interacting, "events": events }))).await,
                 "Input sent.",
             ))
+        }
+        "runtime_session_window" => {
+            // Frames are first party only (4c): never to an outside client.
+            if client.is_some() {
+                return Err(app_only());
+            }
+            let id = session_id_arg(args)?;
+            let after = args.get("after").and_then(Value::as_u64).unwrap_or(0);
+            let wait = args.get("waitMs").and_then(Value::as_u64).unwrap_or(0).min(crate::runtime_session_gateway::MAX_WINDOW_WAIT_MS);
+            Ok(frame_result(api_from(state, user_id, origin, Method::GET, &format!("/runtime-sessions/{id}/window?after={after}&wait={wait}"), None).await, after))
         }
         other => Err(tool_error(format!("Unknown tool: {other}"))),
     }
@@ -897,7 +1005,9 @@ fn app_only() -> Value {
 /// `POST /api/mcp/apps` for connector id [`CONNECTOR_ID`], answered in-process
 /// for the signed-in caller. Only app-visible tools; the caller must own the
 /// runtime session the call names (403 otherwise, same answer for "missing").
-pub(crate) async fn bridge(state: &Arc<AppState>, user_id: &str, method: &str, params: &Value) -> Result<Value, AppsError> {
+/// `origin` is the app's own request: its proof headers ride into the routes
+/// (gap A), and an OAuth- or API-key-originated call is that outside client.
+pub(crate) async fn bridge(state: &Arc<AppState>, user_id: &str, origin: &Origin, method: &str, params: &Value) -> Result<Value, AppsError> {
     match method {
         "tools/list" => Ok(json!({ "tools": tool_descriptors() })),
         "resources/list" => Ok(json!({ "resources": resource_descriptors() })),
@@ -918,8 +1028,9 @@ pub(crate) async fn bridge(state: &Arc<AppState>, user_id: &str, method: &str, p
             if crate::runtime_sessions::get_one(&state.db, user_id, id).is_err() {
                 return Err(not_owner());
             }
-            // The owner acting in their own card: first-party, no approval.
-            Ok(call_tool(state, user_id, None, name, args).await)
+            // The owner acting in their own card: first-party, no approval
+            // (unless the request itself was an outside client's).
+            Ok(call_tool_from(state, user_id, origin.client.as_deref(), origin, name, args).await)
         }
         other => Err(AppsError::new(StatusCode::FORBIDDEN, "action_not_allowed", format!("action '{other}' is not allowed"))),
     }
@@ -946,6 +1057,11 @@ fn server_spec() -> mcp_protocol::ServerSpec {
 
 /// The JSON-RPC core for one already-authorized caller.
 pub async fn handle_rpc(state: &Arc<AppState>, user_id: &str, client: Option<&str>, req: &Value) -> Option<Value> {
+    handle_rpc_from(state, user_id, client, &Origin::default(), req).await
+}
+
+/// [`handle_rpc`] for a request (`origin`: its proof headers reach the routes).
+pub(crate) async fn handle_rpc_from(state: &Arc<AppState>, user_id: &str, client: Option<&str>, origin: &Origin, req: &Value) -> Option<Value> {
     let id = req.get("id").cloned()?;
     let method = req["method"].as_str().unwrap_or_default();
     let spec = server_spec();
@@ -970,7 +1086,7 @@ pub async fn handle_rpc(state: &Arc<AppState>, user_id: &str, client: Option<&st
                 return Some(mcp_protocol::finish(&spec, &era, method, rpc_err(id, -32602, format!("Unknown tool: {name}"))));
             }
             let args = req["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
-            rpc_ok(id, call_tool(state, user_id, client, name, &args).await)
+            rpc_ok(id, call_tool_from(state, user_id, client, origin, name, &args).await)
         }
         other => rpc_err(id, -32601, format!("Method not found: {other}")),
     };
@@ -979,8 +1095,8 @@ pub async fn handle_rpc(state: &Arc<AppState>, user_id: &str, client: Option<&st
 
 /// One call for an already-authorized owner (shared with a future cloud edge
 /// relay path, which verifies the OAuth token itself).
-pub async fn serve_runtimes_rpc(state: &Arc<AppState>, owner: &str, client: Option<String>, req: &Value) -> Response {
-    match handle_rpc(state, owner, client.as_deref(), req).await {
+pub(crate) async fn serve_runtimes_rpc(state: &Arc<AppState>, owner: &str, client: Option<String>, origin: &Origin, req: &Value) -> Response {
+    match handle_rpc_from(state, owner, client.as_deref(), origin, req).await {
         Some(body) => crate::mcp_server_routes::rpc_response(req["method"].as_str().unwrap_or_default(), &req["params"], body),
         None => StatusCode::ACCEPTED.into_response(),
     }
@@ -1075,7 +1191,8 @@ async fn handle_http(
         Ok(c) => c,
         Err(resp) => return resp,
     };
-    serve_runtimes_rpc(&state, &user.user_id, client, &req).await
+    let origin = Origin::from_request(&headers, None, credential.as_ref().map(|Extension(c)| c));
+    serve_runtimes_rpc(&state, &user.user_id, client, &origin, &req).await
 }
 
 // ─── Tests ─────────────────────────────────────────────────────────────────────
@@ -1147,11 +1264,11 @@ mod tests {
         assert_eq!(names, [
             "list_runtimes", "open_runtime_session", "start_runtime_session", "send_to_runtime_session",
             "stop_runtime_session", "runtime_session_events", "runtime_session_set_look", "runtime_session_terminal",
-            "runtime_session_connect", "runtime_session_respond", "runtime_session_window_input",
+            "runtime_session_connect", "runtime_session_respond", "runtime_session_window", "runtime_session_window_input",
         ]);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
-            assert_eq!(t["annotations"]["readOnlyHint"], json!(name == "runtime_session_events"), "{name}");
+            assert_eq!(t["annotations"]["readOnlyHint"], json!(matches!(name, "runtime_session_events" | "runtime_session_window")), "{name}");
             let card = matches!(name, "open_runtime_session" | "start_runtime_session");
             assert_eq!(t["_meta"]["ui"]["resourceUri"].as_str() == Some(CARD_URI), card, "{name}");
             let vis: Vec<&str> = t["_meta"]["ui"]["visibility"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
@@ -1230,6 +1347,8 @@ mod tests {
             assert_eq!(out["structuredContent"]["error"], "first_party_only", "{client}: {out}");
             let input = json!({ "runtimeSessionId": rs, "rev": 1, "interacting": true, "events": [{ "type": "text", "text": "hi" }] });
             let out = call_tool(&st, "u1", Some(client), "runtime_session_window_input", &input).await;
+            assert_eq!(out["structuredContent"]["error"], "first_party_only", "{client}: {out}");
+            let out = call_tool(&st, "u1", Some(client), "runtime_session_window", &json!({ "runtimeSessionId": rs, "after": 0 })).await;
             assert_eq!(out["structuredContent"]["error"], "first_party_only", "{client}: {out}");
         }
         // The owner's own card reaches the route, which answers on its own terms (a Claude card is no vendor bot).

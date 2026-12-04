@@ -35,6 +35,14 @@
 //!   computer is missing or offline) and rule 2's 5 s read window, which only
 //!   this side knows ([`mark_window_read`], set by the frame route of step 8).
 //!   Only counts come back: no vendor text passes through this route.
+//! * **Window frames** (`GET …/window?after=&wait=`, contract 4c, step 8b):
+//!   [`window_frame`] asks the lane's gateway (`v1/accounts/<gateway
+//!   account>/window/frame`, PR #3617) for the newest frame, starting the
+//!   capture on the first read and capping the wait at 25 s. Every read marks
+//!   [`WINDOW_READ_AT`] (rule 2); a frame keeps its `rev` (`windowRev`, the
+//!   events envelope's `window.rev`) and the gateway's password-focus hint
+//!   (`windowFocus`, rule 4). Frames are handed on, never stored or logged.
+//!   [`window_stop`] stops the capture when the card leaves the Live window.
 //! * **Respond (D5, human only).** `POST …/approvals/:approvalId/respond`
 //!   answers an approval on the card's own thread through
 //!   `gateway_runner::respond_approval` as `("user", owner)`. OAuth clients,
@@ -91,6 +99,8 @@ pub const HIDDEN_KEYS: [&str; 10] = [
     "gatewayAgents",
 ];
 
+/// Longest wait a frame read holds (the MCP edge's 25 s per attempt, under the relay's 30 s).
+pub const MAX_WINDOW_WAIT_MS: u64 = 25_000;
 /// Rule 2: input needs a frame read this recently.
 const INPUT_FRESH_MS: i64 = 5_000;
 /// Rule 3 limits.
@@ -130,6 +140,17 @@ pub struct ConnectBody {
 }
 
 /// `POST /runtime-sessions/:id/window/input`.
+/// `GET /runtime-sessions/:id/window?after=<rev>&wait=<ms>`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WindowQuery {
+    /// The newest frame the card has; only a newer one comes back.
+    #[serde(default)]
+    pub after: Option<u64>,
+    /// How long to hold for a newer frame (capped at [`MAX_WINDOW_WAIT_MS`]).
+    #[serde(default, alias = "waitMs")]
+    pub wait: Option<u64>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WindowInputBody {
@@ -557,6 +578,14 @@ pub fn map_error(record: &Value, code: &str, retry_after_ms: Option<u64>, now: c
             ),
             gap: true,
         },
+        // Not an AAI code: the `check` action's name for a gateway health
+        // answer `{ plan: "none" }` (no adapter sends one yet).
+        "NO_PLAN" => CardOutcome::Connect(connect_block(
+            record,
+            "no_plan",
+            format!("{name} is not on this account's plan, or not in this region yet."),
+            json!({ "kind": "none", "url": launch }),
+        )),
         "APPROVAL_REQUIRED" => CardOutcome::NeedsApproval,
         "POLICY_DENIED" => CardOutcome::Blocked { block: block_of("refused", "Allternit's policy refused this request.".into(), "none", None), gap: false },
         _ => CardOutcome::Unmapped,
@@ -1001,7 +1030,8 @@ pub async fn stop(db: &DbHandle, tx: &dyn AaiTransport, owner: &str, id: &str) -
 /// production is [`ForwardGateway`]; tests fake it.
 #[async_trait]
 pub trait LocalGateway: Send + Sync {
-    /// One call; non-2xx comes back as `(status, body)`.
+    /// One call; non-2xx comes back as `(status, body)`. `path` may carry a
+    /// `?query`. A 2xx with no body (204) is `Ok(Value::Null)`.
     async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value, (u16, Value)>;
 }
 
@@ -1017,7 +1047,12 @@ impl LocalGateway for ForwardGateway {
         let mut headers = HeaderMap::new();
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let bytes = body.map(|b| Bytes::from(b.to_string())).unwrap_or_default();
-        let resp = crate::subscription_routes::forward(&self.state, &self.user, path, method, &headers, None, bytes).await;
+        // `path?query` (the frame read's `after` and `wait`).
+        let (path, query) = match path.split_once('?') {
+            Some((p, q)) => (p, Some(q)),
+            None => (path, None),
+        };
+        let resp = crate::subscription_routes::forward(&self.state, &self.user, path, method, &headers, query, bytes).await;
         let status = resp.status();
         let raw = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024).await.unwrap_or_default();
         let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
@@ -1240,6 +1275,8 @@ pub async fn connect(
             let binding = aai_binding(&record, &facts);
             let agent = record["gateway"]["externalAgentId"].clone();
             match crate::gateway_runner::vcall(db, tx, owner, "agent.health", &binding, json!({ "agentId": agent })).await {
+                // No plan (or region) for this vendor bot: nothing to sign in to.
+                Ok(v) if v["plan"] == "none" => land(db, owner, id, "NO_PLAN", v["detail"].as_str().unwrap_or("no plan"), None),
                 Ok(v) if v["status"] == "down" => land(db, owner, id, "VENDOR_UNAVAILABLE", v["detail"].as_str().unwrap_or("vendor down"), None),
                 Ok(_) => ready_next(db, tx, owner, id).await,
                 Err(e) if e.code == "UNSUPPORTED" => ready_next(db, tx, owner, id).await,
@@ -1350,10 +1387,29 @@ pub async fn first_party_refusal(state: &AppState, headers: &HeaderMap, user: &A
     if api_credential {
         return Some(fail(StatusCode::FORBIDDEN, "first_party_only", "Only the card in an Allternit app can drive the window."));
     }
-    if let crate::authority::adapters::Gate::Refuse(why) = crate::authority::adapters::gate(state, headers, user, false).await {
+    if let crate::authority::adapters::Gate::Refuse(why) = crate::authority::adapters::gate_in(state, headers, user, false, gate_mode()).await {
         return Some(fail(StatusCode::FORBIDDEN, "first_party_only", why));
     }
     None
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// Tests: the authority mode [`human_gate`] and [`first_party_refusal`]
+    /// decide in (the process env otherwise), so an enforce test does not
+    /// change the mode for tests running beside it.
+    pub(crate) static GATE_MODE: crate::authority::check::Mode;
+}
+
+/// The authority mode the card's person checks run in (`ALLTERNIT_KERNEL_CHECK`).
+fn gate_mode() -> crate::authority::check::Mode {
+    #[cfg(test)]
+    {
+        if let Ok(mode) = GATE_MODE.try_with(|m| *m) {
+            return mode;
+        }
+    }
+    crate::authority::adapters::mode()
 }
 
 /// Text characters an event carries, or `None` for a malformed event (unknown
@@ -1466,7 +1522,7 @@ fn note_input(record: &mut Value, events: usize, now_ms: i64) {
     record["inputTimes"] = json!(kept);
 }
 
-/// Step 8's frame route calls this on every frame it hands the card (rule 2).
+/// [`window_frame`] calls this on every answered read (rule 2).
 pub fn mark_window_read(db: &DbHandle, owner: &str, id: &str) -> Result<(), Failure> {
     let now_ms = chrono::Utc::now().timestamp_millis();
     with_record(db, owner, id, |_, r| {
@@ -1517,20 +1573,9 @@ pub async fn window_input(
     if facts.account_binding_id.is_none() {
         return Err(needs_connect(&record));
     }
-    let account = gateway_account_id(db, owner, &record, &facts);
-    let path = format!("v1/accounts/{}/window/input", urlencoding::encode(&account));
+    let path = window_path(db, owner, &record, &facts, "input");
     let payload = json!({ "rev": body.rev, "interacting": true, "events": body.events });
-    let answer: Result<Value, (u16, Value)> = if on_cloud(&record) {
-        let rid = facts.host_runtime_id.clone().unwrap_or_default();
-        match relay.proxy(auth, &rid, "POST", &format!("{CLOUD_GATEWAY_PREFIX}/{path}"), Some(payload)).await {
-            Ok(reply) if (200..300).contains(&reply.status) => Ok(reply.body),
-            Ok(reply) => Err((reply.status, reply.body)),
-            Err(_) => Err((503, json!({ "error": "runtime_offline" }))),
-        }
-    } else {
-        local.call(Method::POST, &path, Some(payload)).await
-    };
-    match answer {
+    match lane_call(relay, local, auth, &record, &facts, Method::POST, &path, Some(payload)).await {
         Ok(v) => Ok(json!({
             "accepted": v["accepted"].as_u64().unwrap_or(0),
             "rejected": v["rejected"].as_u64().unwrap_or(0),
@@ -1555,6 +1600,150 @@ pub async fn window_input(
             Err(fail(StatusCode::BAD_GATEWAY, "window_input_failed", "The bot's window did not take the input."))
         }
     }
+}
+
+/// `v1/accounts/<gateway account>/window/<action>` for the card's lane.
+fn window_path(db: &DbHandle, owner: &str, record: &Value, facts: &AccountFacts, action: &str) -> String {
+    format!("v1/accounts/{}/window/{action}", urlencoding::encode(&gateway_account_id(db, owner, record, facts)))
+}
+
+/// One call to the lane's gateway: this computer's (`subscription_routes::forward`)
+/// or, for a cloud-hosted account, the cloud computer's through the relay.
+/// `path` may carry a `?query`. Non-2xx is `(status, body)`; an unreachable
+/// cloud computer is `503 runtime_offline`.
+#[allow(clippy::too_many_arguments)]
+async fn lane_call(
+    relay: &dyn CloudRelay,
+    local: &dyn LocalGateway,
+    auth: &Auth,
+    record: &Value,
+    facts: &AccountFacts,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, (u16, Value)> {
+    if !on_cloud(record) {
+        return local.call(method, path, body).await;
+    }
+    let rid = facts.host_runtime_id.clone().unwrap_or_default();
+    match relay.proxy(auth, &rid, method.as_str(), &format!("{CLOUD_GATEWAY_PREFIX}/{path}"), body).await {
+        Ok(reply) if (200..300).contains(&reply.status) => Ok(reply.body),
+        Ok(reply) => Err((reply.status, reply.body)),
+        Err(_) => Err((503, json!({ "error": "runtime_offline" }))),
+    }
+}
+
+/// A gateway refusal of a frame read or start as the card's answer.
+fn window_failure(id: &str, (status, v): (u16, Value)) -> Failure {
+    if status == 503 || v["error"] == "runtime_offline" || v["error"] == "runtime_warming" {
+        return fail(StatusCode::SERVICE_UNAVAILABLE, "host_offline", "The computer that runs this bot is offline.");
+    }
+    if status == 404 || v["error"] == "window_unavailable" {
+        return fail(StatusCode::CONFLICT, "window_not_available", "This bot's window is not open on its computer right now.");
+    }
+    warn!(runtime_session = %id, status, "window frame was not read");
+    fail(StatusCode::BAD_GATEWAY, "window_failed", "The bot's window could not be read.")
+}
+
+/// The gateway's hint that the focused element is a password field (rule 4):
+/// `focus: "password"`, `input.focus: "password"` or `passwordFocused: true`.
+/// PR #3617's frames carry none yet, so this is `null` until a lane sends one.
+fn focus_hint(frame: &Value) -> Value {
+    let password = frame["focus"] == "password" || frame["input"]["focus"] == "password" || frame["passwordFocused"] == true;
+    if password {
+        json!("password")
+    } else {
+        Value::Null
+    }
+}
+
+/// The frame the card gets (contract 4c "Window frame"): only these keys.
+fn frame_view(frame: &Value, rev: u64) -> Value {
+    let input = &frame["input"];
+    json!({
+        "rev": rev,
+        "mime": frame["mime"].as_str().unwrap_or("image/jpeg"),
+        "data": frame["data"],
+        "width": frame["width"],
+        "height": frame["height"],
+        "at": frame["at"],
+        "input": {
+            "supported": input["supported"].as_bool().unwrap_or(false),
+            "via": input["via"].as_str().unwrap_or("none"),
+            "scale": input["scale"].as_f64().unwrap_or(1.0),
+        },
+    })
+}
+
+/// `GET /runtime-sessions/:id/window?after=&wait=` (contract 4c), after the
+/// first-party check: the owner's gateway card only (404 for anyone else's
+/// or a missing one), only while its window is available. The first read
+/// (no `windowRev` yet) starts the capture. `Ok(None)` = nothing newer than
+/// `after` (204). Every answered read marks [`WINDOW_READ_AT`]; a frame
+/// stores its `rev` and the focus hint. The image itself is never stored.
+#[allow(clippy::too_many_arguments)]
+pub async fn window_frame(
+    db: &DbHandle,
+    relay: &dyn CloudRelay,
+    local: &dyn LocalGateway,
+    auth: &Auth,
+    owner: &str,
+    id: &str,
+    after: u64,
+    wait_ms: u64,
+) -> Result<Option<Value>, Failure> {
+    let record = get_one(db, owner, id)?;
+    if !is_gateway_record(&record) || record["window"]["available"] != true {
+        return Err(fail(StatusCode::NOT_FOUND, "window_not_available", "This card has no live window now."));
+    }
+    let facts = facts_for(db, owner, &record);
+    if facts.account_binding_id.is_none() {
+        return Err(needs_connect(&record));
+    }
+    if record["windowRev"].is_null() {
+        let path = window_path(db, owner, &record, &facts, "start");
+        lane_call(relay, local, auth, &record, &facts, Method::POST, &path, Some(json!({}))).await.map_err(|e| window_failure(id, e))?;
+    }
+    let wait = wait_ms.min(MAX_WINDOW_WAIT_MS);
+    let path = format!("{}?after={after}&wait={wait}", window_path(db, owner, &record, &facts, "frame"));
+    let answer = lane_call(relay, local, auth, &record, &facts, Method::GET, &path, None).await.map_err(|e| window_failure(id, e))?;
+    mark_window_read(db, owner, id)?;
+    let frame = answer.is_object() && answer["data"].is_string();
+    let rev = if frame { answer["rev"].as_u64().unwrap_or(after) } else { after };
+    with_record(db, owner, id, |_, r| {
+        if frame {
+            r["windowRev"] = json!(rev);
+            r["windowFocus"] = focus_hint(&answer);
+        } else if r["windowRev"].is_null() {
+            // Started, nothing newer yet: the next read does not start it again.
+            r["windowRev"] = json!(after);
+        }
+        Ok(())
+    })?;
+    Ok(frame.then(|| frame_view(&answer, rev)))
+}
+
+/// The card left the Live window: stop the lane's capture (the gateway also
+/// stops 30 s after the last reader) and forget the frame state, so the next
+/// read starts it again. Best effort: a refusal is logged, never the card's error.
+pub async fn window_stop(db: &DbHandle, relay: &dyn CloudRelay, local: &dyn LocalGateway, auth: &Auth, owner: &str, id: &str) -> Result<(), Failure> {
+    let record = with_record(db, owner, id, |_, r| {
+        r["windowRev"] = Value::Null;
+        r["windowFocus"] = Value::Null;
+        Ok(r.clone())
+    })?;
+    if !is_gateway_record(&record) {
+        return Ok(());
+    }
+    let facts = facts_for(db, owner, &record);
+    if facts.account_binding_id.is_none() {
+        return Ok(());
+    }
+    let path = window_path(db, owner, &record, &facts, "stop");
+    if let Err((status, _)) = lane_call(relay, local, auth, &record, &facts, Method::POST, &path, Some(json!({}))).await {
+        warn!(runtime_session = %id, status, "window stop was not delivered");
+    }
+    Ok(())
 }
 
 /// Envelope `window` for events (4b "Events envelope"): `{available, rev}`, null off gateway cards.
@@ -1612,7 +1801,7 @@ pub async fn human_gate(
     if oauth_client || api_credential {
         return Err(human_only());
     }
-    match crate::authority::adapters::gate(state, headers, user, false).await {
+    match crate::authority::adapters::gate_in(state, headers, user, false, gate_mode()).await {
         crate::authority::adapters::Gate::Refuse(_) => Err(human_only()),
         gate => Ok(gate),
     }
@@ -2144,6 +2333,131 @@ mod tests {
         mark_window_read(&db, "u1", id).unwrap();
         assert!(get_one(&db, "u1", id).unwrap()[WINDOW_READ_AT].is_i64());
         assert_eq!(set_avatar(&db, "u1", id, "terminal").unwrap_err().1["error"], "avatar_not_available");
+    }
+
+    // ─── Window frames (step 8b) ───
+
+    /// The lane's gateway on this computer: records every call, answers a
+    /// frame read with the next queued frame (none queued = 204).
+    #[derive(Default)]
+    struct FakeLane {
+        calls: std::sync::Mutex<Vec<String>>,
+        frames: std::sync::Mutex<std::collections::VecDeque<Value>>,
+    }
+
+    #[async_trait]
+    impl LocalGateway for FakeLane {
+        async fn call(&self, method: Method, path: &str, _body: Option<Value>) -> Result<Value, (u16, Value)> {
+            self.calls.lock().unwrap().push(format!("{method} {path}"));
+            if path.contains("/window/frame") {
+                return Ok(self.frames.lock().unwrap().pop_front().unwrap_or(Value::Null));
+            }
+            Ok(json!({ "available": true }))
+        }
+    }
+
+    /// An idle Claude Duet card (one agent, Chrome lane, cdp window) on a
+    /// connected this-device account `pab_w`.
+    fn window_card(db: &DbHandle) -> String {
+        crate::project_session_routes::register_owner(db, "ses_win", "u1").unwrap();
+        db.connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO provider_account_bindings (id, owner, vendor, auth_type, state, created_at, updated_at) VALUES ('pab_w', 'u1', 'claude-duet', 'browser_session', 'CONNECTED', 't', 't')",
+                [],
+            )
+            .unwrap();
+        let body = crate::runtime_sessions::CreateBody {
+            runtime_id: "claude-duet".into(),
+            host: crate::runtime_sessions::HostRef { session_id: "ses_win".into(), kind: "chat".into() },
+            cwd: None,
+            driver: None,
+            terminal_id: None,
+            gateway: Some(GatewayBody { account_binding_id: Some("pab_w".into()), ..Default::default() }),
+        };
+        let out = crate::runtime_sessions::create_or_resume(db, "u1", &body, &gateway_registry(), |_| false).unwrap();
+        assert_eq!(out["session"]["window"]["available"], true, "{}", out["session"]);
+        out["session"]["id"].as_str().unwrap().to_string()
+    }
+
+    fn jpeg(rev: u64, extra: Value) -> Value {
+        let mut f = json!({ "rev": rev, "mime": "image/jpeg", "data": "AAAA", "width": 1280, "height": 800, "at": "2026-12-04T15:00:00Z",
+                            "input": { "supported": true, "via": "cdp_input", "scale": 1 } });
+        for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+            f[k] = v;
+        }
+        f
+    }
+
+    #[tokio::test]
+    async fn runtime_session_gateway_window_frame_starts_once_marks_reads_and_keeps_rev_and_focus() {
+        let db = DbHandle::new_memory().unwrap();
+        let id = window_card(&db);
+        let lane = FakeLane::default();
+        let relay = crate::gateway_vendor_host::HttpCloudRelay::from_env();
+        let auth = Auth::from_headers(&HeaderMap::new());
+        lane.frames.lock().unwrap().push_back(jpeg(3, json!({ "focus": "password", "secret": "x" })));
+        // First read: start, then the frame; the wait is capped at 25 s.
+        let frame = window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 60_000).await.unwrap().unwrap();
+        assert_eq!(*lane.calls.lock().unwrap(), ["POST v1/accounts/pab_w/window/start", "GET v1/accounts/pab_w/window/frame?after=0&wait=25000"]);
+        assert_eq!(frame["rev"], 3);
+        assert_eq!(frame["input"]["via"], "cdp_input");
+        assert!(frame.get("focus").is_none() && frame.get("secret").is_none(), "only the contract's keys: {frame}");
+        let r = get_one(&db, "u1", &id).unwrap();
+        assert!(r[WINDOW_READ_AT].is_i64());
+        assert_eq!((r["windowRev"].as_u64(), r["windowFocus"].as_str()), (Some(3), Some("password")));
+        assert_eq!(envelope_window(&r), json!({ "available": true, "rev": 3 }));
+        // Rule 4 now holds on this side too.
+        let body = WindowInputBody { rev: 3, interacting: true, events: vec![json!({ "type": "text", "text": "hi" })] };
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        assert_eq!(check_window_input(&r, &body, now_ms).unwrap_err().1["error"], "sign_in_elsewhere");
+        // Nothing newer: 204 (None), no second start, the read still counts.
+        assert!(window_frame(&db, &relay, &lane, &auth, "u1", &id, 3, 1_000).await.unwrap().is_none());
+        assert_eq!(lane.calls.lock().unwrap().iter().filter(|c| c.ends_with("/start")).count(), 1);
+        assert!(get_one(&db, "u1", &id).unwrap()[WINDOW_READ_AT].as_i64() >= r[WINDOW_READ_AT].as_i64());
+        // A frame with no focus hint clears it; input is allowed again.
+        lane.frames.lock().unwrap().push_back(jpeg(4, json!({})));
+        assert_eq!(window_frame(&db, &relay, &lane, &auth, "u1", &id, 3, 0).await.unwrap().unwrap()["rev"], 4);
+        let r = get_one(&db, "u1", &id).unwrap();
+        assert!(r["windowFocus"].is_null());
+        assert!(check_window_input(&r, &body, chrono::Utc::now().timestamp_millis()).is_ok());
+        // Leaving the Live window stops the capture; the next read starts it again.
+        window_stop(&db, &relay, &lane, &auth, "u1", &id).await.unwrap();
+        assert!(lane.calls.lock().unwrap().last().unwrap().ends_with("pab_w/window/stop"));
+        assert!(get_one(&db, "u1", &id).unwrap()["windowRev"].is_null());
+        window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap();
+        assert_eq!(lane.calls.lock().unwrap().iter().filter(|c| c.ends_with("/start")).count(), 2);
+    }
+
+    #[tokio::test]
+    async fn runtime_session_gateway_window_frame_is_owner_only_and_needs_a_window() {
+        let db = DbHandle::new_memory().unwrap();
+        let id = window_card(&db);
+        let lane = FakeLane::default();
+        let relay = crate::gateway_vendor_host::HttpCloudRelay::from_env();
+        let auth = Auth::from_headers(&HeaderMap::new());
+        let err = window_frame(&db, &relay, &lane, &auth, "u2", &id, 0, 0).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::NOT_FOUND, "someone else's card is not found");
+        // No window while the card is blocked (a challenge).
+        with_record(&db, "u1", &id, |_, r| {
+            set_state(r, "blocked", Value::Null, Value::Null, block_of("lane_blocked", "check".into(), "launch", None));
+            Ok(())
+        })
+        .unwrap();
+        let err = window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap_err();
+        assert_eq!((err.0, err.1["error"].as_str()), (StatusCode::NOT_FOUND, Some("window_not_available")));
+        assert!(lane.calls.lock().unwrap().is_empty(), "nothing reached the gateway");
+    }
+
+    #[test]
+    fn runtime_session_gateway_health_plan_none_is_connect_no_plan_with_no_window() {
+        let (r, outcome) = applied(card("dots", None, connected(HOST_THIS_DEVICE, Some("dots:Ann"))), "NO_PLAN", None);
+        assert!(matches!(outcome, CardOutcome::Connect(_)));
+        assert_eq!((r["state"].as_str(), r["connect"]["reason"].as_str()), (Some("connect"), Some("no_plan")));
+        assert_eq!(r["connect"]["action"]["kind"], "none");
+        assert_eq!(r["connect"]["action"]["url"], "https://chatgpt.com/dots");
+        assert_eq!((r["window"]["kind"].as_str(), r["window"]["available"].as_bool()), (Some("none"), Some(false)));
+        assert_eq!(r["looks"], json!(["desktop"]));
     }
 
     // ─── Fixtures (handoff vendor-session.*.json, one test per stateExamples key) ───

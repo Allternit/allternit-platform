@@ -73,7 +73,7 @@
 //!   gets `driver: "gateway"`: the record adds `gateway`, `window`, `avatar`,
 //!   `pause` and `block` (CONTRACT-vendor-bot-cards.md 4b), send and stop run
 //!   the vendor turn through `gateway_runner`, and `POST …/connect` and
-//!   `POST …/window/input` (4c) drive sign-in, agent pick and the Live window.
+//!   `GET …/window` + `POST …/window/input` (4c) drive sign-in, agent pick and the Live window.
 //!   `POST …/approvals/:approvalId/respond` answers an approval on the card's
 //!   thread, a person only (D5: OAuth clients, API keys and bots get 403
 //!   `human_only`).
@@ -122,6 +122,7 @@ pub fn runtime_sessions_router() -> Router<Arc<AppState>> {
         .route("/runtime-sessions/:id/stream", get(stream))
         .route("/runtime-sessions/:id/terminal", post(attach).delete(detach))
         .route("/runtime-sessions/:id/connect", post(connect))
+        .route("/runtime-sessions/:id/window", get(window_frame))
         .route("/runtime-sessions/:id/window/input", post(window_input))
         .route("/runtime-sessions/:id/approvals/:approval_id/respond", post(respond))
         .route_layer(axum::middleware::from_fn(refuse_outside_clients))
@@ -1596,6 +1597,7 @@ async fn read(
 async fn patch(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<PatchBody>,
 ) -> Response {
@@ -1610,10 +1612,17 @@ async fn patch(
         }
     }
     if let Some(look) = &body.look {
+        let was_window = get_one(&state.db, &user.user_id, &id).is_ok_and(|r| gateway::is_gateway_record(&r) && r["look"] == "window");
         out = Some(match set_look(&state.db, &user.user_id, &id, look) {
             Ok(v) => v,
             Err(err) => return reply(Err(err)),
         });
+        if was_window && look != "window" {
+            // The card left the Live window: stop the lane's capture (4c).
+            let local = gateway::ForwardGateway { state: state.clone(), user: user.clone() };
+            let relay = HttpCloudRelay::from_env();
+            let _ = gateway::window_stop(&state.db, &relay, &local, &Auth::from_headers(&headers), &user.user_id, &id).await;
+        }
     }
     reply(out.ok_or_else(|| fail(StatusCode::BAD_REQUEST, "nothing_to_change", "Send { look } or { avatar }.")))
 }
@@ -1733,6 +1742,34 @@ async fn connect(
     let relay = HttpCloudRelay::from_env();
     let auth = Auth::from_headers(&headers);
     reply(gateway::connect(&state.db, tx.as_ref(), &relay, &local, &auth, &user.user_id, &id, relayed, body).await)
+}
+
+/// `GET …/window?after=<rev>&wait=<ms>` (gateway cards, contract 4c): the
+/// newest Live window frame, or 204 when nothing is newer than `after`.
+/// First party only; owner only (404 otherwise); the wait is capped at 25 s.
+async fn window_frame(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<gateway::WindowQuery>,
+) -> Response {
+    if let Some(refused) = gateway::first_party_refusal(&state, &headers, &user, credential.is_some()).await {
+        return reply(Err(refused));
+    }
+    let local = gateway::ForwardGateway { state: state.clone(), user: user.clone() };
+    let relay = HttpCloudRelay::from_env();
+    let auth = Auth::from_headers(&headers);
+    match gateway::window_frame(&state.db, &relay, &local, &auth, &user.user_id, &id, q.after.unwrap_or(0), q.wait.unwrap_or(0)).await {
+        Ok(Some(frame)) => {
+            let mut resp = Json(frame).into_response();
+            resp.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+            resp
+        }
+        Ok(None) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => reply(Err(err)),
+    }
 }
 
 /// `POST …/window/input` (gateway cards, contract 4c O5): first party only
@@ -2286,6 +2323,91 @@ mod tests {
         // An option the card does not offer.
         let (status, out) = respond_as(&state, "u1", None, &[], &rs, "gap_card", json!({ "optionId": "yes please" })).await;
         assert_eq!((status, out["error"].as_str()), (StatusCode::BAD_REQUEST, Some("unknown_option")), "{out}");
+    }
+
+    fn bridge_respond(rs: &str, approval: &str) -> Value {
+        json!({ "name": "runtime_session_respond", "arguments": { "runtimeSessionId": rs, "approvalId": approval, "optionId": "deny" } })
+    }
+
+    /// Gap A: the card's respond goes through the app bridge, in process.
+    /// Under authority enforce the gate needs the owner's person proof: the
+    /// bridge carries the incoming request's proof header through (without
+    /// it the owner would be refused as human_only). Nothing is minted.
+    #[tokio::test]
+    async fn runtime_sessions_bridge_respond_carries_the_person_proof_under_enforce() {
+        let (state, rs) = respond_setup().await;
+        gateway::GATE_MODE
+            .scope(crate::authority::check::Mode::Enforce, async {
+                // No request proof behind the call: refused.
+                let none = crate::mcp_runtimes::Origin::default();
+                let out = crate::mcp_runtimes::bridge(&state, "u1", &none, "tools/call", &bridge_respond(&rs, "gap_card")).await.unwrap();
+                assert_eq!((out["isError"].as_bool(), out["content"][0]["text"].as_str()), (Some(true), Some(gateway::HUMAN_ONLY_MESSAGE)), "{out}");
+                assert_eq!(approval_state(&state, "gap_card"), "pending");
+                // The owner's Desktop request carries its proof: answered.
+                let mut headers = HeaderMap::new();
+                headers.insert(crate::subscription_routes::HUMAN_PROOF_HEADER, crate::subscription_routes::test_desktop_proof().parse().unwrap());
+                let owner = crate::mcp_runtimes::Origin::from_request(&headers, None, None);
+                let out = crate::mcp_runtimes::bridge(&state, "u1", &owner, "tools/call", &bridge_respond(&rs, "gap_card")).await.unwrap();
+                assert!(out.get("isError").is_none(), "{out}");
+                assert_eq!(out["structuredContent"]["approval"]["state"], "denied");
+                // A machine marker beside the proof is still a machine: refused.
+                headers.insert("x-allternit-agent-id", "bot_card".parse().unwrap());
+                let machine = crate::mcp_runtimes::Origin::from_request(&headers, None, None);
+                let out = crate::mcp_runtimes::bridge(&state, "u1", &machine, "tools/call", &bridge_respond(&rs, "gap_card2")).await.unwrap();
+                assert_eq!(out["content"][0]["text"], gateway::HUMAN_ONLY_MESSAGE, "{out}");
+                assert_eq!(approval_state(&state, "gap_card2"), "pending");
+            })
+            .await;
+    }
+
+    /// Gap A: a bridge call that came with an outside client's OAuth token
+    /// (or an API key) is that client, so respond is human_only, even with a
+    /// proof header beside it.
+    #[tokio::test]
+    async fn runtime_sessions_bridge_respond_from_an_oauth_request_is_human_only() {
+        let (state, rs) = respond_setup().await;
+        let mut headers = HeaderMap::new();
+        headers.insert(crate::subscription_routes::HUMAN_PROOF_HEADER, crate::subscription_routes::test_desktop_proof().parse().unwrap());
+        let token = crate::auth::OAuthAccessToken { client: "claude-ai".into(), scopes: vec!["runtimes:act".into()] };
+        let key = crate::enterprise_auth::CredentialContext { credential_id: "k1".into(), kind: "access", scopes: vec!["*".into()] };
+        for origin in [crate::mcp_runtimes::Origin::from_request(&headers, Some(&token), None), crate::mcp_runtimes::Origin::from_request(&headers, None, Some(&key))] {
+            let out = crate::mcp_runtimes::bridge(&state, "u1", &origin, "tools/call", &bridge_respond(&rs, "gap_card")).await.unwrap();
+            assert_eq!((out["isError"].as_bool(), out["structuredContent"]["error"].as_str()), (Some(true), Some("human_only")), "{out}");
+        }
+        assert_eq!(approval_state(&state, "gap_card"), "pending");
+    }
+
+    /// `GET …/window`: an API key is refused (first party only), someone
+    /// else's card is 404, and a card with no account is 409 before the
+    /// gateway is asked.
+    #[tokio::test]
+    async fn runtime_sessions_window_frame_refusals() {
+        use tower::ServiceExt;
+        let (state, rs) = respond_setup().await;
+        let get = |caller: &str, key: Option<crate::enterprise_auth::CredentialContext>| {
+            let mut b = axum::http::Request::builder().method("GET").uri(format!("/api/v1/runtime-sessions/{rs}/window?after=0&wait=100")).extension(person(caller));
+            if let Some(k) = key {
+                b = b.extension(k);
+            }
+            b.body(axum::body::Body::empty()).unwrap()
+        };
+        let call = |req| {
+            let app = Router::new().nest("/api/v1", runtime_sessions_router()).with_state(state.clone());
+            async move {
+                let resp = app.oneshot(req).await.unwrap();
+                let status = resp.status();
+                let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+        let key = crate::enterprise_auth::CredentialContext { credential_id: "k1".into(), kind: "access", scopes: vec!["*".into()] };
+        let (status, out) = call(get("u1", Some(key))).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("first_party_only")), "{out}");
+        let (status, _) = call(get("u2", None)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // The grok-bot card has no account behind it: connect first, the gateway is never asked.
+        let (status, out) = call(get("u1", None)).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::CONFLICT, Some("runtime_needs_connect")), "{out}");
     }
 
     /// An approval on another thread (even the owner's own) is not this
