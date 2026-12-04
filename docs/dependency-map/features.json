@@ -7121,6 +7121,70 @@
         "allternit/surfaces/docs/guides/needs-you-inbox.mdx",
         "allternit/surfaces/docs/api/inbox.mdx"
       ]
+    },
+    {
+      "id": "feature:company-admin",
+      "label": "Company admin (admin.allternit.com)",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Staff-only admin site behind Cloudflare Access plus a staff Clerk check; platform.allternit.com is customer-only.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api/src/routes",
+        "allternit/surfaces/docs/operations/company-admin.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Admin moves to admin.allternit.com; platform /admin/* redirects there. Staff = ALLTERNIT_ADMIN_USER_IDS."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/operations/company-admin.mdx"
+      ]
+    },
+    {
+      "id": "feature:product-activity",
+      "label": "Product activity + usage sharing",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Signed-in apps send allow-listed usage events; Settings Privacy switches Share usage and Tips by email; Gizzi opt-out GIZZI_NO_USAGE=1.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api/src/services/product_activity.rs",
+        "allternit/cmd/gizzi-code/src",
+        "allternit/surfaces/docs/api/activity.mdx",
+        "allternit/surfaces/docs/guides/usage-sharing.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Events sent only when signed in and share_usage is true; never free text; raw rows kept 180 days."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/api/activity.mdx",
+        "allternit/surfaces/docs/guides/usage-sharing.mdx",
+        "allternit/surfaces/docs/cli/configuration.mdx"
+      ]
+    },
+    {
+      "id": "feature:gift-emails-survey-newsletter",
+      "label": "Gift emails + thank-you survey + newsletter",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Segment-driven gift emails, a thank-you survey broadcast to all sign-ups, and an opt-in monthly newsletter; all approved by staff before send.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api/src/services/customer_emails.rs",
+        "allternit/surfaces/docs/operations/company-admin.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Recipients all sign-ups (not contracting clients); newsletter opt-in only; sends need ALLTERNIT_CUSTOMER_EMAILS=1 and ALLTERNIT_GIFT_EMAILS=1, throttled 1 per second."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/operations/company-admin.mdx"
+      ]
     }
   ],
   "journeys": [

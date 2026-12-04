@@ -1,0 +1,53 @@
+---
+title: "Company admin"
+description: "admin.allternit.com: who can open it, its pages, the email send gates, and how customer-only platform.allternit.com differs"
+---
+
+**Status: AVAILABLE (internal, staff only).** `admin.allternit.com` is the company admin for Allternit staff. `platform.allternit.com` is customer-only: every `/admin/*` path there redirects to `admin.allternit.com`.
+
+## Who can open it
+
+Two checks, both required:
+
+1. **Cloudflare Access** in front of the site. Only staff accounts on the Access policy get through.
+2. **A staff Clerk check.** The admin signs you in with Clerk, and cloud-api accepts the call only when your Clerk user id is listed in `ALLTERNIT_ADMIN_USER_IDS` (comma-separated). Every admin route in cloud-api uses `require_admin`.
+
+A customer who guesses the address sees the Access login, not the console.
+
+## Pages
+
+| Page | What it does |
+|---|---|
+| Customers | Every account, with last active time, last surface, segments and top events from the last 7 days. Open a customer to see their timeline, survey answers and newsletter status. |
+| Activity | Product usage events, newest first, for one person or everyone. See [Activity API](/api/activity). |
+| Emails | Queued, sent and skipped emails with a preview of each. Approve one, approve a batch, start a broadcast, and draft the monthly newsletter in the Newsletter tab. |
+| Surveys | Question editor, open or close a survey, and a response table linked to each customer. |
+| Funding | Provider balances against customer wallets. See [Upstream funding](/operations/upstream-funding). |
+| OAuth apps | The linked OAuth apps. See [Claude-linked billing](/operations/claude-linked-billing). |
+| Dependency map | The feature and surface map kept in `docs/dependency-map`. |
+
+## Email gates
+
+Nothing sends until a person approves it on the Emails page. The segment job only inserts rows as `queued`.
+
+| Variable | Effect |
+|---|---|
+| `ALLTERNIT_CUSTOMER_EMAILS` | Must be `1` for any customer email to send. |
+| `ALLTERNIT_GIFT_EMAILS` | Must also be `1` for gift, recap, thank-you and newsletter emails. |
+| `ALLTERNIT_EMAIL_UNSUBSCRIBE_SECRET` | Signs the unsubscribe, newsletter opt-in and survey links. Without it those links cannot be made. |
+
+If either gate is off, the approve call returns `409` with the reason.
+
+Sends are throttled to 1 email per second to protect the sender reputation of `news.allternit.com`. A large broadcast takes as many seconds as it has recipients.
+
+Every gift, recap and newsletter email carries an unsubscribe link and the one-click `List-Unsubscribe` headers. A person with `tips_email` off gets the row marked `skipped`, not sent.
+
+## Broadcast and newsletter
+
+- **Broadcast:** pick a kind and an audience (`all_signups`, `paying` or `newsletter`). The page shows the count, then queues one row per person. A second broadcast of the same kind and period adds no duplicates.
+- **Newsletter:** the monthly update is opt-in. A person subscribes from a confirm page with one button, so a mail scanner opening the link does not subscribe them. Draft, preview and approve an issue, then send it; it goes only to people who opted in.
+- **Surveys:** survey links are signed per person and need no sign-in. One answer per person; a second submit updates it.
+
+## Retention
+
+Raw usage events older than 180 days are deleted by the nightly segment job (03:00 UTC). It can also be run by hand with `POST /api/v1/admin/segments/run`.
