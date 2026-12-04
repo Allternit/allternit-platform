@@ -658,6 +658,7 @@
         "vendor": "Meta",
         "category": "personal",
         "more": false,
+        "whatsappFallback": false,
         "agents": "one",
         "consumesMcp": "unverified",
         "mcp": {

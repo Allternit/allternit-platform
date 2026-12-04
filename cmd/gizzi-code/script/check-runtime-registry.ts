@@ -202,6 +202,7 @@ for (const r of runtimes) {
   if (!MCP_SETUP.has(g.mcp?.setup) || !MCP_STATUS.has(g.mcp?.status)) errors.push(`runtime "${id}": gateway.mcp needs setup (${[...MCP_SETUP].join("|")}) and status (${[...MCP_STATUS].join("|")})`)
   if (!["one", "many"].includes(g.agents)) errors.push(`runtime "${id}": gateway.agents must be one or many`)
   if (!Array.isArray(g.profiles) || !g.profiles.length) errors.push(`runtime "${id}": gateway.profiles is empty`)
+  if ("whatsappFallback" in g && typeof g.whatsappFallback !== "boolean") errors.push(`runtime "${id}": gateway.whatsappFallback must be a boolean when present`)
   for (const p of g.profiles ?? []) {
     const o = `runtime "${id}" profile "${p.id}"`
     const src = pack.profiles?.find((x: any) => x.id === p.id)

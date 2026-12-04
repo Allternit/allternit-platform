@@ -9233,7 +9233,8 @@
             "input": false,
             "guarantee": "best_effort"
           }
-        ]
+        ],
+        "whatsappFallback": false
       }
     },
     {
