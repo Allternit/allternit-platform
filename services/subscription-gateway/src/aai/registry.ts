@@ -37,6 +37,8 @@ export interface AaiRegistration {
   fixtures?: ConformanceFixtures;
   /** Start disabled (kill switch on). */
   disabled?: boolean;
+  /** Serves the host-level op `app.relaunch` (desktop-app lanes only; others answer UNSUPPORTED). */
+  relaunch?: (input: Record<string, unknown>) => Promise<AaiResult<unknown>>;
 }
 
 // Ops that never reach the vendor's account/lane and stay available while the lane is killed.
@@ -338,6 +340,14 @@ export class AaiHost {
   }
 
   async call(op: string, binding: BotExecutionBinding, input: Record<string, unknown>): Promise<AaiResult<unknown>> {
+    // Host-level op outside the AAI v0.1 enum: restart a desktop app with its debugging port (consent-gated per lane).
+    if (op === "app.relaunch") {
+      const id = binding.adapterId;
+      const reg = id ? this.regs.get(id) : undefined;
+      if (!id || !reg?.relaunch) return fail("UNSUPPORTED", `adapter ${id ?? "(none)"} cannot relaunch its app`, { retryable: false });
+      if (this.disabled.has(id)) return fail("LANE_BLOCKED", `adapter ${id} is disabled`, { retryable: false });
+      return reg.relaunch(input);
+    }
     const parsed = aaiOperationSchema.safeParse(op);
     if (!parsed.success) return fail("UNSUPPORTED", `unknown AAI op ${op}`, { retryable: false });
     // §4 route router, turn start only: an open/message on a vendor binding is
