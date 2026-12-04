@@ -47,7 +47,7 @@ use sqlx::PgPool;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use mcp_protocol::events::{self as ev, codes};
+use mcp_protocol::events::{self as ev, codes_for, Dialect};
 
 use super::{bind_arguments, err, invalid, make_cursor, parse_cursor, store_failed, Principal};
 use crate::routes::allternit_events;
@@ -149,14 +149,15 @@ fn pull_scope(principal: &Principal, name: &str, arguments: &Value) -> String {
     ev::subscription_id(&principal.key(), "pull", name, arguments)
 }
 
-async fn resolve(log: &dyn EventLog, principal: &Principal, id: &Value, method: &str, params: &Value, now: DateTime<Utc>) -> Result<Pull, Value> {
+async fn resolve(log: &dyn EventLog, principal: &Principal, id: &Value, method: &str, params: &Value, now: DateTime<Utc>, dialect: Dialect) -> Result<Pull, Value> {
+    let c = codes_for(dialect);
     let p: PullParams = serde_json::from_value(params.clone()).map_err(|e| invalid(id, &format!("invalid {method} params: {e}")))?;
     let Some(event) = allternit_events::find(&p.name).filter(|e| e.visible_to(principal.audience())) else {
-        return Err(err(id, codes::NOT_FOUND, json!({ "kind": "event", "name": p.name })));
+        return Err(err(id, c.not_found, json!({ "kind": "event", "name": p.name })));
     };
-    let arguments = match bind_arguments(principal, event, &p.arguments) {
+    let arguments = match bind_arguments(principal, event, &p.arguments, &c) {
         Ok(a) => a,
-        Err((code, msg)) if code == codes::FORBIDDEN => return Err(err(id, code, json!({ "reason": msg }))),
+        Err((code, msg)) if code == c.forbidden => return Err(err(id, code, json!({ "reason": msg }))),
         Err((_, msg)) => return Err(invalid(id, &msg)),
     };
     let scope = pull_scope(principal, event.name, &arguments);
@@ -188,8 +189,8 @@ fn occurrence(name: &str, scope: &str, e: &StoredEvent) -> Value {
 
 /// Answer one `events/poll`. The caller decorates the result for the
 /// request's era (`mcp_protocol::finish`).
-pub async fn poll(log: &dyn EventLog, principal: &Principal, id: &Value, params: &Value, now: DateTime<Utc>) -> Value {
-    let pull = match resolve(log, principal, id, "events/poll", params, now).await {
+pub async fn poll(log: &dyn EventLog, principal: &Principal, id: &Value, params: &Value, now: DateTime<Utc>, dialect: Dialect) -> Value {
+    let pull = match resolve(log, principal, id, "events/poll", params, now, dialect).await {
         Ok(p) => p,
         Err(reply) => return reply,
     };
@@ -316,6 +317,7 @@ struct Live {
     queue: VecDeque<Value>,
     failing: bool,
     done: bool,
+    dialect: Dialect,
     end: watch::Receiver<Option<&'static str>>,
     _slot: StreamSlot,
 }
@@ -361,7 +363,8 @@ impl Live {
             }
             if let Some(reason) = self.ended_by_owner() {
                 self.done = true;
-                let error = json!({ "error": { "code": codes::FORBIDDEN, "message": ev::code_name(codes::FORBIDDEN), "data": { "reason": reason } } });
+                let forbidden = codes_for(self.dialect).forbidden;
+                let error = json!({ "error": { "code": forbidden, "message": "Forbidden", "data": { "reason": reason } } });
                 return Some((notification("notifications/events/terminated", error, &self.rpc_id), self));
             }
             if let Some(msg) = self.queue.pop_front() {
@@ -394,10 +397,10 @@ impl Live {
 /// Open one `events/stream`. `Err` is the JSON-RPC error to answer instead of
 /// a stream (bad params, unknown event, foreign bot, stale-ahead cursor, or
 /// ResourceExhausted when the user already holds [`MAX_STREAMS_PER_USER`]).
-pub async fn open(log: Arc<dyn EventLog>, principal: &Principal, id: &Value, params: &Value, now: DateTime<Utc>) -> Result<Messages, Value> {
-    let pull = resolve(log.as_ref(), principal, id, "events/stream", params, now).await?;
+pub async fn open(log: Arc<dyn EventLog>, principal: &Principal, id: &Value, params: &Value, now: DateTime<Utc>, dialect: Dialect) -> Result<Messages, Value> {
+    let pull = resolve(log.as_ref(), principal, id, "events/stream", params, now, dialect).await?;
     let Some((slot, end)) = StreamSlot::take(principal) else {
-        return Err(err(id, codes::RESOURCE_EXHAUSTED, json!({ "limit": "streams", "max": MAX_STREAMS_PER_USER })));
+        return Err(err(id, codes_for(dialect).resource_exhausted, json!({ "limit": "streams", "max": MAX_STREAMS_PER_USER })));
     };
     let active = notification(
         "notifications/events/active",
@@ -420,6 +423,7 @@ pub async fn open(log: Arc<dyn EventLog>, principal: &Principal, id: &Value, par
         queue: VecDeque::from([active]),
         failing: false,
         done: false,
+        dialect,
         end,
         _slot: slot,
     };
@@ -498,6 +502,7 @@ impl EventLog for PgEventLog {
 mod tests {
     use super::*;
     use futures::StreamExt;
+    use mcp_protocol::events::codes;
 
     /// In-memory backbone: (user, name, event).
     #[derive(Default)]
@@ -553,7 +558,7 @@ mod tests {
         let t = now();
         log.push("poll_user", "approval.requested", 3, t - ChronoDuration::minutes(5), json!({ "bot_id": "b1", "approval_id": "a1" }));
         // Start from now: no events, a cursor at the head.
-        let first = poll(&log, &p, &json!(1), &json!({ "name": "approval.requested", "cursor": null }), t).await;
+        let first = poll(&log, &p, &json!(1), &json!({ "name": "approval.requested", "cursor": null }), t, Dialect::Legacy).await;
         let r = &first["result"];
         assert_eq!(r["events"], json!([]));
         assert_eq!((r["truncated"].as_bool(), r["hasMore"].as_bool(), r["nextPollMs"].as_u64()), (Some(false), Some(false), Some(IDLE_POLL_MS)));
@@ -562,23 +567,23 @@ mod tests {
         log.push("poll_user", "approval.requested", 7, t, json!({ "bot_id": "b1", "approval_id": "a2" }));
         log.push("poll_user", "approval.requested", 8, t, json!({ "bot_id": "b2", "approval_id": "a3" }));
         log.push("someone_else", "approval.requested", 9, t, json!({ "bot_id": "b1", "approval_id": "a4" }));
-        let next = poll(&log, &p, &json!(2), &json!({ "name": "approval.requested", "arguments": { "bot_id": "b1" }, "cursor": cursor }), t).await;
+        let next = poll(&log, &p, &json!(2), &json!({ "name": "approval.requested", "arguments": { "bot_id": "b1" }, "cursor": cursor }), t, Dialect::Legacy).await;
         // The cursor belongs to the unfiltered subscription: with different arguments it is refused.
         assert_eq!(next["error"]["code"], mcp_protocol::codes::INVALID_PARAMS);
-        let next = poll(&log, &p, &json!(2), &json!({ "name": "approval.requested", "cursor": cursor }), t).await;
+        let next = poll(&log, &p, &json!(2), &json!({ "name": "approval.requested", "cursor": cursor }), t, Dialect::Legacy).await;
         let r = &next["result"];
         let ids: Vec<_> = r["events"].as_array().unwrap().iter().map(|e| e["eventId"].as_str().unwrap()).collect();
         assert_eq!(ids, ["evt_7", "evt_8"]);
         assert_eq!(r["events"][0]["data"]["approval_id"], "a2");
         assert_eq!(r["truncated"], false);
         // Polling again from the returned cursor gives nothing new.
-        let again = poll(&log, &p, &json!(3), &json!({ "name": "approval.requested", "cursor": r["cursor"] }), t).await;
+        let again = poll(&log, &p, &json!(3), &json!({ "name": "approval.requested", "cursor": r["cursor"] }), t, Dialect::Legacy).await;
         assert_eq!(again["result"]["events"], json!([]));
         // maxEvents pages the backlog: hasMore, a fast nextPollMs, and a cursor that resumes after the page.
-        let paged = poll(&log, &p, &json!(4), &json!({ "name": "approval.requested", "cursor": cursor, "maxEvents": 1 }), t).await;
+        let paged = poll(&log, &p, &json!(4), &json!({ "name": "approval.requested", "cursor": cursor, "maxEvents": 1 }), t, Dialect::Legacy).await;
         let r = &paged["result"];
         assert_eq!((r["events"].as_array().unwrap().len(), r["hasMore"].as_bool(), r["nextPollMs"].as_u64()), (1, Some(true), Some(BUSY_POLL_MS)));
-        let rest = poll(&log, &p, &json!(5), &json!({ "name": "approval.requested", "cursor": r["cursor"] }), t).await;
+        let rest = poll(&log, &p, &json!(5), &json!({ "name": "approval.requested", "cursor": r["cursor"] }), t, Dialect::Legacy).await;
         assert_eq!(rest["result"]["events"][0]["eventId"], "evt_8");
     }
 
@@ -587,22 +592,22 @@ mod tests {
         let log = MemLog::default();
         let p = agents("stale_user");
         let t = now();
-        let cursor = poll(&log, &p, &json!(1), &json!({ "name": "approval.requested" }), t).await["result"]["cursor"].as_str().unwrap().to_string();
+        let cursor = poll(&log, &p, &json!(1), &json!({ "name": "approval.requested" }), t, Dialect::Legacy).await["result"]["cursor"].as_str().unwrap().to_string();
         log.push("stale_user", "approval.requested", 4, t - ChronoDuration::days(8), json!({ "approval_id": "old" }));
         log.push("stale_user", "approval.requested", 5, t - ChronoDuration::hours(1), json!({ "approval_id": "new" }));
-        let r = poll(&log, &p, &json!(2), &json!({ "name": "approval.requested", "cursor": cursor }), t).await;
+        let r = poll(&log, &p, &json!(2), &json!({ "name": "approval.requested", "cursor": cursor }), t, Dialect::Legacy).await;
         assert_eq!(r["result"]["truncated"], true, "an event past retention was skipped");
         let ids: Vec<_> = r["result"]["events"].as_array().unwrap().iter().map(|e| e["eventId"].as_str().unwrap()).collect();
         assert_eq!(ids, ["evt_5"]);
         // maxAgeMs moves the floor past the cursor: the hour-old event is skipped too.
-        let r = poll(&log, &p, &json!(3), &json!({ "name": "approval.requested", "cursor": cursor, "maxAgeMs": 60_000 }), t).await;
+        let r = poll(&log, &p, &json!(3), &json!({ "name": "approval.requested", "cursor": cursor, "maxAgeMs": 60_000 }), t, Dialect::Legacy).await;
         assert_eq!((r["result"]["truncated"].as_bool(), r["result"]["events"].as_array().unwrap().len()), (Some(true), 0));
         // A fresh cursor is not truncated.
-        let r2 = poll(&log, &p, &json!(4), &json!({ "name": "approval.requested", "cursor": r["result"]["cursor"] }), t).await;
+        let r2 = poll(&log, &p, &json!(4), &json!({ "name": "approval.requested", "cursor": r["result"]["cursor"] }), t, Dialect::Legacy).await;
         assert_eq!(r2["result"]["truncated"], false);
         // A cursor ahead of the history is refused, not silently reset.
         let ahead = make_cursor(&pull_scope(&p, "approval.requested", &json!({})), 999);
-        let r3 = poll(&log, &p, &json!(5), &json!({ "name": "approval.requested", "cursor": ahead }), t).await;
+        let r3 = poll(&log, &p, &json!(5), &json!({ "name": "approval.requested", "cursor": ahead }), t, Dialect::Legacy).await;
         assert_eq!(r3["error"]["code"], mcp_protocol::codes::INVALID_PARAMS);
     }
 
@@ -610,7 +615,7 @@ mod tests {
     async fn a_stream_sends_active_then_heartbeats() {
         let log = Arc::new(MemLog::default());
         let p = agents("stream_user");
-        let mut s = open(log.clone(), &p, &json!("s1"), &json!({ "name": "approval.requested", "heartbeatMs": 1 }), now()).await.expect("stream opens");
+        let mut s = open(log.clone(), &p, &json!("s1"), &json!({ "name": "approval.requested", "heartbeatMs": 1 }), now(), Dialect::Legacy).await.expect("stream opens");
         let active = s.next().await.unwrap();
         assert_eq!(active["method"], "notifications/events/active");
         assert_eq!(active["params"]["truncated"], false);
@@ -646,26 +651,38 @@ mod tests {
         let params = json!({ "name": "approval.requested" });
         let mut open_ones = Vec::new();
         for i in 0..MAX_STREAMS_PER_USER {
-            open_ones.push(open(log.clone(), &p, &json!(i), &params, now()).await.expect("within the limit"));
+            open_ones.push(open(log.clone(), &p, &json!(i), &params, now(), Dialect::Legacy).await.expect("within the limit"));
         }
-        let ninth = open(log.clone(), &p, &json!(99), &params, now()).await.err().expect("the 9th is refused");
+        let ninth = open(log.clone(), &p, &json!(99), &params, now(), Dialect::Legacy).await.err().expect("the 9th is refused");
         assert_eq!(ninth["error"]["code"], codes::RESOURCE_EXHAUSTED);
         assert_eq!(ninth["error"]["data"], json!({ "limit": "streams", "max": MAX_STREAMS_PER_USER }));
         // Another user is not affected.
-        assert!(open(log.clone(), &agents("nine_streams_other"), &json!(1), &params, now()).await.is_ok());
+        assert!(open(log.clone(), &agents("nine_streams_other"), &json!(1), &params, now(), Dialect::Legacy).await.is_ok());
         // Closing one frees a place.
         open_ones.pop();
-        assert!(open(log.clone(), &p, &json!(100), &params, now()).await.is_ok());
+        assert!(open(log.clone(), &p, &json!(100), &params, now(), Dialect::Legacy).await.is_ok());
     }
 
     #[tokio::test]
     async fn bad_requests_get_an_error_not_a_stream() {
         let log: Arc<dyn EventLog> = Arc::new(MemLog::default());
-        let unknown = open(log.clone(), &agents("bad_user"), &json!(1), &json!({ "name": "no.such.event" }), now()).await.err().unwrap();
+        let unknown = open(log.clone(), &agents("bad_user"), &json!(1), &json!({ "name": "no.such.event" }), now(), Dialect::Legacy).await.err().unwrap();
         assert_eq!(unknown["error"]["code"], codes::NOT_FOUND);
         let bot = Principal { user_id: "bad_user".into(), client: "chatgpt".into(), target: "bot:b1".into() };
-        let foreign = poll(log.as_ref(), &bot, &json!(2), &json!({ "name": "vendor.ticket.created", "arguments": { "bot_id": "b2" } }), now()).await;
+        let foreign = poll(log.as_ref(), &bot, &json!(2), &json!({ "name": "vendor.ticket.created", "arguments": { "bot_id": "b2" } }), now(), Dialect::Legacy).await;
         assert_eq!(foreign["error"]["code"], codes::FORBIDDEN);
         assert_eq!(open_streams("bad_user"), 0, "a refused request holds no place");
+    }
+
+    #[tokio::test]
+    async fn poll_and_stream_errors_follow_the_dialect() {
+        let log: Arc<dyn EventLog> = Arc::new(MemLog::default());
+        let o = codes_for(Dialect::Official);
+        let unknown = poll(log.as_ref(), &agents("dialect_user"), &json!(1), &json!({ "name": "no.such.event" }), now(), Dialect::Official).await;
+        assert_eq!(unknown["error"]["code"], o.not_found);
+        assert_eq!(unknown["error"]["message"], "NotFound");
+        let bot = Principal { user_id: "dialect_user".into(), client: "chatgpt".into(), target: "bot:b1".into() };
+        let foreign = open(log.clone(), &bot, &json!(2), &json!({ "name": "vendor.ticket.created", "arguments": { "bot_id": "b2" } }), now(), Dialect::Official).await.err().unwrap();
+        assert_eq!(foreign["error"]["code"], o.forbidden);
     }
 }

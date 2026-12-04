@@ -149,6 +149,39 @@ pub static REGISTRY: &[EventType] = &[
         runtime_aliases: &["agent.run.completed", "run.completed"],
     },
     EventType {
+        name: "routine.failed",
+        title: "Failed routines",
+        description: "A routine run failed. The routine keeps its schedule until it fails five times in a row (then routine.paused).",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[BOT],
+        payload: &[P_BOT, ("routineId", "The routine."), ("title", "The routine's name."), ("trigger", "What started the run: schedule, manual or event."), ("error", "Why it failed."), ("output", "Output the run produced before it failed, cut to 1 KB."), ("durationMs", "How long the run took, in milliseconds (number)."), ("event", "For an event-triggered run, the event it answered.")],
+        runtime_aliases: &["routine.failed"],
+    },
+    EventType {
+        name: "routine.paused",
+        title: "Paused routines",
+        description: "A routine was paused after repeated failures and will not run until the owner resumes it.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[BOT],
+        payload: &[P_BOT, ("routineId", "The routine."), ("title", "The routine's name."), ("auto", "true when the system paused it (boolean)."), ("consecutiveFailures", "Failures in a row that caused the pause (number)."), ("reason", "Plain-words reason."), ("error", "The last error.")],
+        runtime_aliases: &["routine.paused"],
+    },
+    EventType {
+        name: "computer.alert",
+        title: "Computer alerts",
+        description: "A computer crossed one of the owner's alert rules (offline, high CPU or a full disk).",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[("computerId", "Only this computer.")],
+        payload: &[("computerId", "The computer."), ("rule", "Which rule fired (offline, cpu or disk)."), ("value", "The reading that fired it, rounded (number)."), ("title", "Short alert title."), ("summary", "One-line description."), ("actionUrl", "Where the owner sees it in the app."), ("level", "needs_you.")],
+        runtime_aliases: &[],
+    },
+    EventType {
         name: "thread.needs_user",
         title: "Threads that need you",
         description: "A bot's thread needs the owner (a question, a held outbound email, a blocked task).",
@@ -637,6 +670,18 @@ mod tests {
         let platform: Vec<_> = visible(Audience::Platform).map(|e| e.name).collect();
         assert_eq!(platform, PLATFORM_EVENTS.to_vec());
         assert_eq!(super::super::platform_v1::events::EVENT_TYPES, PLATFORM_EVENTS);
+    }
+
+    #[test]
+    fn routine_and_computer_alert_events_are_on_the_agents_server_only() {
+        let agents: Vec<_> = mcp_list(Audience::Agents).into_iter().map(|e| e.name).collect();
+        let bot: Vec<_> = mcp_list(Audience::Bot).into_iter().map(|e| e.name).collect();
+        for n in ["routine.failed", "routine.paused", "computer.alert"] {
+            assert!(agents.contains(&n) && !bot.contains(&n), "{n}");
+            assert!(!visible(Audience::Platform).any(|e| e.name == n), "{n} is not a platform webhook event");
+        }
+        assert_eq!(from_runtime("routine.failed", &json!({})), Some("routine.failed"));
+        assert_eq!(from_runtime("routine.paused", &json!({})), Some("routine.paused"));
     }
 
     #[test]

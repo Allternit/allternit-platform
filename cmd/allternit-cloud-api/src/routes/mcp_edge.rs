@@ -753,16 +753,17 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
                 return rpc_reply(&era, mcp_protocol::rpc_err(&id, mcp_protocol::codes::METHOD_NOT_FOUND, "Events are not available"));
             };
             let now = chrono::Utc::now();
+            let dialect = crate::routes::mcp_events::pick_dialect(&era, &request["params"]);
             if rpc_method == "events/poll" {
-                let reply = pull::poll(log.as_ref(), &principal, &id, &request["params"], now).await;
+                let reply = pull::poll(log.as_ref(), &principal, &id, &request["params"], now, dialect).await;
                 return rpc_reply(&era, mcp_protocol::finish(&spec, &era, rpc_method, reply));
             }
-            return match pull::open(log, &principal, &id, &request["params"], now).await {
+            return match pull::open(log, &principal, &id, &request["params"], now, dialect).await {
                 Ok(messages) => events_sse(messages),
                 Err(reply) => rpc_reply(&era, mcp_protocol::finish(&spec, &era, rpc_method, reply)),
             };
         }
-        let reply = crate::routes::mcp_events::handle(store, &principal, &id, rpc_method, &request["params"], chrono::Utc::now()).await;
+        let reply = crate::routes::mcp_events::handle(store, &principal, &id, rpc_method, &request["params"], chrono::Utc::now(), crate::routes::mcp_events::pick_dialect(&era, &request["params"])).await;
         return rpc_reply(&era, mcp_protocol::finish(&spec, &era, rpc_method, reply));
     }
 
