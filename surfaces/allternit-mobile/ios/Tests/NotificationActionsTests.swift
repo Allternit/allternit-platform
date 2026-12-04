@@ -163,3 +163,67 @@ final class NotificationActionsTests: XCTestCase {
         XCTAssertEqual(DeepLink.forPush(urlPath: "/?allternit_open=inbox", event: "mcp.event", sessionId: nil), .inbox)
     }
 }
+
+/// MCP Events 3.11B: Raise limit picks the route per kind, and a notify-pref change sends the key with its mode.
+final class McpEventsSettingsTests: XCTestCase {
+    func testCountsAndWindowLabelsReadNaturally() {
+        XCTAssertEqual(McpWatchStrip.eventCountText(1), "1 event")
+        XCTAssertEqual(McpWatchStrip.eventCountText(3), "3 events")
+        XCTAssertEqual(EventNotifyPrefs.windowText(7200), "2 hours")
+        XCTAssertEqual(EventNotifyPrefs.windowText(3600), "1 hour")
+        XCTAssertEqual(EventNotifyPrefs.windowText(2700), "45 minutes")
+    }
+
+    private func json<T: Encodable>(_ value: T) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(value)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    func testRaiseLimitForAWatchPutsPerDayOnThatWatch() throws {
+        let r = McpWakeLimitRaise.make(watchId: "w 1", budgetReached: "watch", current: 20)
+        XCTAssertEqual(r.path, "mcp/watches/w%201/wake-limit")
+        XCTAssertEqual(try json(r.body) as NSDictionary, ["perDay": 40] as NSDictionary)
+    }
+
+    func testRaiseLimitForTheUserPutsPerUserPerDay() throws {
+        let r = McpWakeLimitRaise.make(watchId: "w1", budgetReached: "user", current: 60)
+        XCTAssertEqual(r.path, "mcp/wake-limits")
+        XCTAssertEqual(try json(r.body) as NSDictionary, ["perUserPerDay": 120] as NSDictionary)
+    }
+
+    func testRaiseLimitForSpendPutsOneMoreDollar() throws {
+        let r = McpWakeLimitRaise.make(watchId: "w1", budgetReached: "spend", current: 1)
+        XCTAssertEqual(r.path, "mcp/wake-limits")
+        XCTAssertEqual(try json(r.body) as NSDictionary, ["spendPerDayUsd": 2] as NSDictionary)
+    }
+
+    func testRaiseLimitStopsAtTheCaps() {
+        XCTAssertEqual(McpWakeLimitRaise.make(watchId: "w", budgetReached: "watch", current: 990).newValue, 1000)
+        XCTAssertEqual(McpWakeLimitRaise.make(watchId: "w", budgetReached: "user", current: 980).newValue, 1000)
+        XCTAssertEqual(McpWakeLimitRaise.make(watchId: "w", budgetReached: "spend", current: 99.5).newValue, 100)
+        XCTAssertTrue(McpWakeLimitRaise.atMax(kind: .watch, current: 1000))
+        XCTAssertTrue(McpWakeLimitRaise.atMax(kind: .spend, current: 100))
+        XCTAssertFalse(McpWakeLimitRaise.atMax(kind: .spend, current: 99))
+    }
+
+    func testNoBudgetKindMeansTheWatchItself() {
+        XCTAssertEqual(McpWakeLimitRaise.kind(of: nil), .watch)
+        XCTAssertEqual(McpWakeLimitRaise.current(kind: .watch, wakeLimit: nil, limits: nil), 20)
+    }
+
+    func testChangingAPrefSendsTheKeyWithItsMode() throws {
+        let before = EventNotifyPrefs(items: [.init(key: "app_event", mode: .digest)], digestWindowSeconds: 3600)
+        let after = before.setting("mcp_event_approval", .mute).setting("app_event", .push)
+        let body = try json(after)
+        XCTAssertEqual(body["digestWindowSeconds"] as? Int, 3600)
+        let items = try XCTUnwrap(body["items"] as? [[String: String]])
+        XCTAssertEqual(items, [["key": "mcp_event_approval", "mode": "mute"], ["key": "app_event", "mode": "push"]])
+        XCTAssertEqual(after.mode(of: "mcp_event_approval"), .mute)
+    }
+
+    func testUnsetKeysUseTheDefaults() {
+        let prefs = EventNotifyPrefs(items: [], digestWindowSeconds: 3600)
+        XCTAssertEqual(prefs.mode(of: "mcp_watch_attention"), .push)
+        XCTAssertEqual(prefs.mode(of: "stripe:invoice.paid"), .digest)
+    }
+}

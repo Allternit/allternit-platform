@@ -87,6 +87,7 @@ struct NotificationsSettingsView: View {
                               isOn: $sound)
                 .disabled(status != .authorized && status != .provisional && status != .ephemeral)
 
+            EventsFromAppsSection()
             PushPreferencesSection()
             QuietHoursSection()
         }
@@ -256,6 +257,133 @@ private struct NullableBoolMap: Encodable {
 }
 
 private struct PreferencesBody: Encodable { let preferences: NullableBoolMap }
+
+// MARK: - Events from apps (account-wide)
+
+/// The web's EventsFromAppsSection (ai #1641): how each kind of app event reaches you. Push notifies now,
+/// Digest sends one summary per window, Mute is silent. Runtime `events/notify-prefs` (C9); a change shows
+/// at once and rolls back with a message when the save fails.
+struct EventsFromAppsSection: View {
+    static let rows: [(key: String, label: String, detail: String)] = [
+        ("mcp_event_approval", "Approval needed", "An event rule prepared a task and waits for your answer."),
+        ("mcp_watch_attention", "A watch needs you", "Sign in again, the watch lapsed, or the daily limit was reached."),
+        ("app_event", "New events from apps", "Any app event without its own setting below. Digest unless you change it."),
+        ("act.wake.finished", "Task finished, no app open", "A woken chat finished while no Allternit window was open."),
+    ]
+
+    /// `<connectorId>:<event>` as a row: the event name, with the app id as its description.
+    static func appEventRow(_ key: String) -> (label: String, detail: String) {
+        guard let i = key.firstIndex(of: ":") else { return (key, "") }
+        let app = String(key[..<i])
+        return (McpWatchStrip.eventTitle(String(key[key.index(after: i)...])), "From \(app.prefix(1).uppercased() + app.dropFirst()).")
+    }
+
+    @State private var prefs: EventNotifyPrefs?
+    @State private var loadFailed = false
+    @State private var saveError: String?
+    #if DEBUG
+    private let preview: EventNotifyPrefs?
+    init(preview: EventNotifyPrefs? = nil) {
+        self.preview = preview
+        _prefs = State(initialValue: preview)
+    }
+    #else
+    init() {}
+    #endif
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSectionHeading(text: "Events from apps")
+                .padding(.top, 16)
+            SettingsDescription(text: "Push tells you right away. Digest sends one summary per window. Mute stays silent. Things that need you push unless you change it.")
+            if loadFailed {
+                HStack(spacing: 8) {
+                    Text("Couldn’t load these settings. Check that this computer is connected, then try again.")
+                        .font(.system(size: 13)).foregroundColor(Theme.statusError)
+                    Button("Try again") { Task { await load() } }.buttonStyle(SettingsQuietButtonStyle())
+                }
+            } else if let prefs {
+                let fixed = Set(Self.rows.map(\.key))
+                ForEach(Self.rows, id: \.key) { r in modeRow(r.key, r.label, r.detail, prefs) }
+                ForEach(prefs.items.map(\.key).filter { $0.contains(":") && !fixed.contains($0) }, id: \.self) { k in
+                    let r = Self.appEventRow(k)
+                    modeRow(k, r.label, r.detail, prefs)
+                }
+                if !prefs.items.contains(where: { $0.key.contains(":") }) {
+                    SettingsDescription(text: "Events from a connected app show up here once you change how one reaches you. Until then they go to the digest.")
+                }
+                SettingsLabeledRow(title: "Digest window", detail: "How long Allternit gathers digest events before it sends one summary.") {
+                    windowMenu(prefs)
+                }
+            } else {
+                SettingsDescription(text: "Loading…")
+            }
+            if let saveError {
+                Text(saveError).font(.system(size: 13)).foregroundColor(Theme.statusError).padding(.top, 8)
+            }
+        }
+        .task { await load() }
+    }
+
+    private func modeRow(_ key: String, _ label: String, _ detail: String, _ prefs: EventNotifyPrefs) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label).font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                Text(detail).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Picker(label, selection: Binding(get: { prefs.mode(of: key) }, set: { m in Task { await save(prefs.setting(key, m)) } })) {
+                ForEach(EventNotifyPrefs.Mode.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .frame(minHeight: 44)
+        }
+        .padding(.vertical, 12)
+    }
+
+    private func windowMenu(_ prefs: EventNotifyPrefs) -> some View {
+        let current = prefs.digestWindowSeconds
+        let known = EventNotifyPrefs.windows.contains { $0.seconds == current }
+        let label = EventNotifyPrefs.windows.first { $0.seconds == current }?.label ?? EventNotifyPrefs.windowText(current)
+        return Menu {
+            Picker("Digest window", selection: Binding(get: { current }, set: { v in
+                var next = prefs; next.digestWindowSeconds = v; Task { await save(next) }
+            })) {
+                if !known { Text(label).tag(current) }
+                ForEach(EventNotifyPrefs.windows, id: \.seconds) { Text($0.label).tag($0.seconds) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(label).foregroundColor(Color("TextPrimary")).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+            }
+            .font(.system(size: 14))
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
+        }
+        .accessibilityLabel("Digest window")
+    }
+
+    @MainActor private func load() async {
+        #if DEBUG
+        if preview != nil { return }
+        #endif
+        loadFailed = false
+        do { prefs = try await McpServersClient.shared.eventNotifyPrefs() } catch { if prefs == nil { loadFailed = true } }
+    }
+
+    /// Optimistic: show the change, PUT it, roll back with a message if it fails.
+    @MainActor private func save(_ next: EventNotifyPrefs) async {
+        let before = prefs
+        prefs = next
+        saveError = nil
+        do { try await McpServersClient.shared.saveEventNotifyPrefs(next) } catch {
+            prefs = before
+            saveError = "Couldn’t save that change. It’s back to what it was."
+        }
+    }
+}
 
 // MARK: - Phone notifications (account-wide)
 
