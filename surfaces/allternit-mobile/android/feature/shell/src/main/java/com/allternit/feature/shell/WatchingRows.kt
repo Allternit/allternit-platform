@@ -73,6 +73,11 @@ internal data class WatchRow(
     val eventCount: Int? = null,
     val truncated: Boolean = false,
     val resumable: Boolean? = null,
+    /** C4/C5: events in the last woken batch, this watch's wakes per day and wakes used today, and the limit that stopped wakes ("watch", "user", "spend"). */
+    val lastWakeCount: Int? = null,
+    val wakeLimit: Int? = null,
+    val wakesToday: Int? = null,
+    val budgetReached: String? = null,
 ) {
     /** A stored row (lapsed or server-paused) that is not running. */
     val isStored get() = state == "lapsed" || state == "paused"
@@ -80,10 +85,47 @@ internal data class WatchRow(
 
 private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
 
-private fun wokeText(iso: String?): String? {
+private fun wokeText(iso: String?, lastWakeCount: Int? = null): String? {
     val ms = iso?.takeIf { it.isNotBlank() }?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: return null
     val rel = android.text.format.DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS)
-    return "Woke this chat $rel"
+    return "Woke this chat $rel${batchSuffix(lastWakeCount)}"
+}
+
+/** Dark amber on light, amber on dark (matches iOS); the daily-limit note and its error line. */
+@Composable
+private fun limitWarnColor() = if (AllternitTheme.colors == com.allternit.core.design.AllternitColors.Dark) androidx.compose.ui.graphics.Color(0xFFFBBF24) else androidx.compose.ui.graphics.Color(0xFFB45309)
+
+/** State of Raise limit on one row (web useWakeLimit): the user's limits are read once, only when a limit was reached. */
+private class WakeLimitState(val w: WatchRow, val kind: String?, val limits: WakeLimits?, val err: String?, val saving: Boolean, val raise: (then: (suspend () -> Unit)?) -> Unit) {
+    val atMax get() = raiseAtMax(kind, w.wakeLimit, limits)
+}
+
+@Composable
+private fun rememberWakeLimit(w: WatchRow, active: Boolean, onDone: () -> Unit): WakeLimitState {
+    val scope = rememberCoroutineScope()
+    var limits by remember(w.id) { mutableStateOf<WakeLimits?>(null) }
+    var err by remember(w.id) { mutableStateOf<String?>(null) }
+    var saving by remember(w.id) { mutableStateOf(false) }
+    LaunchedEffect(w.id, active) {
+        if (active && limits == null) {
+            val r = LibraryNet.get("mcp/wake-limits")
+            if (r is ApiResult.Ok) limits = parseWakeLimits(r.value as? JsonObject)
+        }
+    }
+    val kind = w.budgetReached ?: "watch"
+    return WakeLimitState(w, kind, limits, err, saving) { then ->
+        scope.launch {
+            err = null; saving = true
+            val req = raiseRequest(kind, w.id, w.wakeLimit, limits)
+            val r = LibraryNet.send(req.method, req.path, req.body)
+            if (r is ApiResult.Ok) {
+                if (kind != "watch") parseWakeLimits(r.value as? JsonObject).let { limits = it }
+                then?.invoke()
+                onDone()
+            } else err = "Couldn\u2019t raise the limit. Try again."
+            saving = false
+        }
+    }
 }
 
 private fun parseWatches(e: JsonElement): List<WatchRow> {
@@ -103,6 +145,10 @@ private fun parseWatches(e: JsonElement): List<WatchRow> {
             eventCount = (o["eventCount"] as? JsonPrimitive)?.intOrNull,
             truncated = (o["truncated"] as? JsonPrimitive)?.contentOrNull == "true",
             resumable = (o["resumable"] as? JsonPrimitive)?.contentOrNull?.let { it == "true" },
+            lastWakeCount = (o["lastWakeCount"] as? JsonPrimitive)?.intOrNull,
+            wakeLimit = (o["wakeLimit"] as? JsonPrimitive)?.intOrNull,
+            wakesToday = (o["wakesToday"] as? JsonPrimitive)?.intOrNull,
+            budgetReached = o.s("budgetReached")?.takeIf { it == "watch" || it == "user" || it == "spend" },
         )
     }
 }
@@ -113,6 +159,7 @@ internal fun lapsedReason(reason: String?): String = when (reason) {
     "restart" -> "The watch stopped when the app restarted"
     "compute_required" -> "No computer was running this watch"
     "stopped" -> "The watch was stopped"
+    "budget" -> "Daily wake limit reached"
     else -> "The watch stopped"
 }
 
@@ -132,6 +179,12 @@ internal fun resumeProblem(r: ApiResult<*>): Pair<String, Boolean> {
 private fun agoText(iso: String?): String? {
     val ms = iso?.takeIf { it.isNotBlank() }?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: return null
     return android.text.format.DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()
+}
+
+/** "invoice.paid" -> "Invoice paid" (web fallbackEventTitle, iOS McpWatchStrip.eventTitle). */
+internal fun eventTitle(name: String): String {
+    val words = name.replace(Regex("[._]+"), " ").trim()
+    return if (words.isEmpty()) name else words.replaceFirstChar { it.uppercase() }
 }
 
 private data class PausedWatch(val key: String, val server: String, val event: String, val eventCount: Int)
@@ -179,6 +232,7 @@ internal fun WatchingRows(sessionId: String?, modifier: Modifier = Modifier) {
                     }
                 },
                 onStop = { scope.launch { LibraryNet.send("DELETE", "mcp/watches/${LibraryNet.escape(w.id)}"); refresh++ } },
+                onChanged = { refresh++ },
             )
         }
         paused.forEach { p -> PausedRow(sessionId, p, paused, onChanged = { refresh++ }) }
@@ -193,6 +247,8 @@ private fun WatchingRow(sessionId: String, w: WatchRow, onChanged: () -> Unit, o
     var all by remember(w.id) { mutableStateOf<List<String>?>(null) }
     var tick by remember(w.id) { mutableIntStateOf(0) }
     var busy by remember(w.id) { mutableStateOf(false) }
+    val budget = w.budgetReached != null
+    val wl = rememberWakeLimit(w, budget, onChanged)
     val icon = when (w.mode) { "live" -> DesignR.drawable.ph_broadcast; "webhook" -> DesignR.drawable.ph_bell; else -> DesignR.drawable.ph_clock }
     val label = when (w.mode) {
         "live" -> "Live"
@@ -216,14 +272,17 @@ private fun WatchingRow(sessionId: String, w: WatchRow, onChanged: () -> Unit, o
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(painterResource(icon), null, tint = c.textSecondary, modifier = Modifier.size(20.dp).mcpPop(tick))
             Column(Modifier.weight(1f)) {
-                Text(w.event.ifBlank { w.server }, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(eventTitle(w.event).ifBlank { w.server }, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(label, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (w.truncated) MissedLine()
                 if (w.mode == "webhook") {
-                    wokeText(w.lastWokeAt)?.let { Text(it, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    wokeText(w.lastWokeAt, w.lastWakeCount)?.let { Text(it, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     w.lastWakeError?.takeIf { it.isNotBlank() }?.let { Text(it, color = AllternitStatic.StatusWarning, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
+                if (budget) Text(limitNote(w.budgetReached, w.wakeLimit, w.wakesToday), color = limitWarnColor(), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                wl.err?.let { Text(it, color = limitWarnColor(), fontSize = 12.sp) }
             }
+            if (budget) WatchAction("Raise limit", DesignR.drawable.ph_arrow_up, !busy && !wl.saving && !wl.atMax) { wl.raise(null) }
             if (w.mode == "live") WatchAction("Pause", DesignR.drawable.ph_pause_fill, !busy) { act("DELETE", "mcp/watches/${LibraryNet.escape(w.id)}", onPaused) }
             WatchAction("Stop", DesignR.drawable.ph_stop_fill, !busy) { act("DELETE", "mcp/watches/${LibraryNet.escape(w.id)}") }
         }
@@ -254,11 +313,14 @@ private fun MissedLine() {
 
 /** A lapsed or server-paused watch: "Stopped: <event>", why, when, and Resume + Stop (M1 pick A). Same row as iOS storedRow. */
 @Composable
-internal fun StoredWatchRow(w: WatchRow, canResume: Boolean, onResume: () -> Unit, onStop: () -> Unit) {
+internal fun StoredWatchRow(w: WatchRow, canResume: Boolean, onResume: () -> Unit, onStop: () -> Unit, onChanged: () -> Unit = {}) {
     val c = AllternitTheme.colors
+    val budget = w.stateReason == "budget" || w.budgetReached != null
+    val wl = rememberWakeLimit(w, budget, onChanged)
     val isPaused = w.state == "paused"
     val count = w.eventCount ?: w.lineCount
-    val reason = (if (isPaused) "Paused" else lapsedReason(w.stateReason)) + (agoText(w.stateAt ?: w.lastEventAt)?.let { " · $it" } ?: "")
+    val reason = if (budget) limitNote(w.budgetReached, w.wakeLimit, w.wakesToday)
+        else (if (isPaused) "Paused" else lapsedReason(w.stateReason)) + (agoText(w.stateAt ?: w.lastEventAt)?.let { " · $it" } ?: "")
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.bgPrimary).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -267,11 +329,13 @@ internal fun StoredWatchRow(w: WatchRow, canResume: Boolean, onResume: () -> Uni
         Box(Modifier.size(8.dp).clip(CircleShape).background(c.textSecondary.copy(alpha = 0.5f)))
         Icon(painterResource(DesignR.drawable.ph_eye), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
-            Text("${if (isPaused) "Paused" else "Stopped"}: ${w.event.ifBlank { w.server }}", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${if (isPaused) "Paused" else "Stopped"}: ${eventTitle(w.event).ifBlank { w.server }}", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${w.server} · $count event${if (count == 1) "" else "s"}", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(reason, color = c.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(reason, color = if (budget) limitWarnColor() else c.textSecondary, fontSize = 12.sp, maxLines = if (budget) 3 else 2, overflow = TextOverflow.Ellipsis)
+            wl.err?.let { Text(it, color = limitWarnColor(), fontSize = 12.sp) }
             if (w.truncated) MissedLine()
         }
+        if (budget && canResume) WatchAction("Raise limit", DesignR.drawable.ph_arrow_up, !wl.saving && !wl.atMax) { wl.raise { onResume() } }
         if (canResume) WatchAction("Resume", DesignR.drawable.ph_play_fill, true, onResume)
         WatchAction("Stop", DesignR.drawable.ph_stop_fill, true, onStop)
     }
@@ -302,8 +366,8 @@ private fun PausedRow(sessionId: String, p: PausedWatch, all: List<PausedWatch>,
     ) {
         Icon(painterResource(DesignR.drawable.ph_pause_fill), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
-            Text("Watching ${p.event}", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (failed) "Couldn't resume this watch. Try again." else "${p.server} · Paused · ${p.eventCount} events", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Watching ${eventTitle(p.event)}", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (failed) "Couldn't resume this watch. Try again." else "${p.server} · Paused · ${p.eventCount} event${if (p.eventCount == 1) "" else "s"}", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         WatchAction("Resume", DesignR.drawable.ph_play_fill, !busy) {
             scope.launch {

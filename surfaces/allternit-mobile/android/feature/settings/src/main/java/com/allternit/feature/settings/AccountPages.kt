@@ -603,6 +603,7 @@ internal fun NotificationsPage(host: SettingsHost, back: () -> Unit) {
             }
         }
         SError(error)
+        EventsFromAppsSection()
         SLabel("Critical alerts")
         LoadView(smsLoad, reloadSms, "load your alert number") { body ->
             SmsCard(body, reloadSms)
