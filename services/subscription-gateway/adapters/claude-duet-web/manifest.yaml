@@ -3,10 +3,13 @@
 # app, sign-in and selectors as claude-web; the only difference is the entry
 # point: Duet's one thread instead of a fresh chat. Duet runs on its own cloud
 # computer and asks before sending or paying, so approvals stay in Duet.
-# v1-unverified: the Duet entry, its thread shape and the reply shape were read
-# from the public product page (claude.com/product/claude-duet), NOT a
-# logged-in session. Probe the live UI after the owner's first login, then fix
-# selectors/v1.yaml and the fixtures together.
+# Live 12-04 (Eoj consented): entry https://claude.ai/duet (also More, "Claude
+# Duet · Preview"; /agent is 404). Thread, header, composer and question-card
+# selectors in selectors/v1.yaml are the real ones. Reply bubble, streaming
+# marker and stop button were not recorded and stay inferred. claude.ai shows
+# a Cloudflare check to headless Chrome, so this lane runs a real window off
+# screen. Duet does not see claude.ai account connectors (it uses the tools of
+# the computer it runs on).
 adapter_id: claude-duet-web
 adapter_version: 0.1.0
 provider: claude-duet
