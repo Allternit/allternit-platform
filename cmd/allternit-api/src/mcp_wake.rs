@@ -24,7 +24,8 @@
 //!   batch due now, but a watch never wakes twice inside one window.
 //! * **Budget** (decision B): 20 wakes a day per watch, 60 a day per user,
 //!   and no wake once the user's recorded wake spend reaches $1.00 that day.
-//!   All three are editable per scope ([`set_limits`]). Automation runs count
+//!   All three are editable ([`set_user_limits`], [`set_watch_limit`]; routes
+//!   in mcp_events_client). Automation runs count
 //!   toward the per-user numbers; their per-rule daily limit stays on the rule.
 //! * **The turn** runs with permissions forced to ask ([`turn_metadata`]):
 //!   the session's bypass/auto mode never applies to an event, and the wake is
@@ -400,53 +401,118 @@ fn watch_scope(watch: &str) -> String {
     format!("watch:{watch}")
 }
 
-/// (wakes per day, spend per day in micro-USD) for a scope: the owner's edit, else the default.
-fn limits(c: &Connection, scope: &str, wakes: i64, spend: i64) -> rusqlite::Result<(i64, i64)> {
-    let row: Option<(Option<i64>, Option<i64>)> = c
-        .query_row("SELECT wakes_per_day, spend_per_day_microusd FROM mcp_wake_limits WHERE scope=?1", params![scope], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()?;
-    Ok(row.map_or((wakes, spend), |(w, s)| (w.unwrap_or(wakes), s.unwrap_or(spend))))
+/// The stored edits of a scope: (wakes per day, spend per day in micro-USD,
+/// default wakes per day for the user's watches).
+fn stored_limits(c: &Connection, scope: &str) -> rusqlite::Result<(Option<i64>, Option<i64>, Option<i64>)> {
+    Ok(c
+        .query_row("SELECT wakes_per_day, spend_per_day_microusd, watch_wakes_per_day FROM mcp_wake_limits WHERE scope=?1", params![scope], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?
+        .unwrap_or((None, None, None)))
+}
+
+/// A user's limits (decision B defaults where not edited).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    pub per_watch_per_day: i64,
+    pub per_user_per_day: i64,
+    pub spend_per_day_microusd: i64,
+}
+
+impl Limits {
+    /// The `GET/PUT /api/v1/mcp/wake-limits` body (C5).
+    pub fn view(&self) -> Value {
+        json!({
+            "perWatchPerDay": self.per_watch_per_day,
+            "perUserPerDay": self.per_user_per_day,
+            "spendPerDayUsd": self.spend_per_day_microusd as f64 / 1_000_000.0,
+        })
+    }
+}
+
+/// The highest wakes-per-day and spend-per-day an owner can set.
+pub const MAX_WAKES_PER_DAY: i64 = 1000;
+pub const MAX_SPEND_PER_DAY_USD: f64 = 10_000.0;
+
+pub fn user_limits(c: &Connection, owner: &str) -> rusqlite::Result<Limits> {
+    let (w, s, ww) = stored_limits(c, &user_scope(owner))?;
+    Ok(Limits {
+        per_watch_per_day: ww.unwrap_or(WAKES_PER_WATCH_DAY),
+        per_user_per_day: w.unwrap_or(WAKES_PER_USER_DAY),
+        spend_per_day_microusd: s.unwrap_or(SPEND_PER_USER_DAY_MICROUSD),
+    })
+}
+
+/// One watch's wakes per day: its own edit, else the user's watch default.
+pub fn watch_limit(c: &Connection, owner: &str, watch: &str) -> rusqlite::Result<i64> {
+    match stored_limits(c, &watch_scope(watch))?.0 {
+        Some(w) => Ok(w),
+        None => Ok(user_limits(c, owner)?.per_watch_per_day),
+    }
+}
+
+fn valid_per_day(v: i64, what: &str) -> Result<(), String> {
+    if (1..=MAX_WAKES_PER_DAY).contains(&v) {
+        Ok(())
+    } else {
+        Err(format!("{what} must be a whole number from 1 to {MAX_WAKES_PER_DAY}"))
+    }
+}
+
+/// Edit a user's limits; a field left `None` keeps its current value.
+/// Spend 0 means no event wake may spend (so none runs). Err = invalid input.
+pub fn set_user_limits(c: &Connection, owner: &str, per_watch_per_day: Option<i64>, per_user_per_day: Option<i64>, spend_per_day_usd: Option<f64>) -> Result<Limits, String> {
+    if let Some(v) = per_watch_per_day {
+        valid_per_day(v, "perWatchPerDay")?;
+    }
+    if let Some(v) = per_user_per_day {
+        valid_per_day(v, "perUserPerDay")?;
+    }
+    if spend_per_day_usd.is_some_and(|s| !s.is_finite() || !(0.0..=MAX_SPEND_PER_DAY_USD).contains(&s)) {
+        return Err(format!("spendPerDayUsd must be from 0 to {MAX_SPEND_PER_DAY_USD}"));
+    }
+    let spend = spend_per_day_usd.map(|s| (s * 1_000_000.0).round() as i64);
+    c.execute(
+        "INSERT INTO mcp_wake_limits(scope, wakes_per_day, spend_per_day_microusd, watch_wakes_per_day, updated_at) VALUES(?1, ?2, ?3, ?4, CURRENT_TIMESTAMP)
+         ON CONFLICT(scope) DO UPDATE SET wakes_per_day=COALESCE(excluded.wakes_per_day, wakes_per_day),
+             spend_per_day_microusd=COALESCE(excluded.spend_per_day_microusd, spend_per_day_microusd),
+             watch_wakes_per_day=COALESCE(excluded.watch_wakes_per_day, watch_wakes_per_day), updated_at=CURRENT_TIMESTAMP",
+        params![user_scope(owner), per_user_per_day, spend, per_watch_per_day],
+    )
+    .map_err(|e| e.to_string())?;
+    user_limits(c, owner).map_err(|e| e.to_string())
+}
+
+/// Edit one watch's wakes per day. Err = invalid input.
+pub fn set_watch_limit(c: &Connection, watch: &str, per_day: i64) -> Result<(), String> {
+    valid_per_day(per_day, "perDay")?;
+    c.execute(
+        "INSERT INTO mcp_wake_limits(scope, wakes_per_day, updated_at) VALUES(?1, ?2, CURRENT_TIMESTAMP)
+         ON CONFLICT(scope) DO UPDATE SET wakes_per_day=excluded.wakes_per_day, updated_at=CURRENT_TIMESTAMP",
+        params![watch_scope(watch), per_day],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 fn counters(c: &Connection, scope: &str, day: &str) -> rusqlite::Result<(i64, i64)> {
     Ok(c.query_row("SELECT wakes, spent_microusd FROM mcp_wake_budget WHERE scope=?1 AND day=?2", params![scope, day], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.unwrap_or((0, 0)))
 }
 
-/// Edit the limits of a scope (`user:<id>` or `watch:<id>`); `None` keeps the default.
-pub fn set_limits(c: &Connection, scope: &str, wakes_per_day: Option<i64>, spend_per_day_usd: Option<f64>) -> Result<(), String> {
-    if wakes_per_day.is_some_and(|w| !(1..=1000).contains(&w)) {
-        return Err("Wakes per day must be 1 to 1000".into());
-    }
-    if spend_per_day_usd.is_some_and(|s| !s.is_finite() || s <= 0.0 || s > 10_000.0) {
-        return Err("Spending limit must be positive and at most $10000".into());
-    }
-    let spend = spend_per_day_usd.map(|s| (s * 1_000_000.0).round() as i64);
-    c.execute(
-        "INSERT INTO mcp_wake_limits(scope, wakes_per_day, spend_per_day_microusd, updated_at) VALUES(?1, ?2, ?3, CURRENT_TIMESTAMP)
-         ON CONFLICT(scope) DO UPDATE SET wakes_per_day=excluded.wakes_per_day, spend_per_day_microusd=excluded.spend_per_day_microusd, updated_at=CURRENT_TIMESTAMP",
-        params![scope, wakes_per_day, spend],
-    )
-    .map(|_| ())
-    .map_err(|e| e.to_string())
-}
-
 /// Check the budget for one wake (`watch` = None for an automation run).
 pub fn check(c: &Connection, owner: &str, watch: Option<&str>, now_ms: i64) -> rusqlite::Result<Budget> {
     let day = day_of(now_ms);
     let user = user_scope(owner);
-    let (user_wakes, user_spend) = limits(c, &user, WAKES_PER_USER_DAY, SPEND_PER_USER_DAY_MICROUSD)?;
+    let limits = user_limits(c, owner)?;
     let (woke, spent) = counters(c, &user, &day)?;
-    if spent >= user_spend {
+    if spent >= limits.spend_per_day_microusd {
         return Ok(Budget::Spend);
     }
     if let Some(w) = watch {
-        let scope = watch_scope(w);
-        let (watch_wakes, _) = limits(c, &scope, WAKES_PER_WATCH_DAY, i64::MAX)?;
-        if counters(c, &scope, &day)?.0 >= watch_wakes {
+        if counters(c, &watch_scope(w), &day)?.0 >= watch_limit(c, owner, w)? {
             return Ok(Budget::WatchDay);
         }
     }
-    if woke >= user_wakes {
+    if woke >= limits.per_user_per_day {
         return Ok(Budget::UserDay);
     }
     Ok(Budget::Ok)

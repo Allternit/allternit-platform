@@ -16,7 +16,10 @@
 -- a day per user, spending stops at $1.00 a day per user.
 --
 -- mcp_wake_limits: an owner's edits of those defaults, per scope; NULL keeps
--- the default.
+-- the default. A `user:<id>` row holds the user's wakes per day, spend per
+-- day and `watch_wakes_per_day` (the default for each of their watches); a
+-- `watch:<id>` row holds that watch's own wakes per day. Edited through
+-- GET/PUT /api/v1/mcp/wake-limits and PUT /api/v1/mcp/watches/:id/wake-limit.
 --
 -- Times are epoch milliseconds (`*_ms`) or SQLite datetime text (`*_at`).
 -- Additive only and safe to run again.
@@ -65,5 +68,6 @@ CREATE TABLE IF NOT EXISTS mcp_wake_limits (
     scope                   TEXT PRIMARY KEY,
     wakes_per_day           INTEGER,
     spend_per_day_microusd  INTEGER,
+    watch_wakes_per_day     INTEGER,
     updated_at              TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

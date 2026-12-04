@@ -128,7 +128,7 @@ async fn the_budget_stops_wake_21() {
     // The next UTC day starts fresh.
     assert_eq!(budget_reached(&c, "u21", "w21", T0 + 86_400_000).unwrap(), None);
     // The limit is editable.
-    set_limits(&c, "watch:w21", Some(25), None).unwrap();
+    set_watch_limit(&c, "w21", 25).unwrap();
     assert_eq!(budget_reached(&c, "u21", "w21", T0 + 21 * BATCH_WINDOW_MS).unwrap(), None);
 }
 

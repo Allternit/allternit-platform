@@ -29,7 +29,14 @@
 //! * **Revoke**: when the owner revokes the app's approval (or a CLI key), the
 //!   principal's subscriptions end and each callback gets a signed
 //!   `{"type":"terminated", …, "error":{"code":-32012,"message":"Forbidden",
-//!   "data":{"reason":"approval_revoked"}}}`.
+//!   "data":{"reason":"approval_revoked"}}}` (-32024 when the subscription was
+//!   made in the official dialect: the dialect is stored on the subscription).
+//! * **Terminated notices are durable** (migration 174): ending a subscription
+//!   and queuing its notice is one transaction; the delivery worker sends it
+//!   from `mcp_event_control_outbox` with the event backoff for 24 h, with one
+//!   `webhook-id` across retries. A subscription past its TTL gets one notice
+//!   (`NotFound`, `data.reason: "expired"`; renewing is a fresh subscribe).
+//!   One notice per subscription lifetime, so expiry then an owner end sends one.
 //! * **Owner view**: Settings › Connected apps lists each approval's
 //!   subscriptions ([`owner_subscriptions`], via `GET /api/v1/mcp/approvals`)
 //!   and ends one ([`end_owner_subscription`], `DELETE
@@ -41,10 +48,13 @@ use rand::RngCore;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use mcp_protocol::events::{self as ev, codes, DeliveryMode};
+use mcp_protocol::events::{self as ev, codes_for, CodeSet, DeliveryMode, Dialect, EventErrorKind};
 
 use super::allternit_events::{self, Audience};
-use super::platform_v1::events::{post_vetted, standard_headers, PostError, KIND_MCP, SIGNER_STANDARD};
+use super::platform_v1::events::{
+    backoff_secs, per_endpoint, post_vetted, standard_headers, timed_post, HttpPoster, Outcome, PostError, Poster, BATCH, DELIVERY_METRICS, KIND_MCP, RETRY_WINDOW_HOURS,
+    SIGNER_STANDARD,
+};
 
 /// Live subscriptions one principal may hold.
 pub const MAX_SUBSCRIPTIONS: i64 = 50;
@@ -93,6 +103,24 @@ pub struct Subscription {
     pub verified_at: Option<DateTime<Utc>>,
     pub last_delivery_at: Option<DateTime<Utc>>,
     pub last_error: Option<String>,
+    /// The error-code set it was made in; its `terminated` envelope uses it.
+    pub dialect: Dialect,
+}
+
+/// `platform_webhooks.events_dialect` (NULL = made before migration 174 = legacy).
+fn dialect_str(d: Dialect) -> &'static str {
+    match d {
+        Dialect::Official => "official",
+        Dialect::Legacy => "legacy",
+    }
+}
+
+fn dialect_from(s: Option<&str>) -> Dialect {
+    if s == Some("official") {
+        Dialect::Official
+    } else {
+        Dialect::Legacy
+    }
 }
 
 /// Why a callback check failed.
@@ -121,8 +149,45 @@ pub trait EventsStore: Send + Sync {
     async fn verify_callback(&self, url: &str, secret: &str, subscription_id: &str, challenge: &str) -> Result<(), CallbackError>;
 }
 
+/// Which error-code set this request gets. Official only when the client
+/// declared the events extension (`io.modelcontextprotocol/events`) in its
+/// client capabilities, which SEP-3415 clients do. Protocol version and the
+/// `Mcp-Name` header are not signals: ChatGPT speaks 2026-07-28 with its own
+/// events profile and documents -32015 for a failed callback check, so it
+/// must keep the Legacy set. There is no client-name detection (pin P13).
+pub fn pick_dialect(era: &mcp_protocol::Era, params: &Value) -> Dialect {
+    const EXT: &str = "io.modelcontextprotocol/events";
+    let in_meta = params
+        .get("_meta")
+        .and_then(|m| m.get(mcp_protocol::META_CLIENT_CAPABILITIES))
+        .and_then(|c| c.get("extensions"))
+        .and_then(|e| e.get(EXT))
+        .is_some();
+    let in_era = match era {
+        mcp_protocol::Era::Modern { client_capabilities, .. } => client_capabilities.get("extensions").and_then(|e| e.get(EXT)).is_some(),
+        mcp_protocol::Era::Legacy { .. } => false,
+    };
+    if in_meta || in_era {
+        Dialect::Official
+    } else {
+        Dialect::Legacy
+    }
+}
+
 fn err(id: &Value, code: i64, data: Value) -> Value {
-    mcp_protocol::rpc_err_data(id, code, ev::code_name(code), data)
+    mcp_protocol::rpc_err_data(id, code, code_message(code), data)
+}
+
+/// The error's name for a code of either dialect (`ev::code_name` knows only the legacy numbers).
+fn code_message(code: i64) -> &'static str {
+    match ev::parse_error_code(code) {
+        Some(EventErrorKind::NotFound) => "NotFound",
+        Some(EventErrorKind::Forbidden) => "Forbidden",
+        Some(EventErrorKind::ResourceExhausted) => "ResourceExhausted",
+        Some(EventErrorKind::Unsupported) => "Unsupported",
+        Some(EventErrorKind::CallbackEndpointError) => "CallbackEndpointError",
+        None => ev::code_name(code),
+    }
 }
 
 fn invalid(id: &Value, message: &str) -> Value {
@@ -137,7 +202,7 @@ fn random_hex(n: usize) -> String {
 
 /// Check the arguments against the event's filters and bind `bot_id` on a
 /// bot connector. Returns the arguments that identify the subscription.
-fn bind_arguments(principal: &Principal, event: &allternit_events::EventType, arguments: &Value) -> Result<Value, (i64, String)> {
+fn bind_arguments(principal: &Principal, event: &allternit_events::EventType, arguments: &Value, c: &CodeSet) -> Result<Value, (i64, String)> {
     let Some(obj) = arguments.as_object() else {
         return Err((mcp_protocol::codes::INVALID_PARAMS, "arguments must be an object".into()));
     };
@@ -147,7 +212,7 @@ fn bind_arguments(principal: &Principal, event: &allternit_events::EventType, ar
     for (k, v) in obj {
         if principal.bot().is_some() && k == "bot_id" {
             if v.as_str() != principal.bot() {
-                return Err((codes::FORBIDDEN, "this connector only sees its own bot's events".into()));
+                return Err((c.forbidden, "this connector only sees its own bot's events".into()));
             }
             continue;
         }
@@ -167,14 +232,14 @@ fn bind_arguments(principal: &Principal, event: &allternit_events::EventType, ar
 
 /// Answer one `events/*` request. `id` is the JSON-RPC id. The caller
 /// decorates the result for the request's era (`mcp_protocol::finish`).
-pub async fn handle(store: &dyn EventsStore, principal: &Principal, id: &Value, method: &str, params: &Value, now: DateTime<Utc>) -> Value {
+pub async fn handle(store: &dyn EventsStore, principal: &Principal, id: &Value, method: &str, params: &Value, now: DateTime<Utc>, dialect: Dialect) -> Value {
     match method {
         "events/list" => {
             let events = allternit_events::mcp_list(principal.audience());
             mcp_protocol::rpc_ok(id, json!({ "events": events }))
         }
-        "events/subscribe" => subscribe(store, principal, id, params, now).await,
-        "events/unsubscribe" => unsubscribe(store, principal, id, params).await,
+        "events/subscribe" => subscribe(store, principal, id, params, now, dialect).await,
+        "events/unsubscribe" => unsubscribe(store, principal, id, params, dialect).await,
         other => mcp_protocol::rpc_err(id, mcp_protocol::codes::METHOD_NOT_FOUND, format!("Method not found: {other}")),
     }
 }
@@ -184,26 +249,27 @@ fn store_failed(id: &Value, error: String) -> Value {
     mcp_protocol::rpc_err(id, -32603, "Internal error")
 }
 
-async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, params: &Value, now: DateTime<Utc>) -> Value {
+async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, params: &Value, now: DateTime<Utc>, dialect: Dialect) -> Value {
+    let c = codes_for(dialect);
     let p: ev::SubscribeParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => return invalid(id, &format!("invalid events/subscribe params: {e}")),
     };
     let Some(event) = allternit_events::find(&p.name).filter(|e| e.visible_to(principal.audience())) else {
-        return err(id, codes::NOT_FOUND, json!({ "kind": "event", "name": p.name }));
+        return err(id, c.not_found, json!({ "kind": "event", "name": p.name }));
     };
     if p.delivery.mode != DeliveryMode::Webhook {
         let mode = serde_json::to_value(p.delivery.mode).unwrap_or(Value::Null);
-        return err(id, codes::UNSUPPORTED, json!({ "feature": "deliveryMode", "value": mode }));
+        return err(id, c.unsupported, json!({ "feature": "deliveryMode", "value": mode }));
     }
     let (url, _) = match ev::validate_webhook(&p.delivery, true) {
         Ok(v) => v,
         Err(e) => return invalid(id, &e),
     };
     let secret = p.delivery.secret.clone().unwrap_or_default();
-    let arguments = match bind_arguments(principal, event, &p.arguments) {
+    let arguments = match bind_arguments(principal, event, &p.arguments, &c) {
         Ok(a) => a,
-        Err((code, msg)) if code == codes::FORBIDDEN => return err(id, code, json!({ "reason": msg })),
+        Err((code, msg)) if code == c.forbidden => return err(id, code, json!({ "reason": msg })),
         Err((_, msg)) => return invalid(id, &msg),
     };
     let sub_id = ev::subscription_id(&principal.key(), &url, event.name, &arguments);
@@ -214,7 +280,7 @@ async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, p
     };
     if existing.is_none() {
         match store.live_count(principal).await {
-            Ok(n) if n >= MAX_SUBSCRIPTIONS => return err(id, codes::RESOURCE_EXHAUSTED, json!({ "limit": "subscriptions", "max": MAX_SUBSCRIPTIONS })),
+            Ok(n) if n >= MAX_SUBSCRIPTIONS => return err(id, c.resource_exhausted, json!({ "limit": "subscriptions", "max": MAX_SUBSCRIPTIONS })),
             Ok(_) => {}
             Err(e) => return store_failed(id, e),
         }
@@ -228,7 +294,7 @@ async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, p
         match store.verify_callback(&url, &secret, &sub_id, &random_hex(24)).await {
             Ok(()) => verified_at = Some(now),
             Err(CallbackError::Invalid(msg)) => return invalid(id, &msg),
-            Err(CallbackError::Endpoint(reason)) => return err(id, codes::CALLBACK_ENDPOINT_ERROR, json!({ "reason": reason })),
+            Err(CallbackError::Endpoint(reason)) => return err(id, c.callback_endpoint_error, json!({ "reason": reason })),
         }
     }
     let ttl_ms = ev::grant_ttl_ms(p.ttl_ms);
@@ -251,6 +317,8 @@ async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, p
         verified_at,
         last_delivery_at: existing.as_ref().and_then(|s| s.last_delivery_at),
         last_error: existing.as_ref().and_then(|s| s.last_error.clone()),
+        // Stored when created; a refresh keeps the stored one (`save`).
+        dialect: existing.as_ref().map_or(dialect, |s| s.dialect),
     };
     if let Err(e) = store.save(&sub).await {
         return store_failed(id, e);
@@ -274,7 +342,8 @@ async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, p
     )
 }
 
-async fn unsubscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, params: &Value) -> Value {
+async fn unsubscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, params: &Value, dialect: Dialect) -> Value {
+    let c = codes_for(dialect);
     let p: ev::UnsubscribeParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => return invalid(id, &format!("invalid events/unsubscribe params: {e}")),
@@ -285,7 +354,7 @@ async fn unsubscribe(store: &dyn EventsStore, principal: &Principal, id: &Value,
     };
     // Unknown names and foreign bots can't match anything we hold: still `{}`.
     if let Some(event) = allternit_events::find(&p.name).filter(|e| e.visible_to(principal.audience())) {
-        if let Ok(arguments) = bind_arguments(principal, event, &p.arguments) {
+        if let Ok(arguments) = bind_arguments(principal, event, &p.arguments, &c) {
             let sub_id = ev::subscription_id(&principal.key(), &url, event.name, &arguments);
             if let Err(e) = store.remove(&sub_id, "unsubscribed").await {
                 return store_failed(id, e);
@@ -316,6 +385,7 @@ type Row = (
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
     Option<String>,
+    Option<String>,
 );
 
 #[async_trait::async_trait]
@@ -325,7 +395,8 @@ impl EventsStore for PgEventsStore<'_> {
             "SELECT w.id, w.user_id, w.client_id, w.target, w.events, w.arguments, w.url, w.secret, w.previous_secret, w.previous_secret_until, \
                     w.refresh_before, w.verified_at, \
                     (SELECT max(delivered_at) FROM platform_webhook_deliveries d WHERE d.webhook_id = w.id), \
-                    (SELECT d.last_error FROM platform_webhook_deliveries d WHERE d.webhook_id = w.id AND d.last_error IS NOT NULL ORDER BY d.created_at DESC LIMIT 1) \
+                    (SELECT d.last_error FROM platform_webhook_deliveries d WHERE d.webhook_id = w.id AND d.last_error IS NOT NULL ORDER BY d.created_at DESC LIMIT 1), \
+                    w.events_dialect \
              FROM platform_webhooks w WHERE w.id = $1 AND w.kind = 'mcp_subscription' AND w.deleted_at IS NULL",
         )
         .bind(id)
@@ -345,6 +416,7 @@ impl EventsStore for PgEventsStore<'_> {
             verified_at: r.11,
             last_delivery_at: r.12,
             last_error: r.13,
+            dialect: dialect_from(r.14.as_deref()),
         }))
     }
 
@@ -363,10 +435,12 @@ impl EventsStore for PgEventsStore<'_> {
 
     async fn save(&self, s: &Subscription) -> Result<(), String> {
         sqlx::query(
-            "INSERT INTO platform_webhooks (id, kind, signer, project_id, user_id, client_id, target, url, events, arguments, secret, previous_secret, previous_secret_until, refresh_before, verified_at, updated_at) \
-             VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, ARRAY[$8], $9, $10, $11, $12, $13, $14, now()) \
+            "INSERT INTO platform_webhooks (id, kind, signer, project_id, user_id, client_id, target, url, events, arguments, secret, previous_secret, previous_secret_until, refresh_before, verified_at, events_dialect, updated_at) \
+             VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, ARRAY[$8], $9, $10, $11, $12, $13, $14, $15, now()) \
              ON CONFLICT (id) DO UPDATE SET secret = EXCLUDED.secret, previous_secret = EXCLUDED.previous_secret, previous_secret_until = EXCLUDED.previous_secret_until, \
-               refresh_before = EXCLUDED.refresh_before, verified_at = EXCLUDED.verified_at, deleted_at = NULL, deactivated_reason = NULL, updated_at = now()",
+               refresh_before = EXCLUDED.refresh_before, verified_at = EXCLUDED.verified_at, \
+               events_dialect = CASE WHEN platform_webhooks.deleted_at IS NULL THEN COALESCE(platform_webhooks.events_dialect, EXCLUDED.events_dialect) ELSE EXCLUDED.events_dialect END, \
+               deleted_at = NULL, deactivated_reason = NULL, updated_at = now()",
         )
         .bind(&s.id)
         .bind(KIND_MCP)
@@ -382,6 +456,7 @@ impl EventsStore for PgEventsStore<'_> {
         .bind(s.previous_secret_until)
         .bind(s.refresh_before)
         .bind(s.verified_at)
+        .bind(dialect_str(s.dialect))
         .execute(self.db)
         .await
         .map_err(|e| e.to_string())?;
@@ -456,12 +531,12 @@ pub async fn verify_callback_http(url: &str, secret: &str, subscription_id: &str
 }
 
 /// The owner revoked `client`'s approval for `target` (or a CLI key): end that
-/// principal's subscriptions now and tell each callback, signed, in the
-/// background (one attempt; the subscription is gone either way). Returns
-/// how many ended.
+/// principal's subscriptions now and queue a signed `terminated` notice for
+/// each callback (sent and retried by the delivery worker; the subscription
+/// is gone either way). Returns how many ended.
 pub async fn terminate_principal(db: &PgPool, user_id: &str, client: &str, target: &str, reason: &'static str) -> Result<usize, sqlx::Error> {
-    let subs: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id, url, secret FROM platform_webhooks WHERE kind = 'mcp_subscription' AND deleted_at IS NULL AND user_id = $1 AND client_id = $2 AND target = $3",
+    let subs: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM platform_webhooks WHERE kind = 'mcp_subscription' AND deleted_at IS NULL AND user_id = $1 AND client_id = $2 AND target = $3",
     )
     .bind(user_id)
     .bind(client)
@@ -479,8 +554,8 @@ pub const REASON_ENDED_BY_OWNER: &str = "ended_by_owner";
 /// `false` = no live subscription with that id belongs to `user_id` (the
 /// route answers 404, so another owner's ids are not confirmed to exist).
 pub async fn end_owner_subscription(db: &PgPool, user_id: &str, id: &str) -> Result<bool, sqlx::Error> {
-    let subs: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id, url, secret FROM platform_webhooks WHERE kind = 'mcp_subscription' AND deleted_at IS NULL AND user_id = $1 AND id = $2",
+    let subs: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM platform_webhooks WHERE kind = 'mcp_subscription' AND deleted_at IS NULL AND user_id = $1 AND id = $2",
     )
     .bind(user_id)
     .bind(id)
@@ -489,19 +564,67 @@ pub async fn end_owner_subscription(db: &PgPool, user_id: &str, id: &str) -> Res
     Ok(end_and_notify(db, subs, REASON_ENDED_BY_OWNER).await? > 0)
 }
 
-async fn end_and_notify(db: &PgPool, subs: Vec<(String, String, String)>, reason: &'static str) -> Result<usize, sqlx::Error> {
-    for (id, _, _) in &subs {
-        super::platform_v1::events::deactivate_endpoint(db, id, reason).await?;
+/// End each subscription and queue its `terminated` notice (`Forbidden`,
+/// `data.reason` = `reason`) in one transaction, so a crash can't end one
+/// without telling its callback.
+async fn end_and_notify(db: &PgPool, subs: Vec<String>, reason: &'static str) -> Result<usize, sqlx::Error> {
+    let mut queued = 0u64;
+    for id in &subs {
+        let mut tx = db.begin().await?;
+        queued += queue_terminated(&mut *tx, id, KIND_FORBIDDEN, reason).await?;
+        super::platform_v1::events::deactivate_endpoint_in(&mut *tx, id, reason).await?;
+        tx.commit().await?;
     }
-    let n = subs.len();
-    if n > 0 {
-        tokio::spawn(async move {
-            for (id, url, secret) in subs {
-                send_terminated(&id, &url, &secret, reason).await;
-            }
-        });
-    }
-    Ok(n)
+    DELIVERY_METRICS.terminated_queued(false, queued);
+    Ok(subs.len())
+}
+
+/// Why a subscription past its TTL stopped (`data.reason` of its notice).
+pub const REASON_EXPIRED: &str = "expired";
+/// `mcp_event_control_outbox.error_kind`: which code of the subscription's dialect.
+const KIND_FORBIDDEN: &str = "forbidden";
+const KIND_NOT_FOUND: &str = "not_found";
+
+/// The generation part of a notice's dedupe key: one notice per lifetime
+/// (`refresh_before` changes on every subscribe and refresh).
+const DEDUPE_KEY_SQL: &str = "w.id || ':' || COALESCE((extract(epoch FROM w.refresh_before) * 1000000)::bigint::text, 'none')";
+
+/// Queue a `terminated` notice for a live subscription (no-op when it is
+/// not live or this lifetime already has one). Returns 1 when queued.
+async fn queue_terminated(conn: &mut sqlx::PgConnection, id: &str, error_kind: &str, reason: &str) -> Result<u64, sqlx::Error> {
+    let r = sqlx::query(&format!(
+        "INSERT INTO mcp_event_control_outbox (id, subscription_id, dedupe_key, error_kind, reason, subscription_refresh_before) \
+         SELECT 'msg_terminated_' || replace(gen_random_uuid()::text, '-', ''), w.id, {DEDUPE_KEY_SQL}, $2, $3, w.refresh_before \
+         FROM platform_webhooks w WHERE w.id = $1 AND w.kind = 'mcp_subscription' AND w.deleted_at IS NULL \
+         ON CONFLICT (dedupe_key) DO NOTHING"
+    ))
+    .bind(id)
+    .bind(error_kind)
+    .bind(reason)
+    .execute(&mut *conn)
+    .await?;
+    Ok(r.rows_affected())
+}
+
+/// Queue one `terminated` notice (`NotFound`, reason `expired`) for every
+/// live subscription whose TTL passed in the last 7 days and has none yet.
+/// The row stays (the owner view shows it as not active; renewing works as
+/// before). Run by the delivery worker every 60 s. Returns how many queued.
+pub async fn queue_expired_terminations(db: &PgPool) -> Result<u64, sqlx::Error> {
+    let r = sqlx::query(&format!(
+        "INSERT INTO mcp_event_control_outbox (id, subscription_id, dedupe_key, error_kind, reason, subscription_refresh_before) \
+         SELECT 'msg_terminated_' || replace(gen_random_uuid()::text, '-', ''), w.id, {DEDUPE_KEY_SQL}, $1, $2, w.refresh_before \
+         FROM platform_webhooks w \
+         WHERE w.kind = 'mcp_subscription' AND w.deleted_at IS NULL \
+           AND w.refresh_before <= now() AND w.refresh_before > now() - interval '7 days' \
+         ON CONFLICT (dedupe_key) DO NOTHING"
+    ))
+    .bind(KIND_NOT_FOUND)
+    .bind(REASON_EXPIRED)
+    .execute(db)
+    .await?;
+    DELIVERY_METRICS.terminated_queued(true, r.rows_affected());
+    Ok(r.rows_affected())
 }
 
 /// One subscription as its owner sees it (never the callback URL or secret).
@@ -572,21 +695,137 @@ pub async fn owner_subscriptions(db: &PgPool, user_id: &str) -> Result<Vec<Owner
         .collect())
 }
 
-/// The signed `terminated` envelope for one subscription.
-pub fn terminated_request(subscription_id: &str, secret: &str, reason: &str, now_unix: i64) -> Option<(Vec<(String, String)>, Vec<u8>)> {
+/// The `terminated` error code for a notice kind in a dialect.
+pub fn terminated_code(dialect: Dialect, error_kind: &str) -> i64 {
+    let c = codes_for(dialect);
+    if error_kind == KIND_NOT_FOUND {
+        c.not_found
+    } else {
+        c.forbidden
+    }
+}
+
+/// The signed `terminated` envelope for one subscription. `msg_id` is the
+/// `webhook-id` (`msg_terminated_<hex>`, the same on every retry).
+pub fn terminated_request(msg_id: &str, subscription_id: &str, secret: &str, code: i64, reason: &str, now_unix: i64) -> Option<(Vec<(String, String)>, Vec<u8>)> {
     let key = mcp_protocol::webhooks::parse_secret(secret).ok()?;
-    let body = serde_json::to_vec(&ev::terminated_envelope(subscription_id, codes::FORBIDDEN, json!({ "reason": reason }))).ok()?;
-    let mut headers = standard_headers(&[&key], &format!("msg_terminated_{subscription_id}"), now_unix, &body);
+    let mut envelope = ev::terminated_envelope(subscription_id, code, json!({ "reason": reason }));
+    envelope["error"]["message"] = json!(code_message(code));
+    let body = serde_json::to_vec(&envelope).ok()?;
+    let mut headers = standard_headers(&[&key], msg_id, now_unix, &body);
     headers.push((ev::HEADER_SUBSCRIPTION_ID.to_string(), subscription_id.to_string()));
     headers.push(("user-agent".into(), "Allternit-Webhooks/1.0".into()));
     headers.push(("content-type".into(), "application/json".into()));
     Some((headers, body))
 }
 
-async fn send_terminated(id: &str, url: &str, secret: &str, reason: &str) {
-    let Some((headers, body)) = terminated_request(id, secret, reason, Utc::now().timestamp()) else { return };
-    if let Err(e) = post_vetted(url, &headers, &body, 0).await {
-        tracing::info!(subscription = %id, "mcp events: terminated envelope not delivered: {}", e.message());
+#[derive(sqlx::FromRow)]
+struct DueControl {
+    id: String,
+    subscription_id: String,
+    error_kind: String,
+    reason: String,
+    attempts: i32,
+    created_at: DateTime<Utc>,
+    url: String,
+    secret: String,
+    dialect: Option<String>,
+    /// The subscription was subscribed again (or renewed) after this notice
+    /// was queued: telling the client it ended would end the new one.
+    superseded: bool,
+}
+
+/// Send due `terminated` notices (production poster).
+pub async fn deliver_control_due(db: &PgPool) -> Result<usize, sqlx::Error> {
+    deliver_control_due_with(db, &HttpPoster).await
+}
+
+/// [`deliver_control_due`] through any [`Poster`]: one batch, serial inside
+/// a subscription, up to 8 subscriptions at once. Returns how many were tried.
+pub async fn deliver_control_due_with(db: &PgPool, poster: &dyn Poster) -> Result<usize, sqlx::Error> {
+    let mut due: Vec<DueControl> = sqlx::query_as(
+        "UPDATE mcp_event_control_outbox o SET next_attempt_at = now() + interval '5 minutes' \
+         FROM platform_webhooks w \
+         WHERE o.id IN (SELECT p.id FROM mcp_event_control_outbox p JOIN platform_webhooks pw ON pw.id = p.subscription_id \
+                        WHERE p.state = 'pending' AND p.next_attempt_at <= now() ORDER BY p.next_attempt_at LIMIT $1 FOR UPDATE OF p SKIP LOCKED) \
+           AND w.id = o.subscription_id \
+         RETURNING o.id, o.subscription_id, o.error_kind, o.reason, o.attempts, o.created_at, w.url, w.secret, w.events_dialect AS dialect, \
+                   (w.deleted_at IS NULL AND w.refresh_before IS DISTINCT FROM o.subscription_refresh_before) AS superseded",
+    )
+    .bind(BATCH)
+    .fetch_all(db)
+    .await?;
+    let n = due.len();
+    due.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+    per_endpoint(due, |c| c.subscription_id.clone(), |c| async move {
+        let outcome = deliver_control_one(db, poster, &c).await?;
+        DELIVERY_METRICS.record(true, outcome);
+        Ok::<(), sqlx::Error>(())
+    })
+    .await?;
+    Ok(n)
+}
+
+async fn finish_control(db: &PgPool, id: &str, state: &str, attempts: i32, status: Option<i32>, error: Option<&str>) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE mcp_event_control_outbox SET state = $2, attempts = $3, last_status = $4, last_error = $5, \
+         delivered_at = CASE WHEN $2 = 'delivered' THEN now() ELSE delivered_at END WHERE id = $1",
+    )
+    .bind(id)
+    .bind(state)
+    .bind(attempts)
+    .bind(status)
+    .bind(error)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn deliver_control_one(db: &PgPool, poster: &dyn Poster, c: &DueControl) -> Result<Outcome, sqlx::Error> {
+    if c.superseded {
+        finish_control(db, &c.id, "failed", c.attempts, None, Some("subscription renewed")).await?;
+        return Ok(Outcome::Failed);
+    }
+    let code = terminated_code(dialect_from(c.dialect.as_deref()), &c.error_kind);
+    let Some((headers, body)) = terminated_request(&c.id, &c.subscription_id, &c.secret, code, &c.reason, Utc::now().timestamp()) else {
+        finish_control(db, &c.id, "failed", c.attempts, None, Some("subscription secret unusable")).await?;
+        return Ok(Outcome::Failed);
+    };
+    let attempts = c.attempts + 1;
+    match timed_post(poster, &c.url, &headers, &body).await {
+        Ok((status, _)) if (200..300).contains(&status) => {
+            finish_control(db, &c.id, "delivered", attempts, Some(status as i32), None).await?;
+            Ok(Outcome::Delivered)
+        }
+        // Gone or refused for size: the receiver will never take it.
+        Ok((status @ (410 | 413), _)) => {
+            finish_control(db, &c.id, "failed", attempts, Some(status as i32), Some(&format!("HTTP {status}"))).await?;
+            Ok(Outcome::Failed)
+        }
+        other => {
+            let (status, error) = match other {
+                Ok((s, _)) => (Some(s as i32), format!("HTTP {s}")),
+                Err(e) => (None, e.message()),
+            };
+            let give_up = Utc::now() - c.created_at > ChronoDuration::hours(RETRY_WINDOW_HOURS);
+            sqlx::query(
+                "UPDATE mcp_event_control_outbox SET attempts = $2, last_status = $3, last_error = $4, \
+                 state = CASE WHEN $5 THEN 'failed' ELSE 'pending' END, \
+                 next_attempt_at = now() + make_interval(secs => $6::float8) WHERE id = $1",
+            )
+            .bind(&c.id)
+            .bind(attempts)
+            .bind(status)
+            .bind(&error)
+            .bind(give_up)
+            .bind(backoff_secs(attempts) as f64)
+            .execute(db)
+            .await?;
+            if give_up {
+                tracing::info!(subscription = %c.subscription_id, "mcp events: terminated notice not delivered in 24 h: {error}");
+            }
+            Ok(if give_up { Outcome::Failed } else { Outcome::Retry })
+        }
     }
 }
 
@@ -640,6 +879,7 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
+    use mcp_protocol::events::codes;
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
     use std::collections::HashMap;
     use std::sync::Mutex;
@@ -665,17 +905,17 @@ mod tests {
     }
 
     async fn sub(store: &MemStore, p: &Principal, params: Value, now: DateTime<Utc>) -> Value {
-        handle(store, p, &json!(1), "events/subscribe", &params, now).await
+        handle(store, p, &json!(1), "events/subscribe", &params, now, Dialect::Legacy).await
     }
 
     #[tokio::test]
     async fn list_is_scoped_to_the_server() {
         let store = MemStore::default();
-        let a = handle(&store, &agents(), &json!(1), "events/list", &json!({}), t0()).await;
+        let a = handle(&store, &agents(), &json!(1), "events/list", &json!({}), t0(), Dialect::Legacy).await;
         let names: Vec<_> = a["result"]["events"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"approval.requested") && !names.contains(&"vendor.ticket.created"));
         assert_eq!(a["result"]["events"][0]["delivery"][0], "webhook");
-        let b = handle(&store, &bot("b1"), &json!(1), "events/list", &json!({}), t0()).await;
+        let b = handle(&store, &bot("b1"), &json!(1), "events/list", &json!({}), t0(), Dialect::Legacy).await;
         let names: Vec<_> = b["result"]["events"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"vendor.ticket.created") && !names.contains(&"approval.requested"));
     }
@@ -786,6 +1026,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn another_bots_id_is_forbidden_with_the_code_set_of_the_dialect() {
+        let store = MemStore::default();
+        let params = sub_params("vendor.ticket.created", json!({ "bot_id": "b2" }), &secret(1), None);
+        let legacy = handle(&store, &bot("b1"), &json!(1), "events/subscribe", &params, t0(), Dialect::Legacy).await;
+        assert_eq!((legacy["error"]["code"].as_i64(), legacy["error"]["message"].as_str()), (Some(-32012), Some("Forbidden")));
+        let official = handle(&store, &bot("b1"), &json!(1), "events/subscribe", &params, t0(), Dialect::Official).await;
+        assert_eq!((official["error"]["code"].as_i64(), official["error"]["message"].as_str()), (Some(-32024), Some("Forbidden")));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_event_is_not_found_in_the_dialects_code() {
+        let store = MemStore::default();
+        let params = sub_params("nope.event", json!({}), &secret(1), None);
+        let legacy = handle(&store, &agents(), &json!(1), "events/subscribe", &params, t0(), Dialect::Legacy).await;
+        let official = handle(&store, &agents(), &json!(1), "events/subscribe", &params, t0(), Dialect::Official).await;
+        assert_eq!(legacy["error"]["code"], -32011);
+        assert_eq!((official["error"]["code"].as_i64(), official["error"]["message"].as_str()), (Some(-32023), Some("NotFound")));
+        // Invalid params stay -32602 in both.
+        let bad = handle(&store, &agents(), &json!(1), "events/subscribe", &json!({ "name": 5 }), t0(), Dialect::Official).await;
+        assert_eq!(bad["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn the_dialect_is_picked_from_the_request_not_the_client_name() {
+        use mcp_protocol::Era;
+        let legacy_era = Era::Legacy { version: Some("2025-06-18".into()) };
+        let modern = Era::Modern { version: "2026-07-28".into(), client_capabilities: json!({}) };
+        let none = json!({});
+        assert_eq!(pick_dialect(&legacy_era, &none), Dialect::Legacy);
+        assert_eq!(pick_dialect(&Era::Legacy { version: None }, &none), Dialect::Legacy);
+        // ChatGPT: 2026-07-28, no events extension declared -> keeps -32015 etc.
+        assert_eq!(pick_dialect(&modern, &none), Dialect::Legacy);
+        let declared = json!({ "_meta": { "io.modelcontextprotocol/clientCapabilities": { "extensions": { "io.modelcontextprotocol/events": {} } } } });
+        assert_eq!(pick_dialect(&legacy_era, &declared), Dialect::Official);
+        let modern_declared = Era::Modern { version: "2026-07-28".into(), client_capabilities: json!({ "extensions": { "io.modelcontextprotocol/events": {} } }) };
+        assert_eq!(pick_dialect(&modern_declared, &none), Dialect::Official);
+        let other_ext = json!({ "_meta": { "io.modelcontextprotocol/clientCapabilities": { "extensions": { "io.modelcontextprotocol/ui": {} } } } });
+        assert_eq!(pick_dialect(&legacy_era, &other_ext), Dialect::Legacy);
+    }
+
+    #[tokio::test]
+    async fn events_list_has_the_routine_and_alert_events_for_agents_only() {
+        let store = MemStore::default();
+        let names = |v: Value| v["result"]["events"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let a = names(handle(&store, &agents(), &json!(1), "events/list", &json!({}), t0(), Dialect::Official).await);
+        let b = names(handle(&store, &bot("b1"), &json!(1), "events/list", &json!({}), t0(), Dialect::Official).await);
+        for n in ["routine.failed", "routine.paused", "computer.alert"] {
+            assert!(a.iter().any(|x| x == n) && !b.iter().any(|x| x == n), "{n}");
+        }
+    }
+
+    #[tokio::test]
     async fn quota_is_per_principal() {
         let store = MemStore::default();
         for i in 0..MAX_SUBSCRIPTIONS {
@@ -804,22 +1096,25 @@ mod tests {
         let store = MemStore::default();
         sub(&store, &bot("b1"), sub_params("thread.needs_user", json!({}), &secret(1), None), t0()).await;
         let un = json!({ "name": "thread.needs_user", "arguments": {}, "delivery": { "url": "https://cb.example.com/hook/1" } });
-        assert_eq!(handle(&store, &bot("b1"), &json!(2), "events/unsubscribe", &un, t0()).await["result"], json!({}));
+        assert_eq!(handle(&store, &bot("b1"), &json!(2), "events/unsubscribe", &un, t0(), Dialect::Legacy).await["result"], json!({}));
         assert!(store.subs.lock().unwrap().is_empty());
-        assert_eq!(handle(&store, &bot("b1"), &json!(3), "events/unsubscribe", &un, t0()).await["result"], json!({}));
+        assert_eq!(handle(&store, &bot("b1"), &json!(3), "events/unsubscribe", &un, t0(), Dialect::Legacy).await["result"], json!({}));
         let unknown = json!({ "name": "x.y", "delivery": { "url": "https://cb.example.com/hook/1" } });
-        assert_eq!(handle(&store, &bot("b1"), &json!(4), "events/unsubscribe", &unknown, t0()).await["result"], json!({}));
+        assert_eq!(handle(&store, &bot("b1"), &json!(4), "events/unsubscribe", &unknown, t0(), Dialect::Legacy).await["result"], json!({}));
     }
 
     #[test]
     fn terminated_is_signed_standard_webhooks_with_the_subscription_header() {
-        let (headers, body) = terminated_request("sub_abc", &secret(3), "approval_revoked", 1_700_000_000).unwrap();
+        let code = terminated_code(Dialect::Legacy, KIND_FORBIDDEN);
+        let (headers, body) = terminated_request("msg_terminated_1", "sub_abc", &secret(3), code, "approval_revoked", 1_700_000_000).unwrap();
         let h: HashMap<_, _> = headers.into_iter().collect();
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["type"], "terminated");
         assert_eq!(v["error"]["code"], codes::FORBIDDEN);
+        assert_eq!(v["error"]["message"], "Forbidden");
         assert_eq!(v["error"]["data"]["reason"], "approval_revoked");
         assert_eq!(h["X-MCP-Subscription-Id"], "sub_abc");
+        assert_eq!(h["webhook-id"], "msg_terminated_1");
         let key = mcp_protocol::webhooks::parse_secret(&secret(3)).unwrap();
         assert!(mcp_protocol::webhooks::verify(&key, &h["webhook-id"], &h["webhook-timestamp"], &h["webhook-signature"], &body, 1_700_000_000).is_ok());
     }
@@ -892,10 +1187,15 @@ mod tests {
         }
 
         async fn subscribe_pg(db: &PgPool, p: &Principal, name: &str, args: Value, url: &str, secret: &str, now: DateTime<Utc>) -> String {
+            subscribe_pg_in(db, p, name, args, url, secret, now, Dialect::Legacy).await
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        async fn subscribe_pg_in(db: &PgPool, p: &Principal, name: &str, args: Value, url: &str, secret: &str, now: DateTime<Utc>, dialect: Dialect) -> String {
             let store = PgOk(PgEventsStore { db });
             let mut params = sub_params(name, args, secret, None);
             params["delivery"]["url"] = json!(url);
-            let r = handle(&store, p, &json!(1), "events/subscribe", &params, now).await;
+            let r = handle(&store, p, &json!(1), "events/subscribe", &params, now, dialect).await;
             r["result"]["id"].as_str().unwrap_or_else(|| panic!("{r}")).to_string()
         }
 
@@ -1095,12 +1395,143 @@ mod tests {
 
         #[test]
         fn an_owner_ended_subscription_gets_a_signed_terminated_envelope() {
-            let (headers, body) = terminated_request("sub_x", &secret(4), REASON_ENDED_BY_OWNER, 1_700_000_000).unwrap();
+            let code = terminated_code(Dialect::Official, KIND_FORBIDDEN);
+            let (headers, body) = terminated_request("msg_terminated_2", "sub_x", &secret(4), code, REASON_ENDED_BY_OWNER, 1_700_000_000).unwrap();
             let h: HashMap<String, String> = headers.into_iter().collect();
             let v: Value = serde_json::from_slice(&body).unwrap();
+            // Official dialect: -32024, still named Forbidden (not the legacy-only `code_name` fallback).
+            assert_eq!((v["error"]["code"].as_i64(), v["error"]["message"].as_str()), (Some(-32024), Some("Forbidden")));
             assert_eq!(v["error"]["data"]["reason"], json!("ended_by_owner"));
             let key = mcp_protocol::webhooks::parse_secret(&secret(4)).unwrap();
             assert!(mcp_protocol::webhooks::verify(&key, &h["webhook-id"], &h["webhook-timestamp"], &h["webhook-signature"], &body, 1_700_000_000).is_ok());
+        }
+
+        async fn outbox_row(db: &PgPool, subscription_id: &str) -> (String, i32) {
+            sqlx::query_as("SELECT state, attempts FROM mcp_event_control_outbox WHERE subscription_id = $1").bind(subscription_id).fetch_one(db).await.unwrap()
+        }
+
+        #[tokio::test]
+        async fn a_terminated_notice_is_retried_until_delivered_with_one_webhook_id() {
+            let db = db().await;
+            let url = "https://93.184.216.34/t";
+            let id = subscribe_pg_in(&db, &agents(), "approval.requested", json!({}), url, &secret(1), Utc::now(), Dialect::Official).await;
+            assert!(end_owner_subscription(&db, "u1", &id).await.unwrap());
+            let rec = Rec::default();
+            rec.status.lock().unwrap().insert(url.into(), 503);
+            assert_eq!(deliver_control_due_with(&db, &rec).await.unwrap(), 1);
+            assert_eq!(outbox_row(&db, &id).await, ("pending".to_string(), 1));
+            // The backoff holds it until it is due again.
+            assert_eq!(deliver_control_due_with(&db, &rec).await.unwrap(), 0);
+            sqlx::query("UPDATE mcp_event_control_outbox SET next_attempt_at = now()").execute(&db).await.unwrap();
+            rec.status.lock().unwrap().insert(url.into(), 200);
+            assert_eq!(deliver_control_due_with(&db, &rec).await.unwrap(), 1);
+            assert_eq!(outbox_row(&db, &id).await, ("delivered".to_string(), 2));
+            {
+                let sent = rec.sent.lock().unwrap();
+                assert_eq!(sent.len(), 2);
+                let (to, h, body) = &sent[1];
+                assert_eq!(to, url);
+                assert!(h["webhook-id"].starts_with("msg_terminated_"));
+                assert_eq!(h["webhook-id"], sent[0].1["webhook-id"], "one webhook-id across retries");
+                assert_eq!(h["X-MCP-Subscription-Id"], id);
+                let v: Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(v["type"], "terminated");
+                // Made in the official dialect, so the official Forbidden.
+                assert_eq!((v["error"]["code"].as_i64(), v["error"]["message"].as_str()), (Some(-32024), Some("Forbidden")));
+                assert_eq!(v["error"]["data"]["reason"], json!(REASON_ENDED_BY_OWNER));
+                let key = mcp_protocol::webhooks::parse_secret(&secret(1)).unwrap();
+                assert!(mcp_protocol::webhooks::verify(&key, &h["webhook-id"], &h["webhook-timestamp"], &h["webhook-signature"], body, Utc::now().timestamp()).is_ok());
+            }
+            // Delivered: never sent again.
+            sqlx::query("UPDATE mcp_event_control_outbox SET next_attempt_at = now()").execute(&db).await.unwrap();
+            assert_eq!(deliver_control_due_with(&db, &rec).await.unwrap(), 0);
+        }
+
+        #[tokio::test]
+        async fn a_subscription_past_its_ttl_gets_exactly_one_terminated() {
+            let db = db().await;
+            let url = "https://93.184.216.34/x";
+            let id = subscribe_pg(&db, &agents(), "thread.needs_user", json!({}), url, &secret(1), Utc::now()).await;
+            subscribe_pg(&db, &agents(), "thread.needs_user", json!({}), "https://93.184.216.34/live", &secret(1), Utc::now()).await;
+            sqlx::query("UPDATE platform_webhooks SET refresh_before = now() - interval '1 minute' WHERE id = $1").bind(&id).execute(&db).await.unwrap();
+            assert_eq!(queue_expired_terminations(&db).await.unwrap(), 1, "only the expired one");
+            assert_eq!(queue_expired_terminations(&db).await.unwrap(), 0, "the check runs every minute; one notice per lifetime");
+            // The owner ending it afterwards adds no second notice.
+            assert!(end_owner_subscription(&db, "u1", &id).await.unwrap());
+            let rec = Rec::default();
+            assert_eq!(deliver_control_due_with(&db, &rec).await.unwrap(), 1);
+            sqlx::query("UPDATE mcp_event_control_outbox SET next_attempt_at = now()").execute(&db).await.unwrap();
+            assert_eq!(queue_expired_terminations(&db).await.unwrap(), 0);
+            assert_eq!(deliver_control_due_with(&db, &rec).await.unwrap(), 0);
+            let sent = rec.sent.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].0, url);
+            let v: Value = serde_json::from_slice(&sent[0].2).unwrap();
+            // Legacy subscription: legacy NotFound, so the client resubscribes rather than stops.
+            assert_eq!(
+                (v["error"]["code"].as_i64(), v["error"]["message"].as_str(), v["error"]["data"]["reason"].as_str()),
+                (Some(codes::NOT_FOUND), Some("NotFound"), Some(REASON_EXPIRED))
+            );
+        }
+
+        /// Holds every POST to `slow` until a POST to another URL went
+        /// through; records the order and how many POSTs each URL had open.
+        struct Gate {
+            slow: String,
+            released: tokio::sync::Semaphore,
+            open: Mutex<HashMap<String, (usize, usize)>>,
+            order: Mutex<Vec<(String, String)>>,
+        }
+
+        #[async_trait::async_trait]
+        impl Poster for Gate {
+            async fn post(&self, url: &str, _: &[(String, String)], body: &[u8]) -> Result<(u16, Vec<u8>), PostError> {
+                {
+                    let mut open = self.open.lock().unwrap();
+                    let e = open.entry(url.to_string()).or_default();
+                    e.0 += 1;
+                    e.1 = e.1.max(e.0);
+                }
+                if url == self.slow {
+                    let _permit = self.released.acquire().await.unwrap();
+                }
+                tokio::task::yield_now().await;
+                self.open.lock().unwrap().get_mut(url).unwrap().0 -= 1;
+                let v: Value = serde_json::from_slice(body).unwrap();
+                self.order.lock().unwrap().push((url.to_string(), v["eventId"].as_str().unwrap_or_default().to_string()));
+                if url != self.slow {
+                    self.released.add_permits(1);
+                }
+                Ok((200, vec![]))
+            }
+        }
+
+        #[tokio::test]
+        async fn a_slow_subscription_does_not_block_another() {
+            let db = db().await;
+            let now = Utc::now();
+            let (slow_url, fast_url) = ("https://93.184.216.34/slow", "https://93.184.216.34/fast");
+            subscribe_pg(&db, &agents(), "call.ended", json!({ "bot_id": "s" }), slow_url, &secret(1), now).await;
+            subscribe_pg(&db, &agents(), "call.ended", json!({ "bot_id": "f" }), fast_url, &secret(1), now).await;
+            let first = allternit_events::emit_user_event(&db, "u1", "call.ended", &json!({ "bot_id": "s" }), None, "cloud", None).await.unwrap().unwrap();
+            let second = allternit_events::emit_user_event(&db, "u1", "call.ended", &json!({ "bot_id": "s" }), None, "cloud", None).await.unwrap().unwrap();
+            allternit_events::emit_user_event(&db, "u1", "call.ended", &json!({ "bot_id": "f" }), None, "cloud", None).await.unwrap();
+            // The slow subscription's events are the oldest, so it is served first.
+            sqlx::query("UPDATE platform_events SET created_at = now() - interval '2 minutes' WHERE id = $1").bind(&first).execute(&db).await.unwrap();
+            sqlx::query("UPDATE platform_events SET created_at = now() - interval '1 minute' WHERE id = $1").bind(&second).execute(&db).await.unwrap();
+            let gate = Gate { slow: slow_url.into(), released: tokio::sync::Semaphore::new(0), open: Mutex::default(), order: Mutex::default() };
+            let n = tokio::time::timeout(std::time::Duration::from_secs(10), deliver_due_with(&db, &gate))
+                .await
+                .expect("a slow receiver held up another subscription's delivery")
+                .unwrap();
+            assert_eq!(n, 3);
+            let order = gate.order.lock().unwrap().clone();
+            assert_eq!(order[0].0, fast_url, "{order:?}");
+            let slow_events: Vec<&str> = order.iter().filter(|(u, _)| u == slow_url).map(|(_, e)| e.as_str()).collect();
+            assert_eq!(slow_events, vec![first.as_str(), second.as_str()], "oldest first inside one subscription");
+            assert_eq!(gate.open.lock().unwrap()[slow_url].1, 1, "one subscription's deliveries never overlap");
+            let delivered: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_webhook_deliveries WHERE state = 'delivered'").fetch_one(&db).await.unwrap();
+            assert_eq!(delivered, 3);
         }
 
         #[tokio::test]
