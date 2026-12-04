@@ -81,8 +81,14 @@ pub(crate) fn calculate_next_run(cron_expr: &str, timezone: &str) -> Option<chro
 /// List all schedules
 pub async fn list_schedules(
     State(state): State<Arc<ApiState>>,
+    axum::Extension(auth_context): axum::Extension<crate::auth::middleware::AuthContext>,
     Query(query): Query<ListSchedulesQuery>,
 ) -> Result<Json<Vec<ScheduleSummary>>, ApiError> {
+    // A console customer (Clerk session) owns no schedules: rows carry no
+    // tenant, so the shared list is never theirs to read.
+    if auth_context.user.token_id == crate::auth::middleware::CLERK_SESSION_TOKEN_ID {
+        return Ok(Json(Vec::new()));
+    }
     let limit = query.limit.unwrap_or(100);
     let offset = query.offset.unwrap_or(0);
 
