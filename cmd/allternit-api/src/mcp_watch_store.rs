@@ -45,6 +45,8 @@ pub struct WatchRow {
     pub bot_id: Option<String>,
     /// `"poll"` or `"webhook"`.
     pub delivery: String,
+    /// The events subscription a webhook watch created (C4).
+    pub subscription_id: Option<String>,
     pub cursor: Option<String>,
     pub cursor_at: Option<String>,
     pub lease_until: String,
@@ -56,7 +58,7 @@ pub struct WatchRow {
     pub updated_at: String,
 }
 
-const COLS: &str = "id, user_id, connector_id, event, arguments_json, session_id, bot_id, delivery, cursor, cursor_at, lease_until, state, state_reason, instruction, when_json, created_at, updated_at";
+const COLS: &str = "id, user_id, connector_id, event, arguments_json, session_id, bot_id, delivery, subscription_id, cursor, cursor_at, lease_until, state, state_reason, instruction, when_json, created_at, updated_at";
 
 fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WatchRow> {
     let args: String = r.get(4)?;
@@ -69,15 +71,16 @@ fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WatchRow> {
         session_id: r.get(5)?,
         bot_id: r.get(6)?,
         delivery: r.get(7)?,
-        cursor: r.get(8)?,
-        cursor_at: r.get(9)?,
-        lease_until: r.get(10)?,
-        state: r.get(11)?,
-        state_reason: r.get(12)?,
-        instruction: r.get(13)?,
-        when_json: r.get(14)?,
-        created_at: r.get(15)?,
-        updated_at: r.get(16)?,
+        subscription_id: r.get(8)?,
+        cursor: r.get(9)?,
+        cursor_at: r.get(10)?,
+        lease_until: r.get(11)?,
+        state: r.get(12)?,
+        state_reason: r.get(13)?,
+        instruction: r.get(14)?,
+        when_json: r.get(15)?,
+        created_at: r.get(16)?,
+        updated_at: r.get(17)?,
     })
 }
 
@@ -109,6 +112,7 @@ impl WatchRow {
             session_id: session_id.to_string(),
             bot_id: bot_id.map(String::from),
             delivery: delivery.to_string(),
+            subscription_id: None,
             cursor: None,
             cursor_at: None,
             lease_until: stamp(lease_until),
@@ -176,7 +180,7 @@ impl WatchRow {
 /// replaced.
 pub fn insert(c: &Connection, row: &WatchRow) -> rusqlite::Result<()> {
     c.execute(
-        &format!("INSERT INTO mcp_watches ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"),
+        &format!("INSERT INTO mcp_watches ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"),
         params![
             row.id,
             row.user_id,
@@ -186,6 +190,7 @@ pub fn insert(c: &Connection, row: &WatchRow) -> rusqlite::Result<()> {
             row.session_id,
             row.bot_id,
             row.delivery,
+            row.subscription_id,
             row.cursor,
             row.cursor_at,
             row.lease_until,
@@ -222,6 +227,12 @@ pub fn resumable_for(c: &Connection, user_id: &str, session_id: Option<&str>) ->
 pub fn set_cursor(c: &Connection, id: &str, cursor: &str) -> rusqlite::Result<()> {
     let at = now();
     c.execute("UPDATE mcp_watches SET cursor = ?2, cursor_at = ?3, updated_at = ?3 WHERE id = ?1", params![id, cursor, at])?;
+    Ok(())
+}
+
+/// The subscription a webhook watch now owns (a resume that made a new one).
+pub fn set_subscription(c: &Connection, id: &str, subscription_id: Option<&str>) -> rusqlite::Result<()> {
+    c.execute("UPDATE mcp_watches SET subscription_id = ?2, updated_at = ?3 WHERE id = ?1", params![id, subscription_id, now()])?;
     Ok(())
 }
 

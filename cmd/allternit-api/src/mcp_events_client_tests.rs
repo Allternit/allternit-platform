@@ -680,6 +680,37 @@ async fn event_runs_through_real_bot_session_and_permission_requests(){
     server.abort();
 }
 
+// ---------------------------------------------------------------- webhook watch after a restart (C4)
+
+#[tokio::test]
+async fn a_webhook_watch_restored_from_the_store_unsubscribes_on_stop() {
+    let _events = owner_events_lock();
+    let fx = fixture().await;
+    fx.state.db.set_session_metadata("ses_restored", &json!({ "isBot": true, "agentId": "bot-a" })).unwrap();
+    let (status, body) = call(&fx, OWNER, "POST", "/watches", Some(json!({
+        "server": "conn-1", "event": "email.received", "session_id": "ses_restored", "arguments": { "label": "inbox" }, "delivery": "webhook"
+    }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["watch_id"].as_str().unwrap().to_string();
+    assert_eq!(fx.server.subs().len(), 1, "the watch created a subscription");
+    let wid = id.clone();
+    let stored = crate::mcp_watch_store::get(&fx.state.db.connect().unwrap(), &wid).unwrap().unwrap();
+    assert!(stored.subscription_id.is_some(), "the row keeps the subscription it created");
+
+    // A restart: the in-memory watch is gone, the row brings it back.
+    watches().lock().unwrap().remove(&id);
+    resume_on_start(&fx.state, &fx.ctx).await;
+    assert!(watches().lock().unwrap().contains_key(&id), "restored from the store");
+
+    let (status, _) = call(&fx, OWNER, "DELETE", &format!("/watches/{id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(fx.server.methods().iter().any(|m| m == "events/unsubscribe"));
+    assert!(fx.server.subs().is_empty());
+    assert_eq!(fx.cloud.removed().len(), 1);
+    let ended = crate::mcp_watch_store::get(&fx.state.db.connect().unwrap(), &id).unwrap().unwrap();
+    assert_eq!(ended.state, crate::mcp_watch_store::ENDED);
+}
+
 // ---------------------------------------------------------------- webhook watch wakes its chat (decision C)
 
 #[tokio::test]

@@ -1797,14 +1797,13 @@ async fn start_poll_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, max_ag
 
 /// Put a stored row back to work. Poll rows restart from the stored cursor
 /// with `maxAgeMs` = min(age of the cursor, 24 h); webhook rows go back on the
-/// map. False when the row cannot run (a webhook row with no bot). The
-/// subscription a webhook watch created is not in the row, so after a restart
-/// stopping that watch leaves its subscription in place.
+/// map with the subscription they created (`subscription_id`), so Stop still
+/// unsubscribes it. False when the row cannot run (a webhook row with no bot).
 async fn attach_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, lease: Duration) -> bool {
     if row.delivery == "webhook" {
         let Some(bot_id) = row.bot_id.as_deref() else { return false };
         let name = server_name(state, &row.user_id, &row.connector_id).await;
-        register_webhook_watch_as(row.id.clone(), Some(state.db.clone()), &row.user_id, &row.connector_id, &row.event, row.arguments.clone(), &row.session_id, bot_id, &name, row.instruction.clone(), None);
+        register_webhook_watch_as(row.id.clone(), Some(state.db.clone()), &row.user_id, &row.connector_id, &row.event, row.arguments.clone(), &row.session_id, bot_id, &name, row.instruction.clone(), row.subscription_id.clone());
         return true;
     }
     start_poll_row(state, ctx, row, row.resume_max_age_ms(chrono::Utc::now()), lease).await;
@@ -2092,7 +2091,8 @@ async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Exten
         };
         let owned = (!existing.contains(&row.id)).then(|| row.id.clone());
         let name = server_name(&state, &user.user_id, &req.server).await;
-        let stored = WatchRow::new(&new_watch_id(), &user.user_id, &req.server, &req.event, &req.arguments, &req.session_id, Some(bot_id.as_str()), "webhook", req.instruction.as_deref(), lease_deadline());
+        let mut stored = WatchRow::new(&new_watch_id(), &user.user_id, &req.server, &req.event, &req.arguments, &req.session_id, Some(bot_id.as_str()), "webhook", req.instruction.as_deref(), lease_deadline());
+        stored.subscription_id = owned.clone();
         persist(&state, &stored).await;
         let id = register_webhook_watch_as(stored.id, Some(state.db.clone()), &user.user_id, &req.server, &req.event, req.arguments, &req.session_id, &bot_id, &name, req.instruction, owned);
         return Json(json!({ "watch_id": id })).into_response();
@@ -2132,11 +2132,14 @@ async fn watch_stop_h(State(state): State<Arc<AppState>>, Extension(ctx): Extens
         Some(owned) => owned,
         None => {
             let (uid, wid) = (user.user_id.clone(), id.clone());
-            let stored = blocking(&state, move |c| store::get(c, &wid)).await.ok().flatten().filter(|r| r.user_id == uid && r.state != store::ENDED);
-            if stored.is_none() {
+            let Some(stored) = blocking(&state, move |c| store::get(c, &wid)).await.ok().flatten().filter(|r| r.user_id == uid && r.state != store::ENDED) else {
                 return err(StatusCode::NOT_FOUND, "watch_not_found", "watch not found");
-            }
-            None
+            };
+            // The subscription the watch created, unless a running watch shares it.
+            let w = watches().lock().unwrap_or_else(|p| p.into_inner());
+            let owned = stored.subscription_id.filter(|sid| !w.values().any(|o| o.wake.as_ref().and_then(|t| t.owned_subscription.as_ref()) == Some(sid)));
+            drop(w);
+            owned
         }
     };
     let wid = id.clone();
@@ -2172,13 +2175,18 @@ async fn watch_resume_h(State(state): State<Arc<AppState>>, Extension(ctx): Exte
         }
     }
     let wid = id.clone();
-    let row = match blocking(&state, move |c| store::get(c, &wid)).await {
+    let mut row = match blocking(&state, move |c| store::get(c, &wid)).await {
         Ok(Some(row)) if row.user_id == user.user_id => row,
         Ok(_) => return err(StatusCode::NOT_FOUND, "watch_not_found", "watch not found"),
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e),
     };
     if row.state == store::ENDED {
         return err(StatusCode::CONFLICT, "not_resumable", "this watch has ended; start a new one");
+    }
+    if row.delivery == "webhook" {
+        if let Err(r) = ensure_subscription(&state, &ctx, &mut row).await {
+            return r;
+        }
     }
     let (wid, until) = (row.id.clone(), lease_deadline());
     if let Err(e) = blocking(&state, move |c| store::reactivate(c, &wid, until)).await {
@@ -2191,6 +2199,38 @@ async fn watch_resume_h(State(state): State<Arc<AppState>>, Extension(ctx): Exte
     }
     let view = watches().lock().unwrap_or_else(|p| p.into_inner()).get(&row.id).map(WatchEntry::view);
     Json(json!({ "watch_id": row.id, "watch": view })).into_response()
+}
+
+/// Resume of a webhook row: keep its stored subscription while it is still
+/// active, otherwise subscribe again and store the one this watch now owns
+/// (none when the user already had a matching subscription).
+async fn ensure_subscription(state: &Arc<AppState>, ctx: &Ctx, row: &mut WatchRow) -> Result<(), Response> {
+    let Some(bot_id) = row.bot_id.clone() else { return Ok(()) };
+    if let Some(sid) = row.subscription_id.clone() {
+        if let Ok(Some(sub)) = get_row(state, &sid).await {
+            if sub.user_id == row.user_id && sub.status == "active" {
+                return Ok(());
+            }
+        }
+    }
+    let existing = rows_where(state, "user_id = ?1 AND connector_id = ?2 AND name = ?3", vec![row.user_id.clone(), row.connector_id.clone(), row.event.clone()])
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.status == "active" && ev::canonical_json(&r.arguments) == ev::canonical_json(&row.arguments))
+        .map(|r| r.id)
+        .collect::<Vec<_>>();
+    let req = SubscribeRequest { name: row.event.clone(), arguments: row.arguments.clone(), bot_id, execution_mode: None, automation: None };
+    let sub = subscribe(state, ctx, &row.user_id, &row.connector_id, req).await.map_err(|r| match r {
+        Refused::BadRequest(m) => err(StatusCode::BAD_REQUEST, "bad_request", &m),
+        Refused::NotFound(c) => err(StatusCode::NOT_FOUND, c, "not found"),
+    })?;
+    row.subscription_id = (!existing.contains(&sub.id)).then_some(sub.id);
+    let (wid, sid) = (row.id.clone(), row.subscription_id.clone());
+    if let Err(e) = blocking(state, move |c| store::set_subscription(c, &wid, sid.as_deref())).await {
+        warn!(error = %e, watch = %row.id, "mcp watch store: subscription write failed");
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
