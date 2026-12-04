@@ -494,6 +494,8 @@ struct McpSessionWatch: Decodable, Identifiable, Equatable, Sendable {
     /// This watch's effective wakes per day and how many it used today. Absent on older servers.
     let wakeLimit: Int?
     let wakesToday: Int?
+    /// The chat this watch belongs to; absent on a no-chat webhook watch.
+    let sessionId: String?
 
     var id: String { watchId }
     /// A stored row (lapsed or server-paused) that is not running.
@@ -908,6 +910,8 @@ struct McpEventTask: Equatable, Identifiable, Sendable {
     let title: String
     let sub: String
     let paused: Bool
+    /// A watch's chat, when it has one (tap opens it); nil for rules, webhooks and no-chat watches.
+    var sessionId: String? = nil
     var id: String { key }
 
     private static func snippet(_ text: String, _ max: Int) -> String {
@@ -924,7 +928,7 @@ struct McpEventTask: Equatable, Identifiable, Sendable {
             let connector = r.connectorId ?? sub?.connectorId
             let bot = r.config?.botId.flatMap(botName)
             let instr = r.config?.instructions ?? ""
-            let title = sub.map { s in (connector.map { "\($0) · " } ?? "") + s.name }
+            let title = sub.map { s in (connector.map { "\(McpEventsStore.label($0)) · " } ?? "") + McpWatchStrip.eventTitle(s.name) }
                 ?? (snippet(instr, 48).isEmpty ? "Event rule" : snippet(instr, 48))
             out.append(McpEventTask(
                 key: "rule-\(r.id)", kind: .rule, trigger: .forSource(connector), title: title,
@@ -934,9 +938,10 @@ struct McpEventTask: Equatable, Identifiable, Sendable {
         for w in o.watches {
             let n = w.eventCount ?? 0
             out.append(McpEventTask(
-                key: "watch-\(w.watchId)", kind: .watch, trigger: .forSource(w.server), title: "\(w.server) · \(w.event)",
+                key: "watch-\(w.watchId)", kind: .watch, trigger: .forSource(w.server), title: "\(McpEventsStore.label(w.server)) · \(McpWatchStrip.eventTitle(w.event))",
                 sub: "Watch · \(n) \(n == 1 ? "event" : "events") so far",
-                paused: ["paused", "lapsed", "ended"].contains(w.state ?? "")))
+                paused: ["paused", "lapsed", "ended"].contains(w.state ?? ""),
+                sessionId: (w.sessionId?.isEmpty ?? true) ? nil : w.sessionId))
         }
         for h in o.webhooks {
             out.append(McpEventTask(

@@ -82,9 +82,29 @@ final class McpEventsTests: XCTestCase {
         let tasks = McpEventTask.from(o) { $0 == "bot1" ? "Gizzi" : nil }
         func chip(_ t: String) -> String? { tasks.first { $0.title.contains(t) }?.trigger.label }
         XCTAssertEqual(tasks.count, 3)
-        XCTAssertEqual(chip("issue.assigned"), "App event")
-        XCTAssertEqual(chip("approval.requested"), "Allternit event")
+        XCTAssertEqual(chip("Issue assigned"), "App event")
+        XCTAssertEqual(chip("Approval requested"), "Allternit event")
         XCTAssertEqual(chip("Deploys"), "Webhook")
         XCTAssertTrue(tasks.first { $0.kind == .rule }!.sub.contains("wakes Gizzi"))
+        XCTAssertEqual(tasks.first { $0.kind == .rule }!.title, "Linear · Issue assigned")
+        XCTAssertEqual(tasks.first { $0.kind == .watch }!.title, "Allternit · Approval requested")
+        XCTAssertNil(tasks.first { $0.kind == .watch }!.sessionId)
+    }
+
+    func testConnectorLabelsUseBrandNames() {
+        XCTAssertEqual(McpEventsStore.label("github"), "GitHub")
+        XCTAssertEqual(McpEventsStore.label("google_calendar"), "Google Calendar")
+        XCTAssertEqual(McpEventsStore.label("allternit-core"), "Allternit")
+        XCTAssertEqual(McpEventsStore.label("acme"), "Acme")
+    }
+
+    func testWatchWithSessionCarriesIt() throws {
+        let json = """
+        {"watches":[{"watchId":"w1","server":"stripe","event":"payment.failed","sessionId":"s9"}]}
+        """
+        let o = try JSONDecoder().decode(McpEventsOverview.self, from: Data(json.utf8))
+        let t = McpEventTask.from(o) { _ in nil }[0]
+        XCTAssertEqual(t.title, "Stripe · Payment failed")
+        XCTAssertEqual(t.sessionId, "s9")
     }
 }

@@ -53,8 +53,19 @@ final class McpEventsStore: ObservableObject {
         }
     }
 
+    /// Brand names for connector ids; anything else gets its first letter capitalized.
+    private static let brandNames: [String: String] = [
+        "github": "GitHub", "gitlab": "GitLab", "linear": "Linear", "stripe": "Stripe", "slack": "Slack",
+        "gmail": "Gmail", "google_calendar": "Google Calendar", "gcal": "Google Calendar",
+        "google_drive": "Google Drive", "hubspot": "HubSpot", "notion": "Notion", "jira": "Jira",
+        "figma": "Figma", "sentry": "Sentry",
+    ]
+
     static func label(_ id: String) -> String {
-        id.lowercased().hasPrefix("allternit") ? "Allternit" : (id.first.map { $0.uppercased() + id.dropFirst() } ?? id)
+        let key = id.lowercased()
+        if key.hasPrefix("allternit") { return "Allternit" }
+        if let brand = brandNames[key] { return brand }
+        return id.first.map { $0.uppercased() + id.dropFirst() } ?? id
     }
 }
 
@@ -392,7 +403,7 @@ struct McpAutomationEventsList: View {
                     FriendlyStateView(style: .empty, icon: "bolt", title: "No events or webhooks yet",
                                       message: "Add event rules and webhooks from the Catalog.", actionTitle: nil, action: nil)
                 } else {
-                    List(tasks) { row($0) }.listStyle(.plain)
+                    List(tasks) { rowLink($0) }.listStyle(.plain)
                 }
             }
         }
@@ -402,6 +413,21 @@ struct McpAutomationEventsList: View {
             if let preview { store.overview = .ready(preview); return }
             #endif
             await store.loadOverview()
+        }
+    }
+
+    /// Web `openItem`: a watch opens its chat (no chat: Events), a rule opens Events, a webhook opens Webhooks.
+    @ViewBuilder private func rowLink(_ t: McpEventTask) -> some View {
+        if t.kind == .watch, let sid = t.sessionId {
+            Button { DeepLinkRouter.shared.enqueue(.session(sid)) } label: { row(t) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the chat")
+        } else if t.kind == .webhook {
+            NavigationLink { WebhooksSettingsView() } label: { row(t) }
+                .accessibilityHint("Opens Webhooks")
+        } else {
+            NavigationLink { McpEventsListView(store: store) } label: { row(t) }
+                .accessibilityHint("Opens Events")
         }
     }
 
@@ -428,7 +454,7 @@ enum McpEventsFixtures {
     static let overviewJSON = """
     {"subscriptions":[{"id":"sub1","connectorId":"linear","name":"issue.assigned","botId":"bot1","status":"active","lastEventAt":"2026-12-04T12:00:00Z","eventCount":4},
                       {"id":"sub2","connectorId":"github","name":"pull_request.opened","botId":"bot1","status":"needs_reauth","eventCount":0}],
-     "watches":[{"watchId":"w1","server":"allternit","event":"approval.requested","eventCount":2,"lastEventAt":"2026-12-04T11:00:00Z","state":"active","mode":"webhook"},
+     "watches":[{"watchId":"w1","server":"allternit","event":"approval.requested","sessionId":"s1","eventCount":2,"lastEventAt":"2026-12-04T11:00:00Z","state":"active","mode":"webhook"},
                 {"watchId":"w2","server":"stripe","event":"payment.failed","eventCount":0,"state":"lapsed","mode":"poll"}],
      "rules":[{"id":"r1","connectorId":"linear","subscriptionId":"sub1","config":{"botId":"bot1","instructions":"Plan the issue and post a summary","paused":false}}],
      "recent":[],
