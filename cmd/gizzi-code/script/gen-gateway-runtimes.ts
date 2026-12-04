@@ -91,7 +91,10 @@ function gatewayBlock(pack: Json, rt: Json): Json {
     if (p.adapterPending) o.adapterPending = true
     return o
   })
-  return { pack: pack.id, agentNoun: pack.agentNoun, agents: rt.agents, consumesMcp: rt.consumesMcp, mcp: rt.mcp, profiles }
+  const block: Json = { pack: pack.id, agentNoun: pack.agentNoun, agents: rt.agents, consumesMcp: rt.consumesMcp, mcp: rt.mcp, profiles }
+  // G-Muse-3: send over WhatsApp when the lane cannot be reached. Emitted only where the pack sets it; absent means off.
+  if (typeof rt.whatsappFallback === "boolean") block.whatsappFallback = rt.whatsappFallback
+  return block
 }
 
 export function buildEntry(pack: Json, existing: Json | null): Json {
