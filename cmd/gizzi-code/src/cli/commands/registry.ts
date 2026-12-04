@@ -55,6 +55,7 @@ import { UsageCommand } from "@/cli/commands/usage"
 import { LabsCommand } from "@/cli/commands/labs"
 import { HookCommand } from "@/cli/commands/hook"
 import { TeamMcpCommand } from "@/cli/commands/team-mcp"
+import { DriverCommand } from "@/cli/commands/driver"
 import { UdemyCommand } from "@/cli/commands/udemy"
 import { VaultCommand } from "@/cli/commands/vault"
 import { CodemapCommand } from "@/cli/commands/codemap"
@@ -190,6 +191,7 @@ export const COMMANDS: RegisteredCommand[] = [
   RemoteCommand,
   HookCommand,
   TeamMcpCommand,
+  DriverCommand,
   // Hidden: installed cron supervisors still exec `gizzi cron start`.
   CronLegacyStartCommand,
   // Hidden short form: `gizzi bot pause|resume`.
