@@ -1607,12 +1607,22 @@ fn not_the_owner() -> Response {
         .into_response()
 }
 
-/// Approve a handoff. The body is optional: `{ "scope": "run" }` on a
-/// credential approval (`kind: "credential"`, from `use_credential`) is
-/// "Allow for this run": later fills of the same credential name into the
-/// same domain in the same run skip the prompt. Memory only, gone when the
-/// run ends; any other approval is single-use (`scope: "once"`). Only the
-/// run's owner may approve ([`may_decide`]).
+/// Approve a handoff. The body is optional, `{ "scope": "once" | "run" | "task" }`:
+/// * `run` on a credential approval (`kind: "credential"`, from
+///   `use_credential`) is "Allow for this run": later fills of the same
+///   credential name into the same domain in the same run skip the prompt.
+///   Memory only, gone when the run ends.
+/// * `task` on a computer approval is "For this task" (plan D9): a
+///   `task_grants` row for the action class the server computed when it
+///   raised the approval (member + op + app or domain), scoped to that run
+///   on that computer. It needs a person's session (machine callers 403,
+///   `forbidden_caller`; no session proof 403, `person_required`). On a
+///   delete, payment or sign class, or an approval with no grantable class,
+///   it answers `scope: "once"` with a `note` saying why (pick P8).
+/// * Anything else is single-use (`scope: "once"`). A grouped approval
+///   (`kind: "batch"`) approves every listed call, each once.
+///
+/// Only the run's owner may approve ([`may_decide`]).
 pub(crate) async fn aci_handoff_approve(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
@@ -1626,21 +1636,72 @@ pub(crate) async fn aci_handoff_approve(
         warn!(approval_id = %id, "handoff approve refused: caller isn't the run's owner");
         return not_the_owner();
     }
+    let wanted = serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|b| b.get("scope").and_then(serde_json::Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    // "For this task" is a standing grant: only a person's own session may
+    // give it, whatever mode the kernel runs in (same rule as POST /task-grants).
+    if wanted == "task" {
+        if crate::authority::routes::machine_marker(&headers, credential.is_some(), &user.user_id).is_some() {
+            warn!(approval_id = %id, "task-scope approve refused: machine caller");
+            return (StatusCode::FORBIDDEN, Json(json!({"error": "forbidden_caller", "message": "Only a person can allow an action for a whole task."}))).into_response();
+        }
+        if let Err(why) = crate::subscription_routes::person_acted(&state, &headers, &user.user_id).await {
+            warn!(approval_id = %id, reason = why, "task-scope approve refused: no person's session");
+            return (StatusCode::FORBIDDEN, Json(json!({"error": "person_required", "message": "Approve from a signed-in Allternit app to allow it for this task."}))).into_response();
+        }
+    }
     if let Err(r) = kernel_decide(&state, &user, credential.as_ref().map(|c| &c.0), &headers, &id, true).await {
         return r;
     }
-    let wants_run = serde_json::from_slice::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|b| b.get("scope").and_then(serde_json::Value::as_str).map(|s| s == "run"))
-        .unwrap_or(false);
     if state.approval_store.approve(&id) {
-        // Mirror the human decision into the action-hash grant so a
-        // subsequent run carrying this approval_id can redeem it.
+        // Mirror the human decision into the action-hash grant (for a grouped
+        // approval: every listed call's grant) so the calls can redeem it.
         crate::aci_approvals::GRANTS.approve(&id);
-        let scope = if wants_run { allow_credential_for_run(&state, &id) } else { "once" };
-        Json(json!({"approval_id": id, "status": "approved", "scope": scope})).into_response()
+        let mut out = json!({"approval_id": id, "status": "approved", "scope": "once"});
+        match wanted.as_str() {
+            "run" => out["scope"] = json!(allow_credential_for_run(&state, &id)),
+            "task" => {
+                let owner = if req.user_id.is_empty() { user.user_id.clone() } else { req.user_id.clone() };
+                match allow_computer_for_task(&state, &owner, &id) {
+                    Ok(grant) => {
+                        out["scope"] = json!("task");
+                        out["task_grant"] = grant;
+                    }
+                    Err(note) => out["note"] = json!(note),
+                }
+            }
+            _ => {}
+        }
+        Json(out).into_response()
     } else {
         handoff_not_found()
+    }
+}
+
+/// "For this task" on an approved computer approval: write the run-scoped
+/// task grant for the class the server stored when it raised the approval
+/// (`aci_approvals::TaskOffer`). `Err(note)` when it answers "once" instead.
+fn allow_computer_for_task(state: &AppState, owner: &str, id: &str) -> Result<serde_json::Value, &'static str> {
+    let Some(offer) = crate::aci_approvals::GRANTS.offer(id) else {
+        return Err("For this task isn't offered on this approval, so it was approved once.");
+    };
+    if offer.never.is_some() {
+        return Err("For this task is never offered for deleting, paying or signing, so it was approved once.");
+    }
+    if !offer.offered() {
+        return Err("For this task isn't offered on this approval (it asks every time, or names no single kind of action), so it was approved once.");
+    }
+    let (Some(class), Some(run_id)) = (offer.action_class.as_deref(), offer.run_id.as_deref()) else {
+        return Err("For this task isn't offered on this approval, so it was approved once.");
+    };
+    match crate::task_grants::create_for_run(&state.db, owner, run_id, &offer.computer_id, class, None, id) {
+        Ok(g) => Ok(json!({ "id": g.id, "action_class": class, "run_id": run_id, "computer_id": offer.computer_id, "expires_at": g.expires_at })),
+        Err(e) => {
+            warn!(approval_id = %id, error = %e, "task grant not written; approved once");
+            Err("The task grant couldn't be saved, so it was approved once.")
+        }
     }
 }
 

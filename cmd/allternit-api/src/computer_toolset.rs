@@ -754,46 +754,167 @@ fn confirmation_details(user: &AuthUser, computer_id: &str, req: &ToolsetRequest
 /// `aci_approval` push), so every surface can show the approval card. It
 /// names a credential by name + domain only.
 pub(crate) fn emit_confirmation_required(user: &AuthUser, computer_id: &str, req: &ToolsetRequest, body: &Value) {
+    send_confirmation(user, computer_id, req.run_id.as_deref(), &req.member, body);
+}
+
+/// The card fields a confirmation body may carry on top of the approval id
+/// (plan D8 / D9): a grouped approval's `count`, server-written `title` and
+/// `items[{label, action_hash, label_source}]`, the call's `action_class`
+/// and whether "For this task" is offered (`task_grant_offered`).
+const CARD_FIELDS: [&str; 5] = ["count", "title", "items", "action_class", "task_grant_offered"];
+
+/// One `computer.confirmation_required` event + `aci_approval` push.
+/// `kind` is `action`, `credential` or `batch` (a grouped approval: one
+/// approval id over `count` listed calls). A batch's message (and push text)
+/// is its server-written title, e.g. "Ada wants to delete 10 items in
+/// Reminders".
+fn send_confirmation(user: &AuthUser, computer_id: &str, run_id: Option<&str>, member: &str, body: &Value) {
     let approval_id = body.get("approval_id").cloned().unwrap_or(Value::Null);
     let kind = body.get("kind").and_then(Value::as_str).unwrap_or("action").to_string();
     let credential = body.get("credential").cloned().unwrap_or(Value::Null);
     let class = body.get("confirmation_class").cloned().unwrap_or(Value::Null);
-    let message = match (kind.as_str(), credential.get("name").and_then(Value::as_str)) {
-        ("credential", Some(name)) => match credential.get("domain").and_then(Value::as_str) {
+    let title = body.get("title").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+    let message = match (kind.as_str(), credential.get("name").and_then(Value::as_str), title) {
+        ("credential", Some(name), _) => match credential.get("domain").and_then(Value::as_str) {
             Some(domain) => format!("Fill the credential '{name}' into {domain}?"),
             None => format!("Fill the credential '{name}'?"),
         },
-        _ => format!("{} needs your approval before it runs.", req.member),
+        (_, _, Some(title)) => title,
+        _ => format!("{member} needs your approval before it runs."),
     };
+    let mut data = json!({
+        "run_id": run_id,
+        "computer_id": computer_id,
+        "approval_id": approval_id,
+        "kind": kind,
+        "credential": credential,
+        "confirmation_class": class,
+        "member": member,
+        "message": message,
+    });
+    for key in CARD_FIELDS {
+        if let Some(v) = body.get(key).filter(|v| !v.is_null()) {
+            data[key] = v.clone();
+        }
+    }
     let event = json!({
         "type": "computer.confirmation_required",
         "ts": chrono::Utc::now().to_rfc3339(),
-        "data": {
-            "run_id": req.run_id,
-            "computer_id": computer_id,
-            "approval_id": approval_id,
-            "kind": kind,
-            "credential": credential,
-            "confirmation_class": class,
-            "member": req.member,
-            "message": message,
-        }
+        "data": data,
     });
     let _ = ACTION_EVENTS.send((computer_id.to_string(), event));
     if let Some(id) = approval_id.as_str() {
-        let mut data = json!({
+        let mut push = json!({
             "kind": "aci_approval",
-            "run_id": req.run_id,
+            "run_id": run_id,
             "computer_id": computer_id,
             "approval_id": id,
             "approval_kind": kind,
             "message": message,
         });
         if kind == "credential" {
-            data["credential"] = credential;
+            push["credential"] = credential;
         }
-        crate::computer_block::push_to_owner(&user.user_id, data);
+        if let Some(n) = body.get("count").filter(|v| v.is_u64()) {
+            push["count"] = n.clone();
+        }
+        crate::computer_block::push_to_owner(&user.user_id, push);
     }
+}
+
+/// The longest item label on an approval card.
+const ITEM_LABEL_MAX: usize = 120;
+
+/// A step label for a person to read on a card: it names what is on the
+/// screen (untrusted), so it is masked (secrets, the account's vault values)
+/// and capped. Shown as plain text with `label_source: "screen"`.
+fn card_label(user: &AuthUser, run_id: Option<&str>, label: &str) -> String {
+    let redactor = crate::authority::secrets::result_redactor(&user.user_id, run_id);
+    let masked = redactor.text(&crate::aci_safety::mask_sensitive_data(label));
+    let one_line: String = masked.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() <= ITEM_LABEL_MAX {
+        one_line
+    } else {
+        format!("{}…", one_line.chars().take(ITEM_LABEL_MAX - 1).collect::<String>())
+    }
+}
+
+fn card_item(user: &AuthUser, run_id: Option<&str>, label: &str, action_hash: &str) -> Value {
+    json!({ "label": card_label(user, run_id, label), "action_hash": action_hash, "label_source": "screen" })
+}
+
+/// The run's agent name for a card title: the name its calls gave, else its
+/// Agents-wall row's, else "An agent". Display only.
+fn agent_display_name(state: &Arc<AppState>, user: &AuthUser, run_id: Option<&str>) -> String {
+    let Some(run) = run_id.filter(|r| !r.is_empty()) else { return "An agent".into() };
+    if let Some(name) = run_actor(run).name.filter(|n| !n.trim().is_empty()) {
+        return name;
+    }
+    state
+        .db
+        .connect()
+        .ok()
+        .and_then(|c| crate::computer_agents::get_run(&c, &user.user_id, run).ok().flatten())
+        .and_then(|r| r.agent_name)
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "An agent".into())
+}
+
+/// The verb of a card title for a class of calls.
+fn class_verb(class: Option<&crate::task_grants::ComputerClass>) -> &'static str {
+    let Some(c) = class else { return "take" };
+    match (c.never, c.member.as_str(), c.op.as_str()) {
+        (Some("delete"), _, _) => "delete",
+        (Some("payment"), _, _) => "pay for",
+        (Some("sign"), _, _) => "sign",
+        (_, "act", "set_value" | "type") | (_, "type" | "form_input", _) => "type into",
+        (_, "act", "press") | (_, "key", _) => "press keys in",
+        (_, "act", "select") => "choose",
+        (_, "act", "menu") => "use menus for",
+        (_, "navigate", _) => "open",
+        _ => "click",
+    }
+}
+
+/// The server-written title of a grouped approval: "Ada wants to delete 10
+/// items in Reminders". Never model text.
+fn batch_title(agent: &str, class: Option<&crate::task_grants::ComputerClass>, count: usize, place: &str) -> String {
+    let place = card_label_place(place);
+    if class.is_some_and(|c| c.member == "run_batch" && c.never.is_none()) {
+        return format!("{agent} wants to run {count} {} {place}", if count == 1 { "step" } else { "steps" });
+    }
+    let verb = class_verb(class);
+    let noun = if verb == "take" { if count == 1 { "action" } else { "actions" } } else if count == 1 { "item" } else { "items" };
+    format!("{agent} wants to {verb} {count} {noun} {place}")
+}
+
+/// "in Reminders", or "on this computer" when nothing names the place.
+fn card_label_place(place: &str) -> String {
+    let p: String = place.split_whitespace().collect::<Vec<_>>().join(" ");
+    if p.is_empty() {
+        "on this computer".into()
+    } else {
+        format!("in {}", p.chars().take(60).collect::<String>())
+    }
+}
+
+/// One card item per step of a `run_batch` call. Every item carries the
+/// call's one action hash (the whole batch is one grant).
+fn run_batch_items(user: &AuthUser, run_id: Option<&str>, input: &Value, ctx: &crate::computer_safety::Context, action_hash: &str) -> Vec<Value> {
+    input
+        .get("steps")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(crate::aci_approvals::MAX_BATCH_ITEMS)
+        .map(|step| {
+            let label = match step.get("act") {
+                Some(act) => crate::computer_safety::describe_step("act", act, ctx),
+                None => step.as_object().and_then(|o| o.keys().next().cloned()).unwrap_or_else(|| "step".into()).replace('_', " "),
+            };
+            card_item(user, run_id, &label, action_hash)
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1929,12 +2050,20 @@ pub fn lease_gate(conn: &rusqlite::Connection, computer_id: &str, this_device: b
 
 /// The canonical action payload a grant is bound to.
 pub fn action_descriptor(computer_id: &str, req: &ToolsetRequest) -> Value {
+    descriptor_for(computer_id, req.toolset, &req.member, &req.input)
+}
+
+/// [`action_descriptor`] from its parts. The preflight route hashes each
+/// listed call with this, so a call that later arrives with the identical
+/// `input` redeems its grant; any change to `input` (order of keys aside)
+/// is a different action (plan Risk 5).
+pub fn descriptor_for(computer_id: &str, toolset: Toolset, member: &str, input: &Value) -> Value {
     json!({
         "route": "computer.toolset",
         "computer_id": computer_id,
-        "toolset": req.toolset.as_str(),
-        "member": req.member,
-        "input": req.input,
+        "toolset": toolset.as_str(),
+        "member": member,
+        "input": input,
     })
 }
 
@@ -2181,7 +2310,26 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
             let (name, domain) = credential_ask(user, &req.input);
             crate::aci_credentials::RUN_CREDENTIAL_ALLOWS.allowed(&user.user_id, run, &name, domain.as_deref())
         });
-    if !run_allowed && (safety_confirm
+    // "For this task" (plan D9), checked before the confirmation: a live
+    // grant for this run, this computer and this call's class (member + op +
+    // app or domain, computed here from the screen) lets the call go on
+    // without a card. It never lifts an irreversible, watch-mode, monitor or
+    // credential confirmation (`computer_grant_may_cover`), a step that
+    // already presents a grant, or a delete / payment / sign class.
+    let action_class = crate::task_grants::computer_class(&req.member, &scaled, &safety.context, safety.irreversible, &safety.step);
+    let grant_may_cover = crate::task_grants::computer_grant_may_cover(&req.member, &safety, action_class.as_ref());
+    let task_grant = if !run_allowed && grant_may_cover && req.approval_grant.is_none() {
+        req.run_id
+            .as_deref()
+            .zip(action_class.as_ref())
+            .and_then(|(run, class)| crate::task_grants::live_computer_grant(&state.db, &user.user_id, run, &computer.id, &class.key))
+    } else {
+        None
+    };
+    if let Some(grant) = &task_grant {
+        tracing::info!(grant = %grant, member = %req.member, run_id = ?req.run_id, "toolset call runs under a \"For this task\" grant");
+    }
+    if !run_allowed && task_grant.is_none() && (safety_confirm
         || (req.within_subtask.is_none()
             && !access_exempt
             && (needs_approval(spec, target.sandboxed())
@@ -2218,6 +2366,29 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
                 _ => String::new(),
             };
             if code == "approval_required" {
+                // The card: the class and whether "For this task" is offered
+                // (remembered server-side for the approve route), and for a
+                // run_batch call one item per step under the call's one hash.
+                let offer = crate::aci_approvals::TaskOffer {
+                    action_class: action_class.as_ref().filter(|_| grant_may_cover).map(|c| c.key.clone()),
+                    never: action_class.as_ref().and_then(|c| c.never).map(str::to_string),
+                    run_id: req.run_id.clone(),
+                    computer_id: computer.id.clone(),
+                };
+                body["action_class"] = json!(action_class.as_ref().map(|c| c.key.clone()));
+                body["task_grant_offered"] = json!(offer.offered());
+                if let Some(id) = body.get("approval_id").and_then(Value::as_str) {
+                    crate::aci_approvals::GRANTS.set_offer(id, offer);
+                }
+                if req.member == "run_batch" {
+                    let hash = body.get("action_hash").and_then(Value::as_str).unwrap_or_default().to_string();
+                    let items = run_batch_items(user, req.run_id.as_deref(), &scaled, &safety.context, &hash);
+                    let agent = agent_display_name(state, user, req.run_id.as_deref());
+                    let place = action_class.as_ref().map(|c| c.place.clone()).or_else(|| safety.context.app.clone()).unwrap_or_default();
+                    body["title"] = json!(batch_title(&agent, action_class.as_ref(), items.len(), &place));
+                    body["count"] = json!(items.len());
+                    body["items"] = json!(items);
+                }
                 crate::computer_safety::emit(&computer.id, "confirm", Some(&safety), &req.member, req.run_id.as_deref(), json!({ "approval_id": body.get("approval_id") }));
                 emit_confirmation_required(user, &computer.id, &req, &body);
             }
@@ -2602,6 +2773,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .merge(crate::computer_history::router())
         .merge(crate::computer_transfer::router())
         .route("/computers/:id/toolset", post(post_toolset))
+        .route("/computers/:id/toolset/preflight", post(post_preflight))
         .route("/computers/:id/toolset/schema", get(get_toolset_schema))
         .route("/computers/:id/toolset/events", get(get_toolset_events))
         .route("/computers/:id/human-done", post(post_human_done))
@@ -2615,6 +2787,324 @@ pub fn router() -> Router<Arc<AppState>> {
             "/projects/:project_id/safety",
             get(crate::computer_safety::get_project_safety).put(crate::computer_safety::put_project_safety),
         )
+}
+
+// ---------------------------------------------------------------------------
+// Preflight: one grouped approval for sibling calls (plan D8, Agents wall B3).
+// ---------------------------------------------------------------------------
+
+/// Body of `POST /computers/:id/toolset/preflight`: the calls the model
+/// wants to make in one turn, exactly as it will send them. Each `input`
+/// must be sent unchanged on the real call: the grant is bound to it.
+#[derive(Debug, Deserialize)]
+pub struct PreflightRequest {
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    pub calls: Vec<PreflightCall>,
+}
+
+/// One listed call: the toolset request fields that decide what it does.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PreflightCall {
+    pub toolset: Toolset,
+    pub member: String,
+    #[serde(default = "empty_object")]
+    pub input: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_frame: Option<Frame>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinate_space: Option<CoordinateSpace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enable: Vec<String>,
+}
+
+/// One call's answer.
+/// * `allowed`: no card is expected (a forecast, not a grant: the safety
+///   monitor may still ask on the real call). `task_grant_id` when a live
+///   "For this task" grant covers it.
+/// * `grouped`: covered by the one grouped approval; send the call with
+///   `approval_grant` = that `approval_id` once it is approved.
+/// * `single`: asks on its own when sent (credential fills, access
+///   requests, fan-out, or the only call that needs a person).
+/// * `refused`: the call would fail before any approval (`error`, `message`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PreflightAnswer {
+    pub index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call_index: Option<u32>,
+    pub member: String,
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_grant_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl PreflightAnswer {
+    fn new(index: usize, call: &PreflightCall, status: &'static str) -> Self {
+        PreflightAnswer { index, call_index: call.call_index, member: call.member.clone(), status, approval_id: None, action_hash: None, task_grant_id: None, error: None, message: None }
+    }
+    fn refused(index: usize, call: &PreflightCall, code: &str, message: impl Into<String>) -> Self {
+        PreflightAnswer { error: Some(code.to_string()), message: Some(message.into()), ..Self::new(index, call, "refused") }
+    }
+}
+
+/// A call that needs a person and can join the group.
+struct GroupMember {
+    index: usize,
+    hash: String,
+    label: String,
+    class: Option<crate::task_grants::ComputerClass>,
+    /// A grant could cover it later (no irreversible / watch class).
+    coverable: bool,
+    irreversible: bool,
+}
+
+/// What one grouped approval holds, for the card and the stored approval.
+pub struct BatchCard {
+    pub approval_id: String,
+    pub body: Value,
+}
+
+/// Build (and store) one grouped approval over `members`: one approval id,
+/// N single-use grants each bound to its own action hash, the server-written
+/// title and labels, and the "For this task" offer. Sends the
+/// `computer.confirmation_required` event (`kind: "batch"`) and the push.
+fn open_batch(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    computer: &ComputerResponse,
+    run_id: Option<&str>,
+    members: &[GroupMember],
+) -> BatchCard {
+    let hashes: Vec<String> = members.iter().map(|m| m.hash.clone()).collect();
+    let items: Vec<Value> = members.iter().map(|m| card_item(user, run_id, &m.label, &m.hash)).collect();
+    // One class for the card when every call shares it.
+    let common = members.first().and_then(|m| m.class.clone()).filter(|c| members.iter().all(|m| m.class.as_ref().is_some_and(|k| k.key == c.key)));
+    let never = members.iter().find_map(|m| m.class.as_ref().and_then(|c| c.never));
+    let offer = crate::aci_approvals::TaskOffer {
+        action_class: common.as_ref().filter(|_| members.iter().all(|m| m.coverable)).map(|c| c.key.clone()),
+        never: never.map(str::to_string),
+        run_id: run_id.map(str::to_string),
+        computer_id: computer.id.clone(),
+    };
+    let place = common.as_ref().map(|c| c.place.clone()).unwrap_or_else(|| computer.name.clone());
+    let title_class = common.clone().or_else(|| {
+        // Mixed classes that all delete (pay, sign) still say so.
+        never.map(|n| crate::task_grants::ComputerClass { key: String::new(), member: String::new(), op: String::new(), scope: String::new(), place: String::new(), never: Some(n) })
+    });
+    let agent = agent_display_name(state, user, run_id);
+    let title = batch_title(&agent, title_class.as_ref(), members.len(), &place);
+    let confirmation_class = if members.iter().any(|m| m.irreversible) { "irreversible" } else { "risky" };
+    let data = json!({
+        "route": "computer.toolset",
+        "kind": "batch",
+        "confirmation_class": confirmation_class,
+        "count": members.len(),
+        "title": title,
+        "items": items,
+        "action_hashes": hashes,
+        "action_class": common.as_ref().map(|c| c.key.clone()),
+        "task_grant_offered": offer.offered(),
+        "run_id": run_id,
+        "computer_id": computer.id,
+    });
+    let approval_id = state.approval_store.create(&user.user_id, "computer.confirmation_required", &data);
+    crate::aci_approvals::GRANTS.issue_set(&approval_id, &user.user_id, &hashes, crate::aci_approvals::BATCH_GRANT_TTL_SECS);
+    crate::aci_approvals::GRANTS.set_offer(&approval_id, offer);
+    let set_hash = crate::aci_approvals::GRANTS.get(&approval_id).map(|g| g.action_hash).unwrap_or_default();
+    let mut body = data;
+    body["approval_id"] = json!(approval_id);
+    body["action_hash"] = json!(set_hash);
+    body["message"] = body["title"].clone();
+    if let Some(o) = body.as_object_mut() {
+        o.remove("action_hashes");
+        o.remove("route");
+    }
+    send_confirmation(user, &computer.id, run_id, "batch", &body);
+    BatchCard { approval_id, body }
+}
+
+/// `POST /computers/:id/toolset/preflight`: per call, `allowed` or
+/// membership in ONE grouped approval the server creates now. Nothing runs.
+pub async fn preflight(state: &Arc<AppState>, user: &AuthUser, id: &str, headers: &HeaderMap, body: PreflightRequest) -> (StatusCode, Value) {
+    let fail = |status: StatusCode, code: &str, message: &str| (status, json!({ "error": code, "message": message }));
+    if body.calls.is_empty() {
+        return fail(StatusCode::BAD_REQUEST, "no_calls", "List at least one call.");
+    }
+    if body.calls.len() > crate::aci_approvals::MAX_BATCH_ITEMS {
+        return fail(StatusCode::BAD_REQUEST, "too_many_calls", &format!("At most {} calls per preflight.", crate::aci_approvals::MAX_BATCH_ITEMS));
+    }
+    let run_id = body.run_id.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(str::to_string);
+    if run_id.is_some() && crate::computer_block::clean_run_id(run_id.as_deref()).is_none() {
+        return fail(StatusCode::BAD_REQUEST, "invalid_run_id", "run_id has characters it can't have.");
+    }
+    let computer = match resolve_computer(state, user, id, headers).await {
+        Ok(c) => c,
+        Err((status, message)) => return fail(status, "computer_unavailable", &message),
+    };
+    if let Some(block) = crate::computer_breaker::gate(state, &user.user_id, run_id.as_deref(), Some(&computer.id)).await {
+        return fail(StatusCode::CONFLICT, block.code(), &block.message());
+    }
+    let project_scope = crate::computer_safety::resolve_project_scope(state, &user.user_id, body.project_id.as_deref(), run_id.as_deref()).await.ok().flatten();
+    let settings = crate::computer_safety::load_settings(state, &user.user_id, &computer.id, project_scope.as_deref()).await;
+    let run_key = run_id.clone().unwrap_or_else(|| format!("preflight-{}", uuid::Uuid::new_v4().simple()));
+
+    let mut answers: Vec<PreflightAnswer> = Vec::new();
+    let mut needs: Vec<GroupMember> = Vec::new();
+    let mut targets: Vec<(Toolset, Option<String>, Result<Target, (StatusCode, String)>)> = Vec::new();
+    for (index, call) in body.calls.iter().enumerate() {
+        let c = contract(call.toolset);
+        let Some(spec) = c.member(&call.member) else {
+            answers.push(PreflightAnswer::refused(index, call, "unknown_member", format!("{} is not a member of {}", call.member, c.id)));
+            continue;
+        };
+        if let Err(reason) = validate(&spec.input_schema, &call.input, "") {
+            answers.push(PreflightAnswer::refused(index, call, "invalid_input", reason));
+            continue;
+        }
+        if !spec.default_enabled && !call.enable.iter().any(|m| m == &spec.name) {
+            answers.push(PreflightAnswer::refused(index, call, "member_disabled", format!("{} is off by default; turn it on with \"enable\".", spec.name)));
+            continue;
+        }
+        // The same request the real call will be, so policy and the hash agree.
+        let req: ToolsetRequest = match serde_json::from_value(json!({
+            "toolset": call.toolset, "member": call.member, "input": call.input, "run_id": run_id, "turn_id": body.turn_id,
+            "call_index": call.call_index, "model_frame": call.model_frame, "coordinate_space": call.coordinate_space,
+            "browser_session_id": call.browser_session_id, "enable": call.enable, "project_id": body.project_id,
+        })) {
+            Ok(r) => r,
+            Err(e) => {
+                answers.push(PreflightAnswer::refused(index, call, "invalid_input", e.to_string()));
+                continue;
+            }
+        };
+        if let Err(reason) = policy_check(user, &computer, &req) {
+            answers.push(PreflightAnswer::refused(index, call, "policy_denied", reason));
+            continue;
+        }
+        // Calls that keep their own card.
+        let fanout = call.toolset == Toolset::Computer && crate::computer_parallel::is_fanout(&call.member, &call.input);
+        if fanout || call.member == "use_credential" || crate::computer_access::is_access_member(&call.member) {
+            answers.push(PreflightAnswer::new(index, call, "single"));
+            continue;
+        }
+        let slot = match targets.iter().position(|(t, b, _)| *t == call.toolset && *b == call.browser_session_id) {
+            Some(i) => i,
+            None => {
+                let built = build_target(state, user, &computer, call.toolset, call.browser_session_id.as_deref()).await;
+                targets.push((call.toolset, call.browser_session_id.clone(), built));
+                targets.len() - 1
+            }
+        };
+        let target = match &targets[slot].2 {
+            Ok(t) => t,
+            Err((_, message)) => {
+                answers.push(PreflightAnswer::refused(index, call, "target_unavailable", message.clone()));
+                continue;
+            }
+        };
+        if let Some(reason) = unsupported_reason(target.label(), call.toolset, &call.member) {
+            answers.push(PreflightAnswer::refused(index, call, "unimplemented", format!("{} is not available on this computer: {reason}", call.member)));
+            continue;
+        }
+        // What the step lands on: the label, its class, irreversible / watch.
+        let v2 = crate::computer_v2::is_v2_member(&call.member);
+        let scaled = if v2 {
+            call.input.clone()
+        } else {
+            let screen_key = match target {
+                Target::Browser { session_id, .. } => format!("browser:{session_id}"),
+                _ => computer.id.clone(),
+            };
+            match input_space(target, &screen_key, &run_key).await {
+                Ok(screen) => scale_input(spec, &call.input, &Mapping::new(screen, call.model_frame, call.coordinate_space.unwrap_or_default(), &c.model_frame)),
+                Err(_) => call.input.clone(),
+            }
+        };
+        let mutating = !crate::computer_safety::read_only(spec);
+        let ctx = if mutating { crate::computer_safety::observe(target, call.toolset, &call.member, &scaled).await } else { crate::computer_safety::Context::default() };
+        let irreversible = crate::computer_safety::classify_step(&call.member, &scaled, &ctx);
+        let watch = if mutating { crate::computer_safety::watch_category(&ctx, &settings) } else { None };
+        let label = crate::computer_safety::describe_step(&call.member, &scaled, &ctx);
+        let sandboxed = target.sandboxed();
+        let exempt = crate::computer_access::approval_exempt(&call.member, crate::computer_access::exempt(target));
+        let asks = (!exempt && (needs_approval(spec, sandboxed) || crate::computer_v2::v2_member_needs_approval(&call.member, &call.input, sandboxed)))
+            || irreversible.is_some()
+            || (mutating && watch.is_some());
+        if !asks {
+            answers.push(PreflightAnswer::new(index, call, "allowed"));
+            continue;
+        }
+        let class = crate::task_grants::computer_class(&call.member, &scaled, &ctx, irreversible, &label);
+        let coverable = irreversible.is_none() && watch.is_none() && class.as_ref().is_some_and(|k| k.never.is_none());
+        if coverable {
+            if let Some(grant) = run_id.as_deref().zip(class.as_ref()).and_then(|(run, k)| crate::task_grants::live_computer_grant(&state.db, &user.user_id, run, &computer.id, &k.key)) {
+                answers.push(PreflightAnswer { task_grant_id: Some(grant), ..PreflightAnswer::new(index, call, "allowed") });
+                continue;
+            }
+        }
+        let hash = crate::aci_approvals::hash_action_payload(&descriptor_for(&computer.id, call.toolset, &call.member, &call.input));
+        needs.push(GroupMember { index, hash, label, class, coverable, irreversible: irreversible.is_some() });
+    }
+
+    // One call that needs a person asks on its own; two or more share one card.
+    let approval = match needs.len() {
+        0 => None,
+        1 => {
+            let m = &needs[0];
+            answers.push(PreflightAnswer { action_hash: Some(m.hash.clone()), ..PreflightAnswer::new(m.index, &body.calls[m.index], "single") });
+            None
+        }
+        _ => {
+            let card = open_batch(state, user, &computer, run_id.as_deref(), &needs);
+            for m in &needs {
+                answers.push(PreflightAnswer {
+                    approval_id: Some(card.approval_id.clone()),
+                    action_hash: Some(m.hash.clone()),
+                    ..PreflightAnswer::new(m.index, &body.calls[m.index], "grouped")
+                });
+            }
+            crate::computer_agents::on_needs_you(state, user, run_id.as_deref()).await;
+            Some(card.body)
+        }
+    };
+    answers.sort_by_key(|a| a.index);
+    (
+        StatusCode::OK,
+        json!({
+            "run_id": run_id,
+            "turn_id": body.turn_id,
+            "computer_id": computer.id,
+            "calls": answers,
+            "approval": approval,
+        }),
+    )
+}
+
+async fn post_preflight(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<PreflightRequest>,
+) -> Response {
+    let (status, body) = preflight(&state, &user, &id, &headers, body).await;
+    (status, Json(body)).into_response()
 }
 
 /// The person signals the human window is complete (CAPTCHA done, 2FA
@@ -3184,5 +3674,262 @@ mod tests {
         assert_eq!(kept.agent_id.as_deref(), Some("bot_7"));
         assert_eq!(kept.step, None, "steps are per call");
         assert_eq!(run_actor("actor-run-unknown"), ActionActor::default());
+    }
+}
+
+/// Agents wall B3 (plan D8, D9): grouped approvals and "For this task".
+/// `cargo test -p allternit-api computer_batch_approval`. Real grant store,
+/// real approval store, real database; nothing of ours is mocked.
+#[cfg(test)]
+mod computer_batch_approval {
+    use super::*;
+    use crate::aci_safety::{enforce_confirmation_with_mode, SafetyMode};
+    use axum::extract::{Extension, Path, State};
+
+    fn who(user_id: &str) -> AuthUser {
+        AuthUser { user_id: user_id.into(), email: None, name: None, avatar_url: None, tenant_id: None, organization_id: None, organization_role: None, organization_slug: None }
+    }
+
+    async fn app(tag: &str) -> Arc<AppState> {
+        let dir = std::env::temp_dir().join(format!("allternit-b3-{tag}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::test_helpers::app_state(&dir).await
+    }
+
+    /// The real call's check: `approval_grant` = the set id.
+    fn call(user: &str, desc: &Value, grant: &str) -> Result<(), String> {
+        let store = crate::permission_policy::ApprovalStore::default();
+        enforce_confirmation_with_mode(SafetyMode::Enforce, &store, user, "computer.toolset", ConfirmationClass::Risky, desc, Some(grant))
+            .map_err(|d| d.body["reason"].as_str().unwrap_or("").to_string())
+    }
+
+    fn click(n: usize) -> Value {
+        descriptor_for("cmp-b3", Toolset::Computer, "act", &json!({ "op": "click", "id": format!("delete-{n}") }))
+    }
+
+    #[test]
+    fn listed_hashes_each_redeem_once_and_nothing_else_is_covered() {
+        let user = format!("u-{}", uuid::Uuid::new_v4());
+        let descs: Vec<Value> = (0..10).map(click).collect();
+        let hashes: Vec<String> = descs.iter().map(crate::aci_approvals::hash_action_payload).collect();
+        let set = uuid::Uuid::new_v4().to_string();
+        crate::aci_approvals::GRANTS.issue_set(&set, &user, &hashes, crate::aci_approvals::BATCH_GRANT_TTL_SECS);
+
+        assert!(call(&user, &descs[0], &set).unwrap_err().contains("not been approved"), "nothing runs before the person approves");
+        assert!(crate::aci_approvals::GRANTS.approve(&set));
+
+        // An 11th, different action is not on the list.
+        assert!(call(&user, &click(10), &set).unwrap_err().contains("does not match"));
+        // A listed call whose input changed is a different action (plan Risk 5).
+        let changed = descriptor_for("cmp-b3", Toolset::Computer, "act", &json!({ "op": "click", "id": "delete-0", "count": 2 }));
+        assert!(call(&user, &changed, &set).unwrap_err().contains("does not match"));
+        // Another account can't use the set.
+        assert!(call("someone-else", &descs[0], &set).unwrap_err().contains("different user"));
+        // Key order does not matter: the same input is the same action.
+        let reordered = json!({ "input": { "id": "delete-3", "op": "click" }, "member": "act", "toolset": "computer", "computer_id": "cmp-b3", "route": "computer.toolset" });
+        assert!(call(&user, &reordered, &set).is_ok(), "the same call, keys reordered, redeems");
+
+        for (i, d) in descs.iter().enumerate() {
+            if i == 3 {
+                assert!(call(&user, d, &set).unwrap_err().contains("single-use"), "call 3 was already used");
+                continue;
+            }
+            assert!(call(&user, d, &set).is_ok(), "listed call {i} redeems once");
+            assert!(call(&user, d, &set).unwrap_err().contains("single-use"), "listed call {i} is single-use");
+        }
+        assert_eq!(crate::aci_approvals::GRANTS.get(&set).unwrap().status, crate::aci_approvals::GrantStatus::Consumed, "every member used: the set is used up");
+        let unified = crate::aci_approvals::unified_status(&crate::aci_approvals::GRANTS.get(&set).unwrap(), chrono::Utc::now().timestamp_millis());
+        assert_eq!(unified, crate::aci_approvals::UnifiedApprovalStatus::Consumed);
+    }
+
+    #[test]
+    fn a_denied_set_covers_nothing() {
+        let user = format!("u-{}", uuid::Uuid::new_v4());
+        let d = click(1);
+        let set = uuid::Uuid::new_v4().to_string();
+        crate::aci_approvals::GRANTS.issue_set(&set, &user, &[crate::aci_approvals::hash_action_payload(&d)], 60);
+        assert!(crate::aci_approvals::GRANTS.deny(&set));
+        assert!(call(&user, &d, &set).unwrap_err().contains("denied"));
+    }
+
+    /// A grouped approval as the preflight route stores it, with its offer.
+    fn stored_batch(st: &Arc<AppState>, owner: &str, offer: crate::aci_approvals::TaskOffer, hashes: &[String]) -> String {
+        let id = st.approval_store.create(owner, "computer.confirmation_required", &json!({ "kind": "batch", "computer_id": offer.computer_id, "run_id": offer.run_id, "count": hashes.len() }));
+        crate::aci_approvals::GRANTS.issue_set(&id, owner, hashes, crate::aci_approvals::BATCH_GRANT_TTL_SECS);
+        crate::aci_approvals::GRANTS.set_offer(&id, offer);
+        id
+    }
+
+    fn person() -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("x-allternit-human-proof", crate::subscription_routes::test_desktop_proof().parse().unwrap());
+        h
+    }
+
+    async fn approve(st: &Arc<AppState>, user: &str, headers: HeaderMap, id: &str, body: &str) -> (StatusCode, Value) {
+        let res = crate::aci_routes::aci_handoff_approve(State(st.clone()), Extension(who(user)), None, headers, Path(id.to_string()), axum::body::Bytes::from(body.to_string())).await;
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    fn offer(class: Option<&str>, never: Option<&str>, run: &str) -> crate::aci_approvals::TaskOffer {
+        crate::aci_approvals::TaskOffer { action_class: class.map(str::to_string), never: never.map(str::to_string), run_id: Some(run.into()), computer_id: "cmp-b3".into() }
+    }
+
+    fn grants_for_run(st: &Arc<AppState>, run: &str) -> i64 {
+        st.db.connect().unwrap().query_row("SELECT COUNT(*) FROM task_grants WHERE run_id = ?1", rusqlite::params![run], |r| r.get(0)).unwrap()
+    }
+
+    fn live_run(st: &Arc<AppState>, owner: &str, run: &str) {
+        let at = crate::computer_agents::now();
+        st.db
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO computer_agent_runs (run_id, owner, computer_id, target, status, started_at, updated_at) VALUES (?1, ?2, 'cmp-b3', 'this_device', 'working', ?3, ?3)",
+                rusqlite::params![run, owner, at],
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_agent_credential_cannot_approve_a_batch_or_a_task_grant() {
+        let st = app("agent").await;
+        let hash = crate::aci_approvals::hash_action_payload(&click(1));
+        let id = stored_batch(&st, "owner-a", offer(Some("computer.act.click@com.apple.reminders"), None, "run-agent"), &[hash.clone(), hash]);
+        for body in [r#"{"scope":"task"}"#, r#"{"scope":"once"}"#, ""] {
+            let mut agent = person();
+            agent.insert("x-allternit-agent-id", "agent_1".parse().unwrap());
+            let (status, _) = approve(&st, "owner-a", agent, &id, body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "agent approve with body {body:?}");
+        }
+        assert_eq!(st.approval_store.get(&id).unwrap().status, crate::permission_policy::ApprovalStatus::Pending);
+        assert!(call("owner-a", &click(1), &id).unwrap_err().contains("not been approved"), "the listed calls still wait");
+        assert_eq!(grants_for_run(&st, "run-agent"), 0);
+    }
+
+    #[tokio::test]
+    async fn for_this_task_on_a_delete_class_answers_once() {
+        let st = app("delete").await;
+        let hashes: Vec<String> = (0..10).map(|n| crate::aci_approvals::hash_action_payload(&click(n))).collect();
+        let id = stored_batch(&st, "owner-a", offer(None, Some("delete"), "run-del"), &hashes);
+        let (status, body) = approve(&st, "owner-a", person(), &id, r#"{"scope":"task"}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["scope"], "once");
+        assert!(body["note"].as_str().unwrap().contains("never offered for deleting"));
+        assert!(body.get("task_grant").is_none());
+        assert_eq!(grants_for_run(&st, "run-del"), 0, "no task grant row");
+        // Approved once: each of the 10 listed deletes runs once.
+        assert!(call("owner-a", &click(4), &id).is_ok());
+        assert!(call("owner-a", &click(4), &id).is_err());
+    }
+
+    #[tokio::test]
+    async fn for_this_task_writes_a_run_scoped_grant_that_ends_on_stop_all() {
+        let st = app("stopall").await;
+        let class = "computer.act.click@com.apple.reminders";
+        live_run(&st, "owner-a", "run-task");
+        let id = stored_batch(&st, "owner-a", offer(Some(class), None, "run-task"), &[crate::aci_approvals::hash_action_payload(&click(1)), crate::aci_approvals::hash_action_payload(&click(2))]);
+        let (status, body) = approve(&st, "owner-a", person(), &id, r#"{"scope":"task"}"#).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["scope"], "task");
+        assert_eq!(body["task_grant"]["action_class"], class);
+        let grant = body["task_grant"]["id"].as_str().unwrap().to_string();
+
+        let live = |st: &Arc<AppState>| crate::task_grants::live_computer_grant(&st.db, "owner-a", "run-task", "cmp-b3", class);
+        assert_eq!(live(&st), Some(grant.clone()));
+        assert_eq!(crate::task_grants::live_computer_grant(&st.db, "owner-a", "run-task", "cmp-other", class), None, "another computer");
+        assert_eq!(crate::task_grants::live_computer_grant(&st.db, "owner-a", "run-other", "cmp-b3", class), None, "another run");
+        assert_eq!(crate::task_grants::live_computer_grant(&st.db, "owner-a", "run-task", "cmp-b3", "computer.act.click@com.apple.mail"), None, "another app");
+        assert_eq!(crate::task_grants::live_computer_grant(&st.db, "owner-b", "run-task", "cmp-b3", class), None, "another owner");
+
+        let stopped = crate::computer_agents::stop_all(&st, "owner-a", None, &crate::computer_breaker::Actor::new("person")).await.unwrap();
+        assert!(stopped.run_ids.contains(&"run-task".to_string()));
+        assert_eq!(live(&st), None, "Stop all ends the grant");
+        let revoked: Option<String> = st.db.connect().unwrap().query_row("SELECT revoked_at FROM task_grants WHERE id = ?1", rusqlite::params![grant], |r| r.get(0)).unwrap();
+        assert!(revoked.is_some(), "and writes revoked_at");
+    }
+
+    #[tokio::test]
+    async fn a_breaker_trip_or_run_end_ends_the_grant() {
+        let st = app("trip").await;
+        let class = "computer.act.click@com.apple.reminders";
+        for run in ["run-trip", "run-end"] {
+            live_run(&st, "owner-a", run);
+            crate::task_grants::create_for_run(&st.db, "owner-a", run, "cmp-b3", class, None, "ap_1").unwrap();
+            assert!(crate::task_grants::live_computer_grant(&st.db, "owner-a", run, "cmp-b3", class).is_some());
+        }
+        let conn = st.db.connect().unwrap();
+        crate::computer_breaker::write_event(&conn, "owner-a", "trip", "owner", "breaker", None, Some("5 failed actions"), &["run-trip".to_string()], None).unwrap();
+        crate::computer_agents::end_run(&conn, "owner-a", "run-end", "done", None).unwrap();
+        drop(conn);
+        assert_eq!(crate::task_grants::live_computer_grant(&st.db, "owner-a", "run-trip", "cmp-b3", class), None, "a trip ends it");
+        assert_eq!(crate::task_grants::live_computer_grant(&st.db, "owner-a", "run-end", "cmp-b3", class), None, "the run ended");
+        assert!(crate::task_grants::create_for_run(&st.db, "owner-a", "run-x", "cmp-b3", class, Some("delete"), "ap_2").is_err(), "never a delete class");
+    }
+
+    fn assessment(irreversible: Option<crate::computer_safety::Irreversible>, watch: Option<&'static str>) -> crate::computer_safety::Assessment {
+        let confirm = irreversible.is_some() || watch.is_some();
+        crate::computer_safety::Assessment {
+            verdict: if confirm { crate::computer_safety::Verdict::Confirm("asks".into()) } else { crate::computer_safety::Verdict::Allow },
+            step: "click the button \"Done\" in Reminders".into(),
+            irreversible,
+            watch,
+            monitor: None,
+            access: None,
+            context: crate::computer_safety::Context { app: Some("Reminders".into()), bundle_id: Some("com.apple.reminders".into()), known: true, ..Default::default() },
+            snapshot: false,
+            settings: Default::default(),
+            project_id: None,
+            code: None,
+        }
+    }
+
+    /// The execute path asks `computer_grant_may_cover` before it looks up a
+    /// live grant: irreversible, watch-mode and credential confirmations
+    /// still ask while a grant for the same class is live.
+    #[tokio::test]
+    async fn irreversible_and_watch_mode_still_ask_under_a_live_grant() {
+        let st = app("still-asks").await;
+        live_run(&st, "owner-a", "run-live");
+        let input = json!({ "op": "click", "id": "e1" });
+        let plain = assessment(None, None);
+        let class = crate::task_grants::computer_class("act", &input, &plain.context, None, &plain.step).unwrap();
+        assert_eq!(class.key, "computer.act.click@com.apple.reminders");
+        assert_eq!(class.never, None);
+        crate::task_grants::create_for_run(&st.db, "owner-a", "run-live", "cmp-b3", &class.key, None, "ap_1").unwrap();
+        assert!(crate::task_grants::live_computer_grant(&st.db, "owner-a", "run-live", "cmp-b3", &class.key).is_some());
+
+        assert!(crate::task_grants::computer_grant_may_cover("act", &plain, Some(&class)), "a plain click is covered");
+        let send = assessment(Some(crate::computer_safety::Irreversible::Send), None);
+        assert!(!crate::task_grants::computer_grant_may_cover("act", &send, Some(&class)), "irreversible still asks");
+        let watched = assessment(None, Some("banking"));
+        assert!(!crate::task_grants::computer_grant_may_cover("act", &watched, Some(&class)), "watch mode still asks");
+        assert!(!crate::task_grants::computer_grant_may_cover("use_credential", &plain, Some(&class)), "credentials still ask");
+        let mut monitored = assessment(None, None);
+        monitored.monitor = Some(crate::computer_safety::MonitorAnswer { verdict: "confirm".into(), confidence: None, backend: None, decision_id: None, latency_ms: None });
+        assert!(!crate::task_grants::computer_grant_may_cover("act", &monitored, Some(&class)), "a monitor confirmation still asks");
+
+        // A delete step is a never-granted class (pick P8).
+        let delete = crate::task_grants::computer_class("act", &input, &plain.context, Some(crate::computer_safety::Irreversible::Delete), "click the button \"Delete\" in Reminders").unwrap();
+        assert_eq!(delete.never, Some("delete"));
+        assert!(!crate::task_grants::computer_grant_may_cover("act", &plain, Some(&delete)));
+        let signed = crate::task_grants::computer_class("act", &input, &plain.context, None, "click the button \"Sign\" in Docs").unwrap();
+        assert_eq!(signed.never, Some("sign"));
+        let sign_in = crate::task_grants::computer_class("act", &input, &plain.context, None, "click the button \"Sign in\" in Docs").unwrap();
+        assert_eq!(sign_in.never, None, "sign in is not signing");
+        // Nothing observed: no class, so nothing to grant.
+        assert!(crate::task_grants::computer_class("act", &input, &Default::default(), None, "click").is_none());
+    }
+
+    #[test]
+    fn card_titles_are_server_text() {
+        let ctx = crate::computer_safety::Context { app: Some("Reminders".into()), bundle_id: Some("com.apple.reminders".into()), known: true, ..Default::default() };
+        let delete = crate::task_grants::computer_class("act", &json!({ "op": "click" }), &ctx, Some(crate::computer_safety::Irreversible::Delete), "").unwrap();
+        assert_eq!(batch_title("Ada", Some(&delete), 10, &delete.place), "Ada wants to delete 10 items in Reminders");
+        let click = crate::task_grants::computer_class("act", &json!({ "op": "click" }), &ctx, None, "").unwrap();
+        assert_eq!(batch_title("Ada", Some(&click), 3, "Reminders"), "Ada wants to click 3 items in Reminders");
+        assert_eq!(batch_title("An agent", None, 2, ""), "An agent wants to take 2 actions on this computer");
     }
 }
