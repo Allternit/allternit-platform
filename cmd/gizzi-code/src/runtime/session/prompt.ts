@@ -3312,6 +3312,10 @@ Build the plan incrementally in this file. It is the only file you may edit.
     log.info("command", input)
     const session = await Session.get(input.sessionID)
     const command = await Command.get(input.command)
+    // Usage sharing: built-in names only (init, review); never arguments or plugin names.
+    if (input.command === Command.Default.INIT || input.command === Command.Default.REVIEW) {
+      void import("@/runtime/services/usage/usage").then((m) => m.Usage.command(input.command)).catch(() => {})
+    }
     const agentName = command.agent ?? input.agent ?? (await Agent.defaultAgent())
     // `review security|perf|tests|diff [target]`: a focused preset prompt with
     // the shared findings format; the rest of the arguments is the target.

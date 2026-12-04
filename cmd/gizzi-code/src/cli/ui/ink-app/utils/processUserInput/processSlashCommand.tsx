@@ -330,6 +330,10 @@ export async function processSlashCommand(inputString: string, precedingInputBlo
     isMcp
   } = parsed;
   const sanitizedCommandName = isMcp ? 'mcp' : !builtInCommandNames().has(commandName) ? 'custom' : commandName;
+  // Usage sharing: built-in command NAME only (never args, never custom names).
+  if (!isMcp && builtInCommandNames().has(commandName)) {
+    void import('@/runtime/services/usage/usage').then(m => m.Usage.command(commandName)).catch(() => {});
+  }
 
   // Check if it's a real command before processing
   if (!hasCommand(commandName, context.options.commands)) {
