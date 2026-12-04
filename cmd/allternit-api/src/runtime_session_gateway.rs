@@ -1079,7 +1079,8 @@ fn linked_login(db: &DbHandle, owner: &str, aid: &str) -> Option<String> {
 enum LocalLogin {
     Ready,
     Challenge,
-    WindowOpen,
+    /// The login window is open; carries the gateway's account id for it.
+    WindowOpen(String),
 }
 
 /// Open (or find) the gateway login window on this computer for the account,
@@ -1121,7 +1122,7 @@ async fn local_sign_in(gw: &dyn LocalGateway, db: &DbHandle, owner: &str, facts:
             gw.call(Method::POST, &path, Some(json!({}))).await?;
         }
     }
-    Ok(LocalLogin::WindowOpen)
+    Ok(LocalLogin::WindowOpen(login_id))
 }
 
 /// The session health of the local gateway login (`None`: never signed in here).
@@ -1232,9 +1233,16 @@ pub async fn connect(
         "sign_in" => match local_sign_in(local, db, owner, &facts, &name).await {
             Ok(LocalLogin::Ready) => ready_next(db, tx, owner, id).await,
             Ok(LocalLogin::Challenge) => land(db, owner, id, "LANE_BLOCKED", "the vendor is showing a verification check", None),
-            Ok(LocalLogin::WindowOpen) => {
+            Ok(LocalLogin::WindowOpen(login_id)) => {
+                // Bring the gateway's login window forward (PR #3632). An older gateway answers 404.
+                let shown = match local.call(Method::POST, &format!("v1/accounts/{}/window/show", urlencoding::encode(&login_id)), Some(json!({}))).await {
+                    Ok(_) => "shown",
+                    Err(_) => "not_shown",
+                };
                 let mut out = land_state(db, owner, id, |r| set_state(r, "connecting", Value::Null, Value::Null, Value::Null))?;
                 out["opened"] = json!(if relayed { "finish_on_computer" } else { HOST_THIS_DEVICE });
+                out["window"] = json!(shown);
+                out["gatewayAccountId"] = json!(login_id);
                 Ok(out)
             }
             Err((status, v)) => {
@@ -1267,7 +1275,14 @@ pub async fn connect(
             };
             match health.as_deref() {
                 // An app lane (Grok Bot) has no gateway login: its health is the adapter's.
-                Some("ready" | "degraded") => {}
+                Some("ready" | "degraded") => {
+                    // Signed in: put the login window away (best effort; the viewer covers cloud computers).
+                    if !cloud {
+                        if let Some(login) = linked_login(db, owner, &aid) {
+                            let _ = local.call(Method::POST, &format!("v1/accounts/{}/window/hide", urlencoding::encode(&login)), Some(json!({}))).await;
+                        }
+                    }
+                }
                 None if is_app_lane(&record) => {}
                 Some("challenge_presented") => return land(db, owner, id, "LANE_BLOCKED", "the vendor is showing a verification check", None),
                 _ => return land(db, owner, id, "AUTH_REQUIRED", "not signed in", None),
@@ -1700,7 +1715,11 @@ pub async fn window_frame(
     if facts.account_binding_id.is_none() {
         return Err(needs_connect(&record));
     }
-    if record["windowRev"].is_null() {
+    // The gateway's frame counter restarts at 0 on every start: a fresh start, or an
+    // `after` ahead of the counter (a card's old cursor), reads from 0.
+    let fresh = record["windowRev"].is_null();
+    let after = if fresh || after > record["windowRev"].as_u64().unwrap_or(0) { 0 } else { after };
+    if fresh {
         let path = window_path(db, owner, &record, &facts, "start");
         lane_call(relay, local, auth, &record, &facts, Method::POST, &path, Some(json!({}))).await.map_err(|e| window_failure(id, e))?;
     }
@@ -2427,6 +2446,93 @@ mod tests {
         assert!(get_one(&db, "u1", &id).unwrap()["windowRev"].is_null());
         window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap();
         assert_eq!(lane.calls.lock().unwrap().iter().filter(|c| c.ends_with("/start")).count(), 2);
+    }
+
+    #[tokio::test]
+    async fn runtime_session_gateway_window_frame_counter_resets_after_stop_and_stale_after() {
+        let db = DbHandle::new_memory().unwrap();
+        let id = window_card(&db);
+        let lane = FakeLane::default();
+        let relay = crate::gateway_vendor_host::HttpCloudRelay::from_env();
+        let auth = Auth::from_headers(&HeaderMap::new());
+        lane.frames.lock().unwrap().push_back(jpeg(7, json!({})));
+        window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap();
+        window_stop(&db, &relay, &lane, &auth, "u1", &id).await.unwrap();
+        assert!(get_one(&db, "u1", &id).unwrap()["windowRev"].is_null());
+        // The card still holds after=7; the restarted gateway counts from 0.
+        lane.calls.lock().unwrap().clear();
+        lane.frames.lock().unwrap().push_back(jpeg(1, json!({})));
+        let frame = window_frame(&db, &relay, &lane, &auth, "u1", &id, 7, 0).await.unwrap().unwrap();
+        assert_eq!(frame["rev"], 1);
+        assert_eq!(*lane.calls.lock().unwrap(), ["POST v1/accounts/pab_w/window/start", "GET v1/accounts/pab_w/window/frame?after=0&wait=0"]);
+        assert_eq!(get_one(&db, "u1", &id).unwrap()["windowRev"], 1);
+        // An `after` ahead of the counter reads from 0, with no second start.
+        lane.calls.lock().unwrap().clear();
+        window_frame(&db, &relay, &lane, &auth, "u1", &id, 9, 0).await.unwrap();
+        assert_eq!(*lane.calls.lock().unwrap(), ["GET v1/accounts/pab_w/window/frame?after=0&wait=0"]);
+    }
+
+    /// This computer's gateway for the sign-in window tests: no accounts yet,
+    /// `window/show` answers `show_status`, status says ready.
+    struct SignInGw {
+        calls: std::sync::Mutex<Vec<String>>,
+        show_status: u16,
+    }
+
+    #[async_trait]
+    impl LocalGateway for SignInGw {
+        async fn call(&self, method: Method, path: &str, _body: Option<Value>) -> Result<Value, (u16, Value)> {
+            self.calls.lock().unwrap().push(format!("{method} {path}"));
+            if path.ends_with("/window/show") && self.show_status != 200 {
+                return Err((self.show_status, json!({ "error": "not found" })));
+            }
+            Ok(match (method.as_str(), path) {
+                ("GET", "v1/accounts") => json!([]),
+                ("POST", "v1/accounts") => json!({ "account_id": "gw_1", "session_health": "none" }),
+                ("GET", p) if p.ends_with("/status") => json!({ "session_health": "ready" }),
+                _ => json!({}),
+            })
+        }
+    }
+
+    struct NoTx;
+
+    #[async_trait]
+    impl crate::gateway_runner::AaiTransport for NoTx {
+        async fn call(&self, _owner: &str, _op: &str, _binding: &Value, _input: Value) -> Result<Value, crate::gateway_runner::AaiError> {
+            Err(crate::gateway_runner::AaiError::new("UNSUPPORTED", "not in this test"))
+        }
+    }
+
+    async fn run_connect(db: &DbHandle, gw: &SignInGw, id: &str, action: &str) -> Result<Value, Failure> {
+        let relay = crate::gateway_vendor_host::HttpCloudRelay::from_env();
+        let auth = Auth::from_headers(&HeaderMap::new());
+        let body = ConnectBody { action: action.into(), external_agent_id: None };
+        connect(db, &NoTx, &relay, gw, &auth, "u1", id, false, body).await
+    }
+
+    #[tokio::test]
+    async fn runtime_session_gateway_sign_in_shows_the_window_on_the_login_id_and_check_hides_it() {
+        let db = DbHandle::new_memory().unwrap();
+        let id = window_card(&db);
+        let gw = SignInGw { calls: Default::default(), show_status: 200 };
+        let out = run_connect(&db, &gw, &id, "sign_in").await.unwrap();
+        assert_eq!((out["gatewayAccountId"].as_str(), out["window"].as_str()), (Some("gw_1"), Some("shown")));
+        let calls = gw.calls.lock().unwrap().clone();
+        let login = calls.iter().position(|c| c == "POST v1/accounts").expect("login created");
+        assert_eq!(calls[login + 1..].iter().filter(|c| c.as_str() == "POST v1/accounts/gw_1/window/show").count(), 1, "{calls:?}");
+        // Signed in: the check puts the window away on the same id.
+        let _ = run_connect(&db, &gw, &id, "check").await;
+        assert!(gw.calls.lock().unwrap().iter().any(|c| c == "POST v1/accounts/gw_1/window/hide"));
+    }
+
+    #[tokio::test]
+    async fn runtime_session_gateway_sign_in_still_answers_when_window_show_is_404() {
+        let db = DbHandle::new_memory().unwrap();
+        let id = window_card(&db);
+        let gw = SignInGw { calls: Default::default(), show_status: 404 };
+        let out = run_connect(&db, &gw, &id, "sign_in").await.unwrap();
+        assert_eq!((out["window"].as_str(), out["gatewayAccountId"].as_str(), out["opened"].as_str()), (Some("not_shown"), Some("gw_1"), Some(HOST_THIS_DEVICE)));
     }
 
     #[tokio::test]
