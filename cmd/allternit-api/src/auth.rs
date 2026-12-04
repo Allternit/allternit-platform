@@ -984,6 +984,36 @@ fn extract_internal_service_user(
     })
 }
 
+/// True when a verified Clerk JWT carries a non-empty session id (`sid`):
+/// a person's interactive session. OAuth access tokens have none.
+fn has_clerk_session(claims: &serde_json::Value) -> bool {
+    claims.get("sid").and_then(|v| v.as_str()).is_some_and(|sid| !sid.is_empty())
+}
+
+/// OAuth access tokens are accepted only on the MCP servers (`/mcp/...`:
+/// `/mcp/server`, `/mcp/bots/:id`, `/mcp/runtimes`), which check their
+/// audience and scope. The original path is used when this layer sits on a
+/// nested router.
+fn oauth_token_path_allowed(request: &Request) -> bool {
+    let path = request
+        .extensions()
+        .get::<axum::extract::OriginalUri>()
+        .map(|uri| uri.0.path().to_owned())
+        .unwrap_or_else(|| request.uri().path().to_owned());
+    path.starts_with("/mcp/")
+}
+
+fn oauth_token_refused() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({
+            "error": "oauth_token_mcp_only",
+            "message": "This access token only works on the Allternit MCP servers (/mcp)."
+        })),
+    )
+        .into_response()
+}
+
 /// Auth middleware — verifies Clerk JWT and adds user context to request headers.
 /// In local development, falls back to `x-allternit-user-id` header for testing.
 pub async fn auth_middleware(
@@ -1204,6 +1234,13 @@ pub async fn auth_middleware(
         }
         match verify_token_claims(&state.jwks, &token, &state.auth_config).await {
             Ok(claims) => {
+                // A Clerk JWT with no session id is an OAuth access token
+                // Clerk issued to an outside client (an MCP connector). Its
+                // scope and audience are checked by the MCP servers, so it is
+                // only accepted under `/mcp/`, never on the first-party API.
+                if !has_clerk_session(&claims) && !oauth_token_path_allowed(&request) {
+                    return oauth_token_refused();
+                }
                 let mut user = match user_from_claims(&claims) { Ok(user) => user, Err(e) => return e.into_response() };
                 // Sync only the signed active Clerk organization into the
                 // request and local membership tables.
@@ -1658,5 +1695,67 @@ mod local_trust_tests {
             assert_eq!(status, StatusCode::OK, "{peer} {headers:?}");
             assert_eq!(body, "local-dev-user");
         }
+    }
+}
+
+/// OAuth access tokens (Clerk JWTs with no `sid`) reach only `/mcp/*`.
+/// Driven through the real `auth_middleware`.
+#[cfg(test)]
+mod oauth_scope_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::routing::get;
+    use axum::{Extension, Router};
+    use tower::ServiceExt;
+
+    async fn call(app: &Router, uri: &str, token: &str) -> (StatusCode, serde_json::Value) {
+        let req = axum::http::Request::builder()
+            .uri(uri)
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 64 * 1024).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    #[tokio::test]
+    async fn oauth_access_token_only_reaches_mcp() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = crate::test_helpers::app_state(temp.path()).await;
+        let who = |Extension(user): Extension<AuthUser>| async move { Json(json!({ "user": user.user_id })) };
+        let app = Router::new()
+            .route("/api/v1/runtime-sessions", get(who))
+            .route("/mcp/runtimes", get(who))
+            .layer(axum::middleware::from_fn_with_state(state.clone(), auth_middleware));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let issuer = state.auth_config.clerk_issuer.clone();
+        let oauth = test_clerk_token_with_claims(
+            &state.jwks,
+            json!({ "iss": issuer, "sub": "u1", "azp": "claude-ai", "scope": "runtimes:act", "iat": now, "exp": now + 300 }),
+        )
+        .await;
+        let session = test_clerk_token_with_claims(
+            &state.jwks,
+            json!({ "iss": issuer, "sub": "u1", "sid": "sess_1", "iat": now, "exp": now + 300 }),
+        )
+        .await;
+        // Outside client: refused on the first-party API, accepted on /mcp.
+        let (status, body) = call(&app, "/api/v1/runtime-sessions", &oauth).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("oauth_token_mcp_only")), "{body}");
+        let (status, body) = call(&app, "/mcp/runtimes", &oauth).await;
+        assert_eq!((status, body["user"].as_str()), (StatusCode::OK, Some("u1")), "{body}");
+        // An empty sid is not a session.
+        let empty_sid = test_clerk_token_with_claims(
+            &state.jwks,
+            json!({ "iss": issuer, "sub": "u1", "sid": "", "iat": now, "exp": now + 300 }),
+        )
+        .await;
+        assert_eq!(call(&app, "/api/v1/runtime-sessions", &empty_sid).await.0, StatusCode::FORBIDDEN);
+        // A person's session token works everywhere.
+        let (status, body) = call(&app, "/api/v1/runtime-sessions", &session).await;
+        assert_eq!((status, body["user"].as_str()), (StatusCode::OK, Some("u1")), "{body}");
+        assert_eq!(call(&app, "/mcp/runtimes", &session).await.0, StatusCode::OK);
     }
 }
