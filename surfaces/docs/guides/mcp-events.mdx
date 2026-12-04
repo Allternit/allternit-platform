@@ -145,6 +145,48 @@ A subscription that passes `refreshBefore` without being renewed gets one `termi
 
 `events/unsubscribe` with the same name, arguments and URL ends one subscription. It always answers `{}`.
 
+## Choose how events reach you
+
+Open **Settings › Notifications › Events from apps**. It is the same on Desktop, ai.allternit.com, the phone layout, the m.allternit.com app, the iPhone app and the Android app. Four rows are always there:
+
+| Row | What it covers |
+|---|---|
+| Approval needed | An event rule prepared a task and waits for your answer. |
+| A watch needs you | A watch needs you to sign in again, lapsed, or reached its daily limit. |
+| New events from apps | Any app event that has no row of its own. |
+| Task finished, no app open | A woken chat finished while no Allternit window was open. |
+
+Each row has three choices: **Push** tells you right away, **Digest** sends one summary per window, and **Mute** stays silent. The first two rows and the last one push until you change them. New events from apps goes to the digest.
+
+When an app sends an event and you change how it reaches you, that app gets its own row, named for the event and the app. An app's own row wins over New events from apps.
+
+**Digest window** sets how long Allternit gathers digest events before it sends one summary. The default is 1 hour. The routes behind it are in [Notifications](/api/notifications#app-event-notification-preferences).
+
+## Buttons on the push
+
+- **Approval needed** pushes have **Approve** and **Deny**. Approve needs your phone unlocked (Face ID or your device lock); Deny works from the lock screen.
+- Every other event push has **Open**.
+- A tap opens the chat the event belongs to. If the event has no chat, it opens the Needs you inbox.
+- On Android, these pushes use their own channel, **App events**, so you can set its sound and importance apart from other notifications.
+
+## Rule filters and digests
+
+When you add or edit an automation on the web or Desktop, **Only run when** lets you add up to 8 filters on the event's data. Each filter has a path (for example `issue.owner.name`), an operator (equals, does not equal, contains, is greater than, is less than, exists) and a value. The rule runs only when every filter matches. The rule's **Digest window** (Off, 5 min, 15 min, 1 hour, 6 hours, 24 hours) turns its results into one summary per window. The form shows a preview line before you save.
+
+The iPhone and Android apps have no rules editor. Rules made on the web or Desktop still run and show up there; to add or change a rule, use the web or Desktop app.
+
+## The watching strip
+
+A watch that wakes a chat shows a strip in that chat. When several events started one turn, it reads "Woke this chat 5 min ago · N events in one wake". When a daily limit stops it, the strip shows "Daily limit reached" in plain words and a **Raise limit** button. Raise limit lifts the limit that stopped the watch, then resumes it:
+
+| Limit that stopped it | Default | Raise limit changes |
+|---|---|---|
+| This watch's wakes per day | 20 | This watch's limit |
+| Your wakes per day, across all watches | 60 | Your limit across all watches |
+| Event spend per day | $1.00 | The day's spend limit |
+
+The strip is on every surface, including the iPhone and Android apps.
+
 ## Seeing and ending subscriptions
 
 Owners see every app's subscriptions in **Settings › Connected apps** (Desktop, ai.allternit.com, the phone layout and the m.allternit.com app). Under each approved app it lists the events it gets in plain words, when each was last sent, the last delivery error, and **Stop** for one subscription. See [Connected apps](/guides/connected-apps).
@@ -179,11 +221,12 @@ curl -X DELETE https://api.allternit.com/api/v1/mcp/events/subscriptions/sub_3f2
 | `tail` | The last 3 lines |
 | `lineCount` | Lines seen so far |
 | `lastWokeAt` | When a webhook watch last started a turn in its chat, or `null` |
+| `budgetReached` | Which daily limit last stopped a wake, in plain words, or `null` |
 | `lastWakeError` | Why the last wake started no turn, in plain words (for example `Chat is closed`, `This chat's model can't run on its own (subscription model)`, `Couldn't start: 502 Bad Gateway`), or `null`. The next turn that runs clears it. |
 
 `GET /api/v1/mcp/watches/:id/lines?after=<n>` returns `{ lines: [{ n, at, text }], next }`. Pass `next` as `after` on the next call. Each watch keeps its last 500 lines. A line is `data.line`, else `data.message`, else `data.text`, else the data as compact JSON, cut to 200 characters. Only the watch's owner can read it.
 
-**A webhook watch wakes its chat.** When an event arrives, the watch starts one assistant turn in its chat session. The turn starts from the note `Event <name> from <server>: <line>`, then the watch's standing instruction if you gave one (`instruction` on `POST`). The event text is marked as untrusted data. The turn runs on the chat owner's account and is billed like a normal turn. It uses the chat's own permission mode, and tools still ask for approval. A watch starts at most one turn per minute. Events that arrive during that minute only add lines. If the chat is archived, ended or deleted, the event adds a line and starts no turn. Stop the watch (`DELETE /api/v1/mcp/watches/:id`) to end the turns. Stopping a webhook watch also removes the subscription it created (`events/unsubscribe` at the app, removal at the cloud). A subscription you already had before the watch is kept. Stop works the same after a restart, and for a watch that is lapsed or paused.
+**A watch wakes its chat.** When events arrive, the watch can start one assistant turn in its chat session, through the same pipeline as automation rules: loop guard, filter, triage, a 60 second batch, then a daily budget (20 wakes per watch, 60 per user, $1.00 of spend). A wake carries up to 10 lines, then "and N more". The event text is marked as untrusted data. The turn runs on the chat owner's account, is billed like a normal turn, and its tools always ask for approval whatever the chat's own permission mode is. Vendor bots, terminal bots and chats placed on a computer that cannot set event turns to ask are not woken (`lastWakeError` says why). If the chat is archived, ended or deleted, the event adds a line and starts no turn. A watch that reaches its budget is paused with `stateReason` `budget`, and `budgetReached` says which limit. Limits are editable at `GET/PUT /api/v1/mcp/wake-limits` and `PUT /api/v1/mcp/watches/:id/wake-limit`. See [How an event becomes a wake](/guides/wake-a-bot-from-app-events#how-an-event-becomes-a-wake). Stop the watch (`DELETE /api/v1/mcp/watches/:id`) to end the turns. Stopping a webhook watch also removes the subscription it created (`events/unsubscribe` at the app, removal at the cloud). A subscription you already had before the watch is kept. Stop works the same after a restart, and for a watch that is lapsed or paused.
 
 ### Watch states and restarts
 

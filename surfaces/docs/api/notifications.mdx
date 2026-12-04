@@ -56,6 +56,44 @@ Any subset of the `GET` keys; the rest keep their stored (or default) values. An
 
 No auth: the token is the credential, and it was only sent to that person's devices. Marks an urgent push sent during quiet hours as opened, so it stops repeating ([paging](#paging)). The push worker (`public/allternit-push-sw.js`) calls it with `mode: "no-cors"` when the notification is clicked, or when the push arrives while the app is open in front. Always answers `204`, also for an unknown token.
 
+## App event notification preferences
+
+How each app event reaches its owner. This is separate from the per-type switches above: those cover Allternit's own events, these cover events from apps connected over MCP and the bot wakes they cause. Stored on the runtime, per person. Same auth as the routes above.
+
+### `GET /api/v1/events/notify-prefs`
+
+```json
+{ "items": [{ "key": "github:pr.opened", "mode": "push" }], "digestWindowSeconds": 3600 }
+```
+
+`items` lists the keys the person has set; every other key uses its default. A `key` is `<connectorId>:<event>` for an app event, or a registry name or push key. `mode` is `push` (send each one), `digest` (one summary per window) or `mute`. `digestWindowSeconds` is 3600 until changed.
+
+Defaults: `push` for `mcp_event_approval` (a bot needs your OK), `mcp_watch_attention` (reauth, lapsed, budget), `act.wake.finished` (a woken bot finished), `approval.requested`, `phone.approval.requested`, `subscription.login_needed`, `thread.needs_user` and `agent.message.sent`. `digest` for every other key, including every raw app event. `app_event` is the catch-all key for an app event with no key of its own ("New events from apps" in Settings); an app's own key wins over it. Approve and Deny call `POST /api/v1/mcp/connectors/:connector/events/subscriptions/:subscription_id/runs/:run_id/(approve|deny)`.
+
+### `PUT /api/v1/events/notify-prefs`
+
+```json
+{ "items": [{ "key": "github:pr.opened", "mode": "mute" }], "digestWindowSeconds": 1800 }
+```
+
+Replaces the whole item list in one transaction (send every key you want kept). `digestWindowSeconds` is optional and keeps its value when left out. Answers the same body as `GET`. Everything below answers `422` and stores nothing: more than 500 items, a key that is empty or longer than 200 characters, `digestWindowSeconds` outside 60 to 86400, a mode other than `push`, `digest` or `mute`, and an unknown field.
+
+### Push kinds
+
+Pushes go through the push relay to Web Push, APNs and FCM with the same category and action ids. Data is rebuilt from an allowlist, so nothing else in the event reaches a device.
+
+| `kind` | Data | Category | Actions |
+|---|---|---|---|
+| `mcp_event` | `watch_id`, `connector`, `event`, `line` (160 characters at most) | `MCP_EVENT` | `OPEN` |
+| `mcp_event_approval` | `run_id`, `rule_id`, `connector`, `subscription_id`, `summary` | `MCP_EVENT_APPROVAL` | `APPROVE` (needs device authentication), `DENY` (destructive) |
+| `mcp_watch_attention` | `watch_id`, `reason`: `reauth`, `lapsed` or `budget` (anything else becomes `lapsed`) | `MCP_WATCH` | `OPEN` |
+
+A push with no `watch_id` (or `run_id` for an approval) is refused. `mcp_event` is level normal; the other two are "needs you", so they are sent with high urgency and respect [quiet hours](/guides/notifications#quiet-hours) at that level. The tap target is the chat thread, `/?allternit_thread=<thread_id>&bot=<bot_id>`, or `/?allternit_open=inbox` when the runtime sent no thread. A digest summary is one `mcp_event` push whose line is the summary, cut at 160 characters ("and N more" covers groups that did not fit); digest lines wait in the runtime until the window ends. Own events never push.
+
+### Feed and live streams
+
+A connector event that reaches a subscription shows on the Desktop event feed as `kind: "app_event"` with `connectorId`, `connectorName` and `name`; it stays on that runtime. The event feed and board SSE streams wake on a write to the ledger or the board instead of polling, with a 30 second fallback tick in case a signal is missed.
+
 ## Defaults
 
 | On | Off |
