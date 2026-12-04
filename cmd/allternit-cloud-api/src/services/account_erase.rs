@@ -297,6 +297,8 @@ pub const ERASE: &[(&str, &str)] = &[
     ("mcp_tasks", "split_part(owner_id, '|', 1) = $1"),
     // Kernel approval copies relayed to the owner's phones (migration 171): the owner's own requests.
     ("kernel_approval_relay", OWNER_USER),
+    // Cross-runtime Stop all epochs (migration 175, Agents wall B5).
+    ("computer_stop_epochs", OWNER_USER),
 ];
 
 /// Clears the user from rows that stay: kept records, and work that belongs to

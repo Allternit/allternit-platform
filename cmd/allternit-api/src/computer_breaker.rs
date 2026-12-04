@@ -335,6 +335,85 @@ pub async fn publish_changed(state: &Arc<AppState>, owner: &str) {
     crate::computer_agents::publish(owner, "breaker.changed", json!({ "breaker": breaker }));
 }
 
+// ---------------------------------------------------------------- cloud (plan step B5)
+
+/// The breaker row that remembers the newest cloud stop epoch this runtime
+/// applied (`epoch` = that number, `state` always `closed`, so no gate or
+/// resume ever reads it). Cloud epochs are the owner's, across runtimes
+/// (cloud-api `computer_stop_epochs`); the `owner` row's epoch is this
+/// runtime's own stop-all count.
+pub const CLOUD_SCOPE: &str = "cloud";
+
+/// The cloud route a local Stop all is sent up to (runtime signature).
+pub const CLOUD_STOP_ALL_PATH: &str = "/api/v1/computer-agents/stop-all";
+
+/// Who pressed a local Stop all that the owner's other runtimes must hear.
+/// `cloud` (a stop cloud sent here) never goes back up: no loops.
+pub fn notifies_cloud(actor_kind: &str) -> bool {
+    matches!(actor_kind, "person" | "hotkey" | "driver")
+}
+
+/// Claim cloud epoch `epoch` for `owner`: true when it is newer than the last
+/// one applied (and is now recorded), false when it was already applied.
+/// One statement, so two deliveries of the same epoch (the live forward and
+/// the replay at relay connect) apply it once.
+pub fn claim_cloud_epoch(conn: &Connection, owner: &str, epoch: i64) -> rusqlite::Result<bool> {
+    let at = now();
+    let changed = conn.execute(
+        "INSERT INTO computer_breaker (owner, scope, state, since, epoch, updated_at) VALUES (?1, ?2, 'closed', ?3, ?4, ?3)
+         ON CONFLICT(owner, scope) DO UPDATE SET epoch = excluded.epoch, updated_at = excluded.updated_at
+         WHERE computer_breaker.epoch < excluded.epoch",
+        params![owner, CLOUD_SCOPE, at, epoch],
+    )?;
+    Ok(changed > 0)
+}
+
+/// The request a local Stop all sends up: `(path, headers, body)`, or `None`
+/// when this runtime is not paired, or `owner` is not the account it is paired
+/// as (its signature speaks only for that account).
+pub fn cloud_notify_request(secret: &dyn crate::relay_auth::RelaySecret, owner: &str, reason: &str, source: &str) -> Option<(String, Vec<(String, String)>, Vec<u8>)> {
+    let (token, paired, runtime_id) = (secret.device_token()?, secret.paired_owner()?, secret.runtime_id()?);
+    if paired != owner {
+        return None;
+    }
+    let body = serde_json::to_vec(&json!({ "reason": reason, "source": source })).ok()?;
+    let mut headers: Vec<(String, String)> =
+        crate::relay_auth::signed_headers(&token, &paired, "POST", CLOUD_STOP_ALL_PATH, &body).into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    headers.push((crate::relay_auth::RUNTIME_ID_HEADER.to_string(), runtime_id));
+    Some((CLOUD_STOP_ALL_PATH.to_string(), headers, body))
+}
+
+/// Best effort, off the caller's path: tell cloud-api about a local Stop all
+/// so the owner's other runtimes stop too (plan D6, step 3). Cloud answers
+/// with the epoch it stored; this runtime claims it, so the replay at relay
+/// connect does not apply its own stop again.
+pub fn notify_cloud(state: &Arc<AppState>, owner: &str, reason: &str, source: &str) {
+    let secret = crate::relay_auth::process_secret();
+    let Some((path, headers, body)) = cloud_notify_request(secret.as_ref(), owner, reason, source) else { return };
+    let (db, owner) = (state.db.clone(), owner.to_string());
+    tokio::spawn(async move {
+        let url = format!("{}{path}", crate::phone_sync::cloud_base());
+        let mut req = crate::net_client::client().post(&url).timeout(Duration::from_secs(10)).header("content-type", "application/json");
+        for (k, v) in headers {
+            req = req.header(k, v);
+        }
+        let answer: Result<Value, String> = match req.body(body).send().await {
+            Ok(r) if r.status().is_success() => r.json().await.map_err(|e| e.to_string()),
+            Ok(r) => Err(format!("cloud answered {}", r.status())),
+            Err(e) => Err(e.to_string()),
+        };
+        match answer {
+            Ok(v) => {
+                tracing::info!(stopped = v["stopped"].as_u64(), unreachable = v["unreachable"].as_array().map(Vec::len), "stop all sent to the owner's other computers");
+                if let Some(epoch) = v["epoch"].as_i64() {
+                    let _ = tokio::task::spawn_blocking(move || db.connect().and_then(|c| claim_cloud_epoch(&c, &owner, epoch))).await;
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "stop all not sent to the owner's other computers"),
+        }
+    });
+}
+
 // ---------------------------------------------------------------- pause / resume / trip
 
 /// Who changed the breaker (stored on the event row).

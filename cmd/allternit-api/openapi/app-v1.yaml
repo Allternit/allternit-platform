@@ -1006,6 +1006,15 @@ paths:
         row and an audit row, sends `breaker.changed`. Any of the owner's
         sessions or agents may call it: stopping never acts. `source`
         (`hotkey` | `driver`) labels who pressed it on the event row.
+
+        Cross-runtime (Agents wall B5): a Stop all pressed here by a person,
+        the hotkey or the driver is then sent up to cloud-api
+        (`POST /api/v1/computer-agents/stop-all`, runtime signature), which
+        stops the owner's other online runtimes and stores a stop epoch for
+        the offline ones. cloud-api forwards here with `source: cloud` and
+        its `epoch`; that stop is never sent back up. A cloud epoch is
+        applied once (`applied: false` when it already was); with `before`
+        (sent at relay connect) only runs started before it stop.
       x-base: api
       x-handler: cmd/allternit-api/src/computer_agents.rs stop_all_h
       tags: [Computers]
@@ -1017,7 +1026,9 @@ paths:
               type: object
               properties:
                 reason: { type: string }
-                source: { type: string, enum: [person, hotkey, driver] }
+                source: { type: string, enum: [person, hotkey, driver, cloud] }
+                epoch: { type: integer, description: "source cloud only: the owner's cloud stop epoch." }
+                before: { type: string, format: date-time, description: "source cloud only, at relay connect: stop only runs started before this time." }
       responses:
         "200":
           description: What was stopped.
@@ -1030,6 +1041,8 @@ paths:
                   stopped: { type: integer, description: Number of runs stopped. }
                   run_ids: { type: array, items: { type: string } }
                   epoch: { type: integer, description: The owner's stop epoch after this call. }
+                  cloud_epoch: { type: integer, nullable: true, description: "source cloud: the cloud epoch this call carried." }
+                  applied: { type: boolean, description: "false when a cloud epoch was already applied (nothing stopped)." }
         default: { $ref: "#/components/responses/Error" }
   /computer-agents/breaker:
     get:

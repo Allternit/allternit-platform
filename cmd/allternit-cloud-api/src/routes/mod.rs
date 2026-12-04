@@ -146,6 +146,8 @@ pub mod computers_console;
 pub mod computer_alerts;
 pub mod aci_push;
 pub mod kernel_relay;
+// Agents wall B5: cross-runtime Stop all + the merged agents list.
+pub mod computer_agents;
 pub mod computer_metrics;
 pub mod computers_host;
 pub mod computer_snippets;

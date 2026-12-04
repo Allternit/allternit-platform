@@ -1136,10 +1136,34 @@ pub async fn stop_run(state: &Arc<AppState>, owner: &str, run_id: &str, reason: 
     Ok(Stopped { run_id: run_id.to_string(), status: "stopped".into(), agent: ended })
 }
 
-/// Stop every live run of `owner` (rows and phone runs), bump the stop epoch
-/// (a runtime that was offline stops runs started before it, plan step B5),
+/// Stop every live run of `owner` (rows and phone runs), bump the stop epoch,
 /// write ONE `stop_all` event row and one audit row, send `breaker.changed`.
 pub async fn stop_all(state: &Arc<AppState>, owner: &str, reason: Option<&str>, by: &crate::computer_breaker::Actor) -> Result<StoppedAll, StopError> {
+    stop_all_started_before(state, owner, reason, by, None).await
+}
+
+/// True when a run that started at `started_at` is covered by a stop cut at
+/// `cutoff`: no cutoff covers every run, and a start time that can't be read
+/// is covered too (a safety stop errs toward stopping).
+pub fn started_before(started_at: &str, cutoff: Option<chrono::DateTime<chrono::Utc>>) -> bool {
+    match (cutoff, chrono::DateTime::parse_from_rfc3339(started_at)) {
+        (None, _) => true,
+        (Some(cut), Ok(t)) => t.with_timezone(&chrono::Utc) < cut,
+        (Some(_), Err(_)) => true,
+    }
+}
+
+/// [`stop_all`], limited to the runs started before `cutoff` (plan step B5:
+/// a cloud stop epoch this runtime missed while offline, applied at relay
+/// connect, never touches a run started after the epoch). Phone runs with no
+/// row carry no start time and are stopped either way.
+pub async fn stop_all_started_before(
+    state: &Arc<AppState>,
+    owner: &str,
+    reason: Option<&str>,
+    by: &crate::computer_breaker::Actor,
+    cutoff: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<StoppedAll, StopError> {
     let reason = reason.map(str::trim).filter(|r| !r.is_empty()).unwrap_or("stop_all").chars().take(LINK_MAX).collect::<String>();
     let (db, o) = (state.db.clone(), owner.to_string());
     let live: Vec<AgentRun> = tokio::task::spawn_blocking(move || -> rusqlite::Result<Vec<AgentRun>> {
@@ -1151,6 +1175,7 @@ pub async fn stop_all(state: &Arc<AppState>, owner: &str, reason: Option<&str>, 
     .await
     .map_err(|e| StopError::Db(e.to_string()))?
     .map_err(|e| StopError::Db(e.to_string()))?;
+    let live: Vec<AgentRun> = live.into_iter().filter(|r| started_before(&r.started_at, cutoff)).collect();
 
     let mut run_ids = Vec::new();
     for run in &live {
@@ -1372,13 +1397,31 @@ struct StopAllBody {
     #[serde(default)]
     reason: Option<String>,
     /// hotkey | driver | person (default by caller): who pressed Stop all.
+    /// `cloud`: cloud-api forwarding the owner's Stop all from another
+    /// runtime or a phone (plan step B5); never sent back up.
     #[serde(default)]
     source: Option<String>,
+    /// With `source: cloud`: the owner's cloud stop epoch. Applied once.
+    #[serde(default)]
+    epoch: Option<i64>,
+    /// With `source: cloud`, at relay connect: the epoch's time. Only runs
+    /// started before it are stopped.
+    #[serde(default)]
+    before: Option<String>,
 }
 
-/// `POST /computer-agents/stop-all {reason}`: `{stopped, run_ids, epoch}`.
-/// Instant, no confirm (pick P5). Any of the owner's sessions or agents may
-/// call it: stopping never acts.
+/// `POST /computer-agents/stop-all {reason, source?, epoch?, before?}`:
+/// `{stopped, run_ids, epoch}`. Instant, no confirm (pick P5). Any of the
+/// owner's sessions or agents may call it: stopping never acts.
+///
+/// Cross-runtime (plan step B5, D6): a Stop all pressed here by a person, the
+/// hotkey or the driver is then sent up to cloud-api
+/// ([`crate::computer_breaker::notify_cloud`]), which stops the owner's other
+/// runtimes. A stop cloud forwards here (`source: "cloud"`) is never sent
+/// back up, so a stop cannot loop. Its `epoch` is applied once
+/// ([`crate::computer_breaker::claim_cloud_epoch`]): an epoch already applied
+/// answers `{stopped: 0, applied: false}`; with `before` (the replay at relay
+/// connect) only the runs started before it stop.
 async fn stop_all_h(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
@@ -1388,11 +1431,40 @@ async fn stop_all_h(
 ) -> Response {
     let body = body.map(|Json(b)| b).unwrap_or_default();
     let mut actor = crate::computer_breaker::actor_for(&headers, credential.is_some(), &user);
-    if let Some(src) = body.source.as_deref().filter(|s| matches!(*s, "hotkey" | "driver")) {
+    if let Some(src) = body.source.as_deref().filter(|s| matches!(*s, "hotkey" | "driver" | "cloud")) {
         actor.kind = src.to_string();
     }
-    match stop_all(&state, &user.user_id, body.reason.as_deref(), &actor).await {
-        Ok(all) => Json(json!({ "stopped": all.run_ids.len(), "run_ids": all.run_ids, "epoch": all.epoch })).into_response(),
+    let from_cloud = actor.kind == "cloud";
+    let mut cutoff = None;
+    if from_cloud {
+        if let Some(epoch) = body.epoch.filter(|e| *e > 0) {
+            let (db, owner) = (state.db.clone(), user.user_id.clone());
+            let claimed = tokio::task::spawn_blocking(move || -> rusqlite::Result<(bool, i64)> {
+                let conn = db.connect()?;
+                let fresh = crate::computer_breaker::claim_cloud_epoch(&conn, &owner, epoch)?;
+                let local: i64 = conn
+                    .query_row("SELECT epoch FROM computer_breaker WHERE owner = ?1 AND scope = 'owner'", params![owner], |r| r.get(0))
+                    .optional()?
+                    .unwrap_or(0);
+                Ok((fresh, local))
+            })
+            .await;
+            match claimed {
+                Ok(Ok((true, _))) => {}
+                Ok(Ok((false, local))) => return Json(json!({ "stopped": 0, "run_ids": [], "epoch": local, "cloud_epoch": epoch, "applied": false })).into_response(),
+                _ => return db_error(),
+            }
+        }
+        cutoff = body.before.as_deref().and_then(|b| chrono::DateTime::parse_from_rfc3339(b).ok()).map(|t| t.with_timezone(&chrono::Utc));
+    }
+    match stop_all_started_before(&state, &user.user_id, body.reason.as_deref(), &actor, cutoff).await {
+        Ok(all) => {
+            if !from_cloud && crate::computer_breaker::notifies_cloud(&actor.kind) {
+                let reason = body.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()).unwrap_or("stop_all").chars().take(LINK_MAX).collect::<String>();
+                crate::computer_breaker::notify_cloud(&state, &user.user_id, &reason, &actor.kind);
+            }
+            Json(json!({ "stopped": all.run_ids.len(), "run_ids": all.run_ids, "epoch": all.epoch, "cloud_epoch": body.epoch.filter(|_| from_cloud), "applied": true })).into_response()
+        }
         Err(_) => db_error(),
     }
 }
@@ -1680,5 +1752,83 @@ mod computer_agents_tests {
         assert_eq!(get_run(&conn, "user-a", "par-2:s1").unwrap().unwrap().status, "stopped");
         kid.finished(Ok(&json!({ "status": "stopped", "actions": 0 }))).await;
         assert_eq!(get_run(&conn, "user-a", "par-2:s1").unwrap().unwrap().status, "stopped");
+    }
+
+    // ------------------------------------------------ plan step B5: cloud stop epochs
+
+    /// A live run row of `owner` that started at `started_at`.
+    fn live_at(st: &Arc<AppState>, owner: &str, run_id: &str, started_at: &str) {
+        let mut conn = st.db.connect().unwrap();
+        let rec = StepRecord { run_id: run_id.into(), owner: owner.into(), target: "cloud".into(), ..Default::default() };
+        record_step(&mut conn, &rec).unwrap();
+        conn.execute("UPDATE computer_agent_runs SET started_at = ?1 WHERE run_id = ?2", params![started_at, run_id]).unwrap();
+    }
+
+    async fn stop_all_json(st: &Arc<AppState>, owner: &str, body: Value) -> Value {
+        let body: StopAllBody = serde_json::from_value(body).unwrap();
+        let res = stop_all_h(State(st.clone()), Extension(user(owner)), None, HeaderMap::new(), Some(Json(body))).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap()
+    }
+
+    /// The replay at relay connect: a cloud epoch this runtime missed stops
+    /// the runs started before the epoch's time, never one started after it,
+    /// and the same epoch is applied once (a second delivery is a no-op).
+    #[tokio::test]
+    async fn computer_agents_cloud_epoch_spares_runs_started_after() {
+        let st = setup("cloud-epoch").await;
+        live_at(&st, "own-c", "before-epoch", "2026-12-04T10:00:00.000Z");
+        live_at(&st, "own-c", "after-epoch", "2026-12-04T10:05:00.000Z");
+        live_at(&st, "someone-else", "theirs", "2026-12-04T09:00:00.000Z");
+
+        let out = stop_all_json(&st, "own-c", json!({ "source": "cloud", "epoch": 4, "before": "2026-12-04T10:01:00.000Z", "reason": "Stop all" })).await;
+        assert_eq!(out["run_ids"], json!(["before-epoch"]));
+        assert_eq!(out["applied"], true);
+        let conn = st.db.connect().unwrap();
+        assert_eq!(get_run(&conn, "own-c", "before-epoch").unwrap().unwrap().status, "stopped");
+        assert_eq!(get_run(&conn, "own-c", "after-epoch").unwrap().unwrap().status, "working");
+        assert_eq!(get_run(&conn, "someone-else", "theirs").unwrap().unwrap().status, "working");
+
+        // Delivered again (live forward and replay both arrived): nothing more stops.
+        let again = stop_all_json(&st, "own-c", json!({ "source": "cloud", "epoch": 4 })).await;
+        assert_eq!((again["applied"].as_bool(), again["stopped"].as_u64()), (Some(false), Some(0)));
+        assert_eq!(get_run(&conn, "own-c", "after-epoch").unwrap().unwrap().status, "working");
+        // An older epoch is not applied either; a newer one with no `before` stops everything left.
+        assert_eq!(stop_all_json(&st, "own-c", json!({ "source": "cloud", "epoch": 3 })).await["applied"], false);
+        let newer = stop_all_json(&st, "own-c", json!({ "source": "cloud", "epoch": 5 })).await;
+        assert_eq!(newer["run_ids"], json!(["after-epoch"]));
+        // The cloud row never shows as an open breaker.
+        let b = crate::computer_breaker::state_json(&conn, "own-c").unwrap();
+        assert_eq!((b["state"].as_str(), b["scopes"].as_array().map(Vec::len)), (Some("closed"), Some(0)));
+    }
+
+    /// A stop that came from cloud is never sent back up (no loop); a person's,
+    /// the hotkey's and the driver's are. The request is signed as the paired
+    /// owner only, with this runtime's id, and cloud can verify it.
+    #[test]
+    fn computer_agents_cloud_notify_is_signed_and_never_loops() {
+        use crate::computer_breaker::{cloud_notify_request, notifies_cloud, CLOUD_STOP_ALL_PATH};
+        assert!(notifies_cloud("person") && notifies_cloud("hotkey") && notifies_cloud("driver"));
+        assert!(!notifies_cloud("cloud") && !notifies_cloud("agent"));
+
+        struct Paired(Option<&'static str>);
+        impl crate::relay_auth::RelaySecret for Paired {
+            fn device_token(&self) -> Option<String> { Some("tok-b5".into()) }
+            fn paired_owner(&self) -> Option<String> { Some("user-a".into()) }
+            fn runtime_id(&self) -> Option<String> { self.0.map(str::to_string) }
+        }
+        assert!(cloud_notify_request(&Paired(None), "user-a", "Stop all", "hotkey").is_none(), "no runtime id: cloud can't find the key");
+        assert!(cloud_notify_request(&Paired(Some("rt-1")), "user-b", "Stop all", "hotkey").is_none(), "another account is not this runtime's to speak for");
+        let (path, headers, body) = cloud_notify_request(&Paired(Some("rt-1")), "user-a", "Stop all", "hotkey").unwrap();
+        assert_eq!(path, CLOUD_STOP_ALL_PATH);
+        let sent: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((sent["source"].as_str(), sent["reason"].as_str()), (Some("hotkey"), Some("Stop all")));
+        let mut h = HeaderMap::new();
+        for (k, v) in &headers {
+            h.insert(axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(), v.parse().unwrap());
+        }
+        assert_eq!(h.get(crate::relay_auth::RUNTIME_ID_HEADER).unwrap(), "rt-1");
+        let secret = crate::relay_auth::StaticRelaySecret { token: "tok-b5".into(), owner: "user-a".into() };
+        assert_eq!(crate::relay_auth::verify_relay(&secret, &h, "POST", CLOUD_STOP_ALL_PATH, &body, crate::relay_auth::unix_now()).unwrap(), "user-a");
     }
 }
