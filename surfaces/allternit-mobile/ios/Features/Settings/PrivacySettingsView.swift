@@ -6,6 +6,8 @@ import SwiftUI
 struct PrivacySettingsView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var appLock = AppLockStore.shared
+    @ObservedObject private var usagePrefs = UsagePrefsStore.shared
+    @State private var prefsFailed = false
     @Environment(\.openURL) private var openURL
     @State private var isArchiveConfirmPresented = false
     @State private var isDeleteConfirmPresented = false
@@ -64,6 +66,21 @@ struct PrivacySettingsView: View {
             }
 
             Section {
+                usageToggle(.shareUsage, "Share usage to improve Allternit",
+                            "Sends which features you use, never what you write.", id: "privacyShareUsage")
+                usageToggle(.tipsEmail, "Tips by email",
+                            "Occasional emails with bots and guides for how you use Allternit.", id: "privacyTipsEmail")
+                usageToggle(.newsletter, "Monthly product update",
+                            "One short email a month on what's new. Off until you turn it on.", id: "privacyNewsletter")
+            } header: {
+                Text("Usage and email")
+            } footer: {
+                if prefsFailed {
+                    Text("Couldn't save that. Your choice was put back.").foregroundColor(Theme.statusError)
+                }
+            }
+
+            Section {
                 NavigationLink {
                     ConnectedAppsView()
                 } label: {
@@ -109,6 +126,7 @@ struct PrivacySettingsView: View {
         }
         .navigationTitle("Privacy")
         .navigationBarTitleDisplayMode(.inline)
+        .task { await usagePrefs.refresh(force: true) }
         .confirmationDialog("Archive all chats?", isPresented: $isArchiveConfirmPresented, titleVisibility: .visible) {
             Button("Archive All Chats") { Task { await archiveAllChats() } }
             Button("Cancel", role: .cancel) {}
@@ -124,6 +142,23 @@ struct PrivacySettingsView: View {
         .alert(item: $bulkAlert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
         }
+    }
+
+    private func usageToggle(_ key: UsagePrefsStore.Key, _ title: String, _ detail: String, id: String) -> some View {
+        Toggle(isOn: Binding(
+            get: { usagePrefs.value(key) },
+            set: { on in
+                prefsFailed = false
+                Task { prefsFailed = !(await usagePrefs.update(key, to: on)) }
+            }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline).foregroundColor(Color("TextPrimary"))
+                Text(detail).font(.caption).foregroundColor(Color("TextSecondary"))
+            }
+        }
+        .tint(Color("AccentPrimary"))
+        .accessibilityIdentifier(id)
     }
 
     // MARK: - Bulk chat operations

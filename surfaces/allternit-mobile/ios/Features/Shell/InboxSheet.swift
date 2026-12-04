@@ -38,6 +38,7 @@ final class InboxStore: ObservableObject {
     func resolveKernel(_ approval: KernelApproval, approve: Bool) async -> String? {
         do {
             try await client.resolveKernel(approval, approve: approve)
+            ProductActivity.track("approval.answered", ["decision": approve ? "approve" : "deny"])
             kernelItems.removeAll { $0.id == approval.id }
             return nil
         } catch is CancellationError {

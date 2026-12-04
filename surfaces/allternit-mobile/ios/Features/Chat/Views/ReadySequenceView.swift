@@ -73,6 +73,7 @@ final class ReadySequenceModel: ObservableObject {
         },
         resolve: @escaping (String, Bool) async throws -> Void = { id, approve in
             try await InboxClient.shared.resolveKernelRequest(id, approve: approve)
+            ProductActivity.track("approval.answered", ["decision": approve ? "approve" : "deny"])
         },
         snooze: @escaping (String) async throws -> Void = { try await InboxClient.shared.snooze($0) },
         dismiss: @escaping (String) async throws -> Void = { try await InboxClient.shared.dismiss($0) }
