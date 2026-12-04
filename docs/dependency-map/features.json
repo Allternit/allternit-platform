@@ -1016,9 +1016,16 @@
         "allternit/cmd/allternit-cloud-api/src/routes/platform_v1/events.rs",
         "allternit/cmd/allternit-api/src/agent_session_routes.rs",
         "allternit/cmd/allternit-api/src/mcp_event_automations.rs",
+        "allternit/cmd/allternit-api/src/event_notify_prefs.rs",
+        "allternit/cmd/allternit-api/src/ledger_signal.rs",
         "allternit/cmd/allternit-api/src/runtime_events.rs",
+        "allternit/cmd/allternit-api/src/webhook_subscription_routes.rs",
         "allternit-ai/src/lib/app-screens",
-        "allternit-ai/src/components/app-screens"
+        "allternit-ai/src/components/app-screens",
+        "allternit-ai/src/views/settings/NotificationsPanel.tsx",
+        "allternit-ai/src/components/chat/WatchingStrip.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features",
+        "allternit/surfaces/allternit-mobile/android/feature/push"
       ],
       "decisions": [
         {
@@ -1048,6 +1055,10 @@
         {
           "on": "2026-11-04",
           "note": "Eoj picked all three deep-experience steps: host vendors' own MCP Apps UI, chat cards drawn from the screen catalog, and search/detail/compose/overview views for the top 50-100 apps."
+        },
+        {
+          "on": "2026-12-04",
+          "note": "Wave 3 UI: Settings > Notifications > Events from apps (Push/Digest/Mute per row, digest window), Approve/Deny/Open push buttons with an Android App events channel, rule filters (up to 8) and digest window on web and Desktop only, watching strip with Raise limit (defaults 20 per watch, 60 per user, $1.00 per day). ai #1640 #1641, platform #3655 #3661 #3675-#3678."
         }
       ],
       "evidence": [
