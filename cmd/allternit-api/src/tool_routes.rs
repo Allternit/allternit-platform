@@ -359,6 +359,7 @@ async fn deny_tool_execution(
 const NATIVE_TOOLS: &[&str] = &[
     "shell.exec", "shell.eval", "bash", "code_execution", "file.read", "file.write", "file.list", "file.exists",
     "file.remove", "system.info", "system.env", "http.get", "http.post", "document_to_markdown", "url_to_markdown",
+    "list_tasks", "claim_task", "move_task", "comment", "attach_file", "read_file", "tag_bot", "report_result",
     "time.now", "echo", "api_capture_record", "api_capture_stop", "api_capture_replay", "computer_screenshot",
     "computer_mouse", "computer_keyboard", "computer_shell", "computer_file_read", "computer_file_write",
     "computer_create", "computer_list", "computer_start", "computer_stop", "computer_resize", "computer_clone",
@@ -478,6 +479,9 @@ async fn execute_tool_unredacted(
         // ── Markdown Conversion (office engine) ──────────────────────────────
         "document_to_markdown" => document_to_markdown(state, request, user_id).await,
         "url_to_markdown" => url_to_markdown(state, request).await,
+
+        // ── Team board (vendor bot cards step 11) ────────────────────────────
+        board if crate::mcp_board_tools::is_tool(board) => crate::mcp_board_tools::call_for_owner(state, user_id, board, &request.args).await,
 
         // ── Time ─────────────────────────────────────────────────────────────
         "time.now" => time_now(request).await,
@@ -1267,6 +1271,15 @@ const MAX_TOOL_MARKDOWN_CHARS: usize = 30_000;
 /// (`mcp_server_routes.rs`), and the agents-v1 deferred-tool listing
 /// (`agents_v1_routes.rs`) so every surface advertises the same
 /// name/description/schema.
+/// The eight Team board tools in this registry's shape (`id`, `name`,
+/// `description`, `parameters`), from `mcp_board_tools::descriptors`.
+pub(crate) fn board_tool_entries() -> Vec<Value> {
+    crate::mcp_board_tools::descriptors()
+        .into_iter()
+        .map(|t| json!({ "id": t["name"], "name": t["title"], "description": t["description"], "parameters": t["inputSchema"] }))
+        .collect()
+}
+
 pub(crate) fn markdown_builtin_tools() -> Vec<Value> {
     vec![
         json!({
@@ -1852,6 +1865,7 @@ async fn list_tools() -> impl IntoResponse {
             "parameters": tool.get("parameters").cloned().unwrap_or(json!({})),
         }));
     }
+    tools.extend(board_tool_entries());
     let total = tools.len();
     Json(json!({
         "tools": tools,

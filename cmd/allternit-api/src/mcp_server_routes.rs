@@ -363,6 +363,7 @@ async fn tool_catalog(state: &AppState) -> Vec<Value> {
     }
 
     tools.extend(aai_tool_descriptors());
+    tools.extend(board_tool_descriptors());
 
     // Attached MCP servers from the dispatcher registry.
     for remote in state.mcp_dispatcher.list_tools().await {
@@ -740,6 +741,12 @@ async fn dispatch_method(
 
 fn is_aai_tool(name: &str) -> bool {
     matches!(name, "agents_list" | "agent_send" | "thread_events" | "approvals_list" | "approval_respond")
+}
+
+/// The Team board tools runtime sessions get (the same eight as every bot).
+/// Their calls go through `execute_tool_internal` (authority check first).
+pub(crate) fn board_tool_descriptors() -> Vec<Value> {
+    crate::mcp_board_tools::descriptors()
 }
 
 /// AAI as MCP tools, scoped to the authenticated user. MCP callers are not

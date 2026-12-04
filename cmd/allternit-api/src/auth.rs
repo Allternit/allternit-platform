@@ -155,6 +155,43 @@ pub struct AuthUser {
 #[derive(Clone, Debug)]
 pub(crate) struct InteractiveOwner;
 
+/// A verified Clerk JWT with no session id (`sid`): an OAuth access token
+/// Clerk issued to an outside client (an MCP connector such as claude.ai).
+/// Inserted next to `AuthUser` by `auth_middleware`, so routes that run or
+/// type into agents on the user's computer can refuse it: those clients go
+/// through the scoped, approval-gated `/mcp/*` servers instead.
+#[derive(Clone, Debug)]
+pub(crate) struct OAuthAccessToken {
+    /// OAuth client id (`azp`, `client_id` or `cid`), `oauth-client` if none.
+    pub client: String,
+    /// Granted scopes (`scope` string or `scp` array).
+    pub scopes: Vec<String>,
+}
+
+impl OAuthAccessToken {
+    pub(crate) fn from_claims(claims: &serde_json::Value) -> Self {
+        let client = ["azp", "client_id", "cid"]
+            .iter()
+            .find_map(|k| claims.get(*k).and_then(|v| v.as_str()))
+            .filter(|c| !c.is_empty())
+            .unwrap_or("oauth-client")
+            .to_string();
+        let scopes = match (claims.get("scope"), claims.get("scp")) {
+            (Some(serde_json::Value::String(s)), _) => s.split_whitespace().map(str::to_owned).collect(),
+            (_, Some(serde_json::Value::Array(a))) => a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
+            _ => Vec::new(),
+        };
+        Self { client, scopes }
+    }
+}
+
+/// 403 for an [`OAuthAccessToken`] on a route outside clients may not call
+/// directly.
+pub(crate) fn oauth_client_refused(token: &OAuthAccessToken, error: &str, message: &str) -> Response {
+    warn!(client = %token.client, scopes = ?token.scopes, code = %error, "OAuth access token refused on a first-party route");
+    (StatusCode::FORBIDDEN, Json(json!({ "error": error, "message": message }))).into_response()
+}
+
 /// Build a default local user for dev/test mode.
 fn local_dev_user(tenant_id: Option<String>) -> AuthUser {
     AuthUser {
@@ -1221,6 +1258,10 @@ pub async fn auth_middleware(
                 // and worker credentials must never count as human approval.
                 if claims.get("sid").and_then(|v| v.as_str()).is_some_and(|sid| !sid.is_empty()) {
                     request.extensions_mut().insert(InteractiveOwner);
+                } else {
+                    // No session id: an OAuth access token from an outside
+                    // client. Marked so computer-acting routes can refuse it.
+                    request.extensions_mut().insert(OAuthAccessToken::from_claims(&claims));
                 }
                 // Also attach to extensions for any middleware that needs it
                 request.extensions_mut().insert(user);
