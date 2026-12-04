@@ -147,6 +147,10 @@ enum DeepLink: Equatable, Sendable {
         if query["allternit_open"] == "handoff" {
             return .handoff
         }
+        // MCP event pushes with no thread (platform #3661): the Needs-you inbox.
+        if query["allternit_open"] == "inbox" {
+            return .inbox
+        }
         if let session = query["session"] {
             return .session(session)
         }
