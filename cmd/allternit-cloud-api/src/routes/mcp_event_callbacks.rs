@@ -33,8 +33,9 @@
 //! | signature missing / wrong / timestamp older than 5 min | 401 |
 //! | not JSON | 400 |
 //! | `{"type":"verification","challenge":c}` | 200 `{"challenge":c}` |
-//! | an eventId (or `webhook-id`) already accepted | 200 `{"status":"duplicate"}` |
-//! | queue for this subscription full (1000) | 429 |
+//! | an eventId (or `webhook-id`) already accepted | 200 `{"status":"duplicate"}` (checked before the limits, so a retry on a full queue still gets 2xx) |
+//! | more than [`RATE_LIMIT_PER_MINUTE`] new events in the last minute for this subscription | 429 `rate_limited` + `Retry-After` |
+//! | queue for this subscription full (1000) | 429 `queue_full` |
 //! | event or `terminated` envelope | queued, 200 `{"status":"accepted"}` |
 //!
 //! Queued items reach the runtime in order over the channels relay queue
@@ -68,6 +69,8 @@ pub const CALLBACK_PREFIX: &str = "/mcp/events/callback";
 pub const RUNTIME_PREFIX: &str = "/api/v1/runtime/mcp-event-subscriptions";
 /// After a rotation the previous secret keeps verifying this long.
 pub const ROTATION_GRACE: ChronoDuration = ChronoDuration::hours(1);
+/// New (non-duplicate) events accepted per subscription per rolling minute.
+pub const RATE_LIMIT_PER_MINUTE: i64 = 120;
 
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
@@ -260,6 +263,7 @@ pub enum Received {
     BadRequest,
     Challenge(String),
     Duplicate,
+    RateLimited,
     Full,
     /// Queued on this route.
     Accepted { route_id: String },
@@ -274,6 +278,11 @@ impl IntoResponse for Received {
             Received::BadRequest => json_error(StatusCode::BAD_REQUEST, "invalid_body"),
             Received::Challenge(c) => Json(json!({ "challenge": c })).into_response(),
             Received::Duplicate => Json(json!({ "status": "duplicate" })).into_response(),
+            Received::RateLimited => {
+                let mut r = json_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+                r.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from_static("60"));
+                r
+            }
             Received::Full => json_error(StatusCode::TOO_MANY_REQUESTS, "queue_full"),
             Received::Accepted { .. } => Json(json!({ "status": "accepted" })).into_response(),
         }
@@ -352,6 +361,25 @@ pub async fn receive(state: &ApiState, key: &str, headers: &HeaderMap, body: &[u
         if event.get("timestamp").and_then(Value::as_str).is_none_or(|at|DateTime::parse_from_rfc3339(at).is_err()) || event.get("data").is_none() {return Ok(Received::BadRequest)}
         id.to_string()
     };
+    // Duplicates first: a retry of an event we already hold must get 2xx even when the
+    // queue is full or the subscription is over its rate (the server would otherwise retry forever).
+    let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM mcp_event_client_seen WHERE subscription_key = $1 AND event_id = $2)")
+        .bind(key)
+        .bind(&event_id)
+        .fetch_one(db)
+        .await?;
+    if seen {
+        return Ok(Received::Duplicate);
+    }
+    let recent: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM mcp_event_client_seen WHERE subscription_key = $1 AND seen_at > now() - interval '1 minute'",
+    )
+    .bind(key)
+    .fetch_one(db)
+    .await?;
+    if recent >= RATE_LIMIT_PER_MINUTE {
+        return Ok(Received::RateLimited);
+    }
     if channel_inbound::route_is_full(db, &route_id).await? {
         return Ok(Received::Full);
     }
@@ -636,6 +664,49 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(shown, 0);
+    }
+
+    #[tokio::test]
+    async fn duplicate_on_a_full_queue_still_gets_2xx() {
+        let state = state().await;
+        let key = key();
+        put(&state, RT, &key, &secret(1)).await;
+        let Received::Accepted { route_id } = deliver(&state, &key, &secret(1), "evt_1", &event("evt_1")).await else { panic!("accepted") };
+        for _ in 0..1000 {
+            sqlx::query("INSERT INTO channel_inbound_queue (route_id, method, query, headers, body) VALUES ($1, 'POST', '', '{}'::jsonb, '')")
+                .bind(&route_id)
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+        assert_eq!(deliver(&state, &key, &secret(1), "evt_1", &event("evt_1")).await, Received::Duplicate);
+        assert_eq!(Received::Duplicate.into_response().status(), StatusCode::OK);
+        // A new event on the same full queue is still refused.
+        assert_eq!(deliver(&state, &key, &secret(1), "evt_2", &event("evt_2")).await, Received::Full);
+    }
+
+    #[tokio::test]
+    async fn over_the_rate_limit_answers_429_and_duplicates_still_pass() {
+        let state = state().await;
+        let key = key();
+        put(&state, RT, &key, &secret(1)).await;
+        sqlx::query("INSERT INTO mcp_event_client_seen (subscription_key, event_id) SELECT $1, 'old_' || g FROM generate_series(1, $2) g")
+            .bind(&key)
+            .bind(RATE_LIMIT_PER_MINUTE)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(deliver(&state, &key, &secret(1), "evt_new", &event("evt_new")).await, Received::RateLimited);
+        let res = Received::RateLimited.into_response();
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(res.headers().contains_key(axum::http::header::RETRY_AFTER));
+        // A replay of an accepted event is still a 2xx, and nothing was queued.
+        assert_eq!(deliver(&state, &key, &secret(1), "old_1", &event("old_1")).await, Received::Duplicate);
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM channel_inbound_queue").fetch_one(&state.db).await.unwrap();
+        assert_eq!(n, 0);
+        // Rows older than a minute no longer count.
+        sqlx::query("UPDATE mcp_event_client_seen SET seen_at = now() - interval '2 minutes'").execute(&state.db).await.unwrap();
+        assert!(matches!(deliver(&state, &key, &secret(1), "evt_new", &event("evt_new")).await, Received::Accepted { .. }));
     }
 
     #[test]
