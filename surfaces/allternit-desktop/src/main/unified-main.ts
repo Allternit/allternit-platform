@@ -44,6 +44,7 @@ import { INACTIVE_GAME_OVERLAY, startHudGameOverlayWatch } from './hud-game-over
 import { enumerateWindowsFrontToBack, enumerationFailed } from './window-below.js';
 import { installAgentCursorWindow } from './agent-cursor-window.js';
 import { installAgentAttention } from './agent-attention-ipc.js';
+import { installVendorCard } from './vendor-card-ipc.js';
 import { startPetHookServer, type PetHookServer } from './pet-hook-server.js';
 import { isPairingLink, pairingCodeFromUrl } from './pairing-link.js';
 import { isModelLink, modelLinkTarget } from './model-link.js';
@@ -1021,6 +1022,12 @@ const agentAttention = installAgentAttention({
   },
   sendToExtension: (message) => sendToExtension(message),
   broadcast: (channel, payload) => broadcastToMainWindows(channel, payload),
+  isAppSender: (event) => BrowserWindow.fromWebContents(event.sender) === mainWindow,
+});
+
+// Vendor bot card: native consent before "Reopen app", and the lane sign-in window.
+installVendorCard({
+  mainWindow: () => mainWindow,
   isAppSender: (event) => BrowserWindow.fromWebContents(event.sender) === mainWindow,
 });
 
