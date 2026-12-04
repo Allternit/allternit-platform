@@ -201,7 +201,20 @@ Event rules, watches and webhooks also show in **Automation Tasks**, beside rout
 Add rules and webhooks from the Catalog. A webhook that was deleted shows "This webhook no longer exists."
 
 <Note>
-iPhone and Android (to confirm in the native pass): an **Events** row sits at the top of **Settings › MCP servers**. It opens the list of what you watch, plus the templates with **Use**. Event and webhook rows appear in Automation tasks. This text is written from the plan, and a later pass checks it against the shipped apps.
+On the iPhone and Android apps, an **Events** row sits at the top of **Settings › MCP servers**. It shows a one-line summary ("2 watching · 1 needs sign-in") and opens the Events list:
+
+- What wakes a bot and what you watch, each with **Stop**, **Sign in again** when sign-in has lapsed, and **History** for a watch.
+- The templates, **A://TERNIT OFFICIAL** first and **Community** after, each with **Use template**. A template whose app is not connected shows **Connect GitHub** (or the app's name) and opens the app connection screen. On Android that is the **Apps & Extensions** list.
+
+**Automation tasks** has an **Events** tab that lists event rules, watches and webhooks as rows, with the same trigger chips as the web. Tapping a row opens the place you act on it:
+
+| Row | Opens |
+|---|---|
+| A watch that belongs to a chat | That chat |
+| A watch with no chat, or an event rule | The Events list |
+| A webhook | **Settings › Webhooks** |
+
+To add or change a rule's filters or digest window, use the web or Desktop app.
 </Note>
 
 ## Push, poll or stream
