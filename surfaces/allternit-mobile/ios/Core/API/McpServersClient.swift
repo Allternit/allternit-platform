@@ -478,8 +478,17 @@ struct McpSessionWatch: Decodable, Identifiable, Equatable, Sendable {
     /// Webhook watches: when the last wake fired (ISO) and why it failed, if it did. Older servers omit both.
     let lastWokeAt: String?
     let lastWakeError: String?
+    /// "active" | "paused" | "lapsed" | "ended". Older servers omit all four fields below (a running watch).
+    let state: String?
+    /// Why a stored watch stopped: lease_expired, restart, compute_required or stopped.
+    let stateReason: String?
+    /// True when the server dropped events (poll batch truncated).
+    let truncated: Bool?
+    let resumable: Bool?
 
     var id: String { watchId }
+    /// A stored row (lapsed or server-paused) that is not running.
+    var isStored: Bool { state == "lapsed" || state == "paused" }
     var resolvedMode: String { mode ?? "poll" }
 }
 
@@ -534,6 +543,13 @@ extension McpServersClient {
     func startWatch(server: String, event: String, sessionId: String, arguments: JSONValue?) async throws {
         try await APIClient.shared.post(path: "mcp/watches",
             body: StartWatchBody(server: server, event: event, session_id: sessionId, arguments: arguments))
+    }
+
+    /// POST mcp/watches/:id/resume (C4): a lapsed or paused watch starts again from its stored cursor.
+    /// 409 not_resumable (ended), 422 no_bot, 409 compute_required.
+    func resumeWatch(watchId: String) async throws {
+        let id = watchId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? watchId
+        try await APIClient.shared.post(path: "mcp/watches/\(id)/resume")
     }
 
     func stopWatch(watchId: String) async throws {

@@ -25,9 +25,15 @@ struct McpPausedWatch: Codable, Identifiable, Equatable {
 /// the last 3 lines, "Open all N lines", Pause and Stop. Hidden when there are none.
 struct McpWatchStrip: View {
     let sessionId: String?
+    #if DEBUG
+    /// Preview fixture only; never set in app code.
+    var previewWatches: [McpSessionWatch]?
+    #endif
     @State private var watches: [McpSessionWatch] = []
     @State private var paused: [McpPausedWatch] = []
     @State private var error: String?
+    /// Stored watches whose Resume came back not_resumable: Stop only.
+    @State private var ended: Set<String> = []
     @State private var allLines: McpSessionWatch?
     @State private var tick = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -36,7 +42,8 @@ struct McpWatchStrip: View {
         Group {
             if !watches.isEmpty || !paused.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(watches) { row($0) }
+                    ForEach(watches.filter { !$0.isStored }) { row($0) }
+                    ForEach(watches.filter { $0.isStored }) { storedRow($0) }
                     ForEach(paused) { pausedRow($0) }
                     if let error { Text(error).font(.caption).foregroundColor(Theme.statusError).padding(.vertical, 6) }
                 }
@@ -87,6 +94,7 @@ struct McpWatchStrip: View {
                     Text("Watching \(w.event)").font(.footnote.weight(.medium)).lineLimit(1)
                     Text("\(w.server) · \(note(w)) · \(w.eventCount ?? 0) events")
                         .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    if w.truncated == true { missedLine }
                     if w.resolvedMode == "webhook" {
                         if let woke = wokeText(w.lastWokeAt) {
                             Text(woke).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
@@ -114,6 +122,86 @@ struct McpWatchStrip: View {
         }
         .foregroundColor(Color("TextPrimary"))
         .padding(.vertical, 6)
+    }
+
+    private var missedLine: some View {
+        Text("Some events were missed").font(.caption).foregroundColor(Theme.statusWarning).lineLimit(1)
+    }
+
+    /// Plain words for `stateReason` (same wording as the web strip).
+    static func lapsedReason(_ reason: String?) -> String {
+        switch reason {
+        case "lease_expired": return "The watch timed out while this chat was closed"
+        case "restart": return "The watch stopped when the app restarted"
+        case "compute_required": return "No computer was running this watch"
+        case "stopped": return "The watch was stopped"
+        default: return "The watch stopped"
+        }
+    }
+
+    /// Plain words for a refused Resume, by status (the client drops the raw code).
+    static func resumeProblem(_ e: Error) -> (text: String, ended: Bool) {
+        if let api = e as? APIError {
+            if api.isComputeGateRefusal {
+                return ("Watches run on your own computer: Desktop, an Allternit cloud computer or a self-hosted server.", false)
+            }
+            if case .httpError(let status, _) = api {
+                if status == 409 { return ("This watch has ended. Stop it and start a new one.", true) }
+                if status == 422 { return ("This chat has no bot to wake, so the watch can't start again.", false) }
+            }
+        }
+        return ("Couldn't resume this watch. Try again.", false)
+    }
+
+    private func storedRow(_ w: McpSessionWatch) -> some View {
+        let isPaused = w.state == "paused"
+        let canResume = w.resumable != false && !ended.contains(w.watchId)
+        var reason = isPaused ? "Paused" : Self.lapsedReason(w.stateReason)
+        if let ago = agoText(w.lastEventAt) { reason += " · \(ago)" }
+        return HStack(spacing: 8) {
+            Circle().fill(Color("TextSecondary").opacity(0.5)).frame(width: 8, height: 8).accessibilityHidden(true)
+            Image(systemName: "eye").font(.system(size: 16))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(isPaused ? "Paused" : "Stopped"): \(w.event)").font(.footnote.weight(.medium)).lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Text("\(w.server) · \(w.eventCount ?? 0) event\(w.eventCount == 1 ? "" : "s")")
+                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    EmptyView()
+                }
+                Text(reason).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2)
+                if w.truncated == true { missedLine }
+            }
+            Spacer(minLength: 4)
+            if canResume {
+                button("Resume") { Task { await resumeStored(w) } }
+                    .accessibilityLabel("Resume watching \(w.event)")
+            }
+            button("Stop") { Task { await stop(w) } }
+                .accessibilityLabel("Stop watching \(w.event)")
+        }
+        .foregroundColor(Color("TextPrimary"))
+        .padding(.vertical, 6)
+    }
+
+    private func agoText(_ iso: String?) -> String? {
+        guard let iso, !iso.isEmpty else { return nil }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let d = f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return nil }
+        let r = RelativeDateTimeFormatter()
+        r.unitsStyle = .full
+        return r.localizedString(for: d, relativeTo: Date())
+    }
+
+    @MainActor private func resumeStored(_ w: McpSessionWatch) async {
+        error = nil
+        do { try await McpServersClient.shared.resumeWatch(watchId: w.watchId) } catch {
+            let p = Self.resumeProblem(error)
+            self.error = p.text
+            if p.ended { ended.insert(w.watchId) }
+            return
+        }
+        if let sessionId, let list = try? await McpServersClient.shared.watches(sessionId: sessionId) { watches = list }
     }
 
     private func pausedRow(_ p: McpPausedWatch) -> some View {
@@ -168,6 +256,9 @@ struct McpWatchStrip: View {
 
     /// Re-reads the list while the chat is open (the server keeps it in memory with a lease).
     @MainActor private func poll() async {
+        #if DEBUG
+        if let previewWatches { watches = previewWatches; return }
+        #endif
         guard let sessionId, !sessionId.isEmpty else { watches = []; paused = []; return }
         paused = McpPausedWatch.read(sessionId)
         while !Task.isCancelled {
@@ -278,3 +369,21 @@ struct McpWatchAppEventSheet: View {
         }
     }
 }
+
+#if DEBUG
+/// Fixture for the preview: a lapsed + truncated watch, an active truncated one, a plain lapsed one.
+struct McpWatchFixtureView: View {
+    var body: some View {
+        let json = """
+        [{"watchId":"w1","server":"Stripe","event":"invoice.paid","eventCount":3,"lastEventAt":"2026-12-04T12:00:00Z","mode":"poll","state":"lapsed","stateReason":"lease_expired","truncated":true,"resumable":true},
+         {"watchId":"w2","server":"GitHub","event":"pull_request.opened","eventCount":1,"mode":"poll","state":"active","truncated":true},
+         {"watchId":"w3","server":"Sentry","event":"issue.created","eventCount":0,"mode":"poll","state":"lapsed","stateReason":"restart","resumable":true}]
+        """
+        let list = (try? JSONDecoder().decode([McpSessionWatch].self, from: Data(json.utf8))) ?? []
+        VStack { Spacer(); McpWatchStrip(sessionId: "preview", previewWatches: list) }
+            .background(Color.white)
+    }
+}
+
+#Preview("Stopped watch rows") { McpWatchFixtureView() }
+#endif
