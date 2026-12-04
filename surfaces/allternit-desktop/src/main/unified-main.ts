@@ -44,6 +44,7 @@ import { INACTIVE_GAME_OVERLAY, startHudGameOverlayWatch } from './hud-game-over
 import { enumerateWindowsFrontToBack, enumerationFailed } from './window-below.js';
 import { installAgentCursorWindow } from './agent-cursor-window.js';
 import { installAgentAttention } from './agent-attention-ipc.js';
+import { installVendorCard } from './vendor-card-ipc.js';
 import { startPetHookServer, type PetHookServer } from './pet-hook-server.js';
 import { isPairingLink, pairingCodeFromUrl } from './pairing-link.js';
 import { isModelLink, modelLinkTarget } from './model-link.js';
@@ -84,7 +85,7 @@ import {
 import { systemOne } from './system-one-manager.js';
 import { gizziManager } from './gizzi-manager.js';
 import { connectorSidecarManager } from './connector-sidecar-manager.js';
-import { subsGatewayManager } from './subs-gateway-manager.js';
+import { subsGatewayManager, gatewayStateDir } from './subs-gateway-manager.js';
 import { filesDriveWinManager } from './files-drive-win-manager.js';
 import { gizziDaemonManager } from './gizzi-daemon-manager.js';
 import { PORTS, URLS, devUiUrl, apiUrl, notebookUrl, staticUiUrl } from './config.js';
@@ -1022,6 +1023,32 @@ const agentAttention = installAgentAttention({
   sendToExtension: (message) => sendToExtension(message),
   broadcast: (channel, payload) => broadcastToMainWindows(channel, payload),
   isAppSender: (event) => BrowserWindow.fromWebContents(event.sender) === mainWindow,
+});
+
+// Vendor bot card: native consent before "Reopen app", and the lane sign-in window.
+installVendorCard({
+  mainWindow: () => mainWindow,
+  isAppSender: (event) => BrowserWindow.fromWebContents(event.sender) === mainWindow,
+  // The lane key is the account id; the bundled gateway moves that lane's off-screen Chrome
+  // window onto the display (POST /v1/accounts/:id/window/show, geometry only). Local only.
+  showLaneWindow: async (_sessionId, laneKey) => {
+    const port = Number(subsGatewayManager.getApiEnvironment().ALLTERNIT_LOCAL_SUBS_GATEWAY_PORT);
+    if (!Number.isInteger(port) || port <= 0) return false;
+    try {
+      const raw = fs.readFileSync(join(gatewayStateDir(), 'keychain.json'), 'utf8');
+      const token = (JSON.parse(raw) as Record<string, unknown>)['cli-token'];
+      if (typeof token !== 'string' || !token) return false;
+      const res = await fetch(`http://127.0.0.1:${port}/v1/accounts/${encodeURIComponent(laneKey)}/window/show`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: AbortSignal.timeout(8000),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
 });
 
 // Terminal agents (gizzi, Claude Code, Codex, scripts) drive the same pet through a loopback hook port.

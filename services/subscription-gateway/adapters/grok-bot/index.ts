@@ -6,7 +6,7 @@ import { GrokBotProvider, type GrokBotProviderOptions } from "./provider.js";
 
 export * from "./manifest.js";
 export { GrokBotProvider, type GrokBotProviderOptions } from "./provider.js";
-export { CdpGrokDriver, launchWithDebugPort, type LaunchDeps } from "./cdp-driver.js";
+export { CdpGrokDriver, launchWithDebugPort, relaunchWithDebugPort, type LaunchDeps, type RelaunchDeps } from "./cdp-driver.js";
 export { ReplayGrokDriver, type ReplayOptions, type ReplayMode } from "./replay-driver.js";
 export { DriverError, type GrokDriver } from "./driver.js";
 
