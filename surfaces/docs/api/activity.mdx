@@ -1,0 +1,79 @@
+---
+title: Activity and usage preferences
+description: POST /api/v1/activity for batched product events and GET/PUT /api/v1/me/usage-prefs for the two switches.
+---
+
+Base URL `https://api.allternit.com`. Every call needs `Authorization: Bearer <Clerk session token>`.
+
+## Rules for clients
+
+- Send only when the user is signed in and `share_usage` is true. Read it from `GET /api/v1/me/usage-prefs` and cache it for 1 hour (default true). Signed out: send nothing.
+- Never send free text: no message text, file names, contact names, emails, phone numbers, URLs or screen content.
+- Props use only the keys in the table below. Strings are at most 64 characters and match `^[a-z0-9._:-]+$`.
+- Send up to 50 events per request. Flush every 30 seconds, when the app goes to the background, and on sign-out (flush, then clear the queue). Drop the queue after 3 failed tries. Never block the UI.
+
+## POST /api/v1/activity
+
+```json
+{
+  "surface": "desktop",
+  "app_version": "1.0.7",
+  "events": [
+    { "event": "chat.sent", "at": "2026-12-04T17:01:02Z", "props": { "model_id": "claude-sonnet-5-5", "count": 1 } }
+  ]
+}
+```
+
+`surface` is one of `desktop`, `web` (ai.allternit.com desktop layout), `phone_web` (ai.allternit.com phone layout), `pwa` (m.allternit.com), `ios`, `android`, `gizzi`.
+
+| Status | Meaning |
+|---|---|
+| `204` | Valid body. Also returned for a user who opted out; nothing is stored. |
+| `400` | Bad body. |
+| `401` | No auth. |
+| `429` | Over 600 events per user per hour. |
+
+The server drops unknown event names and unknown prop keys and keeps the rest of the batch.
+
+## GET and PUT /api/v1/me/usage-prefs
+
+```json
+{ "share_usage": true, "tips_email": true }
+```
+
+`GET` returns that shape. `PUT` takes either key or both and returns the same shape. Defaults are both true.
+
+## Allow-list
+
+| Event | Props | Sent when |
+|---|---|---|
+| `signed_in` | none | a sign-in completes |
+| `app.opened` | none | app start or tab focus after 30 minutes away (once per 30 minutes) |
+| `onboarding.step` | `step` (required) | a first-run step is shown |
+| `onboarding.skipped` | `step` | the user skips first-run |
+| `chat.sent` | `model_id`, `count` | a chat message is sent |
+| `model.switched` | `model_id` | another model is picked |
+| `attachment.added` | `kind` (image, pdf, doc, sheet, audio, video, other) | a file is attached |
+| `bot.created` | `template_id` | a bot is made (`custom` if no template) |
+| `bot.run` | `template_id`, `count` | a bot run starts |
+| `routine.created` | `template_id` | a routine is made |
+| `approval.answered` | `decision` (approve, deny) | an approval is answered |
+| `code.session_started` | `harness` (gizzi, claude, codex, other) | a code session starts |
+| `gizzi.command` | `command` (name only) | a Gizzi Code slash command runs |
+| `computer.started` | `kind` (cloud, local, byoc) | a computer starts |
+| `aci.task_run` | `count` | a computer-use task runs |
+| `artifact.created` | `kind` (doc, sheet, slides, page, app, image) | an artifact is made |
+| `connector.connected` | `connector_id` | a connection succeeds |
+| `connector.failed` | `connector_id`, `error_code` | a connection fails |
+| `voice.session` | `count` | a voice session starts |
+| `phone.linked` | none | a phone is linked |
+| `meeting.joined` | none | a meeting bot joins |
+| `plan.viewed` | `plan_id` | the plans page opens |
+| `checkout.started` | `plan_id` | checkout opens |
+| `limit.reached` | `limit_id` | a usage limit is hit |
+| `error.shown` | `error_code` (required) | an error message is shown |
+| `deeplink.opened` | `link` (template, connect), `target_id` | an email deep link opens |
+
+## Retention and access
+
+Raw rows are deleted after 180 days. Staff read them through `GET /api/v1/admin/activity`, which needs an admin Clerk user id. See [Company admin](/operations/company-admin).

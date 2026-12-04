@@ -146,6 +146,7 @@ While a `/goal` runs, each round ends with the project's checks and a review: `g
 | `ALLTERNIT_API_KEY` | API key for the LLM gateway. Allternit Cloud chat uses it first |
 | `ALLTERNIT_API_TOKEN` | The device token Allternit Desktop passes to its runtime. Allternit Cloud chat uses it when `ALLTERNIT_API_KEY` isn't set |
 | `ALLTERNIT_ENDPOINT` | Override the default API endpoint |
+| `GIZZI_NO_USAGE` | Set to `1` to send no usage events to Allternit Cloud |
 | `GIZZI_CONFIG_PATH` | Override the `config.toml` location |
 | `GIZZI_CREDENTIAL_STORE` | Override `auth.credential_store` |
 | `ALLTERNIT_FACTORY_PEER` | Register the session as a peer in the [Allternit Factory](/factory/agents) engine. On by default; set `0` to opt out. Replaces an older variable named on the [migration page](/factory/migration#environment-variables) |
@@ -163,3 +164,20 @@ To choose the mascot yourself, set `headerArt` in `~/.gizzi/settings.json` or `G
 ## File permissions
 
 The `config.toml` file is created with `0o600` permissions when auth profiles containing secrets are written.
+
+## Usage sharing
+
+When you are signed in to Allternit Cloud, Gizzi Code sends two usage events: `code.session_started` (which harness started) and `gizzi.command` (the name of a slash command, such as `plan`). It never sends prompts, replies, file names or paths, or command arguments. When you are not signed in, it sends nothing.
+
+Turn it off with either of these:
+
+```bash
+export GIZZI_NO_USAGE=1
+```
+
+```toml
+[usage]
+share = false
+```
+
+The account switch "Share usage to improve Allternit" in Settings, Privacy also applies here. The full list of events is in [Activity and usage preferences](/api/activity), and the user view is in [Usage sharing](/guides/usage-sharing).
