@@ -33,6 +33,13 @@ pub struct Rule {
     pub timeout_seconds: u32,
     #[serde(default)]
     pub daily_spend_threshold_usd: Option<f64>,
+    /// C8 filters; every one must pass for an event to start or join a run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<crate::mcp_wake::WhenFilter>,
+    /// C8 digest window: 0 (off) or 300 to 86400. Matching events collect from
+    /// the first one and make one run per window.
+    #[serde(default)]
+    pub digest_window_seconds: u32,
 }
 fn approval() -> String {
     "REQUIRE_APPROVAL".into()
@@ -44,7 +51,14 @@ fn timeout() -> u32 {
     300
 }
 impl Rule {
+    /// The C8 part of validation (`when` and the digest window); the routes
+    /// answer a failure here with 422.
+    pub fn validate_c8(&self) -> Result<(), String> {
+        crate::mcp_wake::validate_when(&self.when)?;
+        crate::mcp_wake::validate_digest_window(self.digest_window_seconds)
+    }
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_c8()?;
         if self.instructions.trim().is_empty()
             || self.instructions.len() > 16000
             || self.expected_output.len() > 4000
@@ -203,6 +217,9 @@ async fn add(
     Path((cid, sid)): Path<(String, String)>,
     Json(rule): Json<Rule>,
 ) -> Response {
+    if let Err(e) = rule.validate_c8() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":e}))).into_response();
+    }
     if !crate::bot_event_routes::verify_bot_ownership(&st, &u.user_id, &rule.bot_id).await {
         return response::<Value>(Err("Bot not found".into()));
     }
@@ -219,6 +236,9 @@ async fn edit(
     Path((cid, sid, rid)): Path<(String, String, String)>,
     Json(rule): Json<Rule>,
 ) -> Response {
+    if let Err(e) = rule.validate_c8() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":e}))).into_response();
+    }
     if !crate::bot_event_routes::verify_bot_ownership(&st, &u.user_id, &rule.bot_id).await {
         return response::<Value>(Err("Bot not found".into()));
     }
@@ -417,23 +437,26 @@ pub fn enqueue_triaged(
     };
     for (rid, version, config) in rules {
         let rule: Rule = serde_json::from_str(&config).map_err(|e| e.to_string())?;
+        let when_json = (!rule.when.is_empty()).then(|| serde_json::to_string(&rule.when).unwrap_or_default());
         if rule.paused
             || payload.pointer("/data/own") == Some(&json!(true))
             || payload
                 .pointer("/data/automationRuleId")
                 .and_then(Value::as_str)
                 == Some(rid.as_str())
-            // C8 seam: step 3.2 gives rules their `when` filters.
-            || !crate::mcp_wake::when_passes(None, payload)
+            || !crate::mcp_wake::when_passes(when_json.as_deref(), payload)
             || triage == crate::mcp_wake::Triage::Drop
         {
             continue;
         }
         // A batched triage waits at least the 60 s window; the rule's own longer window stays.
+        // A digest rule collects into the same batching job for its whole window,
+        // counted from the first event: one run per window.
+        let own_window = rule.batch_seconds.max(rule.digest_window_seconds);
         let batch_seconds = if triage == crate::mcp_wake::Triage::Batch {
-            rule.batch_seconds.max((crate::mcp_wake::BATCH_WINDOW_MS / 1000) as u32)
+            own_window.max((crate::mcp_wake::BATCH_WINDOW_MS / 1000) as u32)
         } else {
-            rule.batch_seconds
+            own_window
         };
         let batch: Option<(String, String, String)> = if batch_seconds > 0 {
             tx.query_row("SELECT id,event_ids,payload FROM mcp_event_jobs WHERE rule_id=?1 AND rule_version=?2 AND status='batching' AND ready_at>?3 ORDER BY ready_at LIMIT 1",params![rid,version,timestamp],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|e|e.to_string())?
@@ -601,7 +624,10 @@ pub async fn dispatch(st: &Arc<AppState>, executor: &dyn Executor) -> Result<(),
     };
     for (id, rid, _sid, owner, config, body) in jobs {
         let mut rule: Rule = serde_json::from_str(&config).map_err(|e| e.to_string())?;
-        if !crate::bot_event_routes::verify_bot_ownership(st, &owner, &rule.bot_id).await {
+        if let Err(e) = rule.validate_c8() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":e}))).into_response();
+    }
+    if !crate::bot_event_routes::verify_bot_ownership(st, &owner, &rule.bot_id).await {
             finish(st, &id, "cancelled", None, Some("Bot access revoked"))?;
             continue;
         }
@@ -960,7 +986,92 @@ mod tests {
             max_runs_per_day: 20,
             timeout_seconds: 300,
             daily_spend_threshold_usd: None,
+            when: vec![],
+            digest_window_seconds: 0,
         }
+    }
+    fn f(path: &str, op: &str, value: Option<Value>) -> crate::mcp_wake::WhenFilter {
+        crate::mcp_wake::WhenFilter { path: path.into(), op: op.into(), value }
+    }
+    /// Jobs a rule made after the given events were enqueued.
+    fn jobs_after(st: &AppState, rule_id: &str, events: &[(&str, Value)]) -> i64 {
+        for (id, p) in events {
+            enqueue(st, OWNER, SID, id, p).unwrap();
+        }
+        conn(st).unwrap().query_row("SELECT count(*) FROM mcp_event_jobs WHERE rule_id=?1", params![rule_id], |r| r.get(0)).unwrap()
+    }
+    #[tokio::test]
+    async fn when_ops_eq_ne_contains_gt_lt_exists_and_nested_path() {
+        let st = fixture().await;
+        let cases: Vec<(&str, crate::mcp_wake::WhenFilter, Value, Value)> = vec![
+            ("eq", f("kind", "eq", Some(json!("bug"))), json!({"data":{"kind":"bug"}}), json!({"data":{"kind":"idea"}})),
+            ("ne", f("kind", "ne", Some(json!("spam"))), json!({"data":{"kind":"bug"}}), json!({"data":{"kind":"spam"}})),
+            ("contains", f("subject", "contains", Some(json!("urgent"))), json!({"data":{"subject":"re: urgent fix"}}), json!({"data":{"subject":"hello"}})),
+            ("gt", f("count", "gt", Some(json!(5))), json!({"data":{"count":9}}), json!({"data":{"count":5}})),
+            ("lt", f("count", "lt", Some(json!(5))), json!({"data":{"count":1}}), json!({"data":{"count":5}})),
+            ("exists", f("assignee", "exists", None), json!({"data":{"assignee":"ada"}}), json!({"data":{}})),
+            ("nested", f("issue.owner.name", "eq", Some(json!("ada"))), json!({"data":{"issue":{"owner":{"name":"ada"}}}}), json!({"data":{"issue":{"owner":{"name":"bob"}}}})),
+        ];
+        for (name, filter, pass, fail) in cases {
+            let rid = format!("r-{name}");
+            let mut r = rule();
+            r.when = vec![filter];
+            save(&st, OWNER, SID, &rid, &r).unwrap();
+            assert_eq!(jobs_after(&st, &rid, &[(&format!("{name}-fail"), fail)]), 0, "{name}: failing event starts no run");
+            assert_eq!(jobs_after(&st, &rid, &[(&format!("{name}-pass"), pass)]), 1, "{name}: matching event starts a run");
+        }
+    }
+    #[tokio::test]
+    async fn nine_when_filters_and_bad_ops_are_rejected_with_422() {
+        let st = fixture().await;
+        let mut r = rule();
+        r.when = (0..9).map(|i| f(&format!("k{i}"), "exists", None)).collect();
+        assert!(r.validate().is_err());
+        r.when.truncate(8);
+        assert!(r.validate().is_ok());
+        r.when = vec![f("a", "regex", Some(json!("x")))];
+        assert!(r.validate().is_err());
+        r.when = vec![f("a.b.c.d.e.f", "exists", None)];
+        assert!(r.validate().is_err());
+        for bad in [1, 299, 86401] {
+            let mut d = rule();
+            d.digest_window_seconds = bad;
+            assert!(d.validate().is_err(), "{bad}");
+        }
+        let mut body = serde_json::to_value(rule()).unwrap();
+        body["when"] = json!((0..9).map(|i| json!({"path":format!("k{i}"),"op":"exists"})).collect::<Vec<_>>());
+        let response = router()
+            .layer(Extension(user(OWNER)))
+            .with_state(st.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/connectors/conn-1/events/subscriptions/{SID}/rules"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let code = response.status();
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    #[tokio::test]
+    async fn digest_window_makes_one_run_per_window() {
+        let st = fixture().await;
+        let mut r = rule();
+        r.execution_mode = "ACCEPT_EDITS".into();
+        r.digest_window_seconds = 300;
+        save(&st, OWNER, SID, "r-d", &r).unwrap();
+        let n = jobs_after(&st, "r-d", &[("d1", json!({"data":{}})), ("d2", json!({"data":{}})), ("d3", json!({"data":{}}))]);
+        assert_eq!(n, 1, "three events in one window make one run");
+        let (status, ready, ids): (String, i64, String) = conn(&st).unwrap().query_row("SELECT status, ready_at, event_ids FROM mcp_event_jobs WHERE rule_id='r-d'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(status, "batching");
+        assert_eq!(serde_json::from_str::<Value>(&ids).unwrap(), json!(["d1", "d2", "d3"]));
+        assert!(ready >= chrono::Utc::now().timestamp() + 290);
+        // A new window starts after the first has closed.
+        conn(&st).unwrap().execute("UPDATE mcp_event_jobs SET ready_at=ready_at-1000 WHERE rule_id='r-d'", []).unwrap();
+        assert_eq!(jobs_after(&st, "r-d", &[("d4", json!({"data":{}}))]), 2);
     }
     fn user(id: &str) -> AuthUser {
         AuthUser {
