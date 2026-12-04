@@ -57,6 +57,6 @@ export namespace PromptSegments {
           : [...prev.content, { type: "text" as const, text }]
       return [...before.slice(0, -1), { ...prev, content }, ...after]
     }
-    return [...before, { role: "user", content: [{ type: "text" as const, text }] }, ...after]
+    return [...before, { role: "user", content: text }, ...after]
   }
 }
