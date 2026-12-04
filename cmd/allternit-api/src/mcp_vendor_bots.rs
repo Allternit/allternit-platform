@@ -166,6 +166,8 @@ fn annotations(read_only: bool, open_world: bool) -> Value {
 /// The ten tools; the ones with a card carry its `ui://` resource in `_meta`.
 pub fn tool_descriptors() -> Vec<Value> {
     let mut tools = base_tool_descriptors();
+    // The eight Team board tools (step 11), the same list every Allternit bot gets.
+    tools.extend(crate::mcp_board_tools::descriptors());
     for t in &mut tools {
         if let Some(uri) = t["name"].as_str().and_then(crate::mcp_vendor_cards::card_uri) {
             t["_meta"] = crate::mcp_vendor_cards::tool_meta(uri);
@@ -321,6 +323,10 @@ pub trait Actions: Send + Sync {
     async fn send_email(&self, s: &Session, to: &str, subject: &str, body: &str) -> Result<Value, String>;
     async fn post_message(&self, s: &Session, provider: &str, target: &Value, text: &str) -> Result<Value, String>;
     async fn ask_bot(&self, s: &Session, text: &str) -> Result<Value, String>;
+    /// One Team board tool (`mcp_board_tools`). Fakes that do not test the board keep this default.
+    async fn board(&self, _s: &Session, _name: &str, _args: &Value) -> Result<Value, String> {
+        Err("The team board is not available here.".into())
+    }
 }
 
 /// Starts a conversation on a messaging channel. The runtime's channel-start
@@ -455,6 +461,16 @@ impl<R: ThreadRuntime + 'static> Actions for LiveActions<R> {
         starter.start(&s.owner, bot_id, provider, target, &attributed(s, text)).await
     }
 
+    async fn board(&self, s: &Session, name: &str, args: &Value) -> Result<Value, String> {
+        use crate::mcp_board_tools as b;
+        let mut actor = b::actor_for(&self.state.db, &s.owner, &s.vendor_bot_id);
+        actor.bot_name = s.vendor_name.clone();
+        let card = crate::task_chain::CardWaker { db: self.state.db.clone() };
+        let turn = b::LiveTurn { state: self.state.clone() };
+        let waker = b::BoardWaker { card: &card, turn: &turn };
+        b::call(&b::Env { rails: &self.state.rails, db: &self.state.db, waker: &waker }, &actor, name, args).await
+    }
+
     async fn ask_bot(&self, s: &Session, text: &str) -> Result<Value, String> {
         use crate::aai_facade as f;
         let (bot_id, _) = s.directing()?;
@@ -576,7 +592,7 @@ fn audit(db: &DbHandle, s: &Session, tool: &str, args: &Value, outcome: &Result<
 }
 
 /// Tools that write, send or speak for the owner: a flagged call is held.
-const WRITE_TOOLS: &[&str] = &["send_text", "start_call", "send_email", "post_message", "ask_bot", "post_result", "twin_propose", "memory_answer"];
+const WRITE_TOOLS: &[&str] = &["send_text", "start_call", "send_email", "post_message", "ask_bot", "post_result", "twin_propose", "memory_answer", "claim_task", "move_task", "comment", "attach_file", "tag_bot", "report_result"];
 
 /// A flagged write: nothing runs; the owner gets one Needs you item naming the
 /// tool and the vendor bot (never the arguments).
@@ -616,6 +632,7 @@ pub async fn call_tool(db: &DbHandle, actions: &dyn Actions, s: &Session, name: 
             other => other,
         },
         "list_open_tickets" => crate::vendor_tickets::tool_list_open_tickets(db, &s.owner, &s.vendor_bot_id),
+        n if crate::mcp_board_tools::is_tool(n) => actions.board(s, n, &args).await,
         "twin_context" => crate::twin_persona::tool_twin_context(db, &s.owner),
         "twin_propose" => crate::twin_persona::tool_twin_propose(db, &s.owner, &s.vendor_bot_id, &args),
         "memory_questions" | "memory_ask" | "memory_answer" => crate::memory_drive_scopes::tool_questions(db, &s.owner, &s.vendor_bot_id, name, &args),
@@ -1359,7 +1376,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rpc_lists_ten_tools_and_refuses_unknown_ones() {
+    async fn rpc_lists_every_tool_and_refuses_unknown_ones() {
         let st = setup("rpc").await;
         let (s, fake) = (session(&st), Fake::default());
         let init = handle_rpc(&st.db, &fake, &s, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).await.unwrap();
@@ -1369,7 +1386,10 @@ mod tests {
         let names: Vec<_> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         // The one canonical order every Allternit MCP server uses
         // (`mcp_protocol::ordering`: ascending by name), applied by `finish`.
-        assert_eq!(names, ["ask_bot", "get_ticket", "list_open_tickets", "list_threads", "memory_answer", "memory_ask", "memory_questions", "post_message", "post_result", "read_thread", "send_email", "send_text", "start_call", "twin_context", "twin_propose"]);
+        assert_eq!(
+            names,
+            ["ask_bot", "attach_file", "claim_task", "comment", "get_ticket", "list_open_tickets", "list_tasks", "list_threads", "memory_answer", "memory_ask", "memory_questions", "move_task", "post_message", "post_result", "read_file", "read_thread", "report_result", "send_email", "send_text", "start_call", "tag_bot", "twin_context", "twin_propose"]
+        );
         for t in list["result"]["tools"].as_array().unwrap() {
             assert_eq!(t["inputSchema"]["type"], "object");
             assert_eq!(t["annotations"]["destructiveHint"], false);
