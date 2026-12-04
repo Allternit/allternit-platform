@@ -67,6 +67,8 @@ struct ComposerView: View {
     var accentBorder: Color? = nil
     /// Content on the mode orb's row, right of the orb (Bots home To: chip).
     var orbRowTrailing: AnyView? = nil
+    /// The host's own "To:" row shows the runtime target (Bots home): no second chip here.
+    var hidesRuntimeChip = false
     /// "Permission · Auto ›" in the + sheet (chat only; the Bots home and bot
     /// threads have none). The composer row has no permission pill (C2).
     var showsPermission: Bool = true
@@ -275,12 +277,14 @@ struct ComposerView: View {
 
             // Contract E: after @ a runtime, messages go to it until the chip is cleared.
             if let runtimeTarget = runtimeTargetStore.target, !isTerminal {
-                HStack {
-                    RuntimeTargetChip(name: runtimeTarget.name) { runtimeTargetStore.clear() }
-                    Spacer()
+                if !hidesRuntimeChip {
+                    HStack {
+                        RuntimeTargetChip(name: runtimeTarget.name) { runtimeTargetStore.clear() }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, runtimeFilesBlocked ? 2 : 6)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, runtimeFilesBlocked ? 2 : 6)
                 if runtimeFilesBlocked {
                     Text(RuntimeTextOnly.hint)
                         .font(.system(size: 12))

@@ -28,6 +28,8 @@ struct BotLaunchpadView: View {
     @State private var selectedBotId: String?
     @State private var draft = ""
     @State private var busy = false
+    /// Holds the thread being created for a "To: <runtime>" send until it opens.
+    @State private var runtimeThread: ChatViewModel?
     @State private var hint: String?
     @State private var isNewBotPresented = false
     @State private var isTemplatesPresented = false
@@ -784,6 +786,34 @@ struct BotLaunchpadView: View {
             return
         }
         hint = nil
+        // "To: <runtime>" (set from @ or the To: menu): a new bot thread, then the text goes to that runtime.
+        if staged.isEmpty, let runtimeId = RuntimeTargetStore.shared.target?.id {
+            guard let host = selectedBot ?? mainBot else { hint = "Pick a bot to start the thread."; return }
+            busy = true
+            draft = ""
+            let model = ChatViewModel()
+            runtimeThread = model
+            model.sessionContext.originSurface = "cowork"
+            model.sessionContext.agentId = host.id
+            model.sessionContext.agentName = host.botDisplayName
+            model.sendToRuntime(
+                text, runtimeId: runtimeId,
+                onStarted: { session in
+                    busy = false
+                    runtimeThread = nil
+                    guard let session else { return }
+                    RuntimeTargetStore.shared.clear()
+                    navigator.open(.chat(botId: host.id, sessionId: session.id))
+                },
+                onFailed: { message in
+                    busy = false
+                    runtimeThread = nil
+                    draft = text
+                    hint = FriendlyErrorMessage.from(message)
+                }
+            )
+            return
+        }
         busy = true
         let bot = selectedBot
         let name = mainBotName
@@ -1022,6 +1052,8 @@ struct BotLaunchComposer: View {
     @StateObject private var dictation = DictationController()
     @StateObject private var attachments = AttachmentStore()
     @ObservedObject private var colors = BotColorStore.shared
+    @ObservedObject private var runtimeTargetStore = RuntimeTargetStore.shared
+    @ObservedObject private var runtimeRegistry = RuntimeRegistryStore.shared
     @State private var isDictating = false
     @State private var dictationBase = ""
 
@@ -1071,7 +1103,23 @@ struct BotLaunchComposer: View {
     private var toRow: some View {
         HStack(spacing: 8) {
             Text("To:").fixedSize()
-            if let bot = selectedBot {
+            if let runtime = runtimeTargetStore.target {
+                Button { runtimeTargetStore.clear() } label: {
+                    HStack(spacing: 4) {
+                        if let logo = RuntimeLogo.image(for: runtime.id) {
+                            logo.resizable().scaledToFit().frame(width: 16, height: 16)
+                        }
+                        Text("\(runtime.name) · new thread")
+                            .foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        Text("×").foregroundColor(Color("TextSecondary")).fixedSize()
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color("FillNeutral")))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Sending to \(runtime.name). Switch back")
+            } else if let bot = selectedBot {
                 Button { onPick(nil) } label: {
                     HStack(spacing: 4) {
                         BotAvatarView(bot: bot, size: 18)
@@ -1098,14 +1146,26 @@ struct BotLaunchComposer: View {
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color("FillNeutral")))
             }
             Menu {
-                Button { onPick(nil) } label: {
-                    checkLabel("\(mainBotName) · new project", on: selectedBot == nil)
+                Button { runtimeTargetStore.clear(); onPick(nil) } label: {
+                    checkLabel("\(mainBotName) · new project", on: selectedBot == nil && runtimeTargetStore.target == nil)
                 }
                 if !ownBots.isEmpty {
                     Section("Send it to one bot") {
                         ForEach(ownBots) { bot in
-                            Button { onPick(bot.isMainBot ? nil : bot.id) } label: {
-                                checkLabel(bot.botDisplayName, on: selectedBot?.id == bot.id)
+                            Button { runtimeTargetStore.clear(); onPick(bot.isMainBot ? nil : bot.id) } label: {
+                                checkLabel(bot.botDisplayName, on: selectedBot?.id == bot.id && runtimeTargetStore.target == nil)
+                            }
+                        }
+                    }
+                }
+                let installedRuntimes = runtimeRegistry.runtimes.filter {
+                    $0.category != "native" && runtimeRegistry.installed?[$0.id]?.installed == true
+                }
+                if !installedRuntimes.isEmpty {
+                    Section("Runtimes") {
+                        ForEach(installedRuntimes, id: \.id) { entry in
+                            Button { runtimeTargetStore.set(RuntimeTarget(id: entry.id, name: entry.name)) } label: {
+                                checkLabel("\(entry.name) · new thread", on: runtimeTargetStore.target?.id == entry.id)
                             }
                         }
                     }
@@ -1157,6 +1217,7 @@ struct BotLaunchComposer: View {
             placeholderOverride: placeholder,
             accentBorder: colors.hex(for: selectedBot).map { Color(hex: $0).opacity(0.6) },
             orbRowTrailing: AnyView(toRow),
+            hidesRuntimeChip: true,
             showsPermission: false,
             // Templates ⌃ opens the Bots home gallery (web galleryOpen), not a sheet.
             onTemplates: {
