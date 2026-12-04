@@ -96,7 +96,7 @@ struct McpWatchStrip: View {
                     .font(.system(size: 16))
                     .symbolEffect(.pulse, options: .nonRepeating, value: reduceMotion ? 0 : tick)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Watching \(w.event)").font(.footnote.weight(.medium)).lineLimit(1)
+                    Text("Watching \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(1)
                     Text("\(w.server) · \(note(w)) · \(w.eventCount ?? 0) events")
                         .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
                     if w.truncated == true { missedLine }
@@ -129,8 +129,19 @@ struct McpWatchStrip: View {
         .padding(.vertical, 6)
     }
 
+    /// "invoice.paid" -> "Invoice paid" (web fallbackEventTitle).
+    static func eventTitle(_ name: String) -> String {
+        let words = name.replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        guard let first = words.first else { return name }
+        return first.uppercased() + words.dropFirst()
+    }
+
+    /// Warning text on the row: web --status-warning #b45309 on light; the app's lighter amber on dark.
+    static let warningText = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(Theme.statusWarning) : UIColor(red: 0xB4/255, green: 0x53/255, blue: 0x09/255, alpha: 1) })
+
     private var missedLine: some View {
-        Text("Some events were missed").font(.caption).foregroundColor(Theme.statusWarning).lineLimit(1)
+        Text("Some events were missed").font(.caption).foregroundColor(Self.warningText).lineLimit(1)
     }
 
     /// Plain words for `stateReason` (same wording as the web strip).
@@ -167,7 +178,7 @@ struct McpWatchStrip: View {
             Circle().fill(Color("TextSecondary").opacity(0.5)).frame(width: 8, height: 8).accessibilityHidden(true)
             Image(systemName: "eye").font(.system(size: 16))
             VStack(alignment: .leading, spacing: 1) {
-                Text("\(isPaused ? "Paused" : "Stopped"): \(w.event)").font(.footnote.weight(.medium)).lineLimit(1)
+                Text("\(isPaused ? "Paused" : "Stopped"): \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(1)
                 ViewThatFits(in: .horizontal) {
                     Text("\(w.server) · \(w.eventCount ?? 0) event\(w.eventCount == 1 ? "" : "s")")
                         .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
@@ -179,10 +190,10 @@ struct McpWatchStrip: View {
             Spacer(minLength: 4)
             if canResume {
                 button("Resume") { Task { await resumeStored(w) } }
-                    .accessibilityLabel("Resume watching \(w.event)")
+                    .accessibilityLabel("Resume watching \(Self.eventTitle(w.event))")
             }
             button("Stop") { Task { await stop(w) } }
-                .accessibilityLabel("Stop watching \(w.event)")
+                .accessibilityLabel("Stop watching \(Self.eventTitle(w.event))")
         }
         .foregroundColor(Color("TextPrimary"))
         .padding(.vertical, 6)
@@ -213,7 +224,7 @@ struct McpWatchStrip: View {
         HStack(spacing: 8) {
             Image(systemName: "pause.circle").font(.system(size: 16))
             VStack(alignment: .leading, spacing: 1) {
-                Text("Watching \(p.event)").font(.footnote.weight(.medium)).lineLimit(1)
+                Text("Watching \(Self.eventTitle(p.event))").font(.footnote.weight(.medium)).lineLimit(1)
                 Text("\(p.server) · Paused · \(p.eventCount ?? 0) events")
                     .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
             }
@@ -292,7 +303,7 @@ struct McpWatchLinesSheet: View {
                 }
             }
             .listStyle(.plain)
-            .navigationTitle("Watching \(watch.event)")
+            .navigationTitle("Watching \(McpWatchStrip.eventTitle(watch.event))")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
             .task {
