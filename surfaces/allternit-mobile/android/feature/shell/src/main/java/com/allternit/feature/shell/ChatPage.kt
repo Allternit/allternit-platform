@@ -55,6 +55,8 @@ internal fun ComposerDraft.toChatRequest(): ChatSendRequest = ChatSendRequest(
     research = research,
     skillId = skillId,
     skillArguments = skillArguments,
+    runtimeTargetId = runtimeId,
+    runtimeTargetName = runtimeName,
 )
 
 /**
@@ -76,6 +78,8 @@ internal fun ChatPage(
     onOpenConnections: () -> Unit = onOpenSettings,
     /** Wave D: an artifact card opens the artifact screens. */
     onOpenArtifact: ((com.allternit.feature.chat.ArtifactRecord) -> Unit)? = null,
+    /** A runtime card's terminal link: the shell attaches the Code terminal and switches to Code. */
+    onOpenTerminal: ((String) -> Unit)? = null,
     /** Opened from the home composer's voice button: start voice mode once, then [onVoiceStarted]. */
     startVoice: Boolean = false,
     onVoiceStarted: () -> Unit = {},
@@ -125,6 +129,7 @@ internal fun ChatPage(
             onConnectConnector = { onOpenSection(RailRow("connectors", "Connectors", com.allternit.core.design.R.drawable.ph_lightning)) },
             onShareLink = { shareOpen = true },
             onOpenArtifact = onOpenArtifact,
+            onOpenTerminal = onOpenTerminal,
         )
     }
 

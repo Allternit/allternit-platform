@@ -373,13 +373,20 @@ private fun ThreadChip(title: String, thread: ProjectThread?, onOpen: (ProjectTh
  * cleared only after it did, so a failed upload or post keeps both.
  */
 @Composable
-fun CoordinatorComposer(sending: Boolean, onSend: suspend (text: String, files: List<Uri>) -> Boolean) {
+fun CoordinatorComposer(
+    sending: Boolean,
+    runtimes: List<ProjectRuntimeOption> = emptyList(),
+    /** A send with the sticky "To:" chip set: (runtime id, text). Runtimes take text only: the composer blocks send while files are attached. */
+    onSendToRuntime: ((runtimeId: String, text: String) -> Unit)? = null,
+    onSend: suspend (text: String, files: List<Uri>) -> Boolean,
+) {
     val c = AllternitTheme.colors
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
     var files by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
+    var target by remember { mutableStateOf<ProjectRuntimeOption?>(null) }
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         files = (files + uris.filter { it !in files }).take(CoordinatorClient.MAX_FILES)
     }
@@ -391,6 +398,25 @@ fun CoordinatorComposer(sending: Boolean, onSend: suspend (text: String, files: 
             onRemove = { t -> if (!busy) files = files.filter { it.toString() != t.id } },
             modifier = Modifier.fillMaxWidth(),
         )
+        // Contract E: the Runtimes picker and the sticky "To: <runtime>" chip (cleared by its x).
+        if (onSendToRuntime != null && runtimes.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val t = target
+                if (t != null) Row(
+                    Modifier.clip(RoundedCornerShape(14.dp)).background(c.fillNeutral).border(1.dp, c.borderSubtle, RoundedCornerShape(14.dp)).padding(start = 10.dp, end = 4.dp).heightIn(min = 32.dp).testTag("projectComposerTo"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("To: ${t.name}", color = c.textPrimary, fontSize = 13.sp, maxLines = 1)
+                    Text("×", color = c.textSecondary, fontSize = 16.sp, modifier = Modifier.clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Clear runtime") { target = null }.padding(horizontal = 8.dp, vertical = 4.dp))
+                } else {
+                    Text("Send to", color = c.textTertiary, fontSize = 12.sp)
+                    runtimes.forEach { r ->
+                        Text(r.name, color = c.textSecondary, fontSize = 13.sp, maxLines = 1,
+                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp, c.borderSubtle, RoundedCornerShape(14.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Send to ${r.name}") { target = r }.heightIn(min = 32.dp).padding(horizontal = 10.dp, vertical = 6.dp))
+                    }
+                }
+            }
+        }
         val others = files - pictures.toSet()
         if (others.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             others.forEach { u ->
@@ -403,17 +429,24 @@ fun CoordinatorComposer(sending: Boolean, onSend: suspend (text: String, files: 
                 }
             }
         }
+        // Runtimes take text only: attach is off while "To:" is set, and files already attached block send (never dropped).
+        val runtimeFilesBlocked = target != null && onSendToRuntime != null && files.isNotEmpty()
+        if (target != null && onSendToRuntime != null) {
+            Text("Runtimes take text only. Clear To: to attach files", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp).testTag("projectComposerRuntimeTextOnly"))
+        }
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.fillNeutral).border(1.dp, c.borderSubtle, RoundedCornerShape(22.dp)).padding(start = 4.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LibraryIconButton(DesignR.drawable.ph_paperclip, "Attach files", "projectComposerAttach", enabled = !busy && !sending && files.size < CoordinatorClient.MAX_FILES) { pick.launch(arrayOf("*/*")) }
+            LibraryIconButton(DesignR.drawable.ph_paperclip, "Attach files", "projectComposerAttach", enabled = target == null && !busy && !sending && files.size < CoordinatorClient.MAX_FILES) { pick.launch(arrayOf("*/*")) }
             Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
                 if (text.isEmpty()) Text("Ask your coordinator a question or start work…", color = c.textTertiary, fontSize = 15.sp)
                 BasicTextField(text, { text = it }, textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp), cursorBrush = SolidColor(c.textPrimary), modifier = Modifier.fillMaxWidth().testTag("projectComposerInput"))
             }
-            LibraryIconButton(DesignR.drawable.ph_arrow_up, "Send", "projectComposerSend", enabled = text.isNotBlank() && !sending && !busy) {
+            LibraryIconButton(DesignR.drawable.ph_arrow_up, "Send", "projectComposerSend", enabled = text.isNotBlank() && !sending && !busy && !runtimeFilesBlocked) {
                 val t = text.trim()
+                val to = target
+                if (to != null && onSendToRuntime != null) { onSendToRuntime(to.id, t); text = ""; return@LibraryIconButton }
                 busy = true
                 scope.launch {
                     if (onSend(t, files)) { text = ""; files = emptyList() }

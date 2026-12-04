@@ -482,7 +482,7 @@ fun ProjectDetailScreen(
             if (tab == DetailTab.Overview) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // Stays enabled while Al works: only the send call itself holds it (a send without files is batched).
-                    CoordinatorComposer(sending) { text, files ->
+                    CoordinatorComposer(sending, nav.runtimes(), nav.onSendToRuntime?.let { cb -> { rid, t -> cb(project.canonicalProjectId, rid, t) } }) { text, files ->
                         sending = true
                         pending = pending + ProjectMessage("pending-${System.nanoTime()}", "user", text, null, 0, emptyList(), System.currentTimeMillis())
                         val id = coordinatorId ?: CoordinatorClient.ensure(project, folder).also { coordinatorId = it }
@@ -676,7 +676,7 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
                 ProjectConversation(messages, serverThreads) { thread ->
                     thread.sessionId?.let { nav.openSession(it, sessions.firstOrNull { session -> session.id == it }?.originSurface ?: "code") }
                 }
-                CoordinatorComposer(sending = sending, onSend = { text, files ->
+                CoordinatorComposer(sending = sending, runtimes = nav.runtimes(), onSendToRuntime = nav.onSendToRuntime?.let { cb -> { rid, t -> cb(project.canonicalProjectId, rid, t) } }, onSend = { text, files ->
                     if (sending) false else {
                         sending = true
                         val ok = CoordinatorClient.send(context, project.canonicalProjectId, text, files)

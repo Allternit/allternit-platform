@@ -99,6 +99,12 @@ class CodeHost(
     val currentSessionId: () -> String?,
     /** Apps & Extensions, where a computer is connected. */
     val openConnections: () -> Unit,
+    /** The runtime registry for the terminal's "/" list (the shell owns it; this module does not see the bots module). */
+    val runtimes: () -> List<com.allternit.feature.chat.runtimes.RuntimeEntry> = { emptyList() },
+    /** Runtime ids installed on the computer. */
+    val installedRuntimes: () -> Set<String> = { emptySet() },
+    /** Loads the registry when the terminal opens. */
+    val loadRuntimes: suspend () -> Unit = {},
 )
 
 /**
@@ -258,7 +264,8 @@ private fun SessionRow(s: CodeSessionRow, onMore: (() -> Unit)? = null, onClick:
 @Composable
 fun CodeRouteScreen(host: CodeHost, store: CodeStore, route: CodeRoute, onRoute: (CodeRoute) -> Unit, onClose: () -> Unit, onNewSession: (() -> Unit)? = null) {
     when (route) {
-        CodeRoute.Terminal -> TerminalScreen(store.terminal, host.backend, onBack = onClose, onOpenPorts = { onRoute(CodeRoute.Ports(it)) }, onConnect = { onRoute(CodeRoute.Computer) })
+        CodeRoute.Terminal -> TerminalScreen(store.terminal, host.backend, onBack = onClose, onOpenPorts = { onRoute(CodeRoute.Ports(it)) }, onConnect = { onRoute(CodeRoute.Computer) },
+            runtimes = host.runtimes, installedRuntimes = host.installedRuntimes, loadRuntimes = host.loadRuntimes, onSetUp = host.openConnections)
         CodeRoute.Files -> FileBrowserScreen(host.backend, null, onBack = onClose)
         is CodeRoute.Changes -> SessionDiffScreen(host.backend, route.sessionId, onBack = onClose)
         is CodeRoute.Ports -> DevServerPortsScreen(host.backend, route.ptyId, onBack = { onRoute(CodeRoute.Terminal) })
