@@ -85,8 +85,7 @@ flowchart TB
   F -- yes --> B["Pick or keep a brain"]
   F -- no --> SW["Brain switches to one that fits<br/>one-line note"]
   SW --> B
-  B --> V["Pick a view<br/>Allternit · Runtime · Split"]
-  V --> S["Saved on the bot<br/>botBrain + agentView"]
+  B --> S["Saved on the bot<br/>botBrain"]
 ```
 
 ## Connected bots are locked
@@ -104,16 +103,16 @@ A [connected bot](/guides/connected-bots) runs on its vendor's platform, such as
     The full card on the bot page and in **New agent**, with List, Grid and Deck. Compact chips in the chat composer. Desktop reads the runtime list from your computer, so it also knows which CLIs are installed and signed in.
   </Tab>
   <Tab title="ai.allternit.com and phone layout">
-    The same card. On a phone-width screen, Grid uses 2 columns, every target is at least 44 px, and Split is not offered. The runtime list comes from Allternit Cloud, so the card works with no computer.
+    The same card. On a phone-width screen, Grid uses 2 columns, every target is at least 44 px, . The runtime list comes from Allternit Cloud, so the card works with no computer.
   </Tab>
   <Tab title="m.allternit.com app">
     The same build as the phone layout, sized for touch.
   </Tab>
   <Tab title="iPhone">
-    The layers are part of the existing screens, not a new tab: the bot form's brain sheet holds Runtime, Brain and Bot, and the chat's model sheet holds the compact chips. The bot thread has the **Runtime · Allternit** view switch.
+    The layers are part of the existing screens, not a new tab: the bot form's brain sheet holds Runtime, Brain and Bot, and the chat's model sheet holds the compact chips. A bot thread is the Allternit chat; when the bot runs on a coding runtime, its runtime card shows in the thread (see [Runtimes as MCP apps](/guides/runtime-views)).
   </Tab>
   <Tab title="Android">
-    The same rows as iPhone, in the bot form and the model picker, with the **Runtime · Allternit** view switch in the bot thread. The two apps are checked side by side, with no Android-only rows.
+    The same rows as iPhone, in the bot form and the model picker, and the same runtime card in the bot thread. The two apps are checked side by side, with no Android-only rows.
   </Tab>
   <Tab title="Gizzi Code">
     `/runtime` in the TUI opens the Runtime then Brain layers, with access badges `[plan]`, `[key]`, `[local]`, `[credits]`. On the command line:
@@ -137,7 +136,6 @@ A [connected bot](/guides/connected-bots) runs on its vendor's platform, such as
 | Brain | `botBrain.modelRef` |
 | Access | `botBrain.access` |
 | A brain switched for you | `botBrain.autoSwitchedFrom` |
-| View | `agentView.view` and `agentView.look` |
 
 See [Runtimes API](/api/runtimes#bot-record-fields).
 
@@ -145,5 +143,5 @@ See [Runtimes API](/api/runtimes#bot-record-fields).
 
 - [Runtimes](/guides/runtimes)
 - [Brains and access](/guides/brains-and-access)
-- [Runtime views](/guides/runtime-views)
+- [Runtimes as MCP apps](/guides/runtime-views)
 - [Connected bots](/guides/connected-bots)

@@ -5547,10 +5547,10 @@
     },
     {
       "id": "feature:runtime-views",
-      "label": "Runtime views",
+      "label": "Runtimes as MCP apps (runtime cards)",
       "product": "product:digital-twin",
       "status": "building",
-      "description": "Every runtime gets its own view of a bot's work: the View switch (Allternit / Runtime / Split, Split hidden below 900 px) draws the runtime's terminal or app look from the registry's data-only look tokens, or frames its live web app from the user's computer. The runtime/brain picker sits beside it. Same feature on Desktop, web, PWA, iOS, Android and Gizzi.",
+              "description": "Every runtime is an MCP app: one live card per runtime session in any Allternit chat (never ends; @ Runtimes tab and a sticky To: chip start or bring it back), drawn from the registry's data-only look tokens (CLI look, Desktop look) or a connect state for launch-only vendor bots. Code > Terminal \"/\" and gizzi /runtime open tether the real CLI to the same session. Served by /api/v1/runtime-sessions and the mcp/runtimes MCP server. Same feature on Desktop, web, PWA, iOS, Android and Gizzi. Not live yet.",
       "touches": [
         "allternit/cmd/allternit-api/src/cli_*",
         "allternit/cmd/allternit-api/src/runtime_live.rs",
@@ -5568,13 +5568,74 @@
         {
           "on": "2026-11-20",
           "note": "Look config is data only (palette, glyphs, banner lines, step verbs, footer slots) so Swift and Kotlin draw it; agentView {view, look} is a separate config key so old clients saving botBrain don't wipe it. Phones show the look pack plus 'Open on your computer' for live web apps."
+        },
+        {
+          "on": "2026-12-03",
+          "note": "Redirect: runtime looks are MCP apps, not a full-screen view. One live card per runtime session that never ends; sticky To: chip; outside starts need approval in Ready for you; Split and the Runtime/Allternit view switch are removed everywhere; bot threads use the card. New: catalog fields connect/terminal/desktopApp, /api/v1/runtime-sessions, mcp/runtimes (scope runtimes:act), Code terminal slash, gizzi /runtime open. Docs: guides/runtime-views.mdx, api/runtime-sessions.mdx. Train-ready PRs, not live."
         }
       ],
       "evidence": [
+        "allternit/surfaces/docs/guides/runtime-views.mdx",
+        "allternit/surfaces/docs/api/runtime-sessions.mdx",
         "allternit/cmd/gizzi-code/src/runtime/providers/discovery/runtime-registry.ts",
         "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs",
         "allternit/cmd/allternit-api/src/bot_brain.rs",
         "allternit/cmd/allternit-api/src/runtime_live.rs"
+      ]
+    },
+    {
+      "id": "feature:vendor-bot-cards",
+      "label": "Vendor bot cards (live runtime cards)",
+      "product": "product:digital-twin",
+      "status": "building",
+      "description": "Grok Bot, dots, Claude Duet, Muse and other vendor bots as live runtime cards: Connect account, App look and Live window, approvals only the person answers, standing allows (Always allow, never money or send-as-you, revocable), Reopen app, handoff strip. Bot identity comes from its key or session, never arguments (identity_mismatch 403). Not live yet; only Claude Duet and dots checked by hand.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/runtime_sessions.rs",
+        "allternit/cmd/allternit-api/src/runtime_session_gateway.rs",
+        "allternit/cmd/allternit-api/src/gateway_runner.rs",
+        "allternit/cmd/allternit-api/src/mcp_vendor_bots.rs",
+        "allternit/cmd/allternit-api/src/mcp_runtimes.rs",
+        "allternit/cmd/allternit-api/assets/runtime-card.v1.html",
+        "allternit/cmd/gizzi-code/src/runtime/tools/mcp/bundled.ts",
+        "allternit/surfaces/docs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Docs match the server PRs 3656 to 3668: standing allows with GET and DELETE /runtime-sessions/:id/allows, money and send-as-you never covered; bot identity from key or session (identity_mismatch); proactive set in binding capabilities (Duet at connect); runtime_session_chain app-only tool (Pause chain from the card); Gizzi bot sessions send their bot id. Train-ready PRs, not live."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/vendor-bot-cards.mdx",
+        "allternit/surfaces/docs/api/runtime-sessions.mdx",
+        "allternit/surfaces/docs/api/mcp-servers.mdx"
+      ]
+    },
+    {
+      "id": "feature:team-board",
+      "label": "Team board",
+      "product": "product:digital-twin",
+      "status": "building",
+      "description": "One Tasks board for the owner and their bots, shown as board, needs_you and by_bot views on every surface. Only the owner reviews, approves, moves to Done, releases, holds and pauses or resumes a chain (403 human_only for others). Proactive or skip-permissions bots may claim and move; others read and comment; propose_task lands in Needs you. Handoffs are screened, scoped, capped at 10 hops per chain and pausable. MCP app at /mcp/board (board_view, propose_task, app-only board_act). Not live yet.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/factory_tasks.rs",
+        "allternit/cmd/allternit-api/src/task_chain.rs",
+        "allternit/cmd/allternit-api/src/cowork_nodes.rs",
+        "allternit/cmd/allternit-api/src/mcp_board.rs",
+        "allternit/cmd/allternit-api/src/mcp_board_tools.rs",
+        "allternit/cmd/allternit-api/assets/team-board.v1.html",
+        "allternit/surfaces/docs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Docs match PRs 3656 to 3668: board views and routes under /api/factory/tasks (claim, move, tag, release, hold, review, report, chain pause, resume, limit); eight bot tools; /mcp/board with OAuth discovery (scope board:act); propose_task writes proposed_by in the same write; owner-only actions are human_only; board_act is app-only. Train-ready PRs, not live."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/team-board.mdx",
+        "allternit/surfaces/docs/api/runtime-sessions.mdx",
+        "allternit/surfaces/docs/api/mcp-servers.mdx"
       ]
     },
     {

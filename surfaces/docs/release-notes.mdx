@@ -5,6 +5,25 @@ description: 'Changelog for the Allternit platform, SDKs, and Gizzi Code CLI'
 
 # Release Notes
 
+## Next, vendor bot cards and the Team board (in the next build, not live)
+
+Built and waiting for the build train. Nothing here is live yet. Only Claude Duet and dots were checked by hand; Muse has offline tests only and the other vendor bots are not checked live.
+
+- **Vendor bots as live cards:** Grok Bot, dots, Claude Duet, Muse and others get a runtime card with **Connect account**, an App look and a Live window you can click and type in (not in password fields or challenge pages).
+- **Approvals are yours:** only you can answer, and the app asks you to confirm. **Always allow** now creates a standing allow for that bot, tool and target. It never covers money or sending as you, and you can revoke it. **Reopen app** asks for consent first.
+- **Team board:** Board, Needs you and By bot views. Only you review, approve, move to Done, release, hold, and pause or resume a chain. Only proactive or skip-permissions bots claim tasks; a bot always acts as itself. Handoffs are screened, limited to 10 hops and pausable; `propose_task` lands in Needs you.
+- **API:** new session routes `connect`, `approvals/:id/respond`, `allows`, `window` and `window/input`; board routes under `/api/factory/tasks`; the `/mcp/board` MCP server (`board_view`, `propose_task`, app-only `board_act`) with OAuth discovery; the app-only `runtime_session_chain` tool; and an "Add a vendor bot lane" guide. See [Vendor bot cards](/guides/vendor-bot-cards) and [Team board](/guides/team-board).
+
+## Next, runtimes as MCP apps (in the next build, not live)
+
+Built and waiting for the build train. Nothing here is live yet.
+
+- **One live card per runtime session:** Claude Code, Codex and the other runtimes show as an MCP app card in any chat. A card never ends; pick it up again later. `@` has a **Runtimes** tab and a sticky **To:** chip (text only).
+- **CLI look and Desktop look** on the card, with your real version, model, plan and folder. Launch-only vendor bots (Grok bot, Muse, Claude Duet, dots and more) get a connect card.
+- **Code › Terminal `/`** lists your runtimes and starts the real CLI in that terminal, tied to the same session. Gizzi Code adds `/runtime open`, `/runtime sessions` and `/runtime stop`.
+- **Catalog › Runtimes** lists every runtime. New catalog fields `connect`, `terminal` and `desktopApp`; new [Runtime sessions API](/api/runtime-sessions) and the `mcp/runtimes` MCP server.
+- **Removed:** the full-screen Runtime view and its switch in bot threads. The card replaces it. See [Runtimes as MCP apps](/guides/runtime-views).
+
 ## Next, Catalog MCP Apps and Projects Organization (not released yet)
 
 Built and waiting for the build train. Nothing here is live yet. See [Catalog](/guides/catalog) and [Share a project](/guides/project-sharing).
