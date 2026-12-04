@@ -174,6 +174,38 @@ On cloud computers, the first risky step of a run (irreversible, watch mode, or 
 
 There's one snapshot per run (and at most one every 30 minutes for calls without a run id). A failed snapshot is logged and announced (`snapshot_failed`), and the confirmed step still runs. Turn snapshots off with `"snapshot_before_risky": false`.
 
+## Circuit breaker
+
+A stored pause state that every toolset call, step, subtask and fan-out checks before it runs. It survives an API restart. Defaults:
+
+| Trip | Pauses |
+|---|---|
+| 5 failed actions of one run within 30 seconds | That run |
+| More than 60 actions in one minute | All the owner's agents |
+| Person input on the computer (Desktop only, the mouse or keyboard) | The agent on that computer |
+
+A paused run's calls fail with `breaker_paused`; a stopped run's calls fail with `run_stopped` (both `409`). Resume needs a person's session. An agent credential, an API key, an MCP client or a service caller gets `403 forbidden_caller`. A breaker trip also ends any "For this task" grant for the affected runs.
+
+Settings: **Settings → Computers → Safety** (failures and window, actions per minute, "pause when I use this Mac" on Desktop). They save under `breaker` in the owner `default` safety scope. Routes: `GET /api/v1/computer-agents/breaker`, `POST .../breaker/pause`, `POST .../breaker/resume`. Product view: [Agents wall](/guides/agents-wall).
+
+### Stop all key (Desktop)
+
+Mac: ⌃⌥⌘. Windows and Linux: Ctrl+Alt+Shift+. Pressing it halts this computer's driver first, without waiting for the API, then asks the API to stop the owner's agents on every computer, and retries for 2 minutes if the API can't be reached. After it, this computer's driver refuses every action until a person presses **Resume** in Settings → Computers → Safety. A key another app already holds is never taken; Safety settings then show "Hotkey unavailable: taken by another app".
+
+## Grouped approvals and "For this task"
+
+When two or more calls in a turn need a person, the server creates one approval with one single-use grant per listed call. Each grant is bound to the hash of its own action. The card reads "Ada wants to delete 10 items in Reminders", lists the items (read from the screen, marked as such), and offers **Approve N** and **Deny**. Approve N covers exactly the listed actions, once each. A call not on the list, or with a changed input, is refused. Text on the screen can never approve anything, and the card title is written by the server.
+
+**For this task** (`scope: "task"` on the approve call) allows one kind of action (member, operation and app or domain) for one run on one computer. It ends when:
+
+- the run ends,
+- a person presses Stop or Stop all,
+- the circuit breaker trips,
+- a person revokes it, or
+- 8 hours pass.
+
+It is never offered for delete, payment or sign classes; asking for it there approves once. Irreversible-action confirmation, watch mode, monitor pauses and credential confirmations still ask under a live grant. Only a person's session can grant it; an agent, run, API key, MCP or service caller gets `403`.
+
 ## Live-view events
 
 `computer.safety` events go on the same stream as `computer.action` (the events websocket and `GET /computers/:id/toolset/events`):

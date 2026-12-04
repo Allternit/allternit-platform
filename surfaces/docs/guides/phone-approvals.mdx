@@ -33,7 +33,11 @@ The request shows in **Needs you**:
 - in the Allternit phone app
 - as a dialog in Allternit Desktop
 
-It shows the phone, the app, what the bot is about to do and a picture of the screen at that moment. On an iPhone, the notification opens **Review**. There is no one-tap Approve in the notification, because you should see the screen first.
+It shows the phone, the app, what the bot is about to do and a picture of the screen at that moment. On an iPhone, the notification for a phone request opens **Review**. There is no one-tap Approve in it, because you should see the screen first. Grouped computer approvals work differently; see below.
+
+### Computer approvals are separate
+
+This page is about a bot that drives a linked phone. When an agent works on a computer, its approval cards show on the agent's tile in the [Agents wall](/guides/agents-wall), in the chat and as a phone push. They do not appear in Ready for you.
 
 ### On the phone being driven
 
@@ -45,6 +49,19 @@ On an Android phone linked with Phone Link, the Phone Link app shows a quiet not
 - **Deny** ends the task. The bot does not try another way to reach the same result.
 
 If you approve and the action is not used within 10 minutes, you are asked again.
+
+## Several actions on one card
+
+When an agent on a computer needs approval for several similar actions at once, you get one card, for example "Ada wants to delete 10 items in Reminders". The card has a list of the actions, read from the screen, and two buttons: **Approve 10** and **Deny**.
+
+- **Approve N** covers exactly the listed actions, once each. An action that is not on the list, or whose input changed, asks again.
+- Text on the screen can never approve anything. The card title is written by Allternit, not by the app or the page.
+
+On your phone, a grouped approval arrives as one notification with that title. **Approve** in the notification approves once, for the listed actions. Deny is on the card in the app.
+
+### For this task
+
+The card can also offer **For this task**. It allows one kind of action, in one app, for one agent run. It lasts until the run ends, you press Stop or Stop all, the circuit breaker trips, you revoke it, or 8 hours pass. It is never offered for deleting, paying or signing. Irreversible steps, watch mode and safety-monitor pauses still ask every time, even with it on. Only you, signed in, can turn it on. See [Computer-use safety](/tools/computer-safety#grouped-approvals-and-for-this-task).
 
 ## When nobody answers
 
