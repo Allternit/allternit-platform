@@ -287,13 +287,28 @@ pub async fn ingest(db: &PgPool, user_id: &str, runtime_id: &str, events: Vec<Va
             results.push(json!({ "id": ev.id, "status": "too_large" }));
             continue;
         }
+        // The user event commits first and dedupes on (source, id), so a fan-out
+        // that failed would never run again on the runtime's retry. The fan-out
+        // therefore stores its Platform events under a key derived from the same
+        // source id (idempotent), and a duplicate re-runs it until that key exists.
+        let fan_key = format!("{source}:{}", ev.id);
         match allternit_events::emit_user_event(db, user_id, name, &data, at, &source, Some(&ev.id)).await? {
             Some(event_id) => {
-                platform_fan_out(db, user_id, name, &data).await?;
+                platform_fan_out_keyed(db, user_id, name, &data, Some(&fan_key)).await?;
                 accepted += 1;
                 results.push(json!({ "id": ev.id, "status": "accepted", "eventId": event_id }));
             }
             None => {
+                let done: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM platform_events WHERE source = $1 AND source_id LIKE $2)",
+                )
+                .bind(FANOUT_SOURCE)
+                .bind(format!("{}:%", escape_like(&fan_key)))
+                .fetch_one(db)
+                .await?;
+                if !done {
+                    platform_fan_out_keyed(db, user_id, name, &data, Some(&fan_key)).await?;
+                }
                 duplicates += 1;
                 results.push(json!({ "id": ev.id, "status": "duplicate" }));
             }
@@ -308,11 +323,61 @@ pub async fn ingest(db: &PgPool, user_id: &str, runtime_id: &str, events: Vec<Va
 /// never from the runtime, and an event with no agent of this project is not
 /// sent to any webhook. Runs once per event (after the idempotent store).
 pub(crate) async fn platform_fan_out(db: &PgPool, user_id: &str, name: &str, data: &Value) -> Result<(), sqlx::Error> {
+    platform_fan_out_keyed(db, user_id, name, data, None).await
+}
+
+/// `platform_events.source` of a Platform event stored by a keyed fan-out.
+const FANOUT_SOURCE: &str = "runtime_fanout";
+
+fn escape_like(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
+/// [`emit_event`](crate::routes::platform_v1::events::emit_event), stored once
+/// per `key` and project: a second call with the same key writes nothing.
+async fn emit_fan_out_event(db: &PgPool, project: &str, account: Option<&str>, name: &str, payload: Value, key: Option<&str>) -> Result<(), sqlx::Error> {
+    let Some(key) = key else {
+        crate::routes::platform_v1::events::emit_event(db, project, account, name, payload).await?;
+        return Ok(());
+    };
+    let id = crate::routes::platform_v1::new_id("evt_");
+    let mut tx = db.begin().await?;
+    let stored: Option<String> = sqlx::query_scalar(
+        "INSERT INTO platform_events (id, project_id, account_id, type, data, source, source_id) VALUES ($1, $2, $3, $4, $5, $6, $7) \
+         ON CONFLICT (source, source_id) WHERE source_id IS NOT NULL DO NOTHING RETURNING id",
+    )
+    .bind(&id)
+    .bind(project)
+    .bind(account)
+    .bind(name)
+    .bind(&payload)
+    .bind(FANOUT_SOURCE)
+    .bind(format!("{key}:{project}"))
+    .fetch_optional(&mut *tx)
+    .await?;
+    if stored.is_some() {
+        sqlx::query(
+            "INSERT INTO platform_webhook_deliveries (id, webhook_id, event_id) \
+             SELECT 'whd_' || replace(gen_random_uuid()::text, '-', ''), w.id, $2 FROM platform_webhooks w \
+             WHERE w.project_id = $1 AND w.deleted_at IS NULL AND ($3 = ANY(w.events) OR '*' = ANY(w.events)) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(project)
+        .bind(&id)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn platform_fan_out_keyed(db: &PgPool, user_id: &str, name: &str, data: &Value, key: Option<&str>) -> Result<(), sqlx::Error> {
     if !crate::routes::platform_v1::events::EVENT_TYPES.contains(&name) {
         return Ok(());
     }
     if name.starts_with("phone.") {
-        return phone_fan_out(db, user_id, name, data).await;
+        return phone_fan_out(db, user_id, name, data, key).await;
     }
     let Some(project) = user_id.strip_prefix("platform:") else { return Ok(()) };
     let Some(agent) = data["bot_id"].as_str() else { return Ok(()) };
@@ -367,8 +432,7 @@ pub(crate) async fn platform_fan_out(db: &PgPool, user_id: &str, name: &str, dat
         }),
         _ => return Ok(()),
     };
-    crate::routes::platform_v1::events::emit_event(db, project, Some(&account), name, payload).await?;
-    Ok(())
+    emit_fan_out_event(db, project, Some(&account), name, payload, key).await
 }
 
 /// The `platform_approvals` row for a twin `approval.requested`: linked to the
@@ -415,7 +479,7 @@ async fn twin_approval_row(
 /// phones are theirs, so every live Platform API project they own gets the
 /// event (project-wide, no account) when one of its endpoints subscribes to it. The payload is rebuilt from an allowlist; screen text, frames
 /// and typed values never reach the runtime's ledger row to begin with.
-async fn phone_fan_out(db: &PgPool, user_id: &str, name: &str, data: &Value) -> Result<(), sqlx::Error> {
+async fn phone_fan_out(db: &PgPool, user_id: &str, name: &str, data: &Value, key: Option<&str>) -> Result<(), sqlx::Error> {
     if user_id.starts_with("platform:") || user_id.starts_with(crate::services::provisioning::HOSTED_DRIVER_OWNER_PREFIX) {
         return Ok(());
     }
@@ -476,7 +540,7 @@ async fn phone_fan_out(db: &PgPool, user_id: &str, name: &str, data: &Value) -> 
         payload["holds"] = crate::routes::platform_v1::phones::public_holds(holds);
     }
     for project in projects {
-        crate::routes::platform_v1::events::emit_event(db, &project, None, name, payload.clone()).await?;
+        emit_fan_out_event(db, &project, None, name, payload.clone(), key).await?;
     }
     Ok(())
 }
@@ -600,5 +664,36 @@ mod tests {
         twin_approval_row(&db, "prj_1", "acct", "agent_7", &json!({ "approvalId": "ap-2", "action": "x" })).await.unwrap().unwrap();
         let unrouted: Option<String> = sqlx::query_scalar("SELECT approver_user_id FROM platform_approvals WHERE source_ref = 'ap-2'").fetch_one(&db).await.unwrap();
         assert_eq!(unrouted, None);
+    }
+
+    #[tokio::test]
+    async fn a_fan_out_that_fails_once_still_reaches_the_platform_webhook_exactly_once_after_the_retry() {
+        let db = test_pool().await;
+        crate::routes::test_support::platform_schema(&db).await;
+        sqlx::query("INSERT INTO platform_projects (id, owner_user_id, name, env) VALUES ('prj_1', 'user-1', 'Test', 'sandbox')").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO platform_accounts (id, project_id, name) VALUES ('acct', 'prj_1', 'Acct')").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO platform_agents (id, project_id, account_id, name, greeting) VALUES ('agent_1', 'prj_1', 'acct', 'Ada', 'Hi')").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO platform_webhooks (id, project_id, url, events, secret) VALUES ('wh_1', 'prj_1', 'https://93.184.216.34/p', ARRAY['message.received'], 'whsec_x')")
+            .execute(&db)
+            .await
+            .unwrap();
+        // The first project-scoped Platform event store fails (a transient database error).
+        sqlx::raw_sql(
+            "CREATE SEQUENCE fail_once; \
+             CREATE FUNCTION fail_first() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF nextval('fail_once') = 1 THEN RAISE EXCEPTION 'transient'; END IF; RETURN NEW; END $$; \
+             CREATE TRIGGER fail_first BEFORE INSERT ON platform_events FOR EACH ROW WHEN (NEW.project_id IS NOT NULL) EXECUTE FUNCTION fail_first();",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let batch = vec![json!({ "id": "e1", "type": "channel.message.received", "bot_id": "agent_1", "thread_id": "t1", "data": { "text": "hi" } })];
+        assert!(ingest(&db, "platform:prj_1", "rt-1", batch.clone()).await.is_err(), "the fan-out error reaches the runtime");
+        // The runtime retries the batch, then once more.
+        let retry = ingest(&db, "platform:prj_1", "rt-1", batch.clone()).await.unwrap();
+        assert_eq!(retry["results"][0]["status"], "duplicate");
+        ingest(&db, "platform:prj_1", "rt-1", batch).await.unwrap();
+        let events: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_events WHERE project_id = 'prj_1' AND type = 'message.received'").fetch_one(&db).await.unwrap();
+        let deliveries: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_webhook_deliveries WHERE webhook_id = 'wh_1'").fetch_one(&db).await.unwrap();
+        assert_eq!((events, deliveries), (1, 1));
     }
 }
