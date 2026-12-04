@@ -2102,6 +2102,21 @@ fn is_host_share_command(path: &str) -> bool {
         && matches!(action, "resume" | "pause" | "stop")
 }
 
+/// `/api/runtime-sessions/:id/{window,window/input,connect,allows,approvals/..}`, `/api/factory/tasks/..`,
+/// `/mcp/board` and `/mcp/runtimes`. The terminal attach of a session keeps `runtime:terminal`.
+fn is_card_or_board_route(route: &str) -> bool {
+    if route.ends_with("/terminal") {
+        return false;
+    }
+    let route = route.strip_prefix("/api/v1").or_else(|| route.strip_prefix("/api")).unwrap_or(route);
+    route == "/runtime-sessions"
+        || route.starts_with("/runtime-sessions/")
+        || route == "/factory/tasks"
+        || route.starts_with("/factory/tasks/")
+        || route == "/mcp/board"
+        || route == "/mcp/runtimes"
+}
+
 fn required_capability(path: &str, method: &str) -> &'static str {
     let normalized = path.to_ascii_lowercase();
     // Start anywhere: session start (POST) and its options (GET, which
@@ -2111,6 +2126,13 @@ fn required_capability(path: &str, method: &str) -> &'static str {
     let route = normalized.split('?').next().unwrap_or(normalized.as_str());
     if route == "/api/v1/session-start" || route.starts_with("/api/v1/session-start/") {
         return REMOTE_START_CAPABILITY;
+    }
+    // Vendor bot cards and the Team board: the card's window frames (long poll up to 25 s, replies of
+    // about 150 KB), respond, connect, allows, the board reads and writes and `/mcp/board`. These ride the
+    // same relay as every other call; they must not be re-routed by the substring checks below
+    // (`?workspace=<id>` on the board is not a file route).
+    if is_card_or_board_route(route) {
+        return "runtime:execute";
     }
     if normalized == "/health"
         || normalized.starts_with("/health?")
@@ -2231,6 +2253,69 @@ mod files_wake_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn card_window_respond_connect_and_board_routes_pass_the_relay_allow_list_as_execute() {
+        for (path, method) in [
+            ("/api/runtime-sessions/rs_1/window?after=41&wait=25000", "GET"),
+            ("/api/runtime-sessions/rs_1/window/input", "POST"),
+            ("/api/runtime-sessions/rs_1/connect", "POST"),
+            ("/api/runtime-sessions/rs_1/approvals/ap_1/respond", "POST"),
+            ("/api/runtime-sessions/rs_1/allows", "GET"),
+            ("/api/factory/tasks/board?view=board&workspace=ws_1", "GET"),
+            ("/api/factory/tasks/nodes/task-1/claim", "POST"),
+            ("/api/factory/tasks/nodes/task-1/move", "POST"),
+            ("/api/factory/tasks/nodes/task-1/tag", "POST"),
+            ("/api/factory/tasks/nodes/task-1/release", "POST"),
+            ("/api/factory/tasks/nodes/task-1/hold", "POST"),
+            ("/api/factory/tasks/nodes/task-1/review", "POST"),
+            ("/api/factory/tasks/nodes/task-1/report", "POST"),
+            ("/api/factory/tasks/chains/tr_1/pause", "POST"),
+            ("/api/factory/tasks/chains/tr_1/resume", "POST"),
+            ("/api/factory/tasks/chains/tr_1", "PATCH"),
+            ("/mcp/board", "POST"),
+        ] {
+            assert!(super::is_allowed_runtime_path(path), "{path} passes the allow list");
+            assert_eq!(super::required_capability(path, method), "runtime:execute", "{path}");
+        }
+        // The terminal attach of a card keeps its own capability.
+        assert_eq!(super::required_capability("/api/runtime-sessions/rs_1/terminal", "POST"), "runtime:terminal");
+    }
+
+    /// A frame reply of about 150 KB and a long-poll wait of 25 s cross the relay untouched: the wait is
+    /// under the 90 s response timeout and the reply is far under the 5 MB body limit.
+    #[tokio::test(start_paused = true)]
+    async fn a_150_kb_window_frame_reply_and_a_25_s_wait_are_proxied() {
+        let (connection, mut outgoing) = super::register_test_connection("rt-frame").await;
+        let frame = serde_json::json!({ "rev": 42, "mime": "image/jpeg", "data": "A".repeat(150 * 1024), "width": 1280, "height": 800 }).to_string();
+        let runtime = {
+            let connection = connection.clone();
+            let frame = frame.clone();
+            async move {
+                let super::CloudMessage::Request { request_id, method, path, .. } = outgoing.recv().await.unwrap() else { panic!("a relay request") };
+                assert_eq!((method.as_str(), path.as_str()), ("GET", "/api/runtime-sessions/rs_1/window?after=41&wait=25000"));
+                // The runtime holds the long poll for 25 s before the frame arrives.
+                tokio::time::sleep(std::time::Duration::from_secs(25)).await;
+                super::answer_test_request(&connection, &request_id, 200, &frame).await;
+            }
+        };
+        let request = super::RelayRequest {
+            method: "GET".into(),
+            path: "/api/runtime-sessions/rs_1/window?after=41&wait=25000".into(),
+            headers: std::collections::HashMap::new(),
+            body: String::new(),
+            body_encoding: String::new(),
+        };
+        assert!(super::validate_proxy_request(&request).is_ok());
+        let relay = super::dispatch_relay(connection.clone(), "rt-frame", request, &[], std::collections::HashMap::new());
+        let (reply, _) = tokio::join!(relay, runtime);
+        let reply = reply.unwrap();
+        assert_eq!(reply.status(), axum::http::StatusCode::OK);
+        let bytes = axum::body::to_bytes(reply.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(bytes.len(), frame.len());
+        assert!(bytes.len() < super::MAX_RELAY_BODY_BYTES);
+        assert!(std::time::Duration::from_secs(25) < super::RELAY_TIMEOUT);
+    }
+
     #[test]
     fn mcp_task_and_elicitation_replies_pass_the_relay_allow_list() {
         assert!(super::is_allowed_runtime_path("/api/v1/mcp/elicitation/t1%3Ak/reply"));

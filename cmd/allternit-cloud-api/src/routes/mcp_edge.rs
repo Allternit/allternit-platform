@@ -572,6 +572,33 @@ fn rpc_reply(era: &mcp_protocol::Era, reply: Value) -> Response {
     (status, Json(reply)).into_response()
 }
 
+/// Tools that run only from the card in an Allternit app (the runtime marks them app-only and checks the
+/// caller itself). `human_only`: a person's own click, every host shows its own confirm. `first_party_only`:
+/// the owner acting in their own card. Contract 4c and 4e.
+const HUMAN_ONLY_TOOLS: &[&str] = &["runtime_session_respond", "runtime_session_chain"];
+const FIRST_PARTY_ONLY_TOOLS: &[&str] = &["runtime_session_window_frame", "runtime_session_window", "runtime_session_window_input", "runtime_session_connect", "window_frame", "window_input", "board_act"];
+/// Argument keys that name a gateway lane or account. A cloud caller names a `runtimeSessionId`; the runtime
+/// maps it to the lane, so these are never valid input.
+const LANE_KEYS: &[&str] = &["laneId", "lane_id", "laneHandle", "gatewayAccountId", "gatewayLaneId", "gateway_account_id", "accountBindingId"];
+
+/// `(error code, message)` when an outside caller may not run this tool call.
+fn outside_refusal(tool: &str, arguments: &Value) -> Option<(&'static str, &'static str)> {
+    if HUMAN_ONLY_TOOLS.contains(&tool) {
+        return Some(("human_only", "Only a person in an Allternit app can do this."));
+    }
+    if FIRST_PARTY_ONLY_TOOLS.contains(&tool) {
+        return Some(("first_party_only", "Only the card in an Allternit app can do this."));
+    }
+    if arguments.as_object().is_some_and(|a| LANE_KEYS.iter().any(|k| a.contains_key(*k))) {
+        return Some(("lane_not_addressable", "Name the session (runtimeSessionId), not the gateway lane or account."));
+    }
+    None
+}
+
+fn refused_result(code: &str, message: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": message }], "isError": true, "structuredContent": { "error": code, "message": message } })
+}
+
 fn rpc_error(id: Value, message: &str) -> Response {
     Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": message } })).into_response()
 }
@@ -775,6 +802,14 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
     // Only a call that declared Tasks looks the task runtime up.
     let tasks_rt = || (rpc_method == "tools/call" && edge_tasks::declares_tasks(&request["params"])).then(|| backend.tasks()).flatten();
 
+    // Gap 16: tools only the card in an Allternit app may call, and any attempt to name a gateway lane, are
+    // refused here for every caller (OAuth clients, API keys, bot tokens), before anything is relayed. The
+    // runtime marks the same tools app-only; the edge does not rely on that alone.
+    if rpc_method == "tools/call" {
+        if let Some((code, message)) = outside_refusal(request["params"]["name"].as_str().unwrap_or_default(), &request["params"]["arguments"]) {
+            return rpc_reply(&era, mcp_protocol::finish(&spec, &era, rpc_method, mcp_protocol::rpc_ok(&id, refused_result(code, message))));
+        }
+    }
     // `submit_feedback` is answered here for every caller: one log line, nothing relayed.
     if rpc_method == "tools/call" && request["params"]["name"].as_str() == Some(FEEDBACK_TOOL) {
         let result = feedback_result(&caller.user_id, &request["params"]["arguments"]);
@@ -1838,6 +1873,46 @@ mod tests {
 
     fn bot(id: &str) -> Target {
         Target::Bot(id.to_string())
+    }
+
+    // ── Gap 16: app-only tools and lane ids at the edge ───────────────────────
+
+    fn tool_call(tool: &str, arguments: Value) -> String {
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": tool, "arguments": arguments } }).to_string()
+    }
+
+    #[tokio::test]
+    async fn an_outside_oauth_client_is_refused_window_input_respond_and_board_act_at_the_edge() {
+        let f = Fake::new(&["rt1"]).token("agents", claims(BASE, AGENTS_SCOPE, "user-a")).token("bot", claims("https://mcp.allternit.com/mcp/bots/b-g", BOT_SCOPE, "user-a")).cli_key("abk_g", "b-g", "user-a", "vbk_g");
+        let calls = [
+            ("runtime_session_window_input", json!({ "runtimeSessionId": "rs_1", "rev": 1, "interacting": true, "events": [] }), "first_party_only"),
+            ("runtime_session_window_frame", json!({ "runtimeSessionId": "rs_1" }), "first_party_only"),
+            ("runtime_session_respond", json!({ "runtimeSessionId": "rs_1", "approvalId": "ap1", "optionId": "allow" }), "human_only"),
+            ("runtime_session_chain", json!({ "runtimeSessionId": "rs_1", "action": "pause", "chainId": "tr_1" }), "human_only"),
+            ("board_act", json!({ "action": "claim", "taskId": "task-1" }), "first_party_only"),
+        ];
+        for (target, token) in [(Target::Agents, "agents"), (bot("b-g"), "bot"), (bot("b-g"), "abk_g")] {
+            for (tool, args, code) in &calls {
+                let (status, _, body) = post(&f, target.clone(), &bearer(token), &tool_call(tool, args.clone())).await;
+                assert_eq!(status, StatusCode::OK, "{tool}: {body}");
+                assert_eq!((body["result"]["isError"].as_bool(), body["result"]["structuredContent"]["error"].as_str()), (Some(true), Some(*code)), "{token} {tool}: {body}");
+            }
+        }
+        assert!(f.paths().is_empty(), "a refused call is never relayed to a runtime");
+    }
+
+    #[tokio::test]
+    async fn a_cloud_caller_cannot_address_a_gateway_lane_or_account_directly() {
+        let f = Fake::new(&["rt1"]).token("agents", claims(BASE, AGENTS_SCOPE, "user-a"));
+        for key in ["laneId", "laneHandle", "gatewayAccountId", "accountBindingId"] {
+            let (_, _, body) = post(&f, Target::Agents, &bearer("agents"), &tool_call("lane_status", json!({ "runtimeSessionId": "rs_1", key: "gw_1" }))).await;
+            assert_eq!(body["result"]["structuredContent"]["error"], "lane_not_addressable", "{key}: {body}");
+        }
+        assert!(f.paths().is_empty());
+        // The session id alone is the way in: that call is relayed, and the runtime maps it to the lane.
+        let (_, _, body) = post(&f, Target::Agents, &bearer("agents"), &tool_call("lane_status", json!({ "runtimeSessionId": "rs_1" }))).await;
+        assert_ne!(body["result"]["isError"], true, "{body}");
+        assert_eq!(f.paths().len(), 1);
     }
 
     // ── Clerk tokens (scope `profile`) + owner approval ──────────────────────
