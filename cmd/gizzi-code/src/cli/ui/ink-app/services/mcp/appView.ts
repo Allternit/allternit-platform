@@ -11,6 +11,7 @@ import { mkdir, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
+import { listRuntimes } from '@/runtime/providers/discovery/runtime-registry'
 
 const MAX_HTML_BYTES = 2 * 1024 * 1024
 const views = new Map<string, { file: string; title: string }>()
@@ -86,13 +87,31 @@ export interface RuntimeSessionRecord {
   id: string
   runtimeId: string
   name: string
-  state: 'connect' | 'starting' | 'live' | 'idle' | 'failed'
-  connect?: { message?: string } | null
+  state: 'connect' | 'connecting' | 'starting' | 'live' | 'needs_approval' | 'paused' | 'blocked' | 'idle' | 'failed'
+  connect?: {
+    reason?: string
+    message?: string
+    action?: { kind?: string; url?: string } | null
+    launch?: { web?: string } | null
+    choices?: Array<{ externalAgentId: string; name: string }>
+  } | null
   resumable?: boolean
   vendorSessionId?: string | null
   lastActiveAt?: string
   /** Counts anchor writes; a card part below it is an earlier anchor. */
   anchorSeq?: number
+  /** Gateway (vendor bot) sessions, contract 4b. */
+  driver?: string
+  pause?: { reason?: string; retryAt?: string } | null
+  block?: { reason?: string; message?: string; action?: { kind?: string; url?: string } | null } | null
+  window?: { available?: boolean } | null
+  gateway?: { pack?: string; agentName?: string; guarantee?: string; verified?: string | null } | null
+}
+
+export interface ApprovalOption {
+  id: string
+  label: string
+  kind?: 'approve' | 'approve_always' | 'deny' | string
 }
 
 export interface RuntimeSessionItem {
@@ -101,6 +120,24 @@ export interface RuntimeSessionItem {
   tool?: string
   arg?: string
   result?: string
+  /** approval */
+  approvalId?: string
+  variant?: string
+  title?: string
+  detail?: string
+  options?: ApprovalOption[]
+  action?: { kind?: string; label?: string; url?: string } | null
+  status?: string
+  /** handoff */
+  direction?: string
+  peer?: { name?: string }
+  receipts?: Array<{ state?: string }>
+  /** task */
+  progress?: [number, number]
+  when?: string | null
+  /** notice */
+  level?: string
+  retryAt?: string | null
 }
 
 /** The `terminal` block of a catalog entry (contract A). Older catalogs have none. */
@@ -130,12 +167,152 @@ export function lastCardLines(items: RuntimeSessionItem[] | undefined, max = 3):
   return lines.slice(-max).map(l => (l.length > 100 ? `${l.slice(0, 99)}…` : l))
 }
 
-/** The card block for a runtime session: header, last lines, keys. */
-export function formatRuntimeCard(session: RuntimeSessionRecord, items?: RuntimeSessionItem[]): string {
+/** "in 4 min" until an ISO time. Empty when unknown, "now" when due. */
+export function countdownLabel(iso: string | undefined | null, now = Date.now()): string {
+  const t = iso ? Date.parse(iso) : NaN
+  if (!Number.isFinite(t)) return ''
+  const s = Math.round((t - now) / 1000)
+  if (s <= 0) return 'now'
+  if (s < 60) return `in ${s} s`
+  if (s < 3600) return `in ${Math.ceil(s / 60)} min`
+  return `in ${Math.ceil(s / 3600)} h`
+}
+
+/**
+ * The label a terminal shows for an approval option. "Always allow" approves
+ * once only until the standing allow lands (plan step 10), so it never says
+ * "always".
+ */
+export function approvalOptionLabel(o: ApprovalOption): string {
+  return o.kind === 'approve_always' ? 'Allow (once for now)' : o.label
+}
+
+/** Approvals still waiting on the person, with the options a key press can pick. */
+export function pendingApprovals(items: RuntimeSessionItem[] | undefined): RuntimeSessionItem[] {
+  return (items ?? []).filter(i => i.kind === 'approval' && i.status === 'pending' && i.approvalId && i.variant !== 'handoff')
+}
+
+/** The card's own words for the non-text items, one line each. */
+function itemLine(it: RuntimeSessionItem): string | undefined {
+  switch (it.kind) {
+    case 'approval': {
+      if (it.variant === 'handoff') return `Needs you in the app: ${it.title ?? ''}${it.action?.url ? ` ${it.action.url}` : ''}`.trim()
+      if (it.status && it.status !== 'pending') return `${it.title ?? 'Approval'} · ${it.status}`
+      return `Approval: ${it.title ?? ''}${it.detail ? ` · ${it.detail}` : ''}`.trim()
+    }
+    case 'task':
+      return `Task: ${it.title ?? ''} · ${it.status ?? ''}${it.progress ? ` ${it.progress[0]}/${it.progress[1]}` : ''}${it.when ? ` · ${it.when}` : ''}`.trim()
+    case 'handoff': {
+      const last = it.receipts?.[it.receipts.length - 1]?.state
+      return `Handoff ${it.direction === 'in' ? 'from' : 'to'} ${it.peer?.name ?? 'a bot'}${last ? ` · ${last}` : ''}`
+    }
+    case 'note':
+      return it.text
+    case 'notice':
+      return `${it.level === 'error' ? 'Problem' : 'Note'}: ${it.text ?? ''}${it.retryAt ? ` (retry ${countdownLabel(it.retryAt)})` : ''}`
+    case 'artifact':
+      return `File: ${it.text ?? ''}`
+    default:
+      return undefined
+  }
+}
+
+/** The card block for a runtime session: header, state lines, last lines, keys. */
+export function formatRuntimeCard(session: RuntimeSessionRecord, items?: RuntimeSessionItem[], now = Date.now()): string {
+  const gateway = session.driver === 'gateway'
   const keys = session.state === 'live' ? `/runtime open ${session.runtimeId}  open · /runtime stop ${session.id}  stop` : `/runtime open ${session.runtimeId}  open`
-  const body = session.state === 'connect' ? [session.connect?.message ?? 'Not connected.'] : lastCardLines(items)
+  const body: string[] = []
+  if (session.state === 'connect') {
+    body.push(session.connect?.message ?? 'Not connected.')
+    for (const l of connectLines(session)) body.push(l)
+  } else if (session.state === 'connecting') {
+    body.push('Connecting…')
+  } else if (session.state === 'paused') {
+    const when = countdownLabel(session.pause?.retryAt, now)
+    body.push(`Paused${session.pause?.reason ? ` · ${session.pause.reason.replace(/_/g, ' ')}` : ''}${when ? ` · tries again ${when}` : ''}`)
+  } else if (session.state === 'blocked') {
+    body.push(`Blocked${session.block?.reason ? ` · ${session.block.reason.replace(/_/g, ' ')}` : ''}`)
+    if (session.block?.message) body.push(session.block.message)
+    if (session.block?.action?.url) body.push(`Open: ${session.block.action.url}`)
+  }
+  if (session.state !== 'connect') {
+    if (gateway) {
+      const lines: string[] = []
+      for (const it of (items ?? []).slice(-6)) {
+        if (it.kind === 'text' || it.kind === 'step') lines.push(...lastCardLines([it], 1))
+        else {
+          const l = itemLine(it)
+          if (l) lines.push(l)
+        }
+      }
+      body.push(...lines.slice(-6).map(l => (l.length > 100 ? `${l.slice(0, 99)}…` : l)))
+    } else if (session.state !== 'paused' && session.state !== 'blocked') {
+      body.push(...lastCardLines(items))
+    }
+  }
+  const pending = pendingApprovals(items)
+  if (pending.length) body.push(`Answer it yourself: /runtime respond ${session.id}  (press a number, then y to confirm)`)
+  if (gateway && session.window?.available) body.push(`Live window: ${runtimeCardLink(session.id)}  (opens in Allternit; not drawn here)`)
+  if (gateway && session.gateway?.guarantee === 'best_effort') body.push('Best effort: read from the vendor page.')
   const age = agoLabel(session.lastActiveAt)
   return [`${session.name} · MCP App · ${session.state}${age ? ` · ${age}` : ''}`, ...body.map(l => `  ${l}`), `  ${keys}`].join('\n')
+}
+
+// ---------------------------------------------------------------------------
+// allternit:// card links (plan gap 2). Printed as plain text, validated, and
+// never executed: the person types the command that opens them.
+// ---------------------------------------------------------------------------
+
+const CARD_ID = /^[A-Za-z0-9_-]+$/
+/** Only these first-party cards may name an allternit:// link; every other app's stays inert. */
+const FIRST_PARTY_CARDS = new Set(['runtime-card', 'allternit-board'])
+
+export function runtimeCardLink(id: string): string {
+  return `allternit://runtime-card/${id}`
+}
+
+export type CardLink = { kind: 'connect'; pack: string } | { kind: 'runtime-card'; id: string }
+
+/**
+ * Parse an `allternit://connect/<pack>` or `allternit://runtime-card/<id>` link
+ * from a card. `packs` is the vendor catalog's pack ids; `source` is the app
+ * that drew the card. Anything else is undefined.
+ */
+export function parseCardLink(url: string | undefined | null, source: string, packs: readonly string[]): CardLink | undefined {
+  if (!url || !FIRST_PARTY_CARDS.has(source)) return undefined
+  const m = /^allternit:\/\/(connect|runtime-card)\/([^/?#]+)$/.exec(url.trim())
+  if (!m) return undefined
+  if (m[1] === 'connect') return packs.includes(m[2]!) ? { kind: 'connect', pack: m[2]! } : undefined
+  return CARD_ID.test(m[2]!) ? { kind: 'runtime-card', id: m[2]! } : undefined
+}
+
+/** Pack ids of the vendor bots in the runtime registry (`gateway.pack`). */
+export function vendorPacks(runtimes: ReadonlyArray<{ gateway?: { pack?: string } | null }>): string[] {
+  return [...new Set(runtimes.map(r => r.gateway?.pack).filter((p): p is string => !!p))]
+}
+
+/** Pack ids of the vendor catalog (the registry snapshot). */
+function catalogPacks(): string[] {
+  try {
+    return vendorPacks(listRuntimes() as ReadonlyArray<{ gateway?: { pack?: string } | null }>)
+  } catch {
+    return []
+  }
+}
+
+/** The lines a connect state adds: the reason, the link as text, and the command to open it. */
+function connectLines(session: RuntimeSessionRecord, packs: readonly string[] = catalogPacks()): string[] {
+  const c = session.connect
+  if (!c) return []
+  const out: string[] = []
+  if (c.reason) out.push(`Reason: ${c.reason.replace(/_/g, ' ')}`)
+  const link = parseCardLink(c.action?.url, 'runtime-card', packs)
+  if (link?.kind === 'connect') out.push(`Connect: ${c.action!.url}  ·  /runtime connect ${link.pack}`)
+  else if (c.action?.kind === 'sign_in' && session.gateway?.pack) out.push(`Sign in: /runtime connect ${session.gateway.pack}`)
+  if (c.action?.kind === 'relaunch_app') out.push('Reopening needs your click in Allternit (it quits the app first).')
+  for (const ch of c.choices ?? []) out.push(`Bot: ${ch.name}`)
+  if (c.launch?.web) out.push(`Open: ${c.launch.web}`)
+  return out
 }
 
 /** An earlier anchor of the same session: one collapsed line. */
@@ -232,4 +409,64 @@ export async function stopRuntimeSession(id: string, api: ApiFetch = defaultApiF
   } catch {
     return false
   }
+}
+
+/**
+ * Answer one approval. Human-only: the only caller is the interactive
+ * `/runtime respond` key handler. It is not a tool and no model can reach it.
+ */
+export async function respondRuntimeApproval(sessionId: string, approvalId: string, optionId: string, api: ApiFetch = defaultApiFetch): Promise<{ ok: boolean; status?: number }> {
+  try {
+    const res = await api(`/runtime-sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}/respond`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ optionId }),
+    })
+    return { ok: !!res?.ok, status: res?.status }
+  } catch {
+    return { ok: false }
+  }
+}
+
+/** Sign in (a person typed `/runtime connect <pack>`); the viewer URL is printed, never opened. */
+export async function connectRuntimeSession(sessionId: string, action: 'sign_in' | 'check', api: ApiFetch = defaultApiFetch): Promise<{ session?: RuntimeSessionRecord; viewerUrl?: string } | undefined> {
+  try {
+    const res = await api(`/runtime-sessions/${encodeURIComponent(sessionId)}/connect`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action }),
+    })
+    return res?.ok ? ((await res.json()) as { session?: RuntimeSessionRecord; viewerUrl?: string }) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// Team board print (contract 4e).
+export interface BoardPrintCard {
+  nodeId: string
+  title: string
+  status: string
+  assignee?: string | null
+  needsYou?: boolean
+  needsYouWhy?: { kind?: string } | null
+  blocked?: { reason?: string; note?: string } | null
+  column?: string
+  owner?: { name?: string } | null
+  chain?: { id: string; hops: number; limit: number; paused: boolean } | null
+}
+
+export function blockedLabel(b: BoardPrintCard['blocked']): string {
+  if (!b) return ''
+  const why = b.reason === 'hop_limit' ? 'hop limit reached' : b.reason === 'injection_hold' ? 'held: flagged payload' : b.reason === 'owner' ? 'on hold by you' : (b.reason ?? 'blocked')
+  return `Blocked · ${why}${b.note ? `: ${b.note}` : ''}`
+}
+
+/** One board card line, plus its Blocked reason line when it has one. */
+export function formatBoardCard(c: BoardPrintCard): string[] {
+  const who = c.owner?.name ?? (c.assignee ? c.assignee.replace(/^user:/, '') : 'unassigned')
+  const chain = c.chain ? ` · chain ${c.chain.hops}/${c.chain.limit}${c.chain.paused ? ' paused' : ''}` : ''
+  const lines = [`  ${(c.column ?? c.status).padEnd(11)} ${c.title}  (${who}${chain})  ${c.nodeId}`]
+  if (c.blocked) lines.push(`    ${blockedLabel(c.blocked)}`)
+  return lines
 }
