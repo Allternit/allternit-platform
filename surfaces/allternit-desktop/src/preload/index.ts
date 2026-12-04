@@ -1706,3 +1706,10 @@ contextBridge.exposeInMainWorld('allternitAgentPill', {
   notify: (input: { kind: 'credential' | 'human' | 'blocked'; runId?: string; computerId?: string; botName?: string; name?: string; domain?: string }) => ipcRenderer.send('agent-attention:notify', input),
   ensureSafariProfile: () => ipcRenderer.invoke('agent-safari-profile:ensure') as Promise<'ready' | 'card-shown' | 'not-applicable'>,
 });
+
+// Vendor bot runtime card: native "Reopen app" consent and the lane sign-in window.
+contextBridge.exposeInMainWorld('allternitVendorCard', {
+  confirmRelaunch: (app: string) => ipcRenderer.invoke('vendor-card:confirm-relaunch', { app }) as Promise<boolean>,
+  showSignin: (sessionId: string, laneKey: string) =>
+    ipcRenderer.invoke('vendor-card:show-signin', { sessionId, laneKey }) as Promise<{ shown: boolean; reason?: string }>,
+});
