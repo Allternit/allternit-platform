@@ -1327,6 +1327,231 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions:
+    post:
+      operationId: createRuntimeSession
+      summary: Start a runtime card in a host session, or bring back the host's card on that runtime (resumed true). Writes the host's runtime_card anchor. A runtime that cannot run here returns 200 with state connect, never an error
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs create
+      tags: [RuntimeSessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateRuntimeSessionBody" }
+      responses:
+        "200":
+          description: The card and whether an existing one was brought back.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateRuntimeSessionResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    get:
+      operationId: listRuntimeSessions
+      summary: Every runtime card of a host session, newest first
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs list
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: host, in: query, required: true, schema: { type: string }, description: The host session id. }
+      responses:
+        "200":
+          description: The cards.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions: { type: array, items: { $ref: "#/components/schemas/RuntimeSession" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}:
+    get:
+      operationId: getRuntimeSession
+      summary: One runtime card. vendorSessionId and banner are filled from the runtime engine once the CLI has run
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs read
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The card.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: patchRuntimeSession
+      summary: Switch the card's look (one of its looks)
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs patch
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [look]
+              properties:
+                look: { type: string, enum: [terminal, desktop] }
+      responses:
+        "200":
+          description: The card after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/send:
+    post:
+      operationId: sendToRuntimeSession
+      summary: Store the text in the host chat as an ordinary user message (returned as userMessageId; clients swap their optimistic bubble for it) and send it to the runtime as a headless turn (the card goes live, then idle when the turn ends). 409 runtime_needs_connect while the card is in state connect; nothing is stored then
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs send
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string }
+      responses:
+        "202":
+          description: The turn started; the card in state live.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session, userMessageId]
+                properties:
+                  session: { $ref: "#/components/schemas/RuntimeSession" }
+                  userMessageId: { type: string, description: Id of the user message stored in the host chat transcript. }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/stop:
+    post:
+      operationId: stopRuntimeSession
+      summary: Stop the running turn. The card goes idle and stays resumable; it is never removed
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs stop
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The card after the stop.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/events:
+    get:
+      operationId: getRuntimeSessionEvents
+      summary: Long poll. Answers at once when there is news past sinceSeq (a new item, a state change, a running step on a first read, or a screen revision other than screenRev), else waits up to waitMs. Items keep their seq; later state changes number after them
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs events
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: sinceSeq, in: query, required: false, schema: { type: integer, default: 0 }, description: "Last seq the client has. Alias: after." }
+        - { name: after, in: query, required: false, schema: { type: integer }, description: Alias of sinceSeq. }
+        - { name: waitMs, in: query, required: false, schema: { type: integer, default: 25000, maximum: 55000 }, description: "Longest wait in ms (capped at 55000)." }
+        - { name: wait, in: query, required: false, schema: { type: integer }, description: "Alias of waitMs in whole seconds." }
+        - { name: screenRev, in: query, required: false, schema: { type: integer }, description: The screen.revision the client already draws; a different one answers at once. }
+      responses:
+        "200":
+          description: The envelope and the items after sinceSeq.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionEvents" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/stream:
+    get:
+      operationId: streamRuntimeSessionEvents
+      summary: Server-sent events. Each data line is one RuntimeSessionEvents payload, sent first for the current picture (or past sinceSeq), then on every item, state or screen change
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs stream
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: sinceSeq, in: query, required: false, schema: { type: integer, default: 0 } }
+        - { name: after, in: query, required: false, schema: { type: integer }, description: Alias of sinceSeq. }
+      responses:
+        "200":
+          description: text/event-stream of RuntimeSessionEvents JSON.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/terminal:
+    post:
+      operationId: attachRuntimeSessionTerminal
+      summary: Start the runtime's CLI (resuming the vendor session when known) in a new terminal and attach (driver terminal). Idempotent while attached. 409 runtime_busy while a turn runs. Refused with 403 when start-anywhere is off for the caller
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs attach
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cols: { type: integer, minimum: 1 }
+                rows: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The terminal and the card.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [terminalId, session]
+                properties:
+                  terminalId: { type: string }
+                  session: { $ref: "#/components/schemas/RuntimeSession" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: detachRuntimeSessionTerminal
+      summary: Save the last screen as one terminal_excerpt item, close the terminal when this API started it (a bound terminal is the user's and stays open), and go back to headless, idle and resumable. Idempotent when not attached
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs detach
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The card after the detach.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -2116,3 +2341,124 @@ components:
         pages: { type: array, items: { $ref: "#/components/schemas/AnswerPage" } }
         nextCursor: { type: [string, "null"] }
         total: { type: integer }
+    RuntimeSessionEvents:
+      type: object
+      required: [seq, state, driver, terminalId, items, screen]
+      properties:
+        seq: { type: integer }
+        state: { type: string, enum: [connect, idle, live] }
+        driver: { type: string, enum: [headless, terminal] }
+        terminalId: { type: [string, "null"] }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/RuntimeSessionItem" }
+        screen:
+          oneOf:
+            - { type: "null" }
+            - { $ref: "#/components/schemas/RuntimeSessionScreen" }
+    RuntimeSessionScreen:
+      type: object
+      description: The attached terminal's visible rows as plain text. Null in events when not attached or the read fails.
+      required: [rows, cols, cursor, styled, revision]
+      properties:
+        rows: { type: array, items: { type: string } }
+        cols: { type: integer }
+        cursor: { type: "null", description: The engine's text read has no cursor; always null. }
+        styled: { type: boolean, enum: [false] }
+        revision: { type: integer }
+    RuntimeSessionItem:
+      type: object
+      description: One transcript item. kind user, text, step or terminal_excerpt; fields beyond seq and kind depend on kind.
+      required: [seq, kind]
+      properties:
+        seq: { type: integer }
+        kind: { type: string, enum: [user, text, step, terminal_excerpt] }
+        text: { type: string, description: "user, text and terminal_excerpt (rows joined by newline)." }
+        final: { type: boolean, description: text only. }
+        tool: { type: string, description: step only. }
+        arg: { type: string, description: step only. }
+        result: { type: string, description: step only. }
+        status: { type: string, description: "step only: running or done." }
+        rows: { type: array, items: { type: string }, description: terminal_excerpt only. }
+        terminalId: { type: string, description: terminal_excerpt only. }
+        at: { type: string, format: date-time, description: terminal_excerpt only. }
+    CreateRuntimeSessionBody:
+      type: object
+      required: [runtimeId, host]
+      properties:
+        runtimeId: { type: string, description: A runtime id from GET /runtimes. }
+        host:
+          type: object
+          required: [sessionId, kind]
+          properties:
+            sessionId: { type: string }
+            kind: { type: string, enum: [chat, bot_thread, project_thread, code] }
+        cwd: { type: string }
+        driver: { type: string, enum: [terminal] }
+        terminalId: { type: string, description: "With driver terminal: bind this existing terminal and type the CLI command into it. 409 terminal_busy when a program other than the shell holds it; 404 terminal_not_found; 409 terminal_attached when the card is open in another terminal." }
+    CreateRuntimeSessionResponse:
+      type: object
+      required: [session, resumed]
+      properties:
+        session: { $ref: "#/components/schemas/RuntimeSession" }
+        resumed: { type: boolean, description: True when an existing card for this host and runtime was brought back. }
+        terminalId: { type: string, description: Set when driver terminal was asked for and the terminal is attached. }
+    RuntimeSessionResponse:
+      type: object
+      required: [session]
+      properties:
+        session: { $ref: "#/components/schemas/RuntimeSession" }
+    RuntimeSession:
+      type: object
+      description: runtime_sessions.rs record (contract CONTRACT-mcp-runtimes.md §B). Stored in the host session's metadata (`runtimeSessions`); the host's anchors are its metadata `runtimeCards` (type runtime_card, runtimeSessionId, anchoredAt, anchorSeq), placed by anchoredAt among the messages.
+      required: [id, runtimeId, name, host, state, driver, resumable, resume, look, looks, banner, seq, anchorSeq, createdAt, lastActiveAt]
+      properties:
+        id: { type: string, description: "rs_<hex>" }
+        runtimeId: { type: string }
+        name: { type: string }
+        host:
+          type: object
+          properties:
+            sessionId: { type: string }
+            kind: { type: string, enum: [chat, bot_thread, project_thread, code] }
+        sessionId: { type: [string, "null"], description: The child engine session the CLI runs in; made on the first send. }
+        state: { type: string, enum: [connect, idle, live] }
+        connect:
+          oneOf:
+            - { type: "null" }
+            - { $ref: "#/components/schemas/RuntimeSessionConnect" }
+        driver: { type: string, enum: [headless, terminal] }
+        terminalId: { type: [string, "null"] }
+        resumable: { type: boolean }
+        resume: { type: string, enum: [native, acp_load, none] }
+        vendorSessionId: { type: [string, "null"] }
+        look: { type: string, enum: [terminal, desktop, launch] }
+        looks: { type: array, items: { type: string, enum: [terminal, desktop] } }
+        banner:
+          type: object
+          properties:
+            version: { type: string }
+            model: { type: string }
+            plan: { type: string }
+            cwd: { type: string }
+        seq: { type: integer }
+        anchorSeq: { type: integer }
+        createdAt: { type: string, format: date-time }
+        lastActiveAt: { type: string, format: date-time }
+    RuntimeSessionConnect:
+      type: object
+      required: [reason, message, action]
+      properties:
+        reason: { type: string, enum: [not_installed, not_signed_in, no_computer, launch_only, refused], description: "no_computer is set by the cloud side when no computer is reachable (the relay sends /api/v1 to the computer)." }
+        message: { type: string }
+        action:
+          type: object
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [install, sign_in, connect_computer, launch, none] }
+            url: { type: string }
+        preview:
+          type: object
+          properties:
+            label: { type: string }
+            image: { type: string }
