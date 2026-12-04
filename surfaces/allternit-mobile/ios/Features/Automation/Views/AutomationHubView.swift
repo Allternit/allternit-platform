@@ -7,7 +7,7 @@ import SwiftUI
 /// strip, Run now / Stop and an on/off switch; tap expands it.
 struct AutomationHubView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case routines = "Routines", goals = "Goals", events = "Events"
+        case routines = "Routines", goals = "Goals"
         var id: String { rawValue }
     }
 
@@ -29,7 +29,6 @@ struct AutomationHubView: View {
                 switch tab {
                 case .routines: routinesList
                 case .goals: GoalsListView(store: store)
-                case .events: McpAutomationEventsList()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -38,15 +37,13 @@ struct AutomationHubView: View {
         .navigationTitle("Automation")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if tab != .events {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: {
-                        if tab == .goals { isGoalSheetPresented = true } else { isScheduleSheetPresented = true }
-                    }) {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel(tab == .goals ? "New goal" : "New scheduled task")
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: {
+                    if tab == .goals { isGoalSheetPresented = true } else { isScheduleSheetPresented = true }
+                }) {
+                    Image(systemName: "plus")
                 }
+                .accessibilityLabel(tab == .goals ? "New goal" : "New scheduled task")
             }
         }
         .sheet(isPresented: $isScheduleSheetPresented) {

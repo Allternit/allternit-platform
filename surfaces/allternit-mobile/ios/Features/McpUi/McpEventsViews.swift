@@ -403,7 +403,7 @@ struct McpAutomationEventsList: View {
                     FriendlyStateView(style: .empty, icon: "bolt", title: "No events or webhooks yet",
                                       message: "Add event rules and webhooks from the Catalog.", actionTitle: nil, action: nil)
                 } else {
-                    List(tasks) { rowLink($0) }.listStyle(.plain)
+                    List(tasks) { McpEventRow(task: $0, store: store) }.listStyle(.plain)
                 }
             }
         }
@@ -415,35 +415,54 @@ struct McpAutomationEventsList: View {
             await store.loadOverview()
         }
     }
+}
 
-    /// Web `openItem`: a watch opens its chat (no chat: Events), a rule opens Events, a webhook opens Webhooks.
-    @ViewBuilder private func rowLink(_ t: McpEventTask) -> some View {
-        if t.kind == .watch, let sid = t.sessionId {
-            Button { DeepLinkRouter.shared.enqueue(.session(sid)) } label: { row(t) }
+/// One event row (or grid card). Web `openItem`: a watch opens its chat (no chat: Events),
+/// a rule opens Events, a webhook opens Webhooks. Needs a NavigationStack above it.
+struct McpEventRow: View {
+    let task: McpEventTask
+    @ObservedObject var store: McpEventsStore
+    var card = false
+
+    var body: some View {
+        if task.kind == .watch, let sid = task.sessionId {
+            Button { DeepLinkRouter.shared.enqueue(.session(sid)) } label: { content }
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens the chat")
-        } else if t.kind == .webhook {
-            NavigationLink { WebhooksSettingsView() } label: { row(t) }
+        } else if task.kind == .webhook {
+            NavigationLink { WebhooksSettingsView() } label: { content }
+                .buttonStyle(.plain)
                 .accessibilityHint("Opens Webhooks")
         } else {
-            NavigationLink { McpEventsListView(store: store) } label: { row(t) }
+            NavigationLink { McpEventsListView(store: store) } label: { content }
+                .buttonStyle(.plain)
                 .accessibilityHint("Opens Events")
         }
     }
 
-    private func row(_ t: McpEventTask) -> some View {
+    private var content: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "bolt").font(.system(size: 15)).frame(width: 22).padding(.top, 2)
                 .foregroundColor(Color("TextPrimary")).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(t.title).font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary")).lineLimit(2)
-                Text(t.sub + (t.paused ? " · Paused" : "")).font(.caption).foregroundColor(Color("TextSecondary"))
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                McpTriggerChip(trigger: t.trigger)
+                Text(task.title).font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary")).lineLimit(card ? 3 : 2)
+                    .multilineTextAlignment(.leading)
+                Text(task.sub + (task.paused ? " · Paused" : "")).font(.caption).foregroundColor(Color("TextSecondary"))
+                    .lineLimit(card ? 3 : 2).fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                McpTriggerChip(trigger: task.trigger)
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
+        .padding(card ? 12 : 4)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background {
+            if card { RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")) }
+        }
+        .overlay {
+            if card { RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1) }
+        }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -504,6 +523,21 @@ struct McpAutomationEventsFixtureView: View {
         }.background(Color("BgPrimary"))
         // Rows are NavigationLinks; outside a stack they draw disabled (grey), so render inside one like the app does.
         .toolbar(.hidden, for: .navigationBar) }
+    }
+}
+
+/// The real Automation Tasks screen on the Events tab (or All), with canned events.
+struct AutomationTasksEventsFixtureView: View {
+    var tab: AutomationTasksPhoneView.TaskTab = .events
+    var layout = "list"
+    @State private var open = false
+    init(tab: AutomationTasksPhoneView.TaskTab = .events, layout: String = "list") {
+        self.tab = tab; self.layout = layout
+        UserDefaults.standard.set(layout, forKey: "allternit.automation.layout")
+    }
+    var body: some View {
+        AutomationTasksPhoneView(isSidebarOpen: $open, previewEvents: McpEventsFixtures.overview, tab: tab)
+            .environmentObject(AppModeStore())
     }
 }
 
