@@ -309,6 +309,14 @@ struct TasksBoardScreen: View {
     }
 
     private func load() async {
+        #if DEBUG
+        if let data = RuntimeCardGallery.teamBoardData, let board = try? TaskBoardClient.decode(data) {
+            cards = board.cards
+            viewerIsOwner = true
+            if let start = RuntimeCardGallery.tasksView { view = start }
+            return
+        }
+        #endif
         do {
             let board = try await TaskBoardClient.board()
             cards = board.cards
@@ -510,6 +518,10 @@ enum TaskBoardClient {
         let request = try await client.authorizedRequest(url: url)
         let (data, response) = try await client.send(request)
         try client.validate(response, data: data)
+        return try decode(data)
+    }
+
+    static func decode(_ data: Data) throws -> Result {
         let board = try JSONDecoder().decode(Board.self, from: data)
         // A card can appear in more than one wave: keep each once.
         var seen = Set<String>()

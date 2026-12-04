@@ -691,6 +691,15 @@ final class RuntimeRegistryStore: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// Fixture preview (-RuntimeCardFixture at-picker): a registry with no network, kept for the hour.
+    func debugSeed(_ seeded: RuntimesBody) {
+        body = seeded
+        status = .ready
+        lastFetch = Date()
+    }
+    #endif
+
     func runtime(_ id: String?) -> RuntimeEntry? { RuntimeRegistry.get(id, in: runtimes) }
 
     /// Revalidates at most once an hour (the route's max-age) unless forced.

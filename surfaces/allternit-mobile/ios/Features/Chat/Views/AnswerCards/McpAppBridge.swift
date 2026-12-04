@@ -326,6 +326,21 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         initTimeout?.cancel()
         isInitialized = false
         let app = app
+        #if DEBUG
+        // Fixture preview (-RuntimeCardFixture): the bundled card page with its dev fixture, no server.
+        if let fixture = RuntimeCardGallery.load(for: app) {
+            webView.configuration.userContentController.addUserScript(
+                WKUserScript(source: fixture.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            webView.loadFileURL(fixture.url, allowingReadAccessTo: fixture.directory)
+            loadTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.isInitialized = true
+                self.host?.bridgeDidInitialize()
+            }
+            return
+        }
+        #endif
         loadTask = Task { [weak self] in
             do {
                 let resource = try await McpAppRuntime.readResource(connectorId: app.serverId, uri: app.resourceUri)
