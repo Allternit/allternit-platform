@@ -146,6 +146,15 @@
   .notice { margin-top: 6px; color: var(--mu); }
   .notice.warn { color: var(--warn); }
   .notice.error { color: var(--err); }
+  .allows { background: var(--tint); border-radius: 10px; padding: 8px 10px; margin-top: 10px; }
+  .allows:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
+  .allows .ttl { font-weight: 600; color: var(--fg); }
+  .allows .sub2 { color: var(--mu); font-size: 11px; margin-top: 2px; }
+  .arow { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; margin-top: 8px; min-width: 0; }
+  .arow .aw { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
+  .arow .aw .au { display: block; color: var(--mu); font-size: 11px; }
+  .aprv .anote { color: var(--mu); margin-top: 4px; }
+  .notice .lk2 { font: inherit; color: var(--ac); background: none; border: 0; padding: 0; margin-left: 8px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
   .rc-src { color: var(--mu); font-size: 10.5px; background: var(--tint); border-radius: 999px; padding: 0 7px; margin-left: 8px; white-space: nowrap; }
   .scroll.live { max-height: none; }
   .livewin { position: relative; border-radius: 10px; overflow: hidden; background: var(--tint); touch-action: none; width: 100%; }
@@ -177,7 +186,8 @@
   var TOOLS = { events: "runtime_session_events", send: "send_to_runtime_session", stop: "stop_runtime_session",
                 look: "runtime_session_set_look", terminal: "runtime_session_terminal",
                 respond: "runtime_session_respond", connect: "runtime_session_connect", window: "runtime_session_window",
-                windowInput: "runtime_session_window_input", chain: "runtime_session_chain" };
+                windowInput: "runtime_session_window_input", chain: "runtime_session_chain",
+                allows: "runtime_session_allows", allowRevoke: "runtime_session_allow_revoke" };
   var POLL_WAIT_MS = 25000;
 
   var root = document.getElementById("root");
@@ -185,7 +195,7 @@
   var S = { session: null, runtime: null, items: [], screen: null, seq: 0, state: "starting", driver: "headless",
             local: [], pinned: true, polling: false, dead: false, dev: false, themeFromHost: false,
             msg: "", msgErr: false, busy: {}, full: false, anchorSeq: null, expanded: false,
-            view: null, win: null, winRefused: null, winErr: false, devInput: false };
+            view: null, win: null, winRefused: null, winErr: false, devInput: false, allows: [], allowsAsked: false };
 
   function send(msg) { window.parent.postMessage(msg, "*"); }
   function request(method, params) {
@@ -557,7 +567,10 @@
     render();
     callTool(TOOLS.respond, { runtimeSessionId: sid(), approvalId: it.approvalId, optionId: opt.id }).then(function (d) {
       DEC[key] = { busy: false, label: opt.label, status: opt.kind === "deny" ? "denied" : "approved" };
+      /* Always allow that made no rule (money, send-as-you): say so, in our words, not the vendor's. */
+      if (opt.kind === "approve_always" && d && !d.allow) DEC[key].note = "This kind of action can only be allowed once.";
       if (d) ingest(d);
+      if (opt.kind === "approve_always") loadAllows();
       render();
     }).catch(function () { delete DEC[key]; say("That answer did not go through. Try again.", true); });
   }
@@ -573,6 +586,7 @@
       var by = it.by === "in_app" ? " in " + name : "";
       var lab = status === "approved" ? "You approved this" : status === "denied" ? "You denied this" : status === "expired" ? "This request expired" : "This request was cancelled";
       box.appendChild(el("div", "chosen rc-approval-chosen", lab + (status === "approved" || status === "denied" ? by : "")));
+      if (d && d.note) box.appendChild(el("div", "anote rc-approval-note", d.note));
       return box;
     }
     var row = el("div", "btns rc-approval-btns"), busy = !!(d && d.busy);
@@ -638,7 +652,56 @@
       var lb = btn(it.action.label || "Open", "", "notice", function () { openLink(it.action.url).catch(function () {}); });
       lb.style.marginLeft = "8px"; n.appendChild(lb);
     }
+    if (it.code === "standing_allow") {
+      var rv = el("button", "lk2", "Revoke"); rv.type = "button"; rv.setAttribute("data-fid", "allow-jump");
+      rv.addEventListener("click", jumpToAllows); n.appendChild(rv);
+    }
     return n;
+  }
+
+  /* ---- standing rules: the bot's "Always allow" rules, listed and revocable (GAP 40) ---- */
+  function loadAllows() {
+    if (S.dev || !S.session) return Promise.resolve();
+    return callTool(TOOLS.allows, { runtimeSessionId: sid() }).then(function (d) {
+      S.allows = (d && Array.isArray(d.allows)) ? d.allows : []; render();
+    }).catch(function () {});
+  }
+  function jumpToAllows() {
+    var sec = root.querySelector(".allows");
+    if (!sec) return;
+    sec.scrollIntoView({ block: "nearest" });
+    S.pinned = false; sec.focus();
+  }
+  function allowWords(a) {
+    var tool = String(a.tool || "this tool"), target = a.target ? String(a.target) : "";
+    return tool.charAt(0).toUpperCase() + tool.slice(1) + (target ? " on " + target : "");
+  }
+  function revokeAllow(a) {
+    var key = "allow_" + a.id;
+    if (S.busy[key]) return;
+    if (S.dev) { S.allows = S.allows.filter(function (x) { return x.id !== a.id; }); return say("Rule revoked. " + rtName() + " will ask again."); }
+    S.busy[key] = true; render();
+    callTool(TOOLS.allowRevoke, { runtimeSessionId: sid(), allowId: a.id }).then(function (d) {
+      S.busy[key] = false;
+      S.allows = (d && Array.isArray(d.allows)) ? d.allows : S.allows.filter(function (x) { return x.id !== a.id; });
+      say("Rule revoked. " + rtName() + " will ask again.");
+    }).catch(function () { S.busy[key] = false; say("Could not revoke that rule. Try again.", true); loadAllows(); });
+  }
+  function renderAllows() {
+    if (!S.allows || !S.allows.length) return null;
+    var box = el("div", "allows rc-allows"); box.tabIndex = -1; box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Standing rules");
+    box.appendChild(el("div", "ttl", "Standing rules"));
+    box.appendChild(el("div", "sub2", rtName() + " does these without asking. Money and sending as you always ask."));
+    S.allows.forEach(function (a) {
+      var row = el("div", "arow rc-allow"), w = el("div", "aw", allowWords(a));
+      if (a.uses) w.appendChild(el("span", "au", "Used " + a.uses + (a.uses === 1 ? " time" : " times")));
+      row.appendChild(w);
+      var b = btn("Revoke", "danger", "revoke", function () { revokeAllow(a); }, "Revoke: " + allowWords(a));
+      if (S.busy["allow_" + a.id]) b.disabled = true;
+      row.appendChild(b); box.appendChild(row);
+    });
+    return box;
   }
   var SRC_LABEL = { lane: "lane", mcp: "MCP", channel: "channel", allternit: "Allternit" }, GUAR_LABEL = { best_effort: "best effort", inferred: "inferred" };
   function srcChip(it) {
@@ -1204,6 +1267,7 @@
           }
           body.appendChild(renderItem(t, it, i));
         });
+        var alb = renderAllows(); if (alb) body.appendChild(alb);
         if (st === "starting") body.appendChild(el("div", "note", "Starting " + name + "…"));
         if (st === "failed") {
           var c = (S.session && S.session.connect) || {};
@@ -1266,13 +1330,17 @@
       }
       items = ev.items || items;
     }
+    if (!S.dev && S.session && isGateway() && !S.allowsAsked) { S.allowsAsked = true; setTimeout(loadAllows, 0); }
     if (items && items.length) {
       var have = {};
       S.items.forEach(function (x) { if (x.seq != null) have[x.seq] = true; });
       items.forEach(function (x) {
         if (x.seq != null && have[x.seq]) {
           S.items = S.items.map(function (y) { return y.seq === x.seq ? x : y; });
-        } else S.items.push(x);
+        } else {
+          S.items.push(x);
+          if (x.kind === "notice" && x.code === "standing_allow" && !S.dev) setTimeout(loadAllows, 0);
+        }
         if (x.kind === "user") S.local = S.local.filter(function (l) { return l.text !== x.text; });
       });
       S.items.sort(function (a, b) { return (a.seq == null ? 1e12 : a.seq) - (b.seq == null ? 1e12 : b.seq); });
@@ -1364,6 +1432,8 @@
     if (fx.anchorSeq != null) S.anchorSeq = fx.anchorSeq;
     if (fx.expanded) S.expanded = true;
     ingest(fx);
+    if (Array.isArray(fx.allows)) S.allows = fx.allows;
+    if (fx.decisions) Object.keys(fx.decisions).forEach(function (k) { DEC[k] = fx.decisions[k]; });
     if (fx.window && fx.window.unavailable === "frames_unavailable") S.winMin = true;
     else if (fx.window && fx.window.data) S.win = { rev: fx.window.rev, src: "data:" + (fx.window.mime || "image/jpeg") + ";base64," + fx.window.data, width: fx.window.width || 1280, height: fx.window.height || 800, at: fx.window.at || null, input: fx.window.input || null };
     if (/[?&]view=(live|app|cli)/.test(window.location.search)) S.view = /[?&]view=(live|app|cli)/.exec(window.location.search)[1];
