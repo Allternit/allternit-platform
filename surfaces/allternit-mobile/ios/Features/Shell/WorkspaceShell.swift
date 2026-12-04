@@ -317,6 +317,11 @@ struct MainWorkspaceView: View {
             if launchArgumentEnabled("open-aci") {
                 modeStore.selectBarItem(.aci)
             }
+            // `-AgentsWallDemo`: ACI on Computers, with two fake agents.
+            if launchArgumentEnabled("AgentsWallDemo") {
+                modeStore.selectBarItem(.aci)
+                ACINavStore.shared.open(.computers)
+            }
             // `-open-aci-teach`: ACI with Teach open over the Agent.
             if launchArgumentEnabled("open-aci-teach") {
                 modeStore.selectBarItem(.aci)

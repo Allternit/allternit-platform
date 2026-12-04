@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1A100000000000000000043 /* ACIAgentsDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000033 /* ACIAgentsDemo.swift */; };
+		A1A100000000000000000042 /* ACIAgentReplayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000032 /* ACIAgentReplayView.swift */; };
+		A1A100000000000000000041 /* ACIAgentTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000031 /* ACIAgentTile.swift */; };
 		A1A100000000000000000013 /* ComputerAgentsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000003 /* ComputerAgentsStore.swift */; };
 		A1A100000000000000000012 /* ComputerAgentsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000002 /* ComputerAgentsClient.swift */; };
 		A1A100000000000000000011 /* ComputerAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000001 /* ComputerAgent.swift */; };
@@ -1212,6 +1215,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A1A100000000000000000033 /* ACIAgentsDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIAgentsDemo.swift; sourceTree = "<group>"; };
+		A1A100000000000000000032 /* ACIAgentReplayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIAgentReplayView.swift; sourceTree = "<group>"; };
+		A1A100000000000000000031 /* ACIAgentTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIAgentTile.swift; sourceTree = "<group>"; };
 		A1A100000000000000000003 /* ComputerAgentsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerAgentsStore.swift; sourceTree = "<group>"; };
 		A1A100000000000000000002 /* ComputerAgentsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerAgentsClient.swift; sourceTree = "<group>"; };
 		A1A100000000000000000001 /* ComputerAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerAgent.swift; sourceTree = "<group>"; };
@@ -2711,6 +2717,9 @@
 				F7AEC5CF2FBE0926C09D8DDF /* ACIAgentRunView.swift */,
 				4D1A5E7517F9C1AA870667E7 /* ACIComputerDetailView.swift */,
 				2B32E0565DA7953C599388DC /* ACIComputersPane.swift */,
+				A1A100000000000000000033 /* ACIAgentsDemo.swift */,
+				A1A100000000000000000032 /* ACIAgentReplayView.swift */,
+				A1A100000000000000000031 /* ACIAgentTile.swift */,
 				4776768AC72546905DC10A9B /* ACIConsoleTerminalFiles.swift */,
 				6CD577FADF6DABC75EFEE188 /* ACIExtensionsView.swift */,
 				C4AFF10DF855CBDB7FBCF289 /* ACIHoldButton.swift */,
@@ -4979,6 +4988,9 @@
 				8237E220A463135A06E24B56 /* ACIComputerDetailView.swift in Sources */,
 				A3A8BE7D6CC3827E0CC68B71 /* ACIComputersClient.swift in Sources */,
 				D731DA00E2ABCAC5EA9A1FF6 /* ACIComputersPane.swift in Sources */,
+				A1A100000000000000000043 /* ACIAgentsDemo.swift in Sources */,
+				A1A100000000000000000042 /* ACIAgentReplayView.swift in Sources */,
+				A1A100000000000000000041 /* ACIAgentTile.swift in Sources */,
 				0ABC103578A8870EAB8382E1 /* ACIConsoleTerminalFiles.swift in Sources */,
 				BD7F631405D1D2919CF47B8E /* ACIEvent.swift in Sources */,
 				A1A100000000000000000013 /* ComputerAgentsStore.swift in Sources */,

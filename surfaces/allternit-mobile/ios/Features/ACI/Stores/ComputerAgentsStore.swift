@@ -22,6 +22,8 @@ final class ComputerAgentsStore: ObservableObject {
     /// Run ids with a stop in flight (the tile shows "Stopping").
     @Published private(set) var stopping: Set<String> = []
     @Published private(set) var isStoppingAll = false
+    /// Latest pointer position per run, from `agent.step` events that carry x/y.
+    @Published private(set) var cursors: [String: ComputerAgentCursor] = [:]
 
     let filter: ComputerAgentFilter
 
@@ -43,6 +45,15 @@ final class ComputerAgentsStore: ObservableObject {
     var endedAgents: [ComputerAgent] { agents.filter { !$0.status.isActive } }
     var needsYou: [ComputerAgent] { agents.filter { $0.status == .needsYou } }
     var hasActive: Bool { counts.active > 0 }
+
+    #if DEBUG
+    /// `-AgentsWallDemo`: fake rows for screenshots. Never reads the network.
+    func seedDemo(_ rows: [ComputerAgent], cursors: [String: ComputerAgentCursor]) {
+        agents = rows
+        self.cursors = cursors
+        recount()
+    }
+    #endif
 
     func agent(runId: String) -> ComputerAgent? { agents.first { $0.runId == runId } }
     /// Sub-agents of a run (`parent_run_id`).
@@ -188,6 +199,9 @@ final class ComputerAgentsStore: ObservableObject {
             }
             recount()
         case .step(let s):
+            if let x = s.x, let y = s.y, let w = s.screenW, let h = s.screenH, w > 0, h > 0 {
+                cursors[s.runId] = ComputerAgentCursor(x: Double(x) / Double(w), y: Double(y) / Double(h))
+            }
             update(s.runId) {
                 $0.stepCount = max($0.stepCount, s.stepCount)
                 if let step = s.step { $0.step = step }

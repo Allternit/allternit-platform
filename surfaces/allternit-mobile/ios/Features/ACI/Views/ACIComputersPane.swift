@@ -29,6 +29,10 @@ struct ACIComputersPane: View {
     @State private var filterOpen = false
     @State private var barHidden = false
     @State private var statusFilter: StatusFilter = .all
+    /// The Agents wall (P11): tiles for the runs of this account, in the pane.
+    @StateObject private var agentsStore = ComputerAgentsStore()
+    @State private var replayAgent: ComputerAgent? = nil
+    @State private var showEndedAgents = false
 
     /// The Filter menu's Status group (the row's own online rule).
     private enum StatusFilter: CaseIterable {
@@ -79,6 +83,7 @@ struct ACIComputersPane: View {
         NavigationStack {
             DockingTitleScrollView(title: "Computers") {
                 VStack(alignment: .leading, spacing: 0) {
+                    if agentsStore.hasActive || !agentsStore.endedAgents.isEmpty { agentsSection }
                     ACIWideButton(systemName: "display", title: "View a computer's screen") { isScreenPickerOpen = true }
                     if consoleOn { ACIConsoleSection() }
                     if auth.isSignedIn && BrowserComputerModel.isLive { browserComputerRow }
@@ -97,7 +102,7 @@ struct ACIComputersPane: View {
             .tracksScrollForHide($barHidden)
             .phoneTopSearch(active: $searching, query: $query, placeholder: "Search computers")
             // The docked title sits between ☰ and the three-icon capsule.
-            .phoneToolbarDock(icons: 3)
+            .phoneToolbarDock(icons: agentsStore.hasActive ? 4 : 3)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(round: true, onOpen: onMenu)
@@ -105,6 +110,7 @@ struct ACIComputersPane: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     // Search, Filter (its menu is the overlay below), then View.
                     HStack(spacing: 8) {
+                        if agentsStore.hasActive { stopAllButton }
                         Button {
                             Haptics.light()
                             filterOpen = false
@@ -145,6 +151,9 @@ struct ACIComputersPane: View {
             }
         }
         .task { await relay.refresh() }
+        .onAppear { startAgents() }
+        .onDisappear { agentsStore.stop() }
+        .sheet(item: $replayAgent) { replay(for: $0) }
         .task { consoleOn = (try? await AccountFlagsClient.shared.string("computers_console")) != nil }
         .overlay(alignment: .bottom) { ACIToast(message: $toast) }
         .sheet(isPresented: $isPairOpen) { ACIPairComputerSheet() }
@@ -156,6 +165,117 @@ struct ACIComputersPane: View {
         .fullScreenCover(item: $detailComputer) { device in
             ACIComputerDetailCover(computerId: device.id, name: device.displayName)
         }
+    }
+
+    // MARK: Agents
+
+    private func startAgents() {
+        #if DEBUG
+        if launchArgumentEnabled("AgentsWallDemo") {
+            agentsStore.seedDemo(ACIAgentsDemo.rows, cursors: ACIAgentsDemo.cursors)
+            if launchArgumentEnabled("AgentsWallReplay") { replayAgent = ACIAgentsDemo.rows.last }
+            return
+        }
+        #endif
+        agentsStore.start()
+    }
+
+    private var demoLoader: (ComputerAgent) async -> Data? {
+        #if DEBUG
+        if launchArgumentEnabled("AgentsWallDemo") { return { ACIAgentsDemo.frame(for: $0) } }
+        #endif
+        return { try? await ComputerAgentsClient.shared.frame(runId: $0.runId, width: 480) }
+    }
+
+    /// Stop all: instant, no confirm (P5), then a toast and a haptic.
+    private var stopAllButton: some View {
+        Button {
+            Task { await stopAllAgents() }
+        } label: {
+            Image(systemName: "stop.circle")
+                .font(.system(size: 19))
+                .foregroundColor(Theme.statusError)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(agentsStore.isStoppingAll)
+        .accessibilityLabel("Stop all agents")
+    }
+
+    private func stopAllAgents() async {
+        Haptics.medium()
+        #if DEBUG
+        if launchArgumentEnabled("AgentsWallDemo") {
+            withAnimation { toast = .init(kind: .success, title: "Stopped \(agentsStore.activeAgents.count) agents") }
+            return
+        }
+        #endif
+        if let result = await agentsStore.stopAll() {
+            Haptics.success()
+            withAnimation { toast = .init(kind: .success, title: "Stopped \(result.stopped) agent\(result.stopped == 1 ? "" : "s")") }
+        } else {
+            Haptics.error()
+            withAnimation { toast = .init(kind: .error, title: "Couldn't stop the agents", detail: agentsStore.errorMessage) }
+        }
+    }
+
+    private var agentsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Agents").font(.system(size: 17, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                if agentsStore.hasActive {
+                    Text("\(agentsStore.counts.active) running")
+                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                }
+                Spacer(minLength: 0)
+            }
+            if agentsStore.breaker.isOpen {
+                Text("Paused" + (agentsStore.breaker.reason.map { " · \($0)" } ?? ""))
+                    .font(.system(size: 13)).foregroundColor(Color("TextPrimary"))
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color("FillNeutral")).clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            ForEach(agentsStore.activeAgents) { tile($0) }
+            if !agentsStore.endedAgents.isEmpty {
+                Button {
+                    Haptics.light()
+                    withAnimation(PolishTokens.sheet) { showEndedAgents.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("Recent (\(agentsStore.endedAgents.count))")
+                            .font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextSecondary"))
+                        Image(systemName: showEndedAgents ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .semibold)).foregroundColor(Color("TextTertiary"))
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showEndedAgents ? "Hide recent agents" : "Show recent agents")
+                if showEndedAgents { ForEach(agentsStore.endedAgents) { tile($0) } }
+            }
+        }
+        .padding(.bottom, 20)
+    }
+
+    @ViewBuilder
+    private func replay(for agent: ComputerAgent) -> some View {
+        #if DEBUG
+        if launchArgumentEnabled("AgentsWallDemo") {
+            ACIAgentReplayView(agent: agent, loadSteps: { ACIAgentsDemo.steps(for: $0) })
+        } else { ACIAgentReplayView(agent: agent) }
+        #else
+        ACIAgentReplayView(agent: agent)
+        #endif
+    }
+
+    private func tile(_ agent: ComputerAgent) -> some View {
+        ACIAgentTile(agent: agent, cursor: agentsStore.cursors[agent.runId],
+                     isStopping: agentsStore.stopping.contains(agent.runId),
+                     onStop: { Task { await agentsStore.stop(runId: agent.runId) } },
+                     onReplay: { replayAgent = agent },
+                     loadFrame: demoLoader)
     }
 
     /// The computer that runs inside this app's web view (iOS 27 or later).

@@ -257,3 +257,9 @@ struct ComputerStopAllResult: Decodable, Sendable {
     let runIds: [String]
     let epoch: Int?
 }
+
+/// A pointer position as a fraction of the screen (0...1 each way).
+struct ComputerAgentCursor: Sendable, Equatable {
+    let x: Double
+    let y: Double
+}
