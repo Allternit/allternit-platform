@@ -65,6 +65,11 @@ pub enum Kind {
     /// A routine run failed or its routine auto-paused. Not pushed on its own: the
     /// push goes through `attention.opened` so one failure is announced once.
     RoutineFailed,
+    /// A routine auto-paused after repeated failures. Same feed/push rules as
+    /// [`Kind::RoutineFailed`]; split out so the backbone sees `routine.paused`.
+    RoutinePaused,
+    /// An outbound call was placed (`phone_outbound`). Not in the Desktop feed.
+    CallStarted,
     /// `netops::alerts` opened an attention item (something needs fixing).
     AttentionOpened,
     AttentionResolved,
@@ -93,6 +98,10 @@ pub enum Kind {
     FactoryNodeUpdated,
     /// Every node of a Factory run ended (same bridge).
     FactoryRunCompleted,
+    /// A connector's event reached its subscription (`mcp_events_client`,
+    /// ledger type `connector.event.received`). Shown on the feed as `app_event`;
+    /// stays on this runtime (no registry name), since the cloud already has it.
+    ConnectorEvent,
 }
 
 impl Kind {
@@ -104,6 +113,7 @@ impl Kind {
             Kind::NeedsUser => Some("needs_you"),
             Kind::InboxChanged => Some("inbox_changed"),
             Kind::AgentMessageSent => Some("agent_message"),
+            Kind::ConnectorEvent => Some("app_event"),
             _ => None,
         }
     }
@@ -113,8 +123,10 @@ impl Kind {
     pub fn registry(self) -> Option<&'static str> {
         match self {
             Kind::MessageReceived => Some("message.received"),
+            Kind::CallStarted => Some("call.started"),
             Kind::CallEnded { .. } => Some("call.ended"),
             Kind::NeedsUser | Kind::SubscriptionTaskNeedsUser => Some("thread.needs_user"),
+            // Local on purpose: a runtime-only inbox refresh, not a backbone event.
             Kind::InboxChanged => None,
             Kind::InboxItemCreated => Some("inbox.item.created"),
             Kind::ApprovalRequested => Some("approval.requested"),
@@ -123,7 +135,8 @@ impl Kind {
             Kind::VendorTicketCreated => Some("vendor.ticket.created"),
             Kind::SubscriptionLoginNeeded => Some("subscription.login_needed"),
             Kind::SubscriptionSignedIn => Some("subscription.signed_in"),
-            Kind::RoutineFailed => None,
+            Kind::RoutineFailed => Some("routine.failed"),
+            Kind::RoutinePaused => Some("routine.paused"),
             Kind::AttentionOpened => Some("attention.opened"),
             Kind::AttentionResolved => Some("attention.resolved"),
             Kind::PhoneStep => Some("phone.step"),
@@ -137,6 +150,7 @@ impl Kind {
             Kind::BarJobChanged => Some("bar_job.changed"),
             Kind::FactoryNodeUpdated => Some("factory.node.updated"),
             Kind::FactoryRunCompleted => Some("factory.run.completed"),
+            Kind::ConnectorEvent => None,
         }
     }
 }
@@ -149,6 +163,7 @@ pub fn classify(event_type: &str, payload: &Value) -> Option<Kind> {
         "channel.message.received" if payload["own"].as_bool() != Some(true) => Some(Kind::MessageReceived),
         // A bot posted on its own (the main bot reaching out, a check-in): new message for its owner.
         "bot.message.posted" => Some(Kind::MessageReceived),
+        "call.started" => Some(Kind::CallStarted),
         "call.ended" => {
             let missed = payload["missed"].as_bool() == Some(true)
                 || payload["answered"].as_bool() == Some(false)
@@ -169,7 +184,8 @@ pub fn classify(event_type: &str, payload: &Value) -> Option<Kind> {
         "subscription.login_needed" => Some(Kind::SubscriptionLoginNeeded),
         "subscription.signed_in" => Some(Kind::SubscriptionSignedIn),
         "subscription.task.needs_user" => Some(Kind::SubscriptionTaskNeedsUser),
-        "routine.failed" | "routine.paused" => Some(Kind::RoutineFailed),
+        "routine.failed" => Some(Kind::RoutineFailed),
+        "routine.paused" => Some(Kind::RoutinePaused),
         "attention.opened" => Some(Kind::AttentionOpened),
         "attention.resolved" => Some(Kind::AttentionResolved),
         "phone.step" => Some(Kind::PhoneStep),
@@ -183,13 +199,14 @@ pub fn classify(event_type: &str, payload: &Value) -> Option<Kind> {
         "bar_job.changed" => Some(Kind::BarJobChanged),
         "factory.node.updated" => Some(Kind::FactoryNodeUpdated),
         "factory.run.completed" => Some(Kind::FactoryRunCompleted),
+        "connector.event.received" => Some(Kind::ConnectorEvent),
         _ => None,
     }
 }
 
 /// The ledger types the Desktop feed reads (an index filter, kept in step
 /// with [`Kind::feed`] by `feed_types_match_classify`).
-const FEED_TYPES: &[&str] = &["channel.message.received", "bot.message.posted", "call.ended", "thread.needs_user", "inbox.changed", "agent.message.sent"];
+const FEED_TYPES: &[&str] = &["channel.message.received", "bot.message.posted", "call.ended", "thread.needs_user", "inbox.changed", "agent.message.sent", "connector.event.received"];
 
 fn max_rowid(conn: &Connection, user_id: &str) -> rusqlite::Result<i64> {
     conn.query_row(
@@ -241,6 +258,9 @@ pub fn fetch_batch(conn: &Connection, user_id: &str, after: i64) -> rusqlite::Re
                 "threadId": thread_id,
                 "threadTitle": title,
                 "text": payload["text"].as_str().map(|s| s.chars().take(240).collect::<String>()),
+                "connectorId": payload["connectorId"].as_str(),
+                "connectorName": payload["connectorName"].as_str(),
+                "name": payload["name"].as_str(),
                 "from": payload["from"].as_str().or_else(|| payload["user"].as_str()),
                 "channel": payload["channel"].as_str().or_else(|| payload["provider"].as_str()),
                 "occurredAt": at,
@@ -356,12 +376,43 @@ mod tests {
             ("thread.needs_user", json!({})),
             ("inbox.changed", json!({})),
             ("agent.message.sent", json!({ "text": "Your report is ready" })),
+            ("connector.event.received", json!({ "connectorId": "c1", "name": "issue.opened" })),
         ];
         for (ty, payload) in &samples {
             assert!(classify(ty, payload).and_then(Kind::feed).is_some(), "{ty}");
         }
         assert_eq!(FEED_TYPES.len(), samples.len());
         assert!(classify("call.ended", &json!({ "reason": "hangup" })).and_then(Kind::feed).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_connector_event_shows_on_the_feed_as_app_event() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        put(&c, "bot-a", 1, "connector.event.received", json!({ "connectorId": "conn-1", "connectorName": "GitHub", "name": "issue.opened", "data": { "n": 7 } }));
+        put(&c, "bot-b", 1, "connector.event.received", json!({ "connectorId": "conn-2", "name": "other.user" }));
+        let (items, _) = fetch_batch(&c, "user-a", 0).unwrap();
+        assert_eq!(items.len(), 1);
+        let v = &items[0].1;
+        assert_eq!((v["kind"].as_str(), v["connectorId"].as_str(), v["connectorName"].as_str(), v["name"].as_str()), (Some("app_event"), Some("conn-1"), Some("GitHub"), Some("issue.opened")));
+        // Stays off the cloud forwarder.
+        assert_eq!(classify("connector.event.received", &json!({})).and_then(Kind::registry), None);
+    }
+
+    #[test]
+    fn call_started_and_routine_events_get_registry_names_and_stay_off_the_feed() {
+        let payload = json!({ "callId": "r1", "direction": "outbound", "placeholder": true });
+        for (ty, name) in [("call.started", "call.started"), ("routine.failed", "routine.failed"), ("routine.paused", "routine.paused")] {
+            let kind = classify(ty, &payload).unwrap_or_else(|| panic!("{ty} not classified"));
+            assert_eq!(kind.registry(), Some(name), "{ty}");
+            assert_eq!(kind.feed(), None, "{ty} must stay off the Desktop feed");
+            assert!(!FEED_TYPES.contains(&ty), "{ty}");
+        }
+        assert_eq!(classify("routine.failed", &payload), Some(Kind::RoutineFailed));
+        assert_eq!(classify("routine.paused", &payload), Some(Kind::RoutinePaused));
+        // inbox.changed stays local: feed shows it, backbone does not.
+        let inbox = classify("inbox.changed", &json!({})).unwrap();
+        assert_eq!((inbox.registry(), inbox.feed()), (None, Some("inbox_changed")));
     }
 
     #[tokio::test]
