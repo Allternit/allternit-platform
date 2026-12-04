@@ -205,6 +205,7 @@ impl AgencyStore {
         };
         self.ledger.append(evt.clone()).await?;
         w.apply(ty, &evt);
+        super::executor::attention_changed(); // wake the approval-expiry waiter
         Ok(())
     }
 
