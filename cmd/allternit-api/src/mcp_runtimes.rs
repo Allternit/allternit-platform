@@ -342,6 +342,35 @@ pub fn tool_descriptors() -> Vec<Value> {
             "annotations": annotations(false),
             "_meta": ui_meta(&["app"], false)
         }),
+        json!({
+            "name": "runtime_session_allows",
+            "title": "List standing rules",
+            "description": "On a vendor bot card: list the standing \"Always allow\" rules for that bot. A person only (outside apps, API keys and bots are refused).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "runtimeSessionId": session_arg() },
+                "required": ["runtimeSessionId"],
+                "additionalProperties": false
+            },
+            "annotations": annotations(true),
+            "_meta": ui_meta(&["app"], false)
+        }),
+        json!({
+            "name": "runtime_session_allow_revoke",
+            "title": "Revoke a standing rule",
+            "description": "On a vendor bot card: revoke one standing \"Always allow\" rule. A person only (outside apps, API keys and bots are refused).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "runtimeSessionId": session_arg(),
+                    "allowId": { "type": "string", "maxLength": 80, "description": "The allow id, like alw_01." }
+                },
+                "required": ["runtimeSessionId", "allowId"],
+                "additionalProperties": false
+            },
+            "annotations": annotations(false),
+            "_meta": ui_meta(&["app"], false)
+        }),
     ]
 }
 
@@ -994,6 +1023,22 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
             let uri = format!("/factory/tasks/chains/{chain}/{action}");
             Ok(from_route(factory_route(state, user_id, origin, Method::POST, &uri).await, "Updated."))
         }
+        "runtime_session_allows" | "runtime_session_allow_revoke" => {
+            // Human only, like respond: an outside client never reads or changes standing rules.
+            // The route is owner-only and checks the person proof carried in `origin`.
+            if client.is_some() {
+                return Err(refused(crate::runtime_session_gateway::HUMAN_ONLY, crate::runtime_session_gateway::HUMAN_ONLY_MESSAGE));
+            }
+            let id = session_id_arg(args)?;
+            if crate::runtime_sessions::get_one(&state.db, user_id, id).is_err() {
+                return Err(refused("not_found", "That card is not yours."));
+            }
+            if name == "runtime_session_allows" {
+                return Ok(from_route(api_from(state, user_id, origin, Method::GET, &format!("/runtime-sessions/{id}/allows"), None).await, "Listed."));
+            }
+            let allow = str_arg(args, "allowId").filter(|a| safe_id(a)).ok_or_else(|| tool_error("allowId is required."))?;
+            Ok(from_route(api_from(state, user_id, origin, Method::DELETE, &format!("/runtime-sessions/{id}/allows/{allow}"), None).await, "Revoked."))
+        }
         "runtime_session_window_input" => {
             if client.is_some() {
                 return Err(app_only());
@@ -1325,11 +1370,11 @@ mod tests {
             "list_runtimes", "open_runtime_session", "start_runtime_session", "send_to_runtime_session",
             "stop_runtime_session", "runtime_session_events", "runtime_session_set_look", "runtime_session_terminal",
             "runtime_session_connect", "runtime_session_respond", "runtime_session_window", "runtime_session_window_input",
-            "runtime_session_chain",
+            "runtime_session_chain", "runtime_session_allows", "runtime_session_allow_revoke",
         ]);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
-            assert_eq!(t["annotations"]["readOnlyHint"], json!(matches!(name, "runtime_session_events" | "runtime_session_window")), "{name}");
+            assert_eq!(t["annotations"]["readOnlyHint"], json!(matches!(name, "runtime_session_events" | "runtime_session_window" | "runtime_session_allows")), "{name}");
             let card = matches!(name, "open_runtime_session" | "start_runtime_session");
             assert_eq!(t["_meta"]["ui"]["resourceUri"].as_str() == Some(CARD_URI), card, "{name}");
             let vis: Vec<&str> = t["_meta"]["ui"]["visibility"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
@@ -1413,7 +1458,14 @@ mod tests {
             assert_eq!(out["structuredContent"]["error"], "first_party_only", "{client}: {out}");
             let out = call_tool(&st, "u1", Some(client), "runtime_session_chain", &json!({ "runtimeSessionId": rs, "action": "pause", "chainId": "tr_01" })).await;
             assert_eq!(out["structuredContent"]["error"], "human_only", "{client}: {out}");
+            let out = call_tool(&st, "u1", Some(client), "runtime_session_allows", &json!({ "runtimeSessionId": rs })).await;
+            assert_eq!(out["structuredContent"]["error"], "human_only", "{client}: {out}");
+            let out = call_tool(&st, "u1", Some(client), "runtime_session_allow_revoke", &json!({ "runtimeSessionId": rs, "allowId": "alw_1" })).await;
+            assert_eq!(out["structuredContent"]["error"], "human_only", "{client}: {out}");
         }
+        // Someone who does not own the card cannot revoke its rules: not found.
+        let out = call_tool(&st, "u2", None, "runtime_session_allow_revoke", &json!({ "runtimeSessionId": rs, "allowId": "alw_1" })).await;
+        assert_eq!((out["isError"].as_bool(), out["structuredContent"]["error"].as_str()), (Some(true), Some("not_found")), "{out}");
         // The owner pausing a chain that is not this card's bot's is refused.
         let out = call_tool(&st, "u1", None, "runtime_session_chain", &json!({ "runtimeSessionId": rs, "action": "pause", "chainId": "tr_nope" })).await;
         assert_eq!((out["isError"].as_bool(), out["structuredContent"]["error"].as_str()), (Some(true), Some("not_found")), "{out}");
