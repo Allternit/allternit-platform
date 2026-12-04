@@ -5525,10 +5525,10 @@
     },
     {
       "id": "feature:runtime-views",
-      "label": "Runtime views",
+      "label": "Runtimes as MCP apps (runtime cards)",
       "product": "product:digital-twin",
       "status": "building",
-      "description": "Every runtime gets its own view of a bot's work: the View switch (Allternit / Runtime / Split, Split hidden below 900 px) draws the runtime's terminal or app look from the registry's data-only look tokens, or frames its live web app from the user's computer. The runtime/brain picker sits beside it. Same feature on Desktop, web, PWA, iOS, Android and Gizzi.",
+              "description": "Every runtime is an MCP app: one live card per runtime session in any Allternit chat (never ends; @ Runtimes tab and a sticky To: chip start or bring it back), drawn from the registry's data-only look tokens (CLI look, Desktop look) or a connect state for launch-only vendor bots. Code > Terminal \"/\" and gizzi /runtime open tether the real CLI to the same session. Served by /api/v1/runtime-sessions and the mcp/runtimes MCP server. Same feature on Desktop, web, PWA, iOS, Android and Gizzi. Not live yet.",
       "touches": [
         "allternit/cmd/allternit-api/src/cli_*",
         "allternit/cmd/allternit-api/src/runtime_live.rs",
@@ -5546,9 +5546,15 @@
         {
           "on": "2026-11-20",
           "note": "Look config is data only (palette, glyphs, banner lines, step verbs, footer slots) so Swift and Kotlin draw it; agentView {view, look} is a separate config key so old clients saving botBrain don't wipe it. Phones show the look pack plus 'Open on your computer' for live web apps."
+        },
+        {
+          "on": "2026-12-03",
+          "note": "Redirect: runtime looks are MCP apps, not a full-screen view. One live card per runtime session that never ends; sticky To: chip; outside starts need approval in Ready for you; Split and the Runtime/Allternit view switch are removed everywhere; bot threads use the card. New: catalog fields connect/terminal/desktopApp, /api/v1/runtime-sessions, mcp/runtimes (scope runtimes:act), Code terminal slash, gizzi /runtime open. Docs: guides/runtime-views.mdx, api/runtime-sessions.mdx. Train-ready PRs, not live."
         }
       ],
       "evidence": [
+        "allternit/surfaces/docs/guides/runtime-views.mdx",
+        "allternit/surfaces/docs/api/runtime-sessions.mdx",
         "allternit/cmd/gizzi-code/src/runtime/providers/discovery/runtime-registry.ts",
         "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs",
         "allternit/cmd/allternit-api/src/bot_brain.rs",

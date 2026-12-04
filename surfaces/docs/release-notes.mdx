@@ -5,6 +5,16 @@ description: 'Changelog for the Allternit platform, SDKs, and Gizzi Code CLI'
 
 # Release Notes
 
+## Next, runtimes as MCP apps (in the next build, not live)
+
+Built and waiting for the build train. Nothing here is live yet.
+
+- **One live card per runtime session:** Claude Code, Codex and the other runtimes show as an MCP app card in any chat. A card never ends; pick it up again later. `@` has a **Runtimes** tab and a sticky **To:** chip (text only).
+- **CLI look and Desktop look** on the card, with your real version, model, plan and folder. Launch-only vendor bots (Grok bot, Muse, Claude Duet, dots and more) get a connect card.
+- **Code › Terminal `/`** lists your runtimes and starts the real CLI in that terminal, tied to the same session. Gizzi Code adds `/runtime open`, `/runtime sessions` and `/runtime stop`.
+- **Catalog › Runtimes** lists every runtime. New catalog fields `connect`, `terminal` and `desktopApp`; new [Runtime sessions API](/api/runtime-sessions) and the `mcp/runtimes` MCP server.
+- **Removed:** the full-screen Runtime view and its switch in bot threads. The card replaces it. See [Runtimes as MCP apps](/guides/runtime-views).
+
 ## Next, AllternitOS kernel and shell (rolling out with the next release, not live)
 
 Built and waiting for the build train. Nothing here is live yet.
