@@ -586,6 +586,19 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
                     sending = true
                     sendError = null
                     scope.launch {
+                        // A "To:" runtime chip: create the project thread (first team bot, else the main bot), open it, and let its chat send into the runtime session.
+                        if (req.runtimeTargetId != null) {
+                            val b = bots.firstOrNull() ?: store.bots.firstOrNull { it.isMainBot }
+                            val sid = b?.let { store.newThreadSession(it, BotModeStore.projectTitle(text)) }
+                            if (b != null && sid is BotsResult.Ok) {
+                                LibraryNet.send("POST", "threads", buildJsonObject { put("botId", b.id); put("title", BotModeStore.projectTitle(text)); put("sessionId", sid.value); put("createdBy", "user"); put("projectId", project.id) })
+                                PendingRuntimeSend.sessionId = sid.value
+                                PendingRuntimeSend.request = req.copy(text = text, attachments = emptyList())
+                                nav.open(BotRoute.Chat(b.id, sid.value))
+                            } else { sendError = "Couldn't start a thread for ${req.runtimeTargetName ?: "the runtime"}. Try again."; prefill = text; restoreFiles = req.attachments }
+                            sending = false
+                            return@launch
+                        }
                         // A failed upload or send keeps the text and the files in the composer.
                         val up = BotAttachments.upload(host.backend, resolver, req.attachments)
                         val r = (up as? BotsResult.Ok)?.let { BotsApi.sendToCoordinator(project.id, text, it.value) } ?: up

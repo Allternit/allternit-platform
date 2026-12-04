@@ -94,6 +94,10 @@ import com.allternit.core.api.ApiJson
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
+import com.allternit.core.design.ProviderLogoMark
+import com.allternit.core.api.ApiResult
+import com.allternit.feature.chat.runtimes.RuntimeSession
+import com.allternit.feature.chat.runtimes.RuntimeSessionsClient
 import com.allternit.core.design.R as DesignR
 import java.lang.ref.WeakReference
 import java.util.Locale
@@ -143,6 +147,10 @@ class AnswerCardHooks(
 /** Web APP_EXPAND_SPRING (stiffness 420, damping 38, mass 1): damping ratio 38 / (2 * sqrt(420)). */
 private val EXPAND_SPRING = spring<Float>(dampingRatio = 0.927f, stiffness = 420f)
 /** At most this many live app views; the least recently placed off-screen one is destroyed first. */
+/** The built-in connector that draws runtime cards (contract D-c): first party, no third-party chrome. */
+internal const val RUNTIMES_CONNECTOR = "allternit-runtimes"
+internal const val RUNTIME_CARD_URI = "ui://allternit/runtime-card.v1.html"
+
 private const val MAX_LIVE_APPS = 4
 /** The View must finish ui/initialize within this window (web VIEW_INIT_TIMEOUT_MS). */
 private const val VIEW_INIT_TIMEOUT_MS = 20_000L
@@ -171,6 +179,7 @@ fun McpAppHostLayer(
     resetKey: Any? = null,
     onReply: ((String) -> Unit)? = null,
     onInbox: ((AnswerAction) -> Unit)? = null,
+    onOpenTerminal: ((String) -> Unit)? = null,
     approve: (suspend (AnswerAction) -> String?)? = null,
     hooksFor: ((cardKey: String) -> AnswerCardHooks?)? = null,
     onFeedDrag: ((Float) -> Float)? = null,
@@ -187,6 +196,7 @@ fun McpAppHostLayer(
     host.view = view
     host.onReply = onReply
     host.onInbox = onInbox
+    host.onOpenTerminal = onOpenTerminal
     host.approve = approve
     host.hooksFor = hooksFor
     host.feedDrag = onFeedDrag
@@ -226,6 +236,8 @@ class McpAppHost internal constructor(internal val backend: ChatBackend) {
     internal var view: View? = null
     internal var onReply: ((String) -> Unit)? = null
     internal var onInbox: ((AnswerAction) -> Unit)? = null
+    /** `allternit://code/terminal/<id>` from a first-party card: attach the Code terminal to that session and switch to Code. */
+    internal var onOpenTerminal: ((String) -> Unit)? = null
     internal var approve: (suspend (AnswerAction) -> String?)? = null
     internal var hooksFor: ((String) -> AnswerCardHooks?)? = null
     /** The `inbox` hook for one card: its own (Ready for you rows) first, then the layer's. */
@@ -465,7 +477,13 @@ private fun McpAppSheetChrome(host: McpAppHost, s: McpAppSession, modifier: Modi
                     Modifier.fillMaxWidth().background(c.fillNeutral).padding(start = 16.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                    if (s.app.serverId == RUNTIMES_CONNECTOR) {
+                        // First party: the runtime's logo and name, no "· MCP App" line, no line under the header.
+                        Row(Modifier.weight(1f).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            s.app.logoKey?.let { ProviderLogoMark(it, 22.dp) }
+                            Text(s.app.title, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                         Text(s.app.title, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("$name · MCP App", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -527,12 +545,18 @@ private fun AnswerAppRegionView(app: AnswerAppRegion, session: McpAppSession?, h
     val c = AllternitTheme.colors
     val shape = RoundedCornerShape(10.dp)
     val name by produceState(prettyServerName(app.serverId), host, app.serverId) { host?.let { value = it.connectorName(app.serverId) } }
-    Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, c.borderSubtle, shape).testTag("answerAppRegion")) {
+    val firstParty = app.serverId == RUNTIMES_CONNECTOR
+    Column(Modifier.fillMaxWidth().clip(shape).then(if (firstParty) Modifier else Modifier.border(1.dp, c.borderSubtle, shape)).testTag("answerAppRegion")) {
         Row(
             Modifier.fillMaxWidth().background(c.fillNeutral).padding(start = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            if (firstParty) {
+                Row(Modifier.weight(1f).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    app.logoKey?.let { ProviderLogoMark(it, 20.dp) }
+                    Text(app.title, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 Text(app.title, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("$name · MCP App", color = c.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -1324,10 +1348,25 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
         val url = params.str("url") ?: return isError()
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return isError()
         val linkHost = uri.host
+        if (uri.scheme?.lowercase(Locale.ROOT) == "allternit") return openAllternitLink(uri)
         if (uri.scheme?.lowercase(Locale.ROOT) != "https" || linkHost.isNullOrBlank()) return isError()
         if (!foot.confirm("Open $linkHost?", url.take(500))) return isError()
         val ctx = host.context ?: return isError()
         openUrl(ctx, url)
+        return JsonObject(emptyMap())
+    }
+
+    /**
+     * `allternit://code/terminal/<id>`: handled in the app, no Allow and no browser. Only the built-in runtime card
+     * may send it; any other app gets an error. Closes the sheet, attaches the Code terminal and switches to Code.
+     */
+    private fun openAllternitLink(uri: Uri): JsonElement {
+        if (app.serverId != RUNTIMES_CONNECTOR) return isError()
+        val segments = uri.pathSegments
+        if (uri.host != "code" || segments.size != 2 || segments[0] != "terminal" || segments[1].isBlank()) return isError()
+        val open = host.onOpenTerminal ?: return isError()
+        if (host.expandedKey == key) host.collapse()
+        open(segments[1])
         return JsonObject(emptyMap())
     }
 
@@ -1359,4 +1398,55 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
         const val LATEST_PROTOCOL_VERSION = "2026-01-26"
         val PROTOCOL_DATE = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     }
+}
+
+// MARK: - Runtime cards (persisted `runtime_card` anchor parts)
+
+/**
+ * A persisted `runtime_card` anchor part (contract D-g) in a chat, bot or project transcript: the built-in
+ * `allternit-runtimes` card. The newest anchor of a session draws the card; an earlier one draws a collapsed row.
+ * No third-party chrome: the runtime's logo and name in the header, no line under it.
+ */
+@Composable
+internal fun RuntimeCardPart(runtimeSessionId: String, anchorKey: String, latest: Boolean, backend: ChatBackend) {
+    val c = AllternitTheme.colors
+    val client = remember(backend) { RuntimeSessionsClient(backend) }
+    val loaded by produceState<Pair<Boolean, RuntimeSession?>>(false to null, client, runtimeSessionId) {
+        value = true to (client.get(runtimeSessionId) as? ApiResult.Ok)?.value
+    }
+    val session = loaded.second
+    if (!loaded.first) {
+        Text("Loading runtime…", color = c.textSecondary, fontSize = 13.sp)
+        return
+    }
+    if (session == null) {
+        Text("This runtime session is not available.", color = c.textSecondary, fontSize = 13.sp)
+        return
+    }
+    if (!latest) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.fillNeutral).padding(horizontal = 12.dp, vertical = 10.dp).testTag("runtimeCardCollapsed"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ProviderLogoMark(session.runtimeId, 20.dp)
+            Text("${session.name} · earlier in this chat", color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
+    val app = remember(session.id, session.anchorSeq, session.name, session.runtimeId) {
+        AnswerAppRegion(
+            serverId = RUNTIMES_CONNECTOR,
+            resourceUri = RUNTIME_CARD_URI,
+            title = session.name,
+            toolName = "open_runtime_session",
+            toolInput = buildJsonObject {
+                put("runtimeSessionId", session.id)
+                put("anchorSeq", session.anchorSeq)
+            },
+            height = null,
+            logoKey = session.runtimeId,
+        )
+    }
+    AnswerCardTail(AnswerExtras(app = app), anchorKey, backend)
 }
