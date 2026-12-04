@@ -283,7 +283,12 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     LaunchedEffect(launch.nonce) {
         if (launch.nonce == 0L) return@LaunchedEffect
         val bot = launch.botId
-        if (launch.openMain) {
+        if (launch.templateIds != null) {
+            mode = ShellMode.Bots
+            ShellModePrefs.save(context, ShellMode.Bots)
+            botsLaunch = com.allternit.feature.bots.BotsLaunch(templateIds = launch.templateIds, resetRoot = true)
+            page = ShellPage.Home
+        } else if (launch.openMain) {
             mode = ShellMode.Bots
             ShellModePrefs.save(context, ShellMode.Bots)
             botsLaunch = com.allternit.feature.bots.BotsLaunch(openMain = true)
@@ -1372,6 +1377,8 @@ internal data class ShellLaunch(
     val runId: String? = null,
     /** A blocked Factory pane's `openUrl` (`/terminal/<id>`, `/factory/sessions/<address>`): Code opens its terminal or its row. */
     val liveUrl: String? = null,
+    /** A gift-email link `?allternit_template=<ids>`: Bots opens the template sheet (the first known id is picked). Empty list = gallery. */
+    val templateIds: List<String>? = null,
 )
 
 /** iOS ModeBarItem raw values and the web rail ids → the drawer row they open. */

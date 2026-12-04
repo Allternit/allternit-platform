@@ -394,6 +394,7 @@ class AutomationStore(val api: AutomationApi) {
         runningKeys = runningKeys + t.key
         val r = api.runNow(t)
         if (!act(r, reload = false)) { runningKeys = runningKeys - t.key; return }
+        com.allternit.core.api.ActivityClient.track("bot.run", "count" to 1)
         if (t.type == TaskType.Routine) {
             var tries = 0
             while (tries++ < 45) {

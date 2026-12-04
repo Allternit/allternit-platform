@@ -39,6 +39,17 @@ import androidx.compose.ui.semantics.semantics
 /** The composer attached [a]: hand it to the chat's upload staging with its own id (artifact lines are text, never uploaded). */
 internal fun stageComposerAttachment(chat: ChatViewModel, a: ComposerAttachment, runtimeModelId: String?) {
     if (a.kind == "artifact") return
+    val mt = a.mediaType.orEmpty().lowercase()
+    val kind = when {
+        a.kind == "image" || mt.startsWith("image/") -> "image"
+        mt == "application/pdf" -> "pdf"
+        mt.startsWith("audio/") -> "audio"
+        mt.startsWith("video/") -> "video"
+        mt.contains("spreadsheet") || mt.contains("excel") || mt == "text/csv" -> "sheet"
+        mt.contains("word") || mt.startsWith("text/") -> "doc"
+        else -> "other"
+    }
+    com.allternit.core.api.ActivityClient.track("attachment.added", "kind" to kind)
     chat.stageAttachment(ChatAttachmentInput(a.name, a.uri, a.kind, a.bytes, a.mediaType, id = a.id), runtimeModelId)
 }
 

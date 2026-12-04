@@ -44,6 +44,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Gift-email app links (product-activity CONTRACT section 5): https://ai.allternit.com/?allternit_template=<ids>
+                 and ?allternit_connect=<id>. A filter cannot match a query, so the root path is claimed and MainActivity
+                 reads the query (readGiftLink). autoVerify needs ai.allternit.com/.well-known/assetlinks.json to name
+                 com.allternit.app with the release and Play app-signing certs (same entries as m.allternit.com). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="ai.allternit.com" android:path="/" />
+            </intent-filter>
             <!-- Open in Allternit: office files shared from other apps (iOS onOpenURL, LocalDocumentView). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

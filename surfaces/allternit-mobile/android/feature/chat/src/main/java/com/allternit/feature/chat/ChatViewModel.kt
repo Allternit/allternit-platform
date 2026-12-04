@@ -482,6 +482,8 @@ class ChatViewModel(
     private fun sendToRuntime(request: ChatSendRequest) {
         val trimmed = request.text.trim()
         if (trimmed.isEmpty() || isStreaming || isCreatingSession || browserImages?.request != null) return
+        // Product activity: that a message was sent, with the model id. Never the text.
+        com.allternit.core.api.ActivityClient.track("chat.sent", *listOfNotNull(com.allternit.core.api.ActivityClient.id(request.runtimeModelId?.substringAfter('/'))?.let { "model_id" to it as Any }, "count" to (1 as Any)).toTypedArray())
         imagePersonTurn = request.personTurn
         val userId = UUID.randomUUID().toString()
         messages = messages + MessageRecord(id = userId, role = "user", content = trimmed, attachmentNames = request.attachments.map { it.name })

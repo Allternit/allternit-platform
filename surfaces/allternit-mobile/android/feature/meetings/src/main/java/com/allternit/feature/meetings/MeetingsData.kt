@@ -184,7 +184,8 @@ object MeetingsClient {
     suspend fun runner(): MeetingRunner = send("GET", "meetings/runner").let { MeetingRunner(it.s("state").orEmpty(), it.o("runtime")?.s("name")) }
     suspend fun create(link: String) = Meeting.from(send("POST", "meetings", buildJsonObject { put("url", link) }))
     suspend fun setAutoJoin(id: String, on: Boolean) = Meeting.from(send("PATCH", "meetings/$id", buildJsonObject { put("auto_join", on) }))
-    suspend fun startSession(id: String, speakReplies: Boolean?) = MeetingSession.from(send("POST", "meetings/$id/sessions", buildJsonObject {
+    suspend fun startSession(id: String, speakReplies: Boolean?) = startSessionRaw(id, speakReplies).also { com.allternit.core.api.ActivityClient.track("meeting.joined") }
+    private suspend fun startSessionRaw(id: String, speakReplies: Boolean?) = MeetingSession.from(send("POST", "meetings/$id/sessions", buildJsonObject {
         put("when", "now"); if (speakReplies != null) put("speak_replies", speakReplies)
     }))
     suspend fun session(sid: String): Triple<MeetingSession, Meeting, Pair<Int, List<ToolApproval>>> {

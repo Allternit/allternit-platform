@@ -291,6 +291,7 @@ internal class ReadyApi(private val backend: ChatBackend) {
     }
 
     private suspend fun decide(id: String, contentHash: String?, deny: Boolean): ApproveOutcome {
+        com.allternit.core.api.ActivityClient.track("approval.answered", "decision" to (if (deny) "deny" else "approve"))
         val body = buildJsonObject {
             put("surface", "app")
             if (deny) put("decision", "deny")
