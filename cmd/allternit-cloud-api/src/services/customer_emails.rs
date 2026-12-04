@@ -1139,7 +1139,7 @@ pub fn weekly_recap_email(recipient: &Recipient, week: &str, recap: WeeklyRecap,
         "What your bots did this week",
         "A short count of the work your bots finished. No message content, only totals.",
         &[],
-        Some((week, &facts)),
+        Some((week, &facts[..])),
         ("See this week", "https://ai.allternit.com"),
         unsubscribe_url,
     )

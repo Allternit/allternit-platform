@@ -236,6 +236,17 @@ pub async fn send_row(db: &PgPool, row: &EmailRow) -> Result<Outcome, sqlx::Erro
     if !matches!(row.status.as_str(), "queued" | "failed") {
         return Ok(Outcome::new(row.id, &row.status, Some(format!("already {}", row.status))));
     }
+    if row.kind == "thanks_survey" {
+        let survey = thanks_survey_id(&row.reference);
+        let open: Option<(String,)> = sqlx::query_as("SELECT status FROM surveys WHERE id = $1")
+            .bind(&survey)
+            .fetch_optional(db)
+            .await?;
+        if open.as_ref().map(|(s,)| s.as_str()) != Some("open") {
+            // Left queued: the email's survey link would not take answers yet.
+            return Ok(Outcome::new(row.id, &row.status, Some(format!("Open the survey {survey} first."))));
+        }
+    }
     if !wanted(db, row).await? {
         sqlx::query("UPDATE customer_emails SET status = 'skipped' WHERE id = $1 AND status IN ('queued', 'failed')")
             .bind(row.id)

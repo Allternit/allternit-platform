@@ -328,11 +328,10 @@ struct IssueBody {
 }
 
 fn unique_ref(error: sqlx::Error) -> ApiError {
-    match &error {
-        sqlx::Error::Database(db) if db.is_unique_violation() => {
-            ApiError::Conflict("An issue with that month already exists.".to_string())
-        }
-        _ => error.into(),
+    if matches!(&error, sqlx::Error::Database(db) if db.is_unique_violation()) {
+        ApiError::Conflict("An issue with that month already exists.".to_string())
+    } else {
+        error.into()
     }
 }
 
