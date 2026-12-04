@@ -1,6 +1,6 @@
 /**
  * "Sign in with Allternit" developer apps: client for
- * /api/v1/platform/projects/:id/oauth-apps and the admin review routes, plus the
+ * /api/v1/platform/projects/:id/oauth-apps, plus the
  * redirect-URI and email rules the server enforces (mirrored here for fast feedback).
  * The client secret only ever appears in a create or rotate response; callers keep
  * it in component state and never store it.
@@ -167,10 +167,3 @@ export const addTestUser = (p: string, a: string, email: string) =>
   api.post<unknown>(`${appPath(p, a)}/test-users`, { email });
 export const removeTestUser = (p: string, a: string, email: string) =>
   api.delete<unknown>(`${appPath(p, a)}/test-users/${encodeURIComponent(email)}`);
-
-export async function adminListOAuthApps(state: OAuthAppState = "in_review"): Promise<OAuthApp[]> {
-  const res = await api.get<List<OAuthApp> | OAuthApp[]>(`/api/v1/admin/oauth-apps?state=${state}`);
-  return Array.isArray(res) ? res : res.data;
-}
-export const adminDecideOAuthApp = (id: string, action: "approve" | "suspend") =>
-  api.post<OAuthApp>(`/api/v1/admin/oauth-apps/${encodeURIComponent(id)}/${action}`, {});

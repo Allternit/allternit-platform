@@ -1,4 +1,5 @@
 import { AllternitApiError, api } from "@/lib/api-client";
+import { hasComputer } from "@/lib/compute-status";
 
 export interface CreditsTransaction {
   amount_usd: number;
@@ -76,6 +77,8 @@ export interface TransferFromWalletResult {
  * ledger to show: no active org (403/404) or no paired node (428).
  */
 export async function getOrgCreditsBalance(): Promise<OrgCreditsBalance | null> {
+  // The ledger lives on the account's computer; none means no ledger to show.
+  if (!(await hasComputer())) return null;
   try {
     return await api.get<OrgCreditsBalance>("/api/v1/credits/balance");
   } catch (err) {

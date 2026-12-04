@@ -40,7 +40,7 @@ Every usage event now says who paid.
 
 While the secret is unset, `GET /oauth2/userinfo` answers `503 oauth_not_configured`. Grants made in that time store an empty `sub`, and userinfo fills it in once the secret is set.
 
-App review is the policy in [Sign in with Allternit](/api/oauth-apps#app-states-and-review): testing apps are limited to test users and a $50 monthly limit until an admin approves them (`POST /api/v1/admin/oauth-apps/:id/approve`, or `suspend`). Admin lists are at `GET /api/v1/admin/oauth-apps?state=`, and the console shows them.
+App review is the policy in [Sign in with Allternit](/api/oauth-apps#app-states-and-review): testing apps are limited to test users and a $50 monthly limit until an admin approves them (`POST /api/v1/admin/oauth-apps/:id/approve`, or `suspend`). Admin lists are at `GET /api/v1/admin/oauth-apps?state=`, and the company admin shows them at `admin.allternit.com/oauth-apps` (behind Cloudflare Access and staff sign-in, not the customer console).
 
 ## Claude organization linking
 

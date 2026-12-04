@@ -70,8 +70,11 @@ async function toApiError(response: Response): Promise<AllternitApiError> {
     (nested ? nested.message : errorData.error) ||
     errorData.message ||
     `HTTP ${response.status}`;
-  if (response.status === 428) {
-    return new AllternitApiError(NO_RUNTIME_MESSAGE, 428, NO_RUNTIME_CODE, {
+  // The compute gate (cloud-api 409 `compute_required`) means the same thing to
+  // the customer as 428: no computer yet. One calm state for both.
+  const gateCode = (nested ? nested.code : undefined) ?? errorData.code;
+  if (response.status === 428 || (response.status === 409 && gateCode === 'compute_required')) {
+    return new AllternitApiError(NO_RUNTIME_MESSAGE, response.status, NO_RUNTIME_CODE, {
       ...(errorData.details ?? {}),
       server_message: message,
     });

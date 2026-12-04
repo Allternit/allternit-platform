@@ -1,4 +1,5 @@
 import React from "react";
+import { AdminMovedRedirect } from "@/pages/AdminMovedRedirect";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { ConsoleLayout } from "@/components/ConsoleLayout";
 import { PublicPageShell } from "@/components/PublicPageShell";
@@ -23,9 +24,6 @@ import { PortalLandingPage } from "@/pages/PortalLandingPage";
 import { ModelsPage } from "@/pages/ModelsPage";
 import { PlansPage } from "@/pages/PlansPage";
 import { CloudPage } from "@/pages/CloudPage";
-import { AdminCustomersPage } from "@/pages/AdminCustomersPage";
-import { AdminFundingPage } from "@/pages/AdminFundingPage";
-import { AdminOAuthAppsPage } from "@/pages/AdminOAuthAppsPage";
 import { OAuthAppsPage } from "@/pages/console/platform/OAuthAppsPage";
 import { PlaygroundPage } from "@/pages/console/PlaygroundPage";
 import { FilesPage } from "@/pages/console/FilesPage";
@@ -176,30 +174,7 @@ export default function App() {
       <Route path="/models/*" element={<ModelsPage />} />
       <Route path="/plans/*" element={<PlansPage />} />
       <Route path="/billing/*" element={<BillingRoute />} />
-      <Route
-        path="/admin/customers"
-        element={
-          <ConsoleRoute>
-            <AdminCustomersPage />
-          </ConsoleRoute>
-        }
-      />
-      <Route
-        path="/admin/funding"
-        element={
-          <ConsoleRoute>
-            <AdminFundingPage />
-          </ConsoleRoute>
-        }
-      />
-      <Route
-        path="/admin/oauth-apps"
-        element={
-          <ConsoleRoute>
-            <AdminOAuthAppsPage />
-          </ConsoleRoute>
-        }
-      />
+      <Route path="/admin/*" element={<AdminMovedRedirect />} />
       <Route
         path="/platform/oauth-apps/*"
         element={
