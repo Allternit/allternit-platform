@@ -41,6 +41,10 @@ struct McpWatchStrip: View {
     @State private var ended: Set<String> = []
     @State private var allLines: McpSessionWatch?
     @State private var tick = 0
+    /// The user's wake limits, read once when a watch has hit a limit (Raise limit needs the current value).
+    @State private var limits: McpWakeLimits?
+    @State private var raising: Set<String> = []
+    @State private var limitErrors: [String: String] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -79,14 +83,66 @@ struct McpWatchStrip: View {
         }
     }
 
-    private func wokeText(_ iso: String?) -> String? {
+    private func wokeText(_ iso: String?, count: Int?) -> String? {
         guard let iso, !iso.isEmpty else { return nil }
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         guard let d = f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return nil }
         let r = RelativeDateTimeFormatter()
         r.unitsStyle = .full
-        return "Woke this chat \(r.localizedString(for: d, relativeTo: Date()))"
+        let batch = (count ?? 0) > 1 ? " · \(count ?? 0) events in one wake" : ""
+        return "Woke this chat \(r.localizedString(for: d, relativeTo: Date()))\(batch)"
+    }
+
+    /// Same words as the web strip `limitNote`.
+    static func limitNote(_ w: McpSessionWatch) -> String {
+        switch McpWakeLimitRaise.kind(of: w.budgetReached) {
+        case .user: return "Your daily wake limit across all watches is reached. Events wait until tomorrow."
+        case .spend: return "Today’s event spend limit is reached. Events wait until tomorrow."
+        case .watch:
+            if let limit = w.wakeLimit, limit > 0 {
+                return "Daily limit reached: \(w.wakesToday ?? limit) of \(limit) wakes today. Events wait until tomorrow."
+            }
+            return "Daily limit reached. Events wait until tomorrow."
+        }
+    }
+
+    private func currentLimit(_ w: McpSessionWatch) -> Double {
+        McpWakeLimitRaise.current(kind: McpWakeLimitRaise.kind(of: w.budgetReached), wakeLimit: w.wakeLimit, limits: limits)
+    }
+
+    private func raiseAtMax(_ w: McpSessionWatch) -> Bool {
+        McpWakeLimitRaise.atMax(kind: McpWakeLimitRaise.kind(of: w.budgetReached), current: currentLimit(w))
+    }
+
+    private func limitWarning(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundColor(Self.warningText).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private func limitError(_ w: McpSessionWatch) -> some View {
+        if let e = limitErrors[w.watchId] { limitWarning(e).accessibilityAddTraits(.isStaticText) }
+    }
+
+    private func raiseButton(_ w: McpSessionWatch, then: (() async -> Void)? = nil) -> some View {
+        button("Raise limit") { Task { await raise(w, then: then) } }
+            .disabled(raising.contains(w.watchId) || raiseAtMax(w))
+            .accessibilityLabel("Raise limit for \(Self.eventTitle(w.event))")
+    }
+
+    /// Raise limit: +20 wakes (watch), +60 (user) or +$1 (spend), then `then` (Resume, or a re-read of the list).
+    @MainActor private func raise(_ w: McpSessionWatch, then: (() async -> Void)?) async {
+        limitErrors[w.watchId] = nil
+        raising.insert(w.watchId)
+        defer { raising.remove(w.watchId) }
+        let step = McpWakeLimitRaise.make(watchId: w.watchId, budgetReached: w.budgetReached, current: currentLimit(w))
+        do {
+            try await McpServersClient.shared.raiseLimit(step)
+            if step.kind != .watch { limits = try? await McpServersClient.shared.wakeLimits() }
+            await then?()
+        } catch {
+            limitErrors[w.watchId] = "Couldn’t raise the limit. Try again."
+        }
+        if let sessionId, let list = try? await McpServersClient.shared.watches(sessionId: sessionId) { watches = list }
     }
 
     private func row(_ w: McpSessionWatch) -> some View {
@@ -96,13 +152,15 @@ struct McpWatchStrip: View {
                     .font(.system(size: 16))
                     .symbolEffect(.pulse, options: .nonRepeating, value: reduceMotion ? 0 : tick)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Watching \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(1)
-                    Text("\(w.server) · \(note(w)) · \(w.eventCount ?? 0) events")
-                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    Text("Watching \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text("\(w.server) · \(note(w)) · \(McpWatchStrip.eventCountText(w.eventCount ?? 0))")
+                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if w.truncated == true { missedLine }
+                    if w.budgetReached != nil { limitWarning(Self.limitNote(w)) }
+                    limitError(w)
                     if w.resolvedMode == "webhook" {
-                        if let woke = wokeText(w.lastWokeAt) {
-                            Text(woke).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        if let woke = wokeText(w.lastWokeAt, count: w.lastWakeCount) {
+                            Text(woke).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
                         if let err = w.lastWakeError, !err.isEmpty {
                             Text(err).font(.caption).foregroundColor(Theme.statusWarning).lineLimit(1).truncationMode(.tail)
@@ -110,8 +168,18 @@ struct McpWatchStrip: View {
                     }
                 }
                 Spacer(minLength: 4)
-                button("Pause") { Task { await pause(w) } }
-                button("Stop") { Task { await stop(w) } }
+                if w.budgetReached == nil {
+                    button("Pause") { Task { await pause(w) } }
+                    button("Stop") { Task { await stop(w) } }
+                }
+            }
+            if w.budgetReached != nil {
+                HStack(spacing: 0) {
+                    raiseButton(w)
+                    button("Pause") { Task { await pause(w) } }
+                    button("Stop") { Task { await stop(w) } }
+                    Spacer(minLength: 0)
+                }
             }
             if w.resolvedMode == "live", let tail = w.tail, !tail.isEmpty {
                 ForEach(Array(tail.suffix(3).enumerated()), id: \.offset) { _, line in
@@ -129,6 +197,9 @@ struct McpWatchStrip: View {
         .padding(.vertical, 6)
     }
 
+    /// "1 event", "3 events".
+    static func eventCountText(_ n: Int) -> String { n == 1 ? "1 event" : "\(n) events" }
+
     /// "invoice.paid" -> "Invoice paid" (web fallbackEventTitle).
     static func eventTitle(_ name: String) -> String {
         let words = name.replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression)
@@ -144,13 +215,14 @@ struct McpWatchStrip: View {
         Text("Some events were missed").font(.caption).foregroundColor(Self.warningText).lineLimit(1)
     }
 
-    /// Plain words for `stateReason` (same wording as the web strip).
+    /// Plain words for `stateReason` (same wording as the web strip). A budget stop shows `limitNote` instead.
     static func lapsedReason(_ reason: String?) -> String {
         switch reason {
         case "lease_expired": return "The watch timed out while this chat was closed"
         case "restart": return "The watch stopped when the app restarted"
         case "compute_required": return "No computer was running this watch"
         case "stopped": return "The watch was stopped"
+        case "budget": return "Daily wake limit reached"
         default: return "The watch stopped"
         }
     }
@@ -172,28 +244,36 @@ struct McpWatchStrip: View {
     private func storedRow(_ w: McpSessionWatch) -> some View {
         let isPaused = w.state == "paused"
         let canResume = w.resumable != false && !ended.contains(w.watchId)
-        var reason = isPaused ? "Paused" : Self.lapsedReason(w.stateReason)
-        if let ago = agoText(w.stateAt ?? w.lastEventAt) { reason += " · \(ago)" }
-        return HStack(spacing: 8) {
-            Circle().fill(Color("TextSecondary").opacity(0.5)).frame(width: 8, height: 8).accessibilityHidden(true)
-            Image(systemName: "eye").font(.system(size: 16))
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\(isPaused ? "Paused" : "Stopped"): \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(1)
-                ViewThatFits(in: .horizontal) {
+        let budget = w.stateReason == "budget" || w.budgetReached != nil
+        var reason = budget ? Self.limitNote(w) : isPaused ? "Paused" : Self.lapsedReason(w.stateReason)
+        if !budget, let ago = agoText(w.stateAt ?? w.lastEventAt) { reason += " · \(ago)" }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                Circle().fill(Color("TextSecondary").opacity(0.5)).frame(width: 8, height: 8).padding(.top, 5).accessibilityHidden(true)
+                Image(systemName: "eye").font(.system(size: 16))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(isPaused ? "Paused" : "Stopped"): \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Text("\(w.server) · \(w.eventCount ?? 0) event\(w.eventCount == 1 ? "" : "s")")
-                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
-                    EmptyView()
+                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(reason).font(.caption).foregroundColor(budget ? Self.warningText : Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+                    limitError(w)
+                    if w.truncated == true { missedLine }
                 }
-                Text(reason).font(.caption).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
-                if w.truncated == true { missedLine }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 4)
-            if canResume {
-                button("Resume") { Task { await resumeStored(w) } }
-                    .accessibilityLabel("Resume watching \(Self.eventTitle(w.event))")
+            HStack(spacing: 0) {
+                if budget && canResume {
+                    raiseButton(w) { await resumeStored(w) }
+                }
+                if canResume {
+                    button("Resume") { Task { await resumeStored(w) } }
+                        .accessibilityLabel("Resume watching \(Self.eventTitle(w.event))")
+                }
+                button("Stop") { Task { await stop(w) } }
+                    .accessibilityLabel("Stop watching \(Self.eventTitle(w.event))")
+                Spacer(minLength: 0)
             }
-            button("Stop") { Task { await stop(w) } }
-                .accessibilityLabel("Stop watching \(Self.eventTitle(w.event))")
+            .padding(.leading, 24)
         }
         .foregroundColor(Color("TextPrimary"))
         .padding(.vertical, 6)
@@ -225,7 +305,7 @@ struct McpWatchStrip: View {
             Image(systemName: "pause.circle").font(.system(size: 16))
             VStack(alignment: .leading, spacing: 1) {
                 Text("Watching \(Self.eventTitle(p.event))").font(.footnote.weight(.medium)).lineLimit(1)
-                Text("\(p.server) · Paused · \(p.eventCount ?? 0) events")
+                Text("\(p.server) · Paused · \(McpWatchStrip.eventCountText(p.eventCount ?? 0))")
                     .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -281,6 +361,9 @@ struct McpWatchStrip: View {
             if let list = try? await McpServersClient.shared.watches(sessionId: sessionId) {
                 watches = list
                 tick += 1
+                if limits == nil, list.contains(where: { $0.budgetReached != nil }) {
+                    limits = try? await McpServersClient.shared.wakeLimits()
+                }
             }
             try? await Task.sleep(for: .seconds(watches.contains { $0.resolvedMode == "live" } ? 3 : 10))
         }
@@ -387,14 +470,17 @@ struct McpWatchAppEventSheet: View {
 }
 
 #if DEBUG
-/// Fixture for the preview: a lapsed + truncated watch, an active truncated one, a plain lapsed one.
+/// Fixture for the preview: stopped rows, a limit-reached webhook row, a batched wake, a budget-stopped row.
 struct McpWatchFixtureView: View {
     var body: some View {
         let json = """
         [{"watchId":"w1","server":"Stripe","event":"invoice.paid","eventCount":3,"lastEventAt":"2026-12-04T12:00:00Z","mode":"poll","state":"lapsed","stateReason":"lease_expired","stateAt":"2026-12-04T09:00:00Z","truncated":true,"resumable":true},
          {"watchId":"w2","server":"GitHub","event":"pull_request.opened","eventCount":1,"mode":"poll","state":"active","truncated":true},
          {"watchId":"w4","server":"Linear","event":"ENDED.ROW.MUST.NOT.SHOW","eventCount":9,"mode":"poll","state":"ended"},
-         {"watchId":"w3","server":"Sentry","event":"issue.created","eventCount":0,"mode":"poll","state":"lapsed","stateReason":"restart","resumable":true}]
+         {"watchId":"w3","server":"Sentry","event":"issue.created","eventCount":0,"mode":"poll","state":"lapsed","stateReason":"restart","resumable":true},
+         {"watchId":"w5","server":"Stripe","event":"payment.failed","eventCount":41,"lastEventAt":"2026-12-04T12:00:00Z","lastWokeAt":"2026-12-04T11:55:00Z","lastWakeCount":1,"mode":"webhook","state":"active","budgetReached":"watch","wakeLimit":20,"wakesToday":20},
+         {"watchId":"w6","server":"Linear","event":"issue.updated","eventCount":12,"lastEventAt":"2026-12-04T12:00:00Z","lastWokeAt":"2026-12-04T11:50:00Z","lastWakeCount":6,"mode":"webhook","state":"active"},
+         {"watchId":"w7","server":"GitHub","event":"push","eventCount":8,"mode":"webhook","state":"paused","stateReason":"budget","budgetReached":"user","resumable":true}]
         """
         let list = (try? JSONDecoder().decode([McpSessionWatch].self, from: Data(json.utf8))) ?? []
         VStack { Spacer(); McpWatchStrip(sessionId: "preview", previewWatches: list) }
@@ -402,8 +488,22 @@ struct McpWatchFixtureView: View {
     }
 }
 
-/// `-render-watch-fixture <name.png>`: draws the fixture with ImageRenderer (393 pt, scale 3, light)
-/// into Documents and exits. Debug builds only; lets the row be checked without sign-in.
+/// The Notifications "Events from apps" section with a fixture (a stored per-event row, a non-default window).
+struct EventsFromAppsFixtureView: View {
+    var body: some View {
+        let prefs = EventNotifyPrefs(items: [
+            .init(key: "mcp_event_approval", mode: .push),
+            .init(key: "app_event", mode: .mute),
+            .init(key: "stripe:invoice.paid", mode: .push),
+        ], digestWindowSeconds: 7200)
+        VStack(alignment: .leading) { EventsFromAppsSection(preview: prefs).padding(.horizontal, 20); Spacer() }
+            .background(Color.white)
+    }
+}
+
+/// `-render-watch-fixture <name.png>`: draws the fixtures with ImageRenderer (393 pt, scale 3, light)
+/// into Documents (`<name.png>` and `<name>-notify.png`) and exits. Debug builds only; lets the rows be
+/// checked without sign-in.
 enum McpWatchFixtureRender {
     static var outputName: String? {
         let a = ProcessInfo.processInfo.arguments
@@ -411,19 +511,51 @@ enum McpWatchFixtureRender {
         return a[i + 1]
     }
 
-    @MainActor static func renderAndExit(_ name: String) {
-        let view = McpWatchFixtureView()
-            .frame(width: 393, height: 420)
-            .environment(\.colorScheme, .light)
-        let r = ImageRenderer(content: view)
+    @MainActor private static func write<V: View>(_ view: V, height: CGFloat, _ name: String) {
+        let framed = view.frame(width: 393, height: height).environment(\.colorScheme, .light)
+        let r = ImageRenderer(content: framed)
         r.scale = 3
         if let png = r.uiImage?.pngData(),
            let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             try? png.write(to: dir.appendingPathComponent(name))
         }
+    }
+
+    /// UIKit-backed controls (segmented Picker, Menu) do not draw in ImageRenderer, so host the view in an
+    /// offscreen window and snapshot the real hierarchy.
+    @MainActor private static func writeHosted<V: View>(_ view: V, height: CGFloat, _ name: String) {
+        let size = CGSize(width: 393, height: height)
+        let host = UIHostingController(rootView: view.background(Color.white))
+        host.overrideUserInterfaceStyle = .light
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = host
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        host.view.layoutIfNeeded()
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 3
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            host.view.layer.render(in: ctx.cgContext)
+        }
+        if let png = img.pngData(), let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            try? png.write(to: dir.appendingPathComponent(name))
+        }
+    }
+
+    @MainActor static func renderAndExit(_ name: String) {
+        write(McpWatchFixtureView(), height: 760, name)
+        writeHosted(EventsFromAppsFixtureView(), height: 900, name.replacingOccurrences(of: ".png", with: "-notify.png"))
         exit(0)
     }
 }
 
 #Preview("Stopped watch rows") { McpWatchFixtureView() }
+#Preview("Events from apps") { EventsFromAppsFixtureView() }
 #endif

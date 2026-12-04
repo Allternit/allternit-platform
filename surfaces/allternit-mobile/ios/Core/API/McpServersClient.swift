@@ -487,11 +487,114 @@ struct McpSessionWatch: Decodable, Identifiable, Equatable, Sendable {
     let resumable: Bool?
     /// When `state` last changed (ISO). Stopped rows show this; lastEventAt only when it is missing.
     let stateAt: String?
+    /// Which limit stopped today's wakes: "watch", "user" or "spend"; null or absent when none did (platform #3655).
+    let budgetReached: String?
+    /// Events in the batch of the last wake; null before the first wake.
+    let lastWakeCount: Int?
+    /// This watch's effective wakes per day and how many it used today. Absent on older servers.
+    let wakeLimit: Int?
+    let wakesToday: Int?
 
     var id: String { watchId }
     /// A stored row (lapsed or server-paused) that is not running.
     var isStored: Bool { state == "lapsed" || state == "paused" }
     var resolvedMode: String { mode ?? "poll" }
+}
+
+struct McpWakeLimits: Decodable, Equatable, Sendable {
+    let perWatchPerDay: Int
+    let perUserPerDay: Int
+    let spendPerDayUsd: Double
+}
+
+/// The request behind Raise limit, same steps and caps as the web strip (ai #1640):
+/// watch +20 wakes (max 1000), user +60 (max 1000), spend +$1 (max $100).
+struct McpWakeLimitRaise: Equatable, Sendable {
+    enum Kind: String, Sendable { case watch, user, spend }
+    static let wakeStep = 20, userStep = 60, wakeMax = 1000
+    static let spendStepUsd = 1.0, spendMaxUsd = 100.0
+
+    let kind: Kind
+    let path: String
+    /// JSON object sent with the PUT: only the one field for this kind.
+    struct Body: Encodable, Equatable, Sendable {
+        var perDay: Int?
+        var perUserPerDay: Int?
+        var spendPerDayUsd: Double?
+    }
+    let body: Body
+    let newValue: Double
+
+    /// Unknown or missing kinds mean the watch's own limit (web `watch.budgetReached ?? "watch"`).
+    static func kind(of budgetReached: String?) -> Kind { Kind(rawValue: budgetReached ?? "") ?? .watch }
+
+    /// The limit currently in force, from the watch view and the user limits (web useWakeLimit defaults 1 / 60 / 20).
+    static func current(kind: Kind, wakeLimit: Int?, limits: McpWakeLimits?) -> Double {
+        switch kind {
+        case .spend: return limits?.spendPerDayUsd ?? 1
+        case .user: return Double(limits?.perUserPerDay ?? 60)
+        case .watch: return Double(wakeLimit ?? limits?.perWatchPerDay ?? 20)
+        }
+    }
+
+    static func atMax(kind: Kind, current: Double) -> Bool {
+        kind == .spend ? current >= spendMaxUsd : current >= Double(wakeMax)
+    }
+
+    static func make(watchId: String, budgetReached: String?, current: Double) -> McpWakeLimitRaise {
+        switch kind(of: budgetReached) {
+        case .spend:
+            let next = min(spendMaxUsd, ((current + spendStepUsd) * 100).rounded() / 100)
+            return McpWakeLimitRaise(kind: .spend, path: "mcp/wake-limits", body: Body(spendPerDayUsd: next), newValue: next)
+        case .user:
+            let next = Double(min(wakeMax, Int(current) + userStep))
+            return McpWakeLimitRaise(kind: .user, path: "mcp/wake-limits", body: Body(perUserPerDay: Int(next)), newValue: next)
+        case .watch:
+            let id = watchId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? watchId
+            let next = Double(min(wakeMax, Int(current) + wakeStep))
+            return McpWakeLimitRaise(kind: .watch, path: "mcp/watches/\(id)/wake-limit", body: Body(perDay: Int(next)), newValue: next)
+        }
+    }
+}
+
+/// C9 notify prefs: `{items:[{key, mode}], digestWindowSeconds}`. Same defaults as the web
+/// (`event-notify-prefs.ts`): these registry keys push, everything else is a digest line.
+struct EventNotifyPrefs: Codable, Equatable, Sendable {
+    enum Mode: String, Codable, CaseIterable, Sendable {
+        case push, digest, mute
+        var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    }
+    struct Item: Codable, Equatable, Sendable { let key: String; let mode: Mode }
+
+    var items: [Item]
+    var digestWindowSeconds: Int
+
+    static let defaultDigestWindowSeconds = 3600
+    /// Web WINDOWS: 5 minutes to 24 hours.
+    static let windows: [(seconds: Int, label: String)] = [
+        (300, "5 minutes"), (900, "15 minutes"), (3600, "1 hour"), (21600, "6 hours"), (86400, "24 hours"),
+    ]
+    /// A window not in the list (set elsewhere): "2 hours", "1 hour", "45 minutes".
+    static func windowText(_ seconds: Int) -> String {
+        if seconds >= 3600 && seconds % 3600 == 0 {
+            let h = seconds / 3600
+            return h == 1 ? "1 hour" : "\(h) hours"
+        }
+        let m = max(1, Int((Double(seconds) / 60).rounded()))
+        return m == 1 ? "1 minute" : "\(m) minutes"
+    }
+    private static let pushByDefault: Set<String> = [
+        "mcp_event_approval", "mcp_watch_attention", "act.wake.finished", "approval.requested",
+        "phone.approval.requested", "subscription.login_needed", "thread.needs_user", "agent.message.sent",
+    ]
+    static func defaultMode(_ key: String) -> Mode { pushByDefault.contains(key) ? .push : .digest }
+
+    func mode(of key: String) -> Mode { items.first { $0.key == key }?.mode ?? Self.defaultMode(key) }
+
+    /// A copy with `key` set to `mode` (its row moves to the end, as on the web).
+    func setting(_ key: String, _ mode: Mode) -> EventNotifyPrefs {
+        EventNotifyPrefs(items: items.filter { $0.key != key } + [Item(key: key, mode: mode)], digestWindowSeconds: digestWindowSeconds)
+    }
 }
 
 struct McpWatchLine: Decodable, Identifiable, Equatable, Sendable {
@@ -552,6 +655,26 @@ extension McpServersClient {
     func resumeWatch(watchId: String) async throws {
         let id = watchId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? watchId
         try await APIClient.shared.post(path: "mcp/watches/\(id)/resume")
+    }
+
+    /// GET mcp/wake-limits (platform #3655): the caller's limits (defaults 20, 60, $1.00).
+    func wakeLimits() async throws -> McpWakeLimits {
+        try await APIClient.shared.get(path: "mcp/wake-limits")
+    }
+
+    /// Raise limit: one PUT to the route for the limit that stopped the watch (see `McpWakeLimitRaise`).
+    func raiseLimit(_ raise: McpWakeLimitRaise) async throws {
+        try await APIClient.shared.put(path: raise.path, body: raise.body)
+    }
+
+    /// GET events/notify-prefs (C9): how each kind of app event reaches the user.
+    func eventNotifyPrefs() async throws -> EventNotifyPrefs {
+        try await APIClient.shared.get(path: "events/notify-prefs")
+    }
+
+    /// PUT events/notify-prefs (C9): the whole list plus the digest window.
+    func saveEventNotifyPrefs(_ prefs: EventNotifyPrefs) async throws {
+        try await APIClient.shared.put(path: "events/notify-prefs", body: prefs)
     }
 
     func stopWatch(watchId: String) async throws {
