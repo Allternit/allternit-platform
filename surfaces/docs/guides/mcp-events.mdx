@@ -206,18 +206,20 @@ On start, a watch whose lease (2 hours) is still valid picks up again from its s
 | `422 no_bot` | A webhook watch whose chat has no bot to wake. |
 | `409 compute_required` | This runtime is not your own computer (Desktop, an Allternit cloud computer or a self-hosted server). Watches only run there, and this answer also applies when you start one. A plan chat with no computer gets it. |
 
-## Errors
+## Error codes
 
-A client that declares the events extension gets the official codes. Every other client, ChatGPT included, gets the legacy codes. Clients should map both sets to the same error.
+Every `events/*` error uses one of two code sets. The server picks per request: the **official** set when the client declares the `io.modelcontextprotocol/events` extension in its client capabilities. Every other request, including ChatGPT's events profile, gets the **legacy** set. Both sets mean the same thing; a client should map either to the same error.
 
-| Official | Legacy | Name | When |
+| Name | Official | Legacy | When |
 |---|---|---|---|
-| `-32602` | `-32602` | InvalidParams | Unknown argument, bad URL, or bad secret. |
-| `-32023` | `-32011` | NotFound | The event isn't offered by this server, or the subscription expired (`data.reason: "expired"`). |
-| `-32024` | `-32012` | Forbidden | Another bot's events on a bot connector, or the owner ended the subscription (`data.reason: "ended_by_owner"`). |
-| `-32025` | `-32013` | ResourceExhausted | Too many subscriptions (`data.limit`, `data.max`). |
-| `-32026` | `-32014` | Unsupported | A delivery mode other than `webhook`. |
-| `-32027` | `-32015` | CallbackEndpointError | Verification failed (`data.reason`). |
+| InvalidParams | `-32602` | `-32602` | Unknown argument, bad URL, or bad secret. |
+| NotFound | `-32023` | `-32011` | The event isn't offered by this server. |
+| Forbidden | `-32024` | `-32012` | Another bot's events on a bot connector. |
+| ResourceExhausted | `-32025` | `-32013` | Too many subscriptions (`data.limit`, `data.max`). |
+| Unsupported | `-32026` | `-32014` | A delivery mode other than `webhook`. |
+| CallbackEndpointError | `-32027` | `-32015` | Verification failed (`data.reason`). |
+
+A subscription that ends later (access removed, or ended by you) sends its `terminated` message with the legacy Forbidden code for now; `data.reason` tells you why.
 
 ## For runtime developers: forwarding events to the cloud
 
