@@ -956,10 +956,12 @@ private struct RuntimeSlashSheet: View {
         message = nil
         Task { @MainActor in
             defer { startingId = nil }
+            var hostId: String?
             do {
                 // The card lives in a Code chat; the runtime session binds to it and to this terminal.
                 let host = try await AgentChatClient(client: .shared).createSession(
                     name: "\(entry.name)", originSurface: "code", sessionMode: "regular")
+                hostId = host.id
                 let started = try await RuntimeSessionsClient().start(
                     runtimeId: entry.id, host: RuntimeSessionHost(sessionId: host.id, kind: "code"),
                     driver: "terminal", terminalId: terminalId)
@@ -970,9 +972,12 @@ private struct RuntimeSlashSheet: View {
                 onStarted(entry.name)
                 dismiss()
             } catch let APIError.httpError(statusCode, body) where statusCode == 409 && (body ?? "").contains("terminal_busy") {
+                // The start failed, so remove the host chat just created; no empty Code chat is left behind.
+                if let hostId { try? await CodeSessionsClient().delete(sessionId: hostId) }
                 // A program other than the shell holds this terminal: say so inline, leave it untouched.
                 message = "Finish or exit the program in this terminal first."
             } catch {
+                if let hostId { try? await CodeSessionsClient().delete(sessionId: hostId) }
                 message = FriendlyErrorMessage.from(error.localizedDescription)
             }
         }
