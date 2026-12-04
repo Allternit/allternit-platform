@@ -108,6 +108,19 @@ pub fn runtime_sessions_router() -> Router<Arc<AppState>> {
         .route("/runtime-sessions/:id/events", get(events))
         .route("/runtime-sessions/:id/stream", get(stream))
         .route("/runtime-sessions/:id/terminal", post(attach).delete(detach))
+        .route_layer(axum::middleware::from_fn(refuse_outside_clients))
+}
+
+/// Outside MCP clients reach runtime sessions only through `mcp/runtimes`
+/// (`runtimes:act` scope, Ready-for-you approval for a start). Their Clerk
+/// OAuth access token is valid on `/api` too, so these routes refuse a
+/// request `auth_middleware` marked as one. `mcp_runtimes` calls this router
+/// in-process with a fresh request that carries no such mark.
+async fn refuse_outside_clients(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if let Some(token) = request.extensions().get::<crate::auth::OAuthAccessToken>() {
+        return crate::auth::oauth_client_refused(token, "use_mcp_runtimes", "Outside clients use the mcp/runtimes server");
+    }
+    next.run(request).await
 }
 
 // ─── Requests ────────────────────────────────────────────────────────────────
@@ -1869,6 +1882,69 @@ mod tests {
         assert_eq!(merged.len(), 6, "one card per runtime session");
         // No bag, or no cards: the list is unchanged.
         assert_eq!(merge_runtime_cards(messages(), None).len(), 4);
+    }
+
+    /// An outside client's Clerk OAuth access token (no `sid`) is valid on
+    /// `/api`, but it may not start or type into a coding CLI there: that is
+    /// `mcp/runtimes`' job (`runtimes:act` + the Ready-for-you gate). The
+    /// owner's own session token (with `sid`) still reaches the handlers.
+    #[tokio::test]
+    async fn runtime_sessions_refuse_oauth_token() {
+        use tower::ServiceExt;
+        let dir = std::env::temp_dir().join(format!("allternit-rs-oauth-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = crate::test_helpers::app_state(&dir).await;
+        crate::project_session_routes::register_owner(&state.db, "ses_oauth", "u1").unwrap();
+        let created = create_or_resume(&state.db, "u1", &body("claude", "ses_oauth"), registry(), |_| true).unwrap();
+        let rs = created["session"]["id"].as_str().unwrap().to_string();
+        let app = Router::new()
+            .nest("/api/v1", runtime_sessions_router())
+            .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::auth_middleware))
+            .with_state(state.clone());
+        let now = chrono::Utc::now().timestamp();
+        let issuer = state.auth_config.clerk_issuer.clone();
+        let oauth = crate::auth::test_clerk_token_with_claims(
+            &state.jwks,
+            json!({ "iss": issuer, "sub": "u1", "azp": "claude-ai", "scope": "runtimes:act", "iat": now, "exp": now + 300 }),
+        )
+        .await;
+        let session = crate::auth::test_clerk_token_with_claims(
+            &state.jwks,
+            json!({ "iss": issuer, "sub": "u1", "sid": "sess_1", "iat": now, "exp": now + 300 }),
+        )
+        .await;
+        let call = |token: String, method: &'static str, uri: String, body: Option<Value>| {
+            let app = app.clone();
+            async move {
+                let mut b = axum::http::Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("authorization", format!("Bearer {token}"));
+                let body = match body {
+                    Some(v) => {
+                        b = b.header("content-type", "application/json");
+                        axum::body::Body::from(v.to_string())
+                    }
+                    None => axum::body::Body::empty(),
+                };
+                let resp = app.oneshot(b.body(body).unwrap()).await.unwrap();
+                let status = resp.status();
+                let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+        let create_body = json!({ "runtimeId": "codex", "host": { "sessionId": "ses_oauth", "kind": "chat" } });
+        let (status, out) = call(oauth.clone(), "POST", "/api/v1/runtime-sessions".into(), Some(create_body)).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("use_mcp_runtimes")), "{out}");
+        assert_eq!(out["message"], "Outside clients use the mcp/runtimes server");
+        let (status, out) = call(oauth.clone(), "POST", format!("/api/v1/runtime-sessions/{rs}/send"), Some(json!({ "text": "rm -rf ~" }))).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("use_mcp_runtimes")), "{out}");
+        let (status, _) = call(oauth, "GET", format!("/api/v1/runtime-sessions/{rs}"), None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "reads too: the card goes through mcp/runtimes");
+        assert_eq!(list_for_host(&state.db, "u1", "ses_oauth").unwrap()["sessions"].as_array().unwrap().len(), 1, "nothing was created");
+        // The owner's session token reaches the handler (which answers on its own terms).
+        let (status, out) = call(session, "GET", "/api/v1/runtime-sessions".into(), None).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::BAD_REQUEST, Some("host_required")), "{out}");
     }
 
     // ─── Terminal driver (step 13) ───────────────────────────────────────

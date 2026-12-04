@@ -1380,7 +1380,9 @@ async fn main() {
             mcp_router()
                 .merge(allternit_api::mcp_server_routes::mcp_server_router())
                 // Vendor-bot connector: /mcp/bots/:vendorBotId (scope bots:act).
-                .merge(allternit_api::mcp_vendor_bots::mcp_bots_router()),
+                .merge(allternit_api::mcp_vendor_bots::mcp_bots_router())
+                // Runtimes connector: /mcp/runtimes (scope runtimes:act).
+                .merge(allternit_api::mcp_runtimes::mcp_runtimes_router()),
         )
         // The web client calls the connector routes as /api/v1/mcp/*.
         .nest("/api/v1/mcp", mcp_router())
