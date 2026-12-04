@@ -33,6 +33,7 @@ pub mod admin_customers;
 pub mod admin_funding;
 pub mod admin_open_lane;
 pub mod admin_voice_billing;
+pub mod admin_zero_cost;
 pub mod billing_store;
 pub mod billing_subscriptions;
 pub mod billing_transfer;

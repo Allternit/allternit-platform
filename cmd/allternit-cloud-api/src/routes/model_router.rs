@@ -27,6 +27,7 @@ use crate::{
 };
 
 mod anthropic_linked;
+mod zero_cost;
 
 /// Permission required to invoke chat completions.
 const REQUIRED_PERMISSION: &str = "models:write";
@@ -232,13 +233,21 @@ pub async fn chat_completions(
 ) -> Result<Response, ApiError> {
     let started_at = std::time::Instant::now();
     let request_id = format!("req_{}", uuid::Uuid::new_v4().simple());
-    let result = match oauth {
-        Some(Extension(oauth)) => oauth_chat_completions(&state, &oauth, request, request_id.clone(), started_at).await,
-        None => {
+    // `X-Allternit-Cost-Policy` (zero company cost): absent → `None` and the
+    // paths below run exactly as before; an unknown value is refused, never
+    // ignored; Sign in with Allternit tokens do not support it.
+    let result = match (crate::services::zero_cost::from_headers(&headers), oauth) {
+        (Err(refusal), _) => Ok(refusal.into_response()),
+        (Ok(Some(_)), Some(_)) => Ok(crate::services::zero_cost::ZeroCostError::PolicyUnsupported {
+            detail: "Sign in with Allternit tokens do not support the zero company cost policy.".to_string(),
+        }
+        .into_response()),
+        (Ok(_), Some(Extension(oauth))) => oauth_chat_completions(&state, &oauth, request, request_id.clone(), started_at).await,
+        (Ok(cost_policy), None) => {
             let mut attribution = inference_attribution(&state.db, &auth.user, &headers, request_id.clone()).await;
             attribution.capture_request =
                 captured_request_body(&state.db, attribution.project_id.as_deref(), &request).await;
-            chat_completions_attributed(&state, auth, request, attribution).await
+            chat_completions_attributed(&state, auth, request, attribution, cost_policy).await
         }
     };
     let mut response = match result {
@@ -256,6 +265,7 @@ async fn chat_completions_attributed(
     auth: AuthContext,
     mut request: ChatCompletionRequest,
     attribution: inference_settlement::InferenceAttribution,
+    cost_policy: Option<crate::services::zero_cost::ZeroCostRequest>,
 ) -> Result<Response, ApiError> {
     // `allternit.*` request options (handoff model) never reach an upstream.
     let open_lane_options = crate::services::open_lane::take_request_options(&mut request);
@@ -268,6 +278,15 @@ async fn chat_completions_attributed(
             "Missing required permission: {} (or 'inference')",
             REQUIRED_PERMISSION
         )));
+    }
+
+    // Zero company cost: plan, Copilot and linked-org models run on a plan or
+    // org, not on the person's own key or host, so the policy refuses them.
+    if cost_policy.is_some() && is_person_only_model(&request.model) {
+        return Ok(crate::services::zero_cost::ZeroCostError::NoEligibleRoute {
+            reasons: vec!["linked/plan models are not covered by the zero company cost policy".to_string()],
+        }
+        .into_response());
     }
 
     // Linked Claude organization (CONTRACT-oauth-linked-billing B3): the
@@ -324,6 +343,12 @@ async fn chat_completions_attributed(
     if let Some(line) = crate::services::hard_line::standard_check(&request.messages) {
         crate::services::open_lane::record_block(&state.db, &user_id, line.category()).await;
         return Ok(crate::services::open_lane::hard_line_response(line.category()));
+    }
+
+    // Zero company cost (opt-in header): only the person's own key or own
+    // host, with a daily quota; never the credits, pool or open-lane path.
+    if let Some(cost_policy) = cost_policy {
+        return zero_cost::chat_completions(state, &user_id, request, attribution, cost_policy).await;
     }
 
     // BYOK first: when the user has their own key for the alias's provider,

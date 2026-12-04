@@ -6966,6 +6966,36 @@
       "evidence": [
         "allternit/surfaces/docs/guides/bot-threads.mdx"
       ]
+    },
+    {
+      "id": "feature:zero-cost-inference",
+      "label": "Zero company cost inference policy (Inference Fabric slice 1)",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Opt-in header X-Allternit-Cost-Policy: zero_company_cost on cloud-api POST /v1/chat/completions runs a call only on routes Allternit does not pay for (the caller's own BYOK key or own model host), with a per-person daily quota reservation (migration 173) and fail-closed registry rules; otherwise a machine error, never a paid fallback. Admin view GET /api/v1/admin/zero-cost/routes and console Admin > Funding. Gizzi sends the header when ALLTERNIT_COST_POLICY is set. ADR-0045.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api/src/services/zero_cost",
+        "allternit/cmd/allternit-cloud-api/src/routes/model_router.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/model_router",
+        "allternit/cmd/allternit-cloud-api/src/routes/model_hosts.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/admin_zero_cost.rs",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/173_zero_cost_quota.sql",
+        "allternit/cmd/gizzi-code/src/runtime/providers/provider.ts",
+        "allternit/surfaces/platform.allternit.com/src/pages/AdminFundingPage.tsx",
+        "allternit/surfaces/docs/operations/zero-cost-inference.mdx",
+        "allternit/docs/architecture/ADR-0045-ZERO-COST-INFERENCE-FABRIC.md"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-03",
+          "note": "Spec 'Allternit Inference Fabric' slice 1: no company-held free tier passed the 2026-12-03 terms review (resale bans, free-tier training, card-required, unreadable terms), so every company route ships disabled; only user_byok and user_device routes are eligible. Opt-in header; non-opt-in path unchanged; /v1/responses refuses the header."
+        }
+      ],
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/services/zero_cost/policy.rs",
+        "allternit/surfaces/docs/operations/zero-cost-inference.mdx",
+        "allternit/docs/architecture/ADR-0045-ZERO-COST-INFERENCE-FABRIC.md"
+      ]
     }
   ],
   "journeys": [

@@ -56,6 +56,7 @@ pub mod user_files;
 pub mod user_trust;
 pub mod voice_billing;
 pub mod voice_usage;
+pub mod zero_cost;
 
 pub use contabo_runtime_service::{
     ContaboContainerState, ContaboRuntimeService, HostedInstanceRow, ProvisionedContaboRuntime,

@@ -1185,8 +1185,18 @@ async fn create(
     State(state): State<Arc<ApiState>>,
     caller: PlatformCaller,
     layered: HostExt,
+    headers: axum::http::HeaderMap,
     ApiJson(body): ApiJson<CreateBody>,
 ) -> Result<Response, PlatformError> {
+    // The zero company cost policy runs only on /v1/chat/completions; any
+    // value here is refused rather than ignored (a silent paid fallback).
+    if headers.contains_key(crate::services::zero_cost::COST_POLICY_HEADER) {
+        return Ok(crate::services::zero_cost::ZeroCostError::PolicyUnsupported {
+            detail: "/v1/responses does not support the zero company cost policy yet; use /v1/chat/completions"
+                .to_string(),
+        }
+        .into_response());
+    }
     let host = host_for(&state, layered);
     Ok(into_response(create_inner(&state, &caller, host, body).await?))
 }
