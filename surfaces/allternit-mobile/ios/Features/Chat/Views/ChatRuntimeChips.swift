@@ -19,6 +19,29 @@ extension Notification.Name {
     static let shellNewChatOnRuntime = Notification.Name("com.allternit.shellNewChatOnRuntime")
 }
 
+/// The official icon of a vendor bot (Grok Bot, dots, Claude Duet, Muse, ...). It identifies which vendor runs the
+/// bot, so it always shows on the To: chip and in the card header and cannot be changed: a custom in-card avatar
+/// only ever gets this icon as a corner badge. A bot with no icon of its own wears its vendor pack's mark.
+enum VendorBotIdentity {
+    /// An id `RuntimeLogo` can draw: the runtime's own, else its pack (`openai`, `xai`, ...), else its vendor name.
+    static func logoId(runtimeId: String, pack: String? = nil, vendor: String? = nil) -> String {
+        if RuntimeLogo.asset(for: runtimeId) != nil { return runtimeId }
+        for candidate in [pack, vendor] {
+            if let id = candidate?.lowercased().trimmingCharacters(in: .whitespaces), !id.isEmpty, RuntimeLogo.asset(for: id) != nil {
+                return id
+            }
+        }
+        return runtimeId
+    }
+
+    /// The same, from the runtime registry entry for `runtimeId` (a runtime the registry does not know keeps its own id).
+    @MainActor
+    static func logoId(runtimeId: String, in runtimes: [RuntimeEntry]) -> String {
+        let entry = runtimes.first { $0.id == runtimeId }
+        return logoId(runtimeId: runtimeId, pack: entry?.gateway?.pack, vendor: entry?.vendor)
+    }
+}
+
 /// Where a runtime can run right now, for this account.
 enum ChatRuntimeAvailability: Equatable {
     case ready
@@ -128,6 +151,9 @@ struct ComposerChatChips: View {
     @ObservedObject private var registry = RuntimeRegistryStore.shared
     @ObservedObject private var modelStore = ModelStore.shared
     @ObservedObject private var startStore = SessionStartStore.shared
+    /// "To: Claude Code": the message goes to that runtime, which brings its own model.
+    @ObservedObject private var targetStore = RuntimeTargetStore.shared
+    @State private var isOwnModelNoteShown = false
     @State private var isPickerPresented = false
     @State private var isSetUpChoiceShown = false
     @State private var isPairingPresented = false
@@ -155,12 +181,14 @@ struct ComposerChatChips: View {
     }
     private var brainName: String {
         if modelStore.isLoading && modelStore.models.isEmpty { return "Loading…" }
-        let name = ComposerModelLabel.label(modelStore)
+        // On another runtime the chip shows what the send carries: the pick only if the runtime can run it.
+        let shown = RuntimeChatBrain.modelId(runtimeId: store.runtimeId, pick: modelStore.selectedModelId, in: registry.runtimes)
+        let name = shown == nil && store.runtimeId != "allternit" ? "Runtime default" : ComposerModelLabel.label(modelStore)
         return iconOnly ? ComposerAgentChips.short(name, 16) : name
     }
     /// The picked brain can't run in the picked runtime.
     private var misfit: String? {
-        guard let runtime, let providerId, !RuntimeRegistry.fits(runtime, providerId: providerId) else { return nil }
+        guard let runtime, let providerId, store.runtimeId == "allternit", !RuntimeRegistry.fits(runtime, providerId: providerId) else { return nil }
         return "brain can't run in \(runtimeName)"
     }
     /// Green when the runtime can run now; amber when it needs a step
@@ -174,6 +202,26 @@ struct ComposerChatChips: View {
     }
 
     var body: some View {
+        if let target = targetStore.target {
+            // Not a picker: the target runtime's logo + name, and a note on tap.
+            RuntimeBrainChip(runtimeId: VendorBotIdentity.logoId(runtimeId: target.id, in: registry.runtimes),
+                             runtimeName: target.name, brainName: "Its own model",
+                             state: .ready) {
+                Haptics.selection()
+                isOwnModelNoteShown = true
+            }
+            .fixedSize(horizontal: true, vertical: true)
+            .alert("\(target.name) uses its own model", isPresented: $isOwnModelNoteShown) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Clear \"To: \(target.name)\" to pick a brain for Allternit.")
+            }
+        } else {
+            pickerChip
+        }
+    }
+
+    private var pickerChip: some View {
         RuntimeBrainChip(runtimeId: store.runtimeId, runtimeName: runtimeName, brainName: brainName,
                          state: state, warning: misfit,
                          computerName: computer?.name, computerIcon: computer?.icon ?? "desktopcomputer") {

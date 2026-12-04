@@ -165,11 +165,18 @@ struct AnswerAppRegion: Codable, Equatable, Sendable {
     let toolInput: [String: JSONValue]?
     /// As sent (160–480 by the schema); read `resolvedHeight`.
     let height: Double?
+    /// Built-in runtime cards only (not on the wire): the runtime whose logo the header shows.
+    var runtimeId: String? = nil
+
+    /// The built-in `allternit-runtimes` connector is first-party: no "MCP App" label.
+    static let runtimesConnectorId = "allternit-runtimes"
+    var isFirstParty: Bool { serverId == Self.runtimesConnectorId }
 
     /// The collapsed height (`answerAppHeight`): 160–480, 280 when unset.
     var resolvedHeight: Int { AnswerContract.appHeight(height) }
 
-    init(serverId: String, resourceUri: String, title: String, toolName: String? = nil, toolInput: [String: JSONValue]? = nil, height: Double? = nil) {
+    init(serverId: String, resourceUri: String, title: String, toolName: String? = nil, toolInput: [String: JSONValue]? = nil, height: Double? = nil, runtimeId: String? = nil) {
+        self.runtimeId = runtimeId
         self.serverId = serverId
         self.resourceUri = resourceUri
         self.title = title

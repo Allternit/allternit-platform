@@ -98,10 +98,64 @@ struct RuntimeEntry: Decodable, Identifiable, Equatable, Sendable {
     /// claude, chatgpt, kimi, gemini, copilot). nil on an older server; read
     /// it through `RuntimeRegistry.plans(of:)`, which has the fallback table.
     var plans: [String]?
+    /// Contract A (runtimes as MCP apps). All optional: an older server omits them.
+    var connect: Connect?
+    var terminal: Terminal?
+    var desktopApp: DesktopApp?
+    /// Vendor bot lanes (`adapter.kind == "gateway"`, contract 4a): the sign-in pack.
+    var gateway: Gateway?
+
+    struct Gateway: Decodable, Equatable, Sendable {
+        var pack: String?
+        var agentNoun: String?
+    }
+
+    /// `connect`: how the runtime is reached (`cli`, `acp`, `launch`, `channel`, ...).
+    struct Connect: Decodable, Equatable, Sendable {
+        struct Channel: Decodable, Equatable, Sendable {
+            var via: String?
+            var note: String?
+        }
+        var kind: String?
+        /// `launch` URLs by platform (mac, win, web, ios, android).
+        var launch: [String: String]?
+        var channel: Channel?
+        var note: String?
+    }
+
+    /// `terminal`: the argv that starts the real CLI; `resume` holds `{id}`.
+    struct Terminal: Decodable, Equatable, Sendable {
+        var argv: [String]?
+        var resume: [String]?
+    }
+
+    /// `desktopApp`: whether the vendor ships a GUI. `has` is true, false or "unverified".
+    struct DesktopApp: Decodable, Equatable, Sendable {
+        var has: String?
+        var name: String?
+        var platforms: [String]?
+        var source: String?
+        var checked: String?
+
+        private enum CodingKeys: String, CodingKey { case has, name, platforms, source, checked }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let b = try? c.decodeIfPresent(Bool.self, forKey: .has) { has = b ? "true" : "false" }
+            else { has = (try? c.decodeIfPresent(String.self, forKey: .has)) ?? nil }
+            name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? nil
+            platforms = (try? c.decodeIfPresent([String].self, forKey: .platforms)) ?? nil
+            source = (try? c.decodeIfPresent(String.self, forKey: .source)) ?? nil
+            checked = (try? c.decodeIfPresent(String.self, forKey: .checked)) ?? nil
+        }
+
+        /// True only when the vendor's GUI is confirmed.
+        var isConfirmed: Bool { has == "true" }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, vendor, category, tool, aliases, toolAliases, adapter, brains, access, more, status
-        case systemLayer, look, liveUi, legacy, docs, plans
+        case systemLayer, look, liveUi, legacy, docs, plans, connect, terminal, desktopApp, gateway
     }
     private struct SystemLayer: Decodable { var via: String? }
 
@@ -141,6 +195,10 @@ struct RuntimeEntry: Decodable, Identifiable, Equatable, Sendable {
         legacy = try? c.decodeIfPresent(Legacy.self, forKey: .legacy)
         docs = try? c.decodeIfPresent(String.self, forKey: .docs)
         plans = try? c.decodeIfPresent([String].self, forKey: .plans)
+        connect = (try? c.decodeIfPresent(Connect.self, forKey: .connect)) ?? nil
+        terminal = (try? c.decodeIfPresent(Terminal.self, forKey: .terminal)) ?? nil
+        desktopApp = (try? c.decodeIfPresent(DesktopApp.self, forKey: .desktopApp)) ?? nil
+        gateway = (try? c.decodeIfPresent(Gateway.self, forKey: .gateway)) ?? nil
     }
 
     /// `look.default`: terminal | desktop.
@@ -633,6 +691,15 @@ final class RuntimeRegistryStore: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// Fixture preview (-RuntimeCardFixture at-picker): a registry with no network, kept for the hour.
+    func debugSeed(_ seeded: RuntimesBody) {
+        body = seeded
+        status = .ready
+        lastFetch = Date()
+    }
+    #endif
+
     func runtime(_ id: String?) -> RuntimeEntry? { RuntimeRegistry.get(id, in: runtimes) }
 
     /// Revalidates at most once an hour (the route's max-age) unless forced.
@@ -709,5 +776,22 @@ final class RuntimeRegistryStore: ObservableObject {
         guard let url = cacheURL,
               let encoded = try? JSONEncoder().encode(CacheFile(etag: etag, savedAt: Date(), body: data)) else { return }
         try? encoded.write(to: url, options: .atomic)
+    }
+}
+
+
+/// The brain a chat on another runtime (Claude Code, Codex, Kimi...) runs on. ONE rule for the
+/// composer chip and the send, mirroring Desktop's runtimeChatBrainOf: the composer-wide pick (the
+/// main bot's brain) counts only when that runtime can run its provider, else no model (the
+/// runtime's own default). Allternit chats and bot threads keep the pick / their own brain.
+enum RuntimeChatBrain {
+    /// The model id ("provider/model") to show and send; nil = the runtime's default.
+    static func modelId(runtimeId: String?, pick: String?, in runtimes: [RuntimeEntry]) -> String? {
+        guard let runtimeId, !runtimeId.isEmpty, runtimeId != "allternit", runtimeId != "gizzi" else { return pick }
+        guard let pick, !pick.isEmpty else { return nil }
+        // A pick without a provider prefix cannot be matched to a runtime: do not carry it over.
+        guard let slash = pick.firstIndex(of: "/") else { return nil }
+        let entry = RuntimeRegistry.get(runtimeId, in: runtimes)
+        return RuntimeRegistry.fits(entry, providerId: String(pick[..<slash])) ? pick : nil
     }
 }
