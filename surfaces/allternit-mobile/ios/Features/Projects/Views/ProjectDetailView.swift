@@ -34,6 +34,8 @@ struct ProjectDetailView: View {
     @StateObject private var composerAttachments = AttachmentStore()
 
     @State private var instructions: String
+    /// Holds the model that runs a runtime send until it finishes (its task keeps only a weak reference).
+    @State private var runtimeThread: ChatViewModel?
     @State private var isEditingInstructions = false
     @State private var isSavingInstructions = false
     @State private var files: [CoworkProjectFile] = []
@@ -575,6 +577,32 @@ struct ProjectDetailView: View {
     private func sendToCoordinator(_ staged: [StagedAttachment]) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending else { Task { composerAttachments.restore(staged) }; return }
+        // Contract E: a "To: <runtime>" chip sends this project's message to that runtime
+        // (the same picker, chip and `sendToRuntime` path as chat), in a new thread of the project.
+        if staged.isEmpty, let runtimeId = RuntimeTargetStore.shared.target?.id {
+            isSending = true
+            composerError = nil
+            draft = ""
+            let model = ChatViewModel()
+            runtimeThread = model
+            model.sessionContext.originSurface = "cowork"
+            model.sessionContext.projectId = project.id
+            model.sendToRuntime(
+                text, runtimeId: runtimeId,
+                onStarted: { session in
+                    isSending = false
+                    runtimeThread = nil
+                    if let session { onOpenChat(session) }
+                },
+                onFailed: { message in
+                    isSending = false
+                    runtimeThread = nil
+                    draft = text
+                    composerError = FriendlyErrorMessage.from(message)
+                }
+            )
+            return
+        }
         isSending = true
         composerError = nil
         draft = ""
