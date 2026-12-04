@@ -698,6 +698,9 @@ export namespace Session {
       },
     }
     log.info("created", result)
+    if (!result.parentID) {
+      void import("@/runtime/services/usage/usage").then((m) => m.Usage.sessionStarted()).catch(() => {})
+    }
     Database.use((db) => {
       db.insert(SessionTable).values(toRow(result)).run()
       Database.effect(() =>
