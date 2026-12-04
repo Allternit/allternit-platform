@@ -338,6 +338,11 @@ pub fn register_channel_starter(starter: Arc<dyn ChannelStarter>) {
     let _ = CHANNEL_STARTER.set(starter);
 }
 
+/// The channel starter registered at boot, if any.
+pub fn registered_channel_starter() -> Option<Arc<dyn ChannelStarter>> {
+    CHANNEL_STARTER.get().cloned()
+}
+
 pub struct LiveActions<R: ThreadRuntime + 'static> {
     pub state: Arc<AppState>,
     pub rt: R,
@@ -627,6 +632,8 @@ pub async fn call_tool(db: &DbHandle, actions: &dyn Actions, s: &Session, name: 
         other => Err(format!("Unknown tool: {other}")),
     };
     audit(db, s, name, &args, &outcome);
+    // D8: the same call, as one `step` (source mcp) on this bot's own card thread.
+    crate::runtime_session_gateway_items::record_tool_call(db, &s.owner, &s.vendor_bot_id, name, &args, &outcome, s.call_key.as_deref());
     // Attribution: a thread this call read or wrote is one the vendor bot took part in.
     if let Ok(v) = &outcome {
         if let Some(thread) = str_arg(&args, "threadId").or_else(|| v["threadId"].as_str()) {

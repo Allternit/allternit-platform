@@ -1149,6 +1149,8 @@ async fn main() {
         .merge(board_stream_router())
         .merge(runtime_backend_router())
         .merge(allternit_api::runtime_settings_routes::runtime_settings_router())
+        // Runtime cards: one live card per runtime session in a chat (`/runtime-sessions`).
+        .merge(allternit_api::runtime_sessions::runtime_sessions_router())
         .merge(allternit_api::monitor_routes::monitor_router())
         // Settings → Cowork "Require trusted devices" gates remote control.
         .merge(remote_control_router().layer(axum::middleware::from_fn_with_state(
@@ -1378,7 +1380,9 @@ async fn main() {
             mcp_router()
                 .merge(allternit_api::mcp_server_routes::mcp_server_router())
                 // Vendor-bot connector: /mcp/bots/:vendorBotId (scope bots:act).
-                .merge(allternit_api::mcp_vendor_bots::mcp_bots_router()),
+                .merge(allternit_api::mcp_vendor_bots::mcp_bots_router())
+                // Runtimes connector: /mcp/runtimes (scope runtimes:act).
+                .merge(allternit_api::mcp_runtimes::mcp_runtimes_router()),
         )
         // The web client calls the connector routes as /api/v1/mcp/*.
         .nest("/api/v1/mcp", mcp_router())

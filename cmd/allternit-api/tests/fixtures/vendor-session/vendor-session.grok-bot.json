@@ -1,0 +1,906 @@
+{
+  "_about": "Grok Bot (xAI) via the desktop app lane (CDP). Primary session is needs_approval with the allow3 variant. stateExamples hold one session per other state.",
+  "session": {
+    "id": "rs_grok01",
+    "runtimeId": "grok-bot",
+    "name": "Grok Bot",
+    "host": {
+      "sessionId": "ses_host_1",
+      "kind": "chat"
+    },
+    "sessionId": "ses_child_ok01",
+    "state": "needs_approval",
+    "connect": null,
+    "driver": "gateway",
+    "terminalId": null,
+    "resumable": false,
+    "resume": "none",
+    "vendorSessionId": null,
+    "look": "desktop",
+    "looks": [
+      "desktop",
+      "window"
+    ],
+    "avatar": {
+      "choice": "official",
+      "badge": false
+    },
+    "banner": {
+      "version": "",
+      "model": "",
+      "plan": "Your account",
+      "cwd": "~"
+    },
+    "gateway": {
+      "pack": "xai",
+      "profileId": "xai-browser",
+      "adapterId": "grok-bot",
+      "accountBindingId": "pab_grok01",
+      "vendorBotId": "bot_scout",
+      "threadId": "thr_grok01",
+      "externalAgentId": "grok-bot:Scout",
+      "agentName": "Scout",
+      "host": {
+        "kind": "this_device",
+        "runtimeId": null,
+        "online": true
+      },
+      "lane": {
+        "browser": "app",
+        "offscreen": true,
+        "profile": null
+      },
+      "guarantee": "best_effort",
+      "verified": null,
+      "sources": [
+        "lane",
+        "mcp"
+      ]
+    },
+    "window": {
+      "kind": "cdp",
+      "available": true,
+      "reason": null,
+      "input": {
+        "supported": true,
+        "via": "cdp_input"
+      }
+    },
+    "pause": null,
+    "block": null,
+    "seq": 8,
+    "anchorSeq": 2,
+    "createdAt": "2026-12-04T14:40:00Z",
+    "lastActiveAt": "2026-12-04T15:10:00Z"
+  },
+  "runtime": {
+    "id": "grok-bot",
+    "name": "Grok Bot",
+    "vendor": "xAI",
+    "category": "personal",
+    "tool": null,
+    "more": false,
+    "adapter": {
+      "kind": "gateway"
+    },
+    "gateway": {
+      "pack": "xai",
+      "agentNoun": "bot",
+      "agents": "many",
+      "consumesMcp": "unverified",
+      "mcp": {
+        "setup": "connector",
+        "status": "unverified",
+        "note": "Grok Bot plugins: live gate."
+      },
+      "profiles": [
+        {
+          "id": "xai-browser",
+          "adapterId": "grok-bot",
+          "authType": "browser_session",
+          "hosts": [
+            "this_device"
+          ],
+          "window": "cdp",
+          "input": true,
+          "guarantee": "best_effort",
+          "verified": null
+        }
+      ]
+    },
+    "connect": {
+      "kind": "gateway",
+      "launch": {
+        "web": "https://grok.com/product/bot"
+      },
+      "note": "Talks to Grok Bot through your own signed-in account. Open it in the vendor app any time."
+    },
+    "desktopApp": {
+      "has": true,
+      "name": "Grok Bot",
+      "source": "https://grok.com/product/bot",
+      "checked": "2026-12-04"
+    },
+    "look": {
+      "default": "desktop",
+      "desktop": {
+        "kind": "app",
+        "bg": "#1c1c1e",
+        "fg": "#ececec",
+        "mu": "#8e8e93",
+        "ac": "#c9c9ce",
+        "ac2": "#c9c9ce",
+        "radius": 12,
+        "userStyle": "bubble",
+        "input": "round",
+        "light": {
+          "bg": "#f2f2f4",
+          "fg": "#1d1d1b",
+          "mu": "#6e6e73",
+          "ac": "#1c1c1e",
+          "ac2": "#1c1c1e",
+          "ok": "#1a7f37",
+          "err": "#cf222e"
+        },
+        "skin": {
+          "header": "left",
+          "newRule": true,
+          "stamp": "",
+          "stampTop": "Today 2:24 PM",
+          "stepStatus": "Done",
+          "composerLeft": "+",
+          "composerRight": [
+            "◉"
+          ],
+          "send": "↑",
+          "placeholder": "Ask {name}",
+          "id": "grok-bot"
+        }
+      },
+      "avatar": {
+        "default": "official",
+        "options": [
+          "official",
+          "fighter",
+          "Bot Mode look: Pip"
+        ],
+        "official": {
+          "icon": "grok-bot"
+        }
+      },
+      "sample": {
+        "version": "1.0",
+        "model": "xAI",
+        "plan": "Your account",
+        "cwd": "~"
+      }
+    },
+    "words": {
+      "status": {
+        "idle": "Ready",
+        "working": "Working",
+        "needs_approval": "Needs your approval",
+        "rate_limited": "Usage limit reached",
+        "signed_out": "Sign in",
+        "paused": "Paused",
+        "blocked": "Needs you",
+        "consent": "Not allowed yet",
+        "app_open": "App is open",
+        "hand_off": "Needs you"
+      },
+      "approval": {
+        "title": "Needs your approval",
+        "allow": "Allow once",
+        "always": "Always allow",
+        "deny": "Deny",
+        "approve": "Approve"
+      },
+      "askFirst": "Ask first",
+      "handoff": {
+        "title": "Do this in Grok Bot",
+        "open": "Open Grok Bot"
+      },
+      "tasks": {
+        "progress": "In progress",
+        "scheduled": "Scheduled",
+        "done": "Completed"
+      },
+      "routine": "Routine"
+    },
+    "approvalStyle": "allow3",
+    "installCommand": null
+  },
+  "events": {
+    "seq": 8,
+    "state": "needs_approval",
+    "driver": "gateway",
+    "terminalId": null,
+    "items": [
+      {
+        "seq": 1,
+        "kind": "user",
+        "text": "Draft an X post about the runtime cards launch and queue it for 9am."
+      },
+      {
+        "seq": 2,
+        "kind": "step",
+        "tool": "Read",
+        "arg": "launch notes",
+        "result": "3 key points",
+        "status": "done",
+        "source": "lane"
+      },
+      {
+        "seq": 3,
+        "kind": "step",
+        "tool": "Draft",
+        "arg": "X post",
+        "result": "2 options",
+        "status": "done",
+        "source": "lane"
+      },
+      {
+        "seq": 4,
+        "kind": "text",
+        "id": "gw-c1",
+        "text": "Here is the draft: “Every bot you use now shows up as a live card in your chat. Same bot, same account, your computer.” I kept it under 240 characters.",
+        "final": true,
+        "source": "lane",
+        "guarantee": "best_effort",
+        "untrusted": true,
+        "via": null
+      },
+      {
+        "seq": 5,
+        "kind": "task",
+        "taskId": "tk_gr1",
+        "title": "Morning X digest",
+        "status": "scheduled",
+        "when": null,
+        "progress": null,
+        "routine": true,
+        "schedule": "Weekdays 8:00",
+        "needs_approval": false
+      },
+      {
+        "seq": 6,
+        "kind": "approval",
+        "approvalId": "ap_gr1",
+        "authority": "vendor",
+        "variant": "allow3",
+        "title": "Needs your approval",
+        "detail": "“Every bot you use now shows up as a live card in your chat.”",
+        "what": "Post to X as @allternit at 9:00",
+        "options": [
+          {
+            "id": "allow_once",
+            "label": "Allow once",
+            "kind": "approve"
+          },
+          {
+            "id": "allow_always",
+            "label": "Always allow",
+            "kind": "approve_always"
+          },
+          {
+            "id": "deny",
+            "label": "Deny",
+            "kind": "deny"
+          }
+        ],
+        "action": null,
+        "status": "pending",
+        "by": null,
+        "source": "lane",
+        "guarantee": "best_effort",
+        "untrusted": true
+      },
+      {
+        "seq": 7,
+        "kind": "step",
+        "tool": "Posting",
+        "arg": "X as @allternit",
+        "result": "",
+        "status": "running",
+        "source": "mcp"
+      },
+      {
+        "seq": 8,
+        "kind": "handoff",
+        "linkId": "rl_gr1",
+        "direction": "out",
+        "peer": {
+          "runtimeSessionId": "rs_muse01",
+          "name": "Muse"
+        },
+        "via": "ask_bot",
+        "receipts": [
+          {
+            "state": "sent",
+            "at": "2026-12-04T15:09:10Z"
+          },
+          {
+            "state": "delivered",
+            "at": "2026-12-04T15:09:12Z"
+          }
+        ],
+        "screened": {
+          "flagged": 0
+        },
+        "traceId": "tr_01",
+        "taskId": "task-3f2a-01"
+      }
+    ],
+    "screen": null,
+    "connect": null,
+    "pause": null,
+    "block": null,
+    "window": {
+      "available": true,
+      "rev": 17
+    }
+  },
+  "window": {
+    "rev": 17,
+    "mime": "image/jpeg",
+    "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCADIAUADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDl6KK9boA8kor1uigDySivW6KAPJKK9booA8kor1uigDySivW6KAPJKK9booA8kor1uigDySivW6KAPJKK9booA8kor1uigDySivW6KAPJKK9booA8kor1uigDySivW6KAPJKK9booA8kor1uigDySivW6KAPJKK9booA8kor1uvJKACvW68kr1ugAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigArySvW68koAK9brySrf8Aauof8/8Adf8Af5v8aAPUKK8v/tXUP+f+6/7/ADf40f2rqH/P/df9/m/xoA9Qory/+1dQ/wCf+6/7/N/jR/auof8AP/df9/m/xoA9Qory/wDtXUP+f+6/7/N/jR/auof8/wDdf9/m/wAaAPUKK8v/ALV1D/n/ALr/AL/N/jR/auof8/8Adf8Af5v8aAPUKK8v/tXUP+f+6/7/ADf40f2rqH/P/df9/m/xoA9Qory/+1dQ/wCf+6/7/N/jR/auof8AP/df9/m/xoA9Qory/wDtXUP+f+6/7/N/jR/auof8/wDdf9/m/wAaAPUKK8v/ALV1D/n/ALr/AL/N/jR/auof8/8Adf8Af5v8aAPUKK8v/tXUP+f+6/7/ADf40f2rqH/P/df9/m/xoA9Qory/+1dQ/wCf+6/7/N/jR/auof8AP/df9/m/xoA9Qory/wDtXUP+f+6/7/N/jR/auof8/wDdf9/m/wAaAPUKK8v/ALV1D/n/ALr/AL/N/jR/auof8/8Adf8Af5v8aAPUKK8v/tXUP+f+6/7/ADf40f2rqH/P/df9/m/xoA9Qory/+1dQ/wCf+6/7/N/jR/auof8AP/df9/m/xoA9Qory/wDtXUP+f+6/7/N/jR/auof8/wDdf9/m/wAaAPUKK8v/ALV1D/n/ALr/AL/N/jR/auof8/8Adf8Af5v8aAPUKK8v/tXUP+f+6/7/ADf40f2rqH/P/df9/m/xoA9Qory/+1dQ/wCf+6/7/N/jR/auof8AP/df9/m/xoA9QrySrf8Aauof8/8Adf8Af5v8aqUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQB//9k=",
+    "width": 1280,
+    "height": 800,
+    "at": "2026-12-04T15:10:00Z",
+    "input": {
+      "supported": true,
+      "via": "cdp_input",
+      "scale": 1
+    },
+    "_note": "fixture frame is a 320x200 stand-in; real frames are up to 1280 wide, JPEG quality 60"
+  },
+  "stateExamples": {
+    "connect_not_connected": {
+      "id": "rs_grok02",
+      "runtimeId": "grok-bot",
+      "name": "Grok Bot",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ok02",
+      "state": "connect",
+      "connect": {
+        "reason": "not_connected",
+        "message": "Connect your Grok Bot account to use it here.",
+        "action": {
+          "kind": "connect_account",
+          "url": "allternit://connect/xai"
+        },
+        "launch": {
+          "web": "https://grok.com/product/bot"
+        }
+      },
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "xai",
+        "profileId": "xai-browser",
+        "adapterId": "grok-bot",
+        "accountBindingId": null,
+        "vendorBotId": null,
+        "threadId": null,
+        "externalAgentId": null,
+        "agentName": null,
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "app",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": []
+      },
+      "window": {
+        "kind": "none",
+        "available": false,
+        "reason": "not_connected",
+        "input": {
+          "supported": false,
+          "via": "none"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "connect_pick_agent": {
+      "id": "rs_grok03",
+      "runtimeId": "grok-bot",
+      "name": "Grok Bot",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ok03",
+      "state": "connect",
+      "connect": {
+        "reason": "pick_agent",
+        "message": "Your account has two bots. Pick one.",
+        "action": {
+          "kind": "pick_agent"
+        },
+        "choices": [
+          {
+            "externalAgentId": "grok-bot:Scout",
+            "name": "Scout",
+            "avatarUrl": null
+          },
+          {
+            "externalAgentId": "grok-bot:Nova",
+            "name": "Nova",
+            "avatarUrl": null
+          }
+        ]
+      },
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "xai",
+        "profileId": "xai-browser",
+        "adapterId": "grok-bot",
+        "accountBindingId": "pab_grok01",
+        "vendorBotId": null,
+        "threadId": null,
+        "externalAgentId": null,
+        "agentName": null,
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "app",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": []
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "pick_agent",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "connect_app_not_running": {
+      "id": "rs_grok04",
+      "runtimeId": "grok-bot",
+      "name": "Grok Bot",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ok04",
+      "state": "connect",
+      "connect": {
+        "reason": "app_not_running",
+        "message": "Grok Bot is closed. Allternit needs to reopen it with a debug port, which quits it first.",
+        "action": {
+          "kind": "relaunch_app"
+        },
+        "launch": {
+          "web": "https://grok.com/product/bot"
+        }
+      },
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "xai",
+        "profileId": "xai-browser",
+        "adapterId": "grok-bot",
+        "accountBindingId": "pab_grok01",
+        "vendorBotId": "bot_scout",
+        "threadId": "thr_grok01",
+        "externalAgentId": "grok-bot:Scout",
+        "agentName": "Scout",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "app",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": [
+          "lane",
+          "mcp"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "app_not_running",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "connecting": {
+      "id": "rs_grok05",
+      "runtimeId": "grok-bot",
+      "name": "Grok Bot",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ok05",
+      "state": "connecting",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "xai",
+        "profileId": "xai-browser",
+        "adapterId": "grok-bot",
+        "accountBindingId": "pab_grok01",
+        "vendorBotId": "bot_scout",
+        "threadId": "thr_grok01",
+        "externalAgentId": "grok-bot:Scout",
+        "agentName": "Scout",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "app",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": [
+          "lane",
+          "mcp"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "connecting",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "paused": {
+      "id": "rs_grok06",
+      "runtimeId": "grok-bot",
+      "name": "Grok Bot",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ok06",
+      "state": "paused",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop",
+        "window"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "xai",
+        "profileId": "xai-browser",
+        "adapterId": "grok-bot",
+        "accountBindingId": "pab_grok01",
+        "vendorBotId": "bot_scout",
+        "threadId": "thr_grok01",
+        "externalAgentId": "grok-bot:Scout",
+        "agentName": "Scout",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "app",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": [
+          "lane",
+          "mcp"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": true,
+        "reason": null,
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": {
+        "reason": "rate_limited",
+        "retryAt": "2026-12-04T16:00:00Z"
+      },
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "blocked_adapter_drift": {
+      "id": "rs_grok07",
+      "runtimeId": "grok-bot",
+      "name": "Grok Bot",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ok07",
+      "state": "blocked",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "xai",
+        "profileId": "xai-browser",
+        "adapterId": "grok-bot",
+        "accountBindingId": "pab_grok01",
+        "vendorBotId": "bot_scout",
+        "threadId": "thr_grok01",
+        "externalAgentId": "grok-bot:Scout",
+        "agentName": "Scout",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "app",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": [
+          "lane",
+          "mcp"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "blocked",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": {
+        "reason": "adapter_drift",
+        "message": "Grok Bot changed and Allternit can no longer read it. One gap report was sent.",
+        "action": {
+          "kind": "open_app",
+          "url": "https://grok.com/product/bot"
+        }
+      },
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "idle_fighter_avatar": {
+      "id": "rs_grok08",
+      "runtimeId": "grok-bot",
+      "name": "Grok Bot",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ok08",
+      "state": "idle",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop",
+        "window"
+      ],
+      "avatar": {
+        "choice": "fighter",
+        "badge": true
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "xai",
+        "profileId": "xai-browser",
+        "adapterId": "grok-bot",
+        "accountBindingId": "pab_grok01",
+        "vendorBotId": "bot_scout",
+        "threadId": "thr_grok01",
+        "externalAgentId": "grok-bot:Scout",
+        "agentName": "Scout",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "app",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": [
+          "lane",
+          "mcp"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": true,
+        "reason": null,
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 9,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    }
+  }
+}
