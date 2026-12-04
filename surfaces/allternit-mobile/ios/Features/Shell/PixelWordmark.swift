@@ -10,6 +10,9 @@ struct PixelWordmark: View {
     /// Draw only `suffix`: no A:// mark, no TERNIT (Bots and ACI; Eoj 2026-11-24:
     /// no "Allternit" in front of Bots or ACI).
     var wordOnly: Bool = false
+    /// The A:// mark followed by `suffix` alone (no TERNIT): the Bots rail's
+    /// A://BOTS (Shell IA 12-04). The word sits where TERNIT would.
+    var markLead: Bool = false
     /// Ink for the blocks (the A core stays coral).
     var ink: Color = Color("TextPrimary")
 
@@ -44,6 +47,7 @@ struct PixelWordmark: View {
     var body: some View {
         let bare = wordOnly && !suffix.isEmpty
         let (letters, cols) = bare ? Self.layout(suffix, start: 0)
+            : markLead && !suffix.isEmpty ? Self.layout(suffix)
             : Self.layout("TERNIT \(suffix)".trimmingCharacters(in: .whitespaces))
         let width = height * CGFloat(cols) / Self.rows
         Canvas { context, size in
@@ -62,7 +66,7 @@ struct PixelWordmark: View {
         }
         .frame(width: width, height: height)
         .accessibilityElement()
-        .accessibilityLabel(bare ? suffix : "Allternit \(suffix)".trimmingCharacters(in: .whitespaces))
+        .accessibilityLabel(bare ? suffix : markLead ? "A:// \(suffix)" : "Allternit \(suffix)".trimmingCharacters(in: .whitespaces))
     }
 }
 

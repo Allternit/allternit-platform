@@ -12,6 +12,7 @@ struct ShellWordmark: View {
 
     private var letterCount: Int {
         if mode == .code { return "GIZZI CODE".count }
+        if mode == .bots, let suffix = mode.wordmarkSuffix { return suffix.count + 4 }
         if let suffix = mode.wordmarkSuffix { return max(suffix.count, 1) }
         return "A://TERNIT".count
     }
@@ -35,8 +36,11 @@ struct ShellWordmark: View {
             if mode == .code {
                 // The pixel GIZZI CODE lockup the web drawer shows.
                 GizziCodeWordmark(height: 15)
+            } else if mode == .bots, let suffix = mode.wordmarkSuffix {
+                // The Bots rail reads A://BOTS: the pixel A:// mark, then the word (Shell IA 12-04).
+                PixelWordmark(height: 16, suffix: suffix, markLead: true)
             } else if let suffix = mode.wordmarkSuffix {
-                // Bots and ACI show their word alone (no Allternit in front; Eoj 2026-11-24).
+                // ACI shows its word alone (no Allternit in front; Eoj 2026-11-24).
                 PixelWordmark(height: 16, suffix: suffix, wordOnly: true)
             } else {
                 PixelWordmark(height: 16)
