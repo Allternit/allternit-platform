@@ -93,8 +93,23 @@ class AllternitMessagingService : FirebaseMessagingService() {
         return out
     }
 
+    /**
+     * MCP event pushes (platform #3645/#3661): `kind` is `mcp_event`, `mcp_event_approval` or `mcp_watch_attention`.
+     * Fills the category when the push lacks one, so the buttons and channel are right. Title and body come from the push.
+     */
+    private fun withMcpEvent(data: Map<String, String>): Map<String, String> {
+        val category = data["category"]?.takeIf { McpEventPush.isMcpCategory(it) } ?: McpEventPush.categoryForKind(data["kind"] ?: data["type"]) ?: return data
+        val out = data.toMutableMap()
+        out["category"] = category
+        if (out["tag"].isNullOrBlank()) {
+            val id = data["run_id"] ?: data["watch_id"]
+            if (!id.isNullOrBlank()) out["tag"] = "mcp-${data["kind"].orEmpty()}-$id"
+        }
+        return out
+    }
+
     override fun onMessageReceived(message: RemoteMessage) {
-        val data = withKernelText(withAciText(withComputerAlertText(message.data)))
+        val data = withMcpEvent(withKernelText(withAciText(withComputerAlertText(message.data))))
         // Wave I2: every push also refreshes the status snapshot (widget, tiles, shortcuts) and the ongoing run notification.
         refreshSystemSurfaces()
         if (data["event"] == "notification.revoke") {

@@ -268,6 +268,9 @@ class MainActivity : ComponentActivity() {
             tap.computer != null && tap.run != null -> ShellLaunch(mode = ShellMode.Aci, computerId = tap.computer, runId = tap.run, nonce = nonce)
             tap.computer != null -> ShellLaunch(mode = ShellMode.Aci, tab = "computers", computerId = tap.computer, nonce = nonce)
             tap.inboxItem != null -> ShellLaunch(sheet = "inbox", inboxItem = tap.inboxItem, nonce = nonce)
+            // MCP event pushes (#3661): the chat thread they name, or the Needs-you inbox when the runtime sent none.
+            tap.mcpThread != null -> ShellLaunch(mode = ShellMode.Bots, botId = tap.mcpThread.first, sessionId = tap.mcpThread.second, nonce = nonce)
+            tap.mcpInbox -> ShellLaunch(sheet = "inbox", nonce = nonce)
             tap.event == "approval.requested" -> ShellLaunch(sheet = "inbox", nonce = nonce)
             url.contains("settings") -> ShellLaunch(tab = "settings", nonce = nonce)
             tap.botId != null -> ShellLaunch(mode = ShellMode.Bots, botId = tap.botId, sessionId = tap.sessionId, nonce = nonce)

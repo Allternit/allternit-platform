@@ -35,6 +35,8 @@ object PushNotifications {
     const val CHANNEL_CALLS = "calls"
     const val CHANNEL_GENERAL = "general"
     const val CHANNEL_COMPUTER_ALERTS = "computer_alerts"
+    /** MCP app events and watch banners (MCP_EVENT, MCP_WATCH). The approval banner uses [CHANNEL_APPROVALS]. */
+    const val CHANNEL_APP_EVENTS = "app_events"
 
     /** Category identifiers the cloud puts in `data.category` (iOS NotificationCategoryID). */
     const val APPROVAL_INLINE = "APPROVAL_INLINE"
@@ -79,6 +81,7 @@ object PushNotifications {
                 channel(CHANNEL_RUNS, "Runs", NotificationManager.IMPORTANCE_DEFAULT, "A task finished or needs a fix."),
                 channel(CHANNEL_CALLS, "Calls", NotificationManager.IMPORTANCE_HIGH, "Rings and missed calls."),
                 channel(CHANNEL_COMPUTER_ALERTS, "Computer alerts", NotificationManager.IMPORTANCE_DEFAULT, "A computer went offline or is running out of CPU or disk."),
+                channel(CHANNEL_APP_EVENTS, "App events", NotificationManager.IMPORTANCE_DEFAULT, "Events from your connected apps and watches that need you."),
                 channel(CHANNEL_GENERAL, "Other", NotificationManager.IMPORTANCE_DEFAULT, "Summaries and everything else."),
             ),
         )
@@ -86,7 +89,8 @@ object PushNotifications {
 
     /** The channel for a push's category and `type`. */
     fun channelFor(category: String?, type: String?): String = when {
-        category == APPROVAL_INLINE || category == APPROVAL_REVIEW || category == ACI_APPROVAL || category == ACI_HUMAN || category == ACI_BLOCKED || category == KERNEL_APPROVAL -> CHANNEL_APPROVALS
+        category == APPROVAL_INLINE || category == APPROVAL_REVIEW || category == ACI_APPROVAL || category == ACI_HUMAN || category == ACI_BLOCKED || category == KERNEL_APPROVAL || category == McpEventPush.MCP_EVENT_APPROVAL -> CHANNEL_APPROVALS
+        category == McpEventPush.MCP_EVENT || category == McpEventPush.MCP_WATCH -> CHANNEL_APP_EVENTS
         category == BOT_REPLY || category == AGENT_MESSAGE -> CHANNEL_MESSAGES
         category == RUN_DONE || category == NEEDS_FIX -> CHANNEL_RUNS
         category == COMPUTER_ALERT || type == "computer_alert" -> CHANNEL_COMPUTER_ALERTS
@@ -133,7 +137,7 @@ object PushNotifications {
         }
         // One bot's notifications group together (APNs thread-id).
         data["botId"]?.takeIf { it.isNotBlank() }?.let { builder.setGroup("bot-$it") }
-        if (category == APPROVAL_INLINE || category == APPROVAL_REVIEW || category == ACI_APPROVAL) builder.setCategory(Notification.CATEGORY_REMINDER)
+        if (category == APPROVAL_INLINE || category == APPROVAL_REVIEW || category == ACI_APPROVAL || category == McpEventPush.MCP_EVENT_APPROVAL) builder.setCategory(Notification.CATEGORY_REMINDER)
         if (data["type"] == "call") builder.setCategory(Notification.CATEGORY_CALL)
         openIntent(context, tag, data)?.let { builder.setContentIntent(it) }
         actionsFor(context, category, tag, title, data).forEach { builder.addAction(it) }
@@ -179,6 +183,9 @@ object PushNotifications {
             ACI_HUMAN -> listOfNotNull(background(ACTION_CONTINUE, "Continue"), background(ACTION_STOP, "Stop", authRequired = false), foreground(ACTION_OPEN, "Open"))
             ACI_BLOCKED -> listOfNotNull(foreground(ACTION_OPEN, "Open"))
             KERNEL_APPROVAL -> KERNEL_APPROVAL_ACTION_IDS.mapNotNull { foreground(it, "Open") }
+            // MCP app events (C6): Approve needs the phone unlocked (API 31+), Deny runs from the lock screen like iOS.
+            McpEventPush.MCP_EVENT, McpEventPush.MCP_WATCH -> listOfNotNull(foreground(ACTION_OPEN, "Open"))
+            McpEventPush.MCP_EVENT_APPROVAL -> listOf(background(ACTION_APPROVE, "Approve"), background(ACTION_DENY, "Deny", authRequired = false))
             APPROVAL_INLINE -> listOf(background(ACTION_APPROVE, "Approve"), background(ACTION_DENY, "Deny"), background(ACTION_REPLY, "Reply", "Message the bot"))
             APPROVAL_REVIEW -> listOfNotNull(foreground(ACTION_REVIEW, "Review"), background(ACTION_DENY, "Deny"), background(ACTION_REPLY, "Reply", "Message the bot"))
             BOT_REPLY -> listOfNotNull(background(ACTION_REPLY, "Reply", "Message the bot"), foreground(ACTION_OPEN, "Open"))
@@ -191,7 +198,9 @@ object PushNotifications {
 
     /** The data keys a button needs (iOS reads them from `userInfo["data"]`). */
     val PASSED_KEYS = setOf("inboxId", "contentHash", "runtimeId", "sessionId", "threadSessionId", "url", "event", "botId", "computerId",
-        "run_id", "computer_id", "approval_id", "approval_kind", "kind", "requestId")
+        "run_id", "computer_id", "approval_id", "approval_kind", "kind", "requestId",
+        // MCP event approvals: the run call needs the category, connector and subscription; runtime_id is the push's own computer.
+        "category", "connector", "subscription_id", "runtime_id")
 
     internal fun openIntent(context: Context, key: String, data: Map<String, String>): PendingIntent? {
         val intent = AllternitPush.tapIntent(context, data) ?: return null
