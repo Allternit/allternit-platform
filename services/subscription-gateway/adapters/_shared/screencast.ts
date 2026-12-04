@@ -15,6 +15,8 @@ export interface CdpLike {
   on(event: string, handler: (params: any) => void): void;
   off?(event: string, handler: (params: any) => void): void;
   detach?(): Promise<void>;
+  /** How input reaches the page: CDP (default) or Apple Events JavaScript (the Safari lane, best effort). */
+  inputVia?: "cdp_input" | "apple_events";
 }
 
 export type CdpSource = () => Promise<CdpLike>;
@@ -36,7 +38,7 @@ export interface WindowFrame {
   width: number;
   height: number;
   at: string;
-  input: { supported: true; via: "cdp_input"; scale: number };
+  input: { supported: true; via: "cdp_input" | "apple_events"; scale: number };
 }
 
 export interface ScreencastOptions {
@@ -208,7 +210,7 @@ export class ScreencastSession {
       width,
       height,
       at: new Date(this.now()).toISOString(),
-      input: { supported: true, via: "cdp_input", scale: 1 },
+      input: { supported: true, via: this.cdp.inputVia ?? "cdp_input", scale: 1 },
     };
     for (const w of [...this.waiters]) w();
   }

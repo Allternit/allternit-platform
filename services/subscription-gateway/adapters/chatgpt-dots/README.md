@@ -74,3 +74,7 @@ Live-check rules: consented account only, headed Chrome, no cookie/profile reads
 
 ## Tests
 `test/chatgpt-dots-adapter.test.ts` (offline): fixtures vs markup, classification of every fixture, chatgpt-web reuse pins, look profile, manifest, `runConformance` (all declared areas pass; isolation/sync skipped-unsupported), list/identity/per-binding dot, streaming, idempotency, drift latch, challenge latch, limit cooldown, SDK pacing cap, Ask first vs Hand off, human-only approvals, tasks, UNSUPPORTED ops, consent gate.
+
+## Safari lane (12-04)
+
+When the ChatGPT account's `browser` is `safari` (`POST /v1/accounts/:id/browser {"browser":"safari"}`, macOS only), dots run through one dedicated Safari window instead of the Chrome profile: `safari-driver.ts` over `adapters/_shared/safari-lane.ts` (Apple Events `do JavaScript`, one caller at a time, never the person's own tabs, never in front). Needs Safari, Develop, "Allow JavaScript from Apple Events". Frames come from `screencapture -l`; a parked (minimized) window cannot be captured, so frames report unavailable until the window is opened for sign-in. Input is best effort page JavaScript. A challenge or password field stops the lane (`sign_in_elsewhere`).

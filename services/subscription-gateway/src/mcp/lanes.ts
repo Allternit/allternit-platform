@@ -16,7 +16,8 @@
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { requireScope, type GatewayDeps } from "../http/server.js";
-import { listAccounts } from "../store/queries.js";
+import { clearLaneContext, getAccountBrowser, getLaneContext, listAccounts, setLaneContext } from "../store/queries.js";
+import { safariLane, safariSupported } from "../../adapters/_shared/safari-lane.js";
 import { windowSources } from "../../adapters/_shared/screencast.js";
 import { adapterForVendor } from "../http/routes_aai.js";
 import { laneActivity, markLaneActivity, windowOps } from "../routes/window.js";
@@ -126,7 +127,7 @@ function lanesOf(deps: GatewayDeps): LaneInfo[] {
     out.push({
       laneId: a.account_id,
       runtimeId: adapterForVendor(a.provider, false),
-      lane: a.profile_ref.startsWith("safari") ? "safari" : "chrome_profile",
+      lane: getAccountBrowser(deps.db, a.account_id) === "safari" ? "safari" : "chrome_profile",
       signedIn: a.session_health !== "auth_required",
       health: a.session_health,
     });
@@ -143,15 +144,26 @@ const BLOCKED_HEALTH = new Set(["challenge_presented", "account_restricted"]);
 
 export function createLanesMcp(deps: GatewayDeps) {
   const ops = windowOps(deps);
-  const contexts = new Map<string, string>(); // lane id -> the conversation `send` opened
+  // lane id -> the conversation `send` opened. Kept in the gateway's store (lane_contexts), so a restart keeps it.
+  const contexts = {
+    get: (laneId: string): string | undefined => getLaneContext(deps.db, laneId)?.context_id,
+    set: (laneId: string, adapterId: string, contextId: string): void => setLaneContext(deps.db, laneId, adapterId, contextId),
+    clear: (laneId: string): void => clearLaneContext(deps.db, laneId),
+  };
 
   const resolveLane = (args: Json): LaneInfo => {
     const id = typeof args.laneId === "string" ? args.laneId : typeof args.runtimeSessionId === "string" ? args.runtimeSessionId : "";
     if (!id) throw new ToolError("bad_request", "laneId is required");
     const lane = lanesOf(deps).find((l) => l.laneId === id);
     if (!lane) throw new ToolError("lane_not_found");
-    if (lane.lane === "safari") throw new ToolError("safari_lane_not_built", "The Safari lane is not built yet.", { lane: "safari", available: false });
     return lane;
+  };
+
+  /** Safari lanes report from the real window: available only when Safari answers and scripting is allowed; window = a capturable lane window. */
+  const safariStatus = async (laneId: string, base: Json): Promise<Json> => {
+    if (!safariSupported()) return { ...base, available: false, reason: "safari_lane_unavailable", window: false };
+    const st = await safariLane(laneId).status();
+    return { ...base, available: st.available, ...(st.reason ? { reason: st.reason } : {}), window: st.window && st.frames !== false, frames: st.frames };
   };
 
   const refuseIfBlocked = (lane: LaneInfo): void => {
@@ -177,16 +189,16 @@ export function createLanesMcp(deps: GatewayDeps) {
       const lanes = lanesOf(deps).filter((l) => (!want || l.laneId === want) && (!runtime || l.runtimeId === runtime));
       return {
         data: {
-          lanes: lanes.map((l) => {
+          lanes: await Promise.all(lanes.map(async (l) => {
             const last = laneActivity.get(l.laneId);
             const base = {
               laneId: l.laneId, runtimeId: l.runtimeId, lane: l.lane, signedIn: l.signedIn, state: l.health,
               lastActivity: last ? new Date(last).toISOString() : null,
             };
-            if (l.lane === "safari") return { ...base, available: false, reason: "safari_lane_not_built", window: false };
+            if (l.lane === "safari") return await safariStatus(l.laneId, base);
             const window = ops.sourceOf(l.laneId) !== null;
             return { ...base, available: window || l.lane === "app", window };
-          }),
+          })),
         },
       };
     },
@@ -199,17 +211,30 @@ export function createLanesMcp(deps: GatewayDeps) {
       if (await ops.signInBarrier(lane.laneId)) throw new ToolError("sign_in_elsewhere", "Finish this step in the lane's own window.", { connect: { action: { kind: "sign_in" } } });
       const agentId = typeof args.agentId === "string" ? args.agentId : undefined;
       let contextId = typeof args.contextId === "string" ? args.contextId : contexts.get(lane.laneId);
-      if (!contextId) {
+      const open = async (): Promise<string> => {
         let agent = agentId;
         if (!agent) {
           const list = (await aaiCall("agent.list", lane, {})) as Array<{ agentId: string }>;
           agent = list[0]?.agentId;
         }
         if (!agent) throw new ToolError("no_agent", "The lane lists no bot to send to.");
-        contextId = ((await aaiCall("agent.context.open", lane, { agentId: agent }, agent)) as { contextId: string }).contextId;
-        contexts.set(lane.laneId, contextId);
+        const id = ((await aaiCall("agent.context.open", lane, { agentId: agent }, agent)) as { contextId: string }).contextId;
+        contexts.set(lane.laneId, lane.runtimeId, id);
+        return id;
+      };
+      const stored = !contextId || typeof args.contextId === "string" ? false : true;
+      if (!contextId) contextId = await open();
+      const message = (id: string) => aaiCall("agent.context.message", lane, { contextId: id, correlationId: randomUUID(), text: args.text }, agentId);
+      let sent: { messageId: string };
+      try {
+        sent = (await message(contextId)) as { messageId: string };
+      } catch (e) {
+        // A stored conversation the vendor side no longer has: start a new one once.
+        if (!(stored && e instanceof ToolError && e.code === "context_not_found")) throw e;
+        contexts.clear(lane.laneId);
+        contextId = await open();
+        sent = (await message(contextId)) as { messageId: string };
       }
-      const sent = (await aaiCall("agent.context.message", lane, { contextId, correlationId: randomUUID(), text: args.text }, agentId)) as { messageId: string };
       markLaneActivity(lane.laneId);
       // The reply (if the adapter already has one) is not echoed here: read_latest returns it marked untrusted.
       return { data: { accepted: true, userMessageId: sent.messageId, contextId } };
@@ -222,7 +247,15 @@ export function createLanesMcp(deps: GatewayDeps) {
       const input: Json = { contextId };
       if (typeof args.cursor === "string") input.cursor = args.cursor;
       if (typeof args.limit === "number") input.limit = args.limit;
-      const v = (await aaiCall("agent.events", lane, input)) as { events: Array<{ cursor: string; event: Json }>; nextCursor: string };
+      type Events = { events: Array<{ cursor: string; event: Json }>; nextCursor: string };
+      let v: Events;
+      try {
+        v = (await aaiCall("agent.events", lane, input)) as Events;
+      } catch (e) {
+        // The stored conversation is gone on the vendor side: forget it so the next send starts a new one.
+        if (e instanceof ToolError && e.code === "context_not_found" && typeof args.contextId !== "string") contexts.clear(lane.laneId);
+        throw e;
+      }
       markLaneActivity(lane.laneId);
       const items = v.events.map((e, i) => {
         const payload = (e.event.payload ?? {}) as Json;

@@ -14,7 +14,8 @@
 // a verification challenge with 409 sign_in_elsewhere.
 import { Router, type Request, type Response } from "express";
 import { requireScope, type GatewayDeps } from "../http/server.js";
-import { getAccount } from "../store/queries.js";
+import { getAccount, getAccountBrowser, setAccountBrowser } from "../store/queries.js";
+import { safariCdp, safariLane, safariSupported } from "../../adapters/_shared/safari-lane.js";
 import { ScreencastSession, windowSources, type CdpLike, type CdpSource } from "../../adapters/_shared/screencast.js";
 import { OFFSCREEN_POSITION } from "../worker/hidden_chrome.js";
 import { applyWindowInput, challengeVisible, parseEvents, passwordFocused, RateWindow, windowHint, type WindowHint } from "../../adapters/_shared/window-input.js";
@@ -27,7 +28,21 @@ interface Live {
   hint?: { at: number; value: WindowHint };
 }
 const HINT_TTL_MS = 1000;
+/** Where a new Safari lane window opens, per provider (the account's own site). */
+const SAFARI_START_URL: Record<string, string> = { chatgpt: "https://chatgpt.com/" };
 const live = new Map<string, Live>();
+
+/** One stable source per Safari lane: sessionFor keeps a session only while the source function is the same one. */
+const safariSources = new Map<string, CdpSource>();
+function safariSourceFor(id: string, url?: string): CdpSource {
+  let src = safariSources.get(id);
+  if (!src) {
+    const cdp = safariCdp(safariLane(id, url));
+    src = async () => cdp;
+    safariSources.set(id, src);
+  }
+  return src;
+}
 
 async function sessionFor(id: string, source: CdpSource): Promise<{ s: ScreencastSession; cdp: CdpLike; rate: RateWindow }> {
   let l = live.get(id);
@@ -107,12 +122,24 @@ export function windowOps(deps: GatewayDeps) {
     const extra = windowSources.get(id);
     if (extra) return extra;
     const account = getAccount(deps.db, id);
-    if (!account || !deps.pool) return null;
+    if (!account) return null;
+    // Safari lane: one dedicated Safari window (macOS only), shared with the adapter driver through the lane registry.
+    if (getAccountBrowser(deps.db, id) === "safari") {
+      if (!safariSupported()) return null;
+      return safariSourceFor(id, SAFARI_START_URL[account.provider]);
+    }
+    if (!deps.pool) return null;
     const runtime = deps.pool.runtimeFor({ provider: account.provider, account_id: account.account_id });
     return runtime?.cdp ?? null;
   };
   const notFound: WindowReply = { status: 404, body: { error: "window_unavailable" } };
   const unavailable: WindowReply = { status: 502, body: { error: "window_unavailable" } };
+  // The Safari lane parks its window minimized and cannot capture it until it is shown:
+  // a normal state the card answers with "Show <App> window", not a failure.
+  const failed = (e: unknown): WindowReply =>
+    (e as { code?: unknown } | null)?.code === "frames_unavailable"
+      ? { status: 409, body: { error: "frames_unavailable", hint: "show_window" } }
+      : unavailable;
 
   return {
     sourceOf,
@@ -123,8 +150,8 @@ export function windowOps(deps: GatewayDeps) {
         await sessionFor(id, source);
         markLaneActivity(id);
         return { status: 200, body: { available: true } };
-      } catch {
-        return unavailable;
+      } catch (e) {
+        return failed(e);
       }
     },
     async frame(id: string, after: number, wait: number): Promise<WindowReply> {
@@ -150,8 +177,8 @@ export function windowOps(deps: GatewayDeps) {
             focus: hint.value.focus, challenge: hint.value.challenge,
           },
         };
-      } catch {
-        return unavailable;
+      } catch (e) {
+        return failed(e);
       }
     },
     async input(id: string, raw: unknown): Promise<WindowReply> {
@@ -230,6 +257,16 @@ export function windowRouter(deps: GatewayDeps): Router {
   for (const mode of ["show", "hide"] as const) {
     router.post(`/v1/accounts/:id/window/${mode}`, requireScope("accounts:manage"), async (req, res) => send(res, await ops.place(req.params.id, mode)));
   }
+
+  // Which browser holds the account's session: the lane's own Chrome profile (default) or one dedicated Safari window.
+  router.post("/v1/accounts/:id/browser", requireScope("accounts:manage"), (req: Request, res: Response) => {
+    const browser = (req.body as { browser?: unknown } | undefined)?.browser;
+    if (browser !== "chrome" && browser !== "safari") return void res.status(400).json({ error: "bad_request" });
+    if (browser === "safari" && !safariSupported()) return void res.status(409).json({ error: "safari_lane_unavailable" });
+    if (!getAccount(deps.db, req.params.id)) return void res.status(404).json({ error: "account_not_found" });
+    setAccountBrowser(deps.db, req.params.id, browser);
+    res.json({ browser });
+  });
 
   return router;
 }
