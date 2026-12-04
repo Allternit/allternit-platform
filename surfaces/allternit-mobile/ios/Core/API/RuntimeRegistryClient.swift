@@ -102,6 +102,13 @@ struct RuntimeEntry: Decodable, Identifiable, Equatable, Sendable {
     var connect: Connect?
     var terminal: Terminal?
     var desktopApp: DesktopApp?
+    /// Vendor bot lanes (`adapter.kind == "gateway"`, contract 4a): the sign-in pack.
+    var gateway: Gateway?
+
+    struct Gateway: Decodable, Equatable, Sendable {
+        var pack: String?
+        var agentNoun: String?
+    }
 
     /// `connect`: how the runtime is reached (`cli`, `acp`, `launch`, `channel`, ...).
     struct Connect: Decodable, Equatable, Sendable {
@@ -148,7 +155,7 @@ struct RuntimeEntry: Decodable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, vendor, category, tool, aliases, toolAliases, adapter, brains, access, more, status
-        case systemLayer, look, liveUi, legacy, docs, plans, connect, terminal, desktopApp
+        case systemLayer, look, liveUi, legacy, docs, plans, connect, terminal, desktopApp, gateway
     }
     private struct SystemLayer: Decodable { var via: String? }
 
@@ -191,6 +198,7 @@ struct RuntimeEntry: Decodable, Identifiable, Equatable, Sendable {
         connect = (try? c.decodeIfPresent(Connect.self, forKey: .connect)) ?? nil
         terminal = (try? c.decodeIfPresent(Terminal.self, forKey: .terminal)) ?? nil
         desktopApp = (try? c.decodeIfPresent(DesktopApp.self, forKey: .desktopApp)) ?? nil
+        gateway = (try? c.decodeIfPresent(Gateway.self, forKey: .gateway)) ?? nil
     }
 
     /// `look.default`: terminal | desktop.
