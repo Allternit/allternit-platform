@@ -286,6 +286,10 @@ pub const ERASE: &[(&str, &str)] = &[
     ("open_lane_blocks", USER),
     // Start anywhere per-user start options (migration 170).
     ("runtime_start_options", USER),
+    // Zero company cost quota (migration 173): per-request reservations and the
+    // daily counters. Token counts only; the usage rows stay in inference_usage.
+    ("zero_cost_reservations", USER),
+    ("zero_cost_quota_windows", USER),
     // Apps + MCP 2026 (migrations 161, 162, 164). share_link_usage* cascade
     // from share_links; vendor apps an org owns have no owner_user_id.
     ("app_handoffs", USER),

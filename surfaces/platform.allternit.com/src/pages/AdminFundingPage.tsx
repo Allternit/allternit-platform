@@ -35,6 +35,23 @@ interface FundingResponse {
   burn24hTotalUsd: number;
 }
 
+interface ZeroCostRoute {
+  route_id: string;
+  provider_id: string;
+  billing_class: string;
+  eligible: boolean;
+  reason: string | null;
+  review_expires_at: string;
+}
+
+interface ZeroCostResponse {
+  policy: string;
+  max_company_inference_cost_micro_usd: number;
+  allow_paid_fallback: boolean;
+  limits: { daily_requests: number; daily_tokens: number };
+  routes: ZeroCostRoute[];
+}
+
 interface Draft {
   balanceUsd: string;
   reserveDays: string;
@@ -70,6 +87,9 @@ export function AdminFundingPage() {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>({ balanceUsd: "", reserveDays: "", floorUsd: "" });
   const [saving, setSaving] = useState(false);
+  const [zeroCost, setZeroCost] = useState<ZeroCostResponse | null>(null);
+  const [zeroCostError, setZeroCostError] = useState<string | null>(null);
+  const [zeroCostLoading, setZeroCostLoading] = useState(true);
 
   const request = useCallback(
     async (path: string, init?: RequestInit) => {
@@ -99,9 +119,22 @@ export function AdminFundingPage() {
     }
   }, [request]);
 
+  const loadZeroCost = useCallback(async () => {
+    setZeroCostLoading(true);
+    setZeroCostError(null);
+    try {
+      setZeroCost((await request("/api/v1/admin/zero-cost/routes")) as ZeroCostResponse);
+    } catch (err) {
+      setZeroCostError(formatApiError(err, "Unable to load zero-cost routes"));
+    } finally {
+      setZeroCostLoading(false);
+    }
+  }, [request]);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadZeroCost();
+  }, [load, loadZeroCost]);
 
   const startEdit = (row: ProviderFunding) => {
     setEditing(row.provider);
@@ -276,6 +309,64 @@ export function AdminFundingPage() {
           </div>
         )
       )}
+
+      <div className="space-y-3">
+        <div>
+          <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">Zero-cost routes</h2>
+          <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+            Routes a zero-cost request may use today. Paid fallback is off.
+            {zeroCost &&
+              ` Daily limits: ${zeroCost.limits.daily_requests.toLocaleString()} requests, ${zeroCost.limits.daily_tokens.toLocaleString()} tokens.`}
+          </p>
+        </div>
+
+        {zeroCostError && <p className="text-[13px] text-[var(--status-error)]">{zeroCostError}</p>}
+
+        {zeroCostLoading && !zeroCost ? (
+          <SkeletonRow lines={3} />
+        ) : (
+          zeroCost && (
+            <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
+              <table className="w-full min-w-[820px] text-left text-[13px]">
+                <thead className="bg-[var(--bg-secondary)] text-[11px] uppercase tracking-[0.08em] text-[var(--text-tertiary)]">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Route</th>
+                    <th className="px-3 py-2 font-medium">Class</th>
+                    <th className="px-3 py-2 font-medium">Eligible</th>
+                    <th className="px-3 py-2 font-medium">Reason</th>
+                    <th className="px-3 py-2 font-medium">Review expires</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {zeroCost.routes.map((route) => (
+                    <tr key={route.route_id} className="border-t border-[var(--border-subtle)] align-top text-[var(--text-primary)]">
+                      <td className="px-3 py-2">
+                        <div className="font-medium">{route.route_id}</div>
+                        <div className="text-[12px] text-[var(--text-secondary)]">{route.provider_id}</div>
+                      </td>
+                      <td className="px-3 py-2">{route.billing_class}</td>
+                      <td className="px-3 py-2">
+                        <span className={route.eligible ? undefined : "text-[var(--status-error)]"}>
+                          {route.eligible ? "Yes" : "No"}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-[var(--text-secondary)]">{route.reason ?? "—"}</td>
+                      <td className="px-3 py-2 tabular-nums text-[var(--text-secondary)]">{route.review_expires_at}</td>
+                    </tr>
+                  ))}
+                  {zeroCost.routes.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-3 py-6 text-center text-[var(--text-secondary)]">
+                        No routes registered.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )
+        )}
+      </div>
     </div>
   );
 }

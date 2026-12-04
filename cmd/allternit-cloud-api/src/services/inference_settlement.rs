@@ -742,14 +742,14 @@ impl Drop for UsageMeteringBody {
 /// Incremental SSE scanner: byte buffer, last `usage` object seen, and a
 /// running count of completion text chars for the fallback estimate.
 #[derive(Default)]
-struct SseUsageScanner {
+pub(crate) struct SseUsageScanner {
     buf: Vec<u8>,
-    usage: Option<(u64, u64)>,
-    completion_chars: usize,
+    pub(crate) usage: Option<(u64, u64)>,
+    pub(crate) completion_chars: usize,
 }
 
 impl SseUsageScanner {
-    fn push(&mut self, bytes: &[u8]) {
+    pub(crate) fn push(&mut self, bytes: &[u8]) {
         self.buf.extend_from_slice(bytes);
         while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
             let line: Vec<u8> = self.buf.drain(..=pos).collect();

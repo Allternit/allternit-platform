@@ -484,7 +484,7 @@ async fn chat_completions(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let user_id = caller_user_id(&state, &headers).await?;
-    let mut request = match serde_json::from_slice::<Value>(&body) {
+    let request = match serde_json::from_slice::<Value>(&body) {
         Ok(value @ Value::Object(_)) => value,
         _ => {
             return Ok(openai_error(
@@ -494,6 +494,23 @@ async fn chat_completions(
             ))
         }
     };
+    relay_chat(&user_id, request).await
+}
+
+/// True iff `user_id` has an online host `host_id` that announced `model_id`.
+/// Read-only: no side effects.
+pub(crate) async fn owner_serves(user_id: &str, host_id: &str, model_id: &str) -> bool {
+    host_hub()
+        .read()
+        .await
+        .get(&(user_id.to_string(), host_id.to_string()))
+        .map(|c| c.serves(model_id))
+        .unwrap_or(false)
+}
+
+/// Relay a chat completion (`model` = `<host_id>/<model_id>`) to the
+/// caller's own online device; streams SSE or returns one folded JSON body.
+pub(crate) async fn relay_chat(user_id: &str, mut request: Value) -> Result<Response, ApiError> {
     let requested = request["model"].as_str().unwrap_or_default().to_string();
     let not_found = || {
         openai_error(
@@ -508,7 +525,7 @@ async fn chat_completions(
     let connection = host_hub()
         .read()
         .await
-        .get(&(user_id, host_id.to_string()))
+        .get(&(user_id.to_string(), host_id.to_string()))
         .cloned()
         .filter(|c| c.serves(model_id));
     let Some(connection) = connection else {
@@ -749,6 +766,70 @@ async fn host_socket(socket: WebSocket, ticket: HostTicket) {
         .unwrap_or_default();
     for (_, events) in pending {
         let _ = events.send(HostEvent::Error("The device disconnected.".to_string()));
+    }
+}
+
+/// A fake online host for tests elsewhere in the crate: no WebSocket, the hub
+/// entry plus a task that answers every `request` frame.
+#[cfg(test)]
+pub(crate) mod test_host {
+    use super::*;
+
+    /// What the fake device answers to each request.
+    #[derive(Clone)]
+    pub(crate) enum Reply {
+        /// Stream these OpenAI chunk objects, then `end`.
+        Chunks(Vec<Value>),
+        /// Answer with an `error` frame.
+        Error(String),
+    }
+
+    /// Put an online host `host_id` owned by `user_id` serving `models` in the
+    /// hub. It answers every request with `reply` until the test process ends.
+    pub(crate) async fn register(user_id: &str, host_id: &str, models: &[&str], reply: Reply) {
+        let (sender, mut outbound) = mpsc::unbounded_channel();
+        let connection = Arc::new(HostConnection {
+            user_id: user_id.to_string(),
+            host_id: host_id.to_string(),
+            name: "test host".to_string(),
+            connected_at: Utc::now(),
+            models: StdRwLock::new(
+                models
+                    .iter()
+                    .map(|id| HostModel { id: id.to_string(), name: String::new(), context_length: None })
+                    .collect(),
+            ),
+            sender,
+            pending: StdMutex::new(HashMap::new()),
+        });
+        host_hub()
+            .write()
+            .await
+            .insert((user_id.to_string(), host_id.to_string()), connection.clone());
+        tokio::spawn(async move {
+            while let Some(out) = outbound.recv().await {
+                let Outbound::Frame(CloudFrame::Request { request_id, .. }) = out else {
+                    continue;
+                };
+                match &reply {
+                    Reply::Chunks(chunks) => {
+                        if let Some(events) = connection.pending_sender(&request_id) {
+                            for chunk in chunks {
+                                let _ = events.send(HostEvent::Chunk(chunk.clone()));
+                            }
+                        }
+                        if let Some(events) = connection.take_pending(&request_id) {
+                            let _ = events.send(HostEvent::End);
+                        }
+                    }
+                    Reply::Error(message) => {
+                        if let Some(events) = connection.take_pending(&request_id) {
+                            let _ = events.send(HostEvent::Error(message.clone()));
+                        }
+                    }
+                }
+            }
+        });
     }
 }
 

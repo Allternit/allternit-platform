@@ -911,6 +911,11 @@ export namespace Provider {
         options["headers"] = {
           ...options["headers"],
           "X-Allternit-Client": `gizzi-code/${Installation.VERSION}`,
+          // Zero-company-cost policy (ADR-0045): ALLTERNIT_COST_POLICY=zero_company_cost
+          // makes the Cloud serve only through the user's own keys or devices, or refuse.
+          ...(process.env["ALLTERNIT_COST_POLICY"]?.trim()
+            ? { "X-Allternit-Cost-Policy": process.env["ALLTERNIT_COST_POLICY"].trim() }
+            : {}),
         }
 
       const key = Bun.hash.xxHash32(JSON.stringify({ providerID: model.providerID, npm: model.api.npm, options }))
