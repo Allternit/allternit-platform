@@ -904,6 +904,7 @@ async fn main() {
         shutdown_tx.subscribe(),
     );
 
+    allternit_api::webhook_subscription_routes::spawn_delivery_worker(Arc::clone(&state)); // /beta/webhooks outbox (V319): resume pending rows after a restart
     // Managed session worker: executes queued /beta/work session and
     // deployment runs through Gizzi (ALLTERNIT_SESSION_WORKER=0 disables).
     allternit_api::session_worker::spawn_session_worker(
