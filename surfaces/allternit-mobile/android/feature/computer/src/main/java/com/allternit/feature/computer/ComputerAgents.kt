@@ -394,6 +394,12 @@ class ComputerAgentsStore(
         scope.cancel()
     }
 
+    /** Ends the holder and drops everything it held (another account or computer takes over). */
+    fun clear() {
+        close()
+        state = ComputerAgentsState()
+    }
+
     /** Reloads the list now (pull to refresh). */
     suspend fun refresh() {
         load()

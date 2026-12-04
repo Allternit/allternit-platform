@@ -124,8 +124,8 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
 
     // The Agents wall (A2; iOS ACIComputersPane agentsSection): one column of tiles at the top while any agent runs.
     // The one shared store (ComputerAgentsHub): the pane and any chat line each hold a reference; it runs while either is visible.
-    val agentsStore = remember(host.backend) { ComputerAgentsHub.store(host.backend) }
-    DisposableEffect(agentsStore, host.signedIn) {
+    val agentsStore = ComputerAgentsHub.store(host.backend)
+    DisposableEffect(host.backend, host.signedIn) {
         if (host.signedIn) {
             ComputerAgentsHub.retain(host.backend)
             onDispose { ComputerAgentsHub.release() }

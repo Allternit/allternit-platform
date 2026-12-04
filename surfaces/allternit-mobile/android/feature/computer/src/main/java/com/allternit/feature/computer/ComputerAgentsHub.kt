@@ -3,6 +3,8 @@ package com.allternit.feature.computer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import com.allternit.core.auth.AllternitAuth
+import com.allternit.core.auth.AuthState
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.ComputerSubagentInfo
 import com.allternit.feature.chat.ComputerSubagentSource
@@ -13,16 +15,47 @@ import com.allternit.feature.chat.ComputerSubagentSource
  * shell hands this object to `ComputerSubagents.source`.
  */
 object ComputerAgentsHub : ComputerSubagentSource {
-    // The single store. Created lazily by [store] (the pane) or [retain] (a chat line); never in a second place.
+    // The single store, keyed on who and where it talks to: backend instance, signed-in user, organization, selected computer.
+    // A different key (account switch, sign-out then sign-in, another computer) closes the old store, so one account's agents,
+    // events and stop calls never reach another's.
     private var store: ComputerAgentsStore? = null
+    private var storeKey: Any? = null
+    private var storeBackend: ChatBackend? = null
     private var refs = 0
-    // Compose state bumped on every retain, so a line that read [info] before the store existed recomposes once it does.
+    private var hooked = false
+    // Compose state bumped on retain/reset, so lines and the pane that read before a swap recompose onto the new store.
     private var tick by mutableIntStateOf(0)
 
+    private fun keyFor(backend: ChatBackend): Any {
+        val acct = (AllternitAuth.state.value as? AuthState.SignedIn)?.account
+        return listOf(System.identityHashCode(backend), acct?.userId.orEmpty(), acct?.organizationId.orEmpty(), backend.relay.selectedRuntimeId.orEmpty())
+    }
+
+    /** Drops the store and everything it held. Called on sign-out and whenever the key changes. */
+    fun reset() {
+        store?.clear()
+        store = null
+        storeKey = null
+        storeBackend = null
+        tick++
+    }
+
     /** The shared store, for the Computers pane to read and act on. Pair [retain]/[release] with its visibility. */
-    fun store(backend: ChatBackend): ComputerAgentsStore = store ?: ComputerAgentsStore(backend).also { store = it }
+    fun store(backend: ChatBackend): ComputerAgentsStore {
+        val key = keyFor(backend)
+        if (store != null && storeKey != key) reset()
+        val had = store != null
+        val s = store ?: ComputerAgentsStore(backend).also { store = it; storeKey = key; storeBackend = backend }
+        // Holders still on screen when the account changed carry on with the new store, if someone is signed in.
+        if (!had && refs > 0 && (AllternitAuth.state.value is AuthState.SignedIn)) s.start()
+        return s
+    }
 
     override fun retain(backend: ChatBackend) {
+        if (!hooked) {
+            hooked = true
+            AllternitAuth.addSignOutHook { reset() }
+        }
         refs++
         store(backend).start()
         tick++
@@ -36,7 +69,12 @@ object ComputerAgentsHub : ComputerSubagentSource {
 
     override fun info(runId: String): ComputerSubagentInfo? {
         tick // observe
-        val s = store?.state ?: return null
+        val s = run {
+            // A store built for another account or computer is never read.
+            val b = storeBackend ?: return null
+            if (storeKey != keyFor(b)) return null
+            store?.state
+        } ?: return null
         val a = s.agent(runId)
         val t = s.subtasks[runId]
         if (a == null && t == null) return null
