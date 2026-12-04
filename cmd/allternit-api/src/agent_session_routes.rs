@@ -1472,6 +1472,7 @@ async fn create_session(
     if let Some(metadata) = body.metadata {
         let mut bag = metadata.as_object().cloned().unwrap_or_default();
         crate::code_session_status::strip_server_owned(&mut bag);
+        for key in crate::runtime_sessions::SERVER_OWNED_BAG_KEYS { bag.remove(key); }
         if let Some(ref agent_id) = body.agent_id {
             bag.entry("agentId".to_string())
                 .or_insert_with(|| json!(agent_id));
@@ -1589,6 +1590,8 @@ async fn update_session(
                     // Membership moves require explicit attach/detach, never
                     // an incidental full metadata-bag PATCH from an old client.
                     for key in ["projectId", "project_id", "backendProjectId", "threadId"] { object.remove(key); }
+                    // Runtime cards and their anchors are server-owned (runtime_sessions.rs).
+                    for key in crate::runtime_sessions::SERVER_OWNED_BAG_KEYS { object.remove(key); }
                     let had_brain = object.contains_key("botBrain");
                     crate::code_session_status::update_bag(&state.db, &session.id, |bag| {
                         for (key, value) in object {
@@ -1630,11 +1633,28 @@ async fn delete_session(
     }
 }
 
-async fn list_messages(headers: HeaderMap, Path(session_id): Path<String>) -> impl IntoResponse {
+/// `GET /agent-sessions/:id/messages`: every message, oldest first, with the
+/// session's runtime card anchors merged in as `runtime_card` parts
+/// (`runtime_sessions::merge_runtime_cards`; the gizzi transcript has no part
+/// type for a card, so the anchors live in the session's metadata bag).
+async fn list_messages(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(session_id): Path<String>,
+) -> impl IntoResponse {
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}/messages", urlencoding::encode(&session_id));
     match gizzi_json::<Vec<GizziMessage>>(&client, reqwest::Method::GET, &path, None).await {
-        Ok(messages) => Json(transform_messages_blocking(messages).await).into_response(),
+        Ok(messages) => {
+            let created: Vec<Option<i64>> = messages
+                .iter()
+                .map(|m| m.info.time.as_ref().and_then(|t| t.created))
+                .collect();
+            let transformed = transform_messages_blocking(messages).await;
+            let bag = state.db.get_session_metadata(&session_id).ok().flatten();
+            let placed = created.into_iter().zip(transformed).collect();
+            Json(crate::runtime_sessions::merge_runtime_cards(placed, bag.as_ref())).into_response()
+        }
         Err(response) => response,
     }
 }
@@ -1700,10 +1720,13 @@ async fn send_message(
     State(state): State<Arc<AppState>>,
     user: Option<axum::extract::Extension<AuthUser>>,
     credential: Option<axum::extract::Extension<crate::enterprise_auth::CredentialContext>>,
+    oauth: Option<axum::extract::Extension<crate::auth::OAuthAccessToken>>,
     headers: HeaderMap,
     Path(session_id): Path<String>,
     Json(body): Json<SendMessageBody>,
 ) -> impl IntoResponse {
+    // An outside client's OAuth token never types into an agent here; it uses the MCP servers.
+    if let Some(axum::extract::Extension(token)) = &oauth { return crate::auth::oauth_client_refused(token, "use_mcp", "Outside clients use the Allternit MCP servers"); }
     let role = body.role.clone().unwrap_or_else(|| "user".to_string());
     // A static assistant message recorded without a turn (a bot's greeting
     // in its new main chat): stored in gizzi as an assistant message, so it
@@ -1934,10 +1957,13 @@ fn permission_reply_payload(body: &serde_json::Value) -> Option<serde_json::Valu
 }
 
 async fn reply_permission(
+    oauth: Option<axum::extract::Extension<crate::auth::OAuthAccessToken>>,
     headers: HeaderMap,
     Path(request_id): Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
+    // An agent's permission ask is answered by the person, never an outside client's OAuth token.
+    if let Some(axum::extract::Extension(token)) = &oauth { return crate::auth::oauth_client_refused(token, "use_mcp", "Outside clients use the Allternit MCP servers"); }
     let Some(payload) = permission_reply_payload(&body) else {
         return (
             StatusCode::BAD_REQUEST,
