@@ -71,6 +71,11 @@ const MAX_EVENT_PAGES: usize = 10;
 /// Largest `data` kept in the ledger / ticket (the cloud already capped the body at 256 KiB).
 const MAX_DATA_BYTES: usize = 64 * 1024;
 
+/// What the user sees when an event's data was over [`MAX_DATA_BYTES`] and dropped.
+fn too_large_note(bytes: usize) -> String {
+    format!("event too large ({} KB), data dropped", bytes.div_ceil(1024))
+}
+
 // ---------------------------------------------------------------- cloud seam
 
 /// The cloud half: registers subscriptions with the public receiver.
@@ -991,7 +996,9 @@ pub async fn ingest(state: &Arc<AppState>, owner: &str, body: &Value) -> Result<
     let connector_name = connector_label(state, &row).await;
     let mut data = event.get("data").cloned().unwrap_or(Value::Null);
     if data.to_string().len() > MAX_DATA_BYTES {
-        data = json!({ "truncated": true, "bytes": data.to_string().len() });
+        let bytes = data.to_string().len();
+        warn!(subscription = %row.id, bytes, "mcp events: event too large, data dropped");
+        data = json!({ "truncated": true, "bytes": bytes, "note": too_large_note(bytes) });
     }
     let payload = json!({
         "connectorId": row.connector_id,
@@ -1274,11 +1281,14 @@ struct WatchEntry {
     poll_ms: Arc<std::sync::atomic::AtomicU64>,
     first_poll_ms: Arc<std::sync::atomic::AtomicU64>,
     lines: Arc<Mutex<LineRing>>,
-    /// Webhook watches only: what "Wakes this chat" needs (decision C).
+    /// What "Wakes this chat" needs (decision C): set on webhook watches, and
+    /// on poll watches whose chat has a bot.
     wake: Option<WakeTarget>,
+    /// Events whose data was over 64 KB and dropped.
+    too_large: Arc<std::sync::atomic::AtomicU64>,
 }
 
-/// Who a webhook watch wakes, and its 1-per-minute gate.
+/// Who a watch wakes, and its 1-per-minute gate.
 struct WakeTarget {
     bot_id: String,
     /// The connector's name, for the turn's note.
@@ -1293,7 +1303,28 @@ struct WakeTarget {
     /// Why the last wake started no turn, in plain words; cleared by the next
     /// turn that runs.
     last_wake_error: Mutex<Option<String>>,
+    /// Recent event ids this watch already woke for (poll watches), so a
+    /// replayed event never wakes the chat twice.
+    seen: Mutex<std::collections::VecDeque<String>>,
 }
+
+impl WakeTarget {
+    fn new(bot_id: &str, server_name: &str, instruction: Option<String>, owned_subscription: Option<String>) -> Self {
+        WakeTarget {
+            bot_id: bot_id.to_string(),
+            server_name: server_name.to_string(),
+            instruction: instruction.map(|i| i.trim().chars().take(INSTRUCTION_CHARS).collect::<String>()).filter(|i| !i.is_empty()),
+            owned_subscription,
+            last_wake: Mutex::new(None),
+            last_woke_at: Mutex::new(None),
+            last_wake_error: Mutex::new(None),
+            seen: Mutex::new(Default::default()),
+        }
+    }
+}
+
+/// Starts a woken turn (production spawns [`run_wake`]; tests count).
+type WakeFn = Arc<dyn Fn(Wake) + Send + Sync>;
 
 /// At most one woken turn per watch per minute; extra events only add lines.
 const WAKE_EVERY: Duration = Duration::from_secs(60);
@@ -1372,6 +1403,7 @@ impl WatchEntry {
             "tail": tail,
             "lineCount": total,
             "lastWokeAt": self.wake.as_ref().and_then(|w| w.last_woke_at.lock().ok().and_then(|g| g.clone())),
+            "tooLargeCount": self.too_large.load(Relaxed),
             "lastWakeError": self.wake.as_ref().and_then(|w| w.last_wake_error.lock().ok().and_then(|g| g.clone())),
         })
     }
@@ -1383,7 +1415,7 @@ fn watches() -> &'static Mutex<HashMap<String, WatchEntry>> {
 }
 
 /// The poll loop: runs until `token` is cancelled or the lease lapses.
-async fn poll_loop<P: EventPoller>(mut poller: P, token: CancellationToken, lease_until: Arc<Mutex<Instant>>, sink: Sink, timing: (Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicU64>)) {
+async fn poll_loop<P: EventPoller>(mut poller: P, token: CancellationToken, lease_until: Arc<Mutex<Instant>>, sink: Sink, timing: (Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicU64>), lines: Arc<Mutex<LineRing>>) {
     let mut cursor: Option<String> = None;
     let mut delay = Duration::ZERO;
     let mut fails = 0u32;
@@ -1405,6 +1437,12 @@ async fn poll_loop<P: EventPoller>(mut poller: P, token: CancellationToken, leas
                 let ms = batch.next_poll_ms.max(1);
                 timing.0.store(ms, std::sync::atomic::Ordering::Relaxed);
                 let _ = timing.1.compare_exchange(0, ms, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+                if batch.truncated {
+                    // Once per batch: the server dropped events we can never see.
+                    if let Ok(mut l) = lines.lock() {
+                        l.push("Some events were missed".to_string());
+                    }
+                }
                 for e in batch.events {
                     sink(e).await;
                 }
@@ -1424,6 +1462,19 @@ async fn poll_loop<P: EventPoller>(mut poller: P, token: CancellationToken, leas
 /// Register a watch and start its task. Returns the watch id.
 #[allow(clippy::too_many_arguments)]
 fn spawn_watch<P: EventPoller + 'static>(user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, poller: P, sink: Sink) -> String {
+    spawn_watch_with(user_id, server, event, arguments, session_id, poller, sink, None)
+}
+
+/// [`spawn_watch`] that also wakes the watched chat: each fresh event takes the
+/// watch's 1-per-minute gate and hands the turn to the [`WakeFn`], the same
+/// turn a webhook watch starts.
+#[allow(clippy::too_many_arguments)]
+fn spawn_watch_with<P: EventPoller + 'static>(user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, poller: P, sink: Sink, wake: Option<(WakeTarget, WakeFn)>) -> String {
+    let (wake, on_wake) = match wake {
+        Some((t, f)) => (Some(t), Some(f)),
+        None => (None, None),
+    };
+    let too_large = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let id = format!("wch_{}", uuid::Uuid::new_v4().simple());
     let token = CancellationToken::new();
     let lease_until = Arc::new(Mutex::new(Instant::now() + WATCH_LEASE));
@@ -1432,16 +1483,32 @@ fn spawn_watch<P: EventPoller + 'static>(user_id: &str, server: &str, event: &st
     let lines = Arc::new(Mutex::new(LineRing::default()));
     let (poll_ms, first_poll_ms) = (Arc::new(std::sync::atomic::AtomicU64::new(0)), Arc::new(std::sync::atomic::AtomicU64::new(0)));
     let counted: Sink = {
-        let (count, last, sink, lines) = (count.clone(), last.clone(), sink, lines.clone());
+        let (count, last, sink, lines, too_large) = (count.clone(), last.clone(), sink, lines.clone(), too_large.clone());
+        let (watch_id, owner) = (id.clone(), user_id.to_string());
         Arc::new(move |e: Value| {
+            let bytes = e.get("data").map_or(0, |d| d.to_string().len());
+            let line = if bytes > MAX_DATA_BYTES {
+                too_large.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                too_large_note(bytes)
+            } else {
+                event_line(&e)
+            };
             if let Ok(mut l) = lines.lock() {
-                l.push(event_line(&e));
+                l.push(line.clone());
             }
             count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Ok(mut l) = last.lock() {
                 *l = Some(now());
             }
-            sink(e)
+            let wake_turn = on_wake.as_ref().and_then(|f| poll_wake(&watch_id, &owner, &e, &line).map(|w| (f.clone(), w)));
+            let fut = sink(e);
+            let both: futures::future::BoxFuture<'static, ()> = Box::pin(async move {
+                fut.await;
+                if let Some((f, w)) = wake_turn {
+                    f(w);
+                }
+            });
+            both
         })
     };
     let entry = WatchEntry {
@@ -1459,15 +1526,16 @@ fn spawn_watch<P: EventPoller + 'static>(user_id: &str, server: &str, event: &st
         delivery: "poll",
         poll_ms: poll_ms.clone(),
         first_poll_ms: first_poll_ms.clone(),
-        lines,
-        wake: None,
+        lines: lines.clone(),
+        wake,
+        too_large,
     };
     if let Ok(mut w) = watches().lock() {
         w.insert(id.clone(), entry);
     }
     let reg_id = id.clone();
     tokio::spawn(async move {
-        poll_loop(poller, token, lease_until, counted, (poll_ms, first_poll_ms)).await;
+        poll_loop(poller, token, lease_until, counted, (poll_ms, first_poll_ms), lines).await;
         if let Ok(mut w) = watches().lock() {
             w.remove(&reg_id);
         }
@@ -1496,15 +1564,8 @@ fn register_webhook_watch(user_id: &str, server: &str, event: &str, arguments: V
         poll_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         first_poll_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         lines: Arc::new(Mutex::new(LineRing::default())),
-        wake: Some(WakeTarget {
-            bot_id: bot_id.to_string(),
-            server_name: server_name.to_string(),
-            instruction: instruction.map(|i| i.trim().chars().take(INSTRUCTION_CHARS).collect::<String>()).filter(|i| !i.is_empty()),
-            owned_subscription,
-            last_wake: Mutex::new(None),
-            last_woke_at: Mutex::new(None),
-            last_wake_error: Mutex::new(None),
-        }),
+        wake: Some(WakeTarget::new(bot_id, server_name, instruction, owned_subscription)),
+        too_large: Arc::new(std::sync::atomic::AtomicU64::new(0)),
     };
     if let Ok(mut w) = watches().lock() {
         w.insert(id.clone(), entry);
@@ -1532,16 +1593,40 @@ fn bump_webhook_watches(owner: &str, connector_id: &str, event_name: &str, event
         if let Ok(mut l) = e.lease_until.lock() {
             *l = Instant::now() + WATCH_LEASE;
         }
-        out.push(e.wake.as_ref().and_then(|t| {
-            let mut last = t.last_wake.lock().ok()?;
-            if last.is_some_and(|at| at.elapsed() < WAKE_EVERY) {
-                return None;
-            }
-            *last = Some(Instant::now());
-            Some(Wake { watch_id: e.id.clone(), owner: owner.to_string(), session_id: e.session_id.clone(), bot_id: t.bot_id.clone(), text: wake_text(&e.event, &t.server_name, &line, t.instruction.as_deref()) })
-        }));
+        out.push(gate_wake(e, owner, &line));
     }
     out
+}
+
+/// The watch's 1-per-minute gate: the turn to start now, or `None` when the
+/// watch has no chat to wake or woke less than [`WAKE_EVERY`] ago.
+fn gate_wake(e: &WatchEntry, owner: &str, line: &str) -> Option<Wake> {
+    let t = e.wake.as_ref()?;
+    let mut last = t.last_wake.lock().ok()?;
+    if last.is_some_and(|at| at.elapsed() < WAKE_EVERY) {
+        return None;
+    }
+    *last = Some(Instant::now());
+    Some(Wake { watch_id: e.id.clone(), owner: owner.to_string(), session_id: e.session_id.clone(), bot_id: t.bot_id.clone(), text: wake_text(&e.event, &t.server_name, line, t.instruction.as_deref()) })
+}
+
+/// A polled event for a poll watch: the turn to start, if this event is new to
+/// the watch (its `eventId` was not seen) and the 1-per-minute gate is open.
+fn poll_wake(watch_id: &str, owner: &str, event: &Value, line: &str) -> Option<Wake> {
+    let w = watches().lock().unwrap_or_else(|p| p.into_inner());
+    let e = w.get(watch_id)?;
+    let t = e.wake.as_ref()?;
+    if let Some(id) = event.get("eventId").and_then(Value::as_str) {
+        let mut seen = t.seen.lock().ok()?;
+        if seen.iter().any(|s| s == id) {
+            return None;
+        }
+        seen.push_back(id.to_string());
+        while seen.len() > 200 {
+            seen.pop_front();
+        }
+    }
+    gate_wake(e, owner, line)
 }
 
 /// The note a woken turn starts from. The event line comes from the app, so
@@ -1646,6 +1731,8 @@ struct ConnectorPoller {
     connector_id: String,
     event: String,
     arguments: Value,
+    /// Sent as `maxAgeMs` only when the caller asked for it.
+    max_age_ms: Option<u64>,
     client: Option<McpClient>,
 }
 
@@ -1656,7 +1743,7 @@ impl EventPoller for ConnectorPoller {
             let (_c, client) = session(&self.state, &self.ctx, &self.user, &self.connector_id).await.map_err(|f| f.message)?;
             self.client = Some(client);
         }
-        let r = self.client.as_ref().expect("opened above").poll_events(&self.event, &self.arguments, cursor).await;
+        let r = self.client.as_ref().expect("opened above").poll_events_max_age(&self.event, &self.arguments, cursor, self.max_age_ms).await;
         match r {
             Ok(b) => Ok(b),
             Err(e) => {
@@ -1687,6 +1774,9 @@ struct WatchRequest {
     /// Webhook watches: added after the event line in each woken turn.
     #[serde(default)]
     instruction: Option<String>,
+    /// Poll watches: sent to the server as `maxAgeMs` when given.
+    #[serde(default, alias = "maxAgeMs")]
+    max_age_ms: Option<u64>,
 }
 
 /// `POST /api/v1/mcp/watches {server, event, session_id}` → `{watch_id}`.
@@ -1776,6 +1866,7 @@ async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Exten
         connector_id: req.server.clone(),
         event: req.event.clone(),
         arguments: req.arguments.clone(),
+        max_age_ms: req.max_age_ms,
         client: None,
     };
     let sink: Sink = {
@@ -1785,7 +1876,28 @@ async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Exten
             Box::pin(async move { wake_from_poll(&state, &owner, &connector, &event, e).await })
         })
     };
-    let id = spawn_watch(&user.user_id, &req.server, &req.event, req.arguments, &req.session_id, poller, sink);
+    // A poll watch wakes its chat like a webhook watch does. A chat with no
+    // bot still gets the lines.
+    let wake = match crate::mcp_user_proxy::session_bot(&state, &req.session_id).await {
+        Some(bot_id) => {
+            let (uid, cid) = (user.user_id.clone(), req.server.clone());
+            let server_name = blocking(&state, move |c| c.query_row("SELECT name FROM mcp_connectors WHERE id = ?1 AND user_id = ?2", params![cid, uid], |r| r.get::<_, String>(0)).optional())
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| req.server.clone());
+            let on_wake: WakeFn = {
+                let state = state.clone();
+                Arc::new(move |w: Wake| {
+                    let state = state.clone();
+                    tokio::spawn(async move { run_wake(&state, w).await });
+                })
+            };
+            Some((WakeTarget::new(&bot_id, &server_name, req.instruction.clone(), None), on_wake))
+        }
+        None => None,
+    };
+    let id = spawn_watch_with(&user.user_id, &req.server, &req.event, req.arguments, &req.session_id, poller, sink, wake);
     Json(json!({ "watch_id": id })).into_response()
 }
 
@@ -1866,7 +1978,7 @@ mod watch_tests {
     impl EventPoller for Fake {
         async fn poll(&mut self, _cursor: Option<&str>) -> Result<PollBatch, String> {
             self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(PollBatch { events: vec![json!({ "eventId": "e" })], cursor: Some("c".into()), next_poll_ms: 5 })
+            Ok(PollBatch { events: vec![json!({ "eventId": "e" })], cursor: Some("c".into()), next_poll_ms: 5, truncated: false })
         }
         async fn close(&mut self) {
             self.1.fetch_add(1, Ordering::SeqCst);
@@ -1878,7 +1990,7 @@ mod watch_tests {
     #[async_trait]
     impl EventPoller for Lines {
         async fn poll(&mut self, _cursor: Option<&str>) -> Result<PollBatch, String> {
-            Ok(PollBatch { events: std::mem::take(&mut self.1), cursor: None, next_poll_ms: self.0 })
+            Ok(PollBatch { events: std::mem::take(&mut self.1), cursor: None, next_poll_ms: self.0, truncated: false })
         }
     }
 
@@ -1937,6 +2049,88 @@ mod watch_tests {
         assert_eq!(w[&other].view()["eventCount"], 0);
         drop(w);
         assert!(stop_watch("hook-user", &id).is_some() && stop_watch("hook-user", &other).is_some());
+    }
+
+    struct Batch(Option<PollBatch>);
+
+    #[async_trait]
+    impl EventPoller for Batch {
+        async fn poll(&mut self, _cursor: Option<&str>) -> Result<PollBatch, String> {
+            Ok(self.0.take().unwrap_or(PollBatch { events: vec![], cursor: None, next_poll_ms: 30_000, truncated: false }))
+        }
+    }
+
+    fn once(events: Vec<Value>, truncated: bool) -> Batch {
+        Batch(Some(PollBatch { events, cursor: Some("c".into()), next_poll_ms: 30_000, truncated }))
+    }
+
+    fn recording_wake() -> (WakeTarget, WakeFn, Arc<Mutex<Vec<String>>>) {
+        let turns = Arc::new(Mutex::new(Vec::new()));
+        let f: WakeFn = {
+            let turns = turns.clone();
+            Arc::new(move |w: Wake| {
+                set_wake_result(&w.watch_id, None, true);
+                turns.lock().unwrap().push(w.text);
+            })
+        };
+        (WakeTarget::new("bot", "Fake Mail", None, None), f, turns)
+    }
+
+    #[tokio::test]
+    async fn polled_event_with_no_subscription_wakes_the_chat_once() {
+        let (target, f, turns) = recording_wake();
+        // Two events in one batch: no subscription row anywhere, one wake (1/min gate).
+        let events = vec![json!({ "eventId": "p1", "data": { "message": "new mail" } }), json!({ "eventId": "p2", "data": { "message": "more mail" } })];
+        let id = spawn_watch_with("wake-poll-user", "conn", "email.received", json!({}), "sess", once(events, false), noop_sink(), Some((target, f)));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let view = watches().lock().unwrap()[&id].view();
+        assert_eq!(view["eventCount"], 2);
+        assert!(view["lastWokeAt"].is_string(), "the watch records the wake");
+        let turns = turns.lock().unwrap();
+        assert_eq!(turns.len(), 1, "one turn in the watched chat");
+        assert!(turns[0].contains("Event email.received from Fake Mail: new mail"));
+        drop(turns);
+        assert!(stop_watch("wake-poll-user", &id).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_replayed_event_id_does_not_wake_twice() {
+        let (target, f, turns) = recording_wake();
+        let id = spawn_watch_with("wake-dup-user", "conn", "email.received", json!({}), "sess", once(vec![json!({ "eventId": "same" })], false), noop_sink(), Some((target, f)));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let dup = json!({ "eventId": "same" });
+        {
+            // Open the 1/min gate again, then replay the same id.
+            let w = watches().lock().unwrap();
+            *w[&id].wake.as_ref().unwrap().last_wake.lock().unwrap() = None;
+        }
+        assert!(poll_wake(&id, "wake-dup-user", &dup, "x").is_none());
+        assert_eq!(turns.lock().unwrap().len(), 1);
+        assert!(stop_watch("wake-dup-user", &id).is_some());
+    }
+
+    #[tokio::test]
+    async fn truncated_batch_adds_the_missed_events_line_once() {
+        let id = spawn_watch("trunc-user", "conn", "log.line", json!({}), "s", once(vec![json!({ "data": { "line": "a" } }), json!({ "data": { "line": "b" } })], true), noop_sink());
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let lines = lines_after(&watches().lock().unwrap()[&id].lines, 0);
+        let texts: Vec<&str> = lines["lines"].as_array().unwrap().iter().map(|l| l["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, vec!["Some events were missed", "a", "b"]);
+        assert!(stop_watch("trunc-user", &id).is_some());
+    }
+
+    #[tokio::test]
+    async fn oversize_payload_shows_a_visible_note_and_is_counted() {
+        let big = json!({ "eventId": "big", "data": { "blob": "x".repeat(70_000) } });
+        let id = spawn_watch("big-user", "conn", "log.line", json!({}), "s", once(vec![big], false), noop_sink());
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let (view, lines) = {
+            let w = watches().lock().unwrap();
+            (w[&id].view(), lines_after(&w[&id].lines, 0))
+        };
+        assert_eq!(lines["lines"][0]["text"], "event too large (69 KB), data dropped");
+        assert_eq!(view["tooLargeCount"], 1);
+        assert!(stop_watch("big-user", &id).is_some());
     }
 
     #[tokio::test]

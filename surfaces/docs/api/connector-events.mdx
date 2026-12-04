@@ -207,6 +207,10 @@ Event names must match the subscribed name, IDs must match the signed `webhook-i
 
 The connector list also includes `archivedSubscriptions: [{id, name}]` for up to 20 stopped subscriptions with run history. Read-only run history and event payloads remain owner-scoped after the transport subscription is removed.
 
+### Poll watches
+
+A poll watch (`POST /api/v1/mcp/watches`, default delivery) now wakes its chat the same way a webhook watch does, at most one turn per minute, even when no subscription exists for the event; a replayed event id never wakes it twice. When the server reports `truncated: true`, the watch shows "Some events were missed", and an event whose data is over 64 KB shows "event too large (N KB), data dropped" and is counted as `tooLargeCount` instead of disappearing silently. The optional `maxAgeMs` field on the request is passed to the server's `events/poll` as given.
+
 ### Cursor recovery
 
 The last durably accepted incoming cursor is persisted and supplied on refresh. A server response with `truncated: true` records that history was unavailable; data not provided by the source cannot be reconstructed. Transport retry remains a separate 24-hour cloud queue.
