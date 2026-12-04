@@ -323,6 +323,9 @@ internal fun Composer(
     onTemplates: (() -> Unit)? = null,
     /** Fires when the field goes empty to non-empty and back (the Bots home gallery opens when typing starts). */
     onTyping: ((Boolean) -> Unit)? = null,
+    /** A host with its own "To:" row (Bots home) owns the runtime target: picks set it there and no chip is drawn here. */
+    hostRuntimeTarget: Pair<String, String>? = null,
+    onHostRuntimeTarget: ((Pair<String, String>?) -> Unit)? = null,
     /** Attachment id to upload state (missing = pending). Callers without a ChatViewModel leave the defaults: plain thumbnails. */
     attachmentUploads: Map<String, com.allternit.feature.chat.AttachmentUploadState> = emptyMap(),
     /** A picture or file was attached: start its upload now (ChatViewModel.stageAttachment). */
@@ -390,7 +393,9 @@ internal fun Composer(
     val pills = remember { PillLayout() }
 
     // Contract E: the sticky "To: <runtime>" target; sends go to that runtime until the chip's X clears it.
-    var runtimeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var localRuntimeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val runtimeTarget = if (onHostRuntimeTarget != null) hostRuntimeTarget else localRuntimeTarget
+    fun setRuntimeTarget(v: Pair<String, String>?) { if (onHostRuntimeTarget != null) onHostRuntimeTarget(v) else localRuntimeTarget = v }
     // A runtime send is text only: attach is off while the chip is set, and files already attached block send
     // (never dropped silently) until they are removed or the chip is cleared. Artifacts are text lines, so they pass.
     val runtimeFilesBlocked = runtimeTarget != null && attachments.any { it.kind != "artifact" }
@@ -517,7 +522,7 @@ internal fun Composer(
         val range = atQuery?.second
         val mention = item.mention()
         if (item.tab == AtTab.Runtimes) {
-            runtimeTarget = item.id to item.name
+            setRuntimeTarget(item.id to item.name)
             if (range != null) {
                 val t = fieldValue.text
                 onEditorChange(TextFieldValue(t.removeRange(range.start, range.end.coerceAtMost(t.length)), TextRange(range.start)))
@@ -645,7 +650,7 @@ internal fun Composer(
             Row(Modifier.padding(bottom = 6.dp)) { PhoneArmedChip(onClear = onClearPhone) }
         }
         runtimeTarget?.let { (_, name) ->
-            Row(Modifier.padding(bottom = 6.dp)) { RuntimeTargetChip(name, onClear = { runtimeTarget = null }) }
+            if (onHostRuntimeTarget == null) Row(Modifier.padding(bottom = 6.dp)) { RuntimeTargetChip(name, onClear = { setRuntimeTarget(null) }) }
             if (runtimeFilesBlocked) {
                 Text(RUNTIME_TEXT_ONLY_HINT, color = AllternitTheme.colors.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp).testTag("composerRuntimeTextOnly"))
             }
