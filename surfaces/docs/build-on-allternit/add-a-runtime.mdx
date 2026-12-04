@@ -85,6 +85,15 @@ A brain fits when `brains` is `"any"` or the brain's provider is in the list. Th
 
 `acp` and `stream-json` runtimes also need a `CLI_ADAPTERS` key for their `tool` in `cmd/gizzi-code/src/runtime/drivers/local-cli-driver.ts`. Prefer ACP when the CLI has it: you get live steps and the broker with no CLI-specific code.
 
+### Forking a session
+
+An ACP client can fork a session with `unstable_forkSession`. Gizzi returns the new session id as soon as the fork is loaded. It does not replay the earlier messages, so the fork stays fast however long the parent session is.
+
+To get the history sent as session updates, opt in in one of two ways:
+
+- Per request: set `_meta["allternit.dev/replay"]` to `true` on the fork request.
+- Per process: start gizzi with `GIZZI_ACP_FORK_REPLAY=1`.
+
 ## 2. Pick the system layer
 
 `systemLayer.via` says how Allternit adds its layer. The driver only ever appends; the vendor's own prompt stays.

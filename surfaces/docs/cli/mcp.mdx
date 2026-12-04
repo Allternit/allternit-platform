@@ -75,6 +75,9 @@ The line appears for tool calls Gizzi Code makes itself. A CLI brain calls its o
 | `gizzi mcp auth list` | `ls` | List OAuth-capable servers and their auth status |
 | `gizzi mcp logout [name]` | — | Remove stored OAuth credentials for a server |
 | `gizzi mcp debug <name>` | — | Debug OAuth connectivity for a remote MCP server |
+| `gizzi driver mcp` | `allternit-driver mcp` | Run a stdio MCP server that lets another agent drive this Mac. See [Use it as an MCP server](/tools/allternit-driver#use-it-as-an-mcp-server) |
+
+`gizzi driver mcp` is not a server you add. It is a server other agents start: agy, Claude Code or Codex run it over stdio to use this computer through Allternit. Sign in first with `gizzi login`. Setup lines for each agent are in [Use it as an MCP server](/tools/allternit-driver#use-it-as-an-mcp-server).
 
 ## Listing servers
 
