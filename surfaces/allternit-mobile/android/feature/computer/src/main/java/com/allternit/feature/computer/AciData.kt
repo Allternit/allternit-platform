@@ -34,6 +34,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -84,6 +85,12 @@ object AciNav {
     }
     /** A computer, run pair from an `aci.attention` push (`/computers/<id>?run=<run_id>`): the Agent tab opens that run's screen. */
     var pendingRun: Pair<String, String>? by mutableStateOf(null)
+    /** An agent tile the Computers pane should scroll to (a chat line's Open; iOS `ACINavStore.focusRunId`). The shell switches to ACI. */
+    var focusRunId: String? by mutableStateOf(null)
+    fun focusAgent(runId: String) {
+        tab = AciTab.Computers
+        focusRunId = runId
+    }
     fun openRun(computerId: String, runId: String) {
         pendingRun = computerId to runId
         tab = AciTab.Agent
@@ -581,9 +588,23 @@ class AciAgentClient(private val backend: ChatBackend) {
     }
 
     /** `POST /api/aci/handoff/:approval_id/approve`; `scope = "run"` is "Allow for this run", null is once. */
-    suspend fun approveHandoff(approvalId: String, scope: String? = null, target: String? = null): Boolean {
+    suspend fun approveHandoff(approvalId: String, scope: String? = null, target: String? = null): Boolean =
+        approveHandoffResult(approvalId, scope, target).ok
+
+    /**
+     * The same call, with the server's answer (B3): `note` is set when it approved once although "task" was asked, and a 403
+     * (`forbidden_caller` / `person_required`) means only the signed-in app may approve (iOS `ACIApproveError.needsSignedInApp`).
+     */
+    suspend fun approveHandoffResult(approvalId: String, scope: String? = null, target: String? = null): AciApproveResult {
         val body = if (scope != null) buildJsonObject { put("scope", scope) }.toString() else null
-        return backend.runtimeJson("POST", "/api/aci/handoff/" + Uri.encode(approvalId) + "/approve", body, target) is RuntimeCall.Ok
+        return when (val r = backend.runtimeJson("POST", "/api/aci/handoff/" + Uri.encode(approvalId) + "/approve", body, target)) {
+            is RuntimeCall.Ok -> {
+                val o = r.body as? JsonObject
+                AciApproveResult(true, o?.str("scope"), o?.str("note")?.takeIf { it.isNotEmpty() })
+            }
+            is RuntimeCall.Http -> AciApproveResult(false, needsSignedInApp = r.status == 403)
+            else -> AciApproveResult(false)
+        }
     }
 
     suspend fun denyHandoff(approvalId: String, target: String? = null): Boolean =
@@ -679,6 +700,15 @@ class AciAgentClient(private val backend: ChatBackend) {
     }
 }
 
+/** The answer to an approve call (iOS `ACIApproveResult`). */
+data class AciApproveResult(val ok: Boolean, val scope: String? = null, val note: String? = null, val needsSignedInApp: Boolean = false) {
+    /** The sentence to show the person, or null when nothing needs saying. */
+    val message: String? get() = if (needsSignedInApp) "Approve from your signed-in app." else note
+}
+
+/** One line of a batch approval; [labelSource] is "screen" (read from the screen, shown and never obeyed). */
+data class AciApprovalItem(val label: String, val actionHash: String = "", val labelSource: String = "screen")
+
 /** Who is acting on a `computer.action` (the bot's name, avatar and colour). */
 data class AciActor(val agentId: String?, val name: String?, val avatarUrl: String?, val color: String?)
 
@@ -698,6 +728,11 @@ sealed interface AciComputerEvent {
     data class ConfirmationRequired(
         override val runId: String?, val computerId: String?, val approvalId: String, val kind: String,
         val credentialName: String?, val credentialDomain: String?, val message: String?,
+        /** Batch card (B3): one approval for a group of the same action. [title] is the server's own sentence. */
+        val isBatch: Boolean = false, val count: Int? = null, val title: String? = null,
+        val items: List<AciApprovalItem> = emptyList(), val actionClass: String? = null,
+        /** "For this task" shows only when the server says it is offered (never for delete, payment or signing). */
+        val taskGrantOffered: Boolean = false,
     ) : AciComputerEvent {
         val isCredential: Boolean get() = kind == "credential" && credentialName != null
     }
@@ -728,7 +763,12 @@ sealed interface AciComputerEvent {
                 "computer.confirmation_required" -> {
                     val cred = d["credential"] as? JsonObject
                     ConfirmationRequired(runId, d.str("computer_id"), d.str("approval_id") ?: return null, d.str("kind") ?: "action",
-                        cred?.str("name"), cred?.str("domain"), d.str("message"))
+                        cred?.str("name"), cred?.str("domain"), d.str("message"),
+                        isBatch = d.str("kind") == "batch", count = num(d, "count")?.toInt(), title = d.str("title"),
+                        items = (d["items"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { o ->
+                            o.str("label")?.takeIf { it.isNotEmpty() }?.let { AciApprovalItem(it, o.str("action_hash").orEmpty(), o.str("label_source") ?: "screen") }
+                        },
+                        actionClass = d.str("action_class"), taskGrantOffered = (d["task_grant_offered"] as? JsonPrimitive)?.booleanOrNull ?: false)
                 }
                 "computer.human_requested" -> HumanRequested(runId, d.str("reason") ?: d.str("message") ?: "", d.str("secret").let { !it.isNullOrEmpty() && it != "false" },
                     d.str("kind"), (d["steps"] as? JsonArray).orEmpty().mapNotNull { st ->

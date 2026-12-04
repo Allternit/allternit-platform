@@ -69,7 +69,10 @@ class AllternitMessagingService : FirebaseMessagingService() {
             PushNotifications.ACI_APPROVAL -> {
                 val name = data["credential_name"] ?: data["credential"]?.takeIf { !it.startsWith("{") }
                 val domain = data["credential_domain"]
-                ("Your bot needs you") to (data["message"] ?: if (name != null && domain != null) "Fill your $name login on $domain?" else "Approve what it wants to do.")
+                // A batch approval (B3, approval_kind "batch" + count) reads like an action: the server's title is the message.
+                val batch = data["approval_kind"] == "batch"
+                if (batch) out["title"] = "Your bot needs you"
+                ("Your bot needs you") to (data["message"] ?: (if (batch) data["title"] else null) ?: if (name != null && domain != null) "Fill your $name login on $domain?" else "Approve what it wants to do.")
             }
             PushNotifications.ACI_HUMAN -> "Your bot needs you" to (data["reason"] ?: "It needs you to do a step.")
             else -> (data["domain"]?.let { "$it blocked your bot" } ?: "A site blocked your bot") to "Open Allternit to continue, stop or re-run."

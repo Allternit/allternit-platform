@@ -35,6 +35,8 @@ class AciApproveConfirmActivity : Activity() {
                 val r = AciPushCalls.post(app, path, null, data["runtimeId"] ?: data["computer_id"])
                 when {
                     r is RuntimeCall.Ok || (r is RuntimeCall.Http && (r.status == 404 || r.status == 409)) -> PushNotifications.cancel(app, tag)
+                    r is RuntimeCall.Http && r.status == 403 && (r.code == "forbidden_caller" || r.code == "person_required") ->
+                        PushNotifications.followUp(app, "Approve from your signed-in app.", title, data)
                     r is RuntimeCall.Http && (r.status == 401 || r.status == 403) ->
                         PushNotifications.followUp(app, "Open Allternit to sign in, then try again.", title, data)
                     else -> PushNotifications.followUp(app, "That didn't go through. Open Allternit to approve it.", title, data)
