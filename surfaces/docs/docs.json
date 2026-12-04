@@ -888,6 +888,7 @@
                   "api/agent-operations",
                   "api/agent-runtimes",
                   "api/runtimes",
+                  "api/runtime-sessions",
                   "api/agent-workspaces",
                   "api/agent-preferences",
                   "api/subagent-types",

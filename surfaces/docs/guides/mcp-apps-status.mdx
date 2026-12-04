@@ -29,6 +29,10 @@ MCP tools are documented in the [MCP guide](/tools/mcp). **MCP Apps** is the ope
 
 Checked against Excalidraw's public MCP server (`https://mcp.excalidraw.com/mcp`, no sign-in): its diagram View renders inline and full screen, its export button asks before running the app-only `export_to_excalidraw` tool, and its menu links ask before opening. Apps that need sign-in (Asana, Figma and the rest) use the same path once connected; they have not been checked with a live account yet.
 
+## Runtime cards (next release)
+
+Runtimes are MCP apps too. A runtime session is one live card in the chat, served as the View `ui://allternit/runtime-card.v1.html` by the `mcp/runtimes` server and by Allternit's own built-in `allternit-runtimes` connector. In Allternit's own apps the card runs without a per-call prompt for its owner; from other MCP clients the `runtimes:act` scope and an approval in **Ready for you** apply. Not live yet. See [Runtimes as MCP apps](/guides/runtime-views).
+
 ## For developers: showing a vendor's View outside chat
 
 An app's page can render a vendor's own View for a tool with the component and helper in `allternit-ai`:

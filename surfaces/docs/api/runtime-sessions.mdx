@@ -1,0 +1,103 @@
+---
+title: "Runtime sessions API"
+description: "Start, bring back, send to, stop and stream a runtime session, the live card behind Claude Code, Codex and the other runtimes in a chat. Available in the next release."
+---
+
+<Note>
+Available in the next release. These routes are not live yet.
+</Note>
+
+A runtime session is one live card for one runtime, bound to a host chat. It is never ended: stopping a turn makes it `idle`, and it can be brought back. For the user side, see [Runtimes as MCP apps](/guides/runtime-views). The runtime list and its fields are in [Runtimes API](/api/runtimes).
+
+All routes are under `/api/v1`, need the signed-in owner, and run on the owner's computer through the runtime relay. A card is visible only to the user who made it. Outside OAuth clients (Claude, ChatGPT) must use the [`mcp/runtimes` MCP server](/api/mcp-servers#runtimes-mcp-server); these routes refuse their tokens.
+
+## Routes
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/runtime-sessions` | Start a session, or bring back the host's session on that runtime. Returns `{ session, resumed }`. |
+| GET | `/runtime-sessions?host=ID` | Every card of a chat, newest first. |
+| GET | `/runtime-sessions/:id` | One session. |
+| PATCH | `/runtime-sessions/:id` | `{ "look": "terminal" }` or `"desktop"`. |
+| POST | `/runtime-sessions/:id/send` | `{ "text" }`. Returns `202` with `{ session, userMessageId }`. |
+| POST | `/runtime-sessions/:id/stop` | Stops the turn. The session goes `idle`. |
+| GET | `/runtime-sessions/:id/events` | Long poll. |
+| GET | `/runtime-sessions/:id/stream` | Server-sent events, same payloads. |
+| POST | `/runtime-sessions/:id/terminal` | `{ cols, rows }`. Attaches the real CLI in a terminal; returns `{ terminalId }`. |
+| DELETE | `/runtime-sessions/:id/terminal` | Detaches. |
+
+### Start
+
+```json
+{ "runtimeId": "claude", "host": { "sessionId": "ses_host", "kind": "chat" }, "cwd": "~/project" }
+```
+
+`host.kind` is `chat`, `bot_thread`, `project_thread` or `code`. Optional `driver: "terminal"` with a `terminalId` runs the CLI in an existing terminal; this is what `/` in Code › Terminal uses.
+
+### Session
+
+```json
+{
+  "id": "rs_01JEXAMPLE", "runtimeId": "claude", "name": "Claude Code",
+  "host": { "sessionId": "ses_host", "kind": "chat" },
+  "state": "idle", "connect": null,
+  "driver": "headless", "terminalId": null,
+  "resumable": true, "resume": "native", "vendorSessionId": "9f2c",
+  "look": "terminal", "looks": ["terminal", "desktop"],
+  "banner": { "version": "2.1.4", "model": "Opus 5.5", "plan": "Claude Pro", "cwd": "~/allternit" },
+  "seq": 118, "anchorSeq": 3
+}
+```
+
+- `state`: `connect`, `starting`, `live`, `idle` or `failed`. There is no end state.
+- `driver`: `headless` (one turn at a time) or `terminal` (the real CLI in a terminal).
+- `resume`: `native`, `acp_load` or `none`. With `none`, picking the card up starts a new vendor session in the same card.
+
+A runtime that cannot start answers `200` with `state: "connect"`, not an HTTP error:
+
+```json
+{ "state": "connect",
+  "connect": { "reason": "not_installed", "message": "Claude Code is not installed on this computer.",
+               "action": { "kind": "install", "url": "https://…" } } }
+```
+
+`reason` is `not_installed`, `not_signed_in`, `no_computer`, `launch_only`, `refused` or `approval_pending`. `action.kind` is `install`, `sign_in`, `connect_computer`, `launch` or `none`. With no reachable computer the reason is `no_computer`; there is no cloud route for sessions yet.
+
+### Send
+
+`send` stores your text in the host chat as an ordinary user message and returns its id as `userMessageId`. A client may show the bubble at once and replace it with the stored message by that id, so a reload never shows it twice. Text only; there is no file field.
+
+With no terminal attached, `send` runs a headless turn. With a terminal attached, it types into the terminal. `stop` sends Ctrl-C when a terminal is attached.
+
+## Events
+
+`GET /runtime-sessions/:id/events?after=SEQ&wait=25` long-polls (`sinceSeq` and `waitMs` are accepted too; default 25 seconds, at most 55). Add `screenRev` to be answered at once when the screen changes.
+
+```json
+{ "seq": 121, "state": "live", "driver": "headless", "terminalId": null,
+  "items": [
+    { "seq": 119, "kind": "user", "text": "fix the bot header" },
+    { "seq": 120, "kind": "step", "tool": "Read", "arg": "src/Header.tsx", "result": "142 lines", "status": "done" },
+    { "seq": 121, "kind": "text", "text": "Done.", "final": true }
+  ],
+  "screen": null }
+```
+
+`seq` goes up on every item and on every state change. With `driver: "terminal"`, `screen` is `{ "rows": [], "cols": 100, "cursor": [row, col], "styled": false }`: plain-text rows of what the terminal shows now. `items` holds what was recorded before the attach.
+
+## Terminal attach
+
+`POST …/terminal` starts the real CLI in a terminal, using the runtime's `terminal.resume` command and the vendor session id. The card then shows the real screen. `DELETE …/terminal` detaches: the session goes `idle`, stays resumable, and the last screen is kept as one `terminal_excerpt` item. The terminal routes themselves are in [Terminal API](/api/terminal).
+
+Open in terminal from a card uses the link `allternit://code/terminal/TERMINAL_ID?rs=SESSION_ID`.
+
+## Anchors
+
+Starting or bringing back a card writes an anchor: one `runtime_card` part in the host chat, `{ "type": "runtime_card", "runtimeSessionId": "rs_…", "anchoredAt": "…" }`. Bringing a card back moves its anchor to the end and raises `anchorSeq`; the earlier anchor draws collapsed. `GET /agent-sessions/:id/messages` returns each anchor as a part on a message with the stable id `runtime-card:RUNTIME_SESSION_ID:ANCHOR_SEQ`. Clients read parts, never session metadata.
+
+## Related
+
+- [Runtimes as MCP apps](/guides/runtime-views)
+- [Runtimes API](/api/runtimes)
+- [Terminal API](/api/terminal)
+- [MCP servers](/api/mcp-servers#runtimes-mcp-server)

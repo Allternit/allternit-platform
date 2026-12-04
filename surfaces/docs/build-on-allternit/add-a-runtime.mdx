@@ -61,7 +61,7 @@ File: `cmd/gizzi-code/src/runtime/providers/discovery/cli-catalog.json`, array `
 | `more` | yes | `true` puts it under **More** in pickers. |
 | `status` | no | `{label, tone}`, `tone` is `warn` or `info`. Shown as a note, for example `{"label": "API key or Enterprise only", "tone": "warn"}` on Gemini CLI. |
 | `systemLayer` | yes | `{via}`: how the Allternit layer is added. See [System layer](#2-pick-the-system-layer). |
-| `look` | yes | `{pack?, default, terminal?, desktop?}`: the Runtime view. See [Look tokens](#3-add-look-tokens). |
+| `look` | yes | `{pack?, default, terminal?, desktop?}`: the runtime card. See [Look tokens](#3-add-look-tokens). |
 | `liveUi` | no | `{argv, port, health, label}`: the runtime's own web app. See [Live web app](#4-optional-a-live-web-app). |
 | `legacy` | no | `{harness?, uhp?}`: old ids that map to this runtime when the server fills in an old bot record. |
 | `docs` | no | The vendor's docs URL. |
@@ -99,9 +99,21 @@ A brain fits when `brains` is `"any"` or the brain's provider is in the list. Th
 
 See [System layers](/concepts/system-layers) for how each one is applied and which runtimes are brokered. If your runtime has no permission channel, say so in its docs: it runs under its own permissions and Allternit can't stop a tool call.
 
+### Card fields (next release)
+
+Every entry also carries the fields the runtime card reads (see [Runtimes API](/api/runtimes)): `connect` (`kind`, and for `launch` or `channel` the URLs or chat app), `terminal` (`argv` and `resume` with `{id}`), `desktopApp` (`has`, `name`, `platforms`, `source`, `checked`) and `look.sample`. The checker (`script/check-runtime-registry.ts`) enforces:
+
+1. Every runtime has `connect.kind`. `launch` needs at least one launch URL; `channel` needs `channel.via`.
+2. `adapter.kind: "unsupported"` requires `connect.kind` of `launch`, `channel` or `none`, and the reverse.
+3. A runtime with a `tool` has `terminal.argv`. `terminal.resume`, when set, contains `{id}`.
+4. `look.desktop` needs `desktopApp.has` true with `source` and `checked`, or `liveUi`.
+5. `desktopApp.has` true without `look.desktop` is an error unless `desktopApp.note` starts with "no look:". `"unverified"` never has a desktop look.
+6. No banner string holds a fixed version, model, plan or folder; use `{version}`, `{model}`, `{plan}`, `{cwd}`, and give `look.sample` all four.
+7. `look.default` has tokens, except for `allternit` and for launch or channel entries with no screenshot, which use `"launch"`.
+
 ## 3. Add look tokens
 
-The Runtime view is drawn from data, so the web renderer and the native `RuntimeLookView` on iPhone and Android draw the same thing. A token set:
+The runtime card is drawn from data, so the web renderer and the native `RuntimeLookView` on iPhone and Android draw the same thing. A token set:
 
 ```json
 {
@@ -180,6 +192,7 @@ Full shapes and errors: [Runtimes API](/api/runtimes).
 ## Related
 
 - [The agent model](/concepts/agent-model)
-- [Runtime views](/guides/runtime-views)
+- [Runtimes as MCP apps](/guides/runtime-views)
+- [Runtime sessions API](/api/runtime-sessions)
 - [gizzi runtime](/cli/runtime)
 - [Conformance checklist](/build-on-allternit/conformance-checklist)

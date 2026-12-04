@@ -2035,10 +2035,13 @@
     {
       "source": "allternit/surfaces/docs",
       "target": "allternit/cmd/gizzi-code/src/runtime/providers/discovery/cli-catalog.json",
-      "kind": "documents the runtime registry, runtimes API and system layers",
+      "kind": "documents the runtime registry (catalog fields connect, terminal, desktopApp), runtimes API, runtime sessions and system layers",
       "evidence": [
         "allternit/surfaces/docs/cli/runtime.mdx",
         "allternit/surfaces/docs/api/runtimes.mdx",
+        "allternit/surfaces/docs/api/runtime-sessions.mdx",
+        "allternit/surfaces/docs/guides/runtime-views.mdx",
+        "allternit/surfaces/docs/build-on-allternit/add-a-runtime.mdx",
         "allternit/surfaces/docs/concepts/system-layers.mdx"
       ]
     },
