@@ -13,6 +13,8 @@
 //! 1. contract validation (member exists, enabled on this target, input matches
 //!    the member schema; the batch rule: a call after a failed or unresolved
 //!    call of the same turn answers with the contract's halt text),
+//!    then the breaker (`computer_breaker`: `409` `run_stopped` for a stopped
+//!    run, `breaker_paused` while the owner, computer or run is paused),
 //! 2. control lease (`423` when someone else holds control; this-device needs
 //!    its owner to have taken control),
 //! 3. declarative policy (deny = `403`), then risk and approval (`409
@@ -450,6 +452,11 @@ pub struct ToolsetRequest {
     /// `computer_safety::resolve_project_scope`).
     #[serde(default)]
     pub project_id: Option<String>,
+    /// The chat session the run belongs to, for the Agents wall's "this
+    /// chat" filter (`computer_agents`). Display only: stored on the run row
+    /// only when it is one of the caller's own sessions; never an authority.
+    #[serde(default)]
+    pub session_id: Option<String>,
     /// The run this run re-runs (a blocked cloud run started again on the
     /// person's Mac, `computer.block_detected` → "Re-run on my Mac"). The
     /// client starts the new run and sends this on its calls; the server
@@ -1943,6 +1950,10 @@ pub fn action_descriptor(computer_id: &str, req: &ToolsetRequest) -> Value {
 pub async fn execute(state: &Arc<AppState>, user: &AuthUser, id: &str, headers: &HeaderMap, req: ToolsetRequest) -> (StatusCode, Value) {
     let run_id = req.run_id.clone();
     let (status, mut body) = execute_unredacted(state, user, id, headers, req).await;
+    // A call held for a person's approval: its run (if it has a row) waits on them.
+    if status == StatusCode::CONFLICT && body.get("error").and_then(Value::as_str) == Some("approval_required") {
+        crate::computer_agents::on_needs_you(state, user, run_id.as_deref()).await;
+    }
     let redactor = crate::authority::secrets::result_redactor(&user.user_id, run_id.as_deref());
     redact_toolset_body(&redactor, &mut body);
     (status, body)
@@ -1988,6 +1999,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         Ok(c) => c,
         Err((status, message)) => return respond(status, error_result("computer_unavailable", message, None)),
     };
+    // 1b. The breaker (computer_breaker), before anything acts: a stopped run
+    // gets `run_stopped`, a paused owner / computer / run `breaker_paused`.
+    if let Some(block) = crate::computer_breaker::gate(state, &user.user_id, req.run_id.as_deref(), Some(&computer.id)).await {
+        return respond(StatusCode::CONFLICT, error_result(block.code(), block.message(), None));
+    }
     let batch_key = req.turn_id.as_deref().map(|t| format!("{}:{}:{}", user.user_id, computer.id, t));
     let index = req.call_index.unwrap_or(0);
     if let Some(key) = &batch_key {
@@ -2278,7 +2294,8 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
             _ => crate::computer_v2::execute_v2(state, user, &computer, &target, &req.member, &req.input, &run_id).await,
         };
         emit_action(&computer, req.toolset, &req.member, None, None, req.run_id.as_deref(), &actor, outcome.is_ok());
-        crate::computer_history::record(state, &target, &computer.id, &run_id, &req.member, outcome.is_ok(), &safety.settings, &secrets).await;
+        let frame = crate::computer_history::record(state, &target, &computer.id, &run_id, &req.member, outcome.is_ok(), &safety.settings, &secrets).await;
+        crate::computer_agents::on_step(state, user, &computer, &target, &req, &actor, None, None, outcome.is_ok(), frame).await;
         crate::computer_safety::record_monitor_outcome(state, user, &safety, if outcome.is_ok() { "success" } else { "error" }, "step ran");
         return match outcome {
             Ok(mut result) => {
@@ -2301,7 +2318,9 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     crate::computer_history::start(&computer.id, &run_id, &req.member);
     let outcome = dispatch(&target, req.toolset, spec, &scaled, &map, &screen_key, &run_id, &redactor).await;
     emit_action(&computer, req.toolset, &req.member, point, Some(&map), req.run_id.as_deref(), &actor, outcome.is_ok());
-    crate::computer_history::record(state, &target, &computer.id, &run_id, &req.member, outcome.is_ok(), &safety.settings, &secrets).await;
+    let frame = crate::computer_history::record(state, &target, &computer.id, &run_id, &req.member, outcome.is_ok(), &safety.settings, &secrets).await;
+    let screen = (map.screen.width, map.screen.height);
+    crate::computer_agents::on_step(state, user, &computer, &target, &req, &actor, point, Some(screen), outcome.is_ok(), frame).await;
     crate::computer_safety::record_monitor_outcome(state, user, &safety, if outcome.is_ok() { "success" } else { "error" }, "step ran");
     match outcome {
         Ok((mut content, browser_state)) => {
@@ -2490,6 +2509,11 @@ pub(crate) async fn execute_step(
     input: Value,
     run_id: &str,
 ) -> Result<Value, Fail> {
+    // The breaker first: a subtask loop stops between steps when its run is
+    // stopped or paused (`run_stopped` / `breaker_paused`).
+    if let Some(block) = crate::computer_breaker::gate(state, &user.user_id, Some(run_id), Some(&computer.id)).await {
+        return Err(Fail::coded(block.code(), block.message()));
+    }
     let structured_target = matches!(target, Target::ThisDevice)
         || (matches!(target, Target::Guest { .. }) && crate::guest_driver::guest_driver_available(target).await);
     if !matches!(member, "read_ui" | "act" | "run_batch" | "verify") || !structured_target {
@@ -2512,6 +2536,7 @@ pub(crate) async fn execute_step(
         enable: vec![],
         within_subtask: Some(run_id.to_string()),
         project_id: None,
+        session_id: None,
         agent_id: None,
         agent_name: None,
         step: None,
@@ -2559,9 +2584,11 @@ pub(crate) async fn execute_step(
         Target::Browser { .. } => Err(Fail::from(format!("{member} can't run inside a subtask on the browser toolset"))),
     };
     // The subtask's steps carry the agent its parent call named.
-    emit_action(computer, Toolset::Computer, member, None, None, Some(run_id), &run_actor(run_id), outcome.is_ok());
+    let actor = run_actor(run_id);
+    emit_action(computer, Toolset::Computer, member, None, None, Some(run_id), &actor, outcome.is_ok());
     let secrets: Vec<String> = crate::aci_credentials::CREDENTIALS.screening_secrets(&user.user_id).into_iter().map(|(_, v, _)| v).collect();
-    crate::computer_history::record(state, target, &computer.id, run_id, member, outcome.is_ok(), &safety.settings, &secrets).await;
+    let frame = crate::computer_history::record(state, target, &computer.id, run_id, member, outcome.is_ok(), &safety.settings, &secrets).await;
+    crate::computer_agents::on_step(state, user, computer, target, &req, &actor, None, None, outcome.is_ok(), frame).await;
     crate::computer_safety::record_monitor_outcome(state, user, &safety, if outcome.is_ok() { "success" } else { "error" }, "step ran");
     outcome
 }
@@ -3009,6 +3036,7 @@ mod tests {
             enable: vec![],
             within_subtask: None,
             project_id: None,
+            session_id: None,
             agent_id: None,
             agent_name: None,
             step: None,

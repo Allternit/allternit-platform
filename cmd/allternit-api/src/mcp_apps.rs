@@ -4,7 +4,9 @@
 //!   talk to the connector that produced it; this proxies exactly five
 //!   read/call actions to that connector over streamable HTTP, with the
 //!   caller's own stored credentials, and never for a connector the caller
-//!   does not own.
+//!   does not own. Connector id `allternit-runtimes` is built in: it is
+//!   answered in-process by [`crate::mcp_runtimes::bridge`] for the runtime
+//!   session's owner, with no `mcp_connectors` row.
 //! * `GET|POST /api/mcp/sandbox` — the sandbox proxy document the web client
 //!   loads a `ui://` resource into.
 //! * [`app_frame_for_tool_part`] — the `mcp_app` stream frame the chat bridge
@@ -910,6 +912,16 @@ async fn run_bridge(
         ));
     }
     let forward = parse_forward(&body.action, body.params.as_ref())?;
+    if body.connector_id == crate::mcp_runtimes::CONNECTOR_ID {
+        // Built-in runtimes connector (CONTRACT-mcp-runtimes D-c): answered
+        // in-process for the runtime session's owner; never a mcp_connectors row.
+        let (method, params) = match forward {
+            Forward::List { method, .. } => (method, json!({})),
+            Forward::ToolCall { name, arguments } => ("tools/call", json!({ "name": name, "arguments": arguments })),
+            Forward::ReadResource { uri } => ("resources/read", json!({ "uri": uri })),
+        };
+        return crate::mcp_runtimes::bridge(state, user_id, method, &params).await;
+    }
     let connector = load_connector(state, user_id, &body.connector_id, allow_private)
         .await?
         .ok_or_else(AppsError::not_found_connector)?;

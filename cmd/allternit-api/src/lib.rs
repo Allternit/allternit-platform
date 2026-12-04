@@ -210,6 +210,10 @@ pub mod computer_control;
 pub mod this_device_input;
 pub mod computer_control_lease;
 pub mod computer_toolset;
+/// The Agents wall: one stored row per computer-use run, list, frame, steps, owner-wide events.
+pub mod computer_agents;
+/// The computer-use circuit breaker: stored pause state, trips, stop epoch, run-start limit.
+pub mod computer_breaker;
 pub mod mesh_bridge;
 pub mod computer_routes;
 pub mod factory_peer_proxy;
@@ -358,6 +362,7 @@ pub mod official_mcp;
 pub mod mcp_agents;
 pub mod mcp_vendor_bots;
 pub mod mcp_vendor_cards;
+pub mod mcp_runtimes;
 pub mod vendor_local_connector;
 pub mod twin_persona;
 pub mod vendor_tickets;
@@ -442,6 +447,8 @@ pub mod provider_routes;
 pub mod cli_catalog;
 pub mod picker_catalog;
 pub mod runtime_live;
+pub mod runtime_session_items;
+pub mod runtime_sessions;
 pub mod model_thinking;
 pub mod cli_tools;
 /// The `allternit-brain-runner` program (runs in a person's runner box).
