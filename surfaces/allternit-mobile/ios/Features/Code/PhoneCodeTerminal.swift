@@ -969,6 +969,9 @@ private struct RuntimeSlashSheet: View {
                 }
                 onStarted(entry.name)
                 dismiss()
+            } catch let APIError.httpError(statusCode, body) where statusCode == 409 && (body ?? "").contains("terminal_busy") {
+                // A program other than the shell holds this terminal: say so inline, leave it untouched.
+                message = "Finish or exit the program in this terminal first."
             } catch {
                 message = FriendlyErrorMessage.from(error.localizedDescription)
             }
