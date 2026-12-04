@@ -42,6 +42,7 @@ object ComputerAgentsHub : ComputerSubagentSource {
 
     /** The shared store, for the Computers pane to read and act on. Pair [retain]/[release] with its visibility. */
     fun store(backend: ChatBackend): ComputerAgentsStore {
+        tick // observe: a reset elsewhere recomposes the pane onto the new store
         val key = keyFor(backend)
         if (store != null && storeKey != key) reset()
         val had = store != null
