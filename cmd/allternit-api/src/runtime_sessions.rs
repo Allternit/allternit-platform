@@ -46,18 +46,41 @@
 //!   polls; `GET /runtime-sessions/:id/stream` is the same payloads as SSE.
 //!   Items come from the child session's transcript through
 //!   `runtime_session_items`.
-//!
-//! The terminal driver (step 13) builds on this file.
+//! * **Seq.** The events envelope `seq` counts items AND state changes:
+//!   `seq = itemsSeen + seqMarks.len()`. A change of `state`, `driver`,
+//!   `terminalId` or `connect` (any `with_record` write) adds a mark at the
+//!   item count seen so far, so a stop, a turn ending or an attach/detach
+//!   moves `seq` with no new item, and waiting polls and streams wake at once
+//!   (`wake`). Item `i` (1-based, in the merged list) has seq
+//!   `i + (marks below i)`: an item never changes seq once sent, and every
+//!   later item or change numbers above the last envelope.
+//! * **Terminal driver (step 13).** `POST …/terminal` starts the runtime's CLI
+//!   in a new Allternit terminal (catalog `terminal.argv`, or
+//!   `terminal.resume` with the vendor session id when known) and sets
+//!   `driver: terminal` + `terminalId`; create with `driver: terminal` and a
+//!   `terminalId` types the same command into that existing terminal instead.
+//!   While attached, `send` types into the PTY (text, then Enter), `stop`
+//!   sends Ctrl-C, and events carry `screen`: the pane's visible rows as plain
+//!   text (ANSI stripped, `styled: false`, `cursor: null`; the engine's text
+//!   read has neither). `DELETE …/terminal` saves the last screen as one
+//!   `terminal_excerpt` item (risk 4: turns typed in the terminal live in the
+//!   vendor's session file, not this transcript), closes a terminal this API
+//!   started (a bound terminal is the user's and stays open), and leaves the
+//!   session `idle` and resumable.
 
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{ConnectInfo, Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use allternit_terminal_service::{agent_request, TerminalService};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, OnceLock};
+use tokio::sync::Notify;
 use tracing::warn;
 
 use crate::auth::AuthUser;
@@ -84,6 +107,7 @@ pub fn runtime_sessions_router() -> Router<Arc<AppState>> {
         .route("/runtime-sessions/:id/stop", post(stop))
         .route("/runtime-sessions/:id/events", get(events))
         .route("/runtime-sessions/:id/stream", get(stream))
+        .route("/runtime-sessions/:id/terminal", post(attach).delete(detach))
         .route_layer(axum::middleware::from_fn(refuse_outside_clients))
 }
 
@@ -115,7 +139,9 @@ pub struct CreateBody {
     pub host: HostRef,
     #[serde(default)]
     pub cwd: Option<String>,
-    /// `"terminal"` is accepted and recorded; attach itself is step 13.
+    /// `"terminal"`: open the CLI in a terminal right away: `terminalId`
+    /// binds an existing terminal (the Code terminal "/" list), none starts
+    /// a new one (attach).
     #[serde(default)]
     pub driver: Option<String>,
     #[serde(default)]
@@ -143,6 +169,17 @@ pub struct EventsQuery {
     pub wait_ms: Option<u64>,
     #[serde(default)]
     pub wait: Option<u64>,
+    /// The `screen.revision` the client draws: a different one answers at once.
+    #[serde(default)]
+    pub screen_rev: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct AttachBody {
+    #[serde(default)]
+    pub cols: Option<u16>,
+    #[serde(default)]
+    pub rows: Option<u16>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -279,8 +316,9 @@ fn new_record(owner: &str, entry: &RuntimeEntry, body: &CreateBody, connect: Opt
         "sessionId": null,
         "state": if connect.is_some() { "connect" } else { "idle" },
         "connect": connect,
-        "driver": if body.driver.as_deref() == Some("terminal") { "terminal" } else { "headless" },
-        "terminalId": body.terminal_id,
+        // A terminal driver is set by attach/bind once the terminal runs.
+        "driver": "headless",
+        "terminalId": null,
         "resumable": false,
         "resume": resume_mode(entry),
         "vendorSessionId": null,
@@ -298,10 +336,80 @@ fn new_record(owner: &str, entry: &RuntimeEntry, body: &CreateBody, connect: Opt
 pub(crate) fn public_view(record: &Value) -> Value {
     let mut out = record.clone();
     if let Some(o) = out.as_object_mut() {
-        o.remove("owner");
-        o.remove("lastError");
+        for key in INTERNAL_KEYS {
+            o.remove(key);
+        }
     }
     out
+}
+
+/// Record keys kept server-side (never sent to clients).
+const INTERNAL_KEYS: [&str; 8] =
+    ["owner", "lastError", "itemsSeen", "childSeen", "seqMarks", "excerpts", "terminalOwned", "terminalSize"];
+
+/// Fields whose change a waiting events read must see.
+const WATCHED: [&str; 4] = ["state", "driver", "terminalId", "connect"];
+
+fn seq_of(record: &Value) -> u64 {
+    record["itemsSeen"].as_u64().unwrap_or(0) + record["seqMarks"].as_array().map_or(0, |m| m.len() as u64)
+}
+
+/// Keep `seq` = items seen + state changes (module doc, "Seq"). A change of
+/// a watched field since `before` adds a mark at the item count seen so far.
+/// Returns whether `seq` moved (waiting reads must wake).
+fn settle_seq(before: &Value, record: &mut Value) -> bool {
+    if WATCHED.iter().any(|k| before[*k] != record[*k]) {
+        let seen = record["itemsSeen"].as_u64().unwrap_or(0);
+        if !record["seqMarks"].is_array() {
+            record["seqMarks"] = json!([]);
+        }
+        record["seqMarks"].as_array_mut().expect("array").push(json!(seen));
+    }
+    let seq = seq_of(record);
+    let moved = record["seq"].as_u64() != Some(seq);
+    record["seq"] = json!(seq);
+    moved
+}
+
+/// The items of the card: the child transcript's items with the saved
+/// terminal excerpts in place (each after the child items seen when it was
+/// saved), numbered by the session seq (module doc, "Seq"). Empty when the
+/// engine returned fewer child items than were already seen (a failed read):
+/// numbering a short list would hand out wrong seqs.
+fn merged_items(child: Vec<Value>, record: &Value) -> Vec<Value> {
+    if (child.len() as u64) < record["childSeen"].as_u64().unwrap_or(0) {
+        return Vec::new();
+    }
+    let excerpts = record["excerpts"].as_array().cloned().unwrap_or_default();
+    let mut excerpts = excerpts.into_iter().peekable();
+    let mut out = Vec::new();
+    for (i, item) in child.into_iter().enumerate() {
+        while let Some(e) = excerpts.next_if(|e| e["afterChild"].as_u64().unwrap_or(0) <= i as u64) {
+            out.push(e["item"].clone());
+        }
+        out.push(item);
+    }
+    out.extend(excerpts.map(|e| e["item"].clone()));
+    let marks: Vec<u64> = record["seqMarks"]
+        .as_array()
+        .map(|m| m.iter().filter_map(Value::as_u64).collect())
+        .unwrap_or_default();
+    for (i, item) in out.iter_mut().enumerate() {
+        let position = i as u64 + 1;
+        item["seq"] = json!(position + marks.iter().filter(|m| **m < position).count() as u64);
+    }
+    out
+}
+
+/// Wakes events polls and streams waiting on runtime session `id`.
+fn waker(id: &str) -> Arc<Notify> {
+    static WAKERS: OnceLock<std::sync::Mutex<HashMap<String, Arc<Notify>>>> = OnceLock::new();
+    let mut map = WAKERS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    map.entry(id.to_string()).or_default().clone()
+}
+
+fn wake(id: &str) {
+    waker(id).notify_waiters();
 }
 
 /// Move (or write) the host's anchor for `record`: one `runtime_card` part
@@ -492,9 +600,21 @@ fn with_record<T>(
     id: &str,
     f: impl FnOnce(&mut Map<String, Value>, &mut Value) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
+    with_record_final(db, user, id, f).map(|(out, _)| out)
+}
+
+/// `with_record`, plus the record as stored: `seq` settled after `f`, so a
+/// reply built from it carries the new seq.
+fn with_record_final<T>(
+    db: &DbHandle,
+    user: &str,
+    id: &str,
+    f: impl FnOnce(&mut Map<String, Value>, &mut Value) -> Result<T, Failure>,
+) -> Result<(T, Value), Failure> {
     let not_found = || fail(StatusCode::NOT_FOUND, "runtime_session_not_found", "No such runtime session.");
     let host = host_of(db, id).ok_or_else(not_found)?;
-    let mut out: Option<Result<T, Failure>> = None;
+    let mut out: Option<Result<(T, Value), Failure>> = None;
+    let mut moved = false;
     crate::code_session_status::update_bag(db, &host, |bag| {
         let Some(mut record) = bag.get(BAG_SESSIONS).and_then(|s| s.get(id)).cloned() else {
             out = Some(Err(not_found()));
@@ -506,13 +626,17 @@ fn with_record<T>(
         }
         let before = record.clone();
         let result = f(bag, &mut record);
+        moved = result.is_ok() && settle_seq(&before, &mut record);
         let changed = result.is_ok() && record != before;
         if changed {
             put_record(bag, &record);
         }
-        out = Some(result);
+        out = Some(result.map(|value| (value, record)));
         changed
     });
+    if moved {
+        wake(id);
+    }
     out.unwrap_or_else(|| Err(not_found()))
 }
 
@@ -538,14 +662,16 @@ pub(crate) fn create_or_resume(
     let now = now_iso();
     let mut out: Option<Value> = None;
     let mut anchored: Option<(String, u64)> = None;
+    let mut moved: Option<String> = None;
     crate::code_session_status::update_bag(db, &body.host.session_id, |bag| {
         let existing = sessions_of(bag)
             .into_iter()
             .filter(|r| r["runtimeId"] == entry.id.as_str() && r["owner"].as_str() == Some(user))
             .filter(|r| r["host"]["sessionId"].as_str() == Some(body.host.session_id.as_str()))
             .max_by(|a, b| a["lastActiveAt"].as_str().cmp(&b["lastActiveAt"].as_str()));
-        let (mut record, resumed) = match existing {
+        let (mut record, resumed, before) = match existing {
             Some(mut record) => {
+                let before = record.clone();
                 // Bring back: the refusal is checked again (installed since?).
                 let live = record["state"] == "live";
                 match &connect {
@@ -564,11 +690,17 @@ pub(crate) fn create_or_resume(
                     record["banner"]["cwd"] = json!(cwd);
                 }
                 record["lastActiveAt"] = json!(now);
-                (record, true)
+                (record, true, before)
             }
-            None => (new_record(user, entry, body, connect.clone(), &now), false),
+            None => {
+                let record = new_record(user, entry, body, connect.clone(), &now);
+                (record.clone(), false, record)
+            }
         };
         anchor(bag, &mut record, &now);
+        if settle_seq(&before, &mut record) {
+            moved = record["id"].as_str().map(str::to_string);
+        }
         put_record(bag, &record);
         anchored = Some((record["id"].as_str().unwrap_or_default().to_string(), record["anchorSeq"].as_u64().unwrap_or(0)));
         out = Some(json!({ "session": public_view(&record), "resumed": resumed }));
@@ -576,6 +708,9 @@ pub(crate) fn create_or_resume(
     });
     if let Some((rs_id, seq)) = anchored {
         emit_anchor_sync(&body.host.session_id, &rs_id, &now, seq);
+    }
+    if let Some(rs_id) = moved {
+        wake(&rs_id);
     }
     out.ok_or_else(|| fail(StatusCode::INTERNAL_SERVER_ERROR, "store_failed", "Could not save the runtime session."))
 }
@@ -601,32 +736,33 @@ pub(crate) fn get_one(db: &DbHandle, user: &str, id: &str) -> Result<Value, Fail
 }
 
 pub(crate) fn set_look(db: &DbHandle, user: &str, id: &str, look: &str) -> Result<Value, Failure> {
-    with_record(db, user, id, |_, record| {
+    with_record_final(db, user, id, |_, record| {
         let allowed = record["looks"].as_array().is_some_and(|l| l.iter().any(|v| v == look));
         if !allowed {
             return Err(fail(StatusCode::UNPROCESSABLE_ENTITY, "look_not_available", "This runtime has no such look."));
         }
         record["look"] = json!(look);
-        Ok(json!({ "session": public_view(record) }))
+        Ok(())
     })
+    .map(|(_, record)| json!({ "session": public_view(&record) }))
 }
 
 /// Stop: the turn ends, the session goes idle and stays resumable.
 pub(crate) fn mark_stopped(db: &DbHandle, user: &str, id: &str) -> Result<Value, Failure> {
-    with_record(db, user, id, |_, record| {
+    with_record_final(db, user, id, |_, record| {
         if record["state"] != "connect" {
             record["state"] = json!("idle");
         }
         record["resumable"] = json!(true);
-        record["seq"] = json!(record["seq"].as_u64().unwrap_or(0) + 1);
         record["lastActiveAt"] = json!(now_iso());
-        Ok(json!({ "session": public_view(record) }))
+        Ok(())
     })
+    .map(|(_, record)| json!({ "session": public_view(&record) }))
 }
 
 /// Mark a turn started (state live). Fails while the card needs connecting.
 fn mark_live(db: &DbHandle, user: &str, id: &str) -> Result<Value, Failure> {
-    with_record(db, user, id, |_, record| {
+    with_record_final(db, user, id, |_, record| {
         if record["state"] == "connect" {
             return Err((
                 StatusCode::CONFLICT,
@@ -635,10 +771,10 @@ fn mark_live(db: &DbHandle, user: &str, id: &str) -> Result<Value, Failure> {
         }
         record["state"] = json!("live");
         record["resumable"] = json!(true);
-        record["seq"] = json!(record["seq"].as_u64().unwrap_or(0) + 1);
         record["lastActiveAt"] = json!(now_iso());
-        Ok(record.clone())
+        Ok(())
     })
+    .map(|(_, record)| record)
 }
 
 /// A finished turn: back to idle (unless stop already did), error kept
@@ -648,7 +784,6 @@ fn mark_turn_done(db: &DbHandle, user: &str, id: &str, error: Option<String>, in
         if record["state"] == "live" {
             record["state"] = json!("idle");
         }
-        record["seq"] = json!(record["seq"].as_u64().unwrap_or(0) + 1);
         record["lastActiveAt"] = json!(now_iso());
         record["lastError"] = error.map(Value::from).unwrap_or(Value::Null);
         if let Some(info) = info {
@@ -776,35 +911,364 @@ async fn store_host_message(base: &str, host: &str, text: &str, rs_id: &str) -> 
     message["info"]["id"].as_str().map(str::to_string).ok_or_else(unreachable)
 }
 
-/// `send` up to the turn: checks, the child session, the host user message,
-/// state live. Returns (live record, userMessageId, child session id).
+/// `send` up to the turn. Attached to a terminal: the text is typed into it
+/// (then Enter) and stored in the host transcript. Otherwise: the child
+/// session, the host user message, state live. Returns (record,
+/// userMessageId, the child session id for a headless turn; `None` when the
+/// text went to the terminal).
 pub(crate) async fn send_core(
     db: &DbHandle,
+    terms: &TerminalService,
     user: &str,
     id: &str,
     text: &str,
     base: &str,
     installed: impl Fn(&str) -> bool,
-) -> Result<(Value, String, String), Failure> {
+) -> Result<(Value, String, Option<String>), Failure> {
     if text.trim().is_empty() {
         return Err(fail(StatusCode::BAD_REQUEST, "empty_text", "Nothing to send."));
     }
     let record = get_one(db, user, id)?;
-    if record["driver"] == "terminal" && record["terminalId"].is_string() {
-        // Terminal input while attached lands with the terminal driver (step 13).
-        return Err(fail(StatusCode::NOT_IMPLEMENTED, "terminal_driver_pending", "Sending to an attached terminal is not available yet."));
-    }
     if record["state"] == "connect" {
-        return Err((
-            StatusCode::CONFLICT,
-            json!({ "error": "runtime_needs_connect", "message": record["connect"]["message"], "session": public_view(&record) }),
-        ));
+        return Err(needs_connect(&record));
+    }
+    let host = record["host"]["sessionId"].as_str().unwrap_or_default().to_string();
+    if let Some(tid) = attached(&record).map(str::to_string) {
+        if let Err(err) = type_line(terms, &tid, text).await {
+            if err.1["error"] == "terminal_gone" {
+                let _ = unbind(db, user, id, &tid, None);
+            }
+            return Err(err);
+        }
+        let user_message_id = store_host_message(base, &host, text, id).await?;
+        let (_, touched) = with_record_final(db, user, id, |_, r| {
+            r["lastActiveAt"] = json!(now_iso());
+            Ok(())
+        })?;
+        return Ok((touched, user_message_id, None));
     }
     let child = ensure_child(db, user, &record, base, installed).await?;
-    let host = record["host"]["sessionId"].as_str().unwrap_or_default().to_string();
     let user_message_id = store_host_message(base, &host, text, id).await?;
     let live = mark_live(db, user, id)?;
-    Ok((live, user_message_id, child))
+    Ok((live, user_message_id, Some(child)))
+}
+
+fn needs_connect(record: &Value) -> Failure {
+    (
+        StatusCode::CONFLICT,
+        json!({ "error": "runtime_needs_connect", "message": record["connect"]["message"], "session": public_view(record) }),
+    )
+}
+
+// ─── Terminal driver (step 13) ───────────────────────────────────────────────
+
+const DEFAULT_COLS: u16 = 100;
+const DEFAULT_ROWS: u16 = 30;
+/// Rows read from a terminal whose size this API did not set (a bound one):
+/// the engine returns at most its visible rows.
+const UNKNOWN_SIZE_ROWS: u16 = 120;
+
+/// The terminal the session is attached to, if any.
+fn attached(record: &Value) -> Option<&str> {
+    if record["driver"] == "terminal" {
+        record["terminalId"].as_str()
+    } else {
+        None
+    }
+}
+
+/// The command that opens this runtime's CLI: catalog `terminal.resume` with
+/// the vendor session id filled in (`{id}`) when one is known and the runtime
+/// can resume, else catalog `terminal.argv`, else the catalog tool's binary
+/// (plus the known resume argument for Claude Code and Codex, for a catalog
+/// without the `terminal` block).
+pub(crate) fn terminal_argv(entry: &RuntimeEntry, vendor_session: Option<&str>) -> Option<Vec<String>> {
+    let block = entry.extra.get("terminal");
+    let list = |key: &str| -> Option<Vec<String>> {
+        let items: Vec<String> = block?
+            .get(key)?
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        (!items.is_empty()).then_some(items)
+    };
+    let vendor = vendor_session.filter(|v| !v.is_empty() && resume_mode(entry) != "none");
+    if let Some(id) = vendor {
+        if let Some(resume) = list("resume") {
+            return Some(resume.into_iter().map(|a| a.replace("{id}", id)).collect());
+        }
+    }
+    if let Some(argv) = list("argv") {
+        return Some(argv);
+    }
+    let mut argv = vec![crate::cli_catalog::find(entry.tool.as_deref()?)?.bin.to_string()];
+    let resume_arg = match entry.id.as_str() {
+        "claude" => Some("--resume"),
+        "codex" => Some("resume"),
+        _ => None,
+    };
+    if let (Some(arg), Some(id)) = (resume_arg, vendor) {
+        argv.push(arg.to_string());
+        argv.push(id.to_string());
+    }
+    Some(argv)
+}
+
+/// One shell line for `argv` (POSIX single quotes where needed), typed into
+/// a terminal the user already has open.
+fn shell_line(argv: &[String]) -> String {
+    argv.iter()
+        .map(|a| {
+            let plain = !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c));
+            if plain {
+                a.clone()
+            } else {
+                format!("'{}'", a.replace('\'', r"'\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Where the CLI runs: the card's folder when it is a real path (`~/` is
+/// expanded), else the home folder.
+fn terminal_cwd(record: &Value) -> String {
+    let home = dirs::home_dir();
+    let cwd = record["banner"]["cwd"].as_str().unwrap_or_default();
+    let expanded = match (cwd.strip_prefix("~/"), &home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => std::path::PathBuf::from(cwd),
+    };
+    if !cwd.is_empty() && expanded.is_absolute() && expanded.is_dir() {
+        return expanded.to_string_lossy().into_owned();
+    }
+    home.map(|h| h.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into())
+}
+
+fn command_for(record: &Value) -> Result<Vec<String>, Failure> {
+    let entry = crate::cli_catalog::runtime_registry()
+        .get(record["runtimeId"].as_str().unwrap_or_default())
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "runtime_unknown", "No such runtime."))?;
+    terminal_argv(entry, record["vendorSessionId"].as_str()).ok_or_else(|| {
+        fail(StatusCode::UNPROCESSABLE_ENTITY, "no_terminal_command", "This runtime has no terminal command.")
+    })
+}
+
+/// A terminal opens only on a card that can run and has no turn running.
+fn ready_for_terminal(record: &Value) -> Result<(), Failure> {
+    if record["state"] == "connect" {
+        return Err(needs_connect(record));
+    }
+    if record["state"] == "live" {
+        return Err(fail(StatusCode::CONFLICT, "runtime_busy", "A turn is running. Stop it first, then open the terminal."));
+    }
+    Ok(())
+}
+
+/// A terminal service reply that failed, as this API's error.
+fn terminal_failure(r: allternit_terminal_service::Reply) -> Failure {
+    if r.status == 404 {
+        return fail(StatusCode::CONFLICT, "terminal_gone", "The terminal for this session has closed. Open it again.");
+    }
+    (
+        StatusCode::from_u16(r.status).unwrap_or(StatusCode::BAD_GATEWAY),
+        json!({ "error": "terminal_unavailable", "message": r.body.message }),
+    )
+}
+
+/// Type `text` into terminal `tid`, then Enter as its own write, so a TUI
+/// reads the text as typed rather than as one pasted line.
+async fn type_line(terms: &TerminalService, tid: &str, text: &str) -> Result<(), Failure> {
+    for chunk in [text, "\r"] {
+        let r = terms.input(tid, chunk).await;
+        if r.status >= 400 {
+            return Err(terminal_failure(r));
+        }
+    }
+    Ok(())
+}
+
+/// The events `screen` while attached: the pane's visible rows as plain text
+/// (`styled: false`; the engine's text read has no cell styles or cursor, so
+/// `cursor` is null). Null when not attached or the read fails.
+async fn screen_of(terms: &TerminalService, record: &Value) -> Value {
+    let Some(tid) = attached(record) else { return Value::Null };
+    let size = &record["terminalSize"];
+    let rows = size["rows"].as_u64().and_then(|r| u16::try_from(r).ok()).unwrap_or(UNKNOWN_SIZE_ROWS);
+    let Ok(read) = terms.screen(tid, rows).await else { return Value::Null };
+    let widest = || {
+        read["rows"]
+            .as_array()
+            .and_then(|r| r.iter().filter_map(Value::as_str).map(|s| s.chars().count() as u64).max())
+            .unwrap_or(0)
+    };
+    let cols = size["cols"].as_u64().unwrap_or_else(widest);
+    json!({ "rows": read["rows"], "cols": cols, "cursor": null, "styled": false, "revision": read["revision"] })
+}
+
+/// The last screen as one `terminal_excerpt` item (blank rows at both ends
+/// dropped). `None` for an empty or unread screen.
+fn excerpt_item(screen: &Value, tid: &str) -> Option<Value> {
+    let mut rows: Vec<String> = screen["rows"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|r| r.trim_end().to_string())
+        .collect();
+    while rows.last().is_some_and(|r| r.is_empty()) {
+        rows.pop();
+    }
+    let first = rows.iter().position(|r| !r.is_empty())?;
+    let rows = rows.split_off(first);
+    Some(json!({ "kind": "terminal_excerpt", "text": rows.join("\n"), "rows": rows, "terminalId": tid, "at": now_iso() }))
+}
+
+/// Put the terminal driver on the record. `(false, session)` when another
+/// terminal got there first (the record is left as it was).
+fn bind_record(db: &DbHandle, user: &str, id: &str, tid: &str, owned: bool, size: Value) -> Result<(bool, Value), Failure> {
+    with_record_final(db, user, id, |_, r| {
+        if attached(r).is_some_and(|t| t != tid) {
+            return Ok(false);
+        }
+        ready_for_terminal(r)?;
+        r["driver"] = json!("terminal");
+        r["terminalId"] = json!(tid);
+        r["terminalOwned"] = json!(owned);
+        r["terminalSize"] = size;
+        r["state"] = json!("live");
+        r["resumable"] = json!(true);
+        r["lastActiveAt"] = json!(now_iso());
+        Ok(true)
+    })
+    .map(|(bound, record)| (bound, public_view(&record)))
+}
+
+/// Back to headless, while the record is still on `tid`: driver and terminal
+/// cleared, state idle (unless it waits on connect), resumable. `excerpt` is
+/// saved as one item after the child items seen so far.
+fn unbind(db: &DbHandle, user: &str, id: &str, tid: &str, excerpt: Option<Value>) -> Result<Value, Failure> {
+    with_record_final(db, user, id, |_, r| {
+        if r["terminalId"].as_str() != Some(tid) {
+            return Ok(());
+        }
+        if let Some(item) = excerpt {
+            let child_seen = r["childSeen"].as_u64().unwrap_or(0);
+            if !r["excerpts"].is_array() {
+                r["excerpts"] = json!([]);
+            }
+            let list = r["excerpts"].as_array_mut().expect("array");
+            list.push(json!({ "afterChild": child_seen, "item": item }));
+            let count = list.len() as u64;
+            r["itemsSeen"] = json!(child_seen + count);
+        }
+        r["driver"] = json!("headless");
+        r["terminalId"] = Value::Null;
+        if let Some(o) = r.as_object_mut() {
+            o.remove("terminalOwned");
+            o.remove("terminalSize");
+        }
+        if r["state"] != "connect" {
+            r["state"] = json!("idle");
+        }
+        r["resumable"] = json!(true);
+        r["lastActiveAt"] = json!(now_iso());
+        Ok(())
+    })
+    .map(|(_, record)| public_view(&record))
+}
+
+/// `POST …/terminal`: start the runtime's CLI (resuming the vendor session
+/// when known) in a new terminal and attach. Idempotent while attached.
+/// `{ terminalId, session }`.
+pub(crate) async fn attach_terminal(
+    db: &DbHandle,
+    terms: &TerminalService,
+    user: &str,
+    id: &str,
+    cols: u16,
+    rows: u16,
+) -> Result<Value, Failure> {
+    let record = get_one(db, user, id)?;
+    if let Some(tid) = attached(&record) {
+        return Ok(json!({ "terminalId": tid, "session": public_view(&record) }));
+    }
+    ready_for_terminal(&record)?;
+    let argv = command_for(&record)?;
+    let title = record["name"].as_str().unwrap_or("Runtime");
+    let request = agent_request(&argv, &terminal_cwd(&record), title, cols, rows);
+    let tid = terms.create(request, Some(argv)).await.map_err(terminal_failure)?;
+    match bind_record(db, user, id, &tid, true, json!({ "cols": cols, "rows": rows })) {
+        Ok((true, session)) => Ok(json!({ "terminalId": tid, "session": session })),
+        Ok((false, session)) => {
+            // Another attach won: keep that terminal, close this one.
+            terms.close(&tid, true).await;
+            Ok(json!({ "terminalId": session["terminalId"], "session": session }))
+        }
+        Err(err) => {
+            terms.close(&tid, true).await;
+            Err(err)
+        }
+    }
+}
+
+/// Create with `driver: terminal` + `terminalId` (the Code terminal "/"
+/// list): type the CLI command into that terminal and attach to it. The
+/// terminal stays the user's: detach leaves it open.
+pub(crate) async fn bind_terminal(
+    db: &DbHandle,
+    terms: &TerminalService,
+    user: &str,
+    id: &str,
+    tid: &str,
+) -> Result<Value, Failure> {
+    let record = get_one(db, user, id)?;
+    match attached(&record) {
+        Some(t) if t == tid => return Ok(json!({ "terminalId": tid, "session": public_view(&record) })),
+        Some(_) => {
+            return Err(fail(StatusCode::CONFLICT, "terminal_attached", "This session is open in another terminal. Close that one first."))
+        }
+        None => {}
+    }
+    ready_for_terminal(&record)?;
+    let argv = command_for(&record)?;
+    // Nothing is typed into a terminal that is not there.
+    terms.screen(tid, 1).await.map_err(|r| {
+        if r.status == 404 {
+            fail(StatusCode::NOT_FOUND, "terminal_not_found", "No such terminal.")
+        } else {
+            terminal_failure(r)
+        }
+    })?;
+    // A program already holds the terminal: typing would feed it the command.
+    // `None` (engine cannot tell: no pid, no tty, not Unix) is let through.
+    if terms.foreground_busy(tid).await == Some(true) {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "terminal_busy",
+            "Finish or exit the program in this terminal first.",
+        ));
+    }
+    type_line(terms, tid, &shell_line(&argv)).await?;
+    let (_, session) = bind_record(db, user, id, tid, false, Value::Null)?;
+    Ok(json!({ "terminalId": tid, "session": session }))
+}
+
+/// `DELETE …/terminal`: save the last screen as a `terminal_excerpt` item,
+/// close the terminal when this API started it (SIGTERM first), and go back
+/// to idle + resumable. Idempotent when not attached.
+pub(crate) async fn detach_terminal(db: &DbHandle, terms: &TerminalService, user: &str, id: &str) -> Result<Value, Failure> {
+    let record = get_one(db, user, id)?;
+    let Some(tid) = attached(&record).map(str::to_string) else {
+        return Ok(json!({ "session": public_view(&record) }));
+    };
+    let screen = screen_of(terms, &record).await;
+    if record["terminalOwned"] == true {
+        terms.close(&tid, true).await;
+    }
+    let session = unbind(db, user, id, &tid, excerpt_item(&screen, &tid))?;
+    Ok(json!({ "session": session }))
 }
 
 // ─── Events ──────────────────────────────────────────────────────────────────
@@ -827,51 +1291,85 @@ async fn fetch_child_messages(base: &str, child: &str) -> Vec<Value> {
 }
 
 /// One events payload (contract §B): the envelope plus the items after
-/// `since`. Steps still running are always sent again so their result arrives.
-async fn events_snapshot(db: &DbHandle, user: &str, id: &str, since: u64, base: &str) -> Result<Value, Failure> {
+/// `since`. Steps still running are always sent again so their result
+/// arrives. The items that exist are counted on the record first, so a
+/// later state change numbers after them (module doc, "Seq").
+async fn events_snapshot(
+    db: &DbHandle,
+    terms: &TerminalService,
+    user: &str,
+    id: &str,
+    since: u64,
+    base: &str,
+) -> Result<Value, Failure> {
     let record = get_one(db, user, id)?;
-    let items = match record["sessionId"].as_str() {
+    let child = match record["sessionId"].as_str() {
         Some(child) => crate::runtime_session_items::items_from_messages(&fetch_child_messages(base, child).await),
         None => Vec::new(),
     };
-    let seq = items.last().and_then(|i| i["seq"].as_u64()).unwrap_or(0);
-    let items: Vec<Value> = items
+    let count = child.len() as u64;
+    let record = with_record(db, user, id, |_, r| {
+        let child_seen = r["childSeen"].as_u64().unwrap_or(0).max(count);
+        r["childSeen"] = json!(child_seen);
+        let merged = child_seen + r["excerpts"].as_array().map_or(0, |e| e.len() as u64);
+        if merged > r["itemsSeen"].as_u64().unwrap_or(0) {
+            r["itemsSeen"] = json!(merged);
+        }
+        Ok(r.clone())
+    })?;
+    let items: Vec<Value> = merged_items(child, &record)
         .into_iter()
         .filter(|i| i["seq"].as_u64().unwrap_or(0) > since || i["status"] == "running")
         .collect();
     Ok(json!({
-        "seq": seq,
+        "seq": seq_of(&record),
         "state": record["state"],
         "driver": record["driver"],
         "terminalId": record["terminalId"],
         "items": items,
-        "screen": Value::Null,
+        "screen": screen_of(terms, &record).await,
     }))
 }
 
-/// Long poll: answers at once when there is news past `since` (or a step is
-/// running), else waits up to `wait_ms` for new items or a state change.
+/// Long poll: answers at once when there is news past `since` (a new item or
+/// state change, a running step on a first read, or a screen other than
+/// `screen_rev`), else waits up to `wait_ms`. A write to the session wakes it
+/// at once; the engine side (new items, the screen) is read every 500 ms.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn events_poll(
     db: &DbHandle,
+    terms: &TerminalService,
     user: &str,
     id: &str,
     since: u64,
     wait_ms: u64,
     base: &str,
+    screen_rev: Option<u64>,
 ) -> Result<Value, Failure> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(wait_ms.min(WAIT_MAX_MS));
-    let first = events_snapshot(db, user, id, since, base).await?;
+    let wake_on = waker(id);
+    let mut notified = Box::pin(wake_on.notified());
+    let first = events_snapshot(db, terms, user, id, since, base).await?;
     let state_then = first["state"].clone();
+    let screen_then = first["screen"]["revision"].clone();
     let mut current = first;
     loop {
+        let screen_now = &current["screen"]["revision"];
         let news = current["seq"].as_u64().unwrap_or(0) > since
             || current["state"] != state_then
+            || *screen_now != screen_then
+            || screen_rev.is_some_and(|r| !screen_now.is_null() && screen_now.as_u64() != Some(r))
             || current["items"].as_array().is_some_and(|i| !i.is_empty() && since == 0);
-        if news || tokio::time::Instant::now() >= deadline {
+        let now = tokio::time::Instant::now();
+        if news || now >= deadline {
             return Ok(current);
         }
-        tokio::time::sleep(POLL_EVERY).await;
-        current = events_snapshot(db, user, id, since, base).await?;
+        tokio::select! {
+            _ = notified.as_mut() => {}
+            _ = tokio::time::sleep(POLL_EVERY.min(deadline - now)) => {}
+        }
+        notified = Box::pin(wake_on.notified());
+        current = events_snapshot(db, terms, user, id, since, base).await?;
     }
 }
 
@@ -883,11 +1381,12 @@ async fn events(
 ) -> Response {
     let wait_ms = query.wait_ms.or(query.wait.map(|s| s.saturating_mul(1000))).unwrap_or(WAIT_DEFAULT_MS);
     let base = crate::agent_session_routes::gizzi_base();
-    reply(events_poll(&state.db, &user.user_id, &id, query.since_seq.unwrap_or(0), wait_ms, &base).await)
+    let since = query.since_seq.unwrap_or(0);
+    reply(events_poll(&state.db, &state.terminal_sessions, &user.user_id, &id, since, wait_ms, &base, query.screen_rev).await)
 }
 
-/// SSE: the same payloads as `events`, one per change, starting with the
-/// current picture (or what is past `sinceSeq`).
+/// SSE: the same payloads as `events`, one per change (item, state, screen),
+/// starting with the current picture (or what is past `sinceSeq`).
 async fn stream(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
@@ -895,7 +1394,9 @@ async fn stream(
     Query(query): Query<EventsQuery>,
 ) -> Response {
     let base = crate::agent_session_routes::gizzi_base();
-    let first = match events_snapshot(&state.db, &user.user_id, &id, query.since_seq.unwrap_or(0), &base).await {
+    let terms = state.terminal_sessions.clone();
+    let wake_on = waker(&id);
+    let first = match events_snapshot(&state.db, &terms, &user.user_id, &id, query.since_seq.unwrap_or(0), &base).await {
         Ok(first) => first,
         Err(err) => return reply(Err(err)),
     };
@@ -904,16 +1405,23 @@ async fn stream(
     let mut since = query.since_seq.unwrap_or(0);
     let body = async_stream::stream! {
         let mut last_state = first["state"].clone();
+        let mut last_screen = first["screen"]["revision"].clone();
         since = since.max(first["seq"].as_u64().unwrap_or(0));
         yield Ok::<_, std::convert::Infallible>(Event::default().data(first.to_string()));
         loop {
-            tokio::time::sleep(POLL_EVERY).await;
-            let Ok(next) = events_snapshot(&db, &user_id, &id, since, &base).await else { break };
+            let notified = wake_on.notified();
+            tokio::select! {
+                _ = notified => {}
+                _ = tokio::time::sleep(POLL_EVERY) => {}
+            }
+            let Ok(next) = events_snapshot(&db, &terms, &user_id, &id, since, &base).await else { break };
             let seq = next["seq"].as_u64().unwrap_or(0);
             let running = next["items"].as_array().is_some_and(|i| i.iter().any(|x| x["status"] == "running"));
-            if seq > since || next["state"] != last_state || running {
+            let screen = next["screen"]["revision"].clone();
+            if seq > since || next["state"] != last_state || screen != last_screen || running {
                 since = since.max(seq);
                 last_state = next["state"].clone();
+                last_screen = screen;
                 yield Ok(Event::default().data(next.to_string()));
             }
         }
@@ -926,8 +1434,18 @@ async fn stream(
 async fn create(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    peer: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
     Json(body): Json<CreateBody>,
 ) -> Response {
+    let wants_terminal = body.driver.as_deref() == Some("terminal");
+    if wants_terminal {
+        // Start anywhere safety switch (D6): off refuses a terminal another device asks for.
+        if let Some(refused) = crate::session_start_routes::refuse_if_off(&headers, peer.map(|c| c.0)) {
+            return refused;
+        }
+    }
+    let terminal_id = body.terminal_id.clone().filter(|t| !t.trim().is_empty());
     let db = state.db.clone();
     let user_id = user.user_id.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -935,7 +1453,30 @@ async fn create(
     })
     .await
     .unwrap_or_else(|_| Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Create failed.")));
-    reply(result)
+    let mut out = match result {
+        Ok(out) => out,
+        Err(err) => return reply(Err(err)),
+    };
+    if wants_terminal && out["session"]["state"] != "connect" {
+        let id = out["session"]["id"].as_str().unwrap_or_default().to_string();
+        let terms = &state.terminal_sessions;
+        let opened = match terminal_id {
+            Some(tid) => bind_terminal(&state.db, terms, &user.user_id, &id, &tid).await,
+            None => attach_terminal(&state.db, terms, &user.user_id, &id, DEFAULT_COLS, DEFAULT_ROWS).await,
+        };
+        match opened {
+            Ok(opened) => {
+                out["session"] = opened["session"].clone();
+                out["terminalId"] = opened["terminalId"].clone();
+            }
+            // The card exists either way; the error carries it.
+            Err((status, mut body)) => {
+                body["session"] = out["session"].clone();
+                return reply(Err((status, body)));
+            }
+        }
+    }
+    reply(Ok(out))
 }
 
 async fn list(
@@ -991,27 +1532,32 @@ async fn send(
     Json(body): Json<SendBody>,
 ) -> Response {
     let base = crate::agent_session_routes::gizzi_base();
-    let (live, user_message_id, child) =
-        match send_core(&state.db, &user.user_id, &id, &body.text, &base, bot_brain::tool_installed).await {
+    let terms = &state.terminal_sessions;
+    let (record, user_message_id, child) =
+        match send_core(&state.db, terms, &user.user_id, &id, &body.text, &base, bot_brain::tool_installed).await {
             Ok(done) => done,
             Err(err) => return reply(Err(err)),
         };
-    let db = state.db.clone();
-    let user_id = user.user_id.clone();
-    let text = body.text;
-    tokio::spawn(async move {
-        let metadata = json!({ "runtimeSession": id });
-        let result = crate::agent_session_routes::send_session_turn(&db, &child, &text, &metadata, None).await;
-        let error = result.err();
-        if let Some(e) = &error {
-            warn!(runtime_session = %id, "runtime session turn failed: {e}");
-        }
-        let info = fetch_info(&child).await;
-        mark_turn_done(&db, &user_id, &id, error, info);
-    });
-    (StatusCode::ACCEPTED, Json(json!({ "session": public_view(&live), "userMessageId": user_message_id }))).into_response()
+    if let Some(child) = child {
+        let db = state.db.clone();
+        let user_id = user.user_id.clone();
+        let text = body.text;
+        tokio::spawn(async move {
+            let metadata = json!({ "runtimeSession": id });
+            let result = crate::agent_session_routes::send_session_turn(&db, &child, &text, &metadata, None).await;
+            let error = result.err();
+            if let Some(e) = &error {
+                warn!(runtime_session = %id, "runtime session turn failed: {e}");
+            }
+            let info = fetch_info(&child).await;
+            mark_turn_done(&db, &user_id, &id, error, info);
+        });
+    }
+    (StatusCode::ACCEPTED, Json(json!({ "session": public_view(&record), "userMessageId": user_message_id }))).into_response()
 }
 
+/// Stop. Attached: Ctrl-C to the CLI (its turn stops, the terminal stays).
+/// Headless: the turn is aborted and the session goes idle, never away.
 async fn stop(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
@@ -1021,6 +1567,13 @@ async fn stop(
         Ok(record) => record,
         Err(err) => return reply(Err(err)),
     };
+    if let Some(tid) = attached(&record).map(str::to_string) {
+        let r = state.terminal_sessions.input(&tid, "\u{3}").await;
+        if r.status == 404 {
+            return reply(unbind(&state.db, &user.user_id, &id, &tid, None).map(|session| json!({ "session": session })));
+        }
+        return reply(Ok(json!({ "session": public_view(&record) })));
+    }
     if record["state"] == "live" {
         if let Some(child) = record["sessionId"].as_str() {
             if let Err(e) = crate::agent_session_routes::abort_automation_session(&state.db, child).await {
@@ -1031,6 +1584,32 @@ async fn stop(
     reply(mark_stopped(&state.db, &user.user_id, &id))
 }
 
+async fn attach(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    peer: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<AttachBody>>,
+) -> Response {
+    // Start anywhere safety switch (D6), as `POST /terminal/create`.
+    if let Some(refused) = crate::session_start_routes::refuse_if_off(&headers, peer.map(|c| c.0)) {
+        return refused;
+    }
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let cols = body.cols.filter(|c| *c > 0).unwrap_or(DEFAULT_COLS);
+    let rows = body.rows.filter(|r| *r > 0).unwrap_or(DEFAULT_ROWS);
+    reply(attach_terminal(&state.db, &state.terminal_sessions, &user.user_id, &id, cols, rows).await)
+}
+
+async fn detach(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+) -> Response {
+    reply(detach_terminal(&state.db, &state.terminal_sessions, &user.user_id, &id).await)
+}
+
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1039,6 +1618,11 @@ mod tests {
 
     fn registry() -> &'static RuntimeRegistry {
         crate::cli_catalog::runtime_registry()
+    }
+
+    /// A terminal service with no pane engine (cards that never attach).
+    fn no_terminals() -> TerminalService {
+        TerminalService::with_socket("/nonexistent/pane.sock".into(), "/nonexistent/allternit-factory".into())
     }
 
     fn body(runtime: &str, host: &str) -> CreateBody {
@@ -1118,12 +1702,13 @@ mod tests {
         let id = out["session"]["id"].as_str().unwrap().to_string();
         let (base, _log) = fake_engine().await;
         // Before the first send there is no child: empty, and it times out fast.
-        let none = events_poll(&db, "u1", &id, 0, 50, &base).await.unwrap();
+        let terms = no_terminals();
+        let none = events_poll(&db, &terms, "u1", &id, 0, 50, &base, None).await.unwrap();
         assert_eq!(none["seq"], 0);
         assert_eq!(none["items"], json!([]));
         assert_eq!(none["driver"], "headless");
         assert!(none["screen"].is_null());
-        assert_eq!(events_poll(&db, "u2", &id, 0, 0, &base).await.unwrap_err().0, StatusCode::NOT_FOUND);
+        assert_eq!(events_poll(&db, &terms, "u2", &id, 0, 0, &base, None).await.unwrap_err().0, StatusCode::NOT_FOUND);
     }
 
     #[test]
@@ -1195,9 +1780,10 @@ mod tests {
         let out = create_or_resume(&db, "u1", &body("claude", "ses_h5"), registry(), |_| true).unwrap();
         let id = out["session"]["id"].as_str().unwrap().to_string();
         let (base, _log) = fake_engine().await;
-        let (live, user_message_id, child) = send_core(&db, "u1", &id, "fix the bot header", &base, |_| true).await.unwrap();
+        let terms = no_terminals();
+        let (live, user_message_id, child) = send_core(&db, &terms, "u1", &id, "fix the bot header", &base, |_| true).await.unwrap();
         assert_eq!(live["state"], "live");
-        assert_eq!(child, "ses_child");
+        assert_eq!(child.as_deref(), Some("ses_child"));
         // The host transcript, read back from the engine: exactly one user message, the one returned.
         let transcript: Value = reqwest::get(format!("{base}/v1/session/ses_h5/message")).await.unwrap().json().await.unwrap();
         let messages = transcript.as_array().unwrap();
@@ -1210,7 +1796,7 @@ mod tests {
         // A card waiting on connect stores nothing.
         let waiting = create_or_resume(&db, "u1", &body("codex", "ses_h5"), registry(), |_| false).unwrap();
         let waiting_id = waiting["session"]["id"].as_str().unwrap();
-        let refused = send_core(&db, "u1", waiting_id, "hi", &base, |_| false).await.unwrap_err();
+        let refused = send_core(&db, &terms, "u1", waiting_id, "hi", &base, |_| false).await.unwrap_err();
         assert_eq!(refused.0, StatusCode::CONFLICT);
         let transcript: Value = reqwest::get(format!("{base}/v1/session/ses_h5/message")).await.unwrap().json().await.unwrap();
         assert_eq!(transcript.as_array().unwrap().len(), 1);
@@ -1359,5 +1945,296 @@ mod tests {
         // The owner's session token reaches the handler (which answers on its own terms).
         let (status, out) = call(session, "GET", "/api/v1/runtime-sessions".into(), None).await;
         assert_eq!((status, out["error"].as_str()), (StatusCode::BAD_REQUEST, Some("host_required")), "{out}");
+    }
+
+    // ─── Terminal driver (step 13) ───────────────────────────────────────
+
+    /// What the fake pane engine holds per terminal: the command it runs and
+    /// everything typed into it.
+    #[cfg(unix)]
+    #[derive(Default)]
+    struct FakePanes {
+        terms: std::sync::Mutex<HashMap<String, (Vec<String>, String)>>,
+        /// The pid `factory.terminal.get` reports per terminal (default null).
+        pids: std::sync::Mutex<HashMap<String, u32>>,
+    }
+
+    #[cfg(unix)]
+    impl FakePanes {
+        fn typed(&self, tid: &str) -> Option<String> {
+            self.terms.lock().unwrap().get(tid).map(|t| t.1.clone())
+        }
+        fn command(&self, tid: &str) -> Vec<String> {
+            self.terms.lock().unwrap()[tid].0.clone()
+        }
+    }
+
+    /// A fake Factory pane engine (a separate process in production, so the
+    /// edge) on a Unix socket, speaking the real wire protocol: one request
+    /// per connection; terminal create/write/get/close, and `pane.read`
+    /// showing what was typed.
+    #[cfg(unix)]
+    async fn fake_panes() -> (tempfile::TempDir, Arc<FakePanes>, TerminalService) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("pane.sock");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let fake = Arc::new(FakePanes::default());
+        let shared = fake.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let fake = shared.clone();
+                tokio::spawn(async move {
+                    let (read, mut write) = stream.into_split();
+                    let mut line = String::new();
+                    if BufReader::new(read).read_line(&mut line).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let req: Value = serde_json::from_str(line.trim()).unwrap();
+                    let p = &req["params"];
+                    let tid = p["terminal_id"].as_str().unwrap_or_default().to_string();
+                    let missing = json!({ "error": { "code": "terminal_not_found", "message": "no such terminal" } });
+                    let mut out = {
+                        let mut terms = fake.terms.lock().unwrap();
+                        match req["method"].as_str().unwrap() {
+                            "factory.terminal.create" => {
+                                let command = p["command"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect();
+                                terms.insert(tid.clone(), (command, String::new()));
+                                json!({ "result": { "terminal": { "terminal_id": tid, "running": true } } })
+                            }
+                            "factory.terminal.write" => match terms.get_mut(&tid) {
+                                Some(t) => {
+                                    t.1.push_str(p["data"].as_str().unwrap());
+                                    json!({ "result": {} })
+                                }
+                                None => missing,
+                            },
+                            "factory.terminal.get" => match terms.get(&tid) {
+                                Some(_) => {
+                                    let pid = fake.pids.lock().unwrap().get(&tid).copied();
+                                    json!({ "result": { "terminal": { "terminal_id": tid, "pane_id": format!("p-{tid}"), "running": true, "pid": pid } } })
+                                }
+                                None => missing,
+                            },
+                            "pane.read" => {
+                                assert_eq!(p["strip_ansi"], true);
+                                let pane = p["pane_id"].as_str().unwrap().trim_start_matches("p-");
+                                let typed = terms.get(pane).map(|t| t.1.clone()).unwrap_or_default();
+                                let text = format!("> {}\n\n", typed.replace('\r', "\n> "));
+                                json!({ "result": { "read": { "text": text, "revision": typed.len() } } })
+                            }
+                            "factory.terminal.close" => {
+                                terms.remove(&tid);
+                                json!({ "result": {} })
+                            }
+                            other => panic!("unexpected method {other}"),
+                        }
+                    };
+                    out["id"] = req["id"].clone();
+                    let _ = write.write_all(format!("{out}\n").as_bytes()).await;
+                });
+            }
+        });
+        let service = TerminalService::with_socket(sock, dir.path().join("no-allternit-factory"));
+        (dir, fake, service)
+    }
+
+    #[cfg(unix)]
+    fn card(db: &DbHandle, host: &str) -> String {
+        crate::project_session_routes::register_owner(db, host, "u1").unwrap();
+        let out = create_or_resume(db, "u1", &body("claude", host), registry(), |_| true).unwrap();
+        out["session"]["id"].as_str().unwrap().to_string()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn runtime_sessions_terminal_attach_returns_id_and_sets_driver() {
+        let db = DbHandle::new_memory().unwrap();
+        let id = card(&db, "ses_t1");
+        with_record(&db, "u1", &id, |_, r| {
+            r["vendorSessionId"] = json!("9f2c-vendor");
+            Ok(())
+        })
+        .unwrap();
+        let (_dir, panes, terms) = fake_panes().await;
+        let out = attach_terminal(&db, &terms, "u1", &id, 100, 30).await.unwrap();
+        let tid = out["terminalId"].as_str().unwrap().to_string();
+        assert_eq!(out["session"]["driver"], "terminal");
+        assert_eq!(out["session"]["terminalId"], tid.as_str());
+        assert_eq!(out["session"]["state"], "live");
+        assert!(out["session"].get("terminalOwned").is_none(), "internal keys stay server-side");
+        // The real CLI runs, resuming the vendor session.
+        let command = panes.command(&tid);
+        assert_eq!(&command[command.len() - 2..], ["--resume", "9f2c-vendor"]);
+        // Attach again: the same terminal, no second one.
+        let again = attach_terminal(&db, &terms, "u1", &id, 100, 30).await.unwrap();
+        assert_eq!(again["terminalId"], tid.as_str());
+        assert_eq!(panes.terms.lock().unwrap().len(), 1);
+        // Events while attached: the envelope names the terminal, the screen is plain text rows.
+        let ev = events_poll(&db, &terms, "u1", &id, 0, 0, "http://127.0.0.1:9", None).await.unwrap();
+        assert_eq!(ev["driver"], "terminal");
+        assert_eq!(ev["terminalId"], tid.as_str());
+        assert_eq!(ev["screen"]["rows"][0], "> ");
+        assert_eq!(ev["screen"]["cols"], 100);
+        assert_eq!(ev["screen"]["styled"], false);
+        // Someone else's card: no terminal.
+        assert_eq!(attach_terminal(&db, &terms, "u2", &id, 100, 30).await.unwrap_err().0, StatusCode::NOT_FOUND);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn runtime_sessions_terminal_send_while_attached_is_terminal_input() {
+        let db = DbHandle::new_memory().unwrap();
+        let id = card(&db, "ses_t2");
+        let (_dir, panes, terms) = fake_panes().await;
+        let (base, _log) = fake_engine().await;
+        let tid = attach_terminal(&db, &terms, "u1", &id, 100, 30).await.unwrap()["terminalId"].as_str().unwrap().to_string();
+        let (record, user_message_id, child) = send_core(&db, &terms, "u1", &id, "fix the bot header", &base, |_| true).await.unwrap();
+        assert_eq!(child, None, "no headless turn while attached");
+        assert_eq!(panes.typed(&tid).as_deref(), Some("fix the bot header\r"), "typed, then Enter");
+        assert!(record["sessionId"].is_null(), "no child session was made");
+        // The user's text is still one message in the host transcript.
+        let transcript: Value = reqwest::get(format!("{base}/v1/session/ses_t2/message")).await.unwrap().json().await.unwrap();
+        assert_eq!(transcript.as_array().unwrap().len(), 1);
+        assert_eq!(transcript[0]["info"]["id"], user_message_id.as_str());
+        // The terminal closed under the card: the send fails and the card goes back to headless.
+        panes.terms.lock().unwrap().clear();
+        let gone = send_core(&db, &terms, "u1", &id, "again", &base, |_| true).await.unwrap_err();
+        assert_eq!(gone.1["error"], "terminal_gone");
+        let after = get_one(&db, "u1", &id).unwrap();
+        assert_eq!(after["driver"], "headless");
+        assert_eq!(after["state"], "idle");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn runtime_sessions_terminal_detach_keeps_session_idle_resumable() {
+        let db = DbHandle::new_memory().unwrap();
+        let id = card(&db, "ses_t3");
+        let (_dir, panes, terms) = fake_panes().await;
+        let (base, _log) = fake_engine().await;
+        let tid = attach_terminal(&db, &terms, "u1", &id, 100, 30).await.unwrap()["terminalId"].as_str().unwrap().to_string();
+        send_core(&db, &terms, "u1", &id, "fix the bot header", &base, |_| true).await.unwrap();
+        let seq_attached = events_poll(&db, &terms, "u1", &id, 0, 0, &base, None).await.unwrap()["seq"].as_u64().unwrap();
+        let out = detach_terminal(&db, &terms, "u1", &id).await.unwrap();
+        let session = &out["session"];
+        assert_eq!(session["state"], "idle");
+        assert_eq!(session["resumable"], true);
+        assert_eq!(session["driver"], "headless");
+        assert!(session["terminalId"].is_null());
+        assert!(panes.typed(&tid).is_none(), "a terminal this API started is closed");
+        // The last screen is one terminal_excerpt item, after everything sent before.
+        let ev = events_poll(&db, &terms, "u1", &id, seq_attached, 0, &base, None).await.unwrap();
+        let items = ev["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{ev}");
+        assert_eq!(items[0]["kind"], "terminal_excerpt");
+        assert_eq!(items[0]["text"], "> fix the bot header\n>");
+        assert!(items[0]["seq"].as_u64().unwrap() > seq_attached);
+        assert!(ev["screen"].is_null());
+        // Detach again: nothing to do, still idle.
+        assert_eq!(detach_terminal(&db, &terms, "u1", &id).await.unwrap()["session"]["state"], "idle");
+
+        // A terminal the user already had ("/" list): the CLI is typed into it, and detach leaves it open.
+        let own = terms.create(agent_request(&["zsh".to_string()], "/", "zsh", 80, 24), None).await.unwrap();
+        let bound = bind_terminal(&db, &terms, "u1", &id, &own).await.unwrap();
+        assert_eq!(bound["terminalId"], own.as_str());
+        assert_eq!(bound["session"]["driver"], "terminal");
+        let typed = panes.typed(&own).unwrap();
+        assert!(typed.ends_with('\r') && typed.contains("claude"), "{typed}");
+        detach_terminal(&db, &terms, "u1", &id).await.unwrap();
+        assert!(panes.typed(&own).is_some(), "the user's terminal stays open");
+        assert_eq!(
+            bind_terminal(&db, &terms, "u1", &id, "no-such-terminal").await.unwrap_err().0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn runtime_sessions_terminal_state_change_bumps_seq() {
+        let db = DbHandle::new_memory().unwrap();
+        crate::project_session_routes::register_owner(&db, "ses_t4", "u1").unwrap();
+        let out = create_or_resume(&db, "u1", &body("claude", "ses_t4"), registry(), |_| true).unwrap();
+        let id = out["session"]["id"].as_str().unwrap().to_string();
+        let terms = no_terminals();
+        let (base, _log) = fake_engine().await;
+        let s0 = events_poll(&db, &terms, "u1", &id, 0, 0, &base, None).await.unwrap()["seq"].as_u64().unwrap();
+        // A poll waiting past s0 wakes on a state change with no new item.
+        let waiting = {
+            let (db, terms, id, base) = (db.clone(), terms.clone(), id.clone(), base.clone());
+            tokio::spawn(async move {
+                let started = std::time::Instant::now();
+                let ev = events_poll(&db, &terms, "u1", &id, s0, 20_000, &base, None).await.unwrap();
+                (ev, started.elapsed())
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        mark_live(&db, "u1", &id).unwrap();
+        let (ev, took) = waiting.await.unwrap();
+        assert_eq!(ev["state"], "live");
+        let s1 = ev["seq"].as_u64().unwrap();
+        assert!(s1 > s0, "seq moves on a state change: {s0} -> {s1}");
+        assert!(took < std::time::Duration::from_secs(2), "woken, not timed out: {took:?}");
+        let stopped = mark_stopped(&db, "u1", &id).unwrap();
+        assert!(stopped["session"]["seq"].as_u64().unwrap() > s1);
+        // A write that changes nothing watched leaves seq alone.
+        let same = set_look(&db, "u1", &id, "terminal").unwrap();
+        assert_eq!(same["session"]["seq"], stopped["session"]["seq"]);
+        // Items keep their seq once sent; later items number above every envelope.
+        let record = json!({ "childSeen": 3, "seqMarks": [0, 2], "excerpts": [] });
+        let items = merged_items(vec![json!({}), json!({}), json!({})], &record);
+        let seqs: Vec<u64> = items.iter().map(|i| i["seq"].as_u64().unwrap()).collect();
+        assert_eq!(seqs, [2, 3, 5]);
+        assert_eq!(seq_of(&json!({ "itemsSeen": 3, "seqMarks": [0, 2] })), 5);
+        assert!(merged_items(vec![json!({})], &record).is_empty(), "a short engine read sends nothing");
+    }
+
+    /// A busy terminal (a program holds the tty foreground) is never typed
+    /// into; the same terminal with no program in front takes the command.
+    /// The "shell" is a python process on a pty whose foreground group is
+    /// handed to a child, which is what a running program looks like to `ps`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn runtime_sessions_terminal_busy_refused() {
+        use std::io::BufRead;
+        let script = "import os,pty,sys,time\n\
+pid,fd=pty.fork()\n\
+if pid==0:\n\
+    kid=os.fork()\n\
+    if kid==0:\n\
+        os.setpgid(0,0)\n\
+        time.sleep(60)\n\
+        os._exit(0)\n\
+    time.sleep(0.3)\n\
+    os.tcsetpgrp(0,kid)\n\
+    print('ready',flush=True)\n\
+    time.sleep(60)\n\
+    os._exit(0)\n\
+print(pid,flush=True)\n\
+time.sleep(60)\n";
+        let mut shell = std::process::Command::new("python3").args(["-c", script]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut lines = std::io::BufReader::new(shell.stdout.take().unwrap()).lines();
+        let pid: u32 = lines.next().unwrap().unwrap().trim().parse().unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+
+        let db = DbHandle::new_memory().unwrap();
+        let id = card(&db, "ses_busy");
+        let (_dir, panes, terms) = fake_panes().await;
+        panes.terms.lock().unwrap().insert("t-busy".into(), (vec![], String::new()));
+        panes.pids.lock().unwrap().insert("t-busy".into(), pid);
+        let err = bind_terminal(&db, &terms, "u1", &id, "t-busy").await.unwrap_err();
+        // Reap the helper before asserting so a failure leaves nothing behind.
+        let busy = (err.0, err.1["error"].clone());
+        let typed = panes.typed("t-busy");
+        let _ = shell.kill();
+        let _ = shell.wait();
+        assert_eq!(busy, (StatusCode::CONFLICT, json!("terminal_busy")));
+        assert_eq!(typed.as_deref(), Some(""), "nothing was typed into the busy terminal");
+        assert_eq!(get_one(&db, "u1", &id).unwrap()["driver"], "headless");
+
+        // No pid known (null): the engine cannot tell, so the command goes in.
+        panes.terms.lock().unwrap().insert("t-free".into(), (vec![], String::new()));
+        let out = bind_terminal(&db, &terms, "u1", &id, "t-free").await.unwrap();
+        assert_eq!(out["session"]["driver"], "terminal");
+        assert!(!panes.typed("t-free").unwrap().is_empty());
     }
 }

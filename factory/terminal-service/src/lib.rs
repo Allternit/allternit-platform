@@ -601,6 +601,27 @@ impl TerminalService {
         ))
     }
 
+    /// Whether a program other than the terminal's own process (the shell)
+    /// holds the terminal's foreground: the pane child's process group is not
+    /// the tty's foreground group (`ps -o pgid,tpgid`). `None` when unknown
+    /// (no pid, no `ps`, not Unix): callers must not guess.
+    pub async fn foreground_busy(&self, session_id: &str) -> Option<bool> {
+        if !cfg!(unix) {
+            return None;
+        }
+        let (true, Some(pid)) = self.terminal_proc(session_id).await? else { return None };
+        let out = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("ps").args(["-o", "pgid=,tpgid=", "-p", &pid.to_string()]).output()
+        })
+        .await
+        .ok()?
+        .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        parse_foreground_busy(&String::from_utf8_lossy(&out.stdout))
+    }
+
     /// SIGTERM the program of a terminal this service started with a
     /// `command`, and wait up to 10 s for the engine to report it exited. The
     /// pid is the engine's own child, read again right before the signal.
@@ -724,9 +745,30 @@ impl TerminalService {
     }
 }
 
+/// `ps -o pgid=,tpgid=` output to "a program holds the foreground": the tty's
+/// foreground group (`tpgid`) is not the process's own group. `None` when the
+/// process has no tty (`tpgid` <= 0) or the text is not two numbers.
+fn parse_foreground_busy(ps_out: &str) -> Option<bool> {
+    let mut nums = ps_out.split_whitespace().map(str::parse::<i64>);
+    let pgid = nums.next()?.ok()?;
+    let tpgid = nums.next()?.ok()?;
+    if tpgid <= 0 {
+        return None;
+    }
+    Some(tpgid != pgid)
+}
+
 #[cfg(test)]
 mod transport_tests {
     use super::*;
+
+    #[test]
+    fn foreground_busy_reads_ps_pgid_and_tpgid() {
+        assert_eq!(parse_foreground_busy("  100   100\n"), Some(false));
+        assert_eq!(parse_foreground_busy("  100   250\n"), Some(true));
+        assert_eq!(parse_foreground_busy("  100    -1\n"), None);
+        assert_eq!(parse_foreground_busy(""), None);
+    }
 
     #[test]
     fn pipe_name_prefixes_the_marker_path_like_the_pane_engine() {
