@@ -99,13 +99,17 @@ data class ComputerAgent(
     }
 }
 
-/** `{state: closed|paused|tripped, scopes[], reason, since, settings}`. [settings] and [scopes] stay raw JSON text. */
+/** One scope of the breaker: `{scope, kind, id, state, reason, since}` (B2 contract). */
+data class BreakerScope(val scope: String, val kind: String?, val id: String?, val state: String, val reason: String?, val since: String?)
+
+/** `{state: closed|paused|tripped, scopes[], reason, since, epoch, settings}`. [settings] stays raw JSON. */
 data class ComputerBreaker(
     val state: String,
-    val scopes: List<String>,
+    val scopes: List<BreakerScope>,
     val reason: String?,
     val since: String?,
     val settings: JsonObject?,
+    val epoch: Long? = null,
 ) {
     val isClosed: Boolean get() = state == "closed"
     val isStopped: Boolean get() = state == "paused" || state == "tripped"
@@ -115,10 +119,13 @@ data class ComputerBreaker(
 
         fun parse(o: JsonObject?): ComputerBreaker {
             o ?: return CLOSED
-            val scopes = (o["scopes"] as? JsonArray).orEmpty().map { e ->
-                (e as? JsonPrimitive)?.contentOrNull ?: e.toString()
+            val scopes = o.list("scopes").map { e ->
+                BreakerScope(e.str("scope").orEmpty(), e.str("kind"), e.str("id"), e.str("state") ?: "paused", e.str("reason"), e.str("since"))
             }
-            return ComputerBreaker(o.str("state") ?: "closed", scopes, o.str("reason"), o.str("since"), o.child("settings"))
+            return ComputerBreaker(
+                o.str("state") ?: "closed", scopes, o.str("reason"), o.str("since"), o.child("settings"),
+                (o["epoch"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull(),
+            )
         }
     }
 }
@@ -152,6 +159,12 @@ data class ComputerAgentList(
 data class ComputerAgentStep(val id: String, val runId: String, val at: String, val label: String, val ok: Boolean, val thumbnail: String?, val snapshot: Boolean)
 
 data class ComputerAgentSteps(val runId: String, val computerId: String?, val steps: List<ComputerAgentStep>)
+
+/** `{run_id, status, agent}` from stop. */
+data class StopResult(val status: String, val agent: ComputerAgent?)
+
+/** A pointer position as a fraction of the screen (0..1 each way), from the last `agent.step`. */
+data class ComputerAgentCursor(val x: Float, val y: Float)
 
 /** `{stopped, run_ids, epoch}` from stop-all. */
 data class StopAllResult(val stopped: Int, val runIds: List<String>, val epoch: Long?)
@@ -217,9 +230,11 @@ class ComputerAgentsClient(private val backend: ChatBackend) {
         )
     }
 
-    /** `POST /computer-agents/:run_id/stop` (owner only). Returns the run's new status. */
-    suspend fun stop(runId: String): String =
-        call("POST", "$BASE/${Uri.encode(runId)}/stop", "{}").obj.str("status") ?: "stopped"
+    /** `POST /computer-agents/:run_id/stop` (owner only): `{run_id, status:"stopped", agent}`. */
+    suspend fun stop(runId: String): StopResult {
+        val o = call("POST", "$BASE/${Uri.encode(runId)}/stop", "{}").obj
+        return StopResult(o.str("status") ?: "stopped", ComputerAgent.parse(o.child("agent")))
+    }
 
     /** `POST /computer-agents/stop-all {reason}`. */
     suspend fun stopAll(reason: String = "Stopped from the phone"): StopAllResult {
@@ -294,6 +309,7 @@ class ComputerAgentsClient(private val backend: ChatBackend) {
             is RuntimeCall.Http -> throw ComputerAgentsException(
                 when (r.code) {
                     "run_not_found" -> "That agent isn't running any more."
+                    "forbidden_caller" -> "Only you can do that, from your own signed-in phone."
                     else -> r.message?.takeIf { it.isNotBlank() } ?: "The computer couldn't do that (HTTP ${r.status}). Try again."
                 },
                 status = r.status, code = r.code,
@@ -322,6 +338,8 @@ data class ComputerAgentsState(
     /** Run ids with a Stop in flight (disable their Stop button). */
     val stopping: Set<String> = emptySet(),
     val stoppingAll: Boolean = false,
+    /** Last pointer position per run id, as fractions of the screen. */
+    val cursors: Map<String, ComputerAgentCursor> = emptyMap(),
     /** Cloud merged list only: runtimes that did not answer. */
     val unreachable: List<String> = emptyList(),
 ) {
@@ -378,9 +396,9 @@ class ComputerAgentsStore(
         scope.launch {
             state = state.copy(stopping = state.stopping + runId)
             try {
-                val status = client.stop(runId)
+                val r = client.stop(runId)
                 state = withAgents(state.copy(stopping = state.stopping - runId, error = null)) { list ->
-                    list.map { if (it.runId == runId && it.isActive) it.copy(status = status) else it }
+                    list.map { if (it.runId == runId && it.isActive) (r.agent ?: it).copy(status = r.status) else it }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -391,8 +409,8 @@ class ComputerAgentsStore(
         }
     }
 
-    /** Stop all (instant, no confirm: P5). */
-    fun stopAll(reason: String = "Stopped from the phone") {
+    /** Stop all (instant, no confirm: P5). [onResult] gets the server's `stopped` count, or null when it failed (the sentence is in [ComputerAgentsState.error]). */
+    fun stopAll(reason: String = "Stopped from the phone", onResult: (Int?) -> Unit = {}) {
         scope.launch {
             state = state.copy(stoppingAll = true)
             try {
@@ -401,11 +419,13 @@ class ComputerAgentsStore(
                 state = withAgents(state.copy(stoppingAll = false, error = null)) { list ->
                     list.map { if (it.isActive && (ids.isEmpty() || it.runId in ids)) it.copy(status = "stopped") else it }
                 }
+                onResult(r.stopped)
                 load()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ComputerAgentsException) {
                 state = state.copy(stoppingAll = false, error = e.message)
+                onResult(null)
                 load()
             }
         }
@@ -480,7 +500,7 @@ class ComputerAgentsStore(
                 if (list.any { it.runId == e.agent.runId }) list.map { if (it.runId == e.agent.runId) e.agent else it }
                 else listOf(e.agent) + list
             }
-            is ComputerAgentEvent.Step -> state = withAgents(state) { list ->
+            is ComputerAgentEvent.Step -> state = withAgents(withCursor(state, e)) { list ->
                 list.map {
                     if (it.runId != e.runId) it
                     else it.copy(
@@ -498,6 +518,12 @@ class ComputerAgentsStore(
             is ComputerAgentEvent.BreakerChanged -> state = state.copy(breaker = e.breaker)
             is ComputerAgentEvent.Subtask -> Unit // The chat line reads these from [ComputerAgentsClient.events] (step A3).
         }
+    }
+
+    private fun withCursor(s: ComputerAgentsState, e: ComputerAgentEvent.Step): ComputerAgentsState {
+        val x = e.x; val y = e.y; val w = e.screenW; val h = e.screenH
+        if (x == null || y == null || w == null || h == null || w <= 0 || h <= 0) return s
+        return s.copy(cursors = s.cursors + (e.runId to ComputerAgentCursor((x.toFloat() / w).coerceIn(0f, 1f), (y.toFloat() / h).coerceIn(0f, 1f))))
     }
 
     private fun withAgents(s: ComputerAgentsState, f: (List<ComputerAgent>) -> List<ComputerAgent>): ComputerAgentsState {
