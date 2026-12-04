@@ -1,0 +1,47 @@
+{
+  "vendorId": "hivekeep",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#8a4fe8",
+    "accentForeground": "#ffffff",
+    "surface": "#f6f3fc",
+    "surfaceMuted": "rgba(124,77,223,.07)",
+    "border": "#e2dcf0",
+    "orb": "#8a4fe8",
+    "text": "#1c1630",
+    "textMuted": "#6f6788",
+    "surfaceDark": "#0a0612",
+    "textDark": "#ece8f6",
+    "accentDark": "#b072f6",
+    "borderDark": "#241b38"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "composer_placeholder": "How can I help you?"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "Hivekeep",
+  "laneBadge": "Local",
+  "skin": "hivekeep",
+  "sources": [
+    "refs/hivekeep/chat-briefing.png (dark): purple-black page, violet user bubble (large radius, small corner), bordered dark bot bubble, round art avatar beside agent, tool rows with green check, rounded composer with violet round send. INFERRED: light palette.",
+    "hivekeep desktop skin. SOURCE: refs/hivekeep/chat-briefing.png (dark): purple-black page, violet user bubble (large radius, small corner), bordered dark bot bubble, round art avatar beside agent, tool rows with green check, rounded composer with violet round send. INFERRED: light palette."
+  ]
+}

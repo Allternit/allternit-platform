@@ -115,9 +115,12 @@ describe("hidden Chrome", () => {
     expect(detectGoogleChrome("win32", { PROGRAMFILES: "C:\\Program Files" }, (p) => p === win)).toBe(win);
   });
 
-  it("starts headless on its own profile with the automation flags off", () => {
+  it("opens a real window far off screen on its own profile with the automation flags off", () => {
     const args = hiddenChromeArgs("/state/profiles/acc-1", false);
-    expect(args).toContain("--headless=new");
+    expect(args).not.toContain("--headless=new");
+    expect(args).toContain("--window-position=-32000,-32000");
+    expect(args).toContain("--disable-features=MacAppCodeSignClone");
+    expect(hiddenChromeArgs("/p", false, null, true)).toContain("--headless=new");
     expect(args).toContain("--user-data-dir=/state/profiles/acc-1");
     expect(args).toContain("--disable-blink-features=AutomationControlled");
     expect(args).toContain("--remote-debugging-port=0");
@@ -133,7 +136,8 @@ describe("hidden Chrome", () => {
     expect(ua).toBe("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36");
     expect(ua).not.toContain("Headless");
     expect(normalUserAgent(155, "win32")).toContain("Windows NT 10.0; Win64; x64");
-    expect(hiddenChromeArgs("/p", false, ua)).toContain(`--user-agent=${ua}`);
+    expect(hiddenChromeArgs("/p", false, ua, true)).toContain(`--user-agent=${ua}`);
+    expect(hiddenChromeArgs("/p", false, ua).some((a) => a.startsWith("--user-agent"))).toBe(false);
   });
 
   it("attaches over the port Chrome writes, and kills Chrome on close", async () => {

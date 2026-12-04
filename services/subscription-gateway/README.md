@@ -120,3 +120,18 @@ override), and every choice is logged with its reason.
   task: until a phone route has passing conformance it reports
   `eligible: false` with the failing items visible — never assumed.
 
+
+## Live window (vendor bot cards)
+
+Browser lanes run in a real Chrome window placed off screen (`--window-position=-32000,-32000`), not headless: claude.ai shows a Cloudflare check to headless Chrome (seen live 12-04). A vendor that allows headless can be listed in `SUBS_GATEWAY_HEADLESS_VENDORS=provider,provider`; a Linux host with no display stays headless.
+
+The card's Live window reads that browser through CDP (`adapters/_shared/screencast.ts`: `Page.startScreencast` JPEG frames, screenshots when a hidden window sends none; frames flow only while a viewer reads, 5 s idle stop) and sends clicks and typing back through CDP input (`adapters/_shared/window-input.ts`).
+
+| Route (scope `accounts:manage`, first party only) | What |
+|---|---|
+| `POST /v1/accounts/:id/window/start` | open the capture |
+| `GET /v1/accounts/:id/window/frame?after=<rev>&wait=<ms>` | newest JPEG frame (`rev`, base64 `data`, `width`, `height`, `input`) or `204` |
+| `POST /v1/accounts/:id/window/input` | `{ rev, interacting: true, events: [...] }` → `{ accepted, rejected, rev }`; max 64 events, 2000 text characters, 120 events/s |
+| `POST /v1/accounts/:id/window/stop` | stop the capture |
+
+Input answers `409 not_interacting` unless a frame was read in the last 5 s, and `409 sign_in_elsewhere` (with `connect.action.kind: "sign_in"`) when the focused element is a password field or the page shows a verification check: the person finishes in the lane's own window. Grok Bot's renderer is the same window under `:id = grok-bot`.

@@ -663,6 +663,12 @@ pub(crate) fn adapter_for_auth(vendor: &str, auth_type: &str) -> Option<&'static
     match (vendor, auth_type) {
         ("anthropic", "browser_session") => Some("claude-subscription"),
         ("anthropic", "api_key") => Some("claude-managed-agents"),
+        ("anthropic", "desktop_session") => Some("claude-desktop"),
+        // Grok Bot's pack id is `xai`: without this arm an xai account reached the gateway with no adapter.
+        ("xai", "browser_session") => Some("grok-bot"),
+        // Muse: the browser lane (adapter built in a later step) and the WhatsApp channel lane.
+        ("meta", "browser_session") => Some("meta-muse-web"),
+        ("meta", "channel_oauth") => Some("whatsapp"),
         // ChatGPT browser sign-in is chat (dots need a plan with dots; ChatGPT.app is the dots lane).
         ("openai", "browser_session") => Some("chatgpt-subscription"),
         ("openai", "desktop_session") => Some("chatgpt-dots"),
@@ -1948,7 +1954,10 @@ mod tests {
     fn discovery_uses_the_adapter_the_account_was_connected_with() {
         assert_eq!(adapter_for_auth("anthropic", "browser_session"), Some("claude-subscription"));
         assert_eq!(adapter_for_auth("anthropic", "api_key"), Some("claude-managed-agents"));
-        assert_eq!(adapter_for_auth("anthropic", "desktop_session"), None);
+        assert_eq!(adapter_for_auth("anthropic", "desktop_session"), Some("claude-desktop"));
+        assert_eq!(adapter_for_auth("xai", "browser_session"), Some("grok-bot"));
+        assert_eq!(adapter_for_auth("meta", "browser_session"), Some("meta-muse-web"));
+        assert_eq!(adapter_for_auth("meta", "channel_oauth"), Some("whatsapp"));
         assert_eq!(adapter_for_auth("claude-duet", "browser_session"), Some("claude-duet-subscription"));
         assert_eq!(adapter_for_auth("openai", "browser_session"), Some("chatgpt-subscription"));
         assert_eq!(adapter_for_auth("openai", "desktop_session"), Some("chatgpt-dots"));
@@ -1963,6 +1972,45 @@ mod tests {
         assert_eq!(adapter_for_auth("microsoft", "desktop_session"), None);
         assert_eq!(adapter_for_auth("hermes", "local_endpoint"), Some("hermes"));
         assert_eq!(adapter_for_auth("grok", "desktop_session"), None);
+    }
+
+    /// Every profile of assets/gateway-catalog.json reaches its adapter through `adapter_for_auth`, and every
+    /// `runtime` block (the source of the generated cli-catalog.json vendor entries) names real profiles.
+    #[test]
+    fn adapter_for_auth_matches_the_catalog() {
+        // (pack, profile) pairs that share an authType with a sibling profile. The way adapter_for_auth is keyed
+        // (vendor + authType) cannot tell them apart, so the account's binding carries the adapterId explicitly.
+        const SHARED_AUTH: &[(&str, &str)] = &[("openai", "openai-browser")];
+        let mut runtime_ids = std::collections::HashSet::new();
+        for pack in CATALOG["packs"].as_array().expect("packs") {
+            let vendor = pack["id"].as_str().unwrap();
+            let profiles = pack["profiles"].as_array().expect("profiles");
+            for p in profiles {
+                let (pid, auth, adapter) = (p["id"].as_str().unwrap(), p["authType"].as_str().unwrap(), p["adapterId"].as_str().unwrap());
+                if SHARED_AUTH.contains(&(vendor, pid)) {
+                    continue;
+                }
+                assert_eq!(adapter_for_auth(vendor, auth), Some(adapter), "pack {vendor} profile {pid} ({auth}) is not reached by adapter_for_auth");
+            }
+            let Some(rt) = pack.get("runtime") else { continue };
+            let rid = rt["id"].as_str().expect("runtime.id");
+            assert!(runtime_ids.insert(rid.to_string()), "runtime id {rid} repeats");
+            for pid in rt["profiles"].as_array().expect("runtime.profiles") {
+                let pid = pid.as_str().unwrap();
+                let p = profiles.iter().find(|p| p["id"] == pid).unwrap_or_else(|| panic!("runtime {rid} names profile {pid}, not in pack {vendor}"));
+                let hosts = p["hosts"].as_array().unwrap_or_else(|| panic!("profile {pid} has no hosts"));
+                assert!(!hosts.is_empty() && hosts.iter().all(|h| h == "this_device" || h == "cloud_computer"), "profile {pid} hosts");
+                let window = p["window"].as_str().unwrap_or_else(|| panic!("profile {pid} has no window"));
+                assert!(["cdp", "capture", "none"].contains(&window), "profile {pid} window {window}");
+                if window == "none" {
+                    assert_eq!(p["input"], false, "profile {pid}: window none implies input false");
+                }
+                if p.get("browsers").is_some() {
+                    assert_eq!(p["authType"], "browser_session", "profile {pid}: browsers only for browser_session");
+                }
+            }
+        }
+        assert_eq!(runtime_ids.len(), 33, "33 gateway runtimes");
     }
 
     #[tokio::test]

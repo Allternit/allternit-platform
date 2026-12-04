@@ -1,0 +1,17 @@
+{
+  "header": "left",
+  "newRule": true,
+  "stamp": "",
+  "stampTop": "Today 2:24 PM",
+  "stepStatus": "Done",
+  "composerLeft": "+",
+  "composerRight": [
+    "◉"
+  ],
+  "send": "↑",
+  "placeholder": "Ask {name}",
+  "sources": [
+    "Real tokens from Grok Bot.app renderer CSS; stamp/NEW/composer/steps from allternit-ai look-packs/grok-bot",
+    "Grok Bot (xAI) desktop app skin. SOURCE: tokens read from /Applications/Grok Bot.app renderer CSS (index-*.css): light --sand-* block (pane #fff, text #1c1c1c, user bubble #1c1c1c/#fff, agent bubble #1c1c1c0f, bubble radius 18px, prose 15px/22px, bubble padding 7px 12px, user max 80%), dark --cursor-pane #191919, --cursor-base #f5f5f5, fonts XVF / XVF Mono. INFERRED (no source): dark user-bubble fill (inverted primary), composer pill + approval pill buttons + tool rows + NEW/time rules (those come from allternit-ai look-packs/grok-bot/index.tsx, not from the app capture)."
+  ]
+}

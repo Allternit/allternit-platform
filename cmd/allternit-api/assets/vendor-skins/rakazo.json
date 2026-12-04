@@ -1,0 +1,15 @@
+{
+  "header": "left",
+  "newRule": false,
+  "stamp": "",
+  "stampTop": "",
+  "stepStatus": "",
+  "composerLeft": "+",
+  "composerRight": [],
+  "send": "↑",
+  "placeholder": "Message {name}",
+  "sources": [
+    "refs/rakazo/pages.png (+mobile.png, groups.png): dark #232323 pane, centered pill chrome, white text, rounded cards with 1px border, blue accent (#1a84ff), green success banner. Chat bubble/composer shapes INFERRED from chrome (pill input with + and round up-arrow seen in the page footer).",
+    "rakazo desktop skin. SOURCE: refs/rakazo/pages.png (+mobile.png, groups.png): dark #232323 pane, centered pill chrome, white text, rounded cards with 1px border, blue accent (#1a84ff), green success banner. Chat bubble/composer shapes INFERRED from chrome (pill input with + and round up-arrow seen in the page footer)."
+  ]
+}

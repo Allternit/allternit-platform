@@ -1,0 +1,15 @@
+{
+  "header": "left",
+  "newRule": false,
+  "stamp": "",
+  "stampTop": "",
+  "stepStatus": "Done",
+  "composerLeft": "",
+  "composerRight": [],
+  "send": "↑",
+  "placeholder": "Message {name}",
+  "sources": [
+    "refs/vellum-assistant/demo.png (onboarding frame of quick-demo.gif): pale-yellow dotted page, bold near-black Inter heading, white cards with warm-yellow 1px borders ~8px radius, black full-width primary button, small outlined pills. Chat bubbles + dark INFERRED.",
+    "vellum-assistant desktop skin. SOURCE: refs/vellum-assistant/demo.png (onboarding frame of quick-demo.gif): pale-yellow dotted page, bold near-black Inter heading, white cards with warm-yellow 1px borders ~8px radius, black full-width primary button, small outlined pills. Chat bubbles + dark INFERRED."
+  ]
+}

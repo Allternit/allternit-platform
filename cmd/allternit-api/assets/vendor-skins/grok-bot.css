@@ -1,0 +1,97 @@
+/* Fonts: the 2 @font-face file(s) of this skin were taken from the vendor app and are not licensed for bundling, so they are dropped; the font stack falls back to system sans. */
+/* Grok Bot (xAI) desktop app skin. SOURCE: tokens read from /Applications/Grok Bot.app renderer CSS (index-*.css):
+   light --sand-* block (pane #fff, text #1c1c1c, user bubble #1c1c1c/#fff, agent bubble #1c1c1c0f, bubble radius 18px,
+   prose 15px/22px, bubble padding 7px 12px, user max 80%), dark --cursor-pane #191919, --cursor-base #f5f5f5, fonts XVF / XVF Mono.
+   INFERRED (no source): dark user-bubble fill (inverted primary), composer pill + approval pill buttons + tool rows + NEW/time rules
+   (those come from allternit-ai look-packs/grok-bot/index.tsx, not from the app capture). */
+.card[data-vendor="grok-bot"] {
+  --bg: #ffffff; --fg: #1c1c1c; --mu: rgba(28,28,28,.68); --ac: #1680f3; --ac2: #1680f3;
+  --fill: #1c1c1c; --fillfg: #ffffff; --tint: rgba(28,28,28,.06); --rule: rgba(28,28,28,.12);
+  --ok: #1a7f37; --err: #cf222e;
+  --sk-user-bg: #1c1c1c; --sk-user-fg: #ffffff; --sk-bot-bg: rgba(28,28,28,.06); --sk-line: rgba(28,28,28,.12); --sk-quiet: rgba(28,28,28,.4);
+  font-family: "XVF", -apple-system, BlinkMacSystemFont, sans-serif; font-size: 15px; line-height: 22px; letter-spacing: 0;
+  background: var(--bg); color: var(--fg); border-radius: 12px; border: 1px solid var(--sk-line); padding: 12px 14px 12px; gap: 8px;
+}
+:host([data-theme="dark"]) .card[data-vendor="grok-bot"] {
+  --bg: #191919; --fg: #f5f5f5; --mu: rgba(245,245,245,.66); --ac: #71aeff; --ac2: #71aeff;
+  --fill: #f5f5f5; --fillfg: #191919; --tint: rgba(245,245,245,.08); --rule: rgba(245,245,245,.12);
+  --sk-user-bg: #f5f5f5; --sk-user-fg: #191919; --sk-bot-bg: rgba(245,245,245,.08); --sk-line: rgba(245,245,245,.14); --sk-quiet: rgba(245,245,245,.4);
+}
+[data-vendor="grok-bot"] .rc-header { padding-bottom: 2px; }
+[data-vendor="grok-bot"] .rc-mark { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(ellipse 1.6px 3.4px at 36% 52%, var(--bg) 98%, transparent), radial-gradient(ellipse 1.6px 3.4px at 64% 52%, var(--bg) 98%, transparent), var(--fg); }
+[data-vendor="grok-bot"] .rc-mark img { display: none; }
+[data-vendor="grok-bot"] .rc-stamp-top { justify-content: center; text-transform: none; letter-spacing: 0; font-size: 12px; }
+[data-vendor="grok-bot"] .rc-name { font-family: "XVF", -apple-system, sans-serif; font-size: 15px; font-weight: 600; }
+[data-vendor="grok-bot"] .rc-sub { display: none; }
+[data-vendor="grok-bot"] .rc-status { font-size: 12px; line-height: 16px; color: var(--mu); }
+[data-vendor="grok-bot"] .rc-viewcap { background: var(--tint); color: var(--mu); font-size: 12px; border-radius: 999px; }
+[data-vendor="grok-bot"] .rc-body > * { flex: none; }
+[data-vendor="grok-bot"] .rc-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+[data-vendor="grok-bot"] .rc-body > .item, [data-vendor="grok-bot"] .rc-body > .rc-stamp { margin-top: 0; }
+[data-vendor="grok-bot"] .item.rc-user { align-self: flex-end; max-width: min(80%, 560px); background: var(--sk-user-bg); color: var(--sk-user-fg); border-radius: 18px; padding: 7px 12px; margin-left: auto; width: fit-content; }
+[data-vendor="grok-bot"] .rc-user .rc-user-text { color: inherit; }
+[data-vendor="grok-bot"] .item.rc-bot { align-self: flex-start; max-width: 85%; width: fit-content; background: var(--sk-bot-bg); color: var(--fg); border-radius: 18px; padding: 7px 12px; }
+[data-vendor="grok-bot"] .rc-stamp { display: flex; align-items: center; gap: 10px; font-size: 11px; line-height: 14px; letter-spacing: .06em; text-transform: uppercase; color: var(--sk-quiet); }
+[data-vendor="grok-bot"] .rc-stamp .rc-rule { flex: 1; height: 1px; background: var(--sk-line); }
+[data-vendor="grok-bot"] .rc-stamp.rc-new { color: var(--ac); }
+[data-vendor="grok-bot"] .rc-stamp.rc-new .rc-rule { background: var(--ac); opacity: .6; }
+[data-vendor="grok-bot"] .rc-step { display: flex; align-items: center; gap: 8px; border: 1px solid var(--sk-line); background: var(--sk-bot-bg); border-radius: 10px; padding: 4px 10px; font-size: 13px; line-height: 18px; color: var(--fg); }
+[data-vendor="grok-bot"] .rc-step .ln { min-height: 0; font-family: "XVF Mono", ui-monospace, monospace; font-size: 12.5px; }
+[data-vendor="grok-bot"] .rc-step .ln span { color: inherit; }
+[data-vendor="grok-bot"] .rc-step-status { margin-left: auto; opacity: .6; font-size: 13px; }
+[data-vendor="grok-bot"] .rc-routine, [data-vendor="grok-bot"] .rc-task { border: 1px solid var(--sk-line); border-radius: 12px; padding: 8px 12px; align-items: center; font-size: 13px; background: transparent; }
+[data-vendor="grok-bot"] .rc-tag { background: transparent; padding: 0; color: var(--mu); font-size: 13px; }
+[data-vendor="grok-bot"] .rc-task-title { font-weight: 500; }
+[data-vendor="grok-bot"] .rc-task-when { color: var(--mu); font-size: 13px; }
+[data-vendor="grok-bot"] .rc-approval { background: transparent; border: 1px solid var(--sk-line); border-radius: 14px; padding: 12px; font-size: 13px; line-height: 19px; }
+[data-vendor="grok-bot"] .rc-approval-title { font-weight: 600; }
+[data-vendor="grok-bot"] .rc-approval-what { margin: 4px 0 0; }
+[data-vendor="grok-bot"] .rc-approval-detail { font-family: "XVF Mono", ui-monospace, monospace; font-size: 12px; opacity: .7; }
+[data-vendor="grok-bot"] .rc-approval-btns { gap: 8px; margin-top: 10px; }
+[data-vendor="grok-bot"] .rc-approval .btn, [data-vendor="grok-bot"] .rc-actions .btn { border: 1px solid var(--sk-line); background: var(--bg); color: var(--fg); border-radius: 999px; padding: 5px 14px; font-size: 13px; min-height: 30px; font-weight: 400; }
+[data-vendor="grok-bot"] .rc-approval .btn.primary { background: var(--fill); color: var(--fillfg); border-color: var(--fill); font-weight: 400; }
+[data-vendor="grok-bot"] .rc-approval .btn.danger { color: var(--fg); }
+[data-vendor="grok-bot"] .rc-actions .btn.danger { color: var(--err); }
+[data-vendor="grok-bot"] .rc-composer { border: 1px solid var(--sk-line); box-shadow: 0 1px 3px rgba(28,28,28,.06); border-radius: 999px; padding: 6px 6px 6px 16px; background: var(--bg); gap: 8px; margin-top: 4px; }
+[data-vendor="grok-bot"] .rc-comp-left { font-size: 18px; color: var(--sk-quiet); line-height: 32px; }
+[data-vendor="grok-bot"] .rc-comp-right { font-size: 15px; color: var(--sk-quiet); }
+[data-vendor="grok-bot"] .rc-input { font-size: 14px; color: var(--fg); }
+[data-vendor="grok-bot"] .rc-send { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--fill); color: var(--fillfg); font: inherit; font-size: 16px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+[data-vendor="grok-bot"] .rc-send:disabled { opacity: .35; }
+[data-vendor="grok-bot"] .rc-via, [data-vendor="grok-bot"] .rc-footer { color: var(--mu); font-size: 12px; line-height: 16px; }
+[data-vendor="grok-bot"] .rc-panel .btn { border-radius: 999px; border: 1px solid var(--sk-line); background: var(--bg); color: var(--fg); padding: 6px 16px; }
+[data-vendor="grok-bot"] .rc-panel .btn.primary { background: var(--fill); color: var(--fillfg); border-color: var(--fill); }
+[data-vendor="grok-bot"] .rc-body { max-height: none; overflow: visible; }
+[data-vendor="grok-bot"] .rc-stamp.rc-stamp-top { text-transform: none; letter-spacing: 0; justify-content: center; font-size: 12px; }
+
+/* round 2: header like the iOS shot (back chevron, avatar+name pill, ... button), connected-app style cards, A/B/C option rows */
+[data-vendor="grok-bot"] .rc-header { flex-wrap: nowrap; gap: 8px; align-items: center; }
+[data-vendor="grok-bot"] .rc-header::before { content: "\2039"; order: 0; flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 1px var(--sk-line), 0 1px 3px rgba(28,28,28,.08); display: inline-flex; align-items: center; justify-content: center; font-size: 24px; line-height: 1; padding-bottom: 3px; }
+[data-vendor="grok-bot"] .rc-who { order: 1; flex: 0 1 auto; background: var(--sk-bot-bg); border-radius: 999px; padding: 4px 14px 4px 5px; gap: 8px; }
+[data-vendor="grok-bot"] .rc-mark { width: 24px; height: 24px; }
+[data-vendor="grok-bot"] .rc-hright { order: 2; margin-left: auto; gap: 6px; }
+[data-vendor="grok-bot"] .rc-viewcap { display: none; }
+[data-vendor="grok-bot"] .rc-header::after { content: "\2022\2022\2022"; order: 3; flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 1px var(--sk-line), 0 1px 3px rgba(28,28,28,.08); display: inline-flex; align-items: center; justify-content: center; font-size: 8px; letter-spacing: 1px; }
+[data-vendor="grok-bot"] .rc-status { font-size: 11px; }
+/* steps = connected-app card: white card, soft shadow, icon tile, name, grey sub line */
+[data-vendor="grok-bot"] .rc-step { display: grid; grid-template-columns: 30px 1fr; column-gap: 10px; align-items: center; border: 0; background: var(--bg); border-radius: 16px; padding: 9px 12px; box-shadow: 0 0 0 1px var(--sk-line), 0 2px 8px rgba(28,28,28,.06); }
+[data-vendor="grok-bot"] .rc-step::before { content: ""; grid-row: 1 / span 2; width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, rgba(22,128,243,.18), rgba(22,128,243,.08)); box-shadow: inset 0 0 0 1px rgba(22,128,243,.25); }
+[data-vendor="grok-bot"] .rc-step .ln { font-family: inherit; font-size: 13px; font-weight: 600; line-height: 17px; }
+[data-vendor="grok-bot"] .rc-step-status { margin: 0; opacity: 1; color: var(--mu); font-size: 11px; line-height: 14px; grid-column: 2; }
+/* approval = card with a pick-one list A / B / C */
+[data-vendor="grok-bot"] .rc-approval { background: var(--bg); border: 0; border-radius: 16px; box-shadow: 0 0 0 1px var(--sk-line), 0 2px 8px rgba(28,28,28,.06); padding: 12px 14px; }
+[data-vendor="grok-bot"] .rc-approval-btns { flex-direction: column; align-items: stretch; gap: 2px; counter-reset: opt; margin-top: 8px; }
+[data-vendor="grok-bot"] .rc-approval .btn { counter-increment: opt; display: flex; align-items: center; gap: 10px; border: 0; background: transparent; color: var(--fg); border-radius: 10px; padding: 6px 4px; font-size: 14px; text-align: left; min-height: 34px; justify-content: flex-start; }
+[data-vendor="grok-bot"] .rc-approval .btn::before { content: counter(opt, upper-alpha); width: 24px; height: 24px; border-radius: 8px; background: var(--sk-bot-bg); font-size: 11px; display: inline-flex; align-items: center; justify-content: center; color: var(--mu); flex: none; }
+[data-vendor="grok-bot"] .rc-approval .btn.primary { background: transparent; color: var(--fg); border: 0; font-weight: 600; }
+[data-vendor="grok-bot"] .rc-approval .btn.primary::before { background: var(--fill); color: var(--fillfg); }
+[data-vendor="grok-bot"] .rc-approval .btn.danger { color: var(--fg); }
+[data-vendor="grok-bot"] .rc-actions .btn { }
+[data-vendor="grok-bot"] .rc-btn-open { background: var(--fill); color: var(--fillfg); border-color: var(--fill); }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="grok-bot"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="grok-bot"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="grok-bot"] .trow .when, [data-vendor="grok-bot"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="grok-bot"] .rc-name { white-space: nowrap; }
+[data-vendor="grok-bot"] .rc-who { flex: 0 0 auto; }

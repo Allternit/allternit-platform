@@ -1,0 +1,48 @@
+{
+  "vendorId": "vellum-assistant",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#1c1a10",
+    "accentForeground": "#fdfce9",
+    "surface": "#fdfce9",
+    "surfaceMuted": "#f6f3cf",
+    "border": "#e6dd95",
+    "orb": "#1c1a10",
+    "text": "#1c1a10",
+    "textMuted": "#6f6a50",
+    "surfaceDark": "#17160d",
+    "textDark": "#f4f1d6",
+    "accentDark": "#e8dc78",
+    "borderDark": "#3d3a24"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "step_done": "Done",
+    "composer_placeholder": "Message Vellum Assistant"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "Vellum Assistant",
+  "laneBadge": "Local",
+  "skin": "vellum-assistant",
+  "sources": [
+    "refs/vellum-assistant/demo.png (onboarding frame of quick-demo.gif): pale-yellow dotted page, bold near-black Inter heading, white cards with warm-yellow 1px borders ~8px radius, black full-width primary button, small outlined pills. Chat bubbles + dark INFERRED.",
+    "vellum-assistant desktop skin. SOURCE: refs/vellum-assistant/demo.png (onboarding frame of quick-demo.gif): pale-yellow dotted page, bold near-black Inter heading, white cards with warm-yellow 1px borders ~8px radius, black full-width primary button, small outlined pills. Chat bubbles + dark INFERRED."
+  ]
+}

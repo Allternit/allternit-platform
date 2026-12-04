@@ -1,0 +1,41 @@
+/* Manus skin (launch-only card: connect/launch panel + preview, no chat). SOURCE (real): iOS App Store shot refs/manus/appstore-1.jpg:
+   light-grey page ~#f6f6f5, "manus" serif wordmark with a hand mark, bold sans headline, white rounded composer card, and the colour feature chips
+   (Automation, App Builder, Docs, Slides, Video Editor, Game Dev, Website, Wide Research, Remote Control) tilted at the bottom. Preview = refs/manus/b.png.
+   The chips are drawn here from that shot as an inline SVG (labels + colours copied, tilt approximate). The hand mark is NOT drawn (no clean source),
+   so the wordmark stands alone. FONT: Manus serif is proprietary; ui-serif / Iowan Old Style / Georgia used. Dark mode INFERRED (no dark shot). */
+.card[data-vendor="manus"] {
+  --bg:#f6f6f5; --fg:#1a1a1a; --mu:#6c6c6a; --ac:#1a1a1a; --ac2:#1a1a1a; --fill:#1a1a1a; --fillfg:#ffffff; --tint:rgba(26,26,26,.06); --rule:rgba(26,26,26,.10);
+  --ok:#1a7f37; --err:#cf222e;
+  font-family: ui-sans-serif, -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; font-size:15px; line-height:22px;
+  background:var(--bg); color:var(--fg); border-radius:22px; border:1px solid var(--rule); padding:18px 18px 16px; gap:10px;
+}
+:host([data-theme="dark"]) .card[data-vendor="manus"] {
+  --bg:#1c1c1b; --fg:#f2f2f0; --mu:#a3a3a0; --ac:#f2f2f0; --ac2:#f2f2f0; --fill:#f2f2f0; --fillfg:#1a1a1a; --tint:rgba(242,242,240,.08); --rule:rgba(242,242,240,.12);
+}
+[data-vendor="manus"] .rc-header { justify-content:center; flex-wrap:wrap; }
+[data-vendor="manus"] .rc-who { width:100%; justify-content:center; padding:4px 0 6px; }
+[data-vendor="manus"] .rc-mark { display:none; }
+[data-vendor="manus"] .rc-name { font-family: ui-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif; font-size:30px; line-height:34px; font-weight:400; letter-spacing:-.01em; text-transform:lowercase; }
+[data-vendor="manus"] .rc-sub { display:none; }
+[data-vendor="manus"] .rc-hright { width:100%; justify-content:center; gap:8px; }
+[data-vendor="manus"] .rc-status { font-size:12px; color:var(--mu); }
+[data-vendor="manus"] .rc-viewcap { background:var(--tint); color:var(--mu); border-radius:999px; font-size:12px; }
+[data-vendor="manus"] .rc-body { max-height:none; overflow:visible; }
+[data-vendor="manus"] .rc-panel { text-align:center; padding:0; }
+[data-vendor="manus"] .rc-panel .msg { font-size:22px; line-height:28px; font-weight:700; letter-spacing:-.015em; color:var(--fg); padding:6px 8px 12px; text-wrap:balance; }
+[data-vendor="manus"] .rc-panel .pv { border-radius:18px; box-shadow:0 4px 20px rgba(26,26,26,.10), 0 0 0 1px var(--rule); background:#fff; max-height:190px; margin-top:4px; }
+[data-vendor="manus"] .rc-panel .btns { display:flex; justify-content:center; margin-top:14px; }
+[data-vendor="manus"] .rc-panel .btn { border-radius:999px; padding:9px 22px; font-weight:500; border:1px solid var(--rule); background:#fff; color:var(--fg); }
+:host([data-theme="dark"]) [data-vendor="manus"] .rc-panel .btn { background:transparent; color:var(--fg); }
+:host([data-theme="dark"]) [data-vendor="manus"] .rc-panel .btn.primary { background:var(--fill); color:var(--fillfg); }
+[data-vendor="manus"] .rc-panel .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+[data-vendor="manus"] .rc-panel::after { content:""; display:block; height:150px; margin:12px -4px 0; background:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 460 240'%3E%3Cg transform='translate(250 10) rotate(-9)'%3E%3Crect width='135' height='34' rx='9' fill='%23d3f0e2'/%3E%3Ctext x='15' y='23' font-family='-apple-system,Helvetica,Arial,sans-serif' font-weight='700' font-size='17' fill='%2314633f'%3EAutomation%3C/text%3E%3C/g%3E%3Cg transform='translate(14 44) rotate(-14)'%3E%3Crect width='146' height='34' rx='9' fill='%23d5e6fb'/%3E%3Ctext x='15' y='23' font-family='-apple-system,Helvetica,Arial,sans-serif' font-weight='700' font-size='17' fill='%231b4f9c'%3EApp Builder%3C/text%3E%3C/g%3E%3Cg transform='translate(178 52) rotate(-3)'%3E%3Crect width='72' height='34' rx='9' fill='%23fbe6c9'/%3E%3Ctext x='15' y='23' font-family='-apple-system,Helvetica,Arial,sans-serif' font-weight='700' font-size='17' fill='%237a4a10'%3EDocs%3C/text%3E%3C/g%3E%3Cg transform='translate(300 64) rotate(-12)'%3E%3Crect width='93' height='34' rx='9' fill='%23dff0c4'/%3E%3Ctext x='15' y='23' font-family='-apple-system,Helvetica,Arial,sans-serif' font-weight='700' font-size='17' fill='%233c6a0c'%3ESlides%3C/text%3E%3C/g%3E%3Cg transform='translate(40 98) rotate(-5)'%3E%3Crect width='156' height='34' rx='9' fill='%23e3e1d8'/%3E%3Ctext x='15' y='23' font-family='-apple-system,Helvetica,Arial,sans-serif' font-weight='700' font-size='17' fill='%233a3a33'%3EVideo Editor%3C/text%3E%3C/g%3E%3Cg transform='translate(170 104) rotate(-3)'%3E%3Crect width='114' height='34' rx='9' fill='%23e6dcfa'/%3E%3Ctext x='15' y='23' font-family='-apple-system,Helvetica,Arial,sans-serif' font-weight='700' font-size='17' fill='%234b2a8c'%3EGame Dev%3C/text%3E%3C/g%3E%3Cg transform='translate(8 150) rotate(-12)'%3E%3Crect width='104' height='34' rx='9' fill='%23d3e2fa'/%3E%3Ctext x='15' y='23' font-family='-apple-system,Helvetica,Arial,sans-serif' font-weight='700' font-size='17' fill='%231b3f8c'%3EWebsite%3C/text%3E%3C/g%3E%3Cg transform='translate(150 150) rotate(8)'%3E%3Crect width='166' height='34' rx='9' fill='%23d3f3ee'/%3E%3Ctext x='15' y='23' font-family='-apple-system,Helvetica,Arial,sans-serif' font-weight='700' font-size='17' fill='%230f5e55'%3EWide Research%3C/text%3E%3C/g%3E%3Cg transform='translate(70 196) rotate(-1)'%3E%3Crect width='177' height='34' rx='9' fill='%23ecd9d6'/%3E%3Ctext x='15' y='23' font-family='-apple-system,Helvetica,Arial,sans-serif' font-weight='700' font-size='17' fill='%236b2620'%3ERemote Control%3C/text%3E%3C/g%3E%3C/svg%3E") center/contain no-repeat; }
+:host([data-theme="dark"]) [data-vendor="manus"] .rc-panel::after { opacity:.9; filter:saturate(.9); }
+[data-vendor="manus"] .rc-actions .btn { border-radius:999px; background:var(--tint); border:0; color:var(--fg); }
+[data-vendor="manus"] .rc-via, [data-vendor="manus"] .rc-footer { color:var(--mu); font-size:12px; text-align:center; }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="manus"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="manus"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="manus"] .trow .when, [data-vendor="manus"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="manus"] .rc-name { white-space: nowrap; }

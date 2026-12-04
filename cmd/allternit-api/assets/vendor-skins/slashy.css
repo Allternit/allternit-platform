@@ -1,0 +1,38 @@
+/* Slashy: BRAND ONLY (no real app screen found; refs/slashy/og.jpg is the site share image). Taken from it: lowercase "s/ashy" wordmark in electric
+   blue #4458d6 (a grotesk sans, tight) over a painterly periwinkle sky (#8da6dc to #c9d3ee). Everything else (bubble shapes, composer, rows) is a plain
+   neutral chat layout, NOT claimed to be Slashy's UI. */
+.card[data-vendor="slashy"] {
+  --bg: #f7f8fd; --fg: #1a2040; --mu: #5f6a96; --ac: #4458d6; --ac2: #4458d6; --fill: #4458d6; --fillfg: #ffffff;
+  --tint: #e9edf9; --rule: rgba(68,88,214,.16); --ok: #1a7f37; --err: #cf222e; --sk-line: rgba(68,88,214,.18); --sk-quiet: #8a93b8;
+  font-family: "Helvetica Neue", -apple-system, "SF Pro Text", Arial, sans-serif; font-size: 14px; line-height: 21px; letter-spacing: -.005em;
+  background: linear-gradient(180deg, #dfe6f7 0, #f7f8fd 90px); color: var(--fg); border-radius: 14px; border: 1px solid var(--sk-line); padding: 12px 14px; gap: 8px;
+}
+:host([data-theme="dark"]) .card[data-vendor="slashy"] {
+  --bg: #11152b; --fg: #eef0fb; --mu: #9aa3cf; --ac: #8da0ff; --ac2: #8da0ff; --fill: #5a6df0; --tint: #1b2142; --rule: rgba(141,160,255,.2); --sk-line: rgba(141,160,255,.2); --sk-quiet: #7c86b8;
+  background: linear-gradient(180deg, #1c2550 0, #11152b 90px);
+}
+[data-vendor="slashy"] .rc-mark { width: 24px; height: 24px; border-radius: 6px; overflow: hidden; background: var(--fill); color: transparent; font-size: 0; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+[data-vendor="slashy"] .rc-mark img { display: none; }
+[data-vendor="slashy"] .rc-name { font-size: 24px; font-weight: 500; letter-spacing: -.04em; padding-right: 4px; overflow: visible; color: var(--ac); text-transform: lowercase; }
+[data-vendor="slashy"] .rc-name { word-spacing: 0; }
+[data-vendor="slashy"] .rc-sub { display: none; }
+[data-vendor="slashy"] .rc-status, [data-vendor="slashy"] .rc-viewcap { font-size: 12px; color: var(--mu); }
+[data-vendor="slashy"] .rc-viewcap { background: var(--tint); border-radius: 999px; }
+[data-vendor="slashy"] .rc-body { max-height: none; overflow: visible; padding: 4px 0; }
+[data-vendor="slashy"] .item.rc-user { background: var(--fill); color: #fff; border-radius: 16px 16px 4px 16px; padding: 8px 13px; max-width: 82%; margin-left: auto; width: fit-content; }
+[data-vendor="slashy"] .rc-user .rc-user-text { color: inherit; }
+[data-vendor="slashy"] .item.rc-bot { background: var(--tint); border-radius: 16px 16px 16px 4px; padding: 8px 13px; max-width: 86%; width: fit-content; }
+[data-vendor="slashy"] .rc-step { background: transparent; border: 1px solid var(--sk-line); border-radius: 10px; padding: 4px 10px; font-size: 13px; }
+[data-vendor="slashy"] .rc-routine, [data-vendor="slashy"] .rc-task, [data-vendor="slashy"] .rc-approval { background: var(--bg); border: 1px solid var(--sk-line); border-radius: 12px; }
+[data-vendor="slashy"] .rc-approval .btn.primary, [data-vendor="slashy"] .rc-panel .btn.primary { background: var(--fill); color: #fff; border-color: var(--fill); border-radius: 999px; }
+[data-vendor="slashy"] .rc-approval .btn, [data-vendor="slashy"] .rc-actions .btn { border-radius: 999px; }
+[data-vendor="slashy"] .rc-composer { background: var(--bg); border: 1px solid var(--sk-line); border-radius: 999px; padding: 6px 6px 6px 16px; }
+[data-vendor="slashy"] .rc-send { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--fill); color: #fff; font: inherit; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
+[data-vendor="slashy"] .rc-send:disabled { opacity: .4; }
+[data-vendor="slashy"] .rc-via, [data-vendor="slashy"] .rc-footer { color: var(--sk-quiet); font-size: 12px; }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="slashy"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="slashy"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="slashy"] .trow .when, [data-vendor="slashy"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="slashy"] .rc-name { white-space: nowrap; }

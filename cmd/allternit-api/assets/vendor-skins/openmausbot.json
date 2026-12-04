@@ -1,0 +1,15 @@
+{
+  "header": "left",
+  "newRule": false,
+  "stamp": "",
+  "stampTop": "Wed 12 Aug 2:21",
+  "stepStatus": "",
+  "composerLeft": "",
+  "composerRight": [],
+  "send": "↑",
+  "placeholder": "Message {name}",
+  "sources": [
+    "refs/openmausbot/hero.png, approval-card.png (dark): pure black #090909 page, #111 sidebar, grey rounded bubble, teal/green arrow-blob avatar with eyes, approval card = rounded dark card with lettered A-D option rows, pill composer 'Message <bot>'. INFERRED: user bubble colour, light palette.",
+    "openmausbot desktop skin. SOURCE: refs/openmausbot/hero.png, approval-card.png (dark): pure black #090909 page, #111 sidebar, grey rounded bubble, teal/green arrow-blob avatar with eyes, approval card = rounded dark card with lettered A-D option rows, pill composer 'Message <bot>'. INFERRED: user bubble colour, light palette."
+  ]
+}
