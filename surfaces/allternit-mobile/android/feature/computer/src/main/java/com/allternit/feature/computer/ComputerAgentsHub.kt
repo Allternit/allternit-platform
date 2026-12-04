@@ -1,7 +1,7 @@
 package com.allternit.feature.computer
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.ComputerSubagentInfo
@@ -13,14 +13,19 @@ import com.allternit.feature.chat.ComputerSubagentSource
  * shell hands this object to `ComputerSubagents.source`.
  */
 object ComputerAgentsHub : ComputerSubagentSource {
-    // Compose state, so reading [info] inside a composable recomposes it when an event lands.
-    private var store by mutableStateOf<ComputerAgentsStore?>(null)
+    // The single store. Created lazily by [store] (the pane) or [retain] (a chat line); never in a second place.
+    private var store: ComputerAgentsStore? = null
     private var refs = 0
+    // Compose state bumped on every retain, so a line that read [info] before the store existed recomposes once it does.
+    private var tick by mutableIntStateOf(0)
+
+    /** The shared store, for the Computers pane to read and act on. Pair [retain]/[release] with its visibility. */
+    fun store(backend: ChatBackend): ComputerAgentsStore = store ?: ComputerAgentsStore(backend).also { store = it }
 
     override fun retain(backend: ChatBackend) {
         refs++
-        val s = store ?: ComputerAgentsStore(backend).also { store = it }
-        s.start()
+        store(backend).start()
+        tick++
     }
 
     override fun release() {
@@ -30,6 +35,7 @@ object ComputerAgentsHub : ComputerSubagentSource {
     }
 
     override fun info(runId: String): ComputerSubagentInfo? {
+        tick // observe
         val s = store?.state ?: return null
         val a = s.agent(runId)
         val t = s.subtasks[runId]
