@@ -11,6 +11,6 @@ export default {
   type: 'local-jsx',
   name: 'runtime',
   description: 'Choose the runtime (how it works) and brain (how it thinks)',
-  argumentHint: '[runtime | open <id> | sessions | stop <session>]',
+  argumentHint: '[runtime | open <id> | sessions | bots | respond <session> | connect <vendor> | stop <session>]',
   load: () => import('./runtime.js'),
 } satisfies Command

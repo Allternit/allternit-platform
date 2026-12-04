@@ -441,32 +441,3 @@ export async function connectRuntimeSession(sessionId: string, action: 'sign_in'
     return undefined
   }
 }
-
-// Team board print (contract 4e).
-export interface BoardPrintCard {
-  nodeId: string
-  title: string
-  status: string
-  assignee?: string | null
-  needsYou?: boolean
-  needsYouWhy?: { kind?: string } | null
-  blocked?: { reason?: string; note?: string } | null
-  column?: string
-  owner?: { name?: string } | null
-  chain?: { id: string; hops: number; limit: number; paused: boolean } | null
-}
-
-export function blockedLabel(b: BoardPrintCard['blocked']): string {
-  if (!b) return ''
-  const why = b.reason === 'hop_limit' ? 'hop limit reached' : b.reason === 'injection_hold' ? 'held: flagged payload' : b.reason === 'owner' ? 'on hold by you' : (b.reason ?? 'blocked')
-  return `Blocked · ${why}${b.note ? `: ${b.note}` : ''}`
-}
-
-/** One board card line, plus its Blocked reason line when it has one. */
-export function formatBoardCard(c: BoardPrintCard): string[] {
-  const who = c.owner?.name ?? (c.assignee ? c.assignee.replace(/^user:/, '') : 'unassigned')
-  const chain = c.chain ? ` · chain ${c.chain.hops}/${c.chain.limit}${c.chain.paused ? ' paused' : ''}` : ''
-  const lines = [`  ${(c.column ?? c.status).padEnd(11)} ${c.title}  (${who}${chain})  ${c.nodeId}`]
-  if (c.blocked) lines.push(`    ${blockedLabel(c.blocked)}`)
-  return lines
-}
