@@ -113,6 +113,9 @@ private fun botCallbacks(host: BotsHost, vm: ChatViewModel, onPickModel: () -> U
         onConnectConnector = { host.openConnections() },
         onOpenArtifact = host.openArtifact,
         onOpenTerminal = host.openTerminal,
+        onOpenConnect = { host.openConnections() },
+        onOpenSession = { id -> host.openSession(id) },
+        isKnownPack = { pack -> com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.any { it.isVendorBot && it.gatewayPack == pack } },
     )
 }
 

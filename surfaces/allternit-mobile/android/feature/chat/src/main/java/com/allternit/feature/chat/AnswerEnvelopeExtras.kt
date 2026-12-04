@@ -23,6 +23,10 @@ data class AnswerAppRegion(
     val height: Double? = null,
     /** First-party cards only: the runtime id whose logo draws in the header. */
     val logoKey: String? = null,
+    /** A vendor bot's avatar choice (`official` | `fighter` | `<packId>/<spriteId>`); the official icon is a corner badge when custom. */
+    val avatarChoice: String? = null,
+    /** The runtime id the avatar art belongs to (the fighter is per bot). */
+    val runtimeId: String? = null,
 )
 
 /** One foot button (`actions[n]`). [contentHash] is set by the runtime when it stages the write, never by the model. */

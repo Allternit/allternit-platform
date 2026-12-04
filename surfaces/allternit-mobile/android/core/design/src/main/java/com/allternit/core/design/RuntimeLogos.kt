@@ -72,3 +72,17 @@ fun runtimeLogo(id: String?): Int? {
     val model = key.substringAfterLast('/')
     return vendorPrefixes.firstOrNull { model.startsWith(it.first) }?.let { byId[it.second] }
 }
+
+/**
+ * The key [ProviderLogoMark] draws for a vendor bot (Grok Bot, dots, Claude Duet, Muse, ...): the bot's own id when it has
+ * an official logo, else its vendor pack (`openai`, `xai`, ...), else its vendor name, else the id. The vendor's official
+ * icon identifies who runs the bot, so it always shows on the To: chip and the card header.
+ */
+fun vendorBotLogoKey(runtimeId: String, pack: String? = null, vendor: String? = null): String {
+    if (runtimeLogo(runtimeId) != null) return runtimeId
+    for (candidate in listOf(pack, vendor)) {
+        val key = candidate?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: continue
+        if (runtimeLogo(key) != null) return key
+    }
+    return runtimeId
+}

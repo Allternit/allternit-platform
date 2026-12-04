@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Avatar art is looked up by name (getIdentifier), so resource shrinking cannot see it is used.
+     Keep it if shrinkResources is ever turned on. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/avatar_*" />

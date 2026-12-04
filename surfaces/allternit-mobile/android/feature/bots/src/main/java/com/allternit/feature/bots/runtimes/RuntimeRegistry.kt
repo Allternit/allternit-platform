@@ -242,6 +242,7 @@ object RuntimeRegistry {
             liveUi = live?.let { LiveUi(it.s("label") ?: "${o.s("name") ?: id} web app", it.i("port")) },
             legacyHarness = legacy.s("harness"), legacyUhp = legacy.strs("uhp"), docs = o.s("docs"),
             plans = (o["plans"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+            gatewayPack = (o["gateway"] as? JsonObject).s("pack"),
         )
     }
 

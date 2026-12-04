@@ -733,6 +733,18 @@ fun AgentTemplateSheet(onDismiss: () -> Unit, teamStarter: TeamTemplateStarter? 
 /** A vendor product (iOS ConnectProduct, `gateway/connect`). */
 private data class ConnectProduct(val product: String, val name: String, val offers: String, val connected: Boolean, val bots: List<Pair<String, String>>, val signInText: String, val terms: String?, val verifiedLive: Boolean)
 
+/**
+ * Which product of the Connect list a runtime of a pack points at: the product id is the runtime id (`grok-bot`) or the runtime id
+ * without its `meta-` prefix (`meta-muse` is product `muse`). Null when none match, so the list stays up.
+ */
+internal fun connectProductIndexFor(productIds: List<String>, runtimeIds: List<String>): Int? {
+    for (rid in runtimeIds) {
+        val i = productIds.indexOfFirst { it == rid || it == rid.removePrefix("meta-") }
+        if (i >= 0) return i
+    }
+    return null
+}
+
 private fun connectProduct(o: JsonObject): ConnectProduct? {
     val id = o.str("product") ?: o.str("id") ?: return null
     return ConnectProduct(
@@ -747,7 +759,7 @@ private fun connectProduct(o: JsonObject): ConnectProduct? {
  * connect, then one-step connect with sign-in polling, consent, extra fields and "Make it my main bot".
  */
 @Composable
-fun VendorConnectSheet(offerMain: Boolean, onDismiss: () -> Unit, onConnected: (firstBotId: String?, mainBotId: String?) -> Unit) {
+fun VendorConnectSheet(offerMain: Boolean, onDismiss: () -> Unit, focusRuntimeIds: List<String> = emptyList(), onConnected: (firstBotId: String?, mainBotId: String?) -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var products by remember { mutableStateOf<List<ConnectProduct>?>(null) }
@@ -763,6 +775,14 @@ fun VendorConnectSheet(offerMain: Boolean, onDismiss: () -> Unit, onConnected: (
         }
     }
     LaunchedEffect(Unit) { load() }
+    // An `allternit://connect/<pack>` link names runtimes of that pack: open the matching product's sign-in once the list is in.
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(products) {
+        val list = products ?: return@LaunchedEffect
+        if (focused || focusRuntimeIds.isEmpty()) return@LaunchedEffect
+        focused = true
+        connectProductIndexFor(list.map { it.product }, focusRuntimeIds)?.let { open = list[it] }
+    }
     val p = open
     if (p != null) { VendorProductSheet(p, offerMain, onDismiss = { open = null }, onConnected = onConnected); return }
     LibrarySheet(title = "Add a Connected bot", testTag = "vendorConnectSheet", onDismiss = onDismiss, leading = LibrarySheetAction("Close", onClick = onDismiss)) {

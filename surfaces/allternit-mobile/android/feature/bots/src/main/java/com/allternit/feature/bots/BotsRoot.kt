@@ -185,6 +185,8 @@ class BotsHost(
     /** The stage backdrop behind a bot chat (iOS StageBackdropView, bot scope); "plain" draws the washed page. */
     val backdrop: @Composable (botId: String, colorHex: String?) -> Unit,
     val openConnections: () -> Unit,
+    /** Opens the chat (host session id) that holds a runtime card: a card's `allternit://runtime-card/<id>` link and "Open live card". */
+    val openSession: (String) -> Unit = {},
     val openSignIn: () -> Unit,
     val openArtifact: (ArtifactRecord) -> Unit,
     /** Opens a bot project in the Projects section's normal project detail (since #2629). */
@@ -280,6 +282,9 @@ class BotsOfficeKit internal constructor(private val host: BotsHost, private val
                 onConnectConnector = { host.openConnections() },
                 onOpenArtifact = host.openArtifact,
                 onOpenTerminal = host.openTerminal,
+                onOpenConnect = { host.openConnections() },
+                onOpenSession = { id -> host.openSession(id) },
+                isKnownPack = { pack -> com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.any { it.isVendorBot && it.gatewayPack == pack } },
             )
         }
         Box(modifier.testTag("officeSheetThread")) {

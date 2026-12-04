@@ -95,6 +95,8 @@ import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.ProviderLogoMark
+import com.allternit.core.design.VendorBotMark
+import com.allternit.core.design.vendorBotLogoKey
 import com.allternit.core.api.ApiResult
 import com.allternit.feature.chat.runtimes.RuntimeSession
 import com.allternit.feature.chat.runtimes.RuntimeSessionsClient
@@ -180,6 +182,9 @@ fun McpAppHostLayer(
     onReply: ((String) -> Unit)? = null,
     onInbox: ((AnswerAction) -> Unit)? = null,
     onOpenTerminal: ((String) -> Unit)? = null,
+    onOpenConnect: ((String) -> Unit)? = null,
+    onOpenSession: ((String) -> Unit)? = null,
+    isKnownPack: (String) -> Boolean = { false },
     approve: (suspend (AnswerAction) -> String?)? = null,
     hooksFor: ((cardKey: String) -> AnswerCardHooks?)? = null,
     onFeedDrag: ((Float) -> Float)? = null,
@@ -197,6 +202,9 @@ fun McpAppHostLayer(
     host.onReply = onReply
     host.onInbox = onInbox
     host.onOpenTerminal = onOpenTerminal
+    host.onOpenConnect = onOpenConnect
+    host.onOpenSession = onOpenSession
+    host.isKnownPack = isKnownPack
     host.approve = approve
     host.hooksFor = hooksFor
     host.feedDrag = onFeedDrag
@@ -238,6 +246,12 @@ class McpAppHost internal constructor(internal val backend: ChatBackend) {
     internal var onInbox: ((AnswerAction) -> Unit)? = null
     /** `allternit://code/terminal/<id>` from a first-party card: attach the Code terminal to that session and switch to Code. */
     internal var onOpenTerminal: ((String) -> Unit)? = null
+    /** `allternit://connect/<pack>` from a first-party card: open Connections at that pack's sign-in. Null = not handled here. */
+    internal var onOpenConnect: ((String) -> Unit)? = null
+    /** `allternit://runtime-card/<id>` from a first-party card: open the chat (host session id) that holds that card. Null = not handled here. */
+    internal var onOpenSession: ((String) -> Unit)? = null
+    /** A pack the vendor catalog carries (a gateway runtime of the registry names it). */
+    internal var isKnownPack: (String) -> Boolean = { false }
     internal var approve: (suspend (AnswerAction) -> String?)? = null
     internal var hooksFor: ((String) -> AnswerCardHooks?)? = null
     /** The `inbox` hook for one card: its own (Ready for you rows) first, then the layer's. */
@@ -480,7 +494,7 @@ private fun McpAppSheetChrome(host: McpAppHost, s: McpAppSession, modifier: Modi
                     if (s.app.serverId == RUNTIMES_CONNECTOR) {
                         // First party: the runtime's logo and name, no "· MCP App" line, no line under the header.
                         Row(Modifier.weight(1f).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            s.app.logoKey?.let { ProviderLogoMark(it, 22.dp) }
+                            s.app.logoKey?.let { VendorBotMark(it, s.app.avatarChoice, s.app.runtimeId ?: it, 22.dp) }
                             Text(s.app.title, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     } else Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
@@ -553,7 +567,7 @@ private fun AnswerAppRegionView(app: AnswerAppRegion, session: McpAppSession?, h
         ) {
             if (firstParty) {
                 Row(Modifier.weight(1f).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    app.logoKey?.let { ProviderLogoMark(it, 20.dp) }
+                    app.logoKey?.let { VendorBotMark(it, app.avatarChoice, app.runtimeId ?: it, 20.dp) }
                     Text(app.title, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             } else Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
@@ -621,11 +635,12 @@ internal fun AppAllowAsk(ask: AllowAsk, foot: CardFootState) {
     ) {
         Text(ask.title, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         ask.detail?.let {
-            Text(it, color = c.textSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (ask.isApproval) Text(it, color = c.textSecondary, fontSize = 13.sp)
+            else Text(it, color = c.textSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
         Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CapsuleButton("Not now", label = "Not now: ${ask.title}") { foot.answer(ask, false) }
-            CapsuleButton("Allow", primary = true, label = "Allow: ${ask.title}") { foot.answer(ask, true) }
+            CapsuleButton(ask.allowLabel, primary = true, label = "${ask.allowLabel}: ${ask.title}") { foot.answer(ask, true) }
         }
     }
 }
@@ -691,7 +706,14 @@ internal enum class FootStage { Running, Done, Failed }
 internal data class FootResult(val id: String, val stage: FootStage, val note: String)
 
 /** One open Allow: shown with [AppAllowAsk]; [deferred] is the answer. */
-internal class AllowAsk(val title: String, val detail: String?, val deferred: CompletableDeferred<Boolean>)
+internal class AllowAsk(
+    val title: String,
+    val detail: String?,
+    val deferred: CompletableDeferred<Boolean>,
+    val allowLabel: String = "Allow",
+    /** A vendor bot's approval: the detail reads in full, as plain text (never HTML, never clamped). */
+    val isApproval: Boolean = false,
+)
 
 /** A card's pending Allow and last result. Shared by the card and the sheet, so both show the same ask. */
 internal class CardFootState {
@@ -700,9 +722,9 @@ internal class CardFootState {
     var result by mutableStateOf<FootResult?>(null)
 
     /** Shows Allow and waits. One at a time: a second request while one is open is declined. */
-    suspend fun confirm(title: String, detail: String?): Boolean {
+    suspend fun confirm(title: String, detail: String?, allowLabel: String = "Allow", isApproval: Boolean = false): Boolean {
         if (ask != null) return false
-        val a = AllowAsk(title, detail, CompletableDeferred())
+        val a = AllowAsk(title, detail, CompletableDeferred(), allowLabel, isApproval)
         ask = a
         return try {
             a.deferred.await()
@@ -1009,13 +1031,18 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
     private var initTimeout: Job? = null
 
     fun place(rect: Rect) {
+        val wasHidden = slot == null
         if (rect != slot) slot = rect
+        // Tell the card it is back in view: the Live window starts fetching frames again.
+        if (wasHidden && app.serverId == RUNTIMES_CONNECTOR && initialized) displayModeChanged()
         lastSlot = rect
         placedAt = SystemClock.uptimeMillis()
     }
 
     fun unplace() {
+        val wasShown = slot != null
         slot = null
+        if (wasShown && app.serverId == RUNTIMES_CONNECTOR && initialized) displayModeChanged()
     }
 
     fun start() {
@@ -1262,6 +1289,8 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
                     })
                 })
             }
+            // Live window frames are fetched only while the card is in view.
+            put("visible", slot != null || expanded)
             put("platform", "mobile")
             put("userAgent", "allternit-android")
             put("locale", Locale.getDefault().toLanguageTag())
@@ -1286,13 +1315,39 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
         // Annotations come from the connector's own list, never from the request. Unknown = a write.
         val tool = runCatching { toolList() }.getOrNull()?.firstOrNull { it.str("name") == name }
         val readOnly = tool?.obj("annotations")?.bool("readOnlyHint") == true
-        if (!readOnly) {
+        val runtimeCard = app.serverId == RUNTIMES_CONNECTOR
+        // A vendor bot's approval: the host's own confirm, drawn from the server's item; no first-party skip.
+        if (runtimeCard && name == McpRespondConfirm.TOOL) return respondWithConfirm(args)
+        // Live window: frames only while the card is in view; input only while it is.
+        if (runtimeCard && name in WINDOW_TOOLS && slot == null) {
+            if (name == "runtime_session_window_input") throw BridgeError(BridgeError.DENIED, "The card isn’t in view.")
+            return buildJsonObject {
+                put("content", JsonArray(emptyList()))
+                put("structuredContent", buildJsonObject { put("paused", true) })
+            }
+        }
+        // The runtime card and the Team board are Allternit's own: their buttons are the owner's click.
+        if (!readOnly && !app.isFirstPartyApp()) {
             val who = host.connectorName(app.serverId)
             val approved = foot.confirm("$who wants to run “${tool?.str("title") ?: name}”", "$name ${argsPreview(args)}")
             if (!approved) throw BridgeError(BridgeError.DENIED, "The user declined this tool call")
         }
         return McpAppCalls.bridge(host.backend, app.serverId, "tools/call", buildJsonObject {
             put("name", name)
+            put("arguments", args)
+        })
+    }
+
+    /** Reads the approval from the server, shows the host confirm, and only then sends the answer. */
+    private suspend fun respondWithConfirm(args: JsonObject): JsonElement {
+        val sessionId = args.str("runtimeSessionId") ?: app.toolInput?.str("runtimeSessionId").orEmpty()
+        val approvalId = args.str("approvalId").orEmpty()
+        if (sessionId.isEmpty() || approvalId.isEmpty()) throw BridgeError(BridgeError.INVALID_PARAMS, "respond needs a session and an approval.")
+        val approval = runCatching { RuntimeSessionsClient(host.backend).approval(sessionId, approvalId) }.getOrNull()
+        val ask = McpRespondConfirm.ask(args, approval, app.title) ?: throw BridgeError(BridgeError.DENIED, "That approval is no longer pending.")
+        if (!foot.confirm(ask.question, ask.detail, ask.allowLabel, isApproval = true)) throw BridgeError(BridgeError.DENIED, "The user declined this tool call")
+        return McpAppCalls.bridge(host.backend, app.serverId, "tools/call", buildJsonObject {
+            put("name", McpRespondConfirm.TOOL)
             put("arguments", args)
         })
     }
@@ -1348,12 +1403,34 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
         val url = params.str("url") ?: return isError()
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return isError()
         val linkHost = uri.host
-        if (uri.scheme?.lowercase(Locale.ROOT) == "allternit") return openAllternitLink(uri)
+        if (uri.scheme?.lowercase(Locale.ROOT) == "allternit") {
+            // GAP 2: only the runtime card and the board may open allternit://connect and allternit://runtime-card.
+            // Any other allternit:// link, from any app, is an error (the runtime card's terminal link is handled below).
+            val link = if (app.isFirstPartyApp()) McpInAppLink.parse(url, host.isKnownPack) else null
+            return if (link != null) openInAppLink(link) else openAllternitLink(uri)
+        }
         if (uri.scheme?.lowercase(Locale.ROOT) != "https" || linkHost.isNullOrBlank()) return isError()
         if (!foot.confirm("Open $linkHost?", url.take(500))) return isError()
         val ctx = host.context ?: return isError()
         openUrl(ctx, url)
         return JsonObject(emptyMap())
+    }
+
+    private suspend fun openInAppLink(link: McpInAppLink): JsonElement = when (link) {
+        is McpInAppLink.Connect -> {
+            val open = host.onOpenConnect ?: return isError()
+            if (host.expandedKey == key) host.collapse()
+            open(link.pack)
+            JsonObject(emptyMap())
+        }
+        is McpInAppLink.RuntimeCard -> {
+            val open = host.onOpenSession ?: return isError()
+            val chat = (RuntimeSessionsClient(host.backend).get(link.id) as? ApiResult.Ok)?.value?.host?.sessionId?.takeIf { it.isNotBlank() }
+                ?: return isError()
+            if (host.expandedKey == key) host.collapse()
+            open(chat)
+            JsonObject(emptyMap())
+        }
     }
 
     /**
@@ -1397,6 +1474,8 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
     private companion object {
         const val LATEST_PROTOCOL_VERSION = "2026-01-26"
         val PROTOCOL_DATE = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+        /** The Live window tools of the runtimes connector (contract 4c). */
+        val WINDOW_TOOLS = setOf("runtime_session_window", "runtime_session_window_input")
     }
 }
 
@@ -1429,12 +1508,12 @@ internal fun RuntimeCardPart(runtimeSessionId: String, anchorKey: String, latest
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ProviderLogoMark(session.runtimeId, 20.dp)
+            ProviderLogoMark(vendorBotLogoKey(session.runtimeId, session.gateway?.pack), 20.dp)
             Text("${session.name} · earlier in this chat", color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         return
     }
-    val app = remember(session.id, session.anchorSeq, session.name, session.runtimeId) {
+    val app = remember(session.id, session.anchorSeq, session.name, session.runtimeId, session.avatar?.choice, session.gateway?.pack) {
         AnswerAppRegion(
             serverId = RUNTIMES_CONNECTOR,
             resourceUri = RUNTIME_CARD_URI,
@@ -1445,8 +1524,12 @@ internal fun RuntimeCardPart(runtimeSessionId: String, anchorKey: String, latest
                 put("anchorSeq", session.anchorSeq)
             },
             height = null,
-            logoKey = session.runtimeId,
+            logoKey = vendorBotLogoKey(session.runtimeId, session.gateway?.pack),
+            avatarChoice = session.avatar?.choice,
+            runtimeId = session.runtimeId,
         )
     }
     AnswerCardTail(AnswerExtras(app = app), anchorKey, backend)
+    // Bot-to-bot handoffs of a vendor bot's card (contract 4d), one row per link.
+    if (session.isVendorBot) com.allternit.feature.chat.runtimes.RuntimeHandoffStrip(session.id, backend)
 }
