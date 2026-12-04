@@ -46,9 +46,11 @@ async fn board_stream_sse(
     let _user_id = user.user_id;
 
     let stream = async_stream::stream! {
-        let mut interval = tokio::time::interval(Duration::from_secs(5));
+        // Wake on a board write (ledger_signal::notify_board); the 30 s fallback covers a missed signal.
+        let mut board = crate::ledger_signal::subscribe_board();
+        let mut primed = false;
         loop {
-            interval.tick().await;
+            if primed { board.wait(crate::ledger_signal::FALLBACK).await } else { primed = true }
 
             let conn = match db.connect() {
                 Ok(c) => c,
