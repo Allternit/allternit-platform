@@ -30,7 +30,7 @@
 //! **Computer actions (plan D9, Agents wall B3).** "For this task" on a
 //! computer approval card (`POST /api/aci/handoff/:id/approve {scope:"task"}`)
 //! writes a grant scoped to one run on one computer ([`create_for_run`],
-//! V320 `run_id` / `computer_id`). It names one server-computed
+//! V322 `run_id` / `computer_id`). It names one server-computed
 //! [`ComputerClass`] (member + op + app or domain). It ends at run end, Stop,
 //! Stop all, a breaker trip, Revoke or [`COMPUTER_TTL_HOURS`]
 //! ([`live_computer_grant`], [`revoke_for_run`]). It never covers delete,
@@ -87,9 +87,9 @@ pub struct Grant {
     pub created_at: String,
     pub expires_at: String,
     pub revoked_at: Option<String>,
-    /// Set on a computer-action grant: the one run it covers (V320).
+    /// Set on a computer-action grant: the one run it covers (V322).
     pub run_id: Option<String>,
-    /// Set on a computer-action grant: the one computer it covers (V320).
+    /// Set on a computer-action grant: the one computer it covers (V322).
     pub computer_id: Option<String>,
 }
 
