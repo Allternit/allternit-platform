@@ -23,6 +23,7 @@ and nothing here goes near arc's SkyLight input path.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections import deque
@@ -433,3 +434,200 @@ def app_factory(hub: AXHub) -> Callable[[int], Any]:
             hub.release(self._pid)
 
     return LiveApp
+
+
+# ---- person input (Agents wall D7) ---------------------------------------------------
+#
+# The driver pauses when a person uses this Mac while an agent is acting. Two
+# checks, neither of which counts the agent's own input:
+#
+# * The event tap (listen-only, on while an agent is acting). Every posted
+#   event carries its poster's pid in kCGEventSourceUnixProcessID; hardware
+#   input carries 0. arc's background input goes to one app with
+#   SLEventPostToPid and never reaches a session tap at all; Cua's desktop
+#   input does, under the cua-driver pid. The tap is created only when
+#   CGPreflightListenEventAccess() says this process may listen (on macOS the
+#   Accessibility grant Desktop already asks for passes it). It never calls
+#   CGRequestListenEventAccess: no permission prompt from here.
+# * The pointer check (no permission): the pointer moved while no agent
+#   input was in flight. Agent pointer moves happen inside ``agent_input``,
+#   and the check starts over just after one.
+
+PERSON, AGENT, OTHER = "person", "agent", "other"
+POLL_S = 0.2
+
+
+def classify_source(source_pid: int, agent_pids: "set[int] | frozenset[int]") -> str:
+    """Who made an input event, from its kCGEventSourceUnixProcessID: 0 is
+    hardware (a person); our own pid is the agent; any other pid is software
+    that posted it (Cua's daemon, remote-control tools), which is not
+    counted as a person."""
+    if source_pid == 0:
+        return PERSON
+    return AGENT if source_pid in agent_pids else OTHER
+
+
+class PointerCheck:
+    """Pointer moved while the agent did not move it. ``sample`` is fed the
+    pointer position while no agent input is in flight; ``agent_moved`` is
+    called after each agent input, so the next sample starts a new baseline
+    after a short settle (Cua's events can land just after its call returns)."""
+
+    TOLERANCE_PT = 3.0
+    SETTLE_S = 0.3
+
+    def __init__(self) -> None:
+        self.baseline: tuple[float, float] | None = None
+        self.quiet_until = float("-inf")
+
+    def agent_moved(self, now: float) -> None:
+        self.baseline = None
+        self.quiet_until = now + self.SETTLE_S
+
+    def reset(self) -> None:
+        self.baseline = None
+
+    def sample(self, point: tuple[float, float], now: float) -> bool:
+        if now < self.quiet_until or self.baseline is None:
+            self.baseline = point
+            return False
+        moved = abs(point[0] - self.baseline[0]) > self.TOLERANCE_PT or abs(point[1] - self.baseline[1]) > self.TOLERANCE_PT
+        self.baseline = point
+        return moved
+
+
+class PersonWatch:
+    """Calls ``on_person(source)`` when a person uses the keyboard or pointer
+    while ``armed()`` (an agent is acting). Idle otherwise: the tap is
+    disabled and the pointer is not read."""
+
+    def __init__(self, on_person: Callable[[str], Any], armed: Callable[[], bool], use_tap: bool = True) -> None:
+        self.on_person = on_person
+        self.armed = armed
+        self.use_tap = use_tap
+        self.pointer = PointerCheck()
+        self.agent_pids = frozenset({os.getpid()})
+        self._busy = 0
+        self._lock = threading.Lock()
+        self._closed = threading.Event()
+        self._tap: Any = None
+        self._tap_loop: Any = None
+        self._tap_on = False
+        self.tap_state = "off"  # off | on | no_permission | error: ...
+
+    def start(self) -> None:
+        if self.use_tap:
+            self._start_tap()
+        threading.Thread(target=self._poll, name="person-watch", daemon=True).start()
+
+    def close(self) -> None:
+        self._closed.set()
+        loop = self._tap_loop
+        if loop is not None:
+            try:
+                import Quartz  # type: ignore
+
+                Quartz.CFRunLoopStop(loop)
+            except Exception:
+                pass
+
+    def status(self) -> dict[str, Any]:
+        return {"mode": "tap+pointer" if self.tap_state == "on" else "pointer", "tap": self.tap_state}
+
+    def agent_input(self) -> Any:
+        watch = self
+
+        class _Input:
+            def __enter__(self) -> None:
+                with watch._lock:
+                    watch._busy += 1
+
+            def __exit__(self, *_: object) -> None:
+                with watch._lock:
+                    watch._busy -= 1
+                    watch.pointer.agent_moved(time.monotonic())
+
+        return _Input()
+
+    # -- tap ---------------------------------------------------------------------
+
+    def _start_tap(self) -> None:
+        import Quartz  # type: ignore
+
+        try:
+            allowed = bool(Quartz.CGPreflightListenEventAccess())
+        except Exception as e:  # Very old macOS: no preflight, so no tap.
+            self.tap_state = f"error: {e}"
+            return
+        if not allowed:
+            self.tap_state = "no_permission"
+            log.info("person watch: no listen access, pointer check only")
+            return
+        ready = threading.Event()
+        threading.Thread(target=self._tap_thread, args=(ready,), name="person-tap", daemon=True).start()
+        ready.wait(2.0)
+
+    def _tap_thread(self, ready: threading.Event) -> None:
+        import Quartz as Q  # type: ignore
+
+        try:
+            kinds = (Q.kCGEventKeyDown, Q.kCGEventFlagsChanged, Q.kCGEventMouseMoved, Q.kCGEventLeftMouseDown,
+                     Q.kCGEventRightMouseDown, Q.kCGEventOtherMouseDown, Q.kCGEventLeftMouseDragged, Q.kCGEventScrollWheel)
+            mask = 0
+            for k in kinds:
+                mask |= Q.CGEventMaskBit(k)
+
+            def callback(proxy: Any, kind: int, event: Any, refcon: Any) -> Any:
+                try:
+                    if kind in (Q.kCGEventTapDisabledByTimeout, Q.kCGEventTapDisabledByUserInput):
+                        if self._tap_on and self._tap is not None:
+                            Q.CGEventTapEnable(self._tap, True)
+                    elif self.armed():
+                        pid = int(Q.CGEventGetIntegerValueField(event, Q.kCGEventSourceUnixProcessID))
+                        if classify_source(pid, self.agent_pids) == PERSON:
+                            self.on_person("keyboard" if kind in (Q.kCGEventKeyDown, Q.kCGEventFlagsChanged) else "pointer")
+                except Exception:  # Never raise into the tap.
+                    pass
+                return event
+
+            tap = Q.CGEventTapCreate(Q.kCGSessionEventTap, Q.kCGHeadInsertEventTap, Q.kCGEventTapOptionListenOnly, mask, callback, None)
+            if tap is None:
+                self.tap_state = "error: tap refused"
+                return
+            Q.CGEventTapEnable(tap, False)  # On only while an agent is acting.
+            source = Q.CFMachPortCreateRunLoopSource(None, tap, 0)
+            self._tap_loop = Q.CFRunLoopGetCurrent()
+            Q.CFRunLoopAddSource(self._tap_loop, source, Q.kCFRunLoopCommonModes)
+            self._tap = tap
+            self.tap_state = "on"
+        except Exception as e:
+            self.tap_state = f"error: {e}"
+            return
+        finally:
+            ready.set()
+        while not self._closed.is_set():
+            Q.CFRunLoopRunInMode(Q.kCFRunLoopDefaultMode, 1.0, False)
+
+    # -- poll --------------------------------------------------------------------
+
+    def _poll(self) -> None:
+        import Quartz as Q  # type: ignore
+
+        while not self._closed.wait(POLL_S):
+            try:
+                armed = self.armed()
+                if self._tap is not None and armed != self._tap_on:
+                    Q.CGEventTapEnable(self._tap, armed)
+                    self._tap_on = armed
+                if not armed:
+                    self.pointer.reset()
+                    continue
+                with self._lock:
+                    if self._busy:
+                        continue
+                    loc = Q.CGEventGetLocation(Q.CGEventCreate(None))
+                    moved = self.pointer.sample((float(loc.x), float(loc.y)), time.monotonic())
+                if moved:
+                    self.on_person("pointer")
+            except Exception as e:
+                log.debug("person watch poll: %s", e)

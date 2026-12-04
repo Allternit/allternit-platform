@@ -24,6 +24,8 @@ METHODS = {
     "screenshot": "screenshot", "zoom": "zoom", "wait": "wait", "status": "status",
     "hello": "hello", "router": "router_table", "context": "context", "ocr": "ocr",
     "safari_window": "safari_window",
+    # Control (always answered): Stop all's local leg and the person signal.
+    "halt": "halt", "resume": "resume", "person_activity": "person_activity",
 }
 
 
@@ -31,11 +33,13 @@ def dispatch(driver: Driver, method: str, params: dict[str, Any]) -> Any:
     if method == "ping":
         return {"ok": True}
     if method.startswith("pixel_") and method[6:] in PIXEL_TOOLS:
-        return driver.pixel(method[6:], params)
+        with driver.op(method):  # Refused while halted or paused for a person.
+            return driver.pixel(method[6:], params)
     name = METHODS.get(method)
     if name is None:
         raise DriverError("method_not_found", f"unknown method {method}")
-    return getattr(driver, name)(params)
+    with driver.op(method):
+        return getattr(driver, name)(params)
 
 
 def handle_line(driver: Driver, line: bytes, token: str | None) -> bytes | None:
