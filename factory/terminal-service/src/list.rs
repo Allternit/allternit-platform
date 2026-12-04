@@ -6,6 +6,8 @@
 //! creation time, so the service keeps a small in-memory record of what it
 //! was asked to create ([`TerminalRecords`]) and reads the live title and cwd
 //! from the terminal's pane (`pane.get`) and the screen from `pane.read`.
+//! [`TerminalService::screen`] is the same visible-rows read for one terminal
+//! (runtime session cards draw it while attached).
 //! Terminals that were not created through this API still appear, with what
 //! the engine gives.
 //!
@@ -18,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::{Reply, TerminalService};
+use crate::{PaneError, Reply, TerminalService};
 
 /// What the service itself knows about a terminal it created.
 #[derive(Debug, Clone)]
@@ -143,7 +145,48 @@ async fn pane_facts(
     }
 }
 
+/// Most rows a [`TerminalService::screen`] read returns.
+const MAX_SCREEN_ROWS: u16 = 120;
+
 impl TerminalService {
+    /// One terminal's visible screen as plain text rows (ANSI stripped; the
+    /// engine's read has no cell styles or cursor in text form):
+    /// `{"rows": [...], "revision": n}`. `revision` is the pane's screen
+    /// revision, so a caller can tell an unchanged screen without comparing
+    /// rows. 404 when the terminal or its pane is gone.
+    pub async fn screen(&self, session_id: &str, rows: u16) -> Result<Value, Reply> {
+        let valid = !session_id.is_empty()
+            && session_id.len() <= 64
+            && session_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !valid {
+            return Err(Reply::not_found(session_id));
+        }
+        let rows = rows.clamp(1, MAX_SCREEN_ROWS) as usize;
+        let read = async {
+            let got = self
+                .request("factory.terminal.get", json!({ "terminal_id": session_id }))
+                .await
+                .map_err(Reply::from)?;
+            let pane_id = got["terminal"]["pane_id"]
+                .as_str()
+                .ok_or_else(|| Reply::not_found(session_id))?
+                .to_string();
+            let result = self
+                .request(
+                    "pane.read",
+                    json!({ "pane_id": pane_id, "source": "visible", "lines": rows, "format": "text", "strip_ansi": true }),
+                )
+                .await
+                .map_err(Reply::from)?;
+            let text = result["read"]["text"].as_str().unwrap_or_default();
+            Ok(json!({ "rows": last_rows(text, rows), "revision": result["read"]["revision"] }))
+        };
+        match tokio::time::timeout(PANE_CALL_TIMEOUT, read).await {
+            Ok(result) => result,
+            Err(_) => Err(Reply::from(PaneError::Unavailable("the pane engine did not answer".into()))),
+        }
+    }
+
     /// `GET /list?preview=N`: `{"terminals": [...]}`, or the error reply when
     /// the engine can't list them.
     pub async fn list(&self, preview: Option<u32>) -> Result<Value, Reply> {

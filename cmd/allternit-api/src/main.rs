@@ -1149,6 +1149,8 @@ async fn main() {
         .merge(board_stream_router())
         .merge(runtime_backend_router())
         .merge(allternit_api::runtime_settings_routes::runtime_settings_router())
+        // Runtime cards: one live card per runtime session in a chat (`/runtime-sessions`).
+        .merge(allternit_api::runtime_sessions::runtime_sessions_router())
         .merge(allternit_api::monitor_routes::monitor_router())
         // Settings → Cowork "Require trusted devices" gates remote control.
         .merge(remote_control_router().layer(axum::middleware::from_fn_with_state(
