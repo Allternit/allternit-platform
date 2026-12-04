@@ -660,9 +660,26 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             openPage(ShellPage.Section(RailRow(if (mode == ShellMode.Code) "code-automations" else "automation-tasks", "Automation Tasks", com.allternit.core.design.R.drawable.ph_clock)))
         }
         fun continueCli(surface: String) = NewOption("continue-cli", "Continue CLI session", DesignR.drawable.ph_terminal) { cliPickerSurface = surface }
+        // The Home / Code contract menu (Shell IA 12-04): New chat, New Code session, New automation task, New project.
+        // "New section" is omitted until A3 adds sections. The shell's own extras follow.
+        val contract = listOf(
+            NewOption("chat", "New chat", com.allternit.core.design.R.drawable.ph_note_pencil) {
+                pickMode(ShellMode.Home)
+                chat.startNewSession()
+                openPage(ShellPage.Home)
+            },
+            NewOption("code", "New Code session", DesignR.drawable.ph_terminal) {
+                pickMode(ShellMode.Code)
+                setDrawer(false)
+            },
+            scheduled.copy(id = "automation", label = "New automation task"),
+            NewOption("project", "New project", com.allternit.core.design.R.drawable.ph_folder) {
+                openPage(ShellPage.Section(RailRow("projects", "Projects", com.allternit.core.design.R.drawable.ph_folder)))
+            },
+        )
         return when (mode) {
-            ShellMode.Home -> listOf(continueCli("chat"), scheduled, quick)
-            ShellMode.Code -> listOf(continueCli("code"), scheduled, quick)
+            ShellMode.Home -> contract + listOf(continueCli("chat"), quick)
+            ShellMode.Code -> contract + listOf(continueCli("code"), quick)
             ShellMode.Aci -> listOf(quick)
             ShellMode.Bots -> listOf(quick, NewOption("create-bot", "Create bot", com.allternit.core.design.R.drawable.ph_plus, ::createBotFromDrawer))
         }
@@ -1225,7 +1242,6 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     // The drawer orb switches mode in place; the rail swaps with it.
                     onPickMode = ::pickMode,
                     botsWaiting = botsStore.waitingCount,
-                    onRow = { row -> openPage(ShellPage.Section(row)) },
                     onOpenSession = {
                         openSession(it)
                         setDrawer(false)
@@ -1239,6 +1255,11 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     onRetry = ::reload,
                     onSearch = { openPage(ShellPage.Search) },
                     onViewAll = { openPage(ShellPage.AllChats) },
+                    // A://BOTS: the Bots rail opens over the current mode, the drawer stays open on it (O6).
+                    onBots = { openBotsRail() },
+                    // More opens ACI, which holds every view.
+                    onMore = { pickMode(ShellMode.Aci); setDrawer(false) },
+                    onPhones = { openPage(ShellPage.Section(RailRow("phones", "Phones", DesignR.drawable.ph_device_mobile))) },
                     onInbox = { inboxOpen = true },
                     inboxCount = inbox.badgeCount,
                     newOptions = newOptions(),
