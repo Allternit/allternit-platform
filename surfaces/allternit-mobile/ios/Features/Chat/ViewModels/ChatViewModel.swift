@@ -592,6 +592,10 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isStreaming, !isCreatingSession else { return }
 
+        // Product activity: ids and counts only, never the text.
+        ProductActivity.track("chat.sent", ["model_id": runtimeModelId ?? ModelStore.shared.selectedModelId ?? "", "count": 1])
+        for attachment in attachments { ProductActivity.track("attachment.added", ["kind": ProductActivity.attachmentKind(attachment.mediaType)]) }
+
         let userMessageId = UUID().uuidString
         messages.append(MessageRecord(id: userMessageId, role: "user", content: trimmed))
         // Image or Artifact mode: the raw text rides along as `image_prompt`, and
@@ -1054,6 +1058,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                         self.transientError = AgentChatClientError.noBrainMessage
                         self.needsBrainPick = true
                     } else if isComputeGateRefusal(error) {
+                        ProductActivity.track("limit.reached", ["limit_id": "compute_required"])
                         // No computer (428 / relayed compute_required): AgentChatClient opened the
                         // compute gate sheet; the draft is back in the composer, so no raw banner.
                         self.transientError = nil
@@ -1061,7 +1066,9 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                               let reason = CloudCreditsGate.reason(inRelayedError: error.localizedDescription) {
                         // The computer relayed cloud-api's 402: the credits sheet, not a banner.
                         self.cloudCreditsRequest = CloudCreditsGate.request(modelId: runtimeModelId, reason: reason)
+                        ProductActivity.track("limit.reached", ["limit_id": "cloud_credits"])
                     } else {
+                        ProductActivity.track("error.shown", ["error_code": "chat_send_failed"])
                         self.transientError = "Couldn't send the message: \(FriendlyErrorMessage.from(error.localizedDescription))"
                         self.reportPetOffer(error.localizedDescription)
                     }

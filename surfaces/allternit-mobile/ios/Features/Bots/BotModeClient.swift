@@ -297,6 +297,7 @@ final class BotModeClient: @unchecked Sendable {
 
     func approveThread(id: String) async throws {
         try await client.post(path: "threads/\(Self.escape(id))/approve", body: EmptyBody())
+        ProductActivity.track("approval.answered", ["decision": "approve"])
     }
 
     /// Closes a task thread as done (web threads.ts `threadApi.resolve`).
@@ -518,6 +519,7 @@ final class BotModeClient: @unchecked Sendable {
 
     func startComputer(id: String) async throws {
         try await client.post(path: "computers/\(Self.escape(id))/start", body: EmptyBody())
+        ProductActivity.track("computer.started", ["kind": "cloud"])
     }
 
     func viewStatus(computerId: String) async throws -> ComputerViewStatus {
