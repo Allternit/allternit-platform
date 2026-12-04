@@ -1177,3 +1177,35 @@ export function latestCanaryRun(db: Db, accountId: string, outcome?: "pass" | "f
 export function pruneCanaryRuns(db: Db, olderThanIso: string): void {
   db.prepare("DELETE FROM canary_runs WHERE started_at < ?").run(olderThanIso);
 }
+
+// ---------------------------------------------------------------------------
+// lane browser + lanes MCP conversations (migration 0014)
+// ---------------------------------------------------------------------------
+
+export type LaneBrowser = "chrome" | "safari";
+
+/** Which browser holds an account's session. Unknown accounts and old rows read as chrome. */
+export function getAccountBrowser(db: Db, accountId: string): LaneBrowser {
+  const row = db.prepare("SELECT browser FROM accounts WHERE account_id = ?").get(accountId) as { browser?: string } | undefined;
+  return row?.browser === "safari" ? "safari" : "chrome";
+}
+
+export function setAccountBrowser(db: Db, accountId: string, browser: LaneBrowser): boolean {
+  return db.prepare("UPDATE accounts SET browser = ? WHERE account_id = ?").run(browser, accountId).changes > 0;
+}
+
+/** The conversation the lanes MCP opened on a lane, if any. */
+export function getLaneContext(db: Db, laneId: string): { adapter_id: string; context_id: string } | null {
+  return (db.prepare("SELECT adapter_id, context_id FROM lane_contexts WHERE lane_id = ?").get(laneId) as { adapter_id: string; context_id: string } | undefined) ?? null;
+}
+
+export function setLaneContext(db: Db, laneId: string, adapterId: string, contextId: string): void {
+  db.prepare(
+    "INSERT INTO lane_contexts (lane_id, adapter_id, context_id, updated_at) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (lane_id) DO UPDATE SET adapter_id = excluded.adapter_id, context_id = excluded.context_id, updated_at = excluded.updated_at"
+  ).run(laneId, adapterId, contextId, new Date().toISOString());
+}
+
+export function clearLaneContext(db: Db, laneId: string): void {
+  db.prepare("DELETE FROM lane_contexts WHERE lane_id = ?").run(laneId);
+}

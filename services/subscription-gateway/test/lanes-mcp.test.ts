@@ -1,12 +1,14 @@
 // allternit-gateway lanes MCP server: tool list, one call per tool, blocked refusal, auth refusal.
 // Offline: the AAI host runs a MemoryProvider and the lane window is a fake CDP.
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { MemoryProvider } from "@allternit/agent-gateway";
 import { AaiHost } from "../src/aai/registry.js";
 import { createServer } from "../src/http/server.js";
 import { issueToken } from "../src/security/tokens.js";
-import { upsertAccount } from "../src/store/queries.js";
+import { getLaneContext, setAccountBrowser, upsertAccount } from "../src/store/queries.js";
+import { configureSafariLanes } from "../adapters/_shared/safari-lane.js";
 import { registerWindowSource, unregisterWindowSource, type CdpLike } from "../adapters/_shared/screencast.js";
 import { cleanupDir, makeDeps, tmpStateDir, type TestDeps } from "./helpers.js";
 
@@ -36,6 +38,8 @@ function fakeCdp(page: { password?: boolean; challenge?: boolean } = {}) {
 let dir: string;
 let deps: TestDeps;
 let app: ReturnType<typeof createServer>;
+let aai: AaiHost;
+const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
 let tok: string;
 const keys: string[] = [];
 
@@ -51,9 +55,12 @@ beforeEach(() => {
   dir = tmpStateDir();
   deps = makeDeps(dir);
   tok = issueToken(deps.db, "app", "test", ["accounts:manage"]).token;
-  app = createServer({ ...deps, aai: new AaiHost().register({ provider: new MemoryProvider() }) });
+  aai = new AaiHost().register({ provider: new MemoryProvider() });
+  app = createServer({ ...deps, aai });
+  Object.defineProperty(process, "platform", { value: "darwin" });
 });
 afterEach(() => {
+  Object.defineProperty(process, "platform", realPlatform);
   for (const k of keys.splice(0)) unregisterWindowSource(k);
   deps.cleanup();
   cleanupDir(dir);
@@ -93,17 +100,20 @@ describe("auth", () => {
 });
 
 describe("tools", () => {
-  it("lane_status lists chrome, app and safari lanes (safari not built)", async () => {
+  it("lane_status lists chrome, app and safari lanes (safari reports from the real window)", async () => {
     account("acc-ok", "ready");
     account("acc-out", "auth_required");
-    account("acc-saf", "ready", "safari:main");
+    account("acc-saf", "ready");
+    setAccountBrowser(deps.db, "acc-saf", "safari");
+    configureSafariLanes({ dir: join(dir, "safari"), runner: async () => ({ code: 1, stdout: "", stderr: "Safari got an error: Application isn't running" }) });
     lane("acc-ok");
     lane("memory-test");
     const r = await tool("lane_status");
     const by = Object.fromEntries((r.structuredContent.lanes as any[]).map((l) => [l.laneId, l]));
     expect(by["acc-ok"]).toMatchObject({ lane: "chrome_profile", signedIn: true, window: true, available: true });
     expect(by["acc-out"]).toMatchObject({ signedIn: false, window: false });
-    expect(by["acc-saf"]).toMatchObject({ lane: "safari", available: false, reason: "safari_lane_not_built" });
+    expect(by["acc-saf"]).toMatchObject({ lane: "safari", available: false, window: false });
+    expect(by["acc-saf"].reason).toBe("safari_unavailable");
     expect(by["memory-test"]).toMatchObject({ lane: "app", runtimeId: "memory-test" });
     expect((await tool("lane_status", { laneId: "acc-ok" })).structuredContent.lanes).toHaveLength(1);
   });
@@ -121,6 +131,21 @@ describe("tools", () => {
     expect(read.content[0].text.startsWith("[untrusted vendor text")).toBe(true);
     expect(read.structuredContent.items.length).toBeGreaterThan(0);
     expect(read.structuredContent.items.every((i: any) => i.untrusted === true && i.source === "lane")).toBe(true);
+  });
+
+  it("a restart keeps the conversation id: a new server on the same store reads the conversation send opened", async () => {
+    account("acc-ok", "ready");
+    lane("acc-ok");
+    const sent = await tool("send", { laneId: "acc-ok", text: "first" });
+    const contextId = sent.structuredContent.contextId as string;
+    expect(getLaneContext(deps.db, "acc-ok")).toEqual({ adapter_id: "memory-test", context_id: contextId });
+    // "Restart": a fresh MCP server (no in-memory map) over the same database and AAI host.
+    app = createServer({ ...deps, aai });
+    const read = await tool("read_latest", { laneId: "acc-ok" });
+    expect(read.isError).toBe(false);
+    expect(read.structuredContent.items.length).toBeGreaterThan(0);
+    // and send continues the same conversation
+    expect((await tool("send", { laneId: "acc-ok", text: "second" })).structuredContent.contextId).toBe(contextId);
   });
 
   it("window_frame returns an image block, then no content when nothing is newer", async () => {
@@ -187,9 +212,7 @@ describe("refusals", () => {
     expect(s.structuredContent.error).toBe("sign_in_elsewhere");
   });
 
-  it("a safari lane answers safari_lane_not_built, an unknown lane lane_not_found", async () => {
-    account("acc-saf", "ready", "safari:main");
-    expect((await tool("send", { laneId: "acc-saf", text: "hi" })).structuredContent.error).toBe("safari_lane_not_built");
+  it("an unknown lane answers lane_not_found", async () => {
     expect((await tool("open_signin", { laneId: "nope" })).structuredContent.error).toBe("lane_not_found");
   });
 

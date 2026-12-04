@@ -473,6 +473,8 @@ export { botExecutionBindingSchema };
  */
 export interface VendorContext {
   subscriptionProfile?: (provider: string) => Promise<{ dir: string; account_id: string } | null>;
+  /** Which browser holds the preferred ready account's session (Safari lane or the Chrome profile). */
+  subscriptionBrowser?: (provider: string) => Promise<{ browser: "chrome" | "safari"; account_id: string } | null>;
   /** This gateway's own task API (submit/get over its UDS) plus "is a subscription login Ready". */
   gatewayTasks?: {
     submit(body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }>;
