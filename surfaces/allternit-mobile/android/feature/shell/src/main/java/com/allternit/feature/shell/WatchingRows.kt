@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -261,6 +263,8 @@ internal fun StoredWatchRow(w: WatchRow, canResume: Boolean, onResume: () -> Uni
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.bgPrimary).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // Grey stopped dot, same as iOS (8 dp, textSecondary at 50%); static.
+        Box(Modifier.size(8.dp).clip(CircleShape).background(c.textSecondary.copy(alpha = 0.5f)))
         Icon(painterResource(DesignR.drawable.ph_eye), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
             Text("${if (isPaused) "Paused" else "Stopped"}: ${w.event.ifBlank { w.server }}", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
