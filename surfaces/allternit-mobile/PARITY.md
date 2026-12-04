@@ -174,7 +174,7 @@ The cutover rule needs 0 `todo` and 0 `built` rows.
 | VoiceSettingsSheet | ios/Features/Chat/Views/Voice/VoiceSettingsSheet.swift | — | android/feature/chat/.../voice/VoiceSheets.kt (VoiceSettingsSheet) | built (#2663): Live mode look section not ported | — |
 | VoiceSpeakerView | ios/Features/Chat/Views/Voice/VoiceSpeakerView.swift | — | android/feature/chat/.../voice/VoiceMode.kt (VoiceSpeakerRing) | built (#2663): ring style only; blocks/ascii/glow/orb looks not ported | — |
 | VoiceSummaryCardView | ios/Features/Chat/Views/Voice/VoiceSummaryCardView.swift | — | android/feature/chat/.../voice/VoiceMode.kt (VoiceSummaryCard) | built (#2663) | — |
-| ConnectedAppsView (Sign in with Allternit grants) | ios/Features/Settings/ConnectedAppsView.swift (platform #2658) | src/components/connect-kit/AppsWithAccess.tsx (ai #1188) | feature/settings/AccountPages.kt (Privacy › Connected apps) | todo (source removed) | spec: CONTRACT-oauth-linked-billing-2026-11.md "As built" A; list, cap edit, revoke |
+| ConnectedAppsView (Sign in with Allternit grants) | ios/Features/Settings/ConnectedAppsView.swift (platform #2658) | src/components/connect-kit/AppsWithAccess.tsx (ai #1188) | feature/settings/AccountPages.kt (Privacy › Connected apps); Use Allternit elsewhere: feature/settings/McpOtherApps.kt | built (iOS ios/Features/McpUi/UseAllternitElsewhereSection.swift, Android McpOtherApps.kt, #2753) | spec: CONTRACT-oauth-linked-billing-2026-11.md "As built" A; list, cap edit, revoke |
 | Claude organization row (claude-org) | ios/Features/Settings/Connections/ConnectionRowView.swift + ConnectionsStore.swift (platform #2658) | src/components/connect-kit/ClaudeOrgRow.tsx (ai #1187) | feature/shell/firstrun/SettingsConnections.kt (claude-org row) | todo (source removed) | spec: CONTRACT-connections-2026-11.md §10; link via browser + poll, unlink, needs states, Linked platforms link |
 
 ## Code
@@ -354,7 +354,7 @@ The cutover rule needs 0 `todo` and 0 `built` rows.
 | CloudDeployManagerView | ios/Features/Settings/CloudDeployManagerView.swift | — | feature/settings/ResourcePages.kt (CLOUD_DEPLOY) | built (#2655) | Live status polling after create is a manual Refresh |
 | CloudInstancesManagerView | ios/Features/Settings/CloudInstancesManagerView.swift | — | feature/settings/ResourcePages.kt (CLOUD_INSTANCES) | built (#2655) | — |
 | ComputeBillingView | ios/Features/Settings/ComputeBillingView.swift | — | — | todo | — |
-| ConnectedAppsView | ios/Features/Settings/ConnectedAppsView.swift | — | — | todo | — |
+| ConnectedAppsView | ios/Features/Settings/ConnectedAppsView.swift | — | feature/settings/McpOtherApps.kt | built (#2753) | — |
 | ConnectionCardView | ios/Features/Settings/Connections/ConnectionCardView.swift | — | — | todo | — |
 | ConnectionRowView | ios/Features/Settings/Connections/ConnectionRowView.swift | — | feature/shell/firstrun/FirstRunSetupScreen.kt (ConnectionRow, now internal) | built (#2653) | — |
 | ConnectionsMoreView | ios/Features/Settings/Connections/ConnectionsMoreView.swift | — | — | todo | — |
