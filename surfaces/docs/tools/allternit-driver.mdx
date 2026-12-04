@@ -220,6 +220,56 @@ Measured on 2026-10-09 on the same Mac (macOS 14.6, load average 5–6), through
 
 Cua Driver 0.34 on this Mac before the driver (spec §0): full reads without a screenshot of 745 / 647 / 933 ms (Calculator / TextEdit / Finder), 106–130 ms when capped at 60 elements, and about 1.3 s for a verified click.
 
+## Use it as an MCP server
+
+Another agent can drive this computer through the same driver. `gizzi driver mcp` is a stdio MCP server that agy, Claude Code and Codex can start. The package also installs the same command under the name `allternit-driver`, so `allternit-driver mcp` and `gizzi driver mcp` do the same thing. On Windows, the `allternit-driver` npm alias does not work: use `gizzi driver mcp`.
+
+Sign in once with `gizzi login`. The server uses that login and the local Allternit API on this computer, so Allternit Desktop must be running. There is no token to paste into the other agent's config.
+
+Add it to your agent:
+
+```bash
+# agy
+agy mcp add allternit-driver "$(command -v allternit-driver)" mcp
+
+# Claude Code
+claude mcp add allternit-driver -- allternit-driver mcp
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.allternit-driver]
+command = "allternit-driver"
+args = ["mcp"]
+```
+
+On Windows, or when `allternit-driver` is not on your path, use `gizzi` as the command with `driver mcp` as its arguments.
+
+### Tools
+
+The tool list is read from the computer toolset schema for this device, so it follows the toolset contract. You get the structured members, for example `read_ui`, `act`, `run_batch`, `verify` and `request_human`. Members that are off by default stay hidden. Every tool also takes an optional `approval_grant`.
+
+There is no approve tool. When a step needs a person's approval, the tool result says so and gives an approval id. Approve it in Allternit (Desktop or phone), then the agent resends the same call with `approval_grant` set to that id.
+
+### What still applies
+
+Each call goes through the same route as Allternit's own agents, so nothing is skipped:
+
+- The lease: one agent holds the computer at a time.
+- Access tiers: the app and action tiers you set in [computer safety](/tools/computer-safety).
+- Approvals: steps that need a person wait for one.
+- The audit trail records every call.
+
+### Halt and person-input pause
+
+The driver can be halted and resumed over its local socket. While halted, it refuses every operation and stops a running batch before its next step. Status and ping still answer.
+
+The driver also pauses when you use this Mac. If the keyboard or pointer moves while an agent is putting input on the screen, or within 15 seconds after it did, the driver pauses until it is resumed. Set `ALLTERNIT_DRIVER_PERSON_WINDOW_S` to change the window, or `ALLTERNIT_DRIVER_PERSON_WATCH=0` to turn the check off.
+
+### Where it works
+
+This is for this Mac only. The person-input pause needs macOS. Cloud computers and guest machines are not reachable through `gizzi driver mcp`.
+
 ## Related
 
 - [Computer toolset](/tools/computer-toolset): the contract and executor that call the driver
