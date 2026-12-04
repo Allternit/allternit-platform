@@ -1,0 +1,89 @@
+---
+title: Agents wall
+description: See every agent working on a computer, stop one or all of them, and replay what a finished agent did. Covers where agents show on each surface, Stop all, the Desktop hotkey and the circuit breaker.
+---
+
+<Note>
+Available after the next build. Stop all across computers needs your computers signed in and online.
+</Note>
+
+The Agents wall lists the agents that are working, or have worked, on your computers. Each agent is one row or tile with its bot, the app it is in, the computer it runs on, a status and the step it is on. You can stop one agent, stop all of them, watch a live agent, and replay a finished one.
+
+This page covers agents that use a computer. For the computers themselves, see [Computers, ACI, and connected tools](/guides/computers-and-apps).
+
+## Where agents show
+
+| Where | What you see |
+| --- | --- |
+| **Computers view** (Allternit Desktop, ai.allternit.com) | An **Agents** tab next to the computers. It has **Layout**, a filter by bot, **Search**, **New** and **Stop all**. Each agent has **Stop**, **Replay** once it has finished, and **Open**. |
+| **A chat's right pane** | The agents that belong to that chat, as tiles. The pane widens while one is running and returns to its normal width when none are. An **All agents** link opens the Agents tab. |
+| **iPhone and Android** | An **Agents** section at the top of the Computers pane, one column, with **Stop all** in the toolbar. |
+| **Phone web and m.allternit.com** | A **Computers / Agents** switch inside the Computers screen. |
+| **Chat transcript** | A line for each computer subagent, for example "Ada · Reminders (computer)". See [The chat line](#the-chat-line). |
+
+**Layout** is one button that cycles through three views:
+
+- **List.** One compact row per agent.
+- **Grid.** Tiles side by side.
+- **Deck.** One large tile with the other agents in a strip below it.
+
+**Search** and the bot filter narrow the list. **New** starts an agent on a computer you choose.
+
+## Stop and Stop all
+
+**Stop** on a tile ends that one agent. Its control of the computer is released and any "For this task" permission it held ends with it. The agent shows as stopped, and it cannot continue the same run.
+
+**Stop all** is instant. It has no confirm step, and it shows "Stopped N agents" when it is done. It stops the agents on every computer you are signed in on, not only the one you are looking at. A computer that is offline when you press it stops the agents it started earlier as soon as it reconnects. An agent started after your press is not affected.
+
+Stop and Stop all are open to you, signed in.
+
+## The Desktop hotkey
+
+Allternit Desktop has a global Stop all key. It works when Allternit is in the background.
+
+| System | Key |
+| --- | --- |
+| Mac | ⌃⌥⌘. (Control, Option, Command, period) |
+| Windows and Linux | Ctrl+Alt+Shift+. |
+
+When you press it:
+
+1. This computer's agent stops first, on this computer, without waiting for Allternit to answer. This works when Allternit can't be reached.
+2. Allternit is asked to stop the agents on your other computers. If it can't be reached, Desktop keeps trying for 2 minutes.
+3. A notification says "Stopped N agents", or "Stopped this Mac's agent. Couldn't reach Allternit; will retry."
+
+After the hotkey, this Mac stays stopped until you press **Resume**. Resume is the banner "Stopped on this Mac · Resume" at the top of the Agents tab and at the top of the chat's agents pane. Until then, any agent that tries to act on this Mac is refused.
+
+If another app already uses the key, Allternit does not take it. Settings → Computers → Safety shows "Hotkey unavailable: taken by another app". On Linux with Wayland, the system may not allow a global key. Use **Stop all** on the Agents tab instead. The key can't be changed in this version; Safety settings show it read-only.
+
+## The circuit breaker
+
+The circuit breaker pauses agents that are failing or moving too fast, before you have to notice. These are the defaults:
+
+| What happens | What it pauses |
+| --- | --- |
+| 5 failed actions within 30 seconds | That agent |
+| More than 60 actions in one minute | All your agents |
+| You use this Mac's mouse or keyboard (Desktop only) | The agent on this Mac |
+
+A paused agent keeps its place. You choose **Resume** or **Stop**. The breaker shows as a banner on the Agents tab with the reason.
+
+Resume needs you, signed in, in the app. An agent, an API key or an MCP client can't resume. If one tries, it gets a "forbidden" answer. While paused, an agent's tool calls are refused with the reason `breaker_paused`; after you stop a run, they are refused with `run_stopped`.
+
+Change the numbers in **Settings → Computers → Safety**: failures and window, actions per minute, and, on Desktop, "pause when I use this Mac". The settings save to your account. For the full safety layer, see [Computer-use safety](/tools/computer-safety).
+
+## Replay
+
+A finished agent's tile keeps its last screen and shows **Replay**. Replay steps through what the agent did, with the recorded screen after each action when capture and redaction worked. It only reads history. It cannot click, type or run a tool. Screens that could not be captured safely show **No snapshot**. Retention limits are in [Computers, ACI, and connected tools](/guides/computers-and-apps).
+
+## Open
+
+**Open** on a tile takes you to that agent's computer. From a chat, Open goes to the Agents tab with that agent in the Deck stage. From the chat line in the transcript, Open does the same. On a phone, Open switches the Computers screen to that agent.
+
+## The chat line
+
+When a bot hands work to a computer subagent, the chat shows one line, for example "Ada · Reminders (computer)". It shows a live status and the step it is on, with **Open**. When the agent finishes, "Message from Ada (computer) ›" opens what it did.
+
+## Approvals
+
+When an agent needs your approval, the card is on the tile and in the chat. Several similar actions can share one card. See [Computer-use safety](/tools/computer-safety#grouped-approvals-and-for-this-task) and [Approvals for sensitive phone actions](/guides/phone-approvals).
