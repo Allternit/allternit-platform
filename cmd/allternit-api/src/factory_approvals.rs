@@ -756,6 +756,8 @@ pub async fn sync_from_ledger(state: &Arc<AppState>) -> anyhow::Result<SyncRepor
         });
     }
 
+    bridge_to_backbone(state, &events, &by_dag);
+
     let mut report = SyncReport::default();
     let live: HashSet<(String, String, String)> = needs.iter().map(|n| (n.dag_id.clone(), n.node_id.clone(), n.gate.clone())).collect();
     let mut fresh: Vec<Approval> = Vec::new();
@@ -812,6 +814,68 @@ pub async fn sync_from_ledger(state: &Arc<AppState>) -> anyhow::Result<SyncRepor
         fan_out(state, a).await;
     }
     Ok(report)
+}
+
+/// Only transitions this recent are bridged, so a restart does not replay the
+/// whole ledger. The idempotency key makes a longer overlap harmless.
+const BRIDGE_WINDOW_MIN: i64 = 10;
+
+/// One engine fact to write on the owner ledger: (dag, registry type, key, payload).
+type Bridged = (String, &'static str, String, Value);
+
+/// `factory.node.updated` for each recent node status change and
+/// `factory.run.completed` once per DAG whose nodes have all ended. Pure: the
+/// caller writes the rows. The keys are the engine event id (node) and the DAG
+/// id (run), so a row is written once however often the sync sees the fact.
+fn bridged_events(events: &[AllternitEvent], by_dag: &BTreeMap<String, Vec<&AllternitEvent>>, now: DateTime<Utc>) -> Vec<Bridged> {
+    let recent = |ts: &str| parse_ts(ts).is_some_and(|t| now - t <= Duration::minutes(BRIDGE_WINDOW_MIN));
+    let mut out: Vec<Bridged> = Vec::new();
+    for e in events.iter().filter(|e| e.r#type == "DagNodeStatusChanged" && recent(&e.ts)) {
+        let s = |k: &str| e.payload.get(k).and_then(Value::as_str);
+        let (Some(dag), Some(node)) = (s("dag_id"), s("node_id")) else { continue };
+        let status = s("to").or_else(|| s("status"));
+        out.push((
+            dag.to_string(),
+            "factory.node.updated",
+            format!("factory:node.updated:{}", e.event_id),
+            json!({ "dagId": dag, "nodeId": node, "status": status, "cause": e.r#type, "eventId": e.event_id }),
+        ));
+    }
+    for (dag_id, evs) in by_dag {
+        if !evs.last().is_some_and(|e| recent(&e.ts)) {
+            continue;
+        }
+        let owned: Vec<AllternitEvent> = evs.iter().map(|e| (*e).clone()).collect();
+        let dag = project_dag(&owned, dag_id);
+        let cards: Vec<_> = dag.nodes.values().filter(|n| n.parent_node_id.is_some()).collect();
+        if cards.is_empty() || !cards.iter().all(|n| matches!(n.status.as_str(), "DONE" | "CLOSED" | "FAILED" | "EXCEPTION" | "CANCELLED")) {
+            continue;
+        }
+        let failed = cards.iter().filter(|n| matches!(n.status.as_str(), "FAILED" | "EXCEPTION" | "CANCELLED")).count();
+        out.push((
+            dag_id.clone(),
+            "factory.run.completed",
+            format!("factory:run.completed:{dag_id}"),
+            json!({ "dagId": dag_id, "status": if failed == 0 { "done" } else { "failed" }, "nodes": cards.len(), "failed": failed }),
+        ));
+    }
+    out
+}
+
+/// Write the bridged facts to the owner ledger (the cloud backbone and the
+/// webhook, poll and stream modes read it from there), the same way
+/// [`emit`] writes `approval.requested` for a node with no bot.
+fn bridge_to_backbone(state: &AppState, events: &[AllternitEvent], by_dag: &BTreeMap<String, Vec<&AllternitEvent>>) {
+    let facts = bridged_events(events, by_dag, Utc::now());
+    if facts.is_empty() {
+        return;
+    }
+    let Ok(conn) = state.db.connect() else { return };
+    for (dag_id, ty, key, payload) in facts {
+        let dag_events = by_dag.get(&dag_id).map(Vec::as_slice).unwrap_or(&[]);
+        let Some(owner) = resolve_owner(dag_events, &[]) else { continue };
+        let _ = crate::runtime_events::record_user_event(&conn, &owner, ty, None, &payload, Some(&key));
+    }
 }
 
 /// How a pending approval ended when the ledger no longer waits on it.
@@ -1541,5 +1605,48 @@ mod tests {
         assert_eq!(res.status(), StatusCode::CONFLICT);
         assert_eq!(count(&state.db, KERNEL_ROWS, &a.id), 1);
         assert_eq!(count(&state.db, APPROVE_RECEIPTS, &a.id), 1);
+    }
+
+    fn status_event(dag: &str, node: &str, to: &str, id: &str) -> AllternitEvent {
+        AllternitEvent {
+            event_id: id.into(),
+            ts: Utc::now().to_rfc3339(),
+            actor: Actor { r#type: ActorType::User, id: "user-a".into() },
+            scope: None,
+            r#type: "DagNodeStatusChanged".into(),
+            payload: json!({ "dag_id": dag, "node_id": node, "from": "NEW", "to": to }),
+            provenance: None,
+        }
+    }
+
+    fn user_event_count(state: &Arc<AppState>, ty: &str) -> i64 {
+        state.db.connect().unwrap().query_row("SELECT COUNT(*) FROM runtime_user_events WHERE user_id = 'user-a' AND event_type = ?1", params![ty], |r| r.get(0)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn one_node_transition_writes_exactly_one_factory_node_updated_row() {
+        let _g = SERIAL.lock().await;
+        let state = setup().await;
+        let (dag, node) = waiting_node(&state, &[]).await;
+        state.rails.ledger.append(status_event(&dag, &node, "IN_PROGRESS", "evt-transition-1")).await.unwrap();
+        // The sync runs every 15 s and sees the same transition each time.
+        for _ in 0..3 {
+            sync_from_ledger(&state).await.unwrap();
+        }
+        assert_eq!(user_event_count(&state, "factory.node.updated"), 1);
+        assert_eq!(user_event_count(&state, "factory.run.completed"), 0, "a node still waiting is not a finished run");
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_nodes_all_ended_writes_factory_run_completed_once() {
+        let _g = SERIAL.lock().await;
+        let state = setup().await;
+        let (dag, node) = waiting_node(&state, &[]).await;
+        state.rails.ledger.append(status_event(&dag, &node, "DONE", "evt-ended-1")).await.unwrap();
+        for _ in 0..3 {
+            sync_from_ledger(&state).await.unwrap();
+        }
+        assert_eq!(user_event_count(&state, "factory.run.completed"), 1);
+        assert_eq!(user_event_count(&state, "factory.node.updated"), 1);
     }
 }
