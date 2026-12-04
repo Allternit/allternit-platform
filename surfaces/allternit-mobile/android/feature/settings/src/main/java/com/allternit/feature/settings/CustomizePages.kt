@@ -424,7 +424,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit, initialTab: Int = 0) {
     when (more) {
         "mcp" -> { McpPage(host) { more = null }; return }
         "mcpAdd" -> { AddMcpServer(host, onCancel = { more = null }, onSaved = { more = null }); return }
-        "webhooks" -> { WebhooksPage(host) { more = null }; return }
+        "webhooks" -> { WebhooksPage(host, { more = null }); return }
         "sources" -> { SourcesPage { more = null }; return }
         "skills" -> { CapabilitiesPage(host, plugins = false) { more = null }; return }
         "plugins" -> { CapabilitiesPage(host, plugins = true) { more = null }; return }

@@ -272,8 +272,8 @@ internal fun CatalogItems(items: List<CatalogItem>, layout: LibraryLayout) {
 }
 
 private fun catalogItemTrailing(item: CatalogItem): (@Composable () -> Unit)? {
-    if (item.checked != null && item.onToggle != null) return @Composable { CatalogSwitch(item) }
-    if (item.action != null) return @Composable { CatalogActionButton(item) }
+    if (item.checked != null && item.onToggle != null) return { CatalogSwitch(item) }
+    if (item.action != null) return { CatalogActionButton(item) }
     return null
 }
 

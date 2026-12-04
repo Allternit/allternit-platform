@@ -70,6 +70,7 @@ import com.allternit.feature.projects.ProjectsNav
 import com.allternit.feature.shell.backdrop.BackdropScope
 import com.allternit.feature.shell.backdrop.BackdropSurface
 import com.allternit.feature.shell.backdrop.StageBackdrop
+import com.allternit.feature.bots.botsDrawerRail
 import com.allternit.feature.shell.backdrop.StageBackdrops
 import com.allternit.feature.shell.backdrop.StageBackdropStore
 import kotlinx.coroutines.flow.first
@@ -1245,7 +1246,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     newOptions = newOptions(),
                     // Bots rail from feature:bots (RAIL-SPEC-R75-77); every tap closes the drawer then routes.
                     botsRail = {
-                        com.allternit.feature.bots.botsDrawerRail(
+                        botsDrawerRail(
                             context, botsStore,
                             com.allternit.feature.bots.BotsRailActions(
                                 onOpenBot = { setDrawer(false); openBotChat(it) },

@@ -437,7 +437,7 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
                     ) { scope.launch { pause.toggle() } }
                     item("Connections", DesignR.drawable.ph_plugs_connected, "botsMenuConnections") { host.openConnections() }
                     item("Replay intro", DesignR.drawable.ph_clock_counter_clockwise, "botsMenuReplayIntro") { host.replayIntro() }
-                    item("Projects", DesignR.drawable.ph_folder, "botsMenuProjects") { store.refreshProjects(); projectsOpen = true }
+                    item("Projects", DesignR.drawable.ph_folder, "botsMenuProjects") { scope.launch { store.refreshProjects() }; projectsOpen = true }
                     item("Group chats", com.allternit.core.design.R.drawable.ph_chat_circle, "botsMenuGroups") { nav.open(BotRoute.Groups) }
                     androidx.compose.material3.DropdownMenuItem(
                         text = { Text(if (store.waitingCount > 0) "More · ${store.waitingCount} waiting" else "More", color = c.textPrimary, fontSize = 15.sp) },
