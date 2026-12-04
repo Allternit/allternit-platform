@@ -299,14 +299,15 @@ pub fn terminated_envelope(subscription_id: &str, code: i64, data: Value) -> Val
 
 /// The draft's message string for an `events/*` error code.
 pub fn code_name(code: i64) -> &'static str {
-    match code {
-        codes::NOT_FOUND => "NotFound",
-        codes::FORBIDDEN => "Forbidden",
-        codes::RESOURCE_EXHAUSTED => "ResourceExhausted",
-        codes::UNSUPPORTED => "Unsupported",
-        codes::CALLBACK_ENDPOINT_ERROR => "CallbackEndpointError",
-        -32602 => "InvalidParams",
-        _ => "Error",
+    // Both dialects name the same kinds: -32023 and -32011 are both "NotFound".
+    match parse_error_code(code) {
+        Some(EventErrorKind::NotFound) => "NotFound",
+        Some(EventErrorKind::Forbidden) => "Forbidden",
+        Some(EventErrorKind::ResourceExhausted) => "ResourceExhausted",
+        Some(EventErrorKind::Unsupported) => "Unsupported",
+        Some(EventErrorKind::CallbackEndpointError) => "CallbackEndpointError",
+        None if code == -32602 => "InvalidParams",
+        None => "Error",
     }
 }
 
@@ -466,5 +467,21 @@ mod tests {
         let v = serde_json::to_value(d).unwrap();
         assert_eq!(v["delivery"][0], "webhook");
         assert!(v.get("inputSchema").is_some() && v.get("payloadSchema").is_some());
+    }
+
+    // Regression (#3621): code_name only knew the legacy numbers, so an official
+    // terminated envelope carried the message "Error".
+    #[test]
+    fn code_name_names_both_dialects_the_same() {
+        for d in [Dialect::Official, Dialect::Legacy] {
+            let c = codes_for(d);
+            assert_eq!(code_name(c.not_found), "NotFound");
+            assert_eq!(code_name(c.forbidden), "Forbidden");
+            assert_eq!(code_name(c.resource_exhausted), "ResourceExhausted");
+            assert_eq!(code_name(c.unsupported), "Unsupported");
+            assert_eq!(code_name(c.callback_endpoint_error), "CallbackEndpointError");
+        }
+        assert_eq!(code_name(-32602), "InvalidParams");
+        assert_eq!(code_name(-1), "Error");
     }
 }
