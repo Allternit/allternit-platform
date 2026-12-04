@@ -509,7 +509,7 @@
     if (S.winMin && !(S.win && S.win.src)) {
       var app = appName(), pn = el("div", "minwin");
       pn.setAttribute("role", "status");
-      pn.appendChild(el("div", "msg", app + "\u2019s window is minimized. Show it to see it live here."));
+      pn.appendChild(el("div", "msg", "The " + app + " window is minimized. Show it to see it live here."));
       var mb = el("div", "btns"); mb.style.marginTop = "10px";
       mb.appendChild(btn("Show " + app + " window", "primary", "showwindow", doShowWindow));
       if (views().indexOf("app") >= 0) mb.appendChild(btn("Use the App look", "", "applook", actView));
