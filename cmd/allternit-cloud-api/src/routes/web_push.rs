@@ -22,8 +22,8 @@
 //! [`send_to_user`] also delivers to the person's iPhones through `routes::apns` when the APNs env is set;
 //! every sender here (and the sink) still needs the VAPID keys, which turn the push pipeline on.
 //!
-//! Payload the service worker receives (JSON): `{type: "call"|"missed_call"|"message"|"channel_message"|"event",
-//! title, body, url, tag, data}` (`event` = a backbone event; `data.event` names it). `url` is a path on the app's own origin that opens the call or thread.
+//! Payload the service worker receives (JSON): `{type: "call"|"missed_call"|"message"|"channel_message"|"event"|"mcp_event"|"mcp_event_approval"|"mcp_watch_attention",
+//! title, body, url, tag, data}` (`event` = a backbone event; `data.event` names it). `url` is a path on the app's own origin that opens the call or thread (the three `mcp_*` kinds open the watch's or approval's chat thread, else the Needs-you inbox; see `aci_push`).
 
 use aws_lc_rs::{
     aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_128_GCM},
