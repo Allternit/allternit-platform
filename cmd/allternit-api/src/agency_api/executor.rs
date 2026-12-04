@@ -236,10 +236,12 @@ pub fn next_attention_expiry<'a>(items: impl Iterator<Item = &'a Value>) -> Opti
 }
 
 /// Sleep until `next()` says the earliest expiry is due (or until `wake`
-/// fires, which re-reads it), then run `sweep()`. `sweep` returns false on
+/// fires, which re-reads it), then run `sweep()`. `clock` is the wall clock
+/// (`Utc::now` in production); tests inject one driven by the paused tokio clock. `sweep` returns false on
 /// error; the loop then backs off 5 s so a failing store is not spun on.
-pub async fn expiry_waiter<N, NF, S, SF>(wake: &tokio::sync::Notify, next: N, sweep: S)
+pub async fn expiry_waiter<C, N, NF, S, SF>(wake: &tokio::sync::Notify, clock: C, next: N, sweep: S)
 where
+    C: Fn() -> chrono::DateTime<chrono::Utc>,
     N: Fn() -> NF,
     NF: std::future::Future<Output = Option<chrono::DateTime<chrono::Utc>>>,
     S: Fn() -> SF,
@@ -249,7 +251,7 @@ where
         match next().await {
             None => wake.notified().await,
             Some(at) => {
-                let wait = (at - chrono::Utc::now()).to_std().unwrap_or_default();
+                let wait = (at - clock()).to_std().unwrap_or_default();
                 if wait.is_zero() {
                     if !sweep().await {
                         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -280,6 +282,7 @@ pub fn resume_inflight_once(st: &Arc<AppState>) {
         tokio::spawn(async move {
             expiry_waiter(
                 &ATTENTION_WAKE,
+                chrono::Utc::now,
                 || async {
                     match super::store(&sweep).runs_with_status(&["needs_attention"]).await {
                         Ok(runs) => next_attention_expiry(runs.iter().flat_map(|r| r.attention.iter())),
@@ -1719,22 +1722,28 @@ mod expiry_wait_tests {
     type Pending = Arc<StdMutex<Vec<chrono::DateTime<chrono::Utc>>>>;
 
     /// An approval expires on time with no sweep tick, and a write made while
-    /// the waiter sleeps resets the wait to the new, earlier expiry.
-    #[tokio::test]
+    /// the waiter sleeps resets the wait to the new, earlier expiry. The wall
+    /// clock is injected from the paused tokio clock, so nothing is real time.
+    #[tokio::test(start_paused = true)]
     async fn approval_expiry_waits_for_deadline_and_wakes_on_write() {
-        let pending: Pending = Arc::new(StdMutex::new(vec![chrono::Utc::now() + chrono::Duration::milliseconds(300)]));
+        let base = chrono::Utc::now();
+        let t0 = tokio::time::Instant::now();
+        let clock = move || base + chrono::Duration::from_std(tokio::time::Instant::now() - t0).unwrap();
+        let at = |ms: i64| base + chrono::Duration::milliseconds(ms);
+        let pending: Pending = Arc::new(StdMutex::new(vec![at(600_000)]));
         let sweeps = Arc::new(StdMutex::new(0u32));
         let wake = Arc::new(tokio::sync::Notify::new());
         let (p, n, w) = (pending.clone(), sweeps.clone(), wake.clone());
         let task = tokio::spawn(async move {
             expiry_waiter(
                 &w,
+                clock,
                 || { let p = p.clone(); async move { p.lock().unwrap().iter().min().copied() } },
                 || {
                     let (p, n) = (p.clone(), n.clone());
                     async move {
                         *n.lock().unwrap() += 1;
-                        let now = chrono::Utc::now();
+                        let now = clock();
                         p.lock().unwrap().retain(|t| *t > now);
                         true
                     }
@@ -1742,14 +1751,14 @@ mod expiry_wait_tests {
             )
             .await
         });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(*sweeps.lock().unwrap(), 0, "nothing is swept before the deadline");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert_eq!(*sweeps.lock().unwrap(), 0, "nothing is swept before the deadline (a 60 s tick would have fired)");
         // New approval with an earlier deadline, announced by a write.
-        pending.lock().unwrap().push(chrono::Utc::now() + chrono::Duration::milliseconds(60));
+        pending.lock().unwrap().push(at(120_000));
         wake.notify_one();
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        assert_eq!(pending.lock().unwrap().len(), 1, "the earlier approval expired after the write woke the waiter");
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        tokio::time::advance(Duration::from_secs(61)).await;
+        assert_eq!(pending.lock().unwrap().clone(), vec![at(600_000)], "the earlier approval expired after the write woke the waiter");
+        tokio::time::advance(Duration::from_secs(480)).await;
         assert!(pending.lock().unwrap().is_empty(), "the first approval expired on time, no sweep interval involved");
         task.abort();
     }

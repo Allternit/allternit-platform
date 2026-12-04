@@ -331,7 +331,8 @@ impl AgencyStore {
     /// rejection answer ([`rejection_next`], the same mapping as
     /// `mod.rs resolve_attention_linked`); an `informational` one gets
     /// `outcome: none` and the run is left as it is. Requests without
-    /// `expires_at` never expire. Run every 60 s by the executor's resume task;
+    /// `expires_at` never expire. Run by the executor's expiry waiter (`executor::expiry_waiter`), which sleeps until the
+    /// earliest deadline and wakes on every ledger write;
     /// returns the runs to re-queue.
     pub async fn expire_attention(&self) -> anyhow::Result<Vec<String>> {
         let at = Utc::now();
