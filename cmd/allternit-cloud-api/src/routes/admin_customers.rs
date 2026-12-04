@@ -18,7 +18,7 @@ use crate::{error::ApiError, services::customer_emails::recipient_from_clerk_use
 /// Real customer plan rows: Stripe subscriptions (`sub_…`) and store plans
 /// (`apple:…`, `google:…`, services::store_billing). Other keys are test or
 /// hand-made rows.
-const PLAN_ROWS: &str = r"(stripe_subscription_id LIKE 'sub\_%' OR stripe_subscription_id LIKE 'apple:%' OR stripe_subscription_id LIKE 'google:%')";
+pub(crate) const PLAN_ROWS: &str = r"(stripe_subscription_id LIKE 'sub\_%' OR stripe_subscription_id LIKE 'apple:%' OR stripe_subscription_id LIKE 'google:%')";
 
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new().route("/api/v1/admin/customers", get(list_customers))
@@ -51,6 +51,25 @@ pub struct CustomerRow {
     pub last_surface: Option<String>,
     pub segments: Vec<String>,
     pub top_events: Vec<EventCount>,
+    /// Monthly newsletter opt-in (contract §10) and when they first opted in.
+    pub newsletter: bool,
+    pub newsletter_opted_in_at: Option<DateTime<Utc>>,
+}
+
+/// Newsletter opt-ins by user id. A failed read leaves everyone at "not
+/// opted in", so the Customers page still loads.
+async fn newsletter_by_user(db: &PgPool) -> HashMap<String, Option<DateTime<Utc>>> {
+    let rows: Result<Vec<(String, Option<DateTime<Utc>>)>, sqlx::Error> =
+        sqlx::query_as("SELECT user_id, newsletter_opted_in_at FROM user_usage_prefs WHERE newsletter")
+            .fetch_all(db)
+            .await;
+    match rows {
+        Ok(rows) => rows.into_iter().collect(),
+        Err(error) => {
+            tracing::warn!("admin customers: usage prefs unavailable: {}", error);
+            HashMap::new()
+        }
+    }
 }
 
 /// One row of `user_activity_rollup`.
@@ -96,7 +115,7 @@ pub struct CustomersResponse {
 }
 
 /// Every Clerk user, newest first (paged, at most 2,000).
-async fn clerk_users() -> Result<Vec<serde_json::Value>, ApiError> {
+pub(crate) async fn clerk_users() -> Result<Vec<serde_json::Value>, ApiError> {
     let config = crate::services::user_trust::TrustConfig::from_env();
     let Some(secret) = config.clerk_secret_key.as_deref() else {
         return Err(ApiError::ServiceUnavailable("CLERK_SECRET_KEY is not set".to_string()));
@@ -175,6 +194,7 @@ pub async fn customer_rows(db: &PgPool) -> Result<Vec<CustomerRow>, ApiError> {
 
     let mut research = crate::routes::admin_open_lane::research_by_user(db).await?;
     let mut activity = activity_by_user(db).await;
+    let mut newsletter = newsletter_by_user(db).await;
 
     Ok(users
         .iter()
@@ -203,6 +223,8 @@ pub async fn customer_rows(db: &PgPool) -> Result<Vec<CustomerRow>, ApiError> {
                 last_surface: active.as_ref().and_then(|a| a.last_surface.clone()),
                 segments: active.as_ref().map(|a| a.segments.clone()).unwrap_or_default(),
                 top_events: active.map(|a| a.top_events).unwrap_or_default(),
+                newsletter_opted_in_at: newsletter.get(&user_id).copied().flatten(),
+                newsletter: newsletter.remove(&user_id).is_some(),
                 user_id,
             })
         })
@@ -343,6 +365,8 @@ mod tests {
             last_surface: None,
             segments: vec![],
             top_events: vec![],
+            newsletter: false,
+            newsletter_opted_in_at: None,
         }
     }
 

@@ -661,6 +661,9 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         .merge(routes::admin_customers::routes())
         // Product activity, usage prefs, email unsubscribe/newsletter links and the admin activity views (migration 176).
         .merge(routes::product_activity::routes())
+        // Admin emails/broadcast/newsletter/surveys + public survey pages (migration 177).
+        .merge(routes::admin_emails::routes())
+        .merge(routes::survey_pages::routes())
         // Upstream funding coverage (admin only): provider balances, burn, wallet liability.
         .merge(routes::admin_funding::routes())
         .merge(routes::admin_open_lane::routes())
