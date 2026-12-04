@@ -1228,6 +1228,15 @@ pub(crate) async fn bind_terminal(
             terminal_failure(r)
         }
     })?;
+    // A program already holds the terminal: typing would feed it the command.
+    // `None` (engine cannot tell: no pid, no tty, not Unix) is let through.
+    if terms.foreground_busy(tid).await == Some(true) {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "terminal_busy",
+            "Finish or exit the program in this terminal first.",
+        ));
+    }
     type_line(terms, tid, &shell_line(&argv)).await?;
     let (_, session) = bind_record(db, user, id, tid, false, Value::Null)?;
     Ok(json!({ "terminalId": tid, "session": session }))
@@ -1870,6 +1879,8 @@ mod tests {
     #[derive(Default)]
     struct FakePanes {
         terms: std::sync::Mutex<HashMap<String, (Vec<String>, String)>>,
+        /// The pid `factory.terminal.get` reports per terminal (default null).
+        pids: std::sync::Mutex<HashMap<String, u32>>,
     }
 
     #[cfg(unix)]
@@ -1923,7 +1934,10 @@ mod tests {
                                 None => missing,
                             },
                             "factory.terminal.get" => match terms.get(&tid) {
-                                Some(_) => json!({ "result": { "terminal": { "terminal_id": tid, "pane_id": format!("p-{tid}"), "running": true, "pid": null } } }),
+                                Some(_) => {
+                                    let pid = fake.pids.lock().unwrap().get(&tid).copied();
+                                    json!({ "result": { "terminal": { "terminal_id": tid, "pane_id": format!("p-{tid}"), "running": true, "pid": pid } } })
+                                }
                                 None => missing,
                             },
                             "pane.read" => {
@@ -2097,5 +2111,54 @@ mod tests {
         assert_eq!(seq_of(&json!({ "itemsSeen": 3, "seqMarks": [0, 2] })), 5);
         assert!(merged_items(vec![json!({})], &record).is_empty(), "a short engine read sends nothing");
     }
-}
 
+    /// A busy terminal (a program holds the tty foreground) is never typed
+    /// into; the same terminal with no program in front takes the command.
+    /// The "shell" is a python process on a pty whose foreground group is
+    /// handed to a child, which is what a running program looks like to `ps`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn runtime_sessions_terminal_busy_refused() {
+        use std::io::BufRead;
+        let script = "import os,pty,sys,time\n\
+pid,fd=pty.fork()\n\
+if pid==0:\n\
+    kid=os.fork()\n\
+    if kid==0:\n\
+        os.setpgid(0,0)\n\
+        time.sleep(60)\n\
+        os._exit(0)\n\
+    time.sleep(0.3)\n\
+    os.tcsetpgrp(0,kid)\n\
+    print('ready',flush=True)\n\
+    time.sleep(60)\n\
+    os._exit(0)\n\
+print(pid,flush=True)\n\
+time.sleep(60)\n";
+        let mut shell = std::process::Command::new("python3").args(["-c", script]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut lines = std::io::BufReader::new(shell.stdout.take().unwrap()).lines();
+        let pid: u32 = lines.next().unwrap().unwrap().trim().parse().unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+
+        let db = DbHandle::new_memory().unwrap();
+        let id = card(&db, "ses_busy");
+        let (_dir, panes, terms) = fake_panes().await;
+        panes.terms.lock().unwrap().insert("t-busy".into(), (vec![], String::new()));
+        panes.pids.lock().unwrap().insert("t-busy".into(), pid);
+        let err = bind_terminal(&db, &terms, "u1", &id, "t-busy").await.unwrap_err();
+        // Reap the helper before asserting so a failure leaves nothing behind.
+        let busy = (err.0, err.1["error"].clone());
+        let typed = panes.typed("t-busy");
+        let _ = shell.kill();
+        let _ = shell.wait();
+        assert_eq!(busy, (StatusCode::CONFLICT, json!("terminal_busy")));
+        assert_eq!(typed.as_deref(), Some(""), "nothing was typed into the busy terminal");
+        assert_eq!(get_one(&db, "u1", &id).unwrap()["driver"], "headless");
+
+        // No pid known (null): the engine cannot tell, so the command goes in.
+        panes.terms.lock().unwrap().insert("t-free".into(), (vec![], String::new()));
+        let out = bind_terminal(&db, &terms, "u1", &id, "t-free").await.unwrap();
+        assert_eq!(out["session"]["driver"], "terminal");
+        assert!(!panes.typed("t-free").unwrap().is_empty());
+    }
+}
