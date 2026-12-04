@@ -293,7 +293,7 @@ function ConnectPack({ pack, onDone }: { pack: string; onDone: LocalJSXCommandOn
 export const call: LocalJSXCommandCall = async (onDone, _context, args) => {
   args = args?.trim() || ''
   if (COMMON_HELP_ARGS.includes(args)) {
-    onDone('Run /runtime to choose the runtime (how it works), then the brain (how it thinks). /runtime <id> starts on that runtime. /runtime open <id> hands the terminal to the real CLI (back here when it exits). /runtime sessions lists runtime sessions to pick up. /runtime bots lists vendor bots and their state. /runtime respond <session> answers a waiting approval (you only, by key press). /runtime connect <vendor> starts sign-in. /runtime stop <session> stops a running one. List the ready ones with gizzi agents harness runtimes, and everything with --all (gizzi runtime catalog --all for the full registry).', {
+    onDone('Run /runtime to choose the runtime (how it works), then the brain (how it thinks). /runtime <id> starts on that runtime. /runtime open <id> hands the terminal to the real CLI (back here when it exits). /runtime sessions lists runtime sessions to pick up. /runtime card <session> prints a runtime session's card (the id in an allternit://runtime-card link). /runtime bots lists vendor bots and their state. /runtime respond <session> answers a waiting approval (you only, by key press). /runtime connect <vendor> starts sign-in. /runtime stop <session> stops a running one. List the ready ones with gizzi agents harness runtimes, and everything with --all (gizzi runtime catalog --all for the full registry).', {
       display: 'system',
     })
     return
@@ -325,6 +325,20 @@ export const call: LocalJSXCommandCall = async (onDone, _context, args) => {
       return
     }
     return <OpenRuntime runtimeId={rest[0]} onDone={onDone} />
+  }
+  if (verb === 'card') {
+    // The id in allternit://runtime-card/<id> is a runtime SESSION id, not a runtime id.
+    if (!rest[0]) {
+      onDone('Usage: /runtime card <session id>. Prints that runtime session\'s card (see /runtime sessions).', { display: 'system' })
+      return
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(rest[0])) {
+      onDone('That id has characters a runtime session id cannot have.', { display: 'system' })
+      return
+    }
+    const card = await fetchRuntimeCard(rest[0])
+    onDone(card ? formatRuntimeCard(card.session, card.items) : 'No runtime session with that id. See /runtime sessions.', { display: 'system' })
+    return
   }
   if (verb === 'stop') {
     if (!rest[0]) {
