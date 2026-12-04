@@ -331,14 +331,17 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
     // Approval gates (tools, vendor approvals, held channel posts).
     let mut st = conn.prepare(
         "SELECT g.id, g.bot_id, g.thread_id, g.authority, g.action, g.detail_json, g.created_at, COALESCE(a.name, ''), t.title,
-                (SELECT b.provider FROM channel_conversation_bindings b WHERE b.thread_id = g.thread_id AND b.owner = g.owner ORDER BY b.created_at DESC LIMIT 1)
+                (SELECT b.provider FROM channel_conversation_bindings b WHERE b.thread_id = g.thread_id AND b.owner = g.owner ORDER BY b.created_at DESC LIMIT 1),
+                CASE WHEN json_valid(t.origin) THEN
+                    CASE WHEN json_extract(t.origin, '$.kind') = 'runtime_session' THEN json_extract(t.origin, '$.runtimeSessionId') END
+                END
          FROM gateway_approvals g LEFT JOIN agents a ON a.id = g.bot_id LEFT JOIN bot_threads t ON t.id = g.thread_id
          WHERE g.owner = ?1 AND g.state = 'pending' ORDER BY g.created_at DESC LIMIT ?2",
     )?;
     for r in st.query_map(params![user_id, PER_SOURCE], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, Option<String>>(8)?, r.get::<_, Option<String>>(9)?))
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, Option<String>>(8)?, r.get::<_, Option<String>>(9)?, r.get::<_, Option<String>>(10)?))
     })? {
-        let (id, bot, thread, authority, action, detail, at, bot_name, title, provider) = r?;
+        let (id, bot, thread, authority, action, detail, at, bot_name, title, provider, runtime_session) = r?;
         let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
         let held = authority == "allternit" && action.starts_with("post to ") && detail["text"].is_string();
         if authority == "allternit" && action == crate::messages_mac::ACTION && detail["text"].is_string() {
@@ -364,6 +367,12 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
             let mut it = item(format!("approval:{id}"), "approval", if authority == "vendor" { "vendor" } else { "tool" }, &bot, &bot_name, Some(&thread), title.clone(), format!("{bot_name} needs approval: {}", snippet(&action, 120)), &at, ("approve", "Approve"), true);
             with_provenance(&mut it, &detail);
             approvable(&mut it, content_hash("approval", &[&id, &authority, &action, &detail.to_string()]), None, None, &action, true);
+            // The thread of a vendor bot card (its origin, `runtime_session_gateway::ensure_thread`): the card
+            // answers the same approval, so the item names the card.
+            if let Some(rs) = runtime_session.as_deref().filter(|rs| !rs.is_empty()) {
+                it["runtimeSessionId"] = json!(rs);
+                it["subkind"] = json!("vendor_runtime");
+            }
             // A phone approval hold: Review only (the owner sees the screen crop first), never in push text.
             if authority == "allternit" && action.starts_with("phone.") && detail["phone"].is_object() {
                 let p = &detail["phone"];
@@ -846,7 +855,14 @@ async fn approve(
         }
         "approval" | "held_send" => {
             let aid = id.trim_start_matches("approval:").to_string();
-            match decide_gateway(&state, &headers, &user, credential.is_some(), &aid, approve).await {
+            let decided = decide_gateway(&state, &headers, &user, credential.is_some(), &aid, approve).await;
+            // A vendor bot card waiting on this approval follows the inbox's answer.
+            if let (Ok(_), Some(rs)) = (&decided, it["runtimeSessionId"].as_str()) {
+                if let Err((status, e)) = crate::runtime_session_gateway::approval_settled(&state.db, &user.user_id, rs) {
+                    tracing::warn!(runtime_session = %rs, %status, error = %e, "card did not settle after an inbox approval");
+                }
+            }
+            match decided {
                 Err(e) => Err(e),
                 Ok(v) if approve && it["kind"] == "held_send" => {
                     // A held iMessage already ran its send inside respond_approval.
@@ -1526,6 +1542,48 @@ mod tests {
         // Another user's item is not reachable.
         let (s, _) = call(&app, "user-b", "/inbox/thread:t1/dismiss", json!({})).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    /// A vendor bot card's approval (its thread's origin is the card): the item
+    /// names the card, and an answer from the inbox settles the card as well.
+    #[tokio::test]
+    async fn vendor_runtime_approval_names_its_card_and_the_card_follows_the_inbox() {
+        let st = setup().await;
+        crate::project_session_routes::register_owner(&st.db, "ses_card", "user-a").unwrap();
+        let body: crate::runtime_sessions::CreateBody =
+            serde_json::from_value(json!({ "runtimeId": "grok-bot", "host": { "sessionId": "ses_card", "kind": "chat" } })).unwrap();
+        let created = crate::runtime_sessions::create_or_resume(&st.db, "user-a", &body, &crate::runtime_session_gateway::fixtures::registry(), |_| true).unwrap();
+        let rs = created["session"]["id"].as_str().unwrap().to_string();
+        crate::runtime_sessions::with_record(&st.db, "user-a", &rs, |_, r| {
+            r["gateway"]["threadId"] = json!("t-card");
+            crate::runtime_session_gateway::set_state(r, "needs_approval", Value::Null, Value::Null, Value::Null);
+            Ok(())
+        })
+        .unwrap();
+        {
+            let c = st.db.connect().unwrap();
+            thread(&c, "t-card", "bot-a", "user-a", "needs_you", "Approval needed");
+            thread(&c, "t-plain", "bot-a", "user-a", "needs_you", "Approval needed");
+            let origin = json!({ "kind": "runtime_session", "runtimeSessionId": rs, "hostSessionId": "ses_card" }).to_string();
+            c.execute("UPDATE bot_threads SET origin = ?1 WHERE id = 't-card'", params![origin]).unwrap();
+            c.execute("UPDATE bot_threads SET origin = 'not json' WHERE id = 't-plain'", []).unwrap();
+            for (id, t) in [("ap-card", "t-card"), ("ap-plain", "t-plain")] {
+                c.execute("INSERT INTO gateway_approvals (id, owner, thread_id, bot_id, authority, action, detail_json, state, created_at) VALUES (?1,'user-a',?2,'bot-a','allternit','delete the report','{}','pending',?3)", params![id, t, ago(2)]).unwrap();
+            }
+        }
+        {
+            let c = st.db.connect().unwrap();
+            let items = collect(&c, "user-a", 30).unwrap();
+            let card = items.iter().find(|i| i["id"] == "approval:ap-card").unwrap();
+            assert_eq!((card["runtimeSessionId"].as_str(), card["subkind"].as_str()), (Some(rs.as_str()), Some("vendor_runtime")), "{card}");
+            let plain = items.iter().find(|i| i["id"] == "approval:ap-plain").unwrap();
+            assert!(plain.get("runtimeSessionId").is_none() && plain["subkind"] != "vendor_runtime", "{plain}");
+        }
+        // The inbox answers it (a person); the card leaves needs_approval.
+        let app = needs_router().with_state(st.clone());
+        let (s, v) = call(&app, "user-a", "/inbox/approval:ap-card/approve", json!({ "decision": "deny" })).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(crate::runtime_sessions::get_one(&st.db, "user-a", &rs).unwrap()["state"], "idle");
     }
 
     #[tokio::test]

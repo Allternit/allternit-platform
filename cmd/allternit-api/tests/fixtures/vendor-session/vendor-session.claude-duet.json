@@ -1,0 +1,767 @@
+{
+  "_about": "Claude Duet via claude.ai/duet (Chrome profile lane, real window off screen). The approve variant mirrors Duet's 'Questions for you' card. Live check 12-04. Selectors: CONTRACT appendix A.",
+  "session": {
+    "id": "rs_duet01",
+    "runtimeId": "claude-duet",
+    "name": "Claude Duet",
+    "host": {
+      "sessionId": "ses_host_1",
+      "kind": "chat"
+    },
+    "sessionId": "ses_child_et01",
+    "state": "needs_approval",
+    "connect": null,
+    "driver": "gateway",
+    "terminalId": null,
+    "resumable": false,
+    "resume": "none",
+    "vendorSessionId": null,
+    "look": "desktop",
+    "looks": [
+      "desktop",
+      "window"
+    ],
+    "avatar": {
+      "choice": "official",
+      "badge": false
+    },
+    "banner": {
+      "version": "",
+      "model": "",
+      "plan": "Your account",
+      "cwd": "~"
+    },
+    "gateway": {
+      "pack": "claude-duet",
+      "profileId": "claude-duet-browser",
+      "adapterId": "claude-duet-subscription",
+      "accountBindingId": "pab_duet01",
+      "vendorBotId": "bot_duet",
+      "threadId": "thr_duet01",
+      "externalAgentId": "claude-duet:main",
+      "agentName": "Claude Duet",
+      "host": {
+        "kind": "this_device",
+        "runtimeId": null,
+        "online": true
+      },
+      "lane": {
+        "browser": "chrome_profile",
+        "offscreen": true,
+        "profile": "claude-duet"
+      },
+      "guarantee": "best_effort",
+      "verified": "2026-12-04",
+      "sources": [
+        "lane",
+        "mcp"
+      ]
+    },
+    "window": {
+      "kind": "cdp",
+      "available": true,
+      "reason": null,
+      "input": {
+        "supported": true,
+        "via": "cdp_input"
+      }
+    },
+    "pause": null,
+    "block": null,
+    "seq": 9,
+    "anchorSeq": 2,
+    "createdAt": "2026-12-04T14:40:00Z",
+    "lastActiveAt": "2026-12-04T15:10:00Z"
+  },
+  "runtime": {
+    "id": "claude-duet",
+    "name": "Claude Duet",
+    "vendor": "Anthropic",
+    "category": "personal",
+    "tool": null,
+    "more": false,
+    "adapter": {
+      "kind": "gateway"
+    },
+    "gateway": {
+      "pack": "claude-duet",
+      "agentNoun": "duet",
+      "agents": "one",
+      "consumesMcp": true,
+      "mcp": {
+        "setup": "claude_code_mcp_add",
+        "status": "confirmed",
+        "note": "Duet does not see claude.ai account connectors. Add Allternit to the Claude Code of the computer Duet works on: claude mcp add --transport http allternit-<bot> https://mcp.allternit.com/mcp/bots/<id> (live check 12-04)."
+      },
+      "profiles": [
+        {
+          "id": "claude-duet-browser",
+          "adapterId": "claude-duet-subscription",
+          "authType": "browser_session",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "browsers": [
+            "chrome_profile",
+            "safari"
+          ],
+          "window": "cdp",
+          "windowSafari": "capture",
+          "input": true,
+          "guarantee": "best_effort",
+          "verified": "2026-12-04"
+        }
+      ]
+    },
+    "connect": {
+      "kind": "gateway",
+      "launch": {
+        "web": "https://claude.ai/duet"
+      },
+      "note": "Talks to Claude Duet through your own signed-in account. Open it in the vendor app any time."
+    },
+    "desktopApp": {
+      "has": true,
+      "name": "Claude Duet",
+      "source": "https://claude.ai/duet",
+      "checked": "2026-12-04"
+    },
+    "look": {
+      "default": "desktop",
+      "desktop": {
+        "kind": "app",
+        "bg": "#1c1c1e",
+        "fg": "#ececec",
+        "mu": "#8e8e93",
+        "ac": "#d97757",
+        "ac2": "#d97757",
+        "radius": 12,
+        "userStyle": "bubble",
+        "input": "round",
+        "light": {
+          "bg": "#f5f5f6",
+          "fg": "#1d1d1b",
+          "mu": "#6e6e73",
+          "ac": "#d97757",
+          "ac2": "#d97757",
+          "ok": "#1a7f37",
+          "err": "#cf222e"
+        },
+        "skin": {
+          "header": "stack",
+          "newRule": true,
+          "stamp": "Session",
+          "stampTop": "",
+          "stepStatus": "",
+          "composerLeft": "+",
+          "composerRight": [
+            "mic"
+          ],
+          "send": "wave",
+          "placeholder": "Message {name}",
+          "id": "claude-duet"
+        }
+      },
+      "avatar": {
+        "default": "official",
+        "options": [
+          "official",
+          "fighter",
+          "Bot Mode look: Clawd",
+          "Bot Mode look: Coda"
+        ],
+        "official": {
+          "icon": "claude-duet"
+        }
+      },
+      "sample": {
+        "version": "1.0",
+        "model": "Anthropic",
+        "plan": "Your account",
+        "cwd": "~"
+      }
+    },
+    "words": {
+      "status": {
+        "idle": "Ready",
+        "working": "Working",
+        "needs_approval": "Needs your approval",
+        "rate_limited": "Usage limit reached",
+        "signed_out": "Sign in",
+        "paused": "Paused",
+        "blocked": "Needs you",
+        "consent": "Not allowed yet",
+        "app_open": "App is open"
+      },
+      "approval": {
+        "title": "Needs your approval",
+        "allow": "Allow once",
+        "always": "Always allow",
+        "deny": "Not now",
+        "approve": "Approve"
+      },
+      "askFirst": "Ask first",
+      "handoff": {
+        "title": "Do this in Claude Duet",
+        "open": "Open Claude Duet"
+      },
+      "tasks": {
+        "progress": "In progress",
+        "scheduled": "Scheduled",
+        "done": "Completed"
+      },
+      "routine": "Routine"
+    },
+    "approvalStyle": "approve",
+    "installCommand": null
+  },
+  "events": {
+    "seq": 9,
+    "state": "needs_approval",
+    "driver": "gateway",
+    "terminalId": null,
+    "items": [
+      {
+        "seq": 1,
+        "kind": "user",
+        "text": "What do I need to know before 10am?"
+      },
+      {
+        "seq": 2,
+        "kind": "step",
+        "tool": "Read",
+        "arg": "calendar",
+        "result": "3 meetings",
+        "status": "done",
+        "source": "lane"
+      },
+      {
+        "seq": 3,
+        "kind": "step",
+        "tool": "Read",
+        "arg": "inbox",
+        "result": "2 need a reply",
+        "status": "done",
+        "source": "lane"
+      },
+      {
+        "seq": 4,
+        "kind": "text",
+        "id": "gw-u1",
+        "text": "Morning brief: standup at 9:30 moved to 9:45, Priya is waiting on the pricing numbers, and your 2pm overlaps with the dentist.",
+        "final": true,
+        "source": "lane",
+        "guarantee": "best_effort",
+        "untrusted": true,
+        "via": null
+      },
+      {
+        "seq": 5,
+        "kind": "task",
+        "taskId": "tk_u1",
+        "title": "Morning brief",
+        "status": "scheduled",
+        "when": null,
+        "progress": null,
+        "routine": true,
+        "schedule": "Every day 7:30",
+        "needs_approval": false
+      },
+      {
+        "seq": 6,
+        "kind": "step",
+        "tool": "Running a command",
+        "arg": "claude mcp add allternit-duet",
+        "result": "",
+        "status": "running",
+        "source": "lane"
+      },
+      {
+        "seq": 7,
+        "kind": "step",
+        "tool": "list_tasks",
+        "arg": "Allternit board",
+        "result": "2 tasks released to bots",
+        "status": "done",
+        "source": "mcp"
+      },
+      {
+        "seq": 8,
+        "kind": "approval",
+        "approvalId": "ap_u1",
+        "authority": "vendor",
+        "variant": "approve",
+        "title": "Needs your approval",
+        "detail": "Attachment: pricing-q1.xlsx, 48 KB",
+        "what": "Send Priya the pricing sheet",
+        "options": [
+          {
+            "id": "approve",
+            "label": "Approve",
+            "kind": "approve"
+          },
+          {
+            "id": "deny",
+            "label": "Not now",
+            "kind": "deny"
+          }
+        ],
+        "action": null,
+        "status": "pending",
+        "by": null,
+        "source": "lane",
+        "guarantee": "best_effort",
+        "untrusted": true
+      },
+      {
+        "seq": 9,
+        "kind": "approval",
+        "approvalId": "ap_u2",
+        "authority": "vendor",
+        "variant": "approve",
+        "title": "Questions for you",
+        "detail": "Duet saw 41 GB in cache folders.",
+        "what": "Question 1 of 3: which folders may I clear?",
+        "options": [
+          {
+            "id": "opt_1",
+            "label": "Clear the cache folders",
+            "kind": "approve"
+          },
+          {
+            "id": "opt_2",
+            "label": "Clear everything older than 30 days",
+            "kind": "approve"
+          },
+          {
+            "id": "deny",
+            "label": "Not now",
+            "kind": "deny"
+          }
+        ],
+        "action": null,
+        "status": "pending",
+        "by": null,
+        "source": "lane",
+        "guarantee": "best_effort",
+        "untrusted": true
+      }
+    ],
+    "screen": null,
+    "connect": null,
+    "pause": null,
+    "block": null,
+    "window": {
+      "available": true,
+      "rev": 31
+    }
+  },
+  "window": {
+    "rev": 31,
+    "mime": "image/jpeg",
+    "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCADIAUADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDr6KKkoAjoqSigCOipKKAI6KkooAjoqSigCOipKKAI6KkooAjoqSigCOipKKAI6KkooAjoqSigCOipKKAI6KkooAjoqSigCOipKKAI6KkooAjoqSigCOipKKAI6KkooAjoqSo6ACpKjqSgAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqOpKjoAKkqOjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKjoyfWigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/Z",
+    "width": 1280,
+    "height": 800,
+    "at": "2026-12-04T15:10:00Z",
+    "input": {
+      "supported": true,
+      "via": "cdp_input",
+      "scale": 1
+    },
+    "_note": "fixture frame is a 320x200 stand-in; real frames are up to 1280 wide, JPEG quality 60"
+  },
+  "stateExamples": {
+    "live": {
+      "id": "rs_duet02",
+      "runtimeId": "claude-duet",
+      "name": "Claude Duet",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_et02",
+      "state": "live",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop",
+        "window"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "claude-duet",
+        "profileId": "claude-duet-browser",
+        "adapterId": "claude-duet-subscription",
+        "accountBindingId": "pab_duet01",
+        "vendorBotId": "bot_duet",
+        "threadId": "thr_duet01",
+        "externalAgentId": "claude-duet:main",
+        "agentName": "Claude Duet",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "claude-duet"
+        },
+        "guarantee": "best_effort",
+        "verified": "2026-12-04",
+        "sources": [
+          "lane",
+          "mcp"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": true,
+        "reason": null,
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 4,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "blocked_lane_blocked": {
+      "id": "rs_duet03",
+      "runtimeId": "claude-duet",
+      "name": "Claude Duet",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_et03",
+      "state": "blocked",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "claude-duet",
+        "profileId": "claude-duet-browser",
+        "adapterId": "claude-duet-subscription",
+        "accountBindingId": "pab_duet01",
+        "vendorBotId": "bot_duet",
+        "threadId": "thr_duet01",
+        "externalAgentId": "claude-duet:main",
+        "agentName": "Claude Duet",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "claude-duet"
+        },
+        "guarantee": "best_effort",
+        "verified": "2026-12-04",
+        "sources": [
+          "lane",
+          "mcp"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "blocked",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": {
+        "reason": "lane_blocked",
+        "message": "claude.ai is asking for a check (Cloudflare). Allternit does not solve it. Open Claude to finish it.",
+        "action": {
+          "kind": "launch",
+          "url": "https://claude.ai/duet"
+        }
+      },
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "blocked_vendor_unavailable": {
+      "id": "rs_duet04",
+      "runtimeId": "claude-duet",
+      "name": "Claude Duet",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_et04",
+      "state": "blocked",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "claude-duet",
+        "profileId": "claude-duet-browser",
+        "adapterId": "claude-duet-subscription",
+        "accountBindingId": "pab_duet01",
+        "vendorBotId": "bot_duet",
+        "threadId": "thr_duet01",
+        "externalAgentId": "claude-duet:main",
+        "agentName": "Claude Duet",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "claude-duet"
+        },
+        "guarantee": "best_effort",
+        "verified": "2026-12-04",
+        "sources": [
+          "lane",
+          "mcp"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "blocked",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": {
+        "reason": "vendor_unavailable",
+        "message": "Duet is not available on this account (US preview).",
+        "action": {
+          "kind": "launch",
+          "url": "https://claude.com/product/claude-duet"
+        }
+      },
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "connect_not_signed_in": {
+      "id": "rs_duet05",
+      "runtimeId": "claude-duet",
+      "name": "Claude Duet",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_et05",
+      "state": "connect",
+      "connect": {
+        "reason": "not_signed_in",
+        "message": "Sign in to claude.ai in the Allternit browser window.",
+        "action": {
+          "kind": "sign_in"
+        },
+        "launch": {
+          "web": "https://claude.ai/duet"
+        }
+      },
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "claude-duet",
+        "profileId": "claude-duet-browser",
+        "adapterId": "claude-duet-subscription",
+        "accountBindingId": "pab_duet01",
+        "vendorBotId": "bot_duet",
+        "threadId": "thr_duet01",
+        "externalAgentId": "claude-duet:main",
+        "agentName": "Claude Duet",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "claude-duet"
+        },
+        "guarantee": "best_effort",
+        "verified": "2026-12-04",
+        "sources": [
+          "lane",
+          "mcp"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "not_signed_in",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "blocked_refused": {
+      "id": "rs_duet06",
+      "runtimeId": "claude-duet",
+      "name": "Claude Duet",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_et06",
+      "state": "blocked",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "claude-duet",
+        "profileId": "claude-duet-browser",
+        "adapterId": "claude-duet-subscription",
+        "accountBindingId": "pab_duet01",
+        "vendorBotId": "bot_duet",
+        "threadId": "thr_duet01",
+        "externalAgentId": "claude-duet:main",
+        "agentName": "Claude Duet",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "claude-duet"
+        },
+        "guarantee": "best_effort",
+        "verified": "2026-12-04",
+        "sources": [
+          "lane",
+          "mcp"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "blocked",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": {
+        "reason": "refused",
+        "message": "Allternit's policy refused this request.",
+        "action": {
+          "kind": "none",
+          "url": null
+        }
+      },
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    }
+  }
+}

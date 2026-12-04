@@ -35,6 +35,12 @@
 //!   computer is missing or offline) and rule 2's 5 s read window, which only
 //!   this side knows ([`mark_window_read`], set by the frame route of step 8).
 //!   Only counts come back: no vendor text passes through this route.
+//! * **Respond (D5, human only).** `POST …/approvals/:approvalId/respond`
+//!   answers an approval on the card's own thread through
+//!   `gateway_runner::respond_approval` as `("user", owner)`. OAuth clients,
+//!   API keys, bot keys and machine callers get 403 `human_only`
+//!   ([`human_gate`]); a hand-off is never answered here. The inbox answers the
+//!   same approval and calls [`approval_settled`] so the card follows.
 
 use std::sync::Arc;
 
@@ -1314,15 +1320,21 @@ pub(crate) fn avatar_allowed(entry: Option<&RuntimeEntry>, choice: &str) -> bool
     options.iter().any(|o| o == choice) || (options.iter().any(|o| o == "<packId>/<spriteId>") && sprite_ref(choice))
 }
 
+/// Set a gateway card's avatar (`badge` whenever it is not `official`), or
+/// 422 `avatar_not_available` for one the card does not offer.
+pub(crate) fn apply_avatar(record: &mut Value, entry: Option<&RuntimeEntry>, choice: &str) -> Result<(), Failure> {
+    if !is_gateway_record(record) || !avatar_allowed(entry, choice) {
+        return Err(fail(StatusCode::UNPROCESSABLE_ENTITY, "avatar_not_available", "This bot has no such avatar."));
+    }
+    record["avatar"] = json!({ "choice": choice, "badge": choice != "official" });
+    Ok(())
+}
+
 /// PATCH `avatar` (422 `avatar_not_available` for one the card does not offer).
 pub fn set_avatar(db: &DbHandle, owner: &str, id: &str, choice: &str) -> Result<Value, Failure> {
     with_record_final(db, owner, id, |_, r| {
         let entry = crate::cli_catalog::runtime_registry().get(r["runtimeId"].as_str().unwrap_or_default());
-        if !is_gateway_record(r) || !avatar_allowed(entry, choice) {
-            return Err(fail(StatusCode::UNPROCESSABLE_ENTITY, "avatar_not_available", "This bot has no such avatar."));
-        }
-        r["avatar"] = json!({ "choice": choice, "badge": choice != "official" });
-        Ok(())
+        apply_avatar(r, entry, choice)
     })
     .map(|(_, r)| json!({ "session": public_view(&r) }))
 }
@@ -1553,7 +1565,184 @@ pub fn envelope_window(record: &Value) -> Value {
     json!({ "available": record["window"]["available"].as_bool().unwrap_or(false), "rev": record["windowRev"].as_u64().unwrap_or(0) })
 }
 
+// ─── Respond (human only, D5) ────────────────────────────────────────────────
+
+/// `POST /runtime-sessions/:id/approvals/:approvalId/respond`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RespondBody {
+    /// The approval item's option (4d): `allow_once`, `allow_always`, `deny` or `opt_<n>`.
+    pub option_id: String,
+}
+
+/// The one answer for every caller that is not the person (D5).
+pub const HUMAN_ONLY: &str = "human_only";
+pub const HUMAN_ONLY_MESSAGE: &str = "Only you can answer an approval, from an Allternit app. Outside apps, API keys and bots cannot.";
+
+fn human_only() -> Failure {
+    fail(StatusCode::FORBIDDEN, HUMAN_ONLY, HUMAN_ONLY_MESSAGE)
+}
+
+/// D5: a card option as the runner's decision. `allow_once`, `allow_always`
+/// and `opt_<n>` (several approve choices, Claude Duet) approve; `deny` denies.
+/// Anything else (a `handoff` item has no options) is `None`.
+pub fn decision_for(option_id: &str) -> Option<&'static str> {
+    let choice = |rest: &str| !rest.is_empty() && rest.len() <= 60 && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    match option_id {
+        "allow_once" | "allow_always" => Some("approve"),
+        "deny" => Some("deny"),
+        o if o.strip_prefix("opt_").is_some_and(choice) => Some("approve"),
+        _ => None,
+    }
+}
+
+/// Who may answer (D5): an outside client's OAuth token, an API key or a bot
+/// key (`CredentialContext`, `vendor-bot:<id>` keys included) and every
+/// machine caller the authority gate refuses (internal tokens, the MCP client
+/// and run headers, agent ids, `at-` / `atok_` bearers) get 403 `human_only`.
+/// The owner's own session, Desktop and the phone relay's `allternit_runtime_`
+/// device tokens and DP JWTs pass. Returns the gate for `respond_approval`.
+pub async fn human_gate(
+    state: &AppState,
+    headers: &HeaderMap,
+    user: &AuthUser,
+    oauth_client: bool,
+    api_credential: bool,
+) -> Result<crate::authority::adapters::Gate, Failure> {
+    if oauth_client || api_credential {
+        return Err(human_only());
+    }
+    match crate::authority::adapters::gate(state, headers, user, false).await {
+        crate::authority::adapters::Gate::Refuse(_) => Err(human_only()),
+        gate => Ok(gate),
+    }
+}
+
+/// Whether a gateway approval is a hand-off (passwords, payments, checks):
+/// never answered in the card (4d `variant: handoff`).
+fn is_handoff(detail: &Value) -> bool {
+    detail["variant"] == "handoff" || detail["kind"] == "handoff" || detail["handoff"] == true
+}
+
+/// Everything a respond checks before anything is answered: the card is the
+/// caller's gateway card, the approval is on the card's own thread (404
+/// otherwise, the same answer as a missing one), it is not a hand-off, and the
+/// option is one the card offers. Returns the runner's decision.
+pub fn check_respond(db: &DbHandle, owner: &str, id: &str, approval_id: &str, option_id: &str) -> Result<&'static str, Failure> {
+    let record = get_one(db, owner, id)?;
+    if !is_gateway_record(&record) {
+        return Err(fail(StatusCode::CONFLICT, "not_gateway", "This card is not a vendor bot."));
+    }
+    let not_found = || fail(StatusCode::NOT_FOUND, "approval_not_found", "No such approval on this card.");
+    let thread = str_of(&record, "/gateway/threadId").ok_or_else(not_found)?;
+    let row: Option<(String, String)> = db
+        .connect()
+        .map_err(db_fail)?
+        .query_row("SELECT thread_id, detail_json FROM gateway_approvals WHERE id = ?1 AND owner = ?2", params![approval_id, owner], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()
+        .map_err(db_fail)?;
+    let (approval_thread, detail) = row.ok_or_else(not_found)?;
+    if approval_thread != thread {
+        return Err(not_found());
+    }
+    let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
+    if option_id == "handoff" || is_handoff(&detail) {
+        let name = name_of(&record);
+        let mut failure = with_session(StatusCode::CONFLICT, "hand_off", &format!("Finish this in {name}. Allternit never answers it for you."), &record);
+        failure.1["action"] = json!({ "kind": if is_app_lane(&record) { "open_app" } else { "launch" }, "url": launch_url(&record["gatewayLaunch"]) });
+        return Err(failure);
+    }
+    decision_for(option_id).ok_or_else(|| fail(StatusCode::BAD_REQUEST, "unknown_option", "optionId is allow_once, allow_always, deny or opt_<n>."))
+}
+
+/// A runner refusal as a card answer: a non-person actor is `human_only`.
+fn respond_failure(e: RunErr) -> Failure {
+    match (e.status, e.code.as_str()) {
+        (403, _) => human_only(),
+        (404, _) => fail(StatusCode::NOT_FOUND, "approval_not_found", "No such approval on this card."),
+        (409, "ALREADY_RESOLVED") => fail(StatusCode::CONFLICT, "already_resolved", "This approval is already answered."),
+        (status, code) => fail(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), &code.to_ascii_lowercase(), &e.message),
+    }
+}
+
+/// An approval on the card's thread was answered (here or in the inbox): a
+/// card in `needs_approval` goes to `idle` once none is left pending (no turn
+/// runs while it waits: the turn ended when it asked); a `live` card stays
+/// `live`. Returns `{ session }`.
+pub fn approval_settled(db: &DbHandle, owner: &str, id: &str) -> Result<Value, Failure> {
+    let record = get_one(db, owner, id)?;
+    let thread = str_of(&record, "/gateway/threadId").unwrap_or_default().to_string();
+    let pending = !thread.is_empty() && crate::gateway_runner::list_approvals(db, owner, &thread, Some("pending")).map(|l| !l.is_empty()).unwrap_or(false);
+    with_record_final(db, owner, id, |_, r| {
+        if r["state"] == "needs_approval" && !pending {
+            set_state(r, "idle", Value::Null, Value::Null, Value::Null);
+            r["lastActiveAt"] = json!(now_iso());
+        }
+        Ok(())
+    })
+    .map(|(_, r)| json!({ "session": public_view(&r) }))
+}
+
+/// Answer an approval from the card, after [`human_gate`]: [`check_respond`],
+/// then `gateway_runner::respond_approval` (through `respond_approval_and_run`,
+/// so a staged write runs as it does from the inbox) with actor `("user",
+/// owner)`, then [`approval_settled`]. Returns `{ session, approval: {approvalId, state} }`.
+pub async fn respond(
+    state: &Arc<AppState>,
+    gate: &crate::authority::adapters::Gate,
+    owner: &str,
+    id: &str,
+    approval_id: &str,
+    option_id: &str,
+) -> Result<Value, Failure> {
+    let decision = check_respond(&state.db, owner, id, approval_id, option_id)?;
+    let answered = crate::gateway_runner::respond_approval_and_run(state, owner, approval_id, decision, ("user", owner), gate)
+        .await
+        .map_err(respond_failure)?;
+    let mut out = approval_settled(&state.db, owner, id)?;
+    out["approval"] = json!({ "approvalId": answered["approvalId"], "state": answered["state"] });
+    Ok(out)
+}
+
 // ─── Tests ───────────────────────────────────────────────────────────────────
+
+/// The four vendor-session fixtures of the handoff (copied to
+/// `tests/fixtures/vendor-session/`), shared with the `runtime_sessions` and
+/// `inbox_needs` tests.
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use crate::cli_catalog::{parse_runtime_registry, RuntimeRegistry};
+    use serde_json::{json, Value};
+
+    pub const GROK_BOT: &str = include_str!("../tests/fixtures/vendor-session/vendor-session.grok-bot.json");
+    pub const CHATGPT_DOTS: &str = include_str!("../tests/fixtures/vendor-session/vendor-session.chatgpt-dots.json");
+    pub const CLAUDE_DUET: &str = include_str!("../tests/fixtures/vendor-session/vendor-session.claude-duet.json");
+    pub const META_MUSE: &str = include_str!("../tests/fixtures/vendor-session/vendor-session.meta-muse.json");
+
+    pub fn load(text: &str) -> Value {
+        serde_json::from_str(text).expect("fixture parses")
+    }
+
+    /// A registry of the fixtures' `runtime` blocks (`grok-bot`, `dots`,
+    /// `claude-duet`, `muse`). The blocks carry no `brains` / `systemLayer`
+    /// (the server's required registry fields), so those are filled in.
+    pub fn registry() -> RuntimeRegistry {
+        let runtimes: Vec<Value> = [GROK_BOT, CHATGPT_DOTS, CLAUDE_DUET, META_MUSE]
+            .iter()
+            .map(|t| {
+                let mut runtime = load(t)["runtime"].clone();
+                runtime["brains"] = json!("any");
+                runtime["systemLayer"] = json!({});
+                runtime
+            })
+            .collect();
+        let registry = parse_runtime_registry(&json!({ "version": 3, "runtimes": runtimes, "choices": [] }).to_string());
+        assert_eq!(registry.runtimes.len(), 4, "fixture runtimes parse");
+        registry
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1955,5 +2144,367 @@ mod tests {
         mark_window_read(&db, "u1", id).unwrap();
         assert!(get_one(&db, "u1", id).unwrap()[WINDOW_READ_AT].is_i64());
         assert_eq!(set_avatar(&db, "u1", id, "terminal").unwrap_err().1["error"], "avatar_not_available");
+    }
+
+    // ─── Fixtures (handoff vendor-session.*.json, one test per stateExamples key) ───
+    //
+    // Each test builds the example's card with the functions the driver runs
+    // (`decorate_new`, `evaluate`, `set_state`, `map_error` + `apply_outcome`,
+    // `refresh_window`, `apply_avatar`) and compares what the contract fixes:
+    // state, connect, pause, block, window, looks, avatar, lane and host. The
+    // fixtures' sentences (`message`) are illustrations and are not compared.
+
+    fn fx(text: &str, key: &str) -> Value {
+        let f = fixtures::load(text);
+        let want = if key == "session" { f["session"].clone() } else { f["stateExamples"][key].clone() };
+        assert!(want.is_object(), "fixture has {key}");
+        want
+    }
+
+    /// A new card on the example's runtime and lane, evaluated against the
+    /// account the example shows (`account_state` = `provider_account_bindings.state`).
+    fn fx_card(want: &Value, account_state: &str) -> Value {
+        let registry = fixtures::registry();
+        let entry = registry.get(want["runtimeId"].as_str().unwrap()).unwrap();
+        let mut record = json!({ "id": want["id"], "runtimeId": entry.id, "name": entry.name, "state": "idle", "connect": null,
+                                 "look": "desktop", "banner": { "plan": "" } });
+        let browser = want["gateway"]["lane"]["browser"].as_str().filter(|b| *b != "app").map(str::to_string);
+        decorate_new(&mut record, entry, Some(&GatewayBody { browser, ..Default::default() }));
+        let gw = &want["gateway"];
+        let facts = match gw["accountBindingId"].as_str() {
+            None => AccountFacts::default(),
+            Some(aid) => {
+                let host_kind = gw["host"]["kind"].as_str().unwrap().to_string();
+                AccountFacts {
+                    account_binding_id: Some(aid.into()),
+                    vendor: gw["pack"].as_str().unwrap_or_default().into(),
+                    state: account_state.into(),
+                    host_runtime_id: (host_kind == HOST_CLOUD).then(|| "rt_cloud".to_string()),
+                    host_kind,
+                    host_state: "ready".into(),
+                    remote_account_id: None,
+                    bound_agent: gw["externalAgentId"].as_str().map(|ext| {
+                        (gw["vendorBotId"].as_str().unwrap_or_default().to_string(), ext.to_string(), gw["agentName"].as_str().map(str::to_string))
+                    }),
+                }
+            }
+        };
+        evaluate(&mut record, &facts, now());
+        record
+    }
+
+    /// A turn running on the card ends in the AAI error `code`.
+    fn fx_error(mut record: Value, code: &str, retry_after_ms: Option<u64>) -> Value {
+        set_state(&mut record, "live", Value::Null, Value::Null, Value::Null);
+        let outcome = map_error(&record, code, retry_after_ms, now());
+        apply_outcome(&mut record, &outcome, code);
+        record
+    }
+
+    /// Milliseconds from the test clock to the example's `pause.retryAt`.
+    fn retry_ms(want: &Value) -> Option<u64> {
+        let at = chrono::DateTime::parse_from_rfc3339(want["pause"]["retryAt"].as_str().unwrap()).unwrap().with_timezone(&chrono::Utc);
+        Some((at - now()).num_milliseconds() as u64)
+    }
+
+    /// `got` (as a client reads it) matches the fixture on every field the
+    /// contract fixes, plus the rules every fixture shares. Tolerated
+    /// differences, each named here: `window.input.best_effort` is compared
+    /// only where the fixture states it (the record always carries it, most
+    /// examples leave it out); `connect.launch` and `connect.choices` only where
+    /// the fixture has them (the contract keeps the launch link on every
+    /// connect state, two examples omit it); `block.action.url` unless
+    /// `check_block_url` is false (see `fixture_claude_duet_blocked_vendor_unavailable`).
+    fn assert_fixture(record: &Value, want: &Value, check_block_url: bool) {
+        let label = want["id"].as_str().unwrap_or("?").to_string();
+        let got = &crate::runtime_sessions::public_view(record);
+        for key in HIDDEN_KEYS {
+            assert!(got.get(key).is_none(), "{label}: {key} is server-side");
+        }
+        assert_eq!(got["driver"], "gateway", "{label}");
+        assert_eq!(got["state"], want["state"], "{label} state");
+        assert_eq!(got["looks"], want["looks"], "{label} looks");
+        assert_eq!(got["look"], want["look"], "{label} look");
+        assert_eq!(got["avatar"], want["avatar"], "{label} avatar");
+        assert_eq!(got["resume"], "none", "{label}");
+        assert_eq!(got["gateway"]["lane"]["browser"], want["gateway"]["lane"]["browser"], "{label} lane");
+        assert_eq!(got["gateway"]["host"]["kind"], want["gateway"]["host"]["kind"], "{label} host");
+        assert_eq!(got["gateway"]["host"]["online"], want["gateway"]["host"]["online"], "{label} host online");
+        // connect
+        let (gc, wc) = (&got["connect"], &want["connect"]);
+        if wc.is_null() {
+            assert!(gc.is_null(), "{label}: connect {gc}");
+        } else {
+            assert_eq!(gc["reason"], wc["reason"], "{label} connect.reason");
+            for (k, v) in wc["action"].as_object().unwrap() {
+                assert_eq!(&gc["action"][k], v, "{label} connect.action.{k}");
+            }
+            for k in ["launch", "choices"] {
+                if let Some(v) = wc.get(k) {
+                    assert_eq!(&gc[k], v, "{label} connect.{k}");
+                }
+            }
+        }
+        assert_eq!(got["pause"], want["pause"], "{label} pause");
+        // block
+        let (gb, wb) = (&got["block"], &want["block"]);
+        if wb.is_null() {
+            assert!(gb.is_null(), "{label}: block {gb}");
+        } else {
+            assert_eq!(gb["reason"], wb["reason"], "{label} block.reason");
+            assert_eq!(gb["action"]["kind"], wb["action"]["kind"], "{label} block.action.kind");
+            if check_block_url {
+                assert_eq!(gb["action"]["url"], wb["action"]["url"], "{label} block.action.url");
+            }
+        }
+        // window
+        let (gw, ww) = (&got["window"], &want["window"]);
+        for k in ["kind", "available", "reason"] {
+            assert_eq!(gw[k], ww[k], "{label} window.{k}");
+        }
+        for k in ["supported", "via"] {
+            assert_eq!(gw["input"][k], ww["input"][k], "{label} window.input.{k}");
+        }
+        if let Some(v) = ww["input"].get("best_effort") {
+            assert_eq!(&gw["input"]["best_effort"], v, "{label} window.input.best_effort");
+        }
+        // Rules every fixture shares.
+        let available = gw["available"].as_bool().unwrap();
+        assert_eq!(got["looks"], if available { json!(["desktop", "window"]) } else { json!(["desktop"]) }, "{label}: window look only while available");
+        assert!(!got["looks"].as_array().unwrap().contains(&json!("terminal")), "{label}: a gateway card has no terminal look");
+        if gw["kind"] == "none" {
+            assert!(!available && gw["input"]["supported"] == false, "{label}: no window means kind none, nothing to show or type into");
+        }
+        assert_eq!(gw["input"]["best_effort"], json!(gw["input"]["via"] == "apple_events"), "{label}: only Safari input is best effort");
+    }
+
+    // grok-bot: the desktop app lane (CDP), many agents.
+
+    #[test]
+    fn fixture_grok_bot_session_needs_approval() {
+        let want = fx(fixtures::GROK_BOT, "session");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "APPROVAL_REQUIRED", None), &want, true);
+    }
+
+    #[test]
+    fn fixture_grok_bot_connect_not_connected() {
+        let want = fx(fixtures::GROK_BOT, "connect_not_connected");
+        assert_fixture(&fx_card(&want, "CONNECTED"), &want, true);
+    }
+
+    #[test]
+    fn fixture_grok_bot_connect_pick_agent() {
+        let want = fx(fixtures::GROK_BOT, "connect_pick_agent");
+        let mut record = fx_card(&want, "CONNECTED");
+        assert_eq!(record["connect"]["reason"], "pick_agent", "no agent picked on a many-agent vendor");
+        // The connect `check` action lists the account's agents (`discover_agents`).
+        let choices = vec![json!({ "externalAgentId": "grok-bot:Scout", "name": "Scout" }), json!({ "externalAgentId": "grok-bot:Nova", "name": "Nova" })];
+        let block = pick_block(&record, choices);
+        set_state(&mut record, "connect", block, Value::Null, Value::Null);
+        assert_fixture(&record, &want, true);
+    }
+
+    #[test]
+    fn fixture_grok_bot_connect_app_not_running() {
+        let want = fx(fixtures::GROK_BOT, "connect_app_not_running");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "VENDOR_UNAVAILABLE", None), &want, true);
+    }
+
+    #[test]
+    fn fixture_grok_bot_connecting() {
+        let want = fx(fixtures::GROK_BOT, "connecting");
+        let mut record = fx_card(&want, "CONNECTED");
+        // What `connect` sets while a sign-in runs.
+        set_state(&mut record, "connecting", Value::Null, Value::Null, Value::Null);
+        assert_fixture(&record, &want, true);
+    }
+
+    #[test]
+    fn fixture_grok_bot_paused() {
+        let want = fx(fixtures::GROK_BOT, "paused");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "RATE_LIMITED", retry_ms(&want)), &want, true);
+    }
+
+    #[test]
+    fn fixture_grok_bot_blocked_adapter_drift() {
+        let want = fx(fixtures::GROK_BOT, "blocked_adapter_drift");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "ADAPTER_DRIFT", None), &want, true);
+    }
+
+    #[test]
+    fn fixture_grok_bot_idle_fighter_avatar() {
+        let want = fx(fixtures::GROK_BOT, "idle_fighter_avatar");
+        let registry = fixtures::registry();
+        let mut record = fx_card(&want, "CONNECTED");
+        apply_avatar(&mut record, registry.get("grok-bot"), "fighter").unwrap();
+        assert_fixture(&record, &want, true);
+    }
+
+    // chatgpt-dots: the Safari lane (window capture, Apple Events input, best effort).
+
+    #[test]
+    fn fixture_chatgpt_dots_session_needs_approval() {
+        let want = fx(fixtures::CHATGPT_DOTS, "session");
+        assert_eq!(want["window"]["input"]["best_effort"], true, "the primary session states best_effort");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "APPROVAL_REQUIRED", None), &want, true);
+    }
+
+    #[test]
+    fn fixture_chatgpt_dots_connect_not_signed_in() {
+        let want = fx(fixtures::CHATGPT_DOTS, "connect_not_signed_in");
+        assert_fixture(&fx_card(&want, "AUTHENTICATING"), &want, true);
+    }
+
+    #[test]
+    fn fixture_chatgpt_dots_connect_no_plan() {
+        let want = fx(fixtures::CHATGPT_DOTS, "connect_no_plan");
+        let mut record = fx_card(&want, "CONNECTED");
+        // No AAI error or account state maps to no_plan yet (D6 has no row); this
+        // checks the card shape the contract gives it: no window at all.
+        let block = connect_block(&record, "no_plan", "dots is not on this ChatGPT plan yet.".into(), json!({ "kind": "none", "url": "https://openai.com/index/introducing-dots/" }));
+        set_state(&mut record, "connect", block, Value::Null, Value::Null);
+        assert_fixture(&record, &want, true);
+    }
+
+    #[test]
+    fn fixture_chatgpt_dots_live_chrome_profile_lane() {
+        let want = fx(fixtures::CHATGPT_DOTS, "live_chrome_profile_lane");
+        let mut record = fx_card(&want, "CONNECTED");
+        assert_eq!(record["gateway"]["lane"]["profile"], "chatgpt-dots", "the lane's own Chrome profile");
+        // What `send` sets.
+        set_state(&mut record, "live", Value::Null, Value::Null, Value::Null);
+        assert_fixture(&record, &want, true);
+    }
+
+    #[test]
+    fn fixture_chatgpt_dots_blocked_lane_blocked() {
+        let want = fx(fixtures::CHATGPT_DOTS, "blocked_lane_blocked");
+        // The account itself is BLOCKED (a check the person must finish).
+        assert_fixture(&fx_card(&want, "BLOCKED"), &want, true);
+    }
+
+    #[test]
+    fn fixture_chatgpt_dots_host_offline_cloud() {
+        let want = fx(fixtures::CHATGPT_DOTS, "host_offline_cloud");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "GATEWAY_OFFLINE", None), &want, true);
+    }
+
+    // claude-duet: the Chrome profile lane, one agent.
+
+    #[test]
+    fn fixture_claude_duet_session_needs_approval() {
+        let want = fx(fixtures::CLAUDE_DUET, "session");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "APPROVAL_REQUIRED", None), &want, true);
+    }
+
+    #[test]
+    fn fixture_claude_duet_live() {
+        let want = fx(fixtures::CLAUDE_DUET, "live");
+        let mut record = fx_card(&want, "CONNECTED");
+        set_state(&mut record, "live", Value::Null, Value::Null, Value::Null);
+        assert_fixture(&record, &want, true);
+    }
+
+    #[test]
+    fn fixture_claude_duet_blocked_lane_blocked() {
+        let want = fx(fixtures::CLAUDE_DUET, "blocked_lane_blocked");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "LANE_BLOCKED", None), &want, true);
+    }
+
+    /// The fixture links vendor_unavailable to the product page
+    /// (claude.com/product/claude-duet), which no catalog field carries; the
+    /// driver links the catalog's launch link (claude.ai/duet). Reported.
+    #[test]
+    fn fixture_claude_duet_blocked_vendor_unavailable() {
+        let want = fx(fixtures::CLAUDE_DUET, "blocked_vendor_unavailable");
+        let record = fx_error(fx_card(&want, "CONNECTED"), "VENDOR_UNAVAILABLE", None);
+        assert_fixture(&record, &want, false);
+        assert_eq!(record["block"]["action"]["url"], "https://claude.ai/duet");
+    }
+
+    #[test]
+    fn fixture_claude_duet_connect_not_signed_in() {
+        let want = fx(fixtures::CLAUDE_DUET, "connect_not_signed_in");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "AUTH_REVOKED", None), &want, true);
+    }
+
+    #[test]
+    fn fixture_claude_duet_blocked_refused() {
+        let want = fx(fixtures::CLAUDE_DUET, "blocked_refused");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "POLICY_DENIED", None), &want, true);
+    }
+
+    // meta-muse: not checked live; Chrome profile lane, one agent.
+
+    #[test]
+    fn fixture_meta_muse_session_needs_approval() {
+        let want = fx(fixtures::META_MUSE, "session");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "APPROVAL_REQUIRED", None), &want, true);
+    }
+
+    #[test]
+    fn fixture_meta_muse_connect_no_plan() {
+        let want = fx(fixtures::META_MUSE, "connect_no_plan");
+        let mut record = fx_card(&want, "CONNECTED");
+        let block = connect_block(&record, "no_plan", "Muse is not available for this account or region yet.".into(), json!({ "kind": "none", "url": "https://ai.meta.com/muse/" }));
+        set_state(&mut record, "connect", block, Value::Null, Value::Null);
+        assert_fixture(&record, &want, true);
+    }
+
+    #[test]
+    fn fixture_meta_muse_connecting() {
+        let want = fx(fixtures::META_MUSE, "connecting");
+        let mut record = fx_card(&want, "CONNECTED");
+        set_state(&mut record, "connecting", Value::Null, Value::Null, Value::Null);
+        assert_fixture(&record, &want, true);
+    }
+
+    #[test]
+    fn fixture_meta_muse_idle() {
+        let want = fx(fixtures::META_MUSE, "idle");
+        assert_fixture(&fx_card(&want, "CONNECTED"), &want, true);
+    }
+
+    #[test]
+    fn fixture_meta_muse_paused() {
+        let want = fx(fixtures::META_MUSE, "paused");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "RATE_LIMITED", retry_ms(&want)), &want, true);
+    }
+
+    #[test]
+    fn fixture_meta_muse_blocked_adapter_drift() {
+        let want = fx(fixtures::META_MUSE, "blocked_adapter_drift");
+        assert_fixture(&fx_error(fx_card(&want, "CONNECTED"), "ADAPTER_DRIFT", None), &want, true);
+    }
+
+    /// Every stateExamples key has its own test above (a new key fails here).
+    #[test]
+    fn fixture_every_state_example_has_a_test() {
+        let covered: [(&str, &[&str]); 4] = [
+            (fixtures::GROK_BOT, &["connect_not_connected", "connect_pick_agent", "connect_app_not_running", "connecting", "paused", "blocked_adapter_drift", "idle_fighter_avatar"]),
+            (fixtures::CHATGPT_DOTS, &["connect_not_signed_in", "connect_no_plan", "live_chrome_profile_lane", "blocked_lane_blocked", "host_offline_cloud"]),
+            (fixtures::CLAUDE_DUET, &["live", "blocked_lane_blocked", "blocked_vendor_unavailable", "connect_not_signed_in", "blocked_refused"]),
+            (fixtures::META_MUSE, &["connect_no_plan", "connecting", "idle", "paused", "blocked_adapter_drift"]),
+        ];
+        for (text, keys) in covered {
+            let f = fixtures::load(text);
+            let mut have: Vec<&str> = f["stateExamples"].as_object().unwrap().keys().map(String::as_str).collect();
+            let mut want: Vec<&str> = keys.to_vec();
+            have.sort();
+            want.sort();
+            assert_eq!(have, want, "{}", f["session"]["runtimeId"]);
+        }
+    }
+
+    // ─── Respond (D5) ───
+
+    #[test]
+    fn runtime_session_gateway_respond_options_map_to_decisions() {
+        for (option, decision) in [("allow_once", Some("approve")), ("allow_always", Some("approve")), ("opt_2", Some("approve")), ("deny", Some("deny"))] {
+            assert_eq!(decision_for(option), decision, "{option}");
+        }
+        for option in ["handoff", "opt_", "approve", "", "opt_a/b", "ALLOW_ONCE"] {
+            assert_eq!(decision_for(option), None, "{option}");
+        }
     }
 }

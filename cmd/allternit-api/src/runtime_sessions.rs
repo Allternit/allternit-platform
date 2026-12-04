@@ -74,6 +74,9 @@
 //!   `pause` and `block` (CONTRACT-vendor-bot-cards.md 4b), send and stop run
 //!   the vendor turn through `gateway_runner`, and `POST …/connect` and
 //!   `POST …/window/input` (4c) drive sign-in, agent pick and the Live window.
+//!   `POST …/approvals/:approvalId/respond` answers an approval on the card's
+//!   thread, a person only (D5: OAuth clients, API keys and bots get 403
+//!   `human_only`).
 //!   All of it lives in `runtime_session_gateway`; this file only branches.
 
 use axum::extract::{ConnectInfo, Extension, Path, Query, State};
@@ -120,16 +123,27 @@ pub fn runtime_sessions_router() -> Router<Arc<AppState>> {
         .route("/runtime-sessions/:id/terminal", post(attach).delete(detach))
         .route("/runtime-sessions/:id/connect", post(connect))
         .route("/runtime-sessions/:id/window/input", post(window_input))
+        .route("/runtime-sessions/:id/approvals/:approval_id/respond", post(respond))
         .route_layer(axum::middleware::from_fn(refuse_outside_clients))
+}
+
+/// `…/approvals/:approvalId/respond`: answered by a person only (D5).
+fn is_respond_path(path: &str) -> bool {
+    path.ends_with("/respond") && path.contains("/approvals/")
 }
 
 /// Outside MCP clients reach runtime sessions only through `mcp/runtimes`
 /// (`runtimes:act` scope, Ready-for-you approval for a start). Their Clerk
 /// OAuth access token is valid on `/api` too, so these routes refuse a
 /// request `auth_middleware` marked as one. `mcp_runtimes` calls this router
-/// in-process with a fresh request that carries no such mark.
+/// in-process with a fresh request that carries no such mark. An approval
+/// answer is refused as `human_only`: no outside client answers one, through
+/// `mcp/runtimes` either.
 async fn refuse_outside_clients(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
     if let Some(token) = request.extensions().get::<crate::auth::OAuthAccessToken>() {
+        if is_respond_path(request.uri().path()) {
+            return crate::auth::oauth_client_refused(token, gateway::HUMAN_ONLY, gateway::HUMAN_ONLY_MESSAGE);
+        }
         return crate::auth::oauth_client_refused(token, "use_mcp_runtimes", "Outside clients use the mcp/runtimes server");
     }
     next.run(request).await
@@ -1741,6 +1755,29 @@ async fn window_input(
     reply(gateway::window_input(&state.db, &relay, &local, &auth, &user.user_id, &id, body, now_ms).await)
 }
 
+/// `POST …/approvals/:approvalId/respond` (gateway cards, contract 4c, D5):
+/// a person answers an approval on the card's thread. Who is asking is
+/// checked before the body is read, so a refused caller learns nothing.
+async fn respond(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    oauth: Option<Extension<crate::auth::OAuthAccessToken>>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    Path((id, approval_id)): Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    let gate = match gateway::human_gate(&state, &headers, &user, oauth.is_some(), credential.is_some()).await {
+        Ok(gate) => gate,
+        Err(refused) => return reply(Err(refused)),
+    };
+    let body: gateway::RespondBody = match serde_json::from_slice(&body) {
+        Ok(body) => body,
+        Err(_) => return reply(Err(fail(StatusCode::BAD_REQUEST, "bad_request", "Send { optionId }."))),
+    };
+    reply(gateway::respond(&state, &gate, &user.user_id, &id, &approval_id, &body.option_id).await)
+}
+
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -2077,6 +2114,193 @@ mod tests {
         // The owner's session token reaches the handler (which answers on its own terms).
         let (status, out) = call(session, "GET", "/api/v1/runtime-sessions".into(), None).await;
         assert_eq!((status, out["error"].as_str()), (StatusCode::BAD_REQUEST, Some("host_required")), "{out}");
+    }
+
+    // ─── Respond (vendor bot cards, D5: a person only) ──────────────────
+
+    fn person(id: &str) -> AuthUser {
+        AuthUser { user_id: id.into(), email: None, name: None, avatar_url: None, tenant_id: None, organization_id: None, organization_role: None, organization_slug: None }
+    }
+
+    /// A Grok Bot card (fixture runtime) owned by u1 in `needs_approval` on
+    /// thread `thr_card`, with pending approvals `gap_card` and `gap_card2` on
+    /// that thread and `gap_other` on another of u1's threads.
+    async fn respond_setup() -> (Arc<AppState>, String) {
+        let dir = std::env::temp_dir().join(format!("allternit-rs-respond-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = crate::test_helpers::app_state(&dir).await;
+        crate::project_session_routes::register_owner(&state.db, "ses_rsp", "u1").unwrap();
+        let created = create_or_resume(&state.db, "u1", &body("grok-bot", "ses_rsp"), &gateway::fixtures::registry(), |_| true).unwrap();
+        let rs = created["session"]["id"].as_str().unwrap().to_string();
+        with_record(&state.db, "u1", &rs, |_, r| {
+            r["gateway"]["threadId"] = json!("thr_card");
+            gateway::set_state(r, "needs_approval", Value::Null, Value::Null, Value::Null);
+            Ok(())
+        })
+        .unwrap();
+        let c = state.db.connect().unwrap();
+        c.execute("INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('bot_card', 'u1', 'Scout', 'm', 'p', 1, '{}')", []).unwrap();
+        for t in ["thr_card", "thr_other"] {
+            c.execute(
+                "INSERT INTO bot_threads (id, user_id, bot_id, title, status, last_activity_at, created_at, updated_at) VALUES (?1,'u1','bot_card','T','needs_you','2026-12-04T15:00:00Z','2026-12-04T15:00:00Z','2026-12-04T15:00:00Z')",
+                rusqlite::params![t],
+            )
+            .unwrap();
+        }
+        for (a, t, detail) in [("gap_card", "thr_card", "{}"), ("gap_card2", "thr_card", "{}"), ("gap_other", "thr_other", "{}"), ("gap_handoff", "thr_card", "{\"variant\":\"handoff\"}")] {
+            c.execute(
+                "INSERT INTO gateway_approvals (id, owner, thread_id, bot_id, authority, action, detail_json, state, created_at) VALUES (?1,'u1',?2,'bot_card','allternit','send consequential work to the vendor',?3,'pending','2026-12-04T15:00:00Z')",
+                rusqlite::params![a, t, detail],
+            )
+            .unwrap();
+        }
+        (state, rs)
+    }
+
+    fn approval_state(state: &Arc<AppState>, id: &str) -> String {
+        state.db.connect().unwrap().query_row("SELECT state FROM gateway_approvals WHERE id = ?1", rusqlite::params![id], |r| r.get(0)).unwrap()
+    }
+
+    /// POST the respond route with an injected caller (no auth middleware):
+    /// `credential` = an API or bot key, `headers` = machine markers.
+    async fn respond_as(
+        state: &Arc<AppState>,
+        caller: &str,
+        credential: Option<crate::enterprise_auth::CredentialContext>,
+        headers: &[(&str, &str)],
+        rs: &str,
+        approval: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        use tower::ServiceExt;
+        let app = Router::new().nest("/api/v1", runtime_sessions_router()).with_state(state.clone());
+        let mut b = axum::http::Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/runtime-sessions/{rs}/approvals/{approval}/respond"))
+            .header("content-type", "application/json")
+            .extension(person(caller));
+        if let Some(c) = credential {
+            b = b.extension(c);
+        }
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        let resp = app.oneshot(b.body(axum::body::Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// An outside client's OAuth token (valid on `/api`) gets `human_only`
+    /// from the router's layer, not the generic `use_mcp_runtimes`.
+    #[tokio::test]
+    async fn runtime_sessions_respond_refuses_oauth_client_human_only() {
+        use tower::ServiceExt;
+        let (state, rs) = respond_setup().await;
+        let app = Router::new()
+            .nest("/api/v1", runtime_sessions_router())
+            .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::auth_middleware))
+            .with_state(state.clone());
+        let now = chrono::Utc::now().timestamp();
+        let issuer = state.auth_config.clerk_issuer.clone();
+        let oauth = crate::auth::test_clerk_token_with_claims(
+            &state.jwks,
+            json!({ "iss": issuer, "sub": "u1", "azp": "claude-ai", "scope": "runtimes:act", "iat": now, "exp": now + 300 }),
+        )
+        .await;
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/runtime-sessions/{rs}/approvals/gap_card/respond"))
+            .header("authorization", format!("Bearer {oauth}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(json!({ "optionId": "allow_once" }).to_string()))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        let status = resp.status();
+        let out: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("human_only")), "{out}");
+        assert_eq!(approval_state(&state, "gap_card"), "pending");
+    }
+
+    /// An API key (any scope) is not a person.
+    #[tokio::test]
+    async fn runtime_sessions_respond_refuses_api_key_human_only() {
+        let (state, rs) = respond_setup().await;
+        let key = crate::enterprise_auth::CredentialContext { credential_id: "k1".into(), kind: "access", scopes: vec!["*".into()] };
+        let (status, out) = respond_as(&state, "u1", Some(key), &[], &rs, "gap_card", json!({ "optionId": "allow_once" })).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("human_only")), "{out}");
+        // Refused before the body is read: a bad body from a key is still human_only.
+        let key = crate::enterprise_auth::CredentialContext { credential_id: "k1".into(), kind: "access", scopes: vec![] };
+        let (status, out) = respond_as(&state, "u1", Some(key), &[], &rs, "gap_card", json!({ "nope": 1 })).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("human_only")), "{out}");
+        assert_eq!(approval_state(&state, "gap_card"), "pending");
+    }
+
+    /// A bot never answers: its `vendor-bot:<id>` key, a worker bearer and the
+    /// agent header each get `human_only`.
+    #[tokio::test]
+    async fn runtime_sessions_respond_refuses_bot_token_human_only() {
+        let (state, rs) = respond_setup().await;
+        let bot_key = crate::enterprise_auth::CredentialContext { credential_id: "vb1".into(), kind: "access_token", scopes: vec!["bots:act".into()] };
+        let (status, out) = respond_as(&state, "u1", Some(bot_key), &[], &rs, "gap_card", json!({ "optionId": "allow_once" })).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("human_only")), "{out}");
+        for header in [("authorization", "Bearer atok_bot_worker"), ("x-allternit-agent-id", "bot_card")] {
+            let (status, out) = respond_as(&state, "u1", None, &[header], &rs, "gap_card", json!({ "optionId": "allow_once" })).await;
+            assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("human_only")), "{header:?}: {out}");
+        }
+        assert_eq!(approval_state(&state, "gap_card"), "pending");
+    }
+
+    /// The owner's own session answers: 200, the approval resolves as
+    /// ("user", owner), and the card leaves needs_approval once none is left.
+    #[tokio::test]
+    async fn runtime_sessions_respond_owner_answers_and_card_settles() {
+        let (state, rs) = respond_setup().await;
+        let (status, out) = respond_as(&state, "u1", None, &[], &rs, "gap_card", json!({ "optionId": "deny" })).await;
+        assert_eq!(status, StatusCode::OK, "{out}");
+        assert_eq!(out["approval"], json!({ "approvalId": "gap_card", "state": "denied" }));
+        assert_eq!(out["session"]["state"], "needs_approval", "gap_card2 still waits on the card's thread");
+        let (status, out) = respond_as(&state, "u1", None, &[], &rs, "gap_card2", json!({ "optionId": "opt_1" })).await;
+        assert_eq!(status, StatusCode::OK, "{out}");
+        assert_eq!(out["approval"]["state"], "approved");
+        // The hand-off on the same thread is still pending, so the card still waits.
+        assert_eq!(out["session"]["state"], "needs_approval", "the hand-off still waits");
+        let actor: (String, String) = state
+            .db
+            .connect()
+            .unwrap()
+            .query_row("SELECT actor_type, actor_id FROM gateway_approvals WHERE id = 'gap_card2'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(actor, ("user".to_string(), "u1".to_string()));
+        // A hand-off is finished in the vendor's own window.
+        let (status, out) = respond_as(&state, "u1", None, &[], &rs, "gap_handoff", json!({ "optionId": "allow_once" })).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::CONFLICT, Some("hand_off")), "{out}");
+        assert_eq!(out["action"]["kind"], "open_app");
+        assert_eq!(approval_state(&state, "gap_handoff"), "pending");
+        // Resolved elsewhere (the vendor app): the card settles to idle.
+        state.db.connect().unwrap().execute("UPDATE gateway_approvals SET state = 'cancelled' WHERE id = 'gap_handoff'", []).unwrap();
+        assert_eq!(gateway::approval_settled(&state.db, "u1", &rs).unwrap()["session"]["state"], "idle");
+        // Answered twice: a clean 409.
+        let (status, out) = respond_as(&state, "u1", None, &[], &rs, "gap_card", json!({ "optionId": "allow_once" })).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::CONFLICT, Some("already_resolved")), "{out}");
+        // An option the card does not offer.
+        let (status, out) = respond_as(&state, "u1", None, &[], &rs, "gap_card", json!({ "optionId": "yes please" })).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::BAD_REQUEST, Some("unknown_option")), "{out}");
+    }
+
+    /// An approval on another thread (even the owner's own) is not this
+    /// card's: 404, nothing answered. Another user's card is 404 too.
+    #[tokio::test]
+    async fn runtime_sessions_respond_thread_mismatch_is_404() {
+        let (state, rs) = respond_setup().await;
+        let (status, out) = respond_as(&state, "u1", None, &[], &rs, "gap_other", json!({ "optionId": "allow_once" })).await;
+        assert_eq!((status, out["error"].as_str()), (StatusCode::NOT_FOUND, Some("approval_not_found")), "{out}");
+        assert_eq!(approval_state(&state, "gap_other"), "pending");
+        let (status, _) = respond_as(&state, "u1", None, &[], &rs, "gap_missing", json!({ "optionId": "allow_once" })).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = respond_as(&state, "u2", None, &[], &rs, "gap_card", json!({ "optionId": "allow_once" })).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(approval_state(&state, "gap_card"), "pending");
     }
 
     // ─── Terminal driver (step 13) ───────────────────────────────────────

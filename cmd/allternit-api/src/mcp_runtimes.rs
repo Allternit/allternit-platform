@@ -216,11 +216,15 @@ pub fn tool_descriptors() -> Vec<Value> {
         json!({
             "name": "runtime_session_set_look",
             "title": "Set the card look",
-            "description": "Switch the card between the terminal look and the desktop look.",
+            "description": "Switch the card between the terminal, desktop and Live window looks, or set a vendor bot's avatar (official, fighter or <packId>/<spriteId>). Send look, avatar or both.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "runtimeSessionId": session_arg(), "look": { "type": "string", "enum": ["terminal", "desktop"] } },
-                "required": ["runtimeSessionId", "look"],
+                "properties": {
+                    "runtimeSessionId": session_arg(),
+                    "look": { "type": "string", "enum": ["terminal", "desktop", "window"] },
+                    "avatar": { "type": "string", "maxLength": 129 }
+                },
+                "required": ["runtimeSessionId"],
                 "additionalProperties": false
             },
             "annotations": annotations(false),
@@ -238,6 +242,60 @@ pub fn tool_descriptors() -> Vec<Value> {
                     "rows": { "type": "integer", "minimum": 5, "maximum": 300 }
                 },
                 "required": ["runtimeSessionId"],
+                "additionalProperties": false
+            },
+            "annotations": annotations(false),
+            "_meta": ui_meta(&["app"], false)
+        }),
+        // Vendor bot cards (CONTRACT-vendor-bot-cards.md 4c). App only, and each
+        // refuses an outside client itself: `handle_rpc` does not check visibility.
+        json!({
+            "name": "runtime_session_connect",
+            "title": "Connect a vendor bot",
+            "description": "On a vendor bot card: sign in, check the account again, pick which vendor bot to use, or reopen the vendor app.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "runtimeSessionId": session_arg(),
+                    "action": { "type": "string", "enum": ["sign_in", "check", "pick_agent", "relaunch_app"] },
+                    "externalAgentId": { "type": "string", "maxLength": 200 }
+                },
+                "required": ["runtimeSessionId", "action"],
+                "additionalProperties": false
+            },
+            "annotations": annotations(false),
+            "_meta": ui_meta(&["app"], false)
+        }),
+        json!({
+            "name": "runtime_session_respond",
+            "title": "Answer an approval",
+            "description": "Answer an approval on a vendor bot card. A person only: every host shows its own confirm first, and outside apps, API keys and bots are refused (human_only).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "runtimeSessionId": session_arg(),
+                    "approvalId": { "type": "string" },
+                    "optionId": { "type": "string", "description": "allow_once, allow_always, deny or opt_<n>." }
+                },
+                "required": ["runtimeSessionId", "approvalId", "optionId"],
+                "additionalProperties": false
+            },
+            "annotations": annotations(false),
+            "_meta": ui_meta(&["app"], false)
+        }),
+        json!({
+            "name": "runtime_session_window_input",
+            "title": "Type into the Live window",
+            "description": "Mouse, key and text input into a vendor bot's Live window, while the person is looking at it (rev = the frame they see).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "runtimeSessionId": session_arg(),
+                    "rev": { "type": "integer", "minimum": 0 },
+                    "interacting": { "type": "boolean" },
+                    "events": { "type": "array", "maxItems": 64, "items": { "type": "object" } }
+                },
+                "required": ["runtimeSessionId", "rev", "interacting", "events"],
                 "additionalProperties": false
             },
             "annotations": annotations(false),
@@ -756,8 +814,23 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
         }
         "runtime_session_set_look" => {
             let id = session_id_arg(args)?;
-            let look = str_arg(args, "look").filter(|l| matches!(*l, "terminal" | "desktop")).ok_or_else(|| tool_error("look must be terminal or desktop."))?;
-            Ok(from_route(api(state, user_id, Method::PATCH, &format!("/runtime-sessions/{id}"), Some(json!({ "look": look }))).await, "Look changed."))
+            let look = match str_arg(args, "look") {
+                Some(l) if matches!(l, "terminal" | "desktop" | "window") => Some(l),
+                Some(_) => return Err(tool_error("look must be terminal, desktop or window.")),
+                None => None,
+            };
+            let avatar = str_arg(args, "avatar");
+            if look.is_none() && avatar.is_none() {
+                return Err(tool_error("Send look, avatar or both."));
+            }
+            let mut patch = json!({});
+            if let Some(look) = look {
+                patch["look"] = json!(look);
+            }
+            if let Some(avatar) = avatar {
+                patch["avatar"] = json!(avatar);
+            }
+            Ok(from_route(api(state, user_id, Method::PATCH, &format!("/runtime-sessions/{id}"), Some(patch)).await, "Look changed."))
         }
         "runtime_session_terminal" => {
             let id = session_id_arg(args)?;
@@ -765,8 +838,58 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
             let rows = args.get("rows").and_then(Value::as_u64).unwrap_or(30).clamp(5, 300);
             Ok(from_route(api(state, user_id, Method::POST, &format!("/runtime-sessions/{id}/terminal"), Some(json!({ "cols": cols, "rows": rows }))).await, "Terminal attached."))
         }
+        "runtime_session_connect" => {
+            if client.is_some() {
+                return Err(app_only());
+            }
+            let id = session_id_arg(args)?;
+            let action = str_arg(args, "action")
+                .filter(|a| matches!(*a, "sign_in" | "check" | "pick_agent" | "relaunch_app"))
+                .ok_or_else(|| tool_error("action is sign_in, check, pick_agent or relaunch_app."))?;
+            let mut body = json!({ "action": action });
+            if let Some(agent) = str_arg(args, "externalAgentId") {
+                body["externalAgentId"] = json!(agent);
+            }
+            Ok(from_route(api(state, user_id, Method::POST, &format!("/runtime-sessions/{id}/connect"), Some(body)).await, "Done."))
+        }
+        "runtime_session_respond" => {
+            // D5: an outside client never answers an approval, whatever its scope.
+            if client.is_some() {
+                return Err(refused(crate::runtime_session_gateway::HUMAN_ONLY, crate::runtime_session_gateway::HUMAN_ONLY_MESSAGE));
+            }
+            let id = session_id_arg(args)?;
+            let approval = str_arg(args, "approvalId").filter(|a| safe_id(a)).ok_or_else(|| tool_error("approvalId is required."))?;
+            let option = str_arg(args, "optionId").ok_or_else(|| tool_error("optionId is required."))?;
+            Ok(from_route(
+                api(state, user_id, Method::POST, &format!("/runtime-sessions/{id}/approvals/{approval}/respond"), Some(json!({ "optionId": option }))).await,
+                "Answered.",
+            ))
+        }
+        "runtime_session_window_input" => {
+            if client.is_some() {
+                return Err(app_only());
+            }
+            let id = session_id_arg(args)?;
+            let rev = args.get("rev").and_then(Value::as_u64).ok_or_else(|| tool_error("rev is required."))?;
+            let events = args.get("events").filter(|e| e.is_array()).cloned().ok_or_else(|| tool_error("events is required."))?;
+            let interacting = args.get("interacting").and_then(Value::as_bool).unwrap_or(false);
+            Ok(from_route(
+                api(state, user_id, Method::POST, &format!("/runtime-sessions/{id}/window/input"), Some(json!({ "rev": rev, "interacting": interacting, "events": events }))).await,
+                "Input sent.",
+            ))
+        }
         other => Err(tool_error(format!("Unknown tool: {other}"))),
     }
+}
+
+/// A refusal with its code as structured content (`{ error, message }`).
+fn refused(code: &str, message: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": message }], "structuredContent": { "error": code, "message": message }, "isError": true })
+}
+
+/// The first-party refusal (contract 4c): only the card in an Allternit app.
+fn app_only() -> Value {
+    refused("first_party_only", "Only the card in an Allternit app can do this.")
 }
 
 // ─── App bridge (built-in connector, D-c) ──────────────────────────────────────
@@ -1024,6 +1147,7 @@ mod tests {
         assert_eq!(names, [
             "list_runtimes", "open_runtime_session", "start_runtime_session", "send_to_runtime_session",
             "stop_runtime_session", "runtime_session_events", "runtime_session_set_look", "runtime_session_terminal",
+            "runtime_session_connect", "runtime_session_respond", "runtime_session_window_input",
         ]);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
@@ -1046,9 +1170,14 @@ mod tests {
         }
         let term = descriptor("runtime_session_terminal").unwrap();
         assert!(term["inputSchema"]["properties"].get("cols").is_some() && term["inputSchema"]["properties"].get("rows").is_some());
-        for t in &names[3..] {
+        // The vendor bot tools (the last three) are the step 9 card's; this card does not call them.
+        for t in &names[3..8] {
             assert!(CARD_HTML.contains(&format!("\"{t}\"")), "card names {t}");
         }
+        let look = descriptor("runtime_session_set_look").unwrap();
+        assert_eq!(look["inputSchema"]["properties"]["look"]["enum"], json!(["terminal", "desktop", "window"]));
+        assert!(look["inputSchema"]["properties"].get("avatar").is_some());
+        assert_eq!(look["inputSchema"]["required"], json!(["runtimeSessionId"]));
         assert!(CARD_HTML.contains("installCommand"));
     }
 
@@ -1086,6 +1215,27 @@ mod tests {
         let out = call_tool(st, "u1", None, "start_runtime_session", &json!({ "runtimeId": "claude", "hostSessionId": host })).await;
         assert!(out.get("isError").is_none(), "{out}");
         out["structuredContent"]["session"]["id"].as_str().unwrap().to_string()
+    }
+
+    /// Vendor card tools are app only, and `handle_rpc` does not check
+    /// visibility: each tool refuses an outside client (OAuth or API key) itself.
+    #[tokio::test]
+    async fn mcp_runtimes_vendor_card_tools_refuse_outside_clients() {
+        let st = state().await;
+        let rs = owned_session(&st, "ses_vendor_tools").await;
+        for client in ["claude-ai", "api-key:k1"] {
+            let out = call_tool(&st, "u1", Some(client), "runtime_session_respond", &json!({ "runtimeSessionId": rs, "approvalId": "gap_1", "optionId": "allow_once" })).await;
+            assert_eq!((out["isError"].as_bool(), out["structuredContent"]["error"].as_str()), (Some(true), Some("human_only")), "{client}: {out}");
+            let out = call_tool(&st, "u1", Some(client), "runtime_session_connect", &json!({ "runtimeSessionId": rs, "action": "check" })).await;
+            assert_eq!(out["structuredContent"]["error"], "first_party_only", "{client}: {out}");
+            let input = json!({ "runtimeSessionId": rs, "rev": 1, "interacting": true, "events": [{ "type": "text", "text": "hi" }] });
+            let out = call_tool(&st, "u1", Some(client), "runtime_session_window_input", &input).await;
+            assert_eq!(out["structuredContent"]["error"], "first_party_only", "{client}: {out}");
+        }
+        // The owner's own card reaches the route, which answers on its own terms (a Claude card is no vendor bot).
+        let out = call_tool(&st, "u1", None, "runtime_session_connect", &json!({ "runtimeSessionId": rs, "action": "check" })).await;
+        assert_eq!(out["isError"], true, "{out}");
+        assert_eq!(out["content"][0]["text"], "This card is not a vendor bot.");
     }
 
     #[tokio::test]
