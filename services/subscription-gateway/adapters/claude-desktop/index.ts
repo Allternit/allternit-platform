@@ -8,7 +8,7 @@ import { ClaudeDesktopProvider, type ClaudeDesktopProviderOptions } from "./prov
 
 export * from "./manifest.js";
 export { ClaudeDesktopProvider, type ClaudeDesktopProviderOptions } from "./provider.js";
-export { CdpClaudeDesktopDriver, launchWithDebugPort, type LaunchDeps } from "./cdp-driver.js";
+export { CdpClaudeDesktopDriver, launchWithDebugPort, relaunchWithDebugPort, type LaunchDeps, type RelaunchDeps } from "./cdp-driver.js";
 export { ReplayClaudeDesktopDriver, type ReplayOptions, type ReplayMode } from "./replay-driver.js";
 export { DriverError, type ClaudeDesktopDriver } from "./driver.js";
 

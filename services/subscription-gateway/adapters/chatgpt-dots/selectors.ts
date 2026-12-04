@@ -24,12 +24,18 @@ function shared(key: string): string[] {
 export const SELECTORS: Record<string, KeySpec> = {
   // ---- inherited from chatgpt-web ----
   appRoot: { critical: true, css: ["main", "#__next"], confidence: "live" },
-  composer: { critical: true, css: [...shared("composer")], confidence: "live" },
+  // live 12-04 (Safari lane): the dot composer is a contenteditable div[aria-label="Message"], placeholder "Send a message".
+  composer: { critical: true, css: ["div[aria-label='Message'][contenteditable=true]", ...shared("composer")], confidence: "live" },
   loggedInProbe: { critical: false, css: shared("logged_in_probe"), confidence: "live" },
   assistantTurn: { critical: false, css: shared("response"), confidence: "live" },
   userTurn: { critical: false, css: shared("user_turn"), confidence: "live" },
   alert: { critical: false, css: ["[role=alert]", "[data-testid='limit-banner']"], confidence: "live" },
   challenge: { critical: false, css: shared("challenge").filter((c) => c.startsWith("iframe")), confidence: "live" },
+  // ---- dots-specific, seen on the real page: "live 12-04" (Safari lane, Eoj's account) ----
+  // Turns are <article> elements; there are NO data-testids inside the thread (the only testid seen is
+  // app-shell-header-context-menu-surface). Send is button[aria-label="Send"].
+  turn: { critical: false, css: ["article"], confidence: "live" },
+  send: { critical: false, css: ["button[aria-label='Send']"], confidence: "live" },
   // ---- dots-specific (inferred) ----
   // Dots list view: one row per dot, link target /dots/<id>. Name/handle/avatar live inside the row.
   dotRow: { critical: false, css: ["[data-testid='dot-row']", "a[href^='/dots/']"], confidence: "inferred" },
@@ -51,7 +57,7 @@ export const SELECTORS: Record<string, KeySpec> = {
 export const NAMES = {
   send: "^(send|send prompt)$", // live
   stop: "^(stop|stop streaming)$", // live
-  signIn: "^(log in|sign in)$", // live (login-button)
+  signIn: "^(log in|sign in)$", // live 12-04: a button with the text "Log in" (data-testid=login-button is gone)
   approve: "^(approve|allow|allow once|yes)$", // guess
   deny: "^(deny|decline|not now|no)$", // guess
   tasks: "^(tasks|activity|view tasks)$", // guess
@@ -73,5 +79,8 @@ export const PATTERNS = {
 export const TASK_SECTIONS: Record<string, "in_progress" | "scheduled" | "completed"> = {
   "in progress": "in_progress", scheduled: "scheduled", completed: "completed",
 };
-export const DOT_URL = (id: string) => `https://chatgpt.com/dots/${encodeURIComponent(id)}`; // inferred route
-export const DOTS_LIST_URL = "https://chatgpt.com/dots"; // inferred route
+/** live 12-04: a dot conversation is /dots/<dotId>~<convId>; pass "<dotId>~<convId>" (or just a dot id to land on its home). */
+export const DOT_URL = (id: string) => `https://chatgpt.com/dots/${encodeURIComponent(id)}`;
+/** live 12-04: /dots redirects to /dots/home, the onboarding ("Meet your dot", Continue, skip the Google connect step). */
+export const DOTS_LIST_URL = "https://chatgpt.com/dots";
+export const DOTS_HOME_URL = "https://chatgpt.com/dots/home";

@@ -12,7 +12,8 @@ import { loadAdapterRegistry, type AdapterRegistry } from "./adapters/registry.j
 import { openDatabase, type Db } from "./store/db.js";
 import { BROWSER_LANES_NEED_CHROME, BROWSER_LANES_OFF, browserLanesEnabled, isLocalDesktop, setBrowserLanesCheck } from "./local_desktop.js";
 import { detectGoogleChrome } from "./worker/hidden_chrome.js";
-import { listAccounts, preferredReadyAccount } from "./store/queries.js";
+import { getAccountBrowser, listAccounts, preferredReadyAccount } from "./store/queries.js";
+import { configureSafariLanes } from "../adapters/_shared/safari-lane.js";
 import { EventLog } from "./events/log.js";
 import { SseHub, createSubscriber } from "./events/sse.js";
 import { CallerOutbox } from "./events/outbox.js";
@@ -207,7 +208,12 @@ export async function boot(deps: BootDeps = {}): Promise<RunningGateway> {
   // manifests (phone adapters map to android-app / iphone-app-ictrl by id);
   // phone devices come from Allternit Desktop's phone gateway. A phone route is
   // eligible only once its conformance has passed for the current version.
+  configureSafariLanes({ dir: join(config.stateDir, "safari-lane") });
   const aaiHost = createAaiHost(config, process.env, deps.fetchImpl, {
+    subscriptionBrowser: async (provider) => {
+      const account = preferredReadyAccount(listAccounts(db), provider);
+      return account ? { browser: getAccountBrowser(db, account.account_id), account_id: account.account_id } : null;
+    },
     subscriptionProfile: async (provider) => {
       const account = preferredReadyAccount(listAccounts(db), provider);
       if (!account) return null;
