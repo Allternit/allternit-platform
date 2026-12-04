@@ -182,6 +182,8 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Securit
 
 
 [dev-dependencies]
+# Paused tokio clock for timer tests (test-util is an additive feature).
+tokio = { workspace = true, features = ["test-util"] }
 axum-test = "14"
 # The fake engine API v1 server for the Studio host tests.
 allternit-studio-spec = { path = "../../services/studio-spec", features = ["fake-engine"] }
