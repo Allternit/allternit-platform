@@ -5,7 +5,9 @@ description: 'Manage SSH connection records and execute commands on remote hosts
 
 ## Overview
 
-The SSH Connections API stores SSH connection metadata and lets you test, connect, disconnect, and execute commands on remote hosts. Credentials are stored encrypted in the database and decrypted only at execution time.
+The SSH Connections API stores SSH connection metadata and lets you test, connect, disconnect, and execute commands on remote hosts. Inline private keys and passwords are sealed at rest with AES-256-GCM and decrypted only to sign in; with no encryption key on the runtime, the API refuses to store them (`503 encryption_unavailable`). Key material is never returned.
+
+Each saved host is also listed as a computer: a `computers` row with kind `byo_vps` and provider `ssh`, whose id is returned as `computer_id`. Deleting the connection deletes that computer, and deleting the computer deletes the connection.
 
 ## Base URL
 
@@ -25,7 +27,7 @@ All endpoints require a valid Bearer token in the `Authorization` header. See [A
 | GET | `/ssh-connections/:id` | Get an SSH connection. |
 | PUT | `/ssh-connections/:id` | Update an SSH connection. |
 | DELETE | `/ssh-connections/:id` | Delete an SSH connection. |
-| POST | `/ssh-connections/:id/connect` | Mark a connection as connected. |
+| POST | `/ssh-connections/:id/connect` | Dial the host from this runtime, do the SSH handshake and sign in. |
 | POST | `/ssh-connections/:id/disconnect` | Mark a connection as disconnected. |
 | POST | `/ssh-connections/:id/execute` | Execute a command over SSH. |
 | POST | `/ssh-connections/test` | Test reachability of all connections. |
@@ -44,13 +46,14 @@ Request body:
   "host": "api.example.com",
   "port": 22,
   "username": "deploy",
-  "auth_type": "private_key",
-  "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\n...",
+  "auth_type": "key",
+  "key_id": "6f1c2d1e-…",
+  "private_key": null,
   "password": null
 }
 ```
 
-Allowed `auth_type` values: `password`, `private_key`.
+`key_id` is one of your [SSH keys](/api/ssh-keys) to sign in with; a key that is not yours is refused (`400 key_not_found`). Instead of a saved key you can send an inline `private_key`, or a `password`. `auth_type` is `key` or `password` (`private_key` is read as `key`); when it is left out it follows from whether a key was given. `name` defaults to the host.
 
 Response:
 
@@ -61,9 +64,84 @@ Response:
   "host": "api.example.com",
   "port": 22,
   "username": "deploy",
-  "status": "disconnected"
+  "auth_type": "key",
+  "key_id": "6f1c2d1e-…",
+  "status": "disconnected",
+  "host_key_fingerprint": null,
+  "computer_id": "cmp_9b1e0c…",
+  "created_at": "2026-12-04 18:00:00",
+  "updated_at": "2026-12-04 18:00:00"
 }
 ```
+
+## Connect
+
+```bash
+POST /api/v1/ssh-connections/ssh_2f8a9c4e5d3b/connect
+```
+
+The runtime opens a real SSH session to the host and signs in with the saved key or password, all within 8 seconds. On the first successful sign-in it pins the host key (trust on first use). A later connect that sees a different host key does not sign in.
+
+The answer is always `200` with the connection's fields plus:
+
+| Field | Meaning |
+|-------|---------|
+| `status` | `connected`, `auth_failed` (the server refused the key or password), `unreachable` (no answer, refused, timed out, or the connection dropped), or `host_key_changed` (the host key is not the pinned one). |
+| `fingerprint` | The host key seen on this attempt (`SHA256:…`), when there was one. |
+| `expected_fingerprint` | Only for `host_key_changed`: the pinned key. |
+| `message` | What happened, in words. |
+| `success` | `true` only for `connected`. |
+
+The stored connection `status` becomes `connected` or `error`, and the host's computer becomes `running`, `stopped` (unreachable) or `error`.
+
+```json
+{
+  "id": "ssh_2f8a9c4e5d3b",
+  "status": "auth_failed",
+  "fingerprint": "SHA256:Xw6m2K…",
+  "message": "The server refused this key for deploy. Its public key needs to be in ~/.ssh/authorized_keys on the host.",
+  "success": false
+}
+```
+
+Before dialling, a saved key that was deleted (`key_not_found`), a missing key or password (`missing_private_key`, `missing_password`) or a key that does not parse (`invalid_private_key`) answers `422`.
+
+Every connect answer also has `key_installed`: `true` only when this connect added your public key to the host (see below).
+
+### Connect with a one-time password
+
+When the host refuses your key (`auth_failed`), or the connection has no key, send the host's password once:
+
+```bash
+POST /api/v1/ssh-connections/ssh_2f8a9c4e5d3b/connect
+Content-Type: application/json
+
+{ "one_time_password": "…" }
+```
+
+The body is optional; an empty body or `{}` connects as above. A body that is not JSON answers `400 invalid_body`.
+
+- The password is used for this sign-in only. It is never stored, written to a log, or returned.
+- The runtime tries the saved key first, then the password on the same SSH session, so the password only goes to the host whose key was just checked. Host key pinning works as above.
+- If the connection has no key, the one-time password is used in place of any saved password.
+- After a password sign-in, the runtime appends the connection's key (its `key_id` in [SSH Keys](/api/ssh-keys), public part only) to `~/.ssh/authorized_keys` on the host. It creates `~/.ssh` with mode 700 and the file with mode 600 if they are missing, and skips the key if it is already there (same key type and body, with or without a comment). Later connects then sign in with the key.
+- Only the key type, its base64 body and a cleaned comment are written. The command runs under `sh` with no text from the comment that a shell would treat specially.
+- The answer is `connected` with `key_installed: true` when the key was added, and `false` when it was already there. If the connection has no `key_id`, it connects but adds nothing, and `message` says so.
+- If the host refuses the password, the answer is `auth_failed` with `"The server refused the password for <user>."`.
+- Nothing is installed on the host apart from that one line. The Allternit runtime is not installed.
+
+```json
+{
+  "id": "ssh_2f8a9c4e5d3b",
+  "status": "connected",
+  "fingerprint": "SHA256:Xw6m2K…",
+  "message": "Connected with the one-time password. Your public key was added to ~/.ssh/authorized_keys on the host, so next time the key signs in.",
+  "key_installed": true,
+  "success": true
+}
+```
+
+To show the public key so a person can add it by hand ("Copy public key"), read `public_key` from [`GET /api/v1/ssh-keys/:id`](/api/ssh-keys#get-key-copy-public-key).
 
 ## List connections
 
@@ -154,8 +232,11 @@ Response:
 | 201 | — | Created successfully. |
 | 401 | `unauthorized` | Missing or invalid authentication. |
 | 404 | `not_found` | Connection does not exist. |
-| 422 | `missing_password` / `missing_private_key` / `invalid_private_key` / `unsupported_auth_type` | Credential or auth configuration problem. |
-| 503 | `connection_failed` | TCP connection to the host failed. |
+| 400 | `invalid_host` / `invalid_port` / `key_not_found` / `invalid_body` | Bad create or update request, or a connect body that is not JSON. |
+| 409 | `host_key_changed` | `execute` only: the host key is not the pinned one. |
+| 422 | `missing_password` / `missing_private_key` / `invalid_private_key` / `key_not_found` | Credential or auth configuration problem. |
+| 401 | `ssh_auth_failed` | `execute` only: the server refused the key or password. |
+| 503 | `connection_failed` / `encryption_unavailable` | `execute` could not reach the host, or the runtime has no encryption key to store a secret. |
 | 500 | `internal_error` | Unexpected server error. |
 
 ## Related links
