@@ -61,6 +61,22 @@ Quiet hours are for your whole account, like the switches below, so they apply t
 
 For developers: [Quiet hours API](/api/notifications#quiet-hours).
 
+## App events and watches
+
+Apps you connect over MCP can wake a bot or feed a watch (see [Wake a bot from a connected app's events](/guides/wake-a-bot-from-app-events)). Three notifications come from that:
+
+| Event | What you see | On by default | Tapping it opens |
+|---|---|---|---|
+| **A bot needs your OK** | "A bot needs your OK", with a summary of the task. **Approve** (asks you to confirm it is you) and **Deny** buttons | Yes | The watch's chat thread, or the Needs you inbox when there is none |
+| **A watch needs you** | "A watch needs you": "Sign in again to keep it watching.", "It stopped watching." or "It hit its daily limit and paused." | Yes | The same |
+| **A woken bot finished** | The app's name, then the event line (160 characters at most) | Yes | The same |
+
+An approval is pushed once, even if Allternit restarts, and only while it is waiting (created in the last 2 hours). An approval nobody answers before its expiry time is resolved as rejected at that time.
+
+Raw events from an app (every new mail, every pull request) do not push one by one. Each one is a line in a digest by default: one summary push per window, counted from the first event, for example "5 app events: 3 pr.opened (GitHub), 2 invoice.created (Stripe)". The window is 60 minutes unless you change it. Events that were batched or dropped by the bot's triage, and events your own computer caused, never push.
+
+Each kind has a mode you can set per app event, **Push**, **Digest** or **Mute**. Mute sends nothing. A wake that finished is muted by muting its app event. Approvals and watches that need you count as "needs you" for [quiet hours](#quiet-hours); the other app notifications are normal level. Developers: [App event notification preferences](/api/notifications#app-event-notification-preferences).
+
 ## Job toasts
 
 In Gizzi Code, a job can raise a one-line toast above the prompt: tests, a pull request, a deploy, a build, context compaction, a session or an image. Each kind has its own block glyph. A toast carries an id, and a second toast with the same id replaces the first line in place, so a deploy shows one line that changes instead of a stack. Gizzi raises them through the `tui.showToast` call with the optional `id` and `kind` fields. When Gizzi compacts the conversation, the line reads Context compacted.
