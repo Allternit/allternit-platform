@@ -121,7 +121,7 @@ internal fun ConnectionsSettingsScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var browse by remember { mutableStateOf(false) }
-    var runtimeOpen by remember { mutableStateOf<com.allternit.feature.bots.runtimes.RuntimeEntry?>(null) }
+    var runtimeOpen by remember { mutableStateOf<com.allternit.feature.chat.runtimes.RuntimeEntry?>(null) }
     var status by remember { mutableStateOf(ConnStatus.All) }
     var confirmUnlink by remember { mutableStateOf(false) }
     val uri = LocalUriHandler.current

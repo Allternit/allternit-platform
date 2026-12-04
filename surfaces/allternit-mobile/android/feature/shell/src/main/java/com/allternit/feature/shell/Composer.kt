@@ -164,6 +164,9 @@ internal data class ComposerDraft(
     /** An enabled server skill the text starts with (`/<id>`); the text stays as typed. */
     val skillId: String? = null,
     val skillArguments: String? = null,
+    /** The sticky "To: <runtime>" chip (contract E): sends go to that runtime's session until the chip is cleared. */
+    val runtimeId: String? = null,
+    val runtimeName: String? = null,
 )
 
 /** Launch-state placeholders (iOS ComposerPlaceholders, web useRotatingPlaceholder.ts). */
@@ -277,6 +280,9 @@ internal object ComposerPlacement {
 /** Which deck rides under the card (iOS ComposerDeckVariant): Full on Home, Compact in a chat, None on Bots. */
 internal enum class ComposerDeck { None, Compact, Full }
 
+/** Shown while a "To:" runtime chip is set (runtimes take text only). Same words as web and iOS. */
+internal const val RUNTIME_TEXT_ONLY_HINT = "Runtimes take text only. Clear To: to attach files"
+
 /** One-line rest pill, Runtime/Brain chips, and Tools behind an explicit sliders button. */
 @Composable
 internal fun Composer(
@@ -324,6 +330,9 @@ internal fun Composer(
     onTemplates: (() -> Unit)? = null,
     /** Fires when the field goes empty to non-empty and back (the Bots home gallery opens when typing starts). */
     onTyping: ((Boolean) -> Unit)? = null,
+    /** A host with its own "To:" row (Bots home) owns the runtime target: picks set it there and no chip is drawn here. */
+    hostRuntimeTarget: Pair<String, String>? = null,
+    onHostRuntimeTarget: ((Pair<String, String>?) -> Unit)? = null,
     /** Bots home (R68, Desktop BotLaunchpad): the + menu gets Templates, Create a bot and Manage plugins. Null elsewhere. */
     onCreateBot: (() -> Unit)? = null,
     /** Attachment id to upload state (missing = pending). Callers without a ChatViewModel leave the defaults: plain thumbnails. */
@@ -400,6 +409,13 @@ internal fun Composer(
     var editor by remember { mutableStateOf(TextFieldValue("")) }
     val pills = remember { PillLayout() }
 
+    // Contract E: the sticky "To: <runtime>" target; sends go to that runtime until the chip's X clears it.
+    var localRuntimeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val runtimeTarget = if (onHostRuntimeTarget != null) hostRuntimeTarget else localRuntimeTarget
+    fun setRuntimeTarget(v: Pair<String, String>?) { if (onHostRuntimeTarget != null) onHostRuntimeTarget(v) else localRuntimeTarget = v }
+    // A runtime send is text only: attach is off while the chip is set, and files already attached block send
+    // (never dropped silently) until they are removed or the chip is cleared. Artifacts are text lines, so they pass.
+    val runtimeFilesBlocked = runtimeTarget != null && attachments.any { it.kind != "artifact" }
     val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
     val armedMode = DeckModes.firstOrNull { it.id == agentMode }
     // Tools opens only from the sliders button, regardless of typing/focus.
@@ -408,7 +424,7 @@ internal fun Composer(
     val deckOpen = deck != ComposerDeck.None && (!deckFolded || (deckFollowsFocus && (focused || text.isNotEmpty())))
     // N14: the card sits in the layout above the field and steps aside while the field is focused.
     val chipVisible = noComputer && !chipDismissed && !focused
-    val canSend = hasDraft && !sendDisabled
+    val canSend = hasDraft && !sendDisabled && !runtimeFilesBlocked
 
     fun setDeckFolded(folded: Boolean) {
         Haptics.perform(view, Haptics.Kind.Tap)
@@ -524,7 +540,7 @@ internal fun Composer(
     LaunchedEffect(atOpen) {
         if (!atOpen) return@LaunchedEffect
         if (atForced == null) atTab = AtTab.All
-        atSources.load(skillsOn)
+        atSources.load(skillsOn, context)
     }
     fun openAt(tab: AtTab) {
         atTab = tab
@@ -535,7 +551,14 @@ internal fun Composer(
         Haptics.perform(view, Haptics.Kind.Tap)
         val range = atQuery?.second
         val mention = item.mention()
-        if (item.tab == AtTab.Bots) {
+        if (item.tab == AtTab.Runtimes) {
+            setRuntimeTarget(item.id to item.name)
+            if (range != null) {
+                val t = fieldValue.text
+                onEditorChange(TextFieldValue(t.removeRange(range.start, range.end.coerceAtMost(t.length)), TextRange(range.start)))
+            }
+            runCatching { inputFocus.requestFocus() }
+        } else if (item.tab == AtTab.Bots) {
             // A bot is not a pill in the text: it is the line's leading chip (web ComposerAgentChip). In Chat mode
             // only the main bot can take the message; another bot opens in Bots instead (web openBotInBotMode).
             if (range != null) {
@@ -620,7 +643,7 @@ internal fun Composer(
     fun send() {
         dictation.stop()
         // A turn needs words (iOS sendMessage guards on the trimmed text); files ride along.
-        if (text.isBlank() || sendDisabled || isStreaming) return
+        if (text.isBlank() || sendDisabled || isStreaming || runtimeFilesBlocked) return
         // No brain picked: the picker opens instead of sending (iOS requiresModelPick).
         if (models.selectedId.isNullOrEmpty() && armedMode?.id != "image") {
             pickerOpen = true
@@ -650,7 +673,7 @@ internal fun Composer(
             skillId = skillHit?.first?.id,
             skillArguments = skillHit?.second,
             attachments = attachments.filter { it.kind != "artifact" },
-            modelId = models.selectedId,
+            modelId = com.allternit.feature.bots.runtimes.runtimeChatModelId(com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId, models.selectedId),
             modelLabel = models.selectedId?.let { models.chipLabel },
             effort = models.selected?.let { models.level(it) },
             agentMode = armedMode?.label,
@@ -658,6 +681,8 @@ internal fun Composer(
             onPhone = phoneArmed,
             webSearch = webSearch,
             research = research,
+            runtimeId = runtimeTarget?.first,
+            runtimeName = runtimeTarget?.second,
         )
         text = ""
         attachments.clear()
@@ -681,6 +706,12 @@ internal fun Composer(
     ) {
         if (phoneArmed) {
             Row(Modifier.padding(bottom = 6.dp)) { PhoneArmedChip(onClear = onClearPhone) }
+        }
+        runtimeTarget?.let { (id, name) ->
+            if (onHostRuntimeTarget == null) Row(Modifier.padding(bottom = 6.dp)) { RuntimeTargetChip(id, name, onClear = { setRuntimeTarget(null) }) }
+            if (runtimeFilesBlocked) {
+                Text(RUNTIME_TEXT_ONLY_HINT, color = AllternitTheme.colors.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp).testTag("composerRuntimeTextOnly"))
+            }
         }
         AnimatedVisibility(
             visible = chipVisible,
@@ -748,8 +779,8 @@ internal fun Composer(
                     Box(Modifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (agentChips != null) agentChips(false) else {
-                                PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
-                                ModelChip(models = models, open = pickerOpen, iconOnly = false) { pickerOpen = true }
+                                if (runtimeTarget == null) PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
+                                ModelChip(models = models, open = pickerOpen, iconOnly = false, runtimeName = runtimeTarget?.second, runtimeId = runtimeTarget?.first) { pickerOpen = true }
                             }
                         }
                     }
@@ -854,8 +885,8 @@ internal fun Composer(
                 // Rest has no hanging controls: icon chips and Tools share the input line.
                 if (rest) {
                     if (agentChips != null) agentChips(true) else {
-                        PlainChatRuntimeChip(models, iconOnly = true, terminalSwitch = terminalSwitch)
-                        ModelChip(models = models, open = pickerOpen, iconOnly = true) { pickerOpen = true }
+                        if (runtimeTarget == null) PlainChatRuntimeChip(models, iconOnly = true, terminalSwitch = terminalSwitch)
+                        ModelChip(models = models, open = pickerOpen, iconOnly = true, runtimeName = runtimeTarget?.second, runtimeId = runtimeTarget?.first) { pickerOpen = true }
                     }
                     if (deck != ComposerDeck.None) ControlGlyph(DesignR.drawable.ph_sliders_horizontal,
                         "Show tools", "composerTools") { setDeckFolded(false) }
@@ -1013,6 +1044,7 @@ internal fun Composer(
                 research = it
                 prefs.edit().putBoolean("composer-research", it).apply()
             },
+            attachBlockedHint = if (runtimeTarget != null) RUNTIME_TEXT_ONLY_HINT else null,
             onAttach = { a ->
                 attachments += a
                 onStageAttachment(a, models.selectedId)
@@ -1081,23 +1113,28 @@ private fun ControlGlyph(icon: Int, label: String, testTag: String, enabled: Boo
 
 /** Model chip: the matrix mark, the model's short name or "Pick a brain", and ▾ (iOS modelChip). */
 @Composable
-private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = false, onClick: () -> Unit) {
+private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = false, runtimeName: String? = null, runtimeId: String? = null, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val turn by animateFloatAsState(if (open) 180f else 0f, tween(180), label = "chipTurn")
-    val label = models.chipLabel
+    // A runtime target (To: Claude Code) brings its own model: the chip names the runtime and has no picker.
+    val label = runtimeName ?: models.chipLabel
     Row(
         modifier = Modifier
             .heightIn(min = 44.dp)
             .widthIn(min = if (iconOnly) 44.dp else 0.dp)
             .clip(RoundedCornerShape(10.dp))
             .testTag("composerModelChip")
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "Model: $label" }
+            .then(if (runtimeName == null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .semantics(mergeDescendants = true) { contentDescription = if (runtimeName != null) "$runtimeName uses its own model" else "Model: $label" }
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
-        if (models.isLoading && models.chatModels.isEmpty()) {
+        if (runtimeName != null) {
+            // The runtime's own logo (Claude Code = Claude mark); no official logo = the neutral terminal glyph.
+            com.allternit.core.design.ProviderLogoMark(vendorBotLogoKeyOf(runtimeId ?: runtimeName), 18.dp)
+            if (!iconOnly) Text(label, color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
+        } else if (models.isLoading && models.chatModels.isEmpty()) {
             CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
             if (!iconOnly) Text("Loading...", color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         } else {
@@ -1111,7 +1148,7 @@ private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = fal
             ) { MatrixLogo(size = 18.dp) }
             if (!iconOnly) Text(label, color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
         }
-        if (!iconOnly) Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.8f), modifier = Modifier.size(10.dp).rotate(turn))
+        if (!iconOnly && runtimeName == null) Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.8f), modifier = Modifier.size(10.dp).rotate(turn))
     }
 }
 
@@ -1174,6 +1211,33 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
         Text("On this phone", color = c.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Don't run on this phone", onClick = onClear), contentAlignment = Alignment.Center) {
             Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), contentDescription = "Don't run on this phone", tint = c.textPrimary, modifier = Modifier.size(10.dp))
+        }
+    }
+}
+
+/** The official icon a runtime id draws: a vendor bot wears its vendor pack's mark when it has none of its own. */
+private fun vendorBotLogoKeyOf(id: String): String {
+    val e = com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.firstOrNull { it.id == id }
+    return com.allternit.core.design.vendorBotLogoKey(id, e?.gatewayPack, e?.vendor)
+}
+
+/** Contract E: "To: <runtime> ✕". The target stays until the X clears it, then sends go to the chat's own assistant again. */
+@Composable
+private fun RuntimeTargetChip(id: String, name: String, onClear: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(c.fillNeutral)
+            .testTag("composerRuntimeChip")
+            .padding(start = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        com.allternit.core.design.ProviderLogoMark(vendorBotLogoKeyOf(id), 16.dp)
+        Text("To: $name", color = c.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Send to Allternit again", onClick = onClear), contentAlignment = Alignment.Center) {
+            Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), contentDescription = "Clear runtime target", tint = c.textPrimary, modifier = Modifier.size(10.dp))
         }
     }
 }
@@ -1523,7 +1587,7 @@ internal fun CodeLaunchComposer(
         if (models.selectedId.isNullOrEmpty()) { pickerOpen = true; return }
         dictation.stop()
         Haptics.perform(view, Haptics.Kind.Tap)
-        val draft = ComposerDraft(text = trimmed, modelId = models.selectedId, modelLabel = models.chipLabel, effort = models.selected?.let { models.level(it) })
+        val draft = ComposerDraft(text = trimmed, modelId = com.allternit.feature.bots.runtimes.runtimeChatModelId(com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId, models.selectedId), modelLabel = models.chipLabel, effort = models.selected?.let { models.level(it) })
         text = ""
         onSend(draft)
     }
@@ -1937,7 +2001,7 @@ internal class ComposerBotGate(val openInBots: (botId: String?) -> Unit) {
 
 internal val LocalComposerBotGate = androidx.compose.runtime.staticCompositionLocalOf<ComposerBotGate?> { null }
 
-internal enum class AtTab(val label: String) { All("All"), Connectors("Connectors"), Skills("Skills"), Artifacts("Artifacts"), Bots("Bots") }
+internal enum class AtTab(val label: String) { All("All"), Connectors("Connectors"), Skills("Skills"), Artifacts("Artifacts"), Bots("Bots"), Runtimes("Runtimes") }
 
 /** One row in the @ picker. An artifact row attaches the artifact; every other row inserts an @ mention. */
 internal data class AtItem(val tab: AtTab, val id: String, val name: String, val detail: String?, val icon: Int, val artifactKind: String? = null, val main: Boolean = false) {
@@ -1945,7 +2009,8 @@ internal data class AtItem(val tab: AtTab, val id: String, val name: String, val
         AtTab.Connectors -> ComposerMention(ComposerMention.Kind.Connector, id, name)
         AtTab.Skills -> ComposerMention(ComposerMention.Kind.Skill, id, name)
         AtTab.Bots -> ComposerMention(ComposerMention.Kind.Bot, id, name)
-        AtTab.Artifacts, AtTab.All -> null
+        // A runtime row is not text: it sets the composer's sticky "To:" target (contract E).
+        AtTab.Runtimes, AtTab.Artifacts, AtTab.All -> null
     }
 }
 
@@ -1993,12 +2058,14 @@ internal class AtSources {
     var skills by mutableStateOf<List<AtItem>?>(null); private set
     var artifacts by mutableStateOf<List<AtItem>?>(null); private set
     var bots by mutableStateOf<List<AtItem>?>(null); private set
+    /** Runtimes (contract E): installed ones first, then the "Set up" group. */
+    var runtimes by mutableStateOf<List<AtItem>?>(null); private set
     var notes by mutableStateOf<Map<AtTab, String>>(emptyMap()); private set
     private var loadedAt = 0L
 
     private fun note(tab: AtTab, text: String) { notes = notes + (tab to text) }
 
-    suspend fun load(skillsOn: Boolean): Unit = kotlinx.coroutines.coroutineScope {
+    suspend fun load(skillsOn: Boolean, context: android.content.Context? = null): Unit = kotlinx.coroutines.coroutineScope {
         if (connectors != null && System.currentTimeMillis() - loadedAt < 60_000) return@coroutineScope
         loadedAt = System.currentTimeMillis()
         notes = emptyMap()
@@ -2034,6 +2101,16 @@ internal class AtSources {
             }
         }
         launch {
+            if (context != null) runCatching { com.allternit.feature.bots.runtimes.RuntimeRegistry.load(context) }
+            val installed = com.allternit.feature.bots.runtimes.RuntimeRegistry.installed.value
+            val all = com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.filter { it.id != "allternit" && it.category != "native" }
+            // Vendor bots (Grok Bot, dots, Claude Duet, Muse, ...) are rows in this group too; they are not CLIs, so no install step.
+            val (ready, setUp) = all.partition { it.id in installed || it.isVendorBot }
+            runtimes = (ready.map { AtItem(AtTab.Runtimes, it.id, it.name, if (it.isVendorBot) "Vendor bot" else "Installed", DesignR.drawable.ph_desktop) } +
+                setUp.map { AtItem(AtTab.Runtimes, it.id, it.name, "Set up", DesignR.drawable.ph_desktop) })
+                .also { if (it.isEmpty()) note(AtTab.Runtimes, "No runtimes yet.") }
+        }
+        launch {
             bots = when (val r = com.allternit.feature.bots.BotsApi.listAgents()) {
                 is com.allternit.feature.bots.BotsResult.Ok -> r.value.filter { it.id.isNotBlank() }
                     .map { AtItem(AtTab.Bots, it.id, it.name, it.description, DesignR.drawable.ph_user_circle, main = it.isMainBot) }
@@ -2048,13 +2125,14 @@ internal class AtSources {
         AtTab.Skills -> skills
         AtTab.Artifacts -> artifacts
         AtTab.Bots -> bots
-        AtTab.All -> listOf(connectors, skills, artifacts, bots).let { all -> if (all.all { it == null }) null else all.flatMap { it.orEmpty() } }
+        AtTab.Runtimes -> runtimes
+        AtTab.All -> listOf(connectors, skills, artifacts, bots, runtimes).let { all -> if (all.all { it == null }) null else all.flatMap { it.orEmpty() } }
     }
 
     /** All at rest shows the first three of each kind (iOS I18); a query searches every row. */
     fun shown(tab: AtTab, query: String): List<AtItem>? {
         if (tab == AtTab.All && query.isBlank()) {
-            val all = listOf(connectors, skills, artifacts, bots)
+            val all = listOf(connectors, skills, artifacts, bots, runtimes)
             return if (all.all { it == null }) null else all.flatMap { it.orEmpty().take(3) }
         }
         return items(tab)?.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }?.take(60)
@@ -2136,6 +2214,7 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                             .clickable(role = Role.Button, onClickLabel = when {
                                 item.tab == AtTab.Artifacts -> "Attach ${item.name}"
                                 gated(item) -> "Open ${item.name} in Bot mode"
+                                item.tab == AtTab.Runtimes -> "Send to ${item.name}"
                                 else -> "Mention ${item.name}"
                             }) { onPick(item) }
                             .padding(horizontal = 14.dp, vertical = 8.dp).testTag("atRow_${item.tab.name}_${item.id}"),
@@ -2146,6 +2225,9 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                         val pic = if (item.tab == AtTab.Skills || item.tab == AtTab.Connectors) atItemPicture(item.name) else null
                         if (pic != null) {
                             androidx.compose.foundation.Image(painterResource(pic), contentDescription = null, modifier = Modifier.size(28.dp))
+                        } else if (item.tab == AtTab.Runtimes) {
+                            // Runtime rows carry the runtime's own logo (web/iOS @ list); none = the neutral terminal glyph.
+                            com.allternit.core.design.ProviderLogoMark(vendorBotLogoKeyOf(item.id), 28.dp)
                         } else Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
                             Icon(painterResource(item.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
                         }

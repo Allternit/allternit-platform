@@ -2,6 +2,7 @@ package com.allternit.feature.shell
 
 import com.allternit.core.design.reportTapOff
 import androidx.activity.compose.BackHandler
+import com.allternit.feature.bots.startProjectRuntimeThread
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
@@ -319,6 +320,25 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // the Code home, the tools and the terminal come from :feature:code.
     val codeStore = remember { com.allternit.feature.code.CodeStore(chatBackend) }
     var codeRoute by remember { mutableStateOf<com.allternit.feature.code.CodeRoute?>(null) }
+    // The terminal's "/" > Set up row opens Apps & Extensions; Back from there returns to the route it came from.
+    var codeReturnRoute by remember { mutableStateOf<com.allternit.feature.code.CodeRoute?>(null) }
+    // A runtime card's `allternit://code/terminal/<id>` link: attach the Code terminal to that session and switch to Code.
+    val openCodeTerminal: (String) -> Unit = { terminalId ->
+        mode = ShellMode.Code
+        ShellModePrefs.save(context, ShellMode.Code)
+        page = ShellPage.Home
+        codeStore.openTerminal(terminalId, "Terminal") { codeRoute = it }
+    }
+    // A first-party card's `allternit://connect/<pack>` link: the Connect kit sheet, opened on that pack's product so it signs in.
+    // The ids are the registry's runtimes of the pack; the sheet matches them to its product list.
+    var connectPackIds by remember { mutableStateOf<List<String>?>(null) }
+    val openConnectForPack: (String) -> Unit = { pack ->
+        connectPackIds = com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.filter { it.isVendorBot && it.gatewayPack == pack }.map { it.id }
+    }
+    // A pack the vendor catalog carries: a gateway runtime of the registry names it.
+    val isKnownVendorPack: (String) -> Boolean = { pack ->
+        com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.any { it.isVendorBot && it.gatewayPack == pack }
+    }
     // C-H: the composer's usage meter opens the usage card as a sheet (it replaces the Code usage page entry).
     var codeUsageSheet by remember { mutableStateOf(false) }
     // A blocked Factory pane's push (data.openUrl): the terminal opens in Code; a Factory address opens
@@ -363,9 +383,13 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         openSession = { id -> codeRoute = null; openSessionId(id) },
         currentSessionId = { chat.currentSessionId },
         openConnections = {
+            codeReturnRoute = codeRoute
             codeRoute = null
             page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected))
         },
+        runtimes = { com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes },
+        installedRuntimes = { com.allternit.feature.bots.runtimes.RuntimeRegistry.installed.value },
+        loadRuntimes = { com.allternit.feature.bots.runtimes.RuntimeRegistry.load(context) },
     )
 
     /**
@@ -483,6 +507,24 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             onConnect = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
             openConnections = { settingsStart = "subscriptions"; page = ShellPage.Settings },
             openRoutines = { page = ShellPage.Section(RailRow("automation-tasks", "Automation Tasks", DesignR.drawable.ph_clock)) },
+            runtimes = {
+                val installed = com.allternit.feature.bots.runtimes.RuntimeRegistry.installed.value
+                com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.filter { it.id in installed }.map { com.allternit.feature.projects.ProjectRuntimeOption(it.id, it.name) }
+            },
+            onSendToRuntime = { projectId, runtimeId, text ->
+                val name = com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.firstOrNull { it.id == runtimeId }?.name
+                scope.launch {
+                    val opened = botsStore.startProjectRuntimeThread(projectId, runtimeId, name, text)
+                    if (opened != null) {
+                        mode = ShellMode.Bots
+                        ShellModePrefs.save(context, ShellMode.Bots)
+                        botsLaunch = com.allternit.feature.bots.BotsLaunch(openBotId = opened.first, openSessionId = opened.second)
+                        page = ShellPage.Home
+                    } else {
+                        android.widget.Toast.makeText(context, "Couldn't start a thread for ${name ?: "the runtime"}. Try again.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
             openBotProject = { id ->
                 mode = ShellMode.Bots
                 ShellModePrefs.save(context, ShellMode.Bots)
@@ -592,6 +634,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     remember { com.allternit.feature.office.OfficeFeature.install() }
     // Harness & Bots 2.0: the plain chat's Runtime chip and Connections > Runtimes start chats here.
     com.allternit.feature.bots.runtimes.ChatRuntime.onStart = { _ -> openSession(null) }
+    com.allternit.feature.bots.runtimes.ChatRuntime.onOpenCard = { r -> chat.openRuntimeCard(r.id, r.name) }
     com.allternit.feature.bots.runtimes.ChatRuntime.onPair = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) }
     com.allternit.feature.bots.runtimes.ChatRuntime.check = { r -> runtimeCheck(chatBackend, r) }
     com.allternit.feature.office.OfficeFeature.selectedModel = { models.selectedId to models.selected?.let { models.level(it) } }
@@ -622,6 +665,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 topDeck = spec.topDeck,
                 onTemplates = spec.onTemplates,
                 onTyping = spec.onTyping,
+                hostRuntimeTarget = spec.runtimeTarget,
+                onHostRuntimeTarget = spec.onRuntimeTarget,
                 onCreateBot = spec.onCreateBot,
                 onVoiceMode = spec.onVoiceMode,
                 // iOS bot composers pass playGamesAnytime: true.
@@ -635,8 +680,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         },
         currentModel = { models.selectedId to models.selected?.let { models.level(it) } },
         noComputer = { store.noComputer },
+        openTerminal = { id -> openCodeTerminal(id) },
         backdrop = { botId, hex -> BotBackdrop(botId, hex) },
         openConnections = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
+        openSession = { id -> openSessionId(id) },
         replayIntro = { ModeIntroGate.replay(ShellMode.Bots) },
         openSignIn = { page = ShellPage.Settings },
         openArtifact = { a -> page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = page) },
@@ -681,7 +728,12 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         when {
             hubOpen -> hubOpen = false
             drawerOpen -> setDrawer(false)
-            else -> page = ShellPage.Home
+            else -> {
+                val fromSetUp = (page as? ShellPage.Section)?.row?.id == "connectors" && codeReturnRoute != null
+                page = ShellPage.Home
+                if (fromSetUp) codeRoute = codeReturnRoute
+                codeReturnRoute = null
+            }
         }
     }
 
@@ -804,6 +856,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onStartArtifact = startArtifact,
                             onPickPdf = onPickPdf,
                             onOpenArtifactId = openArtifactId,
+                            onOpenTerminal = openCodeTerminal,
+                            onOpenConnect = openConnectForPack,
+                            onOpenSession = { id -> openSessionId(id) },
+                            isKnownPack = isKnownVendorPack,
                             attachmentUploads = homeUploads,
                             onStageAttachment = { a, modelId -> stageComposerAttachment(chat, a, modelId) },
                             onRemoveAttachment = chat::removeAttachment,
@@ -855,6 +911,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onStartArtifact = startArtifact,
                             onPickPdf = onPickPdf,
                             onOpenArtifactId = openArtifactId,
+                            onOpenTerminal = openCodeTerminal,
+                            onOpenConnect = openConnectForPack,
+                            onOpenSession = { id -> openSessionId(id) },
+                            isKnownPack = isKnownVendorPack,
                             onOpenArtifact = { a ->
                                 page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = current)
                             },
@@ -992,6 +1052,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                     menuButton = shellMenuButton,
                                     openSignIn = { page = ShellPage.Settings },
                                     introStore = introStore,
+                                    openSession = { id -> openSessionId(id) },
                                 ),
                             )
                             // Wave F4a: Cowork (iOS CoworkWorkspaceView; the tasks sheet from the composer's plus), Models, Phones.
@@ -1143,6 +1204,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         )
                     }
                     if (codeUsageSheet) com.allternit.feature.settings.UsageHybridSheet(onDismiss = { codeUsageSheet = false })
+                    connectPackIds?.let { ids -> com.allternit.feature.bots.VendorConnectSheet(offerMain = false, onDismiss = { connectPackIds = null }, focusRuntimeIds = ids) { _, _ -> } }
                     codeRoute?.let { r ->
                         Box(Modifier.fillMaxSize().testTag("codeRoute")) {
                             com.allternit.feature.code.CodeRouteScreen(
@@ -1418,7 +1480,7 @@ private fun BotBackdrop(botId: String, colorHex: String?) {
  * Can [r] run a chat now (Harness & Bots 2.0)? A computer must answer (the chat relay), and its
  * `native-sessions/harnesses` row for the runtime's CLI must be present.
  */
-private suspend fun runtimeCheck(backend: com.allternit.feature.chat.ChatBackend, r: com.allternit.feature.bots.runtimes.RuntimeEntry): com.allternit.feature.bots.runtimes.RuntimeCheck {
+private suspend fun runtimeCheck(backend: com.allternit.feature.chat.ChatBackend, r: com.allternit.feature.chat.runtimes.RuntimeEntry): com.allternit.feature.bots.runtimes.RuntimeCheck {
     when (val pick = backend.relay.resolve()) {
         is com.allternit.feature.chat.RelayPick.Computer -> Unit
         com.allternit.feature.chat.RelayPick.NoComputer -> return com.allternit.feature.bots.runtimes.RuntimeCheck.NoComputer

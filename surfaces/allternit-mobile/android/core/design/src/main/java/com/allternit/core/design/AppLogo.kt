@@ -138,3 +138,34 @@ fun ProviderLogoMark(key: String, size: Dp) {
         }
     }
 }
+
+/**
+ * The drawable of a vendor bot's chosen avatar art: `fighter` is the bot's own fighter ([runtimeId]), `<packId>/<spriteId>` a pack
+ * sprite (grok-carry, codex-carry, duet-carry, clawd-crew, dot-friends, originals). Null for `official`, an unknown choice or no art.
+ */
+@Composable
+fun vendorAvatarArt(choice: String?, runtimeId: String): Int? {
+    val ctx = LocalContext.current
+    return remember(choice, runtimeId) {
+        val c = choice?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "official" } ?: return@remember null
+        val name = "avatar_" + (if (c == "fighter") "fighter_$runtimeId" else c).replace('-', '_').replace('/', '_').replace(Regex("[^a-z0-9_]"), "")
+        ctx.resources.getIdentifier(name, "drawable", ctx.packageName).takeIf { it != 0 }
+    }
+}
+
+/**
+ * A vendor bot's mark on its card header. The official vendor icon identifies who runs the bot, so it always shows and cannot be
+ * changed: a custom avatar only ever gets it as a corner badge.
+ */
+@Composable
+fun VendorBotMark(logoKey: String, avatarChoice: String?, runtimeId: String, size: Dp) {
+    val art = vendorAvatarArt(avatarChoice, runtimeId)
+    if (art == null) {
+        ProviderLogoMark(logoKey, size)
+        return
+    }
+    Box(Modifier.size(size)) {
+        Image(painterResource(art), null, Modifier.size(size), contentScale = ContentScale.Fit)
+        Box(Modifier.align(Alignment.BottomEnd)) { ProviderLogoMark(logoKey, size * 0.5f) }
+    }
+}

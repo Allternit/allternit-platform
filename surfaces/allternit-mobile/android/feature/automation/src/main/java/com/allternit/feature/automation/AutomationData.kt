@@ -132,25 +132,79 @@ data class LocalLoop(
     val state: String, val updated: Double, val metric: LoopMetric?, val ledger: List<LoopLedgerRow>,
 )
 
-/** A card on the Tasks board (iOS TaskBoardCard). */
-data class BoardCard(val dagId: String, val nodeId: String, val title: String, val status: String, val assignee: String?, val proven: Int, val total: Int, val needsYou: Boolean) {
+/** A card on the Tasks board (iOS TaskBoardCard) plus the Team board fields (contract 4e). Every extra is optional: an older server sends none. */
+data class BoardCard(
+    val dagId: String, val nodeId: String, val title: String, val status: String, val assignee: String?, val proven: Int, val total: Int, val needsYou: Boolean,
+    /** The server's column id when it sends one. */
+    val serverColumn: String? = null,
+    val ownerId: String? = null,
+    val ownerName: String? = null,
+    /** hop_limit | injection_hold | owner */
+    val blockedReason: String? = null,
+    val runtimeSessionId: String? = null,
+    val chainId: String? = null,
+    val chainHops: Int? = null,
+    val chainLimit: Int? = null,
+    val chainPaused: Boolean = false,
+) {
     val key: String get() = "$dagId/$nodeId"
-    val column: BoardColumn get() = when (status) {
+    /** columnForCard; the server's own `column` wins when it is one we know. */
+    val column: BoardColumn get() = BoardColumn.entries.firstOrNull { it.id == serverColumn } ?: when (status) {
         "new" -> BoardColumn.Backlog
         "working" -> BoardColumn.InProgress
         "checking", "needs_you" -> BoardColumn.InReview
         "done", "failed" -> BoardColumn.Done
         else -> BoardColumn.Todo
     }
+    /** Blocked is a badge, never a column: the explicit `blocked` field, or the node status. */
+    val isBlocked: Boolean get() = blockedReason != null || status == "blocked"
+    val blockedLabel: String get() = when (blockedReason) {
+        "hop_limit" -> "Blocked: hop limit reached"
+        "injection_hold" -> "Blocked: held for your review"
+        "owner" -> "Blocked: on hold"
+        else -> "Blocked"
+    }
+    /** The bot or person that owns the card. */
+    val owner: String? get() = ownerName ?: assignee?.replace(Regex("^(user|bot|agent):"), "")
     val detailLine: String get() = listOfNotNull(
         if (needsYou) "Needs you" else null,
         if (status == "failed") "Failed" else null,
-        assignee?.let { if (it.startsWith("user:")) it.drop(5) else it } ?: "Unassigned",
+        ownerName ?: assignee?.let { if (it.startsWith("user:")) it.drop(5) else it } ?: "Unassigned",
         if (total > 0) "proof $proven/$total" else null,
+        chainId?.let { if (chainLimit != null) "chain ${chainHops ?: 0}/$chainLimit${if (chainPaused) " paused" else ""}" else null },
     ).joinToString(" · ")
+
+    companion object {
+        /** Needs you: the card says so, or it is blocked on the owner (hop limit, held handoff). */
+        fun needsYou(cards: List<BoardCard>): List<BoardCard> =
+            cards.filter { it.needsYou || it.blockedReason == "hop_limit" || it.blockedReason == "injection_hold" }
+
+        /** Cards grouped by the bot (or person) that owns them, by name; unclaimed ones last. */
+        fun groupByBot(cards: List<BoardCard>): List<BotGroup> {
+            val groups = LinkedHashMap<String, BotGroup>()
+            val unassigned = ArrayList<BoardCard>()
+            for (c in cards) {
+                val name = c.owner
+                val key = c.ownerId ?: c.assignee?.let { "a:$it" }
+                if (key == null || name == null) { unassigned.add(c); continue }
+                groups[key] = (groups[key] ?: BotGroup(key, name, emptyList())).let { it.copy(cards = it.cards + c) }
+            }
+            val out = groups.values.sortedBy { it.name.lowercase() }.toMutableList()
+            if (unassigned.isNotEmpty()) out.add(BotGroup("unassigned", "Unassigned", unassigned))
+            return out
+        }
+    }
 }
 
-enum class BoardColumn(val label: String) { InReview("In review"), InProgress("In progress"), Todo("To do"), Backlog("Backlog"), Done("Done") }
+data class BotGroup(val id: String, val name: String, val cards: List<BoardCard>)
+
+/** The board and who is looking: only the owner sees Review and Pause chain (`viewer.isOwner` or `canReview`). */
+data class BoardData(val cards: List<BoardCard>, val viewerIsOwner: Boolean)
+
+/** The three views of the board (contract 4e). */
+enum class TasksBoardView(val label: String) { Board("Board"), NeedsYou("Needs you"), ByBot("By bot") }
+
+enum class BoardColumn(val label: String, val id: String) { InReview("In review", "in-review"), InProgress("In progress", "in-progress"), Todo("To do", "todo"), Backlog("Backlog", "backlog"), Done("Done", "done") }
 
 // MARK: - Parsing
 
@@ -316,16 +370,26 @@ class AutomationApi(val backend: ChatBackend) {
     }, "create the loop")
 
     /** `GET /api/factory/tasks/board`: each card once, even when it sits in more than one wave. */
-    suspend fun board(): AResult<List<BoardCard>> = when (val r = backend.relay("GET", "api/factory/tasks/board", doing = "load your tasks")) {
+    suspend fun board(): AResult<BoardData> = when (val r = backend.relay("GET", "api/factory/tasks/board", doing = "load your tasks")) {
         is AResult.Ok -> {
             val seen = HashSet<String>()
             val cards = (r.value.obj?.get("waves") as? JsonArray).orEmpty().flatMap { w -> (w as? JsonObject).list("nodes") }.mapNotNull { n ->
                 val dag = n.str("dagId") ?: return@mapNotNull null
                 val node = n.str("nodeId") ?: return@mapNotNull null
                 val proof = n.child("proof")
-                BoardCard(dag, node, n.str("title").orEmpty(), n.str("status").orEmpty(), n.str("assignee"), proof.n("proven")?.toInt() ?: 0, proof.n("total")?.toInt() ?: 0, n.bool("needsYou") == true)
+                val owner = n.child("owner")
+                val chain = n.child("chain")
+                BoardCard(
+                    dag, node, n.str("title").orEmpty(), n.str("status").orEmpty(), n.str("assignee"), proof.n("proven")?.toInt() ?: 0, proof.n("total")?.toInt() ?: 0, n.bool("needsYou") == true,
+                    serverColumn = n.str("column"),
+                    ownerId = owner.str("id"), ownerName = owner.str("name"),
+                    blockedReason = n.child("blocked").str("reason"),
+                    runtimeSessionId = n.str("runtimeSessionId"),
+                    chainId = chain.str("id"), chainHops = chain.n("hops")?.toInt(), chainLimit = chain.n("limit")?.toInt(), chainPaused = chain.bool("paused") == true,
+                )
             }.filter { seen.add(it.key) }
-            AResult.Ok(cards)
+            val viewer = r.value.obj.child("viewer")
+            AResult.Ok(BoardData(cards, viewer.bool("isOwner") == true || viewer.bool("canReview") == true))
         }
         AResult.NoComputer -> AResult.NoComputer
         is AResult.Failed -> r

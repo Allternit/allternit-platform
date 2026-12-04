@@ -100,6 +100,8 @@ class AutomationHost(
     val openSignIn: () -> Unit,
     /** First-visit intro state (`introAutomationSeenAt`). Null means no intro (the shell wires it in). */
     val introStore: IntroSeenStore? = null,
+    /** Opens the chat (host session id) that holds a runtime card: the Tasks screen's "Open live card". */
+    val openSession: (String) -> Unit = {},
 )
 
 private enum class Top(val label: String) { Scheduled("Scheduled"), Board("Board"), Templates("Templates") }

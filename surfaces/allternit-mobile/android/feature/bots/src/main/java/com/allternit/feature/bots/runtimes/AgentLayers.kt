@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import com.allternit.feature.bots.BotRecord
+import com.allternit.feature.chat.runtimes.RuntimeEntry
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -252,6 +253,10 @@ class AgentLayersModel(
         else -> botName
     }
 }
+
+/** The runtime ids the user's bots run on (their `config.botBrain` resolved against [runtimes]); feeds the Runtime screens Installed list. */
+fun botRuntimeIds(bots: List<BotRecord>, runtimes: List<RuntimeEntry>): Set<String> =
+    bots.mapNotNull { resolveRuntime(it.config["botBrain"] as? JsonObject ?: JsonObject(emptyMap()), runtimes).s("runtime") }.toSet()
 
 /** A Connected bot (contract: `botKind` from GET /agents/:id, else a vendor pack on the profile). */
 val BotRecord.isConnected: Boolean get() = raw.s("botKind") == "connected" || vendorPackId != null
