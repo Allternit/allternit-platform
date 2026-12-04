@@ -20,6 +20,70 @@ pub mod codes {
     pub const CALLBACK_ENDPOINT_ERROR: i64 = -32015;
 }
 
+/// Which error-code set a server speaks on `events/*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    /// SEP-3415 official codes (-32023..-32027).
+    Official,
+    /// Pre-spec codes (-32011..-32015), kept for existing clients.
+    Legacy,
+}
+
+/// The five `events/*` error codes of one dialect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodeSet {
+    pub not_found: i64,
+    pub forbidden: i64,
+    pub resource_exhausted: i64,
+    pub unsupported: i64,
+    pub callback_endpoint_error: i64,
+}
+
+/// Error codes for a dialect.
+pub fn codes_for(dialect: Dialect) -> CodeSet {
+    match dialect {
+        Dialect::Official => CodeSet {
+            not_found: -32023,
+            forbidden: -32024,
+            resource_exhausted: -32025,
+            unsupported: -32026,
+            callback_endpoint_error: -32027,
+        },
+        Dialect::Legacy => CodeSet {
+            not_found: codes::NOT_FOUND,
+            forbidden: codes::FORBIDDEN,
+            resource_exhausted: codes::RESOURCE_EXHAUSTED,
+            unsupported: codes::UNSUPPORTED,
+            callback_endpoint_error: codes::CALLBACK_ENDPOINT_ERROR,
+        },
+    }
+}
+
+/// One error kind for both code sets, for clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventErrorKind {
+    NotFound,
+    Forbidden,
+    ResourceExhausted,
+    Unsupported,
+    CallbackEndpointError,
+}
+
+/// Map a JSON-RPC code from either dialect to its kind (`None` if not an events code).
+pub fn parse_error_code(code: i64) -> Option<EventErrorKind> {
+    [Dialect::Official, Dialect::Legacy].into_iter().find_map(|d| {
+        let c = codes_for(d);
+        match code {
+            x if x == c.not_found => Some(EventErrorKind::NotFound),
+            x if x == c.forbidden => Some(EventErrorKind::Forbidden),
+            x if x == c.resource_exhausted => Some(EventErrorKind::ResourceExhausted),
+            x if x == c.unsupported => Some(EventErrorKind::Unsupported),
+            x if x == c.callback_endpoint_error => Some(EventErrorKind::CallbackEndpointError),
+            _ => None,
+        }
+    })
+}
+
 /// Largest event body a receiver must accept (ChatGPT: 256 KiB).
 pub const MAX_EVENT_BYTES: usize = 262_144;
 
@@ -235,14 +299,15 @@ pub fn terminated_envelope(subscription_id: &str, code: i64, data: Value) -> Val
 
 /// The draft's message string for an `events/*` error code.
 pub fn code_name(code: i64) -> &'static str {
-    match code {
-        codes::NOT_FOUND => "NotFound",
-        codes::FORBIDDEN => "Forbidden",
-        codes::RESOURCE_EXHAUSTED => "ResourceExhausted",
-        codes::UNSUPPORTED => "Unsupported",
-        codes::CALLBACK_ENDPOINT_ERROR => "CallbackEndpointError",
-        -32602 => "InvalidParams",
-        _ => "Error",
+    // Both dialects name the same kinds: -32023 and -32011 are both "NotFound".
+    match parse_error_code(code) {
+        Some(EventErrorKind::NotFound) => "NotFound",
+        Some(EventErrorKind::Forbidden) => "Forbidden",
+        Some(EventErrorKind::ResourceExhausted) => "ResourceExhausted",
+        Some(EventErrorKind::Unsupported) => "Unsupported",
+        Some(EventErrorKind::CallbackEndpointError) => "CallbackEndpointError",
+        None if code == -32602 => "InvalidParams",
+        None => "Error",
     }
 }
 
@@ -288,6 +353,25 @@ pub fn challenge_echoed(body: &[u8], challenge: &str) -> bool {
 mod tests {
     use super::*;
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
+
+    #[test]
+    fn both_code_sets_parse_to_same_kind() {
+        let (o, l) = (codes_for(Dialect::Official), codes_for(Dialect::Legacy));
+        assert_eq!((o.not_found, o.callback_endpoint_error), (-32023, -32027));
+        assert_eq!((l.not_found, l.callback_endpoint_error), (-32011, -32015));
+        let pairs = [
+            (o.not_found, l.not_found, EventErrorKind::NotFound),
+            (o.forbidden, l.forbidden, EventErrorKind::Forbidden),
+            (o.resource_exhausted, l.resource_exhausted, EventErrorKind::ResourceExhausted),
+            (o.unsupported, l.unsupported, EventErrorKind::Unsupported),
+            (o.callback_endpoint_error, l.callback_endpoint_error, EventErrorKind::CallbackEndpointError),
+        ];
+        for (a, b, k) in pairs {
+            assert_eq!(parse_error_code(a), Some(k));
+            assert_eq!(parse_error_code(b), Some(k));
+        }
+        assert_eq!(parse_error_code(-32000), None);
+    }
 
     #[test]
     fn callback_url_rules() {
@@ -383,5 +467,21 @@ mod tests {
         let v = serde_json::to_value(d).unwrap();
         assert_eq!(v["delivery"][0], "webhook");
         assert!(v.get("inputSchema").is_some() && v.get("payloadSchema").is_some());
+    }
+
+    // Regression (#3621): code_name only knew the legacy numbers, so an official
+    // terminated envelope carried the message "Error".
+    #[test]
+    fn code_name_names_both_dialects_the_same() {
+        for d in [Dialect::Official, Dialect::Legacy] {
+            let c = codes_for(d);
+            assert_eq!(code_name(c.not_found), "NotFound");
+            assert_eq!(code_name(c.forbidden), "Forbidden");
+            assert_eq!(code_name(c.resource_exhausted), "ResourceExhausted");
+            assert_eq!(code_name(c.unsupported), "Unsupported");
+            assert_eq!(code_name(c.callback_endpoint_error), "CallbackEndpointError");
+        }
+        assert_eq!(code_name(-32602), "InvalidParams");
+        assert_eq!(code_name(-1), "Error");
     }
 }

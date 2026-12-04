@@ -37,7 +37,16 @@ pub const LEGACY_OFFER: &str = LEGACY[0];
 
 /// Methods whose `Mcp-Name` header is required (2026-07-28 Streamable HTTP).
 fn named_method(method: &str) -> bool {
-    matches!(method, "tools/call" | "resources/read" | "prompts/get")
+    matches!(
+        method,
+        "tools/call"
+            | "resources/read"
+            | "prompts/get"
+            | "events/poll"
+            | "events/stream"
+            | "events/subscribe"
+            | "events/unsubscribe"
+    )
 }
 
 /// `params` with the modern per-request metadata merged into `_meta`
@@ -308,6 +317,21 @@ mod tests {
         let h = modern_headers(LATEST, "resources/read", &json!({ "uri": "ui://x/y" }));
         assert_eq!(h[2], (HEADER_NAME, "ui://x/y".into()));
         assert_eq!(modern_headers(LATEST, "tools/list", &json!({ "name": "x" })).len(), 2);
+    }
+
+    #[test]
+    fn modern_headers_events_methods_carry_name() {
+        for m in ["events/poll", "events/stream", "events/subscribe", "events/unsubscribe"] {
+            let h = modern_headers(LATEST, m, &json!({ "name": "x" }));
+            assert!(h.contains(&(HEADER_NAME, "x".into())), "{m}");
+        }
+    }
+
+    #[test]
+    fn modern_headers_events_list_has_no_name() {
+        let h = modern_headers(LATEST, "events/list", &json!({ "name": "x" }));
+        assert_eq!(h.len(), 2);
+        assert!(h.iter().all(|(k, _)| *k != HEADER_NAME));
     }
 
     #[test]
