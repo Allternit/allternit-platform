@@ -8,7 +8,8 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, type BrowserContext } from "playwright";
-import { launchHiddenChrome, type HiddenChrome } from "./hidden_chrome.js";
+import { headlessAllowed, launchHiddenChrome, type HiddenChrome } from "./hidden_chrome.js";
+import type { CdpLike } from "../../adapters/_shared/screencast.js";
 import {
   createPageLease,
   createResolver,
@@ -62,6 +63,9 @@ export interface LaneRuntime {
   // False once the browser behind this runtime is gone (crashed, killed, or
   // its window closed). Optional so fakes without a browser stay alive.
   isAlive?(): boolean;
+  // A CDP session on the lane's page: the Live window reads frames and sends
+  // input through it (routes/window.ts). Absent on fakes without a browser.
+  cdp?(): Promise<CdpLike>;
 }
 
 export type Launcher = (
@@ -560,7 +564,10 @@ export function createPlaywrightLauncher(deps: PlaywrightLauncherDeps): Launcher
     if (own) {
       if ("refuse" in own) throw new Error(own.refuse);
       // The person's own computer: hidden, on the account's own profile.
-      hidden = await launchHiddenChrome(userDataDir, { executable: own.executable });
+      hidden = await launchHiddenChrome(userDataDir, {
+        executable: own.executable,
+        headless: headlessAllowed(manifest.provider) ? true : undefined,
+      });
       context = hidden.context;
     } else {
       // Sessions window: headed, real Chrome, persistent profile. Never closed
@@ -614,6 +621,7 @@ export function createPlaywrightLauncher(deps: PlaywrightLauncherDeps): Launcher
       return {
         adapter,
         isAlive: () => alive,
+        cdp: async () => (await context.newCDPSession(page)) as unknown as CdpLike,
         page: lease,
         makeResolver,
         ...(adapter.readAccount

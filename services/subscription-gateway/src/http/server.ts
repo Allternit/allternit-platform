@@ -33,6 +33,7 @@ import { phoneHandoverRouter, type PhoneHandoverRelay } from "./routes_phone_han
 import type { AaiHost } from "../aai/registry.js";
 import type { RouteDirector } from "../routes/director.js";
 import type { AppRouteTasks } from "../routes/app-route-tasks.js";
+import { windowRouter } from "../routes/window.js";
 
 export interface GatewayDeps {
   db: Db;
@@ -148,6 +149,7 @@ export function createServer(deps: GatewayDeps): Express {
   app.use(routesRouter(deps));
   app.use(settingsRouter(deps));
   app.use(phoneHandoverRouter(deps));
+  app.use(windowRouter(deps));
 
   app.use((_req, res) => res.status(404).json({ error: "not_found" }));
   return app;
