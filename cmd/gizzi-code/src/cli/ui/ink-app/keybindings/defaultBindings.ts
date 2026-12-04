@@ -76,6 +76,8 @@ export const DEFAULT_BINDINGS: KeybindingBlock[] = [
       // The Allternit Factory floor. ctrl+x prefix like the other chat
       // chords so a plain f stays a typed character in the prompt.
       'ctrl+x f': 'app:openFactory',
+      // MCP Events list (the row under the prompt). ctrl+e stays readline end-of-line.
+      'ctrl+x e': 'chat:eventsList',
       [MODE_CYCLE_KEY]: 'chat:cycleMode',
       'meta+p': 'chat:modelPicker',
       'meta+o': 'chat:fastMode',

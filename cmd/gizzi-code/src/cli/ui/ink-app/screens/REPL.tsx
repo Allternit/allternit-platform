@@ -315,6 +315,7 @@ import { popAllEditable, enqueue, type SetAppState, getCommandQueue, getCommandQ
 import { approachingFor, cloudOfferFor, limitInTurn, providerOfModel, quotaLandingFor, suggestionFor } from '../utils/limitPause';
 import { useLimitPauseResume } from '../hooks/useLimitPauseResume';
 import { PausedBar } from '../components/PromptInput/PausedBar';
+import { EventsStatusRow } from '../components/PromptInput/EventsStatusRow';
 import { useCommandQueue } from '../hooks/useCommandQueue';
 import { SessionBackgroundHint } from '../components/SessionBackgroundHint';
 import { startBackgroundSession } from '../tasks/LocalMainSessionTask';
@@ -5446,6 +5447,7 @@ export function REPL({
             onModelChange={setCurrentModel}
             harnessMode={FEATURE_FLAGS.HARNESS_MODE || 'byok'}
           />
+                      <EventsStatusRow />
                       <SessionBackgroundHint onBackgroundSession={handleBackgroundSession} isLoading={isLoading} />
                     </>}
                 {cursor &&

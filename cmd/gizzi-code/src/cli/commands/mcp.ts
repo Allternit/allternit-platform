@@ -9,11 +9,14 @@ import { Config } from "@/runtime/context/config/config"
 import { Instance } from "@/runtime/context/project/instance"
 import { Installation } from "@/shared/installation"
 import path from "path"
+import z from "zod/v4"
 import { Global } from "@/runtime/context/global"
 import { modify, applyEdits } from "jsonc-parser"
 import { Filesystem } from "@/shared/util/filesystem"
 import { Bus } from "@/shared/bus"
 import { bootstrap } from "@/cli/bootstrap"
+import { EventsListener, defaultEventsFile, readWatches } from "@/runtime/services/mcp/events-listener"
+import { fetchTemplates, templateLines, watchLine } from "@/runtime/services/mcp/events-view"
 
 function getAuthStatusIcon(status: MCP.AuthStatus): string {
   switch (status) {
@@ -60,6 +63,7 @@ export const McpCommand = cmd({
       .command(McpAuthCommand)
       .command(McpLogoutCommand)
       .command(McpDebugCommand)
+      .command(McpEventsCommand)
       .demandCommand(),
   async handler() {},
 })
@@ -874,5 +878,171 @@ export const McpDebugCommand = cmd({
 
         prompts.outro("Debug complete")
     })
+  },
+})
+
+async function authNeededServers(): Promise<Set<string>> {
+  const statuses = await MCP.status().catch(() => ({}) as Awaited<ReturnType<typeof MCP.status>>)
+  return new Set(Object.entries(statuses).filter(([, s]) => s.status === "needs_auth").map(([name]) => name))
+}
+
+async function allternitToken(): Promise<string | undefined> {
+  const env = (process.env.ALLTERNIT_API_TOKEN ?? process.env.ALLTERNIT_API_KEY ?? "").trim()
+  if (env) return env
+  const { Pairing } = await import("@/runtime/services/pairing/pairing")
+  const stored = await Pairing.load().catch(() => undefined)
+  return Pairing.tokenUsable(stored) ? stored.deviceToken : undefined
+}
+
+export const McpEventsCommand = cmd({
+  command: "events",
+  describe: "watch events from MCP servers and bring them into your session",
+  builder: (yargs) =>
+    yargs
+      .command(McpEventsListCommand)
+      .command(McpEventsWatchCommand)
+      .command(McpEventsStopCommand)
+      .command(McpEventsTemplatesCommand)
+      .demandCommand(),
+  async handler() {},
+})
+
+export const McpEventsListCommand = cmd({
+  command: "list [server]",
+  aliases: ["ls"],
+  describe: "list watches, or the events one server offers",
+  builder: (yargs) => yargs.positional("server", { type: "string", describe: "MCP server name" }),
+  async handler(args) {
+    await bootstrap(process.cwd(), async () => {
+      UI.empty()
+      const file = await defaultEventsFile()
+      const watches = await readWatches(file)
+      const authNeeded = await authNeededServers()
+
+      if (!args.server) {
+        prompts.intro("MCP Events")
+        if (watches.length === 0) {
+          prompts.log.warn("Nothing is watched yet")
+          prompts.outro("Start one: gizzi mcp events watch <server> <event>   or see ideas: gizzi mcp events templates")
+          return
+        }
+        for (const w of watches) {
+          const l = watchLine(w, authNeeded)
+          prompts.log.message(l.text, { symbol: l.icon })
+        }
+        const signIn = [...new Set(watches.filter((w) => authNeeded.has(w.server)).map((w) => w.server))]
+        prompts.outro(
+          `${watches.length} watch${watches.length === 1 ? "" : "es"}${signIn.length ? ` · run: gizzi mcp auth ${signIn[0]}` : ""}`,
+        )
+        return
+      }
+
+      prompts.intro(`${args.server} events`)
+      const client = (await MCP.clients())[args.server]
+      if (!client) {
+        prompts.log.error(`${args.server} is not connected. See: gizzi mcp list`)
+        prompts.outro("Done")
+        return
+      }
+      const result = await client
+        .request({ method: "events/list", params: {} } as never, z.object({ events: z.array(z.object({ name: z.string(), description: z.string().optional() }).passthrough()).optional() }).passthrough() as never)
+        .catch((err: unknown) => err as Error)
+      if (result instanceof Error) {
+        prompts.log.warn(`${args.server} does not offer events (${result.message})`)
+        prompts.outro("Done")
+        return
+      }
+      const events = (result as { events?: { name: string }[] }).events ?? []
+      if (events.length === 0) {
+        prompts.log.warn(`${args.server} offers no events`)
+        prompts.outro("Done")
+        return
+      }
+      for (const e of events) {
+        const mine = watches.find((w) => w.server === args.server && w.event === e.name)
+        prompts.log.message(`${e.name}   ${mine ? `watching   id ${mine.id}` : "not watched"}`, { symbol: mine ? "●" : "○" })
+      }
+      prompts.outro(`watch one: gizzi mcp events watch ${args.server} <event>`)
+    })
+  },
+})
+
+export const McpEventsWatchCommand = cmd({
+  command: "watch <server> <event>",
+  describe: "watch one event; each one enters your session as untrusted data",
+  builder: (yargs) =>
+    yargs
+      .positional("server", { type: "string", demandOption: true, describe: "MCP server name" })
+      .positional("event", { type: "string", demandOption: true, describe: "event name" })
+      .option("args", { type: "string", describe: "event arguments as JSON" })
+      .option("instruction", { type: "string", describe: "what Gizzi should do when it fires" }),
+  async handler(args) {
+    await bootstrap(process.cwd(), async () => {
+      UI.empty()
+      let eventArgs: Record<string, unknown> | undefined
+      if (args.args) {
+        try {
+          const parsed = JSON.parse(args.args)
+          if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object")
+          eventArgs = parsed
+        } catch {
+          prompts.log.error("--args must be a JSON object, for example --args '{\"team\":\"ALT\"}'")
+          process.exitCode = 1
+          return
+        }
+      }
+      const clients = await MCP.clients()
+      if (!clients[args.server!]) {
+        prompts.log.error(`${args.server} is not connected. See: gizzi mcp list`)
+        process.exitCode = 1
+        return
+      }
+      const listener = new EventsListener({ clients: () => ({}), deliver: () => {}, file: await defaultEventsFile() })
+      const watch = await listener.add({ server: args.server!, event: args.event!, args: eventArgs, instruction: args.instruction })
+      prompts.log.success(`Watching ${watch.event} (${watch.server})`)
+      prompts.log.info(`id ${watch.id} · events enter this session as untrusted data`)
+      prompts.outro(`stop it: gizzi mcp events stop ${watch.id}`)
+    })
+  },
+})
+
+export const McpEventsStopCommand = cmd({
+  command: "stop <id>",
+  describe: "stop a watch",
+  builder: (yargs) => yargs.positional("id", { type: "string", demandOption: true, describe: "watch id from gizzi mcp events list" }),
+  async handler(args) {
+    UI.empty()
+    const file = await defaultEventsFile()
+    const watch = (await readWatches(file)).find((w) => w.id === args.id)
+    const listener = new EventsListener({ clients: () => ({}), deliver: () => {}, file })
+    if (!watch || !(await listener.stop(args.id!))) {
+      prompts.log.error(`No watch with id ${args.id}. See: gizzi mcp events list`)
+      process.exitCode = 1
+      return
+    }
+    prompts.log.success(`Stopped ${watch.id}. ${watch.event} (${watch.server}) no longer watches.`)
+  },
+})
+
+export const McpEventsTemplatesCommand = cmd({
+  command: "templates",
+  describe: "event templates from Allternit (official first, then community)",
+  async handler() {
+    UI.empty()
+    prompts.intro("MCP event templates")
+    const { cloudOrigin } = await import("@/runtime/providers/discovery/allternit-cloud")
+    const result = await fetchTemplates({ origin: cloudOrigin(), token: await allternitToken() })
+    if (result.status !== "ok") {
+      prompts.log.warn(result.message)
+      prompts.outro("You can still watch any event a server offers: gizzi mcp events list <server>")
+      return
+    }
+    if (result.templates.length === 0) {
+      prompts.log.warn("No templates yet")
+      prompts.outro("Done")
+      return
+    }
+    for (const line of templateLines(result.templates)) prompts.log.info(line)
+    prompts.outro(`${result.templates.length} template${result.templates.length === 1 ? "" : "s"}`)
   },
 })
