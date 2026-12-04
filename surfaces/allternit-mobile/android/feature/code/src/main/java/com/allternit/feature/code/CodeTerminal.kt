@@ -705,8 +705,11 @@ fun TerminalScreen(
                         else if (tid == null) slashNotice = "The shell isn't ready yet."
                         else slashScope.launch {
                             slashNotice = null
-                            slashNotice = when (startRuntimeInTerminal(backend, item.runtimeId, tid)) {
+                            slashNotice = when (val started = startRuntimeInTerminal(backend, item.runtimeId, tid)) {
                                 is com.allternit.core.api.ApiResult.Ok -> null
+                                is com.allternit.core.api.ApiResult.HttpError ->
+                                    if (started.status == 409 && started.code == "terminal_busy") "Finish or exit the program in this terminal first."
+                                    else "Couldn't start ${item.name}. Try again."
                                 else -> "Couldn't start ${item.name}. Try again."
                             }
                         }
