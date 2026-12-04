@@ -140,6 +140,34 @@ mod html {
         )
     }
 
+    /// A paragraph whose inner HTML is already escaped (Markdown output).
+    pub fn paragraph_html(inner: &str) -> String {
+        format!(r#"<tr><td style="padding:10px 0;font-family:{FONT};font-size:16px;line-height:24px;color:{INK};">{inner}</td></tr>"#)
+    }
+
+    /// [`bullets`] whose items are already escaped HTML (Markdown output).
+    pub fn bullets_html(items: &[String]) -> String {
+        let rows: String = items
+            .iter()
+            .map(|item| {
+                format!(
+                    r#"<tr><td width="18" valign="top" style="padding:4px 0;"><div style="width:8px;height:8px;margin-top:8px;background:{CORAL};border-radius:2px;"></div></td><td style="padding:4px 0;font-family:{FONT};font-size:16px;line-height:24px;color:{INK};">{item}</td></tr>"#
+                )
+            })
+            .collect();
+        format!(r#"<tr><td style="padding:6px 0;"><table role="presentation" cellpadding="0" cellspacing="0" border="0">{rows}</table></td></tr>"#)
+    }
+
+    /// The tips/newsletter footer line with the one-click unsubscribe link
+    /// (contract §6).
+    pub fn unsubscribe_footer(reason: &str, unsubscribe_url: &str) -> String {
+        format!(
+            r#"<tr><td style="padding:18px 0 4px;font-family:{FONT};font-size:12px;line-height:18px;color:{MUTED};">{} <a href="{}" style="color:{MUTED};">Unsubscribe</a></td></tr>"#,
+            escape(reason),
+            escape(unsubscribe_url)
+        )
+    }
+
     /// A beige card with rows of label/value.
     pub fn facts_card(title: &str, rows: &[(&str, String)]) -> String {
         let body: String = rows
@@ -562,6 +590,18 @@ fn one_line(value: &str) -> String {
 /// The RFC 5322 message handed to sendmail: multipart/alternative, plain
 /// text first, branded HTML second.
 pub fn render_message(recipient: &Recipient, email: &Email, now: chrono::DateTime<chrono::Utc>) -> String {
+    render_message_with_headers(recipient, email, &[], now)
+}
+
+/// [`render_message`] plus extra headers (e.g. `List-Unsubscribe`). Header
+/// names are ours; values are folded to one line so nothing can inject a
+/// header.
+pub fn render_message_with_headers(
+    recipient: &Recipient,
+    email: &Email,
+    extra_headers: &[(&str, String)],
+    now: chrono::DateTime<chrono::Utc>,
+) -> String {
     let from_address = std::env::var(ENV_FROM).unwrap_or_else(|_| DEFAULT_FROM_ADDRESS.to_string());
     let reply_to = std::env::var(ENV_REPLY_TO).unwrap_or_else(|_| DEFAULT_REPLY_TO.to_string());
     let domain = from_address.rsplit('@').next().unwrap_or("news.allternit.com").to_string();
@@ -573,6 +613,10 @@ pub fn render_message(recipient: &Recipient, email: &Email, now: chrono::DateTim
         format!("Subject: {}", encode_subject(&one_line(&email.subject))),
         format!("Date: {}", now.to_rfc2822()),
         format!("Message-ID: <{}@{}>", uuid::Uuid::new_v4().simple(), one_line(&domain)),
+    ]
+    .into_iter()
+    .chain(extra_headers.iter().map(|(name, value)| format!("{name}: {}", one_line(value))))
+    .chain([
         "MIME-Version: 1.0".to_string(),
         format!("Content-Type: multipart/alternative; boundary=\"{boundary}\""),
         String::new(),
@@ -588,7 +632,8 @@ pub fn render_message(recipient: &Recipient, email: &Email, now: chrono::DateTim
         base64_lines(&email.html),
         format!("--{boundary}--"),
         String::new(),
-    ]
+    ])
+    .collect::<Vec<_>>()
     .join("\r\n")
 }
 
@@ -615,12 +660,23 @@ fn base64_lines(text: &str) -> String {
 }
 
 async fn sendmail(recipient: &Recipient, email: &Email) -> Result<(), String> {
+    sendmail_with_headers(recipient, email, &[]).await
+}
+
+/// Hand one message to sendmail (`ALLTERNIT_SENDMAIL`, default
+/// `/usr/sbin/sendmail`) with extra headers. Does not claim or record
+/// anything: the caller owns the `customer_emails` row.
+pub async fn sendmail_with_headers(
+    recipient: &Recipient,
+    email: &Email,
+    extra_headers: &[(&str, String)],
+) -> Result<(), String> {
     if !recipient.email.contains('@') || recipient.email.contains(['\r', '\n', ' ', '<', '>']) {
         return Err(format!("not a sendable address: {:?}", recipient.email));
     }
     let program = std::env::var(ENV_SENDMAIL).unwrap_or_else(|_| DEFAULT_SENDMAIL.to_string());
     let from_address = std::env::var(ENV_FROM).unwrap_or_else(|_| DEFAULT_FROM_ADDRESS.to_string());
-    let message = render_message(recipient, email, chrono::Utc::now());
+    let message = render_message_with_headers(recipient, email, extra_headers, chrono::Utc::now());
     // -i: a lone "." line is not end of input; envelope recipient given
     // explicitly instead of trusting headers (-t).
     let mut child = tokio::process::Command::new(&program)
@@ -897,6 +953,402 @@ pub fn meeting_recap_email(recipient: &Recipient, recap: &MeetingRecap<'_>) -> E
     Email { subject: format!("Recap: {title}"), body, html }
 }
 
+// ---------------------------------------------------------------------------
+// Gift, recap, thank-you and newsletter emails (contract §6, §10).
+//
+// The segment job (services::activity_segments) and the admin broadcast only
+// queue rows; routes::admin_emails sends one when Eoj approves it, and only
+// when ALLTERNIT_CUSTOMER_EMAILS=1 AND ALLTERNIT_GIFT_EMAILS=1. Every one of
+// these carries the unsubscribe footer and the RFC 8058 headers
+// ([`list_unsubscribe_headers`]). Copy: Register 1 drafts from the answer
+// page (Emails tab) and contract §10; Eoj approves on the admin Emails page.
+// ---------------------------------------------------------------------------
+
+const ENV_GIFT_EMAILS: &str = "ALLTERNIT_GIFT_EMAILS";
+
+/// The second gate for gift / recap / broadcast / newsletter sends.
+pub fn gift_emails_enabled() -> bool {
+    matches!(std::env::var(ENV_GIFT_EMAILS).as_deref(), Ok("1") | Ok("true"))
+}
+
+/// `Err(reason)` unless both send gates are on (contract §6: the reason is
+/// the 409 body).
+pub fn gift_send_gates() -> Result<(), String> {
+    let mut missing = Vec::new();
+    if !enabled() {
+        missing.push("ALLTERNIT_CUSTOMER_EMAILS=1");
+    }
+    if !gift_emails_enabled() {
+        missing.push("ALLTERNIT_GIFT_EMAILS=1");
+    }
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("Sending is off: set {} on cloud-api to send these emails.", missing.join(" and ")))
+    }
+}
+
+/// Deep link to bot templates (contract §5); several ids comma-separated.
+pub fn template_link(ids: &[&str]) -> String {
+    format!("https://ai.allternit.com/?allternit_template={}", ids.join(","))
+}
+
+/// Deep link to a connector's connect step (contract §5).
+pub fn connect_link(connector_id: &str) -> String {
+    format!("https://ai.allternit.com/?allternit_connect={connector_id}")
+}
+
+/// `List-Unsubscribe` + `List-Unsubscribe-Post` (RFC 8058 one-click) for
+/// the footer link.
+pub fn list_unsubscribe_headers(unsubscribe_url: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("List-Unsubscribe", format!("<{unsubscribe_url}>")),
+        ("List-Unsubscribe-Post", "List-Unsubscribe=One-Click".to_string()),
+    ]
+}
+
+const TIPS_REASON: &str = "You get this because you use Allternit and tips by email are on.";
+const NEWSLETTER_REASON: &str = "You get this because you asked for the monthly Allternit update.";
+
+fn text_footer(reason: &str, unsubscribe_url: &str) -> String {
+    format!("\n\n--\n{reason}\nUnsubscribe: {unsubscribe_url}\n")
+}
+
+/// One gift email from its parts: heading, intro, bullets, button.
+#[allow(clippy::too_many_arguments)]
+fn gift_email(
+    recipient: &Recipient,
+    subject: &str,
+    head: &str,
+    intro: &str,
+    bullets: &[&str],
+    facts: Option<(&str, &[(&str, String)])>,
+    button: (&str, &str),
+    unsubscribe_url: &str,
+) -> Email {
+    let mut body = format!("{}\n\n{intro}\n", greeting(recipient));
+    if !bullets.is_empty() {
+        body.push('\n');
+        for item in bullets {
+            body.push_str(&format!("- {item}\n"));
+        }
+    }
+    if let Some((title, rows)) = facts {
+        body.push_str(&format!("\n{title}\n"));
+        for (label, value) in rows {
+            body.push_str(&format!("{label}: {value}\n"));
+        }
+    }
+    body.push_str(&format!("\n{}: {}\n\nQuestions? Reply to this email.\n\n— Allternit", button.0, button.1));
+    body.push_str(&text_footer(TIPS_REASON, unsubscribe_url));
+
+    let mut rows = vec![html::heading(head), html::paragraph(&greeting(recipient)), html::paragraph(intro)];
+    if !bullets.is_empty() {
+        rows.push(html::bullets(bullets));
+    }
+    if let Some((title, facts)) = facts {
+        rows.push(html::facts_card(title, facts));
+    }
+    rows.push(html::button(button.0, button.1));
+    rows.push(html::unsubscribe_footer(TIPS_REASON, unsubscribe_url));
+    Email { subject: subject.to_string(), body, html: html::layout(intro, &rows) }
+}
+
+/// `gift_first_bot` (segment `no_first_chat_48h`): Inbox Triage, set up.
+pub fn gift_first_bot_email(recipient: &Recipient, unsubscribe_url: &str) -> Email {
+    gift_email(
+        recipient,
+        "Your first bot is ready",
+        "Inbox Triage is set up for you",
+        "You signed up a few days ago but have not started yet. We set up Inbox Triage, one of our starter bots. Connect your email and it sorts what needs you from what can wait.",
+        &["Flags mail that needs a reply today", "Drafts replies for you to approve", "Never sends without your OK"],
+        None,
+        ("Start Inbox Triage", &template_link(&["inbox-triage"])),
+        unsubscribe_url,
+    )
+}
+
+/// `gift_code_reviewer` (segment `heavy_coder`): Code Reviewer + Code Health
+/// Engineer. `sessions_7d` = code sessions in the last 7 days.
+pub fn gift_code_reviewer_email(recipient: &Recipient, sessions_7d: i64, unsubscribe_url: &str) -> Email {
+    let intro = format!(
+        "You ran {sessions_7d} code sessions this week. Code Reviewer reads each change before you merge it. Code Health Engineer looks for slow tests and old dependencies once a week."
+    );
+    gift_email(
+        recipient,
+        "A code reviewer for your repo",
+        "You code a lot here. Add a reviewer.",
+        &intro,
+        &["Works in Desktop and in Gizzi Code", "Comments on the pull request, you decide"],
+        None,
+        ("Add both bots", &template_link(&["code-reviewer", "code-health-engineer"])),
+        unsubscribe_url,
+    )
+}
+
+/// `gift_connect_inbox` (segment `sales_bot_no_inbox`): one-step Gmail connect.
+pub fn gift_connect_inbox_email(recipient: &Recipient, unsubscribe_url: &str) -> Email {
+    gift_email(
+        recipient,
+        "Lead Qualifier is waiting for leads",
+        "Connect one inbox and Lead Qualifier starts",
+        "You made a Lead Qualifier bot, but it has nothing to read yet. Connect Gmail or Outlook and it sorts new leads by fit each morning.",
+        &["Takes about one minute", "You can disconnect at any time"],
+        None,
+        ("Connect an inbox", &connect_link("gmail")),
+        unsubscribe_url,
+    )
+}
+
+/// `gift_idle_computer` (segment `idle_computer_7d`): three ready jobs.
+pub fn gift_idle_computer_email(recipient: &Recipient, unsubscribe_url: &str) -> Email {
+    gift_email(
+        recipient,
+        "Your cloud computer was idle this week",
+        "3 jobs your computer can run tonight",
+        "Your plan includes a cloud computer, and it was idle for 7 days. Pick one job and it runs while you sleep.",
+        &[
+            "Site Monitor: checks your website every hour",
+            "Research Analyst: a morning brief on a topic you pick",
+            "Bookkeeper: sorts this month's receipts",
+        ],
+        None,
+        ("Pick a job", &template_link(&["site-monitor", "research-analyst", "bookkeeper"])),
+        unsubscribe_url,
+    )
+}
+
+/// Totals for one ISO week (`weekly_recap`). Counts only, never content.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WeeklyRecap {
+    pub bot_runs: i64,
+    pub approvals: i64,
+    pub computer_tasks: i64,
+}
+
+/// `weekly_recap` (segment `weekly_recap`); `week` e.g. `2026-W49`.
+pub fn weekly_recap_email(recipient: &Recipient, week: &str, recap: WeeklyRecap, unsubscribe_url: &str) -> Email {
+    let facts = [
+        ("Bot runs", recap.bot_runs.to_string()),
+        ("Approvals you gave", recap.approvals.to_string()),
+        ("Computer tasks", recap.computer_tasks.to_string()),
+    ];
+    gift_email(
+        recipient,
+        "Your week with Allternit",
+        "What your bots did this week",
+        "A short count of the work your bots finished. No message content, only totals.",
+        &[],
+        Some((week, &facts[..])),
+        ("See this week", "https://ai.allternit.com"),
+        unsubscribe_url,
+    )
+}
+
+/// `thanks_survey` (contract §10): thanks, the survey link, the newsletter
+/// opt-in link.
+pub fn thanks_survey_email(recipient: &Recipient, survey_url: &str, newsletter_url: &str, unsubscribe_url: &str) -> Email {
+    let thanks = "Thank you for signing up for Allternit. It helps us a lot.";
+    let survey = "Tell us how it's going: 5 questions, about 2 minutes.";
+    let newsletter = "Want a short monthly update on what's new?";
+    let body = format!(
+        "{}\n\n{thanks}\n\n{survey}\nTake the survey: {survey_url}\n\n{newsletter}\nSend me the monthly update: {newsletter_url}\n\nQuestions? Reply to this email.\n\n— Allternit{}",
+        greeting(recipient),
+        text_footer(TIPS_REASON, unsubscribe_url)
+    );
+    let html = html::layout(
+        thanks,
+        &[
+            html::heading("Thanks for signing up"),
+            html::paragraph(&greeting(recipient)),
+            html::paragraph(thanks),
+            html::paragraph(survey),
+            html::button("Take the survey", survey_url),
+            html::paragraph(newsletter),
+            html::button("Send me the monthly update", newsletter_url),
+            html::unsubscribe_footer(TIPS_REASON, unsubscribe_url),
+        ],
+    );
+    Email { subject: "Thanks for signing up for Allternit".to_string(), body, html }
+}
+
+/// `newsletter`: one issue, body from `newsletter_issues.body_md`.
+pub fn newsletter_email(recipient: &Recipient, subject: &str, body_md: &str, unsubscribe_url: &str) -> Email {
+    let blocks = markdown::blocks(body_md);
+    let mut rows = vec![html::paragraph(&greeting(recipient))];
+    rows.extend(blocks.iter().map(markdown::Block::html_row));
+    rows.push(html::unsubscribe_footer(NEWSLETTER_REASON, unsubscribe_url));
+    let text: Vec<String> = blocks.iter().map(markdown::Block::text).collect();
+    let body = format!(
+        "{}\n\n{}\n\n— Allternit{}",
+        greeting(recipient),
+        text.join("\n\n"),
+        text_footer(NEWSLETTER_REASON, unsubscribe_url)
+    );
+    let preheader = blocks.first().map(markdown::Block::text).unwrap_or_default();
+    Email { subject: subject.to_string(), body, html: html::layout(&preheader, &rows) }
+}
+
+/// A small, safe Markdown subset for newsletter issues: paragraphs (blank
+/// line between), `#`/`##` headings, `- ` / `* ` bullet lists, `**bold**`
+/// and `[text](https://…)` links (http, https and mailto only). Everything
+/// else is escaped and shown as text; there is no raw HTML.
+pub mod markdown {
+    use super::{escape, html};
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum Block {
+        Heading(String),
+        Paragraph(String),
+        Bullets(Vec<String>),
+    }
+
+    impl Block {
+        pub fn html_row(&self) -> String {
+            match self {
+                Block::Heading(text) => html::heading(&strip_inline(text)),
+                Block::Paragraph(text) => html::paragraph_html(&inline_html(text)),
+                Block::Bullets(items) => html::bullets_html(&items.iter().map(|i| inline_html(i)).collect::<Vec<_>>()),
+            }
+        }
+
+        pub fn text(&self) -> String {
+            match self {
+                Block::Heading(text) | Block::Paragraph(text) => inline_text(text),
+                Block::Bullets(items) => items.iter().map(|i| format!("- {}", inline_text(i))).collect::<Vec<_>>().join("\n"),
+            }
+        }
+    }
+
+    fn bullet(line: &str) -> Option<&str> {
+        line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
+    }
+
+    pub fn blocks(md: &str) -> Vec<Block> {
+        let mut out = Vec::new();
+        let mut para: Vec<&str> = Vec::new();
+        let mut list: Vec<String> = Vec::new();
+        let flush = |out: &mut Vec<Block>, para: &mut Vec<&str>, list: &mut Vec<String>| {
+            if !para.is_empty() {
+                out.push(Block::Paragraph(para.join(" ")));
+                para.clear();
+            }
+            if !list.is_empty() {
+                out.push(Block::Bullets(std::mem::take(list)));
+            }
+        };
+        for raw in md.lines() {
+            let line = raw.trim();
+            if line.is_empty() {
+                flush(&mut out, &mut para, &mut list);
+            } else if let Some(heading) = line.strip_prefix("## ").or_else(|| line.strip_prefix("# ")) {
+                flush(&mut out, &mut para, &mut list);
+                out.push(Block::Heading(heading.trim().to_string()));
+            } else if let Some(item) = bullet(line) {
+                if !para.is_empty() {
+                    out.push(Block::Paragraph(para.join(" ")));
+                    para.clear();
+                }
+                list.push(item.trim().to_string());
+            } else {
+                if !list.is_empty() {
+                    out.push(Block::Bullets(std::mem::take(&mut list)));
+                }
+                para.push(line);
+            }
+        }
+        flush(&mut out, &mut para, &mut list);
+        out
+    }
+
+    enum Piece<'a> {
+        Text(&'a str),
+        Bold(&'a str),
+        Link(&'a str, &'a str),
+    }
+
+    fn safe_href(href: &str) -> bool {
+        let lower = href.to_ascii_lowercase();
+        (lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:"))
+            && !href.chars().any(|c| c.is_whitespace() || c.is_control())
+    }
+
+    /// Splits a line into text, `**bold**` and `[text](href)` pieces. A
+    /// marker without its closing half, or a link with an unsafe href, stays
+    /// plain text.
+    fn pieces(line: &str) -> Vec<Piece<'_>> {
+        let mut out = Vec::new();
+        let mut text_start = 0usize;
+        let mut i = 0usize;
+        let bytes = line.as_bytes();
+        while i < bytes.len() {
+            if line[i..].starts_with("**") {
+                if let Some(end) = line[i + 2..].find("**") {
+                    let inner = &line[i + 2..i + 2 + end];
+                    if !inner.is_empty() {
+                        if text_start < i {
+                            out.push(Piece::Text(&line[text_start..i]));
+                        }
+                        out.push(Piece::Bold(inner));
+                        i += 2 + end + 2;
+                        text_start = i;
+                        continue;
+                    }
+                }
+            } else if bytes[i] == b'[' {
+                if let Some(close) = line[i + 1..].find("](") {
+                    let label = &line[i + 1..i + 1 + close];
+                    let after = i + 1 + close + 2;
+                    if let Some(end) = line[after..].find(')') {
+                        let href = &line[after..after + end];
+                        if !label.is_empty() && safe_href(href) {
+                            if text_start < i {
+                                out.push(Piece::Text(&line[text_start..i]));
+                            }
+                            out.push(Piece::Link(label, href));
+                            i = after + end + 1;
+                            text_start = i;
+                            continue;
+                        }
+                    }
+                }
+            }
+            i += line[i..].chars().next().map_or(1, char::len_utf8);
+        }
+        if text_start < line.len() {
+            out.push(Piece::Text(&line[text_start..]));
+        }
+        out
+    }
+
+    pub fn inline_html(line: &str) -> String {
+        pieces(line)
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Text(t) => escape(t),
+                Piece::Bold(t) => format!("<strong>{}</strong>", escape(t)),
+                Piece::Link(label, href) => {
+                    format!(r#"<a href="{}" style="color:{};">{}</a>"#, escape(href), super::INK, escape(label))
+                }
+            })
+            .collect()
+    }
+
+    pub fn inline_text(line: &str) -> String {
+        pieces(line)
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Text(t) | Piece::Bold(t) => t.to_string(),
+                Piece::Link(label, href) => format!("{label} ({href})"),
+            })
+            .collect()
+    }
+
+    fn strip_inline(line: &str) -> String {
+        inline_text(line)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1001,5 +1453,44 @@ mod tests {
             recipient_from_clerk_user(&user),
             Some(Recipient { email: "main@example.com".into(), first_name: Some("Sam".into()) })
         );
+    }
+
+    #[test]
+    fn newsletter_markdown_renders_the_safe_subset_and_escapes_the_rest() {
+        let md = "## What's new\n\nWe shipped **voice** for <b>everyone</b>. See [the docs](https://docs.allternit.com/voice).\n\n\
+                  - Faster bots\n- [bad](javascript:alert(1)) link\n\n<script>alert(1)</script> & **unclosed";
+        let email = newsletter_email(&eoj(), "December update", md, "https://api.allternit.com/api/v1/email/unsubscribe?t=x.y");
+        assert!(email.html.contains("<strong>voice</strong>"));
+        assert!(email.html.contains(r#"<a href="https://docs.allternit.com/voice""#));
+        assert!(email.html.contains("&lt;b&gt;everyone&lt;/b&gt;"));
+        assert!(email.html.contains("&lt;script&gt;alert(1)&lt;/script&gt; &amp; **unclosed"));
+        assert!(!email.html.contains(r#"href="javascript"#), "unsafe link schemes stay text");
+        assert!(email.html.contains("What&#39;s new"), "headings are escaped too");
+        assert!(email.html.contains("Faster bots"));
+        assert!(email.body.contains("See the docs (https://docs.allternit.com/voice)."));
+        assert!(email.body.contains("- Faster bots"));
+        assert!(email.body.contains("Unsubscribe: https://api.allternit.com/api/v1/email/unsubscribe?t=x.y"));
+        assert!(email.html.contains("Unsubscribe</a>"));
+    }
+
+    #[test]
+    fn gift_emails_carry_their_deep_link_and_the_unsubscribe_footer() {
+        let unsub = "https://api.allternit.com/api/v1/email/unsubscribe?t=a.b";
+        for (email, link) in [
+            (gift_first_bot_email(&eoj(), unsub), "?allternit_template=inbox-triage"),
+            (gift_code_reviewer_email(&eoj(), 14, unsub), "?allternit_template=code-reviewer,code-health-engineer"),
+            (gift_connect_inbox_email(&eoj(), unsub), "?allternit_connect=gmail"),
+            (gift_idle_computer_email(&eoj(), unsub), "?allternit_template=site-monitor,research-analyst,bookkeeper"),
+            (weekly_recap_email(&eoj(), "2026-W48", WeeklyRecap { bot_runs: 42, approvals: 9, computer_tasks: 3 }, unsub), "https://ai.allternit.com"),
+        ] {
+            assert!(email.html.contains(link), "{}: {link}", email.subject);
+            assert!(email.body.contains(link), "{}: text has the link", email.subject);
+            assert!(email.html.contains(unsub) && email.body.contains(unsub), "{}: unsubscribe", email.subject);
+        }
+        assert!(gift_code_reviewer_email(&eoj(), 14, unsub).body.contains("You ran 14 code sessions this week."));
+        let headers = list_unsubscribe_headers(unsub);
+        let message = render_message_with_headers(&eoj(), &gift_first_bot_email(&eoj(), unsub), &headers, chrono::Utc::now());
+        assert!(message.contains(&format!("List-Unsubscribe: <{unsub}>\r\n")));
+        assert!(message.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n"));
     }
 }

@@ -109,6 +109,10 @@ pub mod claude_link;
 pub mod oauth_server;
 /// Signed-in person's OAuth grants (list, cap, revoke) and the admin review of apps.
 pub mod oauth_grants;
+/// Product activity, usage prefs, email unsubscribe and the admin activity views (migration 176).
+pub mod product_activity;
+pub mod admin_emails;
+pub mod survey_pages;
 pub mod mcp_events;
 pub mod mcp_event_callbacks;
 pub mod allternit_events;
