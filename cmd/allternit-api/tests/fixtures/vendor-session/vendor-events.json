@@ -502,7 +502,7 @@
           "kind": "notice",
           "level": "warn",
           "code": "rate_limited",
-          "text": "Usage limit reached. The lane tries again at 16:00.",
+          "text": "Usage limit reached. Allternit tries again automatically.",
           "retryAt": "2026-12-04T16:00:00Z",
           "action": null
         },

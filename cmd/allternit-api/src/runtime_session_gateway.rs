@@ -949,10 +949,34 @@ pub async fn send<R: ThreadRuntime + 'static>(
         let result = crate::gateway_runner::run_turn(&db, tx.as_ref(), &rt, &session, &text, opts).await;
         if let Err(e) = &result {
             warn!(runtime_session = %id, code = %e.code, "vendor turn failed");
+            whatsapp_fallback_after_failure(&db, &owner, &id, &e.code, &text).await;
         }
         finish_turn(&db, &owner, &id, result);
     });
     Ok((live, user_message_id))
+}
+
+/// The lane could not be reached (LANE_BLOCKED, AUTH_REQUIRED, GATEWAY_OFFLINE)
+/// and the catalog flag `gateway.whatsappFallback` is true: send the message
+/// once over the WhatsApp channel and put a notice on the card's thread. With
+/// the flag false (or any other error) nothing happens and the card behaves as
+/// before.
+async fn whatsapp_fallback_after_failure(db: &DbHandle, owner: &str, id: &str, code: &str, text: &str) {
+    let Ok(record) = get_one(db, owner, id) else { return };
+    let bot = str_of(&record, "/gateway/vendorBotId").unwrap_or_default().to_string();
+    let thread = str_of(&record, "/gateway/threadId").unwrap_or_default().to_string();
+    // The code as the card sees it: a binding that is not ready maps to its own code.
+    let code = if code == "BINDING_NOT_READY" { binding_code(&exec_state_of(db, owner, &bot).unwrap_or_default()).to_string() } else { code.to_string() };
+    let gateway = crate::cli_catalog::runtime_registry()
+        .get(record["runtimeId"].as_str().unwrap_or_default())
+        .and_then(|entry| entry.extra.get("gateway").cloned())
+        .unwrap_or(Value::Null);
+    let starter = crate::mcp_vendor_bots::registered_channel_starter();
+    let vendor = name_of(&record);
+    let Some(event) = crate::runtime_session_gateway_items::whatsapp_on_lane_failure(starter.as_deref(), &gateway, &code, owner, &bot, &json!({}), text, &vendor).await else { return };
+    if !bot.is_empty() && !thread.is_empty() {
+        crate::gateway_runner::led(db, &bot, &thread, record["sessionId"].as_str(), "lane.fallback", ("system", "gateway"), event, None);
+    }
 }
 
 /// A vendor turn ended: back to idle (or `needs_approval` while an approval

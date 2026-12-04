@@ -338,6 +338,11 @@ pub fn register_channel_starter(starter: Arc<dyn ChannelStarter>) {
     let _ = CHANNEL_STARTER.set(starter);
 }
 
+/// The channel starter registered at boot, if any.
+pub fn registered_channel_starter() -> Option<Arc<dyn ChannelStarter>> {
+    CHANNEL_STARTER.get().cloned()
+}
+
 pub struct LiveActions<R: ThreadRuntime + 'static> {
     pub state: Arc<AppState>,
     pub rt: R,
