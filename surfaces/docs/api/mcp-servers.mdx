@@ -317,6 +317,16 @@ Disconnect an app with `DELETE /api/v1/mcp/approvals/:id` for each of its rows.
 
 The Server Card at `https://mcp.allternit.com/.well-known/mcp` lists the server name, description, the three remote URLs and the OAuth protected-resource metadata.
 
+## Coding CLIs from outside apps (mcp.allternit.com/mcp/runtimes)
+
+`https://mcp.allternit.com/mcp/runtimes` is the runtimes server: the user's coding CLIs (Claude Code, Codex, Kimi and others) and the runtime card (`ui://allternit/runtime-card.v1.html`), for Claude, ChatGPT and other outside MCP clients.
+
+- **Token.** `aud` = `https://mcp.allternit.com/mcp/runtimes` with the scope `runtimes:act`, or a Clerk `profile` token whose app the user approved for the target `runtimes`. Other tokens get `401`/`403` with an RFC 9728 challenge pointing at `https://mcp.allternit.com/.well-known/oauth-protected-resource/mcp/runtimes`.
+- **Where it runs.** cloud-api checks the token, then relays the call to the user's computer (`/webhooks/mcp-edge/runtimes`, signed relay). The tools run there as the verified user.
+- **Starting a CLI needs approval.** The caller is always an outside app, so `start_runtime_session` for a new session adds an item to Ready for you and answers a pending card. Nothing starts until the user approves it. Continuing a session the user already has needs no approval.
+- **No computer.** When no computer is reachable, `tools/call` still answers a result: the card in its `connect` state with `connect.reason` = `no_computer` and the action `connect_computer`. `initialize` also works without a computer. Listing tools and reading the card need the computer.
+- **No events.** `events/*` answers "method not found" on this server.
+
 ## Error codes
 
 JSON-RPC errors are returned with standard JSON-RPC error codes:
