@@ -26,6 +26,16 @@
 //! or when the thread closes ([`revoke_for_thread`], called by the thread
 //! close-out hook on resolve / archive / pause). Revoking also clears the
 //! session-scoped allow rules gizzi keeps for a `task` reply.
+//!
+//! **Computer actions (plan D9, Agents wall B3).** "For this task" on a
+//! computer approval card (`POST /api/aci/handoff/:id/approve {scope:"task"}`)
+//! writes a grant scoped to one run on one computer ([`create_for_run`],
+//! V322 `run_id` / `computer_id`). It names one server-computed
+//! [`ComputerClass`] (member + op + app or domain). It ends at run end, Stop,
+//! Stop all, a breaker trip, Revoke or [`COMPUTER_TTL_HOURS`]
+//! ([`live_computer_grant`], [`revoke_for_run`]). It never covers delete,
+//! payment or sign classes, and never an irreversible, watch-mode, monitor or
+//! credential confirmation ([`computer_grant_may_cover`]).
 
 use std::sync::Arc;
 
@@ -49,6 +59,9 @@ pub const TTL_DAYS: i64 = 7;
 
 /// Never covered by a grant: asked every time.
 pub const NEVER_GRANTED: [&str; 3] = ["payment", "sign", "delete"];
+
+/// A computer-action grant lasts at most this long, even if its run goes on.
+pub const COMPUTER_TTL_HOURS: i64 = 8;
 
 /// Actions the owner can grant in their own words.
 pub const WORD_ACTIONS: [&str; 5] = ["send", "upload", "submit", "booking", "call"];
@@ -74,6 +87,10 @@ pub struct Grant {
     pub created_at: String,
     pub expires_at: String,
     pub revoked_at: Option<String>,
+    /// Set on a computer-action grant: the one run it covers (V322).
+    pub run_id: Option<String>,
+    /// Set on a computer-action grant: the one computer it covers (V322).
+    pub computer_id: Option<String>,
 }
 
 impl Grant {
@@ -82,6 +99,7 @@ impl Grant {
             "id": self.id, "botId": self.bot_id, "threadId": self.thread_id, "actions": self.actions,
             "source": self.source, "sourceRef": self.source_ref, "createdAt": self.created_at,
             "expiresAt": self.expires_at, "revokedAt": self.revoked_at,
+            "runId": self.run_id, "computerId": self.computer_id,
         })
     }
 }
@@ -138,10 +156,12 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Grant> {
         created_at: r.get(7)?,
         expires_at: r.get(8)?,
         revoked_at: r.get(9)?,
+        run_id: r.get(10)?,
+        computer_id: r.get(11)?,
     })
 }
 
-const COLS: &str = "id, owner, bot_id, thread_id, actions_json, source, source_ref, created_at, expires_at, revoked_at";
+const COLS: &str = "id, owner, bot_id, thread_id, actions_json, source, source_ref, created_at, expires_at, revoked_at, run_id, computer_id";
 
 // ---------------------------------------------------------------- store
 
@@ -188,6 +208,8 @@ pub fn create(db: &DbHandle, owner: &str, bot_id: &str, thread_id: &str, actions
         created_at: at.clone(),
         expires_at: (chrono::Utc::now() + chrono::Duration::days(TTL_DAYS)).to_rfc3339(),
         revoked_at: None,
+        run_id: None,
+        computer_id: None,
     };
     conn.execute(
         "INSERT INTO task_grants (id, owner, bot_id, thread_id, actions_json, source, source_ref, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
@@ -323,6 +345,198 @@ fn clear_runtime_rules(db: &DbHandle, thread_id: &str) {
             let _ = client.post(format!("{base}/permission/task/{s}/clear")).timeout(std::time::Duration::from_secs(5)).send().await;
         }
     });
+}
+
+// ---------------------------------------------------------------- computer actions (plan D9)
+
+/// The class a computer action falls under, computed by the server from the
+/// call and what is on screen: member + op + the app (bundle id, else name)
+/// or the page's domain. `key` = `computer.<member>.<op>@<app or domain>`.
+/// `never` is `delete` | `payment` | `sign` when no grant may cover it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputerClass {
+    pub key: String,
+    pub member: String,
+    pub op: String,
+    /// The app or domain the class is scoped to (lower case).
+    pub scope: String,
+    /// What a person reads: the app name, else the domain.
+    pub place: String,
+    pub never: Option<&'static str>,
+}
+
+/// Words in a step label (read from the screen) that make a class one a
+/// grant may never cover. Screen text can only make a class stricter.
+fn never_word(label: &str) -> Option<&'static str> {
+    let words: Vec<String> = label.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    for (i, w) in words.iter().enumerate() {
+        match w.as_str() {
+            "delete" | "deleted" | "remove" | "trash" | "erase" | "destroy" => return Some("delete"),
+            "pay" | "payment" | "purchase" | "buy" | "checkout" | "order" | "transfer" => return Some("payment"),
+            "signature" | "esign" | "docusign" => return Some("sign"),
+            // "Sign" alone (sign a document), not "sign in / up / out".
+            "sign" if !matches!(words.get(i + 1).map(String::as_str), Some("in" | "up" | "out" | "into")) => return Some("sign"),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The class of one computer action. `None` when the app or page in front
+/// couldn't be observed: a class with no place can't be scoped, so it is
+/// never granted. `irreversible` is the safety layer's class for the step;
+/// `label` its `describe_step` line.
+pub fn computer_class(
+    member: &str,
+    input: &Value,
+    ctx: &crate::computer_safety::Context,
+    irreversible: Option<crate::computer_safety::Irreversible>,
+    label: &str,
+) -> Option<ComputerClass> {
+    use crate::computer_safety::Irreversible as I;
+    let scope_raw = ctx.host.clone().or_else(|| ctx.bundle_id.clone()).or_else(|| ctx.app.clone())?;
+    let scope: String = scope_raw.trim().to_lowercase().chars().filter(|c| !c.is_whitespace()).take(120).collect();
+    if scope.is_empty() {
+        return None;
+    }
+    let op = match member {
+        "act" => input.get("op").and_then(Value::as_str).unwrap_or("click"),
+        "run_batch" => "batch",
+        _ => "",
+    }
+    .trim()
+    .to_lowercase();
+    let op: String = op.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(40).collect();
+    let never = match irreversible {
+        Some(I::Delete) => Some("delete"),
+        Some(I::Pay | I::Purchase | I::Transfer) => Some("payment"),
+        _ => None,
+    }
+    .or_else(|| [member, op.as_str()].into_iter().find(|a| never_granted(a)).map(|a| match grant_action(a).as_str() {
+        "payment" => "payment",
+        "sign" => "sign",
+        _ => "delete",
+    }))
+    .or_else(|| never_word(label));
+    let place = ctx.app.clone().filter(|a| !a.trim().is_empty()).or_else(|| ctx.host.clone()).unwrap_or_else(|| scope.clone());
+    Some(ComputerClass { key: format!("computer.{member}.{op}@{scope}"), member: member.to_string(), op, scope, place, never })
+}
+
+/// Whether a live grant may lift this confirmation at all. Never for a
+/// credential fill, an irreversible step, watch mode, the safety monitor
+/// (all three make `safety.verdict` a Confirm), or a never-granted class.
+pub fn computer_grant_may_cover(member: &str, safety: &crate::computer_safety::Assessment, class: Option<&ComputerClass>) -> bool {
+    member != "use_credential"
+        && safety.irreversible.is_none()
+        && safety.watch.is_none()
+        && !safety.monitor.as_ref().is_some_and(|m| matches!(m.verdict.as_str(), "confirm" | "pause" | "unsure" | "failed"))
+        && !matches!(safety.verdict, crate::computer_safety::Verdict::Confirm(_) | crate::computer_safety::Verdict::Pause(_) | crate::computer_safety::Verdict::Deny(_))
+        && class.is_some_and(|c| c.never.is_none())
+}
+
+/// RFC 3339 with milliseconds and `Z`: the shape `computer_agents` and the
+/// breaker log use, so the run checks below compare as text.
+fn run_now() -> String {
+    crate::computer_agents::now()
+}
+
+/// "For this task" on a computer approval: grant `class` for `run_id` on
+/// `computer_id`. The caller checked the person's session. Errors for a
+/// never-granted class or an empty run. The bot / thread come from the
+/// run's row when it has one (so the thread's grant chip can Revoke it).
+pub fn create_for_run(db: &DbHandle, owner: &str, run_id: &str, computer_id: &str, class: &str, never: Option<&str>, source_ref: &str) -> Result<Grant, String> {
+    if never.is_some() || NEVER_GRANTED.iter().any(|n| class.starts_with(&format!("computer.{n}"))) {
+        return Err("Nothing to allow: payments, signatures and deletions always ask.".into());
+    }
+    if run_id.trim().is_empty() || computer_id.trim().is_empty() || class.trim().is_empty() {
+        return Err("A computer grant needs a run, a computer and an action class.".into());
+    }
+    let conn = db.connect().map_err(|e| e.to_string())?;
+    let (bot_id, thread_id): (Option<String>, Option<String>) = conn
+        .query_row("SELECT bot_id, thread_id FROM computer_agent_runs WHERE run_id = ?1 AND owner = ?2", params![run_id, owner], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .unwrap_or((None, None));
+    let at = run_now();
+    let g = Grant {
+        id: crate::agent_gateway_routes::id("tgr"),
+        owner: owner.into(),
+        bot_id: bot_id.unwrap_or_default(),
+        thread_id: thread_id.unwrap_or_default(),
+        actions: vec![class.to_string()],
+        source: "card".into(),
+        source_ref: source_ref.into(),
+        created_at: at,
+        expires_at: (chrono::Utc::now() + chrono::Duration::hours(COMPUTER_TTL_HOURS)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        revoked_at: None,
+        run_id: Some(run_id.to_string()),
+        computer_id: Some(computer_id.to_string()),
+    };
+    conn.execute(
+        "INSERT INTO task_grants (id, owner, bot_id, thread_id, actions_json, source, source_ref, created_at, expires_at, run_id, computer_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![g.id, g.owner, g.bot_id, g.thread_id, json!(g.actions).to_string(), g.source, g.source_ref, g.created_at, g.expires_at, g.run_id, g.computer_id],
+    )
+    .map_err(|e| e.to_string())?;
+    drop(conn);
+    // A person pressed it (the approve route checked their session): approved at once.
+    crate::authority::adapters::task_grant::link_logged(db, &g, true);
+    Ok(g)
+}
+
+/// The id of a live grant covering `class` for `run_id` on `computer_id`.
+/// Live means: not revoked, not expired, the run's row is the owner's and
+/// still running (`working` or `needs_you`; not paused, stopped or ended),
+/// and no stop, stop-all or breaker trip has touched the run since the grant
+/// was made (`computer_breaker_events`). Never for a never-granted class.
+pub fn live_computer_grant(db: &DbHandle, owner: &str, run_id: &str, computer_id: &str, class: &str) -> Option<String> {
+    if run_id.is_empty() || computer_id.is_empty() || NEVER_GRANTED.iter().any(|n| class.starts_with(&format!("computer.{n}"))) {
+        return None;
+    }
+    let conn = db.connect().ok()?;
+    let run_live: bool = conn
+        .query_row(
+            "SELECT COUNT(*) FROM computer_agent_runs WHERE run_id = ?1 AND owner = ?2 AND ended_at IS NULL AND status IN ('working', 'needs_you')",
+            params![run_id, owner],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()?
+        > 0;
+    if !run_live {
+        return None;
+    }
+    let found = {
+        let mut q = conn
+            .prepare(&format!(
+                "SELECT {COLS} FROM task_grants g WHERE owner = ?1 AND run_id = ?2 AND computer_id = ?3 AND revoked_at IS NULL AND expires_at > ?4
+                 AND NOT EXISTS (
+                     SELECT 1 FROM computer_breaker_events e
+                     WHERE e.owner = ?1 AND e.kind IN ('stop', 'stop_all', 'trip') AND e.created_at >= g.created_at
+                       AND EXISTS (SELECT 1 FROM json_each(e.run_ids_json) j WHERE j.value = ?2))
+                 ORDER BY created_at DESC"
+            ))
+            .ok()?;
+        let rows: Vec<Grant> = q.query_map(params![owner, run_id, computer_id, run_now()], row).ok()?.flatten().collect();
+        rows.into_iter().find(|g| g.actions.iter().any(|a| a == class))
+    };
+    drop(conn);
+    found.filter(|g| crate::authority::adapters::task_grant::admit(db, g, class)).map(|g| g.id)
+}
+
+/// Revoke every live computer grant of `run_id` (Stop, Stop all; called from
+/// `computer_agents::revoke_run_grants`). Returns how many were revoked.
+pub fn revoke_for_run(db: &DbHandle, owner: &str, run_id: &str) -> usize {
+    let Ok(conn) = db.connect() else { return 0 };
+    let at = run_now();
+    let ending: Vec<String> = conn
+        .prepare("SELECT id FROM task_grants WHERE owner = ?1 AND run_id = ?2 AND revoked_at IS NULL")
+        .and_then(|mut q| q.query_map(params![owner, run_id], |r| r.get::<_, String>(0)).map(|r| r.flatten().collect()))
+        .unwrap_or_default();
+    let n = conn.execute("UPDATE task_grants SET revoked_at = ?1 WHERE owner = ?2 AND run_id = ?3 AND revoked_at IS NULL", params![at, owner, run_id]).unwrap_or(0);
+    drop(conn);
+    for id in &ending {
+        crate::authority::adapters::task_grant::revoke(db, id, "the run ended");
+    }
+    n
 }
 
 /// Gizzi permission classes that always ask a person (`PermissionNext.ALWAYS_ASK`).
