@@ -612,6 +612,8 @@ enum AccountSwitchCleanup {
         DecisionsStore.shared.reset()
         BYOCStore.shared.reset()
         CodeCanvasStore.shared.reset()
+        // The chat lines' agents store: the leaving account's runs, events and stop calls end here.
+        ComputerAgentsStore.shared.resetForAccountChange()
         // Saved selections point into the leaving account; automatic again.
         ProjectStore.shared.selectedProjectId = nil
         RuntimeRelayStore.shared.select(nil)
@@ -628,6 +630,7 @@ enum AccountSwitchCleanup {
         if SampleWorkspace.isEnabled { return }
         AccountPlanStore.shared.load(force: true)
         UsageStore.shared.refresh()
+        ComputerAgentsStore.shared.restartIfRetained()
         ProjectStore.shared.fetchProjectsIfNeeded(force: true)
         AgentHubStore.shared.fetchAgentsIfNeeded(force: true)
         ModelStore.shared.fetchModelsIfNeeded(force: true)

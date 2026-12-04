@@ -41,7 +41,18 @@ struct ToolCallsRail: View {
     }
 
     var body: some View {
-        let shown = visibleCalls
+        let all = visibleCalls
+        // Computer subagents get their own line (Agents wall P9), always visible, not folded into "Used N tools".
+        let computerCalls = all.filter(\.isComputerSubagent)
+        let shown = all.filter { !$0.isComputerSubagent }
+        VStack(alignment: .leading, spacing: 6) {
+            railBody(shown)
+            ForEach(computerCalls) { ACIComputerSubagentLine(call: $0, isStreaming: isStreaming) }
+        }
+    }
+
+    @ViewBuilder
+    private func railBody(_ shown: [ToolCallRecord]) -> some View {
         if shown.isEmpty {
             EmptyView()
         } else if isStreaming {

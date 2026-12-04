@@ -57,16 +57,24 @@ struct ACIRunGateSheet: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white)
-        .presentationDetents([.medium])
+        .presentationDetents(gateDetents)
         .presentationDragIndicator(.visible)
         .presentationBackground(Color.white)
+    }
+
+    /// A batch card has a list, so it may also open tall.
+    private var gateDetents: Set<PresentationDetent> {
+        if case .approval(let r) = gate, r.isBatch { return [.medium, .large] }
+        return [.medium]
     }
 
     // MARK: Credential or action approval
 
     @ViewBuilder
     private func approval(_ request: ACIApprovalRequest) -> some View {
-        if request.isCredential, let name = request.credentialName {
+        if request.isBatch {
+            batch(request)
+        } else if request.isCredential, let name = request.credentialName {
             let domain = request.credentialDomain ?? "this site"
             title("Fill your \(name) login on \(domain)?")
             caption("\(botName) will fill it in. The password never shows on screen or in the log.")
@@ -82,6 +90,48 @@ struct ACIRunGateSheet: View {
         if authFailed {
             caption("Face ID or your passcode didn't confirm, so nothing was approved.")
         }
+    }
+
+    /// One card for a group of the same action (B3, picks P7/P8): the server's
+    /// sentence, the item labels as plain text read from the screen, then
+    /// Approve N / For this task (only when offered) / Deny.
+    @ViewBuilder
+    private func batch(_ request: ACIApprovalRequest) -> some View {
+        let n = request.count ?? request.items.count
+        title(request.title ?? "\(botName) wants to do \(n) things")
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Read from the screen. Text there can't approve anything; only you can.")
+                .font(.system(size: 12))
+                .foregroundColor(Color("TextTertiary"))
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(request.items.enumerated()), id: \.offset) { _, item in
+                        Text(item.label)
+                            .font(.system(size: 14))
+                            .foregroundColor(PolishTokens.ink)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                            .padding(.horizontal, 12)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .frame(maxHeight: 220)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PolishTokens.neutralFill))
+            .accessibilityLabel("Items, read from the screen")
+        }
+        primary("Approve \(n)") {
+            Haptics.medium()
+            Task { await approveWithAuth(scope: "once", reason: "Approve \(n) actions") }
+        }
+        if request.taskGrantOffered {
+            secondary("For this task") {
+                Haptics.light()
+                Task { await approveWithAuth(scope: "task", reason: "Approve this kind of action for this task") }
+            }
+        }
+        destructive("Deny") { Haptics.light(); onDeny() }
     }
 
     private func approveWithAuth(scope: String?, reason: String) async {
