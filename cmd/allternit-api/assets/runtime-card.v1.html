@@ -1,0 +1,1354 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Runtime session</title>
+<style>
+  /* Runtime card View (MCP App, ui://allternit/runtime-card.v1.html). One file, no external fetches.
+     Colors come from the runtime's catalog look tokens (look.terminal), light or dark by host theme.
+     No line, border or shadow between the header and the body (CONTRACT D-k). */
+  :root {
+    --bg: #18181b; --fg: #e8e8ea; --mu: #8a8a92; --ac: #e8e8ea; --ac2: #e8e8ea; --fill: #3a3a41; --fillfg: #e8e8ea; --ok: #5fb57a; --err: #e85050;
+    --tint: rgba(255,255,255,.07); --rule: rgba(255,255,255,.22);
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] { --tint: rgba(0,0,0,.05); --rule: rgba(0,0,0,.2); color-scheme: light; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { font: 12px/1.55 var(--mono); color: var(--fg); }
+  .card { background: var(--bg); color: var(--fg); border-radius: 10px; padding: 12px 14px 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+  .name { font-weight: 700; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .state { display: inline-flex; align-items: center; gap: 6px; color: var(--mu); flex: none; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mu); }
+  .state.live .dot { background: var(--ok); }
+  .state.starting .dot { background: var(--ac); animation: pulse 1.2s ease-in-out infinite; }
+  .state.failed .dot { background: var(--err); }
+  .state.failed { color: var(--err); }
+  .scroll { max-height: 440px; overflow: auto; overflow-wrap: anywhere; word-break: break-word; scrollbar-width: thin; }
+  .ln { white-space: pre-wrap; min-height: 1.55em; }
+  .ln.art { white-space: pre; overflow-wrap: normal; word-break: normal; }
+  .b { font-weight: 700; }
+  .r-fg { color: var(--fg); } .r-mu { color: var(--mu); } .r-ac { color: var(--ac); } .r-ac2 { color: var(--ac2); } .r-ok { color: var(--ok); } .r-err { color: var(--err); }
+  .box { border: 1px solid var(--rule); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+  .big { font-size: 1.5em; font-weight: 800; line-height: 1.2; margin: 2px 0 6px; letter-spacing: .02em; }
+  .item { margin-top: 6px; }
+  .item.user.shade { background: var(--tint); padding: 2px 6px; border-radius: 4px; }
+  .item.user.bar { border-left: 2px solid var(--ac); padding-left: 8px; }
+  .item.user.color .t { color: var(--ac); }
+  .item.user.plain .t { color: var(--mu); }
+  .item.step.boxed { border: 1px solid var(--rule); border-radius: 6px; padding: 3px 8px; }
+  .item.run .gl { animation: pulse 1.2s ease-in-out infinite; }
+  .note { color: var(--mu); margin-top: 8px; }
+  .note.err { color: var(--err); }
+  .screen { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cur { display: inline-block; width: .6em; background: var(--fg); color: var(--bg); animation: blink 1.1s steps(1) infinite; }
+  .inrow { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 5px 8px; color: var(--fg); }
+  .inrow.line { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding-left: 0; padding-right: 0; border-radius: 0; }
+  .inrow.rule { border-top: 1px solid var(--rule); padding-left: 0; padding-right: 0; }
+  .inrow.round { border: 1px solid var(--rule); border-radius: 8px; }
+  .inrow.bar { border-left: 2px solid var(--ac); }
+  .inrow.shade { background: var(--tint); border-radius: 4px; }
+  .inrow.plain { padding-left: 0; }
+  .inrow .gl { color: var(--ac); flex: none; white-space: pre; }
+  .inrow.inrole-fg .gl { color: var(--fg); }
+  .inrow input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--fg); font: inherit; padding: 0; }
+  .inrow input::placeholder { color: var(--mu); opacity: 1; }
+  .inrow input:disabled { cursor: not-allowed; }
+  .inrow:focus-within { outline: 2px solid var(--ac); outline-offset: 2px; }
+  .foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--mu); white-space: pre-wrap; }
+  .panel { padding: 4px 0 2px; }
+  .panel .msg { color: var(--fg); }
+  .panel a.act { display: inline-block; margin-top: 8px; color: var(--ac); text-decoration: underline; text-underline-offset: 3px; }
+  .mark { width: 18px; height: 18px; border-radius: 5px; background: var(--fill); color: var(--fillfg); display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 11px; flex: none; overflow: hidden; }
+  .mark img { width: 100%; height: 100%; object-fit: contain; }
+  .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .sub { color: var(--mu); font-weight: 400; }
+  .card.app { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; font-size: 13px; border-radius: var(--rad, 12px); }
+  .card.app .name { font-weight: 600; }
+  .card.app .ln { white-space: pre-wrap; }
+  .item.user.bubble { width: fit-content; max-width: 88%; margin-left: auto; background: var(--tint); padding: 6px 12px; border-radius: 14px; }
+  .item.step.app { color: var(--mu); font-size: 12px; }
+  .item.text.app { margin-top: 8px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .btns .sp { flex: 1; }
+  .btn { font: inherit; color: var(--fg); background: var(--tint); border: 0; border-radius: 6px; padding: 4px 10px; min-height: 28px; cursor: pointer; }
+  .btn:hover:not(:disabled) { background: var(--rule); }
+  .btns .btn.long { flex: 1 1 100%; max-width: 100%; text-align: left; border-radius: 12px !important; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn.primary { background: var(--fill); color: var(--fillfg); font-weight: 700; }
+  .btn.primary:hover:not(:disabled) { background: var(--fill); filter: brightness(1.08); }
+  .btn.danger { color: var(--err); }
+  button:focus-visible, a:focus-visible, .scroll:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
+  .msgline { color: var(--mu); min-height: 1.55em; }
+  .msgline.err { color: var(--err); }
+  .cmd { display: flex; align-items: center; gap: 8px; background: var(--tint); border-radius: 6px; padding: 5px 6px 5px 10px; margin-top: 8px; }
+  .cmd code { flex: 1; min-width: 0; font: inherit; overflow-wrap: anywhere; color: var(--fg); }
+  .panel .btns { margin-top: 10px; }
+  .panel .why { color: var(--mu); margin-top: 6px; }
+  .panel .pv { display: block; width: 100%; max-height: 150px; object-fit: cover; border-radius: 8px; margin-top: 8px; background: var(--tint); }
+  .anchor { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font: inherit; color: var(--fg); background: var(--bg); border: 0; border-radius: 10px; padding: 8px 12px; cursor: pointer; min-width: 0; }
+  .anchor .last { flex: 1; min-width: 0; color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .anchor .nm { font-weight: 700; flex: none; }
+  .anchor:hover { filter: brightness(1.06); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ---- vendor bot cards: states, approvals, tasks, handoff, live window, avatar, task chip ---- */
+  :root { --warn: #e0a43c; }
+  :root[data-theme="light"] { --warn: #9a6700; }
+  .head { flex-wrap: wrap; }
+  .who { flex: 1 1 auto; }
+  .card.app .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+  .vcap, .state { white-space: nowrap; }
+  .hright { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+  .vcap { font: inherit; font-size: 11px; color: var(--mu); background: var(--tint); border: 0; border-radius: 999px; padding: 2px 10px; min-height: 22px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; flex: none; }
+  .vcap:hover { background: var(--rule); }
+  .state.connecting .dot { background: var(--ac); animation: pulse 1.2s ease-in-out infinite; }
+  .state.needs_approval .dot, .state.paused .dot { background: var(--warn); }
+  .state.blocked .dot { background: var(--err); }
+  .state.needs_approval, .state.paused { color: var(--fg); }
+  .state.blocked { color: var(--err); }
+  .mk { position: relative; display: inline-flex; flex: none; }
+  .mk .mark.av { width: 26px; height: 26px; border-radius: 50%; background: var(--tint); }
+  .mbadge { position: absolute; right: -4px; bottom: -4px; width: 13px; height: 13px; border-radius: 4px; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 800; color: var(--fg); }
+  .mbadge img { width: 100%; height: 100%; object-fit: contain; }
+  .tchip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 11px; color: var(--mu); }
+  .tchip .pill { display: inline-flex; align-items: center; gap: 5px; background: var(--tint); border-radius: 999px; padding: 2px 10px; min-width: 0; max-width: 100%; }
+  .tchip .pill .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--fg); }
+  .tchip .pill.bad { color: var(--err); }
+  .sbox { background: var(--tint); border-radius: 10px; padding: 8px 10px; }
+  .sbox .ttl { font-weight: 600; color: var(--fg); }
+  .sbox .txt { color: var(--mu); margin-top: 2px; }
+  .sbox .btns { margin-top: 8px; }
+  .sbox.bad .ttl { color: var(--err); }
+  .aprv { background: var(--tint); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
+  .aprv .ttl { font-weight: 600; color: var(--fg); }
+  .aprv .what { color: var(--fg); margin-top: 2px; }
+  .aprv .detail { color: var(--mu); margin-top: 2px; }
+  .aprv .btns { margin-top: 8px; }
+  .aprv .chosen { color: var(--mu); margin-top: 6px; }
+  .trow { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; min-width: 0; }
+  .trow .tag { flex: none; color: var(--mu); font-size: 11px; background: var(--tint); border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+  .trow.progress .tag { color: var(--ac); }
+  .trow.done .tag { color: var(--ok); }
+  .trow.needs_attention .tag { color: var(--warn); }
+  .trow .tt { flex: 1; min-width: 0; }
+  .trow .when { color: var(--mu); flex: none; font-size: 11px; }
+  .hlink { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; padding: 6px 10px; border-radius: 10px; background: var(--tint); }
+  .hlink .rt { color: var(--fg); flex: 1 1 200px; min-width: 0; }
+  .hlink .rc { color: var(--mu); font-size: 11px; }
+  .hlink .rc .on { color: var(--ok); font-weight: 600; }
+  .hlink .rc .bad { color: var(--err); font-weight: 600; }
+  .hlink .held { flex: 1 1 100%; color: var(--warn); font-size: 11px; }
+  .hlink .lk { font: inherit; color: var(--ac); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  .notice { margin-top: 6px; color: var(--mu); }
+  .notice.warn { color: var(--warn); }
+  .notice.error { color: var(--err); }
+  .rc-src { color: var(--mu); font-size: 10.5px; background: var(--tint); border-radius: 999px; padding: 0 7px; margin-left: 8px; white-space: nowrap; }
+  .scroll.live { max-height: none; }
+  .livewin { position: relative; border-radius: 10px; overflow: hidden; background: var(--tint); touch-action: none; width: 100%; }
+  .livewin.inp { cursor: crosshair; }
+  .livewin:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
+  .livewin img { width: 100%; height: 100%; object-fit: fill; display: block; user-select: none; -webkit-user-drag: none; }
+  .livewin .none { min-height: 140px; height: 100%; display: flex; align-items: center; justify-content: center; color: var(--mu); padding: 12px; text-align: center; }
+  .livetag { position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 5px; background: rgba(0,0,0,.62); color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; pointer-events: none; }
+  .livetag i { width: 6px; height: 6px; border-radius: 50%; background: #ef4444; display: inline-block; animation: pulse 1.2s ease-in-out infinite; }
+  .livehint { color: var(--mu); font-size: 11px; margin-top: 6px; }
+  .livehint.err { color: var(--err); }
+  .via { color: var(--mu); font-size: 11px; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  @keyframes blink { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .state.starting .dot, .item.run .gl, .cur { animation: none; } .btn, .anchor { transition: none; } }
+  :root[data-reduced-motion="1"] .state.starting .dot, :root[data-reduced-motion="1"] .item.run .gl, :root[data-reduced-motion="1"] .cur { animation: none; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(function () {
+  "use strict";
+
+  /* Tool names (CONTRACT D). The events tool is app-only. */
+  var TOOLS = { events: "runtime_session_events", send: "send_to_runtime_session", stop: "stop_runtime_session",
+                look: "runtime_session_set_look", terminal: "runtime_session_terminal",
+                respond: "runtime_session_respond", connect: "runtime_session_connect", window: "runtime_session_window",
+                windowInput: "runtime_session_window_input", board: "board_act" };
+  var POLL_WAIT_MS = 25000;
+
+  var root = document.getElementById("root");
+  var nextId = 1, pending = {};
+  var S = { session: null, runtime: null, items: [], screen: null, seq: 0, state: "starting", driver: "headless",
+            local: [], pinned: true, polling: false, dead: false, dev: false, themeFromHost: false,
+            msg: "", msgErr: false, busy: {}, full: false, anchorSeq: null, expanded: false,
+            view: null, win: null, winRefused: null, winErr: false, devInput: false };
+
+  function send(msg) { window.parent.postMessage(msg, "*"); }
+  function request(method, params) {
+    var id = nextId++;
+    return new Promise(function (resolve, reject) {
+      pending[id] = { resolve: resolve, reject: reject };
+      send({ jsonrpc: "2.0", id: id, method: method, params: params });
+    });
+  }
+  function notify(method, params) { send({ jsonrpc: "2.0", method: method, params: params || {} }); }
+  function callTool(name, args) {
+    return request("tools/call", { name: name, arguments: args }).then(function (r) {
+      if (r && r.isError) {
+        var er = new Error("tool error"), sc = r.structuredContent, tx = r.content && r.content[0] && r.content[0].text;
+        er.detail = (sc && (sc.error || sc.code)) || tx || "";
+        throw er;
+      }
+      return (r && r.structuredContent) || null;
+    });
+  }
+
+  /* Code terminal link for ui/open-link (step 15 wires the footer button: it calls runtime_session_terminal,
+     then request("ui/open-link", { url: terminalLink(terminalId) })). ?title= names the tab on iOS (#3595);
+     web and Android ignore it. ?rs= is the runtime session id (CONTRACT C). */
+  function terminalLink(terminalId) {
+    var name = (S.runtime && S.runtime.name) || (S.session && S.session.name) || "Runtime";
+    return "allternit://code/terminal/" + encodeURIComponent(terminalId) +
+      "?rs=" + encodeURIComponent((S.session && S.session.id) || "") + "&title=" + encodeURIComponent(name);
+  }
+
+  /* ---- dev-only fixture hook ----
+     A scratch harness may set window.__RUNTIME_CARD_FIXTURE__ = { session, runtime, events } and open
+     this file as file:// or localhost with ?fixture=1 (optional &theme=dark|light). It is ignored on every
+     other origin, so a host that serves this resource never reaches it. */
+  function devFixture() {
+    var loc = window.location;
+    var local = loc.protocol === "file:" || loc.hostname === "localhost" || loc.hostname === "127.0.0.1";
+    if (!local || !/[?&]fixture=/.test(loc.search)) return null;
+    return window.__RUNTIME_CARD_FIXTURE__ || null;
+  }
+
+  /* ---- tokens ---- */
+  /* fill = the neutral fill a filled control (primary button, mark) uses when the runtime has no accent token. */
+  var LIGHT_BASE = { bg: "#fbfbfa", fg: "#1d1d1b", mu: "#74746f", ok: "#1a7f37", err: "#cf222e", fill: "#dcdce0" };
+  var DARK_BASE = { bg: "#18181b", fg: "#e8e8ea", mu: "#8a8a92", ok: "#5fb57a", err: "#e85050", fill: "#3a3a41" };
+  /* the look being drawn: session.look when the runtime has tokens for it, else terminal, else desktop */
+  function lookKey() {
+    var look = (S.runtime && S.runtime.look) || {};
+    if (S.view === "cli" && look.terminal) return "terminal";
+    if ((S.view === "app" || S.view === "live") && look.desktop) return "desktop";
+    var want = (S.session && S.session.look) || look.default;
+    if (want && look[want] && typeof look[want] === "object") return want;
+    return look.terminal ? "terminal" : look.desktop ? "desktop" : "terminal";
+  }
+  function hasBoth() {
+    var look = (S.runtime && S.runtime.look) || {};
+    return !!(look.terminal && look.desktop);
+  }
+  function tokens() {
+    var look = (S.runtime && S.runtime.look) || {};
+    var t = look[lookKey()] || look.terminal || look.desktop || {};
+    var light = document.documentElement.getAttribute("data-theme") === "light";
+    var base = light ? LIGHT_BASE : DARK_BASE;
+    var o = light ? (t.light || {}) : {};
+    function pick(k, dflt) { return o[k] || t[k] || dflt; }
+    var fg = pick("fg", base.fg), ac = pick("ac", null);
+    /* No accent token: accents fall back to the text colour and filled controls to the
+       neutral fill, never another runtime's colour. Text on a fill is whichever of
+       near-black / white reads best on it (AA, 4.5:1, for every catalog accent). */
+    var fill = ac || base.fill;
+    return {
+      bg: o.bg || (light ? base.bg : t.bg || base.bg), fg: fg, mu: pick("mu", base.mu),
+      ac: ac || fg, ac2: pick("ac2", ac || fg), ok: pick("ok", base.ok), err: pick("err", base.err),
+      fill: fill, fillfg: ac ? onFill(fill) : fg, t: t, rad: t.radius
+    };
+  }
+  function lum(hex) {
+    var m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return null;
+    var h = m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1];
+    var c = [0, 2, 4].map(function (i) { var v = parseInt(h.substr(i, 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  }
+  function onFill(fill) {
+    var L = lum(fill);
+    if (L == null) return "#111111";
+    return (L + 0.05) / (0.0056 + 0.05) >= 1.05 / (L + 0.05) ? "#111111" : "#ffffff";
+  }
+  function applyTokens() {
+    var k = tokens(), s = document.documentElement.style;
+    s.setProperty("--bg", k.bg); s.setProperty("--fg", k.fg); s.setProperty("--mu", k.mu);
+    s.setProperty("--ac", k.ac); s.setProperty("--ac2", k.ac2); s.setProperty("--ok", k.ok); s.setProperty("--err", k.err);
+    s.setProperty("--fill", k.fill); s.setProperty("--fillfg", k.fillfg);
+    s.setProperty("--rad", (k.rad || 12) + "px");
+    return k.t;
+  }
+  function slot(str) {
+    var b = (S.session && S.session.banner) || {};
+    return String(str == null ? "" : str).replace(/\{(version|model|plan|cwd)\}/g, function (_, k) { return b[k] || ""; });
+  }
+  function tmpl(str, a, r) {
+    return slot(str).replace(/\{a\}/g, a == null ? "" : a).replace(/\{r\}/g, r == null ? "" : r);
+  }
+
+  /* ---- dom helpers ---- */
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function role(r) { return r === "b" ? "b r-fg" : "r-" + (r || "fg"); }
+  // one token line: [[text, role], ...]
+  function tokLine(parts, a, r, cls) {
+    var d = el("div", "ln" + (cls ? " " + cls : ""));
+    (parts || []).forEach(function (p) {
+      var sp = el("span", role(p[1]), tmpl(p[0], a, r));
+      d.appendChild(sp);
+    });
+    return d;
+  }
+  function hasText(parts) { return parts.some(function (p) { return tmpl(p[0], "", "").trim() !== ""; }); }
+
+  /* ---- render ---- */
+  var STATE_LABEL = { starting: "starting", live: "live", idle: "idle", failed: "failed", connect: "not connected", connecting: "connecting", needs_approval: "needs approval", paused: "paused", blocked: "needs you" };
+  /* ---- vendor bot cards (CONTRACT-vendor-bot-cards.md 4b-4d) ---- */
+  /* Vendor status words come from runtime.words.status (the adapter look-profile). */
+  function stLabel(st) {
+    var w = (S.runtime && S.runtime.words && S.runtime.words.status) || {};
+    var ses = S.session || {}, rs = ses.connect && ses.connect.reason;
+    if (st === "connect") {
+      if (rs === "not_signed_in" || rs === "not_connected") return w.signed_out || STATE_LABEL.connect;
+      if (rs === "app_not_running") return w.consent || STATE_LABEL.connect;
+      return STATE_LABEL.connect;
+    }
+    if (st === "paused") return (ses.pause && w[ses.pause.reason]) || w.paused || STATE_LABEL.paused;
+    if (st === "blocked") return w.blocked || STATE_LABEL.blocked;
+    if (st === "needs_approval") return w.needs_approval || STATE_LABEL.needs_approval;
+    if (st === "live" && w.working) return w.working;
+    if (st === "idle" && w.idle) return w.idle;
+    return STATE_LABEL[st] || st;
+  }
+  var VIEW_LABEL = { app: "App look", live: "Live window", cli: "CLI" };
+  function isGateway() {
+    return !!(S.session && S.session.driver === "gateway") || !!(S.runtime && S.runtime.adapter && S.runtime.adapter.kind === "gateway");
+  }
+  function windowAvailable() {
+    var ses = S.session || {}, looks = ses.looks || [];
+    return looks.indexOf("window") >= 0 && !!(ses.window && ses.window.available) && S.state !== "connect";
+  }
+  function views() {
+    var v = ["app"], look = (S.runtime && S.runtime.look) || {};
+    if (windowAvailable()) v.push("live");
+    if (look.terminal && look.desktop && !isGateway()) v.push("cli");
+    return v;
+  }
+  function curView() {
+    var vs = views(), v = S.view || (S.session && S.session.look === "window" ? "live" : lookKey() === "terminal" ? "cli" : "app");
+    return vs.indexOf(v) >= 0 ? v : vs[0];
+  }
+  function actView() {
+    var vs = views(), to = vs[(vs.indexOf(curView()) + 1) % vs.length];
+    S.view = to; S.msg = ""; S.winRefused = null; render();
+    if (S.dev || !isGateway()) return;
+    callTool(TOOLS.look, { runtimeSessionId: sid(), look: to === "live" ? "window" : to === "cli" ? "terminal" : "desktop" }).then(function (d) {
+      if (d && d.session) S.session = d.session;
+    }).catch(function () {});
+  }
+
+  /* ---- Live window: frames only while visible, clicks and typing through runtime_session_window_input ---- */
+  var WIN = { token: 0, running: false };
+  function liveVisible() {
+    return !S.dev && !S.dead && !document.hidden && !isOldAnchor() && S.state !== "connect" && curView() === "live";
+  }
+  function syncFrames() {
+    var want = liveVisible();
+    if (want && !WIN.running) startFrames();
+    else if (!want && WIN.running) { WIN.token++; WIN.running = false; }
+  }
+  function startFrames() {
+    var tok = ++WIN.token, fails = 0;
+    WIN.running = true;
+    (function loop() {
+      if (tok !== WIN.token) return;
+      callTool(TOOLS.window, { runtimeSessionId: sid(), after: (S.win && S.win.rev) || 0, waitMs: 15000 }).then(function (d) {
+        if (tok !== WIN.token) return;
+        fails = 0; S.winErr = false;
+        var f = d && (d.frame || d);
+        if (f && f.data && f.rev != null) setFrame(f);
+        setTimeout(loop, f && f.data ? 30 : 400);
+      }).catch(function () {
+        if (tok !== WIN.token) return;
+        fails++; S.winErr = true; updateLiveMeta();
+        if (fails > 8) { WIN.running = false; return; }
+        setTimeout(loop, Math.min(10000, 800 * Math.pow(2, fails)));
+      });
+    })();
+  }
+  function setFrame(f) {
+    var had = !!(S.win && S.win.src);
+    S.win = { rev: f.rev, src: "data:" + (f.mime || "image/jpeg") + ";base64," + f.data, width: f.width || 1280, height: f.height || 800, at: f.at || null, input: f.input || null };
+    var im = root.querySelector(".livewin img");
+    if (had && im) { im.src = S.win.src; updateLiveMeta(); } else render();
+  }
+  function ago(iso) {
+    var t = iso ? Date.parse(iso) : NaN;
+    if (isNaN(t)) return "";
+    var s = Math.max(0, Math.round((Date.now() - t) / 1000));
+    return s < 5 ? "just now" : s < 90 ? s + "s ago" : Math.round(s / 60) + " min ago";
+  }
+  function canInput() {
+    var ses = S.session || {}, wi = ses.window && ses.window.input, fi = S.win && S.win.input, c = ses.connect && ses.connect.reason;
+    if (!wi || !wi.supported || (fi && fi.supported === false) || !S.win) return false;
+    if (S.state === "blocked" && ses.block && ses.block.reason === "lane_blocked") return false;
+    if (c === "no_computer" || c === "host_offline") return false;
+    return !S.winRefused;
+  }
+  function liveHint() {
+    var ses = S.session || {}, wi = ses.window && ses.window.input, app = (S.runtime && S.runtime.desktopApp && S.runtime.desktopApp.name) || rtName();
+    if (S.winRefused) return "Sign in on " + app + "'s own window on this computer. Passwords never pass through Allternit.";
+    if (S.winErr) return "The window is not answering. Trying again.";
+    if (!S.win) return "";
+    if (!wi || !wi.supported) return "View only. Open " + app + " to type.";
+    if (!canInput()) return "Input is off while " + app + " is blocked or offline.";
+    return "Click the window to use it, then type. Esc leaves it." + (wi.best_effort ? " Typing is best effort here." : "");
+  }
+  function updateLiveMeta() {
+    var h = root.querySelector(".livehint");
+    if (h) { h.textContent = liveHint(); h.className = "livehint" + (S.winRefused || S.winErr ? " err" : ""); }
+    var a = root.querySelector(".livetag span:last-child");
+    if (a && S.win) a.textContent = "Live" + (ago(S.win.at) ? " · " + ago(S.win.at) : "");
+  }
+  var IQ = { ev: [], timer: null, last: 0 };
+  function qInput(ev) {
+    if (!canInput() || !liveVisible() && !S.dev) return;
+    if (S.dev) { if (!S.devInput) { S.devInput = true; say("Dev fixture: input would call runtime_session_window_input."); } return; }
+    var l = IQ.ev[IQ.ev.length - 1];
+    if (ev.type === "text" && l && l.type === "text" && l.text.length + ev.text.length <= 2000) l.text += ev.text; else IQ.ev.push(ev);
+    if (!IQ.timer) IQ.timer = setTimeout(flushInput, 40);
+  }
+  function flushInput() {
+    IQ.timer = null;
+    var evs = IQ.ev.splice(0, 64);
+    if (IQ.ev.length) IQ.timer = setTimeout(flushInput, 40);
+    if (!evs.length || !liveVisible() || !S.win) return;
+    callTool(TOOLS.windowInput, { runtimeSessionId: sid(), rev: S.win.rev, interacting: true, events: evs }).catch(function (e) {
+      var d = String((e && e.detail) || "");
+      if (/sign_in_elsewhere/.test(d)) { S.winRefused = "sign_in_elsewhere"; IQ.ev = []; render(); }
+    });
+  }
+  var MODS = [["shiftKey", "shift"], ["ctrlKey", "ctrl"], ["altKey", "alt"], ["metaKey", "meta"]], BTN = ["left", "middle", "right"];
+  function mods(ev) { return MODS.filter(function (m) { return ev[m[0]]; }).map(function (m) { return m[1]; }); }
+  function clamp01(n) { return Math.max(0, Math.min(1, n)); }
+  function wireInput(wrap, im) {
+    function pos(ev) { var r = im.getBoundingClientRect(); return { x: clamp01((ev.clientX - r.left) / (r.width || 1)), y: clamp01((ev.clientY - r.top) / (r.height || 1)) }; }
+    function plainChar(ev) { return ev.key && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey; }
+    wrap.addEventListener("pointerdown", function (ev) {
+      if (!canInput()) return;
+      wrap.focus({ preventScroll: true });
+      try { wrap.setPointerCapture(ev.pointerId); } catch (e) {}
+      var p = pos(ev);
+      qInput({ type: "mouse", action: "down", x: p.x, y: p.y, button: BTN[ev.button] || "left", modifiers: mods(ev) });
+      ev.preventDefault();
+    });
+    wrap.addEventListener("pointerup", function (ev) {
+      if (!canInput()) return;
+      var p = pos(ev);
+      qInput({ type: "mouse", action: "up", x: p.x, y: p.y, button: BTN[ev.button] || "left", modifiers: mods(ev) });
+      ev.preventDefault();
+    });
+    wrap.addEventListener("pointermove", function (ev) {
+      if (!ev.buttons || !canInput()) return;
+      var now = Date.now(); if (now - IQ.last < 50) return; IQ.last = now;
+      var p = pos(ev);
+      qInput({ type: "mouse", action: "move", x: p.x, y: p.y, button: BTN[ev.button] || "left", modifiers: mods(ev) });
+    });
+    wrap.addEventListener("wheel", function (ev) {
+      if (!canInput()) return;
+      var p = pos(ev);
+      qInput({ type: "mouse", action: "wheel", x: p.x, y: p.y, deltaX: Math.round(ev.deltaX), deltaY: Math.round(ev.deltaY), modifiers: mods(ev) });
+      ev.preventDefault();
+    }, { passive: false });
+    wrap.addEventListener("contextmenu", function (ev) { if (canInput()) ev.preventDefault(); });
+    wrap.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") { wrap.blur(); return; }
+      if (ev.key === "Tab" || !canInput()) return;
+      if (plainChar(ev)) qInput({ type: "text", text: ev.key });
+      else qInput({ type: "key", action: "down", key: ev.key, code: ev.code, modifiers: mods(ev) });
+      ev.preventDefault();
+    });
+    wrap.addEventListener("keyup", function (ev) {
+      if (ev.key === "Escape" || ev.key === "Tab" || !canInput() || plainChar(ev)) return;
+      qInput({ type: "key", action: "up", key: ev.key, code: ev.code, modifiers: mods(ev) });
+      ev.preventDefault();
+    });
+    wrap.addEventListener("paste", function (ev) {
+      if (!canInput()) return;
+      var tx = (ev.clipboardData && ev.clipboardData.getData("text")) || "";
+      if (tx) qInput({ type: "text", text: tx.slice(0, 2000) });
+      ev.preventDefault();
+    });
+  }
+  function renderLive(host) {
+    var w = el("div", "livewin"), im = null;
+    w.id = "rc-live";
+    if (S.win && S.win.src) {
+      w.style.aspectRatio = S.win.width + " / " + S.win.height;
+      im = el("img"); im.alt = "Live window of " + rtName(); im.src = S.win.src; im.draggable = false;
+      im.addEventListener("error", function () { if (im.parentNode) im.parentNode.removeChild(im); });
+      w.appendChild(im);
+      var tag = el("span", "livetag"); tag.appendChild(el("i")); tag.appendChild(el("span", null, "Live" + (ago(S.win.at) ? " · " + ago(S.win.at) : ""))); w.appendChild(tag);
+    } else {
+      w.style.aspectRatio = "16 / 10";
+      w.appendChild(el("div", "none", S.winErr ? "The window is not answering. Trying again." : "Waiting for the first frame…"));
+    }
+    if (im && canInput()) {
+      w.className += " inp"; w.tabIndex = 0; w.setAttribute("role", "group");
+      w.setAttribute("aria-label", "Live window of " + rtName() + ". Click it, then type. Escape leaves it.");
+      wireInput(w, im);
+    }
+    host.appendChild(w);
+    var h = el("div", "livehint" + (S.winRefused || S.winErr ? " err" : ""), liveHint());
+    h.setAttribute("role", "status");
+    host.appendChild(h);
+    if (S.winRefused) {
+      var br = el("div", "btns"); br.style.marginTop = "8px";
+      br.appendChild(btn("Sign in", "primary", "signin", function () { doConnect("sign_in"); }));
+      br.appendChild(btn("Try again", "", "retry", function () { S.winRefused = null; render(); }));
+      host.appendChild(br);
+    }
+  }
+
+  /* ---- approvals, tasks, handoffs, notices (4d) ---- */
+  var DEC = {};
+  function wd(k, d) { var w = (S.runtime && S.runtime.words) || {}; return w[k] != null ? w[k] : d; }
+  function respond(it, opt) {
+    var key = it.approvalId || ("s" + it.seq);
+    if (DEC[key] && DEC[key].busy) return;
+    DEC[key] = { busy: true, label: opt.label };
+    if (S.dev) { DEC[key] = { busy: false, label: opt.label, status: opt.kind === "deny" ? "denied" : "approved" }; return render(); }
+    render();
+    callTool(TOOLS.respond, { runtimeSessionId: sid(), approvalId: it.approvalId, optionId: opt.id }).then(function (d) {
+      DEC[key] = { busy: false, label: opt.label, status: opt.kind === "deny" ? "denied" : "approved" };
+      if (d) ingest(d);
+      render();
+    }).catch(function () { delete DEC[key]; say("That answer did not go through. Try again.", true); });
+  }
+  function renderApproval(it, i) {
+    var v = it.variant || "approve", W = wd("approval", {}), name = rtName(), key = it.approvalId || ("s" + (it.seq != null ? it.seq : i));
+    var box = el("div", "item aprv rc-approval"), d = DEC[key];
+    var title = it.title || (v === "handoff" ? (wd("handoff", {}).title || "Do this in " + name) : v === "askfirst" ? wd("askFirst", "Ask first") : (W.title || "Needs your approval"));
+    box.appendChild(el("div", "ttl rc-approval-title", title));
+    if (it.what) box.appendChild(el("div", "what rc-approval-what", it.what));
+    if (it.detail) box.appendChild(el("div", "detail rc-approval-detail", it.detail));
+    var status = (d && d.status) || it.status || "pending";
+    if (status !== "pending") {
+      var by = it.by === "in_app" ? " in " + name : "";
+      var lab = status === "approved" ? "You approved this" : status === "denied" ? "You denied this" : status === "expired" ? "This request expired" : "This request was cancelled";
+      box.appendChild(el("div", "chosen rc-approval-chosen", lab + (status === "approved" || status === "denied" ? by : "")));
+      return box;
+    }
+    var row = el("div", "btns rc-approval-btns"), busy = !!(d && d.busy);
+    if (v === "handoff" || !(it.options && it.options.length)) {
+      var ac = it.action || {};
+      row.appendChild(btn(ac.label || wd("handoff", {}).open || "Open " + name, "primary", "open", function () {
+        openLink(ac.url || "allternit://open").catch(function () { say("Could not open " + name + ".", true); });
+      }));
+    } else {
+      var first = true;
+      it.options.forEach(function (o, n) {
+        var cls = o.kind === "deny" ? "danger" : first && o.kind === "approve" ? "primary" : "";
+        if (o.kind === "approve") first = false;
+        var b = btn(o.label, cls, "opt" + n, function () { respond(it, o); });
+        if (busy) b.disabled = true;
+        if (String(o.label || "").length > 16) b.className += " long";
+        row.appendChild(b);
+      });
+      if (busy) row.appendChild(el("span", "via", "Waiting for your confirm…"));
+    }
+    box.appendChild(row);
+    return box;
+  }
+  function renderTask(it) {
+    var T = wd("tasks", { progress: "In progress", scheduled: "Scheduled", done: "Completed" }), st = it.status || "progress";
+    var routine = !!it.routine;
+    var r = el("div", "item trow rc-" + (routine ? "routine" : "task") + " " + st + (routine ? " routine" : ""));
+    var tag = routine ? wd("routine", "Routine") : (T[st] || (st === "needs_attention" ? "Needs attention" : st));
+    r.appendChild(el("span", "tag rc-tag", tag));
+    r.appendChild(el("span", "tt rc-task-title", it.title || ""));
+    var when = routine ? it.schedule : it.when;
+    if (!routine && it.progress && it.progress.length === 2) when = it.progress[0] + " of " + it.progress[1] + (when ? " · " + when : "");
+    if (when) r.appendChild(el("span", "when rc-task-when", when));
+    return r;
+  }
+  var RC_LABEL = { sent: "Sent", delivered: "Delivered", read: "Read", answered: "Answered", failed: "Failed" }, RC_ORDER = ["sent", "delivered", "read", "answered"];
+  function renderHandoff(it) {
+    var r = el("div", "item hlink"), name = rtName(), peer = (it.peer && it.peer.name) || "another bot";
+    r.appendChild(el("span", "rt", it.direction === "in" ? peer + " → " + name : name + " → " + peer));
+    var rcs = it.receipts || [], lastSt = rcs.length ? rcs[rcs.length - 1].state : "sent", rc = el("span", "rc");
+    if (lastSt === "failed") rc.appendChild(el("span", "bad", "Failed"));
+    else {
+      var lv = Math.max(1, RC_ORDER.indexOf(lastSt) + 1);
+      RC_ORDER.slice(0, 4).forEach(function (s, n) {
+        if (n >= 3 && lv < 4 && n > lv) return;
+        if (n) rc.appendChild(document.createTextNode(" · "));
+        rc.appendChild(el("span", n < lv ? "on" : "", RC_LABEL[s] + (n < lv ? " ✓" : "")));
+      });
+    }
+    r.appendChild(rc);
+    if (it.screened && it.screened.flagged > 0) r.appendChild(el("span", "held", "Held for your review. Nothing was sent."));
+    if (it.peer && it.peer.runtimeSessionId) {
+      var lk = el("button", "lk", "Open " + peer + " card"); lk.type = "button"; lk.setAttribute("data-fid", "hl");
+      lk.addEventListener("click", function () { openLink("allternit://runtime-card/" + encodeURIComponent(it.peer.runtimeSessionId)).catch(function () {}); });
+      r.appendChild(lk);
+    }
+    return r;
+  }
+  function renderNotice(it) {
+    var n = el("div", "item notice " + (it.level || "info"));
+    n.appendChild(el("span", null, it.text || ""));
+    if (it.action && it.action.url) {
+      var lb = btn(it.action.label || "Open", "", "notice", function () { openLink(it.action.url).catch(function () {}); });
+      lb.style.marginLeft = "8px"; n.appendChild(lb);
+    }
+    return n;
+  }
+  var SRC_LABEL = { lane: "lane", mcp: "MCP", channel: "channel", allternit: "Allternit" }, GUAR_LABEL = { best_effort: "best effort", inferred: "inferred" };
+  function srcChip(it) {
+    if (!it.final || !it.source || !it.guarantee || it.guarantee === "exact") return null;
+    return el("span", "rc-src", (SRC_LABEL[it.source] || it.source) + " · " + (GUAR_LABEL[it.guarantee] || it.guarantee));
+  }
+
+  /* ---- states: connecting, paused with countdown, blocked with launch fallback ---- */
+  function launchUrl() {
+    var c = (S.session && S.session.connect) || {}, rt = (S.runtime && S.runtime.connect) || {};
+    return platformLaunch({ launch: c.launch || rt.launch }) || platformLaunch(rt);
+  }
+  function appLabel() { return (S.runtime && S.runtime.desktopApp && S.runtime.desktopApp.name) || rtName(); }
+  function clock(iso) {
+    var t = Date.parse(iso); if (isNaN(t)) return "";
+    return new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  function countdown(iso) {
+    var t = Date.parse(iso); if (isNaN(t)) return "";
+    var s = Math.max(0, Math.round((t - Date.now()) / 1000));
+    if (s === 0) return "now";
+    if (s >= 3600) return "in " + Math.floor(s / 3600) + " h " + Math.floor((s % 3600) / 60) + " min";
+    return "in " + Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
+  }
+  function renderStatusBox() {
+    var st = S.state, ses = S.session || {}, name = rtName(), box = null;
+    if (st === "connecting") {
+      box = el("div", "sbox rc-panel"); box.setAttribute("data-panel", "connecting");
+      box.appendChild(el("div", "ttl", "Connecting to " + name + "…"));
+      box.appendChild(el("div", "txt", "Signing in or picking the agent. This card updates when it is ready."));
+    } else if (st === "paused") {
+      var p = ses.pause || {}, W = (S.runtime && S.runtime.words && S.runtime.words.status) || {};
+      box = el("div", "sbox rc-panel"); box.setAttribute("data-panel", "paused");
+      box.appendChild(el("div", "ttl", W[p.reason] || W.paused || "Paused"));
+      if (p.retryAt) {
+        var tx = el("div", "txt"); tx.appendChild(document.createTextNode("Allternit tries again "));
+        var cd = el("span", null, countdown(p.retryAt)); cd.setAttribute("data-countdown", p.retryAt); tx.appendChild(cd);
+        var at = clock(p.retryAt); if (at) tx.appendChild(document.createTextNode(" (" + at + ")."));
+        box.appendChild(tx);
+      } else box.appendChild(el("div", "txt", "Allternit tries again on its own."));
+    } else if (st === "blocked") {
+      var b = ses.block || {}, a = b.action || {};
+      box = el("div", "sbox bad rc-panel"); box.setAttribute("data-panel", "blocked");
+      box.appendChild(el("div", "ttl", b.reason === "refused" ? "Not allowed" : b.reason === "adapter_drift" ? "Allternit can't read " + name + " right now" : "Needs you"));
+      box.appendChild(el("div", "txt", b.message || "This card is blocked."));
+      var row = el("div", "btns"), done = {};
+      if ((a.kind === "launch" || a.kind === "open_app") && a.url) {
+        row.appendChild(btn(a.label || "Open " + appLabel(), "primary", "open", function () { openLink(a.url).catch(function () { say("Could not open the link.", true); }); }));
+        done[a.url] = 1;
+      }
+      var lu = launchUrl();
+      if (lu && !done[lu]) row.appendChild(btn("Open " + appLabel(), row.children.length ? "" : "primary", "launch", function () { openLink(lu).catch(function () { say("Could not open the link.", true); }); }));
+      if (b.reason === "lane_blocked" || (a.kind === "sign_in")) row.appendChild(btn("Sign in", "", "signin", function () { doConnect("sign_in"); }));
+      if (row.children.length) box.appendChild(row);
+    }
+    return box;
+  }
+  var cdTimer = null;
+  function syncCountdown() {
+    var need = S.state === "paused" && !!root.querySelector("[data-countdown]");
+    if (need && !cdTimer) cdTimer = setInterval(function () {
+      var n = root.querySelector("[data-countdown]");
+      if (!n) { clearInterval(cdTimer); cdTimer = null; return; }
+      n.textContent = countdown(n.getAttribute("data-countdown"));
+    }, 1000);
+    else if (!need && cdTimer) { clearInterval(cdTimer); cdTimer = null; }
+  }
+
+  /* ---- connect and setup panel (4b connect reasons) ---- */
+  function doConnect(action, agentId) {
+    if (S.busy["c_" + action]) return;
+    if (S.dev) return say("Dev fixture: this would call runtime_session_connect with " + action + ".");
+    S.busy["c_" + action] = true; say(action === "check" ? "Checking…" : "Working…");
+    callTool(TOOLS.connect, { runtimeSessionId: sid(), action: action, externalAgentId: agentId }).then(function (d) {
+      S.busy["c_" + action] = false;
+      if (d) ingest(d);
+      S.msg = ""; render();
+      if (d && d.viewerUrl) openLink(d.viewerUrl).catch(function () { say("Could not open the sign-in window.", true); });
+    }).catch(function () { S.busy["c_" + action] = false; say("That did not work. Try again.", true); });
+  }
+  var VWHY = {
+    not_connected: "Allternit uses your own account. Nothing is copied.",
+    not_signed_in: "You sign in inside the lane's own window on this computer. Passwords and cookies never pass through Allternit.",
+    pick_agent: "Pick the one this card talks to.",
+    host_offline: "The computer that runs this lane is offline.",
+    app_not_running: "Allternit has to reopen it with a debug port, which quits it first. Nothing happens until you click.",
+    no_plan: "This account has no plan that includes it.",
+    no_computer: "No computer is connected to this account. Runtimes run on your computer."
+  };
+  function renderVendorConnect(host, c) {
+    var a = c.action || {}, name = rtName(), p = el("div", "panel rc-panel");
+    p.setAttribute("data-panel", "connect");
+    p.appendChild(el("div", "msg", c.message || "Connect " + name + " to use it here."));
+    var why = VWHY[c.reason]; if (why) p.appendChild(el("div", "why", why));
+    var row = el("div", "btns");
+    if (a.kind === "pick_agent") {
+      (c.choices || []).forEach(function (ch, i) {
+        row.appendChild(btn(ch.name || ch.externalAgentId, i === 0 ? "primary" : "", "pick" + i, function () { doConnect("pick_agent", ch.externalAgentId); }));
+      });
+    } else if (a.kind === "sign_in") {
+      row.appendChild(btn("Sign in", "primary", "signin", function () { doConnect("sign_in"); }));
+      row.appendChild(btn("Check again", "", "check", function () { doConnect("check"); }));
+    } else if (a.kind === "relaunch_app") {
+      row.appendChild(btn("Reopen " + appLabel(), "primary", "relaunch", function () { doConnect("relaunch_app"); }));
+    } else if (a.kind === "connect_account" || a.kind === "connect_computer") {
+      row.appendChild(btn(a.kind === "connect_computer" ? "Connect a computer" : "Connect account", "primary", "main", function () {
+        (a.url ? openLink(a.url) : Promise.reject()).catch(function () { say("Open Allternit to connect.", true); });
+      }));
+    }
+    var lu = launchUrl();
+    if (lu) row.appendChild(btn("Open " + appLabel(), "", "launch", function () { openLink(lu).catch(function () { say("Could not open the link.", true); }); }));
+    if (row.children.length) p.appendChild(row);
+    var note = S.runtime && S.runtime.connect && S.runtime.connect.note;
+    if (note && note !== c.message) p.appendChild(el("div", "why", note));
+    host.appendChild(p);
+  }
+
+  /* ---- task chip, Pause chain and Resume (4e) ---- */
+  function taskChain() { var t = S.session && S.session.task; return (t && t.chain) || null; }
+  function renderTaskChip() {
+    var t = S.session && S.session.task;
+    if (!t || !t.title) return null;
+    var row = el("div", "tchip rc-taskchip"), pill = el("span", "pill"), ch = t.chain;
+    pill.appendChild(el("span", null, "Task")); pill.appendChild(el("span", "tt", t.title));
+    row.appendChild(pill);
+    if (ch) {
+      var hop = el("span", "pill" + (ch.limit && ch.hops >= ch.limit ? " bad" : ""), "hop " + ch.hops + " of " + ch.limit);
+      row.appendChild(hop);
+      if (ch.paused) row.appendChild(el("span", "pill bad", "Chain paused"));
+    }
+    if (t.blocked && t.blocked.reason) row.appendChild(el("span", "pill bad", t.blocked.reason === "hop_limit" ? "Blocked: hop limit" : "Blocked"));
+    return row;
+  }
+  function actChain() {
+    var ch = taskChain(); if (!ch || S.busy.chain) return;
+    var act = ch.paused ? "resume" : "pause";
+    function apply(c) { if (S.session && S.session.task) S.session.task.chain = c; S.busy.chain = false; say(c.paused ? "Chain paused. Pending handoffs stop." : "Chain resumed."); }
+    if (S.dev) { S.busy.chain = true; return apply({ id: ch.id, hops: ch.hops, limit: ch.limit, paused: !ch.paused }); }
+    S.busy.chain = true; say(act === "pause" ? "Pausing…" : "Resuming…");
+    callTool(TOOLS.board, { action: act, chainId: ch.id }).then(function (d) {
+      apply((d && d.chain) || { id: ch.id, hops: ch.hops, limit: ch.limit, paused: !ch.paused });
+    }).catch(function () { S.busy.chain = false; say("Could not " + act + " the chain. Try again.", true); });
+  }
+
+  /* ---- skin: look.desktop.skin.css (the generator inlines skins/<id>.css), scoped to [data-vendor] ---- */
+  function applySkinCss() {
+    var sk = skinOn(), css = (sk && sk.css) || "", st = document.getElementById("rc-skin");
+    if (!css) { if (st) st.parentNode.removeChild(st); return; }
+    css = css.replace(/:host\(\[data-theme=("(?:light|dark)")\]\)/g, ':root[data-theme=$1]').replace(/:host\b/g, ":root");
+    if (!st) { st = document.createElement("style"); st.id = "rc-skin"; document.head.appendChild(st); }
+    if (st.textContent !== css) st.textContent = css;
+  }
+
+  function renderBanner(t, host) {
+    if (t.big) {
+      var big = el("div", "big");
+      if (t.big.parts) t.big.parts.forEach(function (p) { big.appendChild(el("span", role(p[1]), p[0])); });
+      else {
+        big.textContent = t.big.text || "";
+        var g = t.big.grad;
+        if (g && g.length > 1) { big.style.backgroundImage = "linear-gradient(90deg," + g.join(",") + ")"; big.style.webkitBackgroundClip = "text"; big.style.backgroundClip = "text"; big.style.color = "transparent"; }
+        else if (g) big.style.color = g[0];
+      }
+      host.appendChild(big);
+    }
+    var lines = (t.banner || []).filter(function (l) { return hasText(l); });
+    if (!lines.length) return;
+    var wrap = el("div", t.bannerBox ? "box" : "");
+    lines.forEach(function (l) { wrap.appendChild(tokLine(l, "", "", "art")); });
+    host.appendChild(wrap);
+  }
+
+  function renderItem(t, it, last) {
+    var style = t.userStyle || "plain";
+    var app = t.kind === "app";
+    if (it.kind === "user") {
+      var u = el("div", "item user rc-user ln " + style);
+      if (t.prompt && !app) u.appendChild(el("span", "r-ac", t.prompt + " "));
+      u.appendChild(el("span", "t rc-user-text", it.text));
+      return u;
+    }
+    if (it.kind === "step") {
+      var running = it.status && it.status !== "done" && it.status !== "error";
+      var tpl = (t.steps && t.steps[it.tool]) || null;
+      var box = el("div", "item step rc-step" + (app ? " app" : "") + (t.stepBox ? " boxed" : "") + (running ? " run" : ""));
+      var lines = tpl || (app ? [[[(it.tool || "Tool") + " ", "mu"], ["{a}", "mu"], [it.result ? " · {r}" : "", "mu"]]] : null) || [[[(t.answerGlyph || "⏺") + " ", "ok"], [(it.tool || "Tool") + "(", "b"], ["{a}", "fg"], [")", "b"]], [["  ⎿  ", "mu"], ["{r}", "mu"]]];
+      lines.forEach(function (ln, i) {
+        if (running && i > 0) return;
+        var d = tokLine(ln.map(function (p) { return [p[0], it.status === "error" && i === 0 && p[1] === "ok" ? "err" : p[1]]; }), it.arg, it.result);
+        if (i === 0 && running) { var f = d.firstChild; if (f) f.className += " gl"; }
+        if (i > 0 && !d.textContent.trim()) return;
+        box.appendChild(d);
+      });
+      var skS = skinOn();
+      if (skS && skS.stepStatus && !running) box.appendChild(el("span", "rc-step-status", it.status === "error" ? "Failed" : skS.stepStatus));
+      return box;
+    }
+    if (it.kind === "approval") return renderApproval(it, last);
+    if (it.kind === "task") return renderTask(it);
+    if (it.kind === "handoff") return renderHandoff(it);
+    if (it.kind === "artifact") { var ar = el("div", "item notice"); ar.textContent = "File: " + (it.name || "untitled"); return ar; }
+    if (it.kind === "error") {
+      var e = el("div", "item ln r-err"); e.textContent = it.text || "Something went wrong."; return e;
+    }
+    if (it.kind === "notice") return renderNotice(it);
+    if (it.kind === "note") { var nt = el("div", "item notice"); nt.textContent = it.text || ""; return nt; }
+    // text (assistant answer)
+    var a = el("div", "item text rc-bot ln" + (app ? " app" : ""));
+    if (!app) a.appendChild(el("span", "r-" + (t.answerRole || "fg") + " gl", (t.answerGlyph || "⏺") + " "));
+    a.appendChild(el("span", it.final ? "" : "r-fg", it.text));
+    var chip0 = srcChip(it); if (chip0) a.appendChild(chip0);
+    var skA = skinOn();
+    if (skA && skA.avatar) {
+      var br = el("div", "item rc-botrow"), av = el("span", "rc-avatar"); av.setAttribute("aria-hidden", "true");
+      if (skA.avatar === "mark") av.appendChild(mark(t)); else av.appendChild(el("i", "rc-dot"));
+      a.className = a.className.replace("item ", ""); br.appendChild(av); br.appendChild(a); return br;
+    }
+    return a;
+  }
+
+  function renderInput(t, disabled, placeholder) {
+    var style = t.input || "line";
+    var row = el("div", "inrow rc-composer " + style + (t.inputRole === "fg" ? " inrole-fg" : ""));
+    var g = t.kind === "app" ? "" : t.inputGlyph != null ? t.inputGlyph : (t.prompt || "❯");
+    if (g) row.appendChild(el("span", "gl", g));
+    var inp = el("input");
+    inp.type = "text"; inp.id = "rc-in";
+    inp.setAttribute("autocomplete", "off"); inp.setAttribute("autocapitalize", "off"); inp.setAttribute("spellcheck", "false");
+    inp.setAttribute("aria-label", "Message to " + ((S.runtime && S.runtime.name) || "the runtime"));
+    inp.setAttribute("enterkeyhint", "send");
+    inp.placeholder = placeholder;
+    inp.disabled = !!disabled;
+    inp.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Enter" || ev.isComposing) return;
+      var v = inp.value.trim();
+      if (!v) return;
+      inp.value = "";
+      submit(v);
+    });
+    inp.className = "rc-input";
+    var skC = skinOn();
+    if (skC) {
+      if (skC.placeholder && !disabled && placeholder === (t.placeholder || "Message " + rtName())) inp.placeholder = skinText(skC.placeholder);
+      if (skC.composerLeft) row.insertBefore(el("span", "rc-comp-left", skC.composerLeft), row.firstChild);
+    }
+    row.appendChild(inp);
+    if (skC) {
+      (skC.composerRight || []).forEach(function (g) { row.appendChild(el("span", "rc-comp-right", g)); });
+      if (skC.send) {
+        var sb = el("button", "rc-send", skC.send); sb.type = "button"; sb.setAttribute("aria-label", "Send message"); sb.disabled = !!disabled;
+        sb.addEventListener("click", function () { var v = inp.value.trim(); if (!v) return; inp.value = ""; submit(v); });
+        row.appendChild(sb);
+      }
+    }
+    return row;
+  }
+
+  function renderFooter(t) {
+    var f = t.footer;
+    if (!f) return null;
+    var d = el("div", "foot rc-footer");
+    var l = f.l ? tokLine(f.l) : el("div"), r = f.r ? tokLine(f.r) : null;
+    l.style.minHeight = "0"; d.appendChild(l);
+    if (r) { r.style.minHeight = "0"; d.appendChild(r); }
+    return d;
+  }
+
+  /* ---- actions ---- */
+  function btn(label, cls, fid, onClick, aria) {
+    var b = el("button", "btn rc-btn rc-btn-" + fid + (cls ? " " + cls : ""), label);
+    b.type = "button"; b.setAttribute("data-fid", fid);
+    if (aria) b.setAttribute("aria-label", aria);
+    b.addEventListener("click", onClick);
+    return b;
+  }
+  function say(m, err) { S.msg = m || ""; S.msgErr = !!err; render(); }
+  function openLink(url) {
+    return request("ui/open-link", { url: url });
+  }
+  /* SKIN: runtime.look.desktop.skin (skins/<id>.json). Only in the App look. */
+  function skin() { var d = S.runtime && S.runtime.look && S.runtime.look.desktop; return (d && d.skin) || null; }
+  function skinOn() { return lookKey() === "desktop" ? skin() : null; }
+  function skinText(s) { return String(s == null ? "" : s).replace(/\{name\}/g, rtName()); }
+  function rtName() { return (S.runtime && S.runtime.name) || (S.session && S.session.name) || "this runtime"; }
+  function sid() { return S.session && S.session.id; }
+
+  function actOpenTerminal() {
+    if (S.busy.term) return;
+    if (S.dev) return say("Dev fixture: Open in terminal would call runtime_session_terminal, then ui/open-link.");
+    S.busy.term = true; say("Opening the terminal…");
+    callTool(TOOLS.terminal, { runtimeSessionId: sid(), cols: 100, rows: 30 }).then(function (d) {
+      var id = d && (d.terminalId || (d.session && d.session.terminalId));
+      if (!id) throw new Error("no terminal");
+      if (d.session) S.session = d.session;
+      S.driver = "terminal";
+      return openLink(terminalLink(id)).then(function () { S.busy.term = false; say("Opened in the Code terminal."); });
+    }).catch(function () {
+      S.busy.term = false;
+      say("Open Allternit to use the terminal.", true);
+    });
+  }
+  function actLook() {
+    S.view = null;
+    var to = lookKey() === "desktop" ? "terminal" : "desktop";
+    if (S.session) S.session.look = to;
+    S.msg = ""; render();
+    if (S.dev) return;
+    callTool(TOOLS.look, { runtimeSessionId: sid(), look: to }).then(function (d) {
+      if (d && d.session) { S.session = d.session; render(); }
+    }).catch(function () {
+      if (S.session) S.session.look = to === "desktop" ? "terminal" : "desktop";
+      say("Could not switch the look. Try again.", true);
+    });
+  }
+  function actStop() {
+    if (S.busy.stop) return;
+    S.busy.stop = true;
+    if (S.dev) { S.busy.stop = false; S.state = "idle"; return say("Stopped. The session stays; send a message to pick it up."); }
+    callTool(TOOLS.stop, { runtimeSessionId: sid() }).then(function (d) {
+      S.busy.stop = false;
+      if (d && d.session) { S.session = d.session; S.state = d.session.state || "idle"; } else S.state = "idle";
+      say("Stopped. The session stays; send a message to pick it up.");
+    }).catch(function () { S.busy.stop = false; say("Could not stop it. Try again.", true); });
+  }
+  function actExpand() {
+    var to = S.full ? "inline" : "fullscreen";
+    request("ui/request-display-mode", { mode: to }).then(function (r) {
+      S.full = ((r && r.mode) || to) === "fullscreen"; render();
+    }).catch(function () { say("This host cannot expand the card.", true); });
+  }
+  function actCopy(text) {
+    function ok() { say("Copied."); }
+    function fallback() {
+      var ta = el("textarea"); ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      var done = false; try { done = document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+      done ? ok() : say("Select the command and copy it.", true);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback); else fallback();
+  }
+
+  var REASON = {
+    not_signed_in: "Installed, but not signed in.",
+    no_computer: "No computer is connected to this account. Runtimes run on your computer.",
+    launch_only: "",
+    refused: "This computer refused the request."
+  };
+  function connectInfo() {
+    var rt = (S.runtime && S.runtime.connect) || {}, c = (S.session && S.session.connect) || {};
+    return { c: c, rt: rt, kind: rt.kind || "" };
+  }
+  function platformLaunch(rt) {
+    var l = rt.launch || {};
+    return l.mac || l.web || l.win || null;
+  }
+  /* One line for a launch-only runtime: where it runs, and that Allternit can't drive it. */
+  function launchLine(c) {
+    var app = S.runtime && S.runtime.desktopApp && S.runtime.desktopApp.name;
+    if (!app) { var m = /runs in (?:the )?(.+?) app\b/i.exec(c.message || ""); app = m && m[1]; }
+    return (app ? "Runs in the " + app + " app." : "Runs in its own app.") + " Allternit can't drive it.";
+  }
+  function renderConnect(host) {
+    var info = connectInfo(), c = info.c, a = c.action || {}, name = rtName();
+    var launchOnly = c.reason === "launch_only" || a.kind === "launch" && info.kind === "launch";
+    var p = el("div", "panel rc-panel");
+    p.setAttribute("data-panel", launchOnly ? "launch_only" : "connect");
+    p.appendChild(el("div", "msg", launchOnly ? launchLine(c) : c.message || "This runtime is not connected."));
+    if (isGateway() && !launchOnly) { renderVendorConnect(host, c); return; }
+    var why = launchOnly ? "" : (REASON[c.reason] || "");
+    if (why && (c.message || "").indexOf(why.slice(0, 22)) !== 0) p.appendChild(el("div", "why", why));
+    if (launchOnly) {
+      var pv = c.preview && c.preview.image;
+      if (pv) {
+        var im = el("img", "pv"); im.alt = (c.preview.label || "Preview") + " of " + name; im.src = pv;
+        im.addEventListener("error", function () { if (im.parentNode) im.parentNode.removeChild(im); });
+        p.appendChild(im);
+      }
+      var url = a.url || platformLaunch(info.rt);
+      if (url) {
+        var row = el("div", "btns");
+        row.appendChild(btn("Open " + name, "primary", "launch", function () { openLink(url).catch(function () { say("Could not open the link.", true); }); }));
+        p.appendChild(row);
+      }
+      host.appendChild(p);
+      return;
+    }
+    /* One field (CONTRACT D, step 16): runtime.installCommand, filled by the server from the catalog install recipe. */
+    var cmd = (S.runtime && S.runtime.installCommand) || "";
+    if (cmd && (a.kind === "install" || c.reason === "not_installed")) {
+      var box = el("div", "cmd");
+      var code = el("code", null, cmd); code.setAttribute("aria-label", "Install command");
+      box.appendChild(code);
+      box.appendChild(btn("Copy", "", "copy", function () { actCopy(cmd); }, "Copy the install command"));
+      p.appendChild(box);
+    }
+    var row2 = el("div", "btns");
+    var app = S.runtime && S.runtime.desktopApp;
+    var appUrl = platformLaunch(info.rt);
+    if (app && app.has === true && appUrl) {
+      row2.appendChild(btn("Open " + (app.name || name), "", "app", function () { openLink(appUrl).catch(function () { say("Could not open the app.", true); }); }));
+    }
+    if (a.url) {
+      var label = a.kind === "install" ? "Install " + name : a.kind === "connect_computer" ? "Connect a computer" :
+        a.kind === "sign_in" ? "Sign in" : (info.kind === "acp" || info.kind === "mcp") ? "Connect" : "Continue";
+      var main = btn(label, "primary", "main", function () { openLink(a.url).catch(function () { say("Could not open the link.", true); }); });
+      row2.insertBefore(main, row2.firstChild);
+    } else if (info.kind === "acp" || info.kind === "mcp") {
+      row2.insertBefore(btn("Connect", "primary", "main", function () { say(info.rt.note || "Connect " + name + " from its settings."); }), row2.firstChild);
+    }
+    if (row2.children.length) p.appendChild(row2);
+    if (info.rt.note && info.rt.note !== c.message) p.appendChild(el("div", "why", info.rt.note));
+    host.appendChild(p);
+  }
+
+  /* The vendor's official icon, or the chosen avatar (session.avatar) with the official icon as a corner badge. */
+  function officialMark() {
+    var m = el("span", "mark rc-mark"), logo = S.runtime && S.runtime.logo;
+    if (logo) { var i = el("img"); i.alt = ""; i.src = logo; i.addEventListener("error", function () { if (i.parentNode) m.removeChild(i); m.textContent = rtName().charAt(0).toUpperCase(); }); m.appendChild(i); }
+    else m.textContent = rtName().charAt(0).toUpperCase();
+    m.setAttribute("aria-hidden", "true");
+    return m;
+  }
+  function avatarSrc(choice) {
+    var av = S.session && S.session.avatar, la = S.runtime && S.runtime.look && S.runtime.look.avatar;
+    if (av && av.src) return av.src;
+    return (la && la.sprites && la.sprites[choice]) || null;
+  }
+  function mark(t) {
+    var av = S.session && S.session.avatar, ch = av && av.choice;
+    if (!ch || ch === "official") return officialMark();
+    var wrap = el("span", "mk"), m = el("span", "mark av rc-pick"), src = avatarSrc(ch);
+    if (src) { var im = el("img"); im.alt = ""; im.src = src; im.addEventListener("error", function () { if (im.parentNode) m.removeChild(im); m.textContent = rtName().charAt(0).toUpperCase(); }); m.appendChild(im); }
+    else m.textContent = rtName().charAt(0).toUpperCase();
+    m.setAttribute("aria-hidden", "true"); wrap.appendChild(m);
+    if (av.badge !== false) { var bd = el("span", "mbadge"); bd.setAttribute("aria-hidden", "true"); var om = officialMark(); om.className = "mbadge-in"; om.style.cssText = "width:100%;height:100%;display:flex;align-items:center;justify-content:center;border-radius:0;background:transparent"; bd.appendChild(om); wrap.appendChild(bd); }
+    return wrap;
+  }
+  function lastLine() {
+    var items = S.items.concat(S.local);
+    for (var i = items.length - 1; i >= 0; i--) {
+      var it = items[i];
+      if (it.kind === "text" || it.kind === "user" || it.kind === "error") return it.text || "";
+      if (it.kind === "step") return (it.tool || "") + " " + (it.arg || "");
+    }
+    return S.state === "connect" ? ((S.session && S.session.connect && S.session.connect.message) || "") : "";
+  }
+  function isOldAnchor() {
+    return !S.expanded && S.anchorSeq != null && S.session && S.session.anchorSeq != null && S.anchorSeq < S.session.anchorSeq;
+  }
+  function renderAnchor() {
+    var name = rtName(), st = S.state;
+    var card = el("section", "card"); card.setAttribute("aria-label", name + " session, collapsed");
+    var b = el("button", "anchor"); b.type = "button"; b.setAttribute("data-fid", "anchor");
+    b.setAttribute("aria-expanded", "false");
+    b.setAttribute("aria-label", "Expand " + name + " session, " + (stLabel(st)));
+    b.appendChild(mark());
+    b.appendChild(el("span", "nm", name));
+    var chip = el("span", "state rc-status " + st); chip.appendChild(el("span", "dot rc-status-dot")); chip.appendChild(el("span", null, stLabel(st)));
+    b.appendChild(chip);
+    b.appendChild(el("span", "last", lastLine()));
+    b.addEventListener("click", function () { S.expanded = true; render(); var x = root.querySelector('[data-fid="expand"],[data-fid="main"]'); if (x) x.focus(); });
+    card.appendChild(b); root.appendChild(card);
+  }
+
+  function renderActions(t) {
+    var st = S.state, row = el("div", "btns rc-actions"); row.setAttribute("role", "group"); row.setAttribute("aria-label", rtName() + " actions");
+    var name = rtName();
+    var canTerm = st !== "connect" && st !== "starting" && st !== "failed";
+    var gw = isGateway();
+    if (canTerm && !gw) row.appendChild(btn("Open in terminal", "", "term", actOpenTerminal, "Open " + name + " in the Code terminal"));
+    if (canTerm && gw) { var lu = launchUrl(); if (lu) row.appendChild(btn("Open " + appLabel(), "", "open", function () { openLink(lu).catch(function () { say("Could not open " + name + ".", true); }); }, "Open " + appLabel())); }
+    var ch = taskChain();
+    if (ch && st !== "connect") row.appendChild(btn(ch.paused ? "Resume" : "Pause chain", ch.paused ? "primary" : "", "chain", actChain, ch.paused ? "Resume the handoff chain" : "Pause the handoff chain"));
+    if (hasBoth()) {
+      var toDesk = lookKey() !== "desktop";
+      row.appendChild(btn(toDesk ? "Desktop look" : "CLI look", "", "look", actLook, toDesk ? "Show the desktop app look" : "Show the CLI look"));
+    }
+    if (st === "live" && !gw) row.appendChild(btn("Stop", "danger", "stop", actStop, "Stop " + name));
+    row.appendChild(el("span", "sp"));
+    row.appendChild(btn(S.full ? "Collapse" : "Expand", "", "expand", actExpand, S.full ? "Return the card to its place in the chat" : "Expand the card to full screen"));
+    return row;
+  }
+
+  function render() {
+    var t = applyTokens();
+    var st = S.state;
+    var name = (S.runtime && S.runtime.name) || (S.session && S.session.name) || "Runtime";
+    var scrollEl = root.querySelector(".scroll");
+    var prevTop = scrollEl ? scrollEl.scrollTop : 0;
+    var ae = document.activeElement;
+    var hadFocus = ae && ae.id === "rc-in", liveFocus = ae && ae.id === "rc-live";
+    var draft = hadFocus ? ae.value : "";
+    var focusFid = ae && ae.getAttribute && ae.getAttribute("data-fid");
+    root.textContent = "";
+    if (isOldAnchor()) { renderAnchor(); if (focusFid === "anchor") { var an = root.querySelector(".anchor"); if (an) an.focus(); } reportSize(); return; }
+
+    var card = el("section", "card rc-card" + (t.kind === "app" ? " app" : ""));
+    card.setAttribute("aria-label", name + " session");
+    var sk0 = skinOn();
+    if (sk0) {
+      card.setAttribute("data-vendor", sk0.id || (S.runtime && S.runtime.id) || "");
+      if (sk0.header) card.setAttribute("data-header", sk0.header);
+      Object.keys(sk0.vars || {}).forEach(function (k) { card.style.setProperty(k, sk0.vars[k]); });
+    }
+    applySkinCss();
+    var head = el("div", "head rc-header");
+    var who = el("div", "who rc-who"); who.appendChild(mark(t)); who.appendChild(el("div", "name rc-name", name));
+    if (t.kind === "app" && t.header) who.appendChild(el("span", "sub rc-sub", t.header));
+    head.appendChild(who);
+    var chip = el("span", "state rc-status " + st);
+    chip.appendChild(el("span", "dot rc-status-dot")); chip.appendChild(el("span", null, stLabel(st)));
+    var hr = el("div", "hright rc-hright");
+    if (views().length > 1) {
+      var cv = curView(), vb = el("button", "vcap rc-viewcap", VIEW_LABEL[cv] + " \u21c5"); vb.type = "button"; vb.setAttribute("data-fid", "view");
+      vb.setAttribute("aria-label", "Switch view, now " + VIEW_LABEL[cv]);
+      vb.addEventListener("click", actView); hr.appendChild(vb);
+    }
+    hr.appendChild(chip);
+    head.appendChild(hr);
+    card.appendChild(head);
+    var tchip = st !== "connect" ? renderTaskChip() : null;
+    if (tchip) card.appendChild(tchip);
+    var sbox = renderStatusBox();
+    if (sbox) card.appendChild(sbox);
+
+    var body = el("div", "scroll rc-body" + (curView() === "live" && st !== "connect" ? " live" : ""));
+    body.setAttribute("role", "log"); body.setAttribute("aria-live", "polite");
+    body.setAttribute("tabindex", "0"); body.setAttribute("aria-label", name + " transcript");
+    if (st === "connect") {
+      renderConnect(body);
+      card.appendChild(body);
+    } else {
+      if (curView() === "live") {
+        renderLive(body);
+      } else if (S.driver === "terminal" && S.screen && S.screen.rows) {
+        var pre = el("pre", "screen");
+        var rows = S.screen.rows, cur = S.screen.cursor;
+        rows.forEach(function (row, i) {
+          var line = el("div", "ln art"); line.style.whiteSpace = "pre-wrap";
+          if (cur && cur[0] === i && st === "live") {
+            var col = Math.min(cur[1], row.length);
+            line.appendChild(document.createTextNode(row.slice(0, col)));
+            line.appendChild(el("span", "cur", row.charAt(col) || " "));
+            line.appendChild(document.createTextNode(row.slice(col + 1)));
+          } else line.textContent = row || " ";
+          pre.appendChild(line);
+        });
+        body.appendChild(pre);
+      } else {
+        renderBanner(t, body);
+        var items = S.items.concat(S.local);
+        var skI = skinOn(), lastRole = null;
+        if (skI && skI.stampTop) { var st0 = el("div", "rc-stamp rc-stamp-top"); st0.appendChild(el("span", "rc-stamp-label", skI.stampTop)); body.appendChild(st0); }
+        items.forEach(function (it, i) {
+          if (skI && (skI.stamp || skI.newRule)) {
+            var rl = it.kind === "user" ? "u" : it.kind === "text" ? "b" : null;
+            if (rl && rl !== lastRole) {
+              if (lastRole === "u" && rl === "b" && skI.newRule) { var nr = el("div", "rc-stamp rc-new"); nr.setAttribute("role", "separator"); nr.appendChild(el("span", "rc-rule")); nr.appendChild(el("span", "rc-stamp-label", "New")); nr.appendChild(el("span", "rc-rule")); body.appendChild(nr); }
+              else if (lastRole && skI.stamp) { var sp = el("div", "rc-stamp"); sp.appendChild(el("span", "rc-rule")); sp.appendChild(el("span", "rc-stamp-label", skI.stamp)); sp.appendChild(el("span", "rc-rule")); body.appendChild(sp); }
+              lastRole = rl;
+            }
+          }
+          body.appendChild(renderItem(t, it, i));
+        });
+        if (st === "starting") body.appendChild(el("div", "note", "Starting " + name + "…"));
+        if (st === "failed") {
+          var c = (S.session && S.session.connect) || {};
+          body.appendChild(el("div", "note err", c.message || "This session could not start. Nothing was sent."));
+        }
+        if (st === "idle" && S.session && S.session.resume === "none")
+          body.appendChild(el("div", "note", "This tool cannot resume the old session. A new one starts when you send."));
+      }
+      card.appendChild(body);
+      var dis = st === "starting" || st === "failed" || st === "connecting" || st === "blocked" || st === "paused";
+      var ph = st === "paused" ? "Paused" : st === "blocked" ? "Blocked" : st === "connecting" ? "Connecting to " + name + "\u2026" : st === "idle" ? "Pick up where you left off…" : st === "starting" ? "Waiting for " + name + " to start…" : st === "failed" ? "Not running" : (t.placeholder || "Message " + name);
+      if (S.driver !== "terminal" || !S.screen) card.appendChild(renderInput(t, dis, ph));
+      else card.appendChild(renderInput(t, dis, ph));
+      var foot = renderFooter(t);
+      if (foot) card.appendChild(foot);
+      var vi = S.session && S.session.via, gwi = S.session && S.session.gateway;
+      if (vi) card.appendChild(el("div", "via rc-via", "via your " + (vi.account || rtName()) + " account" + (vi.computer ? " \u00b7 on " + vi.computer : "")));
+      else if (gwi && gwi.guarantee && gwi.guarantee !== "exact")
+        card.appendChild(el("div", "via rc-via", "via your " + rtName() + " account \u00b7 " + (gwi.guarantee === "read_only" ? "read only" : "best effort") + (gwi.verified ? ", checked " + gwi.verified : ", not checked live")));
+    }
+    var ml = el("div", "msgline rc-msgline" + (S.msgErr ? " err" : "")); ml.setAttribute("role", "status"); ml.setAttribute("aria-live", "polite");
+    ml.textContent = S.msg; if (!S.msg) ml.className += " sr";
+    card.appendChild(ml);
+    card.appendChild(renderActions(t));
+    root.appendChild(card);
+
+    if (S.pinned) body.scrollTop = body.scrollHeight; else body.scrollTop = prevTop;
+    body.addEventListener("scroll", function () { S.pinned = body.scrollTop + body.clientHeight >= body.scrollHeight - 8; });
+    if (focusFid) { var f2 = root.querySelector('[data-fid="' + focusFid + '"]'); if (f2) f2.focus(); }
+    if (liveFocus) { var lw = document.getElementById("rc-live"); if (lw && lw.tabIndex >= 0) lw.focus({ preventScroll: true }); }
+    syncCountdown(); syncFrames();
+    if (hadFocus) { var i2 = document.getElementById("rc-in"); if (i2 && !i2.disabled) { i2.value = draft; i2.focus(); } }
+    reportSize();
+  }
+
+  var lastH = 0;
+  function reportSize() {
+    var h = Math.ceil(document.documentElement.scrollHeight), w = Math.ceil(document.documentElement.scrollWidth);
+    if (h === lastH) return;
+    lastH = h;
+    notify("ui/notifications/size-changed", { width: w, height: h });
+  }
+
+  /* ---- state ---- */
+  function ingest(data) {
+    if (!data) return;
+    var ses = data.session || null;
+    if (ses) { S.session = ses; S.state = ses.state || S.state; S.driver = ses.driver || S.driver; }
+    if (data.runtime) S.runtime = data.runtime;
+    var ev = data.events || (Array.isArray(data.items) || data.screen !== undefined ? data : null);
+    var items = (data.items && !data.events) ? data.items : null;
+    if (ev) {
+      if (ev.state) S.state = ev.state;
+      if (ev.driver) S.driver = ev.driver;
+      if (ev.seq != null) S.seq = Math.max(S.seq, ev.seq);
+      if (ev.screen !== undefined) S.screen = ev.screen;
+      if (S.session) {
+        ["connect", "pause", "block"].forEach(function (k) { if (ev[k] !== undefined && ev !== data.session) S.session[k] = ev[k]; });
+        if (ev.window && typeof ev.window === "object" && S.session.window) S.session.window.available = ev.window.available !== false;
+      }
+      items = ev.items || items;
+    }
+    if (items && items.length) {
+      var have = {};
+      S.items.forEach(function (x) { if (x.seq != null) have[x.seq] = true; });
+      items.forEach(function (x) {
+        if (x.seq != null && have[x.seq]) {
+          S.items = S.items.map(function (y) { return y.seq === x.seq ? x : y; });
+        } else S.items.push(x);
+        if (x.kind === "user") S.local = S.local.filter(function (l) { return l.text !== x.text; });
+      });
+      S.items.sort(function (a, b) { return (a.seq == null ? 1e12 : a.seq) - (b.seq == null ? 1e12 : b.seq); });
+    }
+  }
+
+  function submit(text) {
+    S.local.push({ kind: "user", text: text, local: true });
+    S.pinned = true;
+    if (S.state === "idle") S.state = "live";
+    render();
+    if (S.dev) return;
+    callTool(TOOLS.send, { runtimeSessionId: S.session && S.session.id, text: text }).then(function (d) {
+      if (d) { ingest(d); render(); }
+    }).catch(function () {
+      S.local = S.local.filter(function (l) { return l.text !== text; });
+      S.items.push({ kind: "error", text: "That message did not send. Try again." });
+      render();
+    });
+  }
+
+  /* long-poll: the host answers when something changes or after POLL_WAIT_MS */
+  function poll() {
+    if (S.polling || S.dead || !S.session || !S.session.id) return;
+    S.polling = true;
+    var fails = 0;
+    (function loop() {
+      if (S.dead) { S.polling = false; return; }
+      if (document.hidden) { setTimeout(loop, 1500); return; }
+      callTool(TOOLS.events, { runtimeSessionId: S.session.id, sinceSeq: S.seq, waitMs: POLL_WAIT_MS }).then(function (d) {
+        fails = 0;
+        if (d) { ingest(d); render(); }
+        setTimeout(loop, 50);
+      }).catch(function () {
+        fails++;
+        if (fails > 6) { S.polling = false; return; }
+        setTimeout(loop, Math.min(15000, 1000 * Math.pow(2, fails)));
+      });
+    })();
+  }
+
+  /* ---- host ---- */
+  function setTheme(th) {
+    document.documentElement.setAttribute("data-theme", th === "dark" ? "dark" : "light");
+    document.documentElement.style.colorScheme = th === "dark" ? "dark" : "light";
+  }
+  function applyHost(result) {
+    var ctx = result && result.hostContext;
+    if (!ctx) return;
+    if (ctx.theme) { S.themeFromHost = true; setTheme(ctx.theme); }
+    if (S.session || S.runtime) render();
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) return;
+    var msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && !msg.method) {
+      var p = pending[msg.id];
+      if (p) { delete pending[msg.id]; msg.error ? p.reject(msg.error) : p.resolve(msg.result); }
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-result") {
+      var sc = (msg.params || {}).structuredContent;
+      if (sc) { ingest(sc); render(); poll(); }
+    } else if (msg.method === "ui/notifications/tool-input") {
+      var args = (msg.params || {}).arguments || {};
+      if (args.anchorSeq != null) { S.anchorSeq = args.anchorSeq; if (S.session) render(); }
+    } else if (msg.method === "ui/notifications/host-context-changed") {
+      applyHost({ hostContext: msg.params });
+    } else if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
+      S.dead = true; WIN.token++; WIN.running = false;
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    }
+  });
+
+  document.addEventListener("visibilitychange", syncFrames);
+  if (window.ResizeObserver) new ResizeObserver(reportSize).observe(document.documentElement);
+
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduce) document.documentElement.setAttribute("data-reduced-motion", "1");
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) setTheme("light"); else setTheme("dark");
+
+  var fx = devFixture();
+  if (fx) {
+    S.dev = true;
+    var th = /[?&]theme=(dark|light)/.exec(window.location.search);
+    if (th) setTheme(th[1]);
+    if (fx.anchorSeq != null) S.anchorSeq = fx.anchorSeq;
+    if (fx.expanded) S.expanded = true;
+    ingest(fx);
+    if (fx.window && fx.window.data) S.win = { rev: fx.window.rev, src: "data:" + (fx.window.mime || "image/jpeg") + ";base64," + fx.window.data, width: fx.window.width || 1280, height: fx.window.height || 800, at: fx.window.at || null, input: fx.window.input || null };
+    if (/[?&]view=(live|app|cli)/.test(window.location.search)) S.view = /[?&]view=(live|app|cli)/.exec(window.location.search)[1];
+    render();
+    return;
+  }
+
+  render();
+  request("ui/initialize", {
+    appInfo: { name: "allternit-runtime-card", version: "1.0.0" },
+    appCapabilities: {},
+    protocolVersion: "2026-01-26"
+  }).then(function (result) {
+    applyHost(result);
+    notify("ui/notifications/initialized");
+  }).catch(function () {});
+})();
+</script>
+</body>
+</html>
