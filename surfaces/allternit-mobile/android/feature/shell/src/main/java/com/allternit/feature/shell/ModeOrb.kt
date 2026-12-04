@@ -339,6 +339,8 @@ internal fun ModeOrb(
     botsWaiting: Int = 0,
     /** The bot Bots mode is focused on (page or chat); its face replaces the mode icon. A bot with no avatar shows Gizzi (web W14, iOS I14). Null shows the mode icon. */
     focusedBot: com.allternit.feature.bots.BotRecord? = null,
+    /** Where the pill opens from the orb: TopStart (composer line, grows right) or TopEnd (drawer header, grows left over the wordmark). */
+    popupAlignment: Alignment = Alignment.TopStart,
 ) {
     val c = AllternitTheme.colors
     val view = LocalView.current
@@ -420,7 +422,7 @@ internal fun ModeOrb(
             }
         } else {
             Box(Modifier.size(ModeHubSpec.ORB_DP.dp))
-            Popup(alignment = Alignment.TopStart, onDismissRequest = { onExpandedChange(false) }, properties = PopupProperties(focusable = true)) {
+            Popup(alignment = popupAlignment, onDismissRequest = { onExpandedChange(false) }, properties = PopupProperties(focusable = true)) {
                 OrbPill(
                     mode = mode,
                     reduced = reduced,
