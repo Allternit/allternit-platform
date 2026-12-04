@@ -594,7 +594,8 @@ mod auth_tests {
 
         // Authed: a self-hosted install's same-machine caller is the local
         // user, so the request reaches the route (engine absent → 503).
-        let (app, _temp) = app(true).await;
+        // `self::app`: the local `app` above shadows the helper.
+        let (app, _temp) = self::app(true).await;
         let local = [("host", "127.0.0.1:8013")];
         assert_eq!(call(&app, "GET", "/list", "127.0.0.1", &local).await, StatusCode::SERVICE_UNAVAILABLE);
         #[cfg(unix)] // Windows answers 501 for create (no pane engine there).

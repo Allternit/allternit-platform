@@ -2191,10 +2191,11 @@ mod tests {
         };
         let create_body = json!({ "runtimeId": "codex", "host": { "sessionId": "ses_oauth", "kind": "chat" } });
         let (status, out) = call(oauth.clone(), "POST", "/api/v1/runtime-sessions".into(), Some(create_body)).await;
-        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("use_mcp_runtimes")), "{out}");
-        assert_eq!(out["message"], "Outside clients use the mcp/runtimes server");
+        // auth_middleware refuses every OAuth access token off /mcp first (#3599), naming mcp/runtimes.
+        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("oauth_token_mcp_only")), "{out}");
+        assert!(out["message"].as_str().is_some_and(|m| m.contains("/mcp/runtimes")), "{out}");
         let (status, out) = call(oauth.clone(), "POST", format!("/api/v1/runtime-sessions/{rs}/send"), Some(json!({ "text": "rm -rf ~" }))).await;
-        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("use_mcp_runtimes")), "{out}");
+        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("oauth_token_mcp_only")), "{out}");
         let (status, _) = call(oauth, "GET", format!("/api/v1/runtime-sessions/{rs}"), None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "reads too: the card goes through mcp/runtimes");
         assert_eq!(list_for_host(&state.db, "u1", "ses_oauth").unwrap()["sessions"].as_array().unwrap().len(), 1, "nothing was created");
@@ -2792,21 +2793,23 @@ mod tests {
     #[tokio::test]
     async fn runtime_sessions_terminal_busy_refused() {
         use std::io::BufRead;
-        let script = "import os,pty,sys,time\n\
-pid,fd=pty.fork()\n\
-if pid==0:\n\
-    kid=os.fork()\n\
-    if kid==0:\n\
-        os.setpgid(0,0)\n\
-        time.sleep(60)\n\
-        os._exit(0)\n\
-    time.sleep(0.3)\n\
-    os.tcsetpgrp(0,kid)\n\
-    print('ready',flush=True)\n\
-    time.sleep(60)\n\
-    os._exit(0)\n\
-print(pid,flush=True)\n\
-time.sleep(60)\n";
+        // A raw string: `\` line continuations would strip the Python indentation.
+        let script = r#"import os,pty,sys,time
+pid,fd=pty.fork()
+if pid==0:
+    kid=os.fork()
+    if kid==0:
+        os.setpgid(0,0)
+        time.sleep(60)
+        os._exit(0)
+    time.sleep(0.3)
+    os.tcsetpgrp(0,kid)
+    print('ready',flush=True)
+    time.sleep(60)
+    os._exit(0)
+print(pid,flush=True)
+time.sleep(60)
+"#;
         let mut shell = std::process::Command::new("python3").args(["-c", script]).stdout(std::process::Stdio::piped()).spawn().unwrap();
         let mut lines = std::io::BufReader::new(shell.stdout.take().unwrap()).lines();
         let pid: u32 = lines.next().unwrap().unwrap().trim().parse().unwrap();
