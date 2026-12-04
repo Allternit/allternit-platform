@@ -28,7 +28,12 @@
 //!   status changed.
 //! * `agent.step` `{run_id, step_count, step, member, ok, x, y, screen_w,
 //!   screen_h, frame_step_id, at}`: one executed step.
-//! * `agent.ended` `{run_id, status, stop_reason, agent}`.
+//! * `agent.ended` `{run_id, status, stop_reason, agent}` (`agent` is null
+//!   for a stopped phone run that has no row).
+//! * `breaker.changed` `{breaker}` (`computer_breaker::state_json`).
+//!
+//! Stop: [`stop_run`] is the one stop path (`/computer-agents/:run_id/stop`,
+//! `/aci/stop/:id`); [`stop_all`] stops every live run of the owner.
 
 use std::{
     collections::HashSet,
@@ -202,11 +207,11 @@ pub fn publish(owner: &str, kind: &str, data: Value) {
     let _ = AGENT_EVENTS.send((owner.to_string(), json!({ "type": kind, "ts": now(), "data": data })));
 }
 
-fn publish_upserted(run: &AgentRun) {
+pub(crate) fn publish_upserted(run: &AgentRun) {
     publish(&run.owner, "agent.upserted", json!({ "agent": run }));
 }
 
-fn publish_ended(run: &AgentRun) {
+pub(crate) fn publish_ended(run: &AgentRun) {
     publish(&run.owner, "agent.ended", json!({ "run_id": run.run_id, "status": run.status, "stop_reason": run.stop_reason, "agent": run }));
 }
 
@@ -486,8 +491,28 @@ fn thread_owned(conn: &Connection, owner: &str, thread_id: &str) -> Option<Optio
 /// After one executed toolset step (`computer_toolset::execute_unredacted`
 /// and `execute_step`): count it on the run's row and send `agent.step`
 /// (plus `agent.upserted` when the row is new or its status changed).
+/// Then count the step on the breaker (`computer_breaker::record_action`),
+/// after the row is written so a trip's `paused` status is the last word.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn on_step(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    computer: &ComputerResponse,
+    target: &Target,
+    req: &ToolsetRequest,
+    actor: &ActionActor,
+    point: Option<(i64, i64)>,
+    screen: Option<(u32, u32)>,
+    ok: bool,
+    frame_step_id: Option<String>,
+) {
+    record_step_row(state, user, computer, target, req, actor, point, screen, ok, frame_step_id).await;
+    let run_id = clean_run_id(req.run_id.as_deref());
+    crate::computer_breaker::record_action(state, &user.user_id, run_id.as_deref(), ok).await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn record_step_row(
     state: &Arc<AppState>,
     user: &AuthUser,
     computer: &ComputerResponse,
@@ -608,9 +633,37 @@ pub async fn sweep_and_publish(db: &DbHandle) {
     }
 }
 
-/// The idle sweep, every 30 s, until shutdown (started in main.rs).
+/// At start: a live phone web run (`target = 'phone'`) was driven by a task
+/// of the API process that is gone, so it ends as `failed` (`api_restart`)
+/// instead of waiting out the idle sweep as `done`. Returns the ended rows.
+///
+/// ACU runs keep running in the ACU process and call the toolset again with
+/// their run id; their row is not told apart from a client-driven one, so
+/// they still take the idle path (ended `done`/`idle` after 120 s of quiet,
+/// back to `working` on their next call).
+pub fn end_orphaned_after_restart(conn: &Connection) -> rusqlite::Result<Vec<AgentRun>> {
+    let orphans: Vec<(String, String)> = conn
+        .prepare("SELECT run_id, owner FROM computer_agent_runs WHERE ended_at IS NULL AND target = 'phone' LIMIT 500")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut ended = Vec::new();
+    for (run_id, owner) in orphans {
+        if let Some(run) = end_run(conn, &owner, &run_id, "failed", Some("api_restart"))? {
+            ended.push(run);
+        }
+    }
+    Ok(ended)
+}
+
+/// The idle sweep, every 30 s, until shutdown (started in main.rs). It first
+/// ends the runs a restart orphaned ([`end_orphaned_after_restart`]).
 pub fn spawn_idle_sweeper(state: Arc<AppState>, mut shutdown: tokio::sync::broadcast::Receiver<()>) {
     tokio::spawn(async move {
+        let db = state.db.clone();
+        match tokio::task::spawn_blocking(move || end_orphaned_after_restart(&db.connect()?)).await {
+            Ok(Ok(ended)) => ended.iter().for_each(publish_ended),
+            other => tracing::warn!(?other, "computer agent restart cleanup failed"),
+        }
         let mut interval = tokio::time::interval(Duration::from_secs(30));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -622,15 +675,245 @@ pub fn spawn_idle_sweeper(state: Arc<AppState>, mut shutdown: tokio::sync::broad
     });
 }
 
+// ---------------------------------------------------------------- stop
+
+/// Why a stop was refused.
+#[derive(Debug)]
+pub enum StopError {
+    /// No run with that id is the caller's (another owner's run looks the same).
+    NotFound,
+    Db(String),
+}
+
+/// One stopped run.
+#[derive(Debug, Clone)]
+pub struct Stopped {
+    pub run_id: String,
+    /// Always "stopped" (a run that had already ended answers its own status).
+    pub status: String,
+    pub agent: Option<AgentRun>,
+}
+
+/// The result of [`stop_all`].
+#[derive(Debug, Clone)]
+pub struct StoppedAll {
+    pub run_ids: Vec<String>,
+    pub epoch: i64,
+}
+
+/// Who may stop a phone run (`phone_runs`, not in this table): the account
+/// its starter named, else the runtime's paired owner or the owner of its
+/// holds / card (`phone_runs::owns_run`). A run nobody can trace is nobody's.
+fn phone_run_owned(state: &Arc<AppState>, owner: &str, run_id: &str, run_owner: &str) -> bool {
+    if !run_owner.is_empty() {
+        return run_owner == owner;
+    }
+    crate::phone_runs::owns_run(&state.db, owner, run_id)
+}
+
+/// What a run id names for this caller.
+enum Stoppable {
+    /// A row in `computer_agent_runs` (any target).
+    Row(AgentRun),
+    /// A phone task, skill or Explore run (`phone_runs`) with no row.
+    PhoneOnly,
+}
+
+async fn stoppable(state: &Arc<AppState>, owner: &str, run_id: &str) -> Result<Stoppable, StopError> {
+    let (db, rid) = (state.db.clone(), run_id.to_string());
+    let found = tokio::task::spawn_blocking(move || -> rusqlite::Result<Option<AgentRun>> {
+        db.connect()?.query_row(&format!("SELECT {COLS} FROM computer_agent_runs WHERE run_id = ?1"), params![rid], row).optional()
+    })
+    .await
+    .map_err(|e| StopError::Db(e.to_string()))?
+    .map_err(|e| StopError::Db(e.to_string()))?;
+    match found {
+        Some(run) if run.owner == owner => Ok(Stoppable::Row(run)),
+        Some(_) => Err(StopError::NotFound),
+        None => {
+            let phone = crate::phone_runs::active_runs().into_iter().find(|(id, _)| id == run_id);
+            match phone {
+                Some((id, run_owner)) if phone_run_owned(state, owner, &id, &run_owner) => Ok(Stoppable::PhoneOnly),
+                _ => Err(StopError::NotFound),
+            }
+        }
+    }
+}
+
+/// Stop one run of `owner` without writing the event row (callers write one:
+/// `stop` for [`stop_run`], one `stop_all` for [`stop_all`]):
+/// * signal the loop that drives it: a phone web run's flag
+///   (`aci_routes`), a phone task / skill / Explore flag (`phone_runs`), and
+///   the ACU engine's cancel for a run the server started;
+/// * end its row (and its fan-out children's) as `stopped`, so the next
+///   toolset call of the run, or of a subtask loop inside it, gets
+///   `run_stopped` (`computer_breaker::check`);
+/// * release its agent lease, end its agent display and Safari window
+///   (`computer_agent_display::end_run`), revoke its run-scoped grants;
+/// * send `agent.ended`.
+///
+/// Returns the run's row after the stop (if it had a live one) and the ids
+/// this call stopped (the run when anything was stopped, plus children).
+async fn halt(state: &Arc<AppState>, owner: &str, run_id: &str, reason: &str, row: Option<&AgentRun>) -> (Option<AgentRun>, Vec<String>) {
+    let web_flag = crate::aci_routes::request_phone_web_stop(run_id);
+    let phone_flag = crate::phone_runs::request_stop(run_id);
+    let server_driven = SERVER_DRIVEN.lock().unwrap_or_else(|p| p.into_inner()).remove(run_id);
+    if server_driven && !web_flag && row.is_some_and(|r| r.target != "phone") {
+        crate::aci_routes::cancel_acu_run(state, run_id);
+    }
+    crate::computer_breaker::forget_run(owner, run_id);
+
+    let (db, o, rid, why) = (state.db.clone(), owner.to_string(), run_id.to_string(), reason.to_string());
+    let ended = tokio::task::spawn_blocking(move || -> rusqlite::Result<(Option<AgentRun>, Vec<AgentRun>)> {
+        let conn = db.connect()?;
+        let me = end_run(&conn, &o, &rid, "stopped", Some(&why))?;
+        let children: Vec<String> = conn
+            .prepare("SELECT run_id FROM computer_agent_runs WHERE owner = ?1 AND ended_at IS NULL AND (parent_run_id = ?2 OR run_id LIKE ?2 || ':%')")?
+            .query_map(params![o, rid], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut kids = Vec::new();
+        for child in children {
+            if let Some(k) = end_run(&conn, &o, &child, "stopped", Some(&why))? {
+                kids.push(k);
+            }
+        }
+        // A pause on this run has nothing left to hold.
+        crate::computer_breaker::set_scope(&conn, &o, &crate::computer_breaker::run_scope(&rid), "closed", None)?;
+        // The agent's control lease goes back (the run held it as `run_id`).
+        let now_s = chrono::Utc::now().timestamp();
+        for r in me.iter().chain(kids.iter()) {
+            if let Some(cid) = r.computer_id.as_deref() {
+                let holder = crate::computer_control_lease::Holder { kind: crate::computer_control_lease::HolderKind::Agent, id: r.run_id.clone(), label: None, device_id: None };
+                crate::computer_control_lease::release(&conn, cid, &holder, now_s)?;
+            }
+        }
+        Ok((me, kids))
+    })
+    .await;
+    let (me, kids) = match ended {
+        Ok(Ok(v)) => v,
+        other => {
+            tracing::error!(?other, run_id, "stop: run row not ended");
+            (None, Vec::new())
+        }
+    };
+    for r in std::iter::once(run_id.to_string()).chain(kids.iter().map(|k| k.run_id.clone())) {
+        crate::computer_agent_display::end_run(&r);
+        revoke_run_grants(state, owner, &r);
+    }
+    match &me {
+        Some(run) => publish_ended(run),
+        // A phone run with no row (or one that had ended): still tell the wall.
+        None if web_flag || phone_flag => publish(owner, "agent.ended", json!({ "run_id": run_id, "status": "stopped", "stop_reason": reason, "agent": null })),
+        None => {}
+    }
+    kids.iter().for_each(publish_ended);
+    let mut stopped: Vec<String> = Vec::new();
+    if me.is_some() || web_flag || phone_flag {
+        stopped.push(run_id.to_string());
+    }
+    stopped.extend(kids.iter().map(|k| k.run_id.clone()));
+    (me, stopped)
+}
+
+/// Revoke what was granted for this run only. Run-scoped credential
+/// approvals go with `computer_agent_display::end_run` (via
+/// `computer_block::forget_run`); task grants scoped to a run arrive with
+/// plan step B3 (`task_grants::revoke_for_run`) and are revoked here.
+fn revoke_run_grants(_state: &Arc<AppState>, _owner: &str, run_id: &str) {
+    crate::aci_credentials::RUN_CREDENTIAL_ALLOWS.forget_run(run_id);
+}
+
+/// The one stop path (plan D4): `/computer-agents/:run_id/stop` and
+/// `/aci/stop/:id` both call it. Owner only: another owner's run answers
+/// [`StopError::NotFound`]. Stopping an ended run answers its row as is.
+/// Writes one `stop` event row and one audit row.
+pub async fn stop_run(state: &Arc<AppState>, owner: &str, run_id: &str, reason: Option<&str>, by: &crate::computer_breaker::Actor) -> Result<Stopped, StopError> {
+    let target = stoppable(state, owner, run_id).await?;
+    let row = match &target {
+        Stoppable::Row(r) if !r.is_live() => {
+            // Still signal the loops: a server-driven run can outlive its row.
+            crate::aci_routes::request_phone_web_stop(run_id);
+            crate::phone_runs::request_stop(run_id);
+            return Ok(Stopped { run_id: r.run_id.clone(), status: r.status.clone(), agent: Some(r.clone()) });
+        }
+        Stoppable::Row(r) => Some(r.clone()),
+        Stoppable::PhoneOnly => None,
+    };
+    let reason = reason.map(str::trim).filter(|r| !r.is_empty()).unwrap_or("stopped").chars().take(LINK_MAX).collect::<String>();
+    let (ended, _) = halt(state, owner, run_id, &reason, row.as_ref()).await;
+    let (db, o, rid, why, actor) = (state.db.clone(), owner.to_string(), run_id.to_string(), reason.clone(), by.clone());
+    let written = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
+        crate::computer_breaker::write_event(&db.connect()?, &o, "stop", &crate::computer_breaker::run_scope(&rid), &actor.kind, actor.device.as_deref(), Some(&why), std::slice::from_ref(&rid), None)?;
+        crate::computer_breaker::audit(&o, "computer_agents.stop", format!("actor={} reason={why}", actor.kind), Some(&rid));
+        Ok(())
+    })
+    .await;
+    if !matches!(written, Ok(Ok(()))) {
+        tracing::error!(?written, run_id, "stop: event row not written");
+    }
+    Ok(Stopped { run_id: run_id.to_string(), status: "stopped".into(), agent: ended })
+}
+
+/// Stop every live run of `owner` (rows and phone runs), bump the stop epoch
+/// (a runtime that was offline stops runs started before it, plan step B5),
+/// write ONE `stop_all` event row and one audit row, send `breaker.changed`.
+pub async fn stop_all(state: &Arc<AppState>, owner: &str, reason: Option<&str>, by: &crate::computer_breaker::Actor) -> Result<StoppedAll, StopError> {
+    let reason = reason.map(str::trim).filter(|r| !r.is_empty()).unwrap_or("stop_all").chars().take(LINK_MAX).collect::<String>();
+    let (db, o) = (state.db.clone(), owner.to_string());
+    let live: Vec<AgentRun> = tokio::task::spawn_blocking(move || -> rusqlite::Result<Vec<AgentRun>> {
+        let conn = db.connect()?;
+        let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM computer_agent_runs WHERE owner = ?1 AND ended_at IS NULL ORDER BY started_at"))?;
+        let rows = stmt.query_map(params![o], row)?.collect();
+        rows
+    })
+    .await
+    .map_err(|e| StopError::Db(e.to_string()))?
+    .map_err(|e| StopError::Db(e.to_string()))?;
+
+    let mut run_ids = Vec::new();
+    for run in &live {
+        // A child that already ended with its parent answers nothing here.
+        let (_, ids) = halt(state, owner, &run.run_id, &reason, Some(run)).await;
+        let fresh: Vec<String> = ids.into_iter().filter(|id| !run_ids.contains(id)).collect();
+        run_ids.extend(fresh);
+    }
+    for (id, run_owner) in crate::phone_runs::active_runs() {
+        if run_ids.contains(&id) || !phone_run_owned(state, owner, &id, &run_owner) {
+            continue;
+        }
+        let (_, ids) = halt(state, owner, &id, &reason, None).await;
+        run_ids.extend(ids);
+    }
+
+    let (db, o, ids, why, actor) = (state.db.clone(), owner.to_string(), run_ids.clone(), reason.clone(), by.clone());
+    let epoch = tokio::task::spawn_blocking(move || -> rusqlite::Result<i64> {
+        let conn = db.connect()?;
+        let epoch = crate::computer_breaker::bump_epoch(&conn, &o)?;
+        crate::computer_breaker::write_event(&conn, &o, "stop_all", crate::computer_breaker::OWNER_SCOPE, &actor.kind, actor.device.as_deref(), Some(&why), &ids, Some(epoch))?;
+        crate::computer_breaker::audit(&o, "computer_agents.stop_all", format!("actor={} runs={} epoch={epoch} reason={why}", actor.kind, ids.len()), None);
+        Ok(epoch)
+    })
+    .await
+    .map_err(|e| StopError::Db(e.to_string()))?
+    .map_err(|e| StopError::Db(e.to_string()))?;
+    crate::computer_breaker::publish_changed(state, owner).await;
+    Ok(StoppedAll { run_ids, epoch })
+}
+
 // ---------------------------------------------------------------- routes
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/computer-agents", get(list_h))
         .route("/computer-agents/events", get(events_sse_h))
+        .route("/computer-agents/stop-all", post(stop_all_h))
         .route("/computer-agents/:run_id/frame", get(frame_h))
         .route("/computer-agents/:run_id/steps", get(steps_h))
         .route("/computer-agents/:run_id/end", post(end_h))
+        .route("/computer-agents/:run_id/stop", post(stop_h))
+        // GET /computer-agents/breaker, POST .../breaker/pause, .../breaker/resume
+        .merge(crate::computer_breaker::routes())
 }
 
 /// Mounted at `/ws/computer-agents` behind the auth middleware, like
@@ -651,24 +934,18 @@ fn db_error() -> Response {
     error(StatusCode::INTERNAL_SERVER_ERROR, "db_error", "The agent list couldn't be read.")
 }
 
-/// The breaker as the list reports it. Closed until the breaker ships (plan
-/// step B2, `GET /computer-agents/breaker`).
-fn breaker_placeholder() -> Value {
-    json!({ "state": "closed", "scopes": [], "reason": null, "since": null, "settings": null })
-}
-
 /// `GET /computer-agents?status=active|recent|all&session_id=&bot_id=&computer_id=`
 async fn list_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Query(q): Query<ListQuery>) -> Response {
     sweep_and_publish(&state.db).await;
     let db = state.db.clone();
     let owner = user.user_id.clone();
-    let res = tokio::task::spawn_blocking(move || -> rusqlite::Result<(Vec<AgentRun>, Value)> {
+    let res = tokio::task::spawn_blocking(move || -> rusqlite::Result<(Vec<AgentRun>, Value, Value)> {
         let conn = db.connect()?;
-        Ok((list(&conn, &owner, &q)?, counts(&conn, &owner, &q)?))
+        Ok((list(&conn, &owner, &q)?, counts(&conn, &owner, &q)?, crate::computer_breaker::state_json(&conn, &owner)?))
     })
     .await;
     match res {
-        Ok(Ok((agents, counts))) => Json(json!({ "agents": agents, "breaker": breaker_placeholder(), "counts": counts })).into_response(),
+        Ok(Ok((agents, counts, breaker))) => Json(json!({ "agents": agents, "breaker": breaker, "counts": counts })).into_response(),
         _ => db_error(),
     }
 }
@@ -781,6 +1058,61 @@ async fn end_h(State(state): State<Arc<AppState>>, Extension(user): Extension<Au
             Err(r) => r,
         },
         _ => db_error(),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StopBody {
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// `POST /computer-agents/:run_id/stop {reason?}`: owner only;
+/// `{run_id, status: "stopped", agent}`. 404 for another owner's run.
+async fn stop_h(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    Path(run_id): Path<String>,
+    body: Option<Json<StopBody>>,
+) -> Response {
+    let reason = body.and_then(|Json(b)| b.reason);
+    let actor = crate::computer_breaker::actor_for(&headers, credential.is_some(), &user);
+    match stop_run(&state, &user.user_id, &run_id, reason.as_deref(), &actor).await {
+        Ok(s) => Json(json!({ "run_id": s.run_id, "status": s.status, "agent": s.agent })).into_response(),
+        Err(StopError::NotFound) => not_found(),
+        Err(StopError::Db(_)) => db_error(),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StopAllBody {
+    #[serde(default)]
+    reason: Option<String>,
+    /// hotkey | driver | person (default by caller): who pressed Stop all.
+    #[serde(default)]
+    source: Option<String>,
+}
+
+/// `POST /computer-agents/stop-all {reason}`: `{stopped, run_ids, epoch}`.
+/// Instant, no confirm (pick P5). Any of the owner's sessions or agents may
+/// call it: stopping never acts.
+async fn stop_all_h(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    body: Option<Json<StopAllBody>>,
+) -> Response {
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let mut actor = crate::computer_breaker::actor_for(&headers, credential.is_some(), &user);
+    if let Some(src) = body.source.as_deref().filter(|s| matches!(*s, "hotkey" | "driver")) {
+        actor.kind = src.to_string();
+    }
+    match stop_all(&state, &user.user_id, body.reason.as_deref(), &actor).await {
+        Ok(all) => Json(json!({ "stopped": all.run_ids.len(), "run_ids": all.run_ids, "epoch": all.epoch })).into_response(),
+        Err(_) => db_error(),
     }
 }
 

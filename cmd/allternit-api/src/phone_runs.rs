@@ -518,7 +518,7 @@ pub fn post_run_card(db: &crate::db::DbHandle, ctx: &crate::phone_guard::TaskCtx
 
 /// True when `user_id` owns the run: a hold or a `phone_task` card for it sits on one of their
 /// bots, or the caller is this runtime's paired owner. A run nobody can trace is nobody's.
-fn owns_run(db: &crate::db::DbHandle, user_id: &str, run_id: &str) -> bool {
+pub(crate) fn owns_run(db: &crate::db::DbHandle, user_id: &str, run_id: &str) -> bool {
     if crate::relay_auth::process_secret().paired_owner().is_some_and(|o| o.to_string() == user_id) {
         return true;
     }
@@ -678,6 +678,10 @@ struct Active {
     serial: String,
     kind: &'static str,
     flag: Arc<std::sync::atomic::AtomicBool>,
+    /// The account the run works for, when its starter named one
+    /// ([`RunReg::owned_by`]). Empty: the runtime's paired owner
+    /// (`computer_agents::stop_run` checks it before setting the flag).
+    owner: String,
 }
 
 /// Phone runs in flight, by run id. `POST /api/aci/stop/:id` sets the flag
@@ -698,9 +702,20 @@ impl RunReg {
     pub fn enter(run_id: &str, serial: Option<&str>, kind: &'static str, flag: Option<Arc<std::sync::atomic::AtomicBool>>) -> RunReg {
         let flag = flag.unwrap_or_default();
         if let Ok(mut m) = ACTIVE.lock() {
-            m.insert(run_id.to_string(), Active { serial: serial.unwrap_or_default().to_string(), kind, flag: flag.clone() });
+            m.insert(run_id.to_string(), Active { serial: serial.unwrap_or_default().to_string(), kind, flag: flag.clone(), owner: String::new() });
         }
         RunReg { run_id: run_id.to_string(), flag }
+    }
+
+    /// Name the account the run works for, so the stop routes can check
+    /// the caller (`computer_agents::stop_run`, stop-all).
+    pub fn owned_by(self, owner: &str) -> RunReg {
+        if let Ok(mut m) = ACTIVE.lock() {
+            if let Some(a) = m.get_mut(&self.run_id) {
+                a.owner = owner.trim().to_string();
+            }
+        }
+        self
     }
 
     pub fn flag(&self) -> &Arc<std::sync::atomic::AtomicBool> {
@@ -728,7 +743,7 @@ pub fn try_enter(run_id: &str, serial: &str, kind: &'static str) -> Result<RunRe
     if let Some((id, a)) = m.iter().find(|(_, a)| a.serial == serial || a.serial.is_empty()) {
         return Err((id.clone(), a.kind));
     }
-    m.insert(run_id.to_string(), Active { serial: serial.to_string(), kind, flag: flag.clone() });
+    m.insert(run_id.to_string(), Active { serial: serial.to_string(), kind, flag: flag.clone(), owner: String::new() });
     Ok(RunReg { run_id: run_id.to_string(), flag })
 }
 
@@ -737,6 +752,15 @@ pub fn request_stop(run_id: &str) -> bool {
     match ACTIVE.lock() {
         Ok(m) => m.get(run_id).map(|a| a.flag.store(true, std::sync::atomic::Ordering::SeqCst)).is_some(),
         Err(_) => false,
+    }
+}
+
+/// Every phone run in flight, as `(run_id, owner)` (owner empty when its
+/// starter named none: the runtime's paired owner). Read by stop-all.
+pub fn active_runs() -> Vec<(String, String)> {
+    match ACTIVE.lock() {
+        Ok(m) => m.iter().map(|(id, a)| (id.clone(), a.owner.clone())).collect(),
+        Err(_) => Vec::new(),
     }
 }
 

@@ -394,6 +394,12 @@ async fn run_one(state: &Arc<AppState>, user: &AuthUser, p: &Planned, left: Dura
     if let Some(reason) = unsupported_reason(p.target.label(), Toolset::Computer, "run_subtask") {
         return json!({ "status": "failed", "error": "unimplemented", "reason": reason });
     }
+    // A stopped or paused fan-out starts no further subtask (its steps check
+    // the same breaker, `computer_toolset::execute_step`).
+    if let Some(block) = crate::computer_breaker::gate(state, &user.user_id, Some(run_id), Some(&p.computer.id)).await {
+        let status = if block.code() == crate::computer_breaker::RUN_STOPPED { "stopped" } else { "paused" };
+        return json!({ "status": status, "error": block.code(), "reason": block.message() });
+    }
     let _owner = match claim_input(&p.computer.id, run_id) {
         Ok(g) => g,
         Err(holder) => return json!({ "status": "refused", "error": "computer_busy", "reason": busy_text(&holder) }),
@@ -433,7 +439,10 @@ async fn run_one(state: &Arc<AppState>, user: &AuthUser, p: &Planned, left: Dura
     crate::computer_routes::touch_computer_activity(&state.db, &p.computer.id);
     let out = crate::computer_subtask::run_body(state, user, &p.computer, &p.target, &input, run_id).await;
     emit_action(&p.computer, Toolset::Computer, "run_subtask", None, None, Some(run_id), &run_actor(run_id), out.is_ok());
-    out.unwrap_or_else(|f| json!({ "status": "failed", "error": "action_failed", "reason": f.message }))
+    out.unwrap_or_else(|f| match f.code {
+        Some(code @ ("run_stopped" | "breaker_paused")) => json!({ "status": if code == "run_stopped" { "stopped" } else { "paused" }, "error": code, "reason": f.message }),
+        _ => json!({ "status": "failed", "error": "action_failed", "reason": f.message }),
+    })
 }
 
 fn reply(status: StatusCode, body: Value) -> (StatusCode, Value) {
