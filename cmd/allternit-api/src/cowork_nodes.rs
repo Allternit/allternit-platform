@@ -543,6 +543,95 @@ pub async fn delete(rails: &RailsState, user_id: &str, task_id: &str) -> CoworkR
     apply(rails, &dag, "cowork task deleted", vec![DagMutation::DeleteNode { node_id: node.node_id }]).await
 }
 
+// ─── Team board writes (vendor bot cards step 10, contract 4e) ───────────────
+
+/// One node state value, for the board (`claim_owner_id`, `chain_id`, …).
+pub fn state_of<'a>(node: &'a DagNode, key: &str) -> Option<&'a str> {
+    st(node, key)
+}
+
+/// Who claimed a task (contract 4e `owner`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaimOwner {
+    /// `bot` or `user`.
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+}
+
+impl ClaimOwner {
+    pub fn json(&self) -> Value {
+        json!({ "kind": self.kind, "id": self.id, "name": self.name })
+    }
+    fn of(node: &DagNode) -> Option<Self> {
+        let id = st(node, "claim_owner_id")?;
+        Some(Self { kind: st(node, "claim_owner_kind").unwrap_or("bot").to_string(), id: id.to_string(), name: st(node, "claim_owner_name").unwrap_or(id).to_string() })
+    }
+}
+
+/// Claim task `task_id` for `who`, atomically under the write lock (4e rule 1):
+/// `Ok(Ok(task))` for the first claimer (and for the same claimer again),
+/// `Ok(Err(owner))` when someone else holds it: the route answers `409
+/// already_claimed { owner }`.
+pub async fn claim_task(rails: &RailsState, user_id: &str, task_id: &str, who: &ClaimOwner) -> CoworkResult<std::result::Result<Task, ClaimOwner>> {
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    if let Some(held) = ClaimOwner::of(&node) {
+        if held.id != who.id {
+            return Ok(Err(held));
+        }
+        return Ok(Ok(task_of(&dag, &node)));
+    }
+    if node_closed(&node.status) {
+        return Err(CoworkError::new("refused", format!("task {task_id} is closed"), "Move it back to todo first."));
+    }
+    let nid = node.node_id.clone();
+    let muts = vec![
+        set_state(&nid, "claim_owner_kind", &who.kind),
+        set_state(&nid, "claim_owner_id", &who.id),
+        set_state(&nid, "claim_owner_name", &who.name),
+        set_state(&nid, "claimed_at", &now()),
+    ];
+    apply(rails, &dag, "board task claimed", muts).await?;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    Ok(Ok(task_of(&dag, &node)))
+}
+
+/// Set node states on a task under the write lock (chain id, hop count,
+/// limit, paused, blocked; 4e: "node states in the ledger, no new table").
+/// Answers the node as written.
+pub async fn set_task_states(rails: &RailsState, user_id: &str, task_id: &str, pairs: &[(&str, String)]) -> CoworkResult<(String, DagNode)> {
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    let muts: Vec<DagMutation> = pairs.iter().filter(|(k, v)| st(&node, k) != Some(v.as_str())).map(|(k, v)| set_state(&node.node_id, k, v)).collect();
+    apply(rails, &dag, "board task state", muts).await?;
+    let events = ledger_events(rails).await?;
+    find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))
+}
+
+/// A bot moves a task (4e `move_task`, `report_result`): only to todo, in
+/// progress or in review. Done is the owner's: a bot asking for it is
+/// refused, and nothing is written.
+pub async fn bot_move(rails: &RailsState, user_id: &str, task_id: &str, column: &str) -> CoworkResult<Task> {
+    let status = match TaskStatus::parse(column) {
+        Some(s @ (TaskStatus::Todo | TaskStatus::InProgress | TaskStatus::InReview)) => s,
+        _ => return Err(CoworkError::new("refused", format!("a bot can't move a task to {column}"), "Move it to in-review; the owner closes it.")),
+    };
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    if node_closed(&node.status) {
+        return Err(CoworkError::new("refused", format!("task {task_id} is closed"), "Only the owner reopens it."));
+    }
+    apply(rails, &dag, "board task moved by a bot", status_mutations(&node.node_id, &node.status, status)?).await?;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    Ok(task_of(&dag, &node))
+}
+
 // ─── The read model (`tasks` table) ─────────────────────────────────────────
 
 /// Rewrite the task's `tasks` row from its node (comments, audit logs and
@@ -1340,5 +1429,44 @@ mod tests {
         let (st, _) = call(&app, "DELETE", "user-a", "/api/v1/tasks/t-new", None).await;
         assert_eq!(st, StatusCode::NO_CONTENT);
         assert!(find(&ledger_events(&state.rails).await.unwrap(), "user-a", "t-new").is_none());
+    }
+
+    // ------------------------------------------------------------ team board (step 10)
+
+    async fn board_task(state: &crate::AppState, id: &str) {
+        let f = TaskFields { title: Some("Board task".into()), ..Default::default() };
+        create(&state.rails, "user-a", "ws1", id, &f, false).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn task_chain_two_claims_give_one_owner_and_one_already_claimed() {
+        let _g = SERIAL.lock().await;
+        let state = setup().await;
+        board_task(&state, "t-claim").await;
+        let a = ClaimOwner { kind: "bot".into(), id: "bot-a".into(), name: "dots".into() };
+        let b = ClaimOwner { kind: "bot".into(), id: "bot-b".into(), name: "Duet".into() };
+        let (ra, rb) = tokio::join!(claim_task(&state.rails, "user-a", "t-claim", &a), claim_task(&state.rails, "user-a", "t-claim", &b));
+        let (ra, rb) = (ra.unwrap(), rb.unwrap());
+        assert_eq!(ra.is_ok() as u8 + rb.is_ok() as u8, 1, "exactly one claim wins");
+        let loser = if ra.is_ok() { rb.unwrap_err() } else { ra.unwrap_err() };
+        let (_, node) = find(&ledger_events(&state.rails).await.unwrap(), "user-a", "t-claim").unwrap();
+        assert_ne!(state_of(&node, "claim_owner_id"), Some(loser.id.as_str()), "the loser is named, not stored");
+        // The winner claiming again is the same answer, not a second owner.
+        let winner = if loser.id == "bot-a" { &b } else { &a };
+        assert!(claim_task(&state.rails, "user-a", "t-claim", winner).await.unwrap().is_ok());
+        assert_eq!(state_of(&node, "claim_owner_id"), Some(winner.id.as_str()));
+    }
+
+    #[tokio::test]
+    async fn task_chain_a_bot_move_never_reaches_done() {
+        let _g = SERIAL.lock().await;
+        let state = setup().await;
+        board_task(&state, "t-move").await;
+        let t = bot_move(&state.rails, "user-a", "t-move", "in-review").await.unwrap();
+        assert_eq!(t.status, "in-review");
+        let e = bot_move(&state.rails, "user-a", "t-move", "done").await.unwrap_err();
+        assert_eq!(e.code, "refused");
+        let (_, node) = find(&ledger_events(&state.rails).await.unwrap(), "user-a", "t-move").unwrap();
+        assert_eq!(task_status_of(&node), TaskStatus::InReview, "nothing was written");
     }
 }
