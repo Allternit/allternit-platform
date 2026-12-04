@@ -275,6 +275,13 @@ pub fn subscribe() -> broadcast::Receiver<Value> {
     flags_tx().subscribe()
 }
 
+/// Put one more event on the `/agent-sessions/sync` stream (same channel as
+/// `session_flags`). Used for events the engine never emits, such as a runtime
+/// card anchor.
+pub fn broadcast(event: Value) {
+    let _ = flags_tx().send(event);
+}
+
 /// Apply a write to the stored bag; broadcast it when something changed.
 pub fn write_flags(db: &DbHandle, session_id: &str, write: &FlagWrite) -> bool {
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
