@@ -632,6 +632,116 @@ pub async fn bot_move(rails: &RailsState, user_id: &str, task_id: &str, column: 
     Ok(task_of(&dag, &node))
 }
 
+// ─── Team board states (vendor cards step 11, contract 4e) ───────────────────
+
+/// Set by the owner only (release to bots): bots may claim and work the task.
+pub fn bots_may_pick_up(node: &DagNode) -> bool {
+    st(node, "bots_may_pick_up") == Some("true")
+}
+
+/// `(reason, note)` while the task is blocked: `hop_limit`, `injection_hold` or `owner`.
+pub fn blocked_of(node: &DagNode) -> Option<(String, String)> {
+    let reason = st(node, "blocked_reason")?;
+    Some((reason.to_string(), st(node, "blocked_note").unwrap_or_default().to_string()))
+}
+
+/// The owner releases a task to bots, or takes it back (4e `botsMayPickUp`).
+pub async fn release_task(rails: &RailsState, user_id: &str, task_id: &str, may: bool) -> CoworkResult<Task> {
+    let (dag, node) = set_task_states(rails, user_id, task_id, &[("bots_may_pick_up", may.to_string())]).await?;
+    Ok(task_of(&dag, &node))
+}
+
+/// The owner holds a task (`Some(note)`: blocked with reason `owner`) or lifts
+/// any hold (`None`: a hop-limit or injection hold too, once the owner looked).
+pub async fn set_hold(rails: &RailsState, user_id: &str, task_id: &str, hold: Option<&str>) -> CoworkResult<Task> {
+    let pairs: Vec<(&str, String)> = match hold {
+        Some(note) => vec![("blocked_reason", "owner".to_string()), ("blocked_note", note.chars().take(300).collect())],
+        None => vec![("blocked_reason", String::new()), ("blocked_note", String::new())],
+    };
+    let (dag, node) = set_task_states(rails, user_id, task_id, &pairs).await?;
+    Ok(task_of(&dag, &node))
+}
+
+/// The owner moves a task to any column, Done included (the only path to
+/// Done: [`bot_move`] refuses it). Reopens a closed task when moved back.
+pub async fn owner_move(rails: &RailsState, user_id: &str, task_id: &str, column: &str) -> CoworkResult<Task> {
+    let status = parse_status(column)?;
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    apply(rails, &dag, "board task moved by the owner", status_mutations(&node.node_id, &node.status, status)?).await?;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    Ok(task_of(&dag, &node))
+}
+
+/// Most characters in one attached file (text only) and most files on a task.
+pub const FILE_MAX_CHARS: usize = 64 * 1024;
+pub const FILES_PER_TASK: usize = 20;
+const COMMENTS_PER_TASK: usize = 50;
+
+/// The task's files, `[{ fileId, name, size, mime, by }]` (node state `files`;
+/// the text is in `file_<fileId>`). Tasks carry no other file list.
+pub fn files_of(node: &DagNode) -> Vec<Value> {
+    st(node, "files").and_then(|f| serde_json::from_str::<Vec<Value>>(f).ok()).unwrap_or_default()
+}
+
+fn file_key(file_id: &str) -> String {
+    format!("file_{file_id}")
+}
+
+/// Attach a text file to one task. Name: 1 to 120 characters, no path parts.
+pub async fn attach_file(rails: &RailsState, user_id: &str, task_id: &str, name: &str, mime: &str, content: &str, by: &str) -> CoworkResult<Value> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 120 || name.contains(['/', '\\']) || name.contains("..") {
+        return Err(CoworkError::usage("that file name is not allowed", "Use a plain name of at most 120 characters."));
+    }
+    if content.chars().count() > FILE_MAX_CHARS {
+        return Err(CoworkError::usage("that file is too long", format!("Attach text of at most {FILE_MAX_CHARS} characters.")));
+    }
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    let mut files = files_of(&node);
+    if files.len() >= FILES_PER_TASK {
+        return Err(CoworkError::usage("this task has too many files", format!("A task holds at most {FILES_PER_TASK} files.")));
+    }
+    let file_id = format!("f_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let entry = json!({ "fileId": file_id, "name": name, "size": content.len(), "mime": if mime.trim().is_empty() { "text/plain" } else { mime.trim() }, "by": by });
+    files.push(entry.clone());
+    let muts = vec![set_state(&node.node_id, "files", &Value::Array(files).to_string()), set_state(&node.node_id, &file_key(&file_id), content)];
+    apply(rails, &dag, "board task file attached", muts).await?;
+    Ok(entry)
+}
+
+/// Read one file of this task. A file id that is not on this task is refused
+/// (a file of another task reads like a missing one).
+pub fn read_task_file(node: &DagNode, file_id: &str) -> CoworkResult<(Value, String)> {
+    let entry = files_of(node).into_iter().find(|f| f["fileId"] == file_id);
+    match entry {
+        Some(e) => Ok((e, st(node, &file_key(file_id)).unwrap_or_default().to_string())),
+        None => Err(CoworkError::new("refused", format!("no file {file_id} on this task"), "Read only files attached to this task.")),
+    }
+}
+
+/// Add a comment to a task (kept as node state, newest last, at most 50).
+pub async fn add_comment(rails: &RailsState, user_id: &str, task_id: &str, by: &str, text: &str) -> CoworkResult<Value> {
+    let text: String = text.trim().chars().take(2000).collect();
+    if text.is_empty() {
+        return Err(CoworkError::usage("a comment needs text", "Write what you want to say."));
+    }
+    let _guard = WRITE_LOCK.lock().await;
+    let events = ledger_events(rails).await?;
+    let (dag, node) = find(&events, user_id, task_id).ok_or_else(|| CoworkError::not_found(format!("task {task_id} not found")))?;
+    let mut all: Vec<Value> = st(&node, "comments").and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+    let entry = json!({ "by": by, "at": now(), "text": text });
+    all.push(entry.clone());
+    let skip = all.len().saturating_sub(COMMENTS_PER_TASK);
+    let all: Vec<Value> = all.into_iter().skip(skip).collect();
+    apply(rails, &dag, "board task comment", vec![set_state(&node.node_id, "comments", &Value::Array(all).to_string())]).await?;
+    Ok(entry)
+}
+
 // ─── The read model (`tasks` table) ─────────────────────────────────────────
 
 /// Rewrite the task's `tasks` row from its node (comments, audit logs and

@@ -2338,6 +2338,74 @@ mod tests {
         assert_eq!(approval_state(&state, "gap_card"), "pending");
     }
 
+    /// The standing-allow routes (step 10) with an injected caller (no auth middleware).
+    async fn allows_as(state: &Arc<AppState>, caller: &str, credential: Option<crate::enterprise_auth::CredentialContext>, method: &str, uri: &str) -> (StatusCode, Value) {
+        use tower::ServiceExt;
+        let app = Router::new().nest("/api/v1", runtime_sessions_router()).with_state(state.clone());
+        let mut b = axum::http::Request::builder().method(method).uri(uri).extension(person(caller));
+        if let Some(c) = credential {
+            b = b.extension(c);
+        }
+        let resp = app.oneshot(b.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// Owner lists and gets a clean 404 revoking an allow that is not there; a
+    /// different user gets 404 on the card itself (it reads like a missing one).
+    #[tokio::test]
+    async fn runtime_sessions_allows_routes_are_owner_only_and_a_stranger_gets_404() {
+        let (state, rs) = respond_setup().await;
+        let list = format!("/api/v1/runtime-sessions/{rs}/allows");
+        let one = format!("/api/v1/runtime-sessions/{rs}/allows/al_nope");
+        let (status, out) = allows_as(&state, "u1", None, "GET", &list).await;
+        assert_eq!((status, out["allows"].is_array()), (StatusCode::OK, true), "{out}");
+        let (status, _) = allows_as(&state, "u1", None, "DELETE", &one).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "no such allow");
+        for (method, uri) in [("GET", &list), ("DELETE", &one)] {
+            let (status, out) = allows_as(&state, "u2", None, method, uri).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method}: another user's card: {out}");
+        }
+    }
+
+    /// An API key is not a person: 403 `human_only` on both allows routes.
+    #[tokio::test]
+    async fn runtime_sessions_allows_routes_refuse_an_api_key_human_only() {
+        let (state, rs) = respond_setup().await;
+        let key = crate::enterprise_auth::CredentialContext { credential_id: "k1".into(), kind: "access", scopes: vec!["*".into()] };
+        for (method, uri) in [("GET", format!("/api/v1/runtime-sessions/{rs}/allows")), ("DELETE", format!("/api/v1/runtime-sessions/{rs}/allows/al_x"))] {
+            let (status, out) = allows_as(&state, "u1", Some(key.clone()), method, &uri).await;
+            assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("human_only")), "{method}: {out}");
+        }
+    }
+
+    /// An outside client's OAuth token (valid on `/api`) gets `human_only` from
+    /// the router's layer on both allows routes.
+    #[tokio::test]
+    async fn runtime_sessions_allows_routes_refuse_an_oauth_client_human_only() {
+        use tower::ServiceExt;
+        let (state, rs) = respond_setup().await;
+        let app = Router::new()
+            .nest("/api/v1", runtime_sessions_router())
+            .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::auth_middleware))
+            .with_state(state.clone());
+        let now = chrono::Utc::now().timestamp();
+        let issuer = state.auth_config.clerk_issuer.clone();
+        let oauth = crate::auth::test_clerk_token_with_claims(
+            &state.jwks,
+            json!({ "iss": issuer, "sub": "u1", "azp": "claude-ai", "scope": "runtimes:act", "iat": now, "exp": now + 300 }),
+        )
+        .await;
+        for (method, uri) in [("GET", format!("/api/v1/runtime-sessions/{rs}/allows")), ("DELETE", format!("/api/v1/runtime-sessions/{rs}/allows/al_x"))] {
+            let req = axum::http::Request::builder().method(method).uri(uri).header("authorization", format!("Bearer {oauth}")).body(axum::body::Body::empty()).unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            let status = resp.status();
+            let out: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("human_only")), "{method}: {out}");
+        }
+    }
+
     /// The owner's own session answers: 200, the approval resolves as
     /// ("user", owner), and the card leaves needs_approval once none is left.
     #[tokio::test]

@@ -26,6 +26,16 @@ Tools
 - memory_ask: ask the team a question on that board. Needs drive and text.
 - memory_answer: answer a question on that board, or pass resolve: true to mark it resolved. Needs drive and id.
 
+Team board (tasks the owner released to bots, or that you hold)
+- list_tasks: the tasks you may work. Optional column, mine.
+- claim_task: take a released task. Only proactive or skip-permissions bots may claim. Needs taskId.
+- move_task: move a task you hold to todo, in-progress or in-review. Only the owner closes a task. Needs taskId and column.
+- comment: add a note to a task you can see. Needs taskId and text.
+- attach_file: attach text to a task you hold. Needs taskId, name and content.
+- read_file: read a file attached to that task. Needs taskId and fileId.
+- tag_bot: hand a task you hold to another bot. Needs taskId, botId and note.
+- report_result: report exactly taskId, status (done, blocked, needs_approval or handoff), result (4000 characters at most) and nextBot (a bot id for handoff, else null). done lands in In review.
+
 When your chat says "Run Allternit ticket T-n": call get_ticket, do the work, then call post_result.
 
 From a shell (the allternit-bot command)
