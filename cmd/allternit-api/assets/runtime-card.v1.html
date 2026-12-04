@@ -152,6 +152,9 @@
   .livewin.inp { cursor: crosshair; }
   .livewin:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
   .livewin img { width: 100%; height: 100%; object-fit: fill; display: block; user-select: none; -webkit-user-drag: none; }
+  .livewin.min { display: flex; align-items: center; justify-content: center; min-height: 140px; padding: 16px; touch-action: auto; }
+  .livewin .minwin { text-align: center; max-width: 320px; }
+  .livewin .minwin .btns { justify-content: center; }
   .livewin .none { min-height: 140px; height: 100%; display: flex; align-items: center; justify-content: center; color: var(--mu); padding: 12px; text-align: center; }
   .livetag { position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 5px; background: rgba(0,0,0,.62); color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; pointer-events: none; }
   .livetag i { width: 6px; height: 6px; border-radius: 50%; background: #ef4444; display: inline-block; animation: pulse 1.2s ease-in-out infinite; }
@@ -370,8 +373,14 @@
       callTool(TOOLS.window, { runtimeSessionId: sid(), after: (S.win && S.win.rev) || 0, waitMs: 15000 }).then(function (d) {
         if (tok !== WIN.token) return;
         fails = 0; S.winErr = false;
-        var f = d && (d.frame || d);
-        if (f && f.data && f.rev != null) setFrame(f);
+        if (d && d.unavailable === "frames_unavailable") {
+          // The lane's window is parked minimized: a normal state, not an error. Look again slowly.
+          if (!S.winMin) { S.winMin = true; S.win = null; render(); }
+          setTimeout(loop, 2500);
+          return;
+        }
+        var f = d && (d.frame || d), wasMin = S.winMin;
+        if (f && f.data && f.rev != null) { S.winMin = false; setFrame(f); if (wasMin) render(); }
         setTimeout(loop, f && f.data ? 30 : 400);
       }).catch(function () {
         if (tok !== WIN.token) return;
@@ -392,6 +401,15 @@
     if (isNaN(t)) return "";
     var s = Math.max(0, Math.round((Date.now() - t) / 1000));
     return s < 5 ? "just now" : s < 90 ? s + "s ago" : Math.round(s / 60) + " min ago";
+  }
+  function appName() { return (S.runtime && S.runtime.desktopApp && S.runtime.desktopApp.name) || rtName(); }
+  function doShowWindow() {
+    if (S.busy.showwin) return;
+    if (S.dev) return say("Dev fixture: this would call runtime_session_connect with show_window.");
+    S.busy.showwin = true; say("Showing the window…");
+    callTool(TOOLS.connect, { runtimeSessionId: sid(), action: "show_window" }).then(function () {
+      S.busy.showwin = false; S.msg = ""; S.winMin = false; render();
+    }).catch(function () { S.busy.showwin = false; say("That did not work. Try again.", true); });
   }
   function canInput() {
     var ses = S.session || {}, wi = ses.window && ses.window.input, fi = S.win && S.win.input, c = ses.connect && ses.connect.reason;
@@ -488,6 +506,19 @@
   function renderLive(host) {
     var w = el("div", "livewin"), im = null;
     w.id = "rc-live";
+    if (S.winMin && !(S.win && S.win.src)) {
+      var app = appName(), pn = el("div", "minwin");
+      pn.setAttribute("role", "status");
+      pn.appendChild(el("div", "msg", "The " + app + " window is minimized. Show it to see it live here."));
+      var mb = el("div", "btns"); mb.style.marginTop = "10px";
+      mb.appendChild(btn("Show " + app + " window", "primary", "showwindow", doShowWindow));
+      if (views().indexOf("app") >= 0) mb.appendChild(btn("Use the App look", "", "applook", actView));
+      pn.appendChild(mb);
+      w.style.aspectRatio = "16 / 10"; w.className += " min";
+      w.appendChild(pn);
+      host.appendChild(w);
+      return;
+    }
     if (S.win && S.win.src) {
       w.style.aspectRatio = S.win.width + " / " + S.win.height;
       im = el("img"); im.alt = "Live window of " + rtName(); im.src = S.win.src; im.draggable = false;
@@ -1333,7 +1364,8 @@
     if (fx.anchorSeq != null) S.anchorSeq = fx.anchorSeq;
     if (fx.expanded) S.expanded = true;
     ingest(fx);
-    if (fx.window && fx.window.data) S.win = { rev: fx.window.rev, src: "data:" + (fx.window.mime || "image/jpeg") + ";base64," + fx.window.data, width: fx.window.width || 1280, height: fx.window.height || 800, at: fx.window.at || null, input: fx.window.input || null };
+    if (fx.window && fx.window.unavailable === "frames_unavailable") S.winMin = true;
+    else if (fx.window && fx.window.data) S.win = { rev: fx.window.rev, src: "data:" + (fx.window.mime || "image/jpeg") + ";base64," + fx.window.data, width: fx.window.width || 1280, height: fx.window.height || 800, at: fx.window.at || null, input: fx.window.input || null };
     if (/[?&]view=(live|app|cli)/.test(window.location.search)) S.view = /[?&]view=(live|app|cli)/.exec(window.location.search)[1];
     render();
     return;
