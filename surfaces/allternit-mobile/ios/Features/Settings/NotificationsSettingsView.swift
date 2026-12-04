@@ -274,7 +274,8 @@ struct EventsFromAppsSection: View {
     /// `<connectorId>:<event>` as a row: the event name, with the app id as its description.
     static func appEventRow(_ key: String) -> (label: String, detail: String) {
         guard let i = key.firstIndex(of: ":") else { return (key, "") }
-        return (String(key[key.index(after: i)...]), "From \(key[..<i]).")
+        let app = String(key[..<i])
+        return (McpWatchStrip.eventTitle(String(key[key.index(after: i)...])), "From \(app.prefix(1).uppercased() + app.dropFirst()).")
     }
 
     @State private var prefs: EventNotifyPrefs?

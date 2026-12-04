@@ -518,9 +518,37 @@ enum McpWatchFixtureRender {
         }
     }
 
+    /// UIKit-backed controls (segmented Picker, Menu) do not draw in ImageRenderer, so host the view in an
+    /// offscreen window and snapshot the real hierarchy.
+    @MainActor private static func writeHosted<V: View>(_ view: V, height: CGFloat, _ name: String) {
+        let size = CGSize(width: 393, height: height)
+        let host = UIHostingController(rootView: view.background(Color.white))
+        host.overrideUserInterfaceStyle = .light
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = host
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        host.view.layoutIfNeeded()
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 3
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            host.view.layer.render(in: ctx.cgContext)
+        }
+        if let png = img.pngData(), let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            try? png.write(to: dir.appendingPathComponent(name))
+        }
+    }
+
     @MainActor static func renderAndExit(_ name: String) {
         write(McpWatchFixtureView(), height: 760, name)
-        write(EventsFromAppsFixtureView(), height: 900, name.replacingOccurrences(of: ".png", with: "-notify.png"))
+        writeHosted(EventsFromAppsFixtureView(), height: 900, name.replacingOccurrences(of: ".png", with: "-notify.png"))
         exit(0)
     }
 }
