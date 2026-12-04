@@ -93,6 +93,8 @@ pub enum Kind {
     FactoryNodeUpdated,
     /// Every node of a Factory run ended (same bridge).
     FactoryRunCompleted,
+    /// A sleep intention with a due time came due (`sleep::intentions::emit_due`).
+    IntentionDue,
 }
 
 impl Kind {
@@ -137,6 +139,7 @@ impl Kind {
             Kind::BarJobChanged => Some("bar_job.changed"),
             Kind::FactoryNodeUpdated => Some("factory.node.updated"),
             Kind::FactoryRunCompleted => Some("factory.run.completed"),
+            Kind::IntentionDue => Some("intention.due"),
         }
     }
 }
@@ -183,6 +186,7 @@ pub fn classify(event_type: &str, payload: &Value) -> Option<Kind> {
         "bar_job.changed" => Some(Kind::BarJobChanged),
         "factory.node.updated" => Some(Kind::FactoryNodeUpdated),
         "factory.run.completed" => Some(Kind::FactoryRunCompleted),
+        "intention.due" => Some(Kind::IntentionDue),
         _ => None,
     }
 }

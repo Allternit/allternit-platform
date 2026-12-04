@@ -85,6 +85,8 @@ const DATA_KEYS: &[&str] = &[
     "ref", "sessionTitle",
     // Factory bridge (`factory.node.updated`, `factory.run.completed`): which node or run, and where it ended up.
     "dagId", "nodeId", "cause", "eventId", "nodes", "failed",
+    // `intention.due` (`sleep::intentions::emit_due`): which reminder, and when it was due. The text goes in `title`.
+    "intentionId", "dueAt",
 ];
 
 /// Extra keys a phone event (`phone.step`, `phone.run.completed`) carries, in
@@ -618,13 +620,14 @@ mod tests {
             ("agent.message.sent", json!({ "text": "Your report is ready", "kind": "message" }), Some("agent.message.sent")),
             ("factory.node.updated", json!({ "dagId": "d1", "nodeId": "n1" }), Some("factory.node.updated")),
             ("factory.run.completed", json!({ "dagId": "d1" }), Some("factory.run.completed")),
+            ("intention.due", json!({ "intentionId": "i1" }), Some("intention.due")),
         ];
         for (ty, payload, want) in table {
             let got = classify(ty, payload).and_then(Kind::registry);
             assert_eq!(got, *want, "{ty} {payload}");
         }
         // The registry names this runtime emits are all in the agreed list.
-        let registry = ["approval.requested", "approval.resolved", "agent.run.completed", "thread.needs_user", "message.received", "call.ended", "inbox.item.created", "vendor.ticket.created", "subscription.login_needed", "subscription.signed_in", "usage.threshold", "attention.opened", "attention.resolved", "phone.step", "phone.run.completed", "phone.approval.requested", "phone.approval.resolved", "files.inbox.dropped", "files.task.result", "files.conflict", "agent.message.sent"];
+        let registry = ["approval.requested", "approval.resolved", "agent.run.completed", "thread.needs_user", "message.received", "call.ended", "inbox.item.created", "vendor.ticket.created", "subscription.login_needed", "subscription.signed_in", "usage.threshold", "attention.opened", "attention.resolved", "phone.step", "phone.run.completed", "phone.approval.requested", "phone.approval.resolved", "files.inbox.dropped", "files.task.result", "files.conflict", "agent.message.sent", "intention.due"];
         for (_, _, want) in table {
             if let Some(w) = want {
                 assert!(registry.contains(w), "{w}");

@@ -201,6 +201,17 @@ pub static REGISTRY: &[EventType] = &[
         runtime_aliases: &["factory.run.completed"],
     },
     EventType {
+        name: "intention.due",
+        title: "Reminders that come due",
+        description: "A reminder with a due time came due. Sent once per reminder, without a new agent turn.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[],
+        payload: &[("intentionId", "The reminder's id."), ("title", "The reminder text."), ("dueAt", "When it was due (UTC).")],
+        runtime_aliases: &["intention.due"],
+    },
+    EventType {
         name: "message.status",
         title: "Text delivery updates",
         description: "Platform API: an outbound text changed delivery status.",
