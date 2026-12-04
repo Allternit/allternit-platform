@@ -38,10 +38,32 @@ keep `GET` SSE streams open.
 
 The MCP server exposes a small discovery-oriented tool set:
 
-- `list_apps`
-- `search_actions`
-- `get_action_guide`
+- `list_apps` (read-only)
+- `search_actions` (read-only)
+- `get_action_guide` (read-only)
+- `read_action` (read-only)
 - `execute_action`
+
+`list_apps`, `search_actions` and `get_action_guide` read only the local
+catalogue and carry the MCP annotation `readOnlyHint: true`.
+
+`read_action` takes the same input as `execute_action` and runs the same action
+under a write guard, so it also carries `readOnlyHint: true`:
+
+- Every outbound request the action makes must be `GET`, `HEAD` or `OPTIONS`.
+  Any other method, or a method-override header, is refused before it is sent,
+  and the run fails with `read_only_refused`. The guard wraps `context.fetcher`
+  and, through an AsyncLocalStorage scope, `globalThis.fetch`. A concurrent
+  `execute_action` is not affected.
+- Reads done by `POST` (GraphQL, search-by-POST) are refused too. Use
+  `execute_action`, with the user's approval, for those.
+- Providers that can send through a transport the guard cannot see (raw sockets,
+  SMTP/IMAP, SDK HTTP stacks, MCP clients, WebSockets) are refused up front. The
+  list is generated in `src/core/read-guard-refused.ts`; after adding or changing
+  a provider, run `node scripts/generate-read-guard-refusals.ts` (`--check`
+  fails when the list is stale).
+- The runtime may still refresh an expired OAuth token before the read; that
+  token request is the runtime's own, not the provider action's.
 
 Preview MCP tool metadata:
 

@@ -13,7 +13,11 @@ import { getRemoteManagedSettingsSyncFromCache } from '@/services/remoteManagedS
 import { uniq } from '../array.js'
 import { logForDebugging } from '../debug.js'
 import { logForDiagnosticsNoPII } from '../diagLogs.js'
-import { getLegacyClaudeHomeDir, isEnvTruthy } from '../envUtils.js'
+import {
+  getGizziConfigHomeDir,
+  getLegacyClaudeHomeDir,
+  isEnvTruthy,
+} from '../envUtils.js'
 import { getErrnoCode, isENOENT } from '../errors.js'
 import { writeFileSyncAndFlush_DEPRECATED } from '../file.js'
 import { readFileSync } from '../fileRead.js'
@@ -240,7 +244,10 @@ function parseSettingsFileUncached(path: string): {
 export function getSettingsRootPathForSource(source: SettingSource): string {
   switch (source) {
     case 'userSettings':
-      return resolve(getLegacyClaudeHomeDir())
+      // Gizzi's own user settings: ~/.gizzi/settings.json (GIZZI_CONFIG_DIR).
+      // Every write goes here. Claude Code's ~/.claude/settings.json is still
+      // read underneath it (getLegacyUserSettingsFilePath), never written.
+      return resolve(getGizziConfigHomeDir())
     case 'policySettings':
     case 'projectSettings':
     case 'localSettings': {
@@ -270,6 +277,23 @@ function getUserSettingsFilePath(): string {
     return 'cowork_settings.json'
   }
   return 'settings.json'
+}
+
+/**
+ * Claude Code's user settings file (~/.claude/settings.json, CLAUDE_CONFIG_DIR).
+ * Gizzi reads it read-only, merged BELOW ~/.gizzi/settings.json, so keys people
+ * set there before gizzi had its own file keep working. Gizzi never writes it.
+ */
+export function getLegacyUserSettingsFilePath(): string {
+  return join(resolve(getLegacyClaudeHomeDir()), getUserSettingsFilePath())
+}
+
+/** The legacy file's settings, or null when it is absent or is the same file. */
+function parseLegacyUserSettings(): ReturnType<typeof parseSettingsFile> | null {
+  const legacy = getLegacyUserSettingsFilePath()
+  const own = getSettingsFilePathForSource('userSettings')
+  if (own && resolve(own) === resolve(legacy)) return null
+  return parseSettingsFile(legacy)
 }
 
 export function getSettingsFilePathForSource(
@@ -332,6 +356,7 @@ export function getSettingsForSource(
 
 function getSettingsForSourceUncached(
   source: SettingSource,
+  { includeLegacy = true }: { includeLegacy?: boolean } = {},
 ): SettingsJson | null {
   // For policySettings: first source wins (remote > HKLM/plist > file > HKCU)
   if (source === 'policySettings') {
@@ -359,9 +384,22 @@ function getSettingsForSourceUncached(
   }
 
   const settingsFilePath = getSettingsFilePathForSource(source)
-  const { settings: fileSettings } = settingsFilePath
+  const { settings: ownSettings } = settingsFilePath
     ? parseSettingsFile(settingsFilePath)
     : { settings: null }
+
+  // userSettings = legacy ~/.claude/settings.json with ~/.gizzi/settings.json on top.
+  const legacySettings =
+    source === 'userSettings' && includeLegacy
+      ? (parseLegacyUserSettings()?.settings ?? null)
+      : null
+  const fileSettings: SettingsJson | null = legacySettings
+    ? (mergeWith(
+        legacySettings,
+        ownSettings ?? {},
+        settingsMergeCustomizer,
+      ) as SettingsJson)
+    : ownSettings
 
   // For flagSettings, merge in any inline settings set via the SDK
   if (source === 'flagSettings') {
@@ -451,7 +489,11 @@ export function updateSettingsForSource(
     // cache — mergeWith below mutates its target (including nested refs),
     // and mutating the cached object would leak unpersisted state if the
     // write fails before resetSettingsCache().
-    let existingSettings = getSettingsForSourceUncached(source)
+    // Only the file being written: the legacy ~/.claude/settings.json keys are
+    // read underneath userSettings but must not be copied into ~/.gizzi.
+    let existingSettings = getSettingsForSourceUncached(source, {
+      includeLegacy: false,
+    })
 
     // If validation failed, check if file exists with a JSON syntax error
     if (!existingSettings) {
@@ -750,6 +792,30 @@ function loadSettingsFromDisk(): SettingsWithErrors {
         }
 
         continue
+      }
+
+      // userSettings: read Claude Code's legacy file first, so gizzi's own
+      // ~/.gizzi/settings.json (merged next) wins on every key both set.
+      if (source === 'userSettings') {
+        const legacyPath = resolve(getLegacyUserSettingsFilePath())
+        const legacy = seenFiles.has(legacyPath) ? null : parseLegacyUserSettings()
+        if (legacy) {
+          seenFiles.add(legacyPath)
+          for (const error of legacy.errors) {
+            const errorKey = `${error.file}:${error.path}:${error.message}`
+            if (!seenErrors.has(errorKey)) {
+              seenErrors.add(errorKey)
+              allErrors.push(error)
+            }
+          }
+          if (legacy.settings) {
+            mergedSettings = mergeWith(
+              mergedSettings,
+              legacy.settings,
+              settingsMergeCustomizer,
+            )
+          }
+        }
       }
 
       const filePath = getSettingsFilePathForSource(source)

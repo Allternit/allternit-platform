@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 2.28.0 (2026-12-03)
+
+- **Claude 5.x.** Claude keeps its thinking between tool calls (signed blocks with empty text are no longer dropped), earlier turns stay unchanged between requests, and the step-limit, structured-output and temperature/top_p requests no longer fail on Claude Opus 5.5 and Fable 5.x. With your own Anthropic key, Claude's notes between tool calls show in the thinking area, and `/effort xhigh` reaches the model.
+
+- **Allternit catalog.** The binary ships the Allternit catalog as a plugin marketplace named `allternit`. `gizzi plugin catalog` lists its plugins (✓ = added), `gizzi plugin add <id>` and `gizzi plugin remove <id>` turn one on or off, and every catalog plugin is on for a new user. A plugin you remove stays removed after updates. Plugin skills, commands and agents load in every session (terminal UI, `gizzi run`, app sessions) as `<plugin>:<name>`.
+- **Removed placeholder plugins.** The 13 placeholder "builtin" plugins (9-line skills with MCP servers that did not exist) are gone; they never loaded in a shipped binary.
+- **Settings file.** Gizzi's user settings now live in `~/.gizzi/settings.json` (`GIZZI_CONFIG_DIR`) for every part of gizzi, and all writes go there. Claude Code's `~/.claude/settings.json` is still read underneath it, read-only, so existing keys keep working; a key in `~/.gizzi/settings.json` wins.
+
 ## 2.27.0 (2026-12-02)
 
 - **Live model switch.** Picking a model in a running terminal session switches that session's model (Code sheet brain switch on phone and Desktop uses the same path).

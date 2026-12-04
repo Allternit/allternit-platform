@@ -185,7 +185,7 @@ private fun HubPanel(
         // Rows: fixed height so the sheet never changes size under the finger.
         Column(Modifier.fillMaxWidth().height((ModeHubSpec.OPEN_ITEMS * ModeHubSpec.ROW_HEIGHT_DP).dp)) {
             if (items.isEmpty()) {
-                if (section.id in setOf("recents", "sessions", "main-bot", "bots", "groups", "bot-projects")) {
+                if (section.id in setOf("recents", "sessions", "main-bot", "bots", "groups")) {
                     InlineEmpty(text = "Nothing here yet", art = EmptyArtKind.Sheets, modifier = Modifier.padding(horizontal = 9.dp))
                 } else {
                     Box(Modifier.fillMaxWidth().height(ModeHubSpec.ROW_HEIGHT_DP.dp).padding(horizontal = 9.dp), contentAlignment = Alignment.CenterStart) {

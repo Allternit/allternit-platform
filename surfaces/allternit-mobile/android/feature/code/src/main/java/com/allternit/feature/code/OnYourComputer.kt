@@ -152,7 +152,7 @@ object OnYourComputer {
 
     fun statusWord(status: String): String = when (status) {
         "blocked" -> "Needs you"
-        "busy" -> "Working"
+        "busy", "working" -> "Working"
         "idle" -> "Idle"
         "offline" -> "Offline"
         else -> status
@@ -230,11 +230,45 @@ object OnYourComputer {
     /** The last path segment of a folder ("~/code/app" → "app"). */
     fun basename(path: String): String = path.split('/').lastOrNull { it.isNotEmpty() } ?: if (path == "/") "/" else ""
 
-    /** The row's name: the session's own, else its folder, else the CLI. */
+    /** The row's name (web: doing || name || folder): what it is doing now, else the session's own name, else its folder, else the CLI. */
     fun displayName(session: LiveSession): String {
+        session.doing?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
         session.name.trim().takeIf { it.isNotEmpty() }?.let { return it }
         return basename(session.cwd).ifEmpty { harnessName(session.harness) }
     }
+
+    /** The folder as the card shows it: the home part as `~` ("/Users/joe/code/app" → "~/code/app"). */
+    fun tildePath(path: String): String {
+        val m = Regex("^/(?:Users|home)/[^/]+").find(path) ?: return path
+        return "~" + path.substring(m.range.last + 1)
+    }
+
+    /** "started 12m ago" from the RFC 3339 [since] (or the first holder's startedAt); null when unknown. */
+    fun startedAgo(session: LiveSession, nowMs: Long = System.currentTimeMillis()): String? {
+        val raw = session.since ?: session.holders.firstOrNull()?.startedAt ?: return null
+        val at = runCatching { java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli() }.getOrNull()
+            ?: runCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrNull() ?: return null
+        val minutes = ((nowMs - at) / 60_000L).coerceAtLeast(0L)
+        return when {
+            minutes < 1 -> "started just now"
+            minutes < 60 -> "started ${minutes}m ago"
+            minutes < 60 * 24 -> "started ${minutes / 60}h ago"
+            else -> "started ${minutes / (60 * 24)}d ago"
+        }
+    }
+
+    /**
+     * The group's title (web sectionTitle off the Desktop app): "On <computer>" from the runtime's machine name,
+     * "On this Mac" when it is unnamed but a Mac app holds it, else "On your computer".
+     */
+    fun sectionTitle(sessions: List<LiveSession>): String {
+        sessions.firstNotNullOfOrNull { it.machineName.trim().takeIf { n -> n.isNotEmpty() } }?.let { return "On $it" }
+        val macApps = setOf("Terminal", "iTerm2", "Ghostty")
+        return if (sessions.any { s -> s.holders.any { it.app in macApps } }) "On this Mac" else "On your computer"
+    }
+
+    /** The CLI's logo key for [com.allternit.core.design.SessionRuntimeMark] ("claude", "codex", "gizzi"…). */
+    fun logoKey(session: LiveSession): String = session.harness.lowercase().ifEmpty { "terminal" }
 }
 
 /** Terminal preview rules (terminal-overview.ts, iOS TerminalPreview). */
@@ -365,6 +399,27 @@ class TerminalSessionsStore(private val backend: ChatBackend) {
             is CodeResult.Ok -> { pollLiveSessions(); null }
             else -> "Couldn't send. Try again."
         }
+    }
+
+    /**
+     * One live-sessions fetch, for surfaces that show the "On <computer>" group without the Code home's poll (the
+     * drawer's Code recents on each reveal, the Sessions overview while it is open). A 404 hides the group, a
+     * missing computer or a signed-out account leaves it empty; nothing throws.
+     */
+    suspend fun refreshLive() {
+        if (adoptSupport == TerminalPoll.Support.No) return
+        runCatching { pollLiveSessions() }
+    }
+
+    /** The last screen rows of the session's Allternit terminal (the peek); null when it has none or the computer can't say. */
+    suspend fun screenRows(session: LiveSession, rows: Int = 8): List<String>? {
+        val id = session.terminalId ?: return null
+        val list = when (val r = runCatching { CodeApi.listTerminals(backend, rows) }.getOrNull()) {
+            is LiveCall.Ok -> r.value
+            else -> return null
+        }
+        val t = list.firstOrNull { it.sessionId == id } ?: return null
+        return TerminalPreview.rows(t.preview, TerminalPreview.title(t), rows)
     }
 
     /** A one-line note for the sessions view (a terminal that could not get a tab). */
@@ -578,4 +633,16 @@ class TerminalSessionsStore(private val backend: ChatBackend) {
         const val PHONE_COLS = 48
         const val PHONE_ROWS = 30
     }
+}
+
+/**
+ * The one live-sessions store for the shell's surfaces outside the Code home (drawer recents, Sessions overview),
+ * so a Move started from either keeps being followed after its sheet closes. The Code home keeps its own
+ * (CodeStore.sessions); both read the same runtime, so a move started in one shows in the other.
+ */
+object ComputerSessions {
+    @Volatile private var shared: TerminalSessionsStore? = null
+
+    fun store(backend: ChatBackend): TerminalSessionsStore =
+        shared ?: synchronized(this) { shared ?: TerminalSessionsStore(backend).also { shared = it } }
 }

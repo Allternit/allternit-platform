@@ -63,6 +63,11 @@ import kotlinx.coroutines.launch
 /** True while a mode intro sheet is open. The arrivals (ModeArrival.kt) hold until it is false. */
 internal object ModeIntroGate {
     var open by mutableStateOf(false)
+
+    /** The Pages menu's "Replay intro": bumps [replayNonce] and names the mode whose intro shows again. */
+    var replayNonce by mutableStateOf(0)
+    var replayMode: ShellMode? = null
+    fun replay(mode: ShellMode) { replayMode = mode; replayNonce++ }
 }
 
 private class ModeIntroCopy(val key: String, val eyebrow: String, val title: String, val line: String)
@@ -104,6 +109,10 @@ internal fun ModeIntroHost(mode: ShellMode, botsStore: BotModeStore) {
         refreshed = true
     }
     LaunchedEffect(active) { ModeIntroGate.open = active != null }
+    // "Replay intro" (Bots Pages menu): show this mode's intro again, even when it was seen.
+    LaunchedEffect(ModeIntroGate.replayNonce) {
+        if (ModeIntroGate.replayNonce > 0 && ModeIntroGate.replayMode == mode) active = mode
+    }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { ModeIntroGate.open = false } }
 
     LaunchedEffect(store, refreshed, mode, botsStore.agentsLoading, botsStore.agents.size) {

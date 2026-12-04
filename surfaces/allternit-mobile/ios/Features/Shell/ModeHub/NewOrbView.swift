@@ -11,6 +11,9 @@ struct NewOrbView: View {
     var showQuick: Bool = true
     var onNew: () -> Void
     var onQuickTask: (() -> Void)? = nil
+    /// Incognito (web `INCOGNITO_LABEL`): a private chat that stays out of
+    /// history. Home and Bots only; nil hides the item.
+    var onIncognito: (() -> Void)? = nil
 
     @ReducedMotion private var reduced
     @State private var open = false
@@ -21,6 +24,11 @@ struct NewOrbView: View {
     var body: some View {
         HStack(spacing: 2) {
             if open {
+                if let onIncognito {
+                    pillItem(title: "Incognito", icon: "eye.slash", id: "newOrbIncognito") {
+                        onIncognito()
+                    }
+                }
                 if quickShown {
                     pillItem(title: "Quick task", icon: "bolt", id: "newOrbQuickTask") {
                         onQuickTask?()
@@ -97,6 +105,16 @@ struct ComposerOrbRow: View {
     @Environment(\.modeHubPresented) private var hubPresented
     @State private var quickTaskPresented = false
 
+    /// Web `newPillItems`: Incognito in Chat and Bot modes. Bots need a main
+    /// bot to host the private thread; Home starts an ephemeral chat.
+    private var incognitoAvailable: Bool {
+        switch modeStore.shellMode {
+        case .home: return true
+        case .bots: return BotModeStore.shared.bots.contains(where: \.isMainBot)
+        case .code, .aci: return false
+        }
+    }
+
     var body: some View {
         HStack {
             ShellModeOrb()
@@ -107,7 +125,10 @@ struct ComposerOrbRow: View {
             if hasActiveSession && !hubPresented && !toolsOpen {
                 NewOrbView(mode: modeStore.shellMode, onNew: {
                     NotificationCenter.default.post(name: .composerNewItem, object: nil)
-                }, onQuickTask: { quickTaskPresented = true })
+                }, onQuickTask: { quickTaskPresented = true },
+                onIncognito: incognitoAvailable ? {
+                    NotificationCenter.default.post(name: .composerNewIncognito, object: nil)
+                } : nil)
             }
         }
         .sheet(isPresented: $quickTaskPresented) { QuickTaskSheet() }
@@ -125,4 +146,8 @@ extension EnvironmentValues {
 }
 extension Notification.Name {
     static let composerNewItem = Notification.Name("allternit.composer.new-item")
+    /// New pill → Incognito (the shell routes it per mode).
+    static let composerNewIncognito = Notification.Name("allternit.composer.new-incognito")
+    /// Home: start a new incognito chat (ChatView).
+    static let shellNewIncognitoChat = Notification.Name("allternit.shell.new-incognito-chat")
 }

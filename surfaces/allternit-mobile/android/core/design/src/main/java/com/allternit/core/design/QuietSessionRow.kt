@@ -176,22 +176,27 @@ object SessionCardChips {
     }
 }
 
-/** The runtime's official logo (Gizzi's mascot for Gizzi), else a neutral glyph on a white tile with a hairline ring. Never a letter. */
+/**
+ * The runtime's official logo (Gizzi = the compact Gizzi Code mark, drawn a little larger since it is wide and
+ * short; never the mascot), else a neutral glyph on a white tile with a hairline ring. Never a letter.
+ */
 @Composable
 fun SessionRuntimeMark(runtime: String?, size: androidx.compose.ui.unit.Dp = 24.dp) {
     val c = AllternitTheme.colors
-    if (runtime?.lowercase() == "gizzi") {
+    if (runtime?.lowercase() in GIZZI_RUNTIMES) {
         val shape = RoundedCornerShape(size * 0.24f)
         Box(
             Modifier.size(size).clip(shape).background(androidx.compose.ui.graphics.Color.White).border(1.dp, c.borderSubtle, shape).clearAndSetSemantics { },
             contentAlignment = Alignment.Center,
         ) {
-            androidx.compose.foundation.Image(painterResource(R.drawable.gizzi_mascot), contentDescription = null, modifier = Modifier.size(size * 0.76f))
+            androidx.compose.foundation.Image(painterResource(R.drawable.gizzi_mark_compact), contentDescription = null, modifier = Modifier.size(size * 0.72f))
         }
     } else {
         Box(Modifier.clearAndSetSemantics { }) { ProviderLogoMark(runtime ?: "", size) }
     }
 }
+
+private val GIZZI_RUNTIMES = setOf("gizzi", "gizzi-code", "gizzi-tui", "gizzi-cli")
 
 /**
  * THE session card: the same content in List, Grid and Deck; only the size adapts. The ⋯ ([menu]) is
@@ -318,14 +323,24 @@ fun SessionCardChatPreview(messages: SessionCardMessages, deck: Boolean, fade: C
 
 // MARK: - Hold preview (long-press a session: lifted preview card + menu; iOS sessionHold)
 
-/** One of the last few messages shown in the hold preview. */
+/**
+ * One line of the hold preview: one of the last few messages (code / chat sessions), or one of a terminal's last
+ * screen rows (pass `screen = true` to [rememberSessionHold]; [user] is ignored there).
+ */
 data class SessionHoldLine(val user: Boolean, val text: String)
 
 /** One menu row under the preview. A session type that cannot do an action simply leaves it out of the list. */
 class SessionHoldAction(val label: String, val icon: Int, val destructive: Boolean = false, val onClick: () -> Unit)
 
 /** Open/closed state of one session's hold preview; [show] runs on long-press (light haptic). */
-class SessionHoldState internal constructor(internal val title: String, internal val actions: () -> List<SessionHoldAction>, internal val load: suspend () -> List<SessionHoldLine>?) {
+class SessionHoldState internal constructor(
+    internal val title: String,
+    internal val actions: () -> List<SessionHoldAction>,
+    internal val load: suspend () -> List<SessionHoldLine>?,
+    /** The preview is a terminal's last screen rows (monospace, one row per line), not messages. */
+    internal val screen: Boolean = false,
+    internal val emptyText: String = "No messages yet.",
+) {
     var open by androidx.compose.runtime.mutableStateOf(false)
         internal set
     internal var view: android.view.View? = null
@@ -342,11 +357,18 @@ class SessionHoldState internal constructor(internal val title: String, internal
  * to the row's long-press and emit [SessionHoldOverlay] next to it; a tap still opens the row.
  */
 @Composable
-fun rememberSessionHold(title: String, actions: () -> List<SessionHoldAction>, load: suspend () -> List<SessionHoldLine>?): SessionHoldState {
+fun rememberSessionHold(
+    title: String,
+    actions: () -> List<SessionHoldAction>,
+    load: suspend () -> List<SessionHoldLine>?,
+    /** True for terminals: [load] returns the last screen rows, drawn monospace on a neutral panel. */
+    screen: Boolean = false,
+    emptyText: String = if (screen) "Nothing on screen yet." else "No messages yet.",
+): SessionHoldState {
     val view = LocalView.current
     val latestActions = androidx.compose.runtime.rememberUpdatedState(actions)
     val latestLoad = androidx.compose.runtime.rememberUpdatedState(load)
-    return remember(title) { SessionHoldState(title, { latestActions.value() }, { latestLoad.value() }) }.also { it.view = view }
+    return remember(title, screen, emptyText) { SessionHoldState(title, { latestActions.value() }, { latestLoad.value() }, screen, emptyText) }.also { it.view = view }
 }
 
 /** The lifted card (title + last messages, skeleton while loading) and its menu over a blurred, dimmed backdrop. Tap outside closes it. */
@@ -388,12 +410,26 @@ fun SessionHoldOverlay(state: SessionHoldState) {
                 ) {
                     Text(state.title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     when {
-                        !loaded -> Column(Modifier.semantics { contentDescription = "Loading messages" }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        !loaded -> Column(Modifier.semantics { contentDescription = if (state.screen) "Loading the screen" else "Loading messages" }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             repeat(3) { i ->
                                 Box(Modifier.fillMaxWidth(if (i == 2) 0.45f else 1f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(c.bgTertiary))
                             }
                         }
-                        lines.isEmpty() -> Text("No messages yet.", color = c.textTertiary, fontSize = 14.sp)
+                        lines.isEmpty() -> Text(state.emptyText, color = c.textTertiary, fontSize = 14.sp)
+                        // A terminal: its last screen rows as they read on screen (light panel, never a black tile).
+                        state.screen -> Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.fillNeutral).padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("sessionHoldScreen"),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            lines.takeLast(8).forEach { line ->
+                                Text(
+                                    line.text, color = c.textPrimary, fontSize = 12.sp, lineHeight = 16.sp,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+                                )
+                            }
+                        }
                         else -> lines.forEach { line ->
                             Text(
                                 line.text,

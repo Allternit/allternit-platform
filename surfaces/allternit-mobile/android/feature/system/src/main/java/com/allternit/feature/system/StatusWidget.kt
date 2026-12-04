@@ -78,7 +78,12 @@ private fun StatusWidgetBody(content: StatusContent) {
         Column(modifier = if (wide) GlanceModifier.defaultWeight() else GlanceModifier) {
             val copy = content.stateCopy()
             if (copy != null) {
-                Text("A://TERNIT", style = TextStyle(color = ColorProvider(Secondary), fontSize = 9.sp, fontWeight = FontWeight.Bold))
+                // The pixel A://TERNIT wordmark as a vector (Glance cannot draw a Canvas).
+                androidx.glance.Image(
+                    provider = androidx.glance.ImageProvider(R.drawable.widget_wordmark),
+                    contentDescription = "Allternit",
+                    modifier = GlanceModifier.height(10.dp).width(102.dp),
+                )
                 Spacer(GlanceModifier.height(6.dp))
                 Text(copy.first, style = TextStyle(color = ColorProvider(Primary), fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 2)
                 Text(copy.second, style = TextStyle(color = ColorProvider(Secondary), fontSize = 11.sp), maxLines = 2)

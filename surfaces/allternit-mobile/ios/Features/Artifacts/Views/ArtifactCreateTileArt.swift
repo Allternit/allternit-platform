@@ -275,3 +275,28 @@ struct ArtifactMotionTile: View {
             .accessibilityHidden(true)
     }
 }
+
+/// ArtifactKindIcon on its own (the web's Office/artifact-kind icon): the
+/// stamp's plate, page card and block letter at any size. Docs, Sheets and
+/// Slides are the Word, Excel and PowerPoint tiles.
+struct ArtifactKindIcon: View {
+    let kind: ArtifactStudioKind
+    var size: CGFloat = 36
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let scale = canvasSize.width / 24
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -12, y: -12)
+            ArtifactCreateTileArt.drawKindStamp(kind, in: &context)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+extension ArtifactCreateTileArt {
+    static func drawKindStamp(_ kind: ArtifactStudioKind, in ctx: inout GraphicsContext) {
+        drawStamp(kind, in: &ctx)
+    }
+}

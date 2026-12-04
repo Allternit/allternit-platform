@@ -76,7 +76,7 @@ curl https://api.allternit.com/api/v1/models \
 
 The list is live. It holds the models of every provider that Gizzi's `GET /provider` reports as `connected`: CLI brains it found on the machine, API-key providers, local providers and Allternit Cloud. There is no built-in fallback list, so a model appears only when it can run right now, and a newly installed model appears without restarting the API.
 
-`tier` comes from the server's model metadata for known models and is `standard` for other remote models. Models of local providers (`sidecar`, `ollama`, `lmstudio`, `bonsai`, `omlx`, and any id starting with `local`) are always `local`.
+`tier` comes from the server's model metadata for known models and is `standard` for other remote models. Models of local providers (`sidecar`, `ollama`, `lmstudio`, `omlx`, and any id starting with `local`) are always `local`.
 
 ### Unavailable
 

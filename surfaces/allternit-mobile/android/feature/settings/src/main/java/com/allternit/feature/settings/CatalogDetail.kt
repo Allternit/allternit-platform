@@ -30,12 +30,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.allternit.core.api.ApiResult
 import com.allternit.core.design.AllternitTheme
 import com.allternit.feature.artifacts.LibraryNet
@@ -188,3 +200,47 @@ private fun AppScreenFrame(pack: String, dark: Boolean) {
         onRelease = { it.destroy() },
     )
 }
+
+/**
+ * MCP Apps C: the app's real screen as a card preview (Desktop ScreenThumb). The embed page is laid out at 380 x 238 dp,
+ * like Desktop's 760 x 475 thumb, and scaled to the card's width; it never takes touches (a clear layer on top opens the
+ * card instead) and TalkBack reads it as one image.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+internal fun AppScreenThumb(pack: String, label: String, onClick: (() -> Unit)?) {
+    val c = AllternitTheme.colors
+    val dark = c.bgPrimary.luminance() < 0.5f
+    val url = "$SCREEN_PAGE?app=${LibraryNet.escape(pack)}&theme=${if (dark) "dark" else "light"}"
+    // Lazy: the page loads only once the card has been on screen (the MCP Apps tab has many cards).
+    var visible by remember { mutableStateOf(false) }
+    val screenH = androidx.compose.ui.platform.LocalView.current.resources.displayMetrics.heightPixels
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.fillMaxWidth().aspectRatio(380f / 238f).clipToBounds().background(c.fillNeutral)
+            .onGloballyPositioned { if (!visible) { val b = it.boundsInWindow(); if (b.bottom > 0f && b.top < screenH) visible = true } }
+            .semantics(mergeDescendants = true) { contentDescription = label; role = Role.Image }.testTag("catalogScreenThumb"),
+    ) {
+        val scale = maxWidth.value / 380f
+        AndroidView(
+            modifier = Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).requiredSize(380.dp, 238.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, 0f) },
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = false
+                    settings.allowFileAccess = false
+                    setBackgroundColor(0)
+                    isFocusable = false
+                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true
+                    }
+                }
+            },
+            update = { if (visible && it.url != url) it.loadUrl(url) },
+            onRelease = { it.destroy() },
+        )
+        Box(Modifier.matchParentSize().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open") { onClick() } else Modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }))
+    }
+}
+

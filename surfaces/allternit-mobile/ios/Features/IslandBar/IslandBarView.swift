@@ -129,9 +129,8 @@ struct IslandBarOverlay: View {
             .padding(.horizontal, 8)
             .transition(.opacity)
         } else if !island {
-            Text("A://")
-                .font(.system(size: 10, weight: .bold))
-                .tracking(0.3)
+            // The pixel mark, never typed letters.
+            AProtocolMark(height: 8)
                 .foregroundColor(IslandBarMetrics.chipText)
         }
     }

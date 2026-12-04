@@ -947,6 +947,19 @@ export namespace Provider {
           }
         }
 
+        // Claude 5.x fields the bundled @ai-sdk/anthropic can't send (ProviderTransform.claudeWire).
+        if (model.api.npm === "@ai-sdk/anthropic" && opts.method === "POST" && typeof opts.body === "string") {
+          const headers = new Headers(opts.headers as HeadersInit | undefined)
+          const wire = ProviderTransform.claudeWire(model, opts.body, headers.get("x-gizzi-effort"))
+          if (wire) {
+            opts.body = wire.body
+            if (wire.betas.length) {
+              headers.set("anthropic-beta", [headers.get("anthropic-beta"), ...wire.betas].filter(Boolean).join(","))
+              opts.headers = headers
+            }
+          }
+        }
+
         const reqInit = {
           ...opts,
           // @ts-ignore see here: https://github.com/oven-sh/bun/issues/16682

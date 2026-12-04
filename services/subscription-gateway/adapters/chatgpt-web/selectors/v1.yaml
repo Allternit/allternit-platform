@@ -56,6 +56,14 @@ logged_in_probe:
     - { testid: profile-button }
     - { role: button, name: /profile|account menu/i }
     - { css: "nav button[aria-label*='rofile']" }
+# Live 12-04: signed out, the "Log in" controls carry NO data-testid=login-button
+# any more; they are buttons with the text "Log in". Text fallback below.
+login_button:
+  critical: false
+  strategies:
+    - { testid: login-button }
+    - { role: button, name: /^log in$/i }
+    - { text: /^log in$/i }
 temp_chat_toggle:
   critical: false
   strategies:
