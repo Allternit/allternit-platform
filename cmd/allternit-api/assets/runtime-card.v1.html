@@ -413,7 +413,8 @@
       host.appendChild(p);
       return;
     }
-    var cmd = c.command || (S.runtime && S.runtime.installCommand) || info.rt.install || "";
+    /* One field (CONTRACT D, step 16): runtime.installCommand, filled by the server from the catalog install recipe. */
+    var cmd = (S.runtime && S.runtime.installCommand) || "";
     if (cmd && (a.kind === "install" || c.reason === "not_installed")) {
       var box = el("div", "cmd");
       var code = el("code", null, cmd); code.setAttribute("aria-label", "Install command");
@@ -621,7 +622,7 @@
 
   /* long-poll: the host answers when something changes or after POLL_WAIT_MS */
   function poll() {
-    if (S.polling || S.dead || !S.session) return;
+    if (S.polling || S.dead || !S.session || !S.session.id) return;
     S.polling = true;
     var fails = 0;
     (function loop() {
