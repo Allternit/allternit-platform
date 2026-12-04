@@ -416,6 +416,7 @@ async fn run_one(state: &Arc<AppState>, user: &AuthUser, p: &Planned, left: Dura
         enable: vec![],
         within_subtask: Some(parent.to_string()),
         project_id: None,
+        session_id: None,
         agent_id: None,
         agent_name: None,
         step: None,

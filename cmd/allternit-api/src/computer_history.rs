@@ -67,7 +67,7 @@ fn png_at_size(png: &[u8], edge: u32) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())?;
     Ok(out.into_inner())
 }
-fn save(root: &FsPath, computer: &str, mut step: Step, png: Option<Vec<u8>>) -> Result<(), String> {
+pub(crate) fn save(root: &FsPath, computer: &str, mut step: Step, png: Option<Vec<u8>>) -> Result<Option<String>, String> {
     let dir = directory(root, computer);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     #[cfg(unix)]
@@ -94,7 +94,7 @@ fn save(root: &FsPath, computer: &str, mut step: Step, png: Option<Vec<u8>>) -> 
     )
     .map_err(|e| e.to_string())?;
     prune(&dir)?;
-    Ok(())
+    Ok(step.snapshot.then(|| step.id.clone()))
 }
 fn prune(dir: &FsPath) -> Result<Vec<Step>, String> {
     let steps = read_steps(dir);
@@ -133,6 +133,8 @@ fn prune(dir: &FsPath) -> Result<Vec<Step>, String> {
     Ok(kept)
 }
 /// Captures after the action, with a short bound. Capture/redaction failure still records the step.
+/// Returns the step id when a redacted snapshot was saved with it (the run's
+/// newest frame, `computer_agents` `frame_step_id`).
 pub async fn record(
     state: &Arc<AppState>,
     target: &Target,
@@ -142,7 +144,7 @@ pub async fn record(
     ok: bool,
     settings: &SafetySettings,
     secrets: &[String],
-) {
+) -> Option<String> {
     let mut settings = settings.clone();
     // History is always protected, even when live-screen redaction is switched off.
     settings.redaction = Some("required".into());
@@ -171,9 +173,41 @@ pub async fn record(
         .remove(computer);
     let (root, computer) = (state.data_dir.clone(), computer.to_string());
     match tokio::task::spawn_blocking(move || save(&root, &computer, step, png)).await {
-        Ok(Ok(())) => {}
-        other => tracing::warn!(?other, "computer history could not be saved"),
+        Ok(Ok(frame)) => frame,
+        other => {
+            tracing::warn!(?other, "computer history could not be saved");
+            None
+        }
     }
+}
+
+/// The steps of one run on one computer, oldest first, inside the retention
+/// window (Replay on the Agents wall: `GET /computer-agents/:run_id/steps`).
+/// The caller has already checked that the run is the caller's.
+pub(crate) fn steps_for_run(root: &FsPath, computer: &str, run: &str) -> Vec<Step> {
+    let cutoff = (chrono::Utc::now() - chrono::Duration::days(RETENTION_DAYS)).to_rfc3339();
+    read_steps(&directory(root, computer))
+        .into_iter()
+        .filter(|s| s.run_id == run && s.at >= cutoff)
+        .collect()
+}
+
+/// The newest redacted snapshot of one run as PNG, at most `edge` px on its
+/// long side (the tile frame: `GET /computer-agents/:run_id/frame`).
+/// `preferred` (the run row's `frame_step_id`) is used when it still exists
+/// and belongs to the run; else the newest step of the run with a snapshot.
+pub(crate) fn frame_for_run(root: &FsPath, computer: &str, run: &str, preferred: Option<&str>, edge: u32) -> Option<Vec<u8>> {
+    let dir = directory(root, computer);
+    let steps = steps_for_run(root, computer, run);
+    let step = preferred
+        .filter(|id| valid_step(id))
+        .and_then(|id| steps.iter().find(|s| s.id == id && s.snapshot))
+        .or_else(|| steps.iter().rev().find(|s| s.snapshot))?;
+    let png = std::fs::read(dir.join(format!("{}.png", step.id))).ok()?;
+    if edge >= 1280 {
+        return Some(png);
+    }
+    png_at_size(&png, edge.max(64)).ok()
 }
 async fn authorize(
     state: &Arc<AppState>,
@@ -264,7 +298,7 @@ mod tests {
             thumbnail: None,
             snapshot: false,
         };
-        save(tmp.path(), "../../outside", step, None).unwrap();
+        assert_eq!(save(tmp.path(), "../../outside", step, None).unwrap(), None, "no snapshot, no frame id");
         assert_eq!(read_steps(&directory(tmp.path(), "../../outside")).len(), 1);
         assert!(!valid_step("../snapshot"));
     }

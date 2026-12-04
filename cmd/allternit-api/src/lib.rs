@@ -210,6 +210,8 @@ pub mod computer_control;
 pub mod this_device_input;
 pub mod computer_control_lease;
 pub mod computer_toolset;
+/// The Agents wall: one stored row per computer-use run, list, frame, steps, owner-wide events.
+pub mod computer_agents;
 pub mod mesh_bridge;
 pub mod computer_routes;
 pub mod factory_peer_proxy;
