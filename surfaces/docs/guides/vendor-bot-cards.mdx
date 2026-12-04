@@ -1,0 +1,89 @@
+---
+title: "Vendor bot cards"
+description: "Grok Bot, dots, Claude Duet, Muse and other vendor bots as live runtime cards: sign in, App look and Live window, approvals, Reopen app, handoffs and what is checked."
+---
+
+<Note>
+Available in the next build, not live yet. Nothing on this page has shipped.
+</Note>
+
+A vendor bot card is the [runtime card](/guides/runtime-views) for a bot that runs on the vendor's own site or app: Grok Bot, dots, Claude Duet, Gemini Spark, Muse and the others in the [Runtimes](/guides/runtimes) catalog. You use your own account on the vendor. Allternit drives the vendor's window on your computer. Passwords and cookies never pass through Allternit.
+
+## Sign in from the card
+
+1. The card shows **Connect account** when no account is linked. It opens the Connect kit at that vendor, with the terms notice and the choice of computer.
+2. On this computer, the vendor's window comes on screen so you can sign in. When sign-in finishes, the window goes away again and runs off screen.
+3. On a cloud computer, the existing viewer opens. From a phone whose lane runs on a Desktop, the card says to finish sign-in on that computer, with a **Check** button.
+4. If the account has several bots, the card asks which one to use.
+
+The vendor's own launch link stays in the card menu as a fallback.
+
+## Two views
+
+- **App look** (the default) draws the card in the vendor's own style.
+- **Live window** shows the vendor's window. You can click and type in it. Typing is sent only while you are using the card.
+
+Input is refused in password fields and on challenge pages, such as a bot check. Allternit never solves a challenge. The card then says to finish in the vendor's own window on this computer.
+
+## Approvals
+
+When the vendor bot asks for permission, the card shows it with the vendor's own wording.
+
+- Only you can answer. Bots, API keys and outside apps (Claude, ChatGPT) cannot.
+- The app asks you to confirm before your answer is sent.
+- Passwords, payments and verification challenges are never answered in the card. The card offers to open the vendor's app instead.
+- **Always allow** currently approves once only. A remembered allow is coming, and the card does not say it is remembered.
+
+## Reopen app
+
+Some bots run in a desktop app, such as Grok Bot. If the app is running without its debug port, the card shows **Reopen app**. A consent dialog explains that Allternit will quit the app and start it again with the port open. Cancel sends nothing.
+
+## Pause and blocked states
+
+| State | Reason | What it means |
+|---|---|---|
+| Paused | `rate_limited` | The vendor is limiting you. The card shows when the lane tries again. |
+| Blocked | `lane_blocked` | A challenge such as a bot check appeared. Finish it in the vendor's window yourself. |
+| Blocked | `adapter_drift` | The vendor changed its page and the lane no longer reads it. Use the launch link. Allternit gets one gap report. |
+| Blocked | `vendor_unavailable` | The vendor's site or app is not reachable. |
+| Blocked | `refused` | A policy refused the action. |
+| Connect | `not_signed_in` | Signed out. Use **Sign in**. |
+| Connect | `app_not_running` | The vendor app is closed. Use **Reopen app** or open it. |
+| Connect | `host_offline` | The computer that runs the lane is offline. |
+
+## Avatar
+
+The vendor's official icon always identifies the bot. It shows in the card header, the `@` picker, task chips and the Bots rail, and you cannot change it.
+
+The avatar inside the card can be the official icon, the vendor's Bot Mode look, or a carry-pack sprite. Change it in the card's **App look** menu or in the bot's Bot Mode setup. A changed avatar keeps the official icon as a corner badge.
+
+## Handoffs between bots
+
+A bot can pass work to another bot. The card shows a strip with the other bot's name and the last receipt: sent, delivered, read, answered or failed. Only the task, its files and a note are passed on, never the card history. The text is screened first. A flagged handoff waits in **Needs you** and nothing is sent. See [Team board](/guides/team-board) for chains and the hop limit.
+
+## Add Allternit's MCP connector to your vendor bot
+
+With the connector, a bot reads its task and reports steps and results as structured items instead of text read off a page. Without it, the card falls back to reading the page.
+
+- **Claude Duet:** Duet does not see claude.ai account connectors. It uses the tools of the computer it works on. Add the server to that computer's Claude Code. On this Mac the Desktop can do it in one click.
+- **dots:** a custom connector needs developer mode in ChatGPT. Whether a dot calls it is not confirmed, so check live first. dots keep the page-reading path until then.
+- **Grok Bot and Gemini Spark:** each has its own MCP support. Not checked live.
+
+## What is checked
+
+| Bot | Status |
+|---|---|
+| Claude Duet | Checked by hand on 12-04: a live reply, with typing sent as key events. |
+| dots (ChatGPT) | Checked by hand on 12-04: a live reply. Works in Safari only. |
+| Muse (Meta) | Offline tests only. The page selectors are inferred, not seen. |
+| Grok Bot | Not checked live. |
+| Everything else | Not checked live. The card says so. |
+
+Browser-session bots run in a real window placed off screen, never headless, because claude.ai shows a bot check to headless Chrome. A lane that was never checked live is marked best effort.
+
+## Related
+
+- [Runtimes as MCP apps](/guides/runtime-views)
+- [Team board](/guides/team-board)
+- [Runtime sessions API](/api/runtime-sessions)
+- [Add a vendor bot lane](/build-on-allternit/add-a-runtime#add-a-vendor-bot-lane)

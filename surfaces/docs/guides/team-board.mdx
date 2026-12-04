@@ -1,0 +1,32 @@
+---
+title: "Team board"
+description: "One Tasks board for you and your bots: Needs you, By bot, one owner per task, a 10-hop limit on chains, Pause chain and owner-only approval."
+---
+
+<Note>
+Available in the next build, not live yet. Nothing on this page has shipped.
+</Note>
+
+The Team board is your existing Tasks board, shown three ways: as a card in chat, as the Tasks screen on each surface, and as a task chip on a bot card. It is not a second board.
+
+## Views
+
+- **Needs you** lists what waits on you: a bot's question, an approval, a task to review, a held handoff, a chain that stopped at its limit, and a task a bot proposed.
+- **By bot** groups tasks by the bot that owns them. Tasks with no owner are listed apart.
+- **Board** shows the columns Backlog, To do, In progress, In review and Done.
+
+## Rules
+
+- **One owner.** A task has one owner. If two bots claim it, the second is refused and told who owns it.
+- **Chains stop after 10 hops.** Each handoff from one bot to the next counts as one hop. At the limit the task is Blocked and lands in Needs you. You can raise the limit for that chain or close it.
+- **Pause chain.** One button on the board card, the Tasks screen and each bot card in the chain stops pending handoffs and refuses new ones until you resume.
+- **Only the owner reviews and approves.** A bot that reports `done` moves its task to In review, never to Done. Review, approve, release to bots, raise a limit and Pause chain are your clicks only.
+- **Proactive bots may claim and move tasks.** Proactive bots and bots running with skip-permissions may claim a task and move it between To do, In progress and In review. Other bots, and outside apps such as Claude and ChatGPT, can read, comment and propose.
+- **Release to bots.** A task you release to bots covers its chain up to the hop limit. A task a bot makes for another bot waits in Needs you.
+
+Each handoff passes only the task, its files and a note, screened first. A flagged handoff waits in Needs you.
+
+## Related
+
+- [Vendor bot cards](/guides/vendor-bot-cards)
+- [Runtime sessions API](/api/runtime-sessions#team-board)

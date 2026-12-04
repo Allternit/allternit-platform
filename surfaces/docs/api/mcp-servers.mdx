@@ -297,8 +297,15 @@ Available in the next release. `https://mcp.allternit.com/mcp/runtimes` serves r
 | `send_to_runtime_session` | model and app | Sends text. |
 | `stop_runtime_session` | model and app | Stops the turn. |
 | `runtime_session_events`, `runtime_session_set_look`, `runtime_session_terminal` | app only | What the card View calls. |
+| `runtime_session_connect`, `runtime_session_respond`, `runtime_session_window`, `runtime_session_window_input` | app only | Vendor bot cards: sign in, answer an approval, read the Live window frame, send clicks and typing. Outside clients are refused. `runtime_session_respond` is human only and every host asks you to confirm. |
 
 The card is the MCP App resource `ui://allternit/runtime-card.v1.html`. A client may open and continue sessions you started. A new start from outside creates an approval in **Ready for you** (kind `runtime_start`) and starts nothing until you approve it; a client never changes a session's folder.
+
+### Lanes and board servers (next build)
+
+`https://mcp.allternit.com/mcp/lanes` (scope `lanes:act`) serves the browser lanes behind vendor bots: `lane_status`, `send`, `read_latest`, `open_signin`, and the app-only `window_frame` and `window_input`. `https://mcp.allternit.com/mcp/board` (scope `board:act`, connector `allternit-board`) serves the [Team board](/guides/team-board): `open_team_board`, `list_tasks`, `comment` and `propose_task` for the model, and the app-only `board_events` and `board_act`. Outside clients can read and propose; frames, input and owner actions are refused.
+
+Vendor bots reach the board through `mcp.allternit.com/mcp/bots/ID` (scope `bots:act`) with `list_tasks`, `claim_task`, `move_task`, `comment`, `attach_file`, `read_file`, `tag_bot` and `report_result`. Only proactive bots and skip-permissions bots may claim and move; `report_result` takes exactly `taskId`, `status`, `result` and `nextBot`.
 
 ## Result schemas, feedback and connected apps (mcp.allternit.com)
 

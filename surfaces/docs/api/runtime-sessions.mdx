@@ -95,9 +95,63 @@ Open in terminal from a card uses the link `allternit://code/terminal/TERMINAL_I
 
 Starting or bringing back a card writes an anchor: one `runtime_card` part in the host chat, `{ "type": "runtime_card", "runtimeSessionId": "rs_…", "anchoredAt": "…" }`. Bringing a card back moves its anchor to the end and raises `anchorSeq`; the earlier anchor draws collapsed. `GET /agent-sessions/:id/messages` returns each anchor as a part on a message with the stable id `runtime-card:RUNTIME_SESSION_ID:ANCHOR_SEQ`. Clients read parts, never session metadata.
 
+## Vendor bot cards
+
+A vendor bot (Grok Bot, dots, Claude Duet, Muse and others) has `driver: "gateway"`. The user side is in [Vendor bot cards](/guides/vendor-bot-cards). These routes are first party only: the card and Allternit's own hosts. Outside MCP clients get none of them.
+
+| Method | Path | What it does |
+|---|---|---|
+| PATCH | `/runtime-sessions/:id` | Also takes `{ "look": "window" }` and `{ "avatar": "official" }`, `"fighter"` or `"<packId>/<spriteId>"`. A look not in `looks` is `422 look_not_available`; an unknown avatar is `422 avatar_not_available`. |
+| POST | `/runtime-sessions/:id/connect` | `{ "action": "sign_in" \| "check" \| "pick_agent" \| "relaunch_app", "externalAgentId"? }`. Returns `{ session, viewerUrl? }`. `relaunch_app` needs a human click and the Desktop consent dialog. |
+| POST | `/runtime-sessions/:id/approvals/:approvalId/respond` | `{ "optionId" }`. Human only: OAuth clients, API keys and bot tokens get `403 human_only`. |
+| GET | `/runtime-sessions/:id/window?after=REV&wait=MS` | The newest Live window frame, or `204` when nothing is newer. `wait` is at most 25000. A non-owner gets `404`. |
+| POST | `/runtime-sessions/:id/window/input` | `{ "rev", "interacting": true, "events": [] }`. Returns `{ accepted, rejected, rev }`. |
+
+The frame is `{ rev, mime: "image/jpeg", data, width, height, at, input }`. It is never stored or logged.
+
+### Session fields
+
+A gateway session adds `state` values `connecting`, `needs_approval`, `paused` and `blocked`; `look: "window"`; `avatar { choice, badge }`; `pause { reason, retryAt }`; `block { reason, message, action }`; `window { kind, available, reason, input }`; and `gateway`, which holds the pack, adapter, host, lane (`chrome_profile`, `safari` or `app`), `guarantee` and `verified` date. `connect.reason` adds `not_connected`, `pick_agent`, `host_offline`, `app_not_running` and `no_plan`. `block.reason` is `adapter_drift`, `lane_blocked`, `vendor_unavailable` or `refused`.
+
+### Window input rules
+
+1. Owner only, first party only. Anything else is `403`.
+2. `interacting: true` is required and the last frame read must be under 5 seconds old, else `409 not_interacting`.
+3. At most 64 events and 2000 characters of text per call, and 120 events per second. Over that is `429 rate_limited`. Extra keys are rejected.
+4. Never into a password field or a challenge page: `409 sign_in_elsewhere`.
+5. Text read back after an input is screened and stays untrusted.
+6. No input while the computer is offline.
+
+Events are `{ "type": "mouse", "action": "move|down|up|click|dblclick|wheel", "x": 0..1, "y": 0..1, ... }`, `{ "type": "key", "action": "down|up", "key", "code" }` and `{ "type": "text", "text" }`. `x` and `y` are fractions of the frame at `rev`.
+
+### Gateway window routes
+
+The runtime service reaches the lane through the subscription gateway: `POST /v1/accounts/:id/window/start`, `GET /v1/accounts/:id/window/frame`, `POST /v1/accounts/:id/window/input`, `POST /v1/accounts/:id/window/stop`, `POST /v1/accounts/:id/window/show` and `POST /v1/accounts/:id/window/hide`. `:id` is the gateway account id, not the account binding id. `show` moves the off-screen window onto the main display for sign-in; `hide` puts it back. Capture stops 30 seconds after the last reader.
+
+### Items
+
+Gateway events add item kinds `approval`, `task`, `handoff`, `note`, `notice` and `artifact`. Vendor text is marked `untrusted: true` and carries `source` and `guarantee`. An approval has `variant` `allow3`, `askfirst`, `approve` or `handoff`; a `handoff` approval has an `action` to open the vendor app and is never answered in the card.
+
+## Team board
+
+Owner-authed routes under `/api/factory/tasks`:
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/board?view=board\|needs_you\|by_bot` | The board, the Needs you list or tasks by bot. |
+| POST | `/nodes/:node/claim` | `{ agentId }`. A second claim is `409 already_claimed`. |
+| POST | `/nodes/:node/move` | `{ column, note? }`. |
+| POST | `/nodes/:node/tag` | `{ agentId, note }`. Returns `202 { wake }`: `started`, `waiting`, `held`, `paused` or `hop_limit`. |
+| POST | `/nodes/:node/release` | `{ botsMayPickUp }`. Owner only. |
+| POST | `/chains/:chain/pause`, `/resume` | Owner only. |
+| PATCH | `/chains/:chain` | `{ limit }`. Owner only. |
+
+The default chain limit is 10 hops. The server enforces one owner per task, the hop limit, scoped handoffs, Pause chain and a strict `report_result`. See [Team board](/guides/team-board).
+
 ## Related
 
 - [Runtimes as MCP apps](/guides/runtime-views)
+- [Vendor bot cards](/guides/vendor-bot-cards)
 - [Runtimes API](/api/runtimes)
 - [Terminal API](/api/terminal)
 - [MCP servers](/api/mcp-servers#runtimes-mcp-server)
