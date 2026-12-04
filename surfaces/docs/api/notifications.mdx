@@ -68,7 +68,7 @@ How each app event reaches its owner. This is separate from the per-type switche
 
 `items` lists the keys the person has set; every other key uses its default. A `key` is `<connectorId>:<event>` for an app event, or a registry name or push key. `mode` is `push` (send each one), `digest` (one summary per window) or `mute`. `digestWindowSeconds` is 3600 until changed.
 
-Defaults: `push` for `mcp_event_approval` (a bot needs your OK), `mcp_watch_attention` (reauth, lapsed, budget), `act.wake.finished` (a woken bot finished), `approval.requested`, `phone.approval.requested`, `subscription.login_needed`, `thread.needs_user` and `agent.message.sent`. `digest` for every other key, including every raw app event.
+Defaults: `push` for `mcp_event_approval` (a bot needs your OK), `mcp_watch_attention` (reauth, lapsed, budget), `act.wake.finished` (a woken bot finished), `approval.requested`, `phone.approval.requested`, `subscription.login_needed`, `thread.needs_user` and `agent.message.sent`. `digest` for every other key, including every raw app event. `app_event` is the catch-all key for an app event with no key of its own ("New events from apps" in Settings); an app's own key wins over it. Approve and Deny call `POST /api/v1/mcp/connectors/:connector/events/subscriptions/:subscription_id/runs/:run_id/(approve|deny)`.
 
 ### `PUT /api/v1/events/notify-prefs`
 
@@ -85,7 +85,7 @@ Pushes go through the push relay to Web Push, APNs and FCM with the same categor
 | `kind` | Data | Category | Actions |
 |---|---|---|---|
 | `mcp_event` | `watch_id`, `connector`, `event`, `line` (160 characters at most) | `MCP_EVENT` | `OPEN` |
-| `mcp_event_approval` | `run_id`, `rule_id`, `connector`, `summary` | `MCP_EVENT_APPROVAL` | `APPROVE` (needs device authentication), `DENY` (destructive) |
+| `mcp_event_approval` | `run_id`, `rule_id`, `connector`, `subscription_id`, `summary` | `MCP_EVENT_APPROVAL` | `APPROVE` (needs device authentication), `DENY` (destructive) |
 | `mcp_watch_attention` | `watch_id`, `reason`: `reauth`, `lapsed` or `budget` (anything else becomes `lapsed`) | `MCP_WATCH` | `OPEN` |
 
 A push with no `watch_id` (or `run_id` for an approval) is refused. `mcp_event` is level normal; the other two are "needs you", so they are sent with high urgency and respect [quiet hours](/guides/notifications#quiet-hours) at that level. The tap target is the chat thread, `/?allternit_thread=<thread_id>&bot=<bot_id>`, or `/?allternit_open=inbox` when the runtime sent no thread. A digest summary is one `mcp_event` push whose line is the summary, cut at 160 characters ("and N more" covers groups that did not fit); digest lines wait in the runtime until the window ends. Own events never push.

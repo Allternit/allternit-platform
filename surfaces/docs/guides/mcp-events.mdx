@@ -145,6 +145,48 @@ A subscription that passes `refreshBefore` without being renewed gets one `termi
 
 `events/unsubscribe` with the same name, arguments and URL ends one subscription. It always answers `{}`.
 
+## Choose how events reach you
+
+Open **Settings › Notifications › Events from apps**. It is the same on Desktop, ai.allternit.com, the phone layout, the m.allternit.com app, the iPhone app and the Android app. Four rows are always there:
+
+| Row | What it covers |
+|---|---|
+| Approval needed | An event rule prepared a task and waits for your answer. |
+| A watch needs you | A watch needs you to sign in again, lapsed, or reached its daily limit. |
+| New events from apps | Any app event that has no row of its own. |
+| Task finished, no app open | A woken chat finished while no Allternit window was open. |
+
+Each row has three choices: **Push** tells you right away, **Digest** sends one summary per window, and **Mute** stays silent. The first two rows and the last one push until you change them. New events from apps goes to the digest.
+
+When an app sends an event and you change how it reaches you, that app gets its own row, named for the event and the app. An app's own row wins over New events from apps.
+
+**Digest window** sets how long Allternit gathers digest events before it sends one summary. The default is 1 hour. The routes behind it are in [Notifications](/api/notifications#app-event-notification-preferences).
+
+## Buttons on the push
+
+- **Approval needed** pushes have **Approve** and **Deny**. Approve needs your phone unlocked (Face ID or your device lock); Deny works from the lock screen.
+- Every other event push has **Open**.
+- A tap opens the chat the event belongs to. If the event has no chat, it opens the Needs you inbox.
+- On Android, these pushes use their own channel, **App events**, so you can set its sound and importance apart from other notifications.
+
+## Rule filters and digests
+
+When you add or edit an automation on the web or Desktop, **Only run when** lets you add up to 8 filters on the event's data. Each filter has a path (for example `issue.owner.name`), an operator (equals, does not equal, contains, is greater than, is less than, exists) and a value. The rule runs only when every filter matches. The rule's **Digest window** (Off, 5 min, 15 min, 1 hour, 6 hours, 24 hours) turns its results into one summary per window. The form shows a preview line before you save.
+
+The iPhone and Android apps have no rules editor. Rules made on the web or Desktop still run and show up there; to add or change a rule, use the web or Desktop app.
+
+## The watching strip
+
+A watch that wakes a chat shows a strip in that chat. When several events started one turn, it reads "Woke this chat 5 min ago · N events in one wake". When a daily limit stops it, the strip shows "Daily limit reached" in plain words and a **Raise limit** button. Raise limit lifts the limit that stopped the watch, then resumes it:
+
+| Limit that stopped it | Default | Raise limit changes |
+|---|---|---|
+| This watch's wakes per day | 20 | This watch's limit |
+| Your wakes per day, across all watches | 60 | Your limit across all watches |
+| Event spend per day | $1.00 | The day's spend limit |
+
+The strip is on every surface, including the iPhone and Android apps.
+
 ## Seeing and ending subscriptions
 
 Owners see every app's subscriptions in **Settings › Connected apps** (Desktop, ai.allternit.com, the phone layout and the m.allternit.com app). Under each approved app it lists the events it gets in plain words, when each was last sent, the last delivery error, and **Stop** for one subscription. See [Connected apps](/guides/connected-apps).
