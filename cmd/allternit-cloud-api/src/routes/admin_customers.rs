@@ -12,6 +12,7 @@ use sqlx::PgPool;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::services::product_activity::{top_events, EventCount};
 use crate::{error::ApiError, services::customer_emails::recipient_from_clerk_user, ApiState};
 
 /// Real customer plan rows: Stripe subscriptions (`sub_…`) and store plans
@@ -43,6 +44,47 @@ pub struct CustomerRow {
     /// contract §6: `{ enabled, contract_ref, set_at }`; null when never set.
     #[serde(rename = "open_research")]
     pub open_research: Option<crate::routes::admin_open_lane::OpenResearchSummary>,
+    /// Product activity (migration 176): newest event time and its surface,
+    /// segment ids and the top 3 events of the last 7 days. Null / empty
+    /// when the person has sent no activity.
+    pub last_active_at: Option<DateTime<Utc>>,
+    pub last_surface: Option<String>,
+    pub segments: Vec<String>,
+    pub top_events: Vec<EventCount>,
+}
+
+/// One row of `user_activity_rollup`.
+struct Activity {
+    last_active_at: Option<DateTime<Utc>>,
+    last_surface: Option<String>,
+    segments: Vec<String>,
+    top_events: Vec<EventCount>,
+}
+
+/// Everyone's activity rollup by user id. A failed read (for example the
+/// table not there yet) is logged and leaves the activity columns empty, so
+/// the Customers page still loads.
+async fn activity_by_user(db: &PgPool) -> HashMap<String, Activity> {
+    let rows: Result<Vec<(String, Option<DateTime<Utc>>, Option<String>, Vec<String>, String)>, sqlx::Error> =
+        sqlx::query_as(
+            "SELECT user_id, last_active_at, last_surface, segments, counts_7d::text FROM user_activity_rollup",
+        )
+        .fetch_all(db)
+        .await;
+    match rows {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|(user, last_active_at, last_surface, segments, counts)| {
+                let counts: serde_json::Value = serde_json::from_str(&counts).unwrap_or_default();
+                let top_events = top_events(&counts, 3);
+                (user, Activity { last_active_at, last_surface, segments, top_events })
+            })
+            .collect(),
+        Err(error) => {
+            tracing::warn!("admin customers: activity rollup unavailable: {}", error);
+            HashMap::new()
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -132,6 +174,7 @@ pub async fn customer_rows(db: &PgPool) -> Result<Vec<CustomerRow>, ApiError> {
     }
 
     let mut research = crate::routes::admin_open_lane::research_by_user(db).await?;
+    let mut activity = activity_by_user(db).await;
 
     Ok(users
         .iter()
@@ -144,6 +187,7 @@ pub async fn customer_rows(db: &PgPool) -> Result<Vec<CustomerRow>, ApiError> {
                 .collect::<Vec<_>>()
                 .join(" ");
             let subscription = subscriptions.get(&user_id);
+            let active = activity.remove(&user_id);
             Some(CustomerRow {
                 email: recipient.map(|r| r.email),
                 name: (!name.trim().is_empty()).then_some(name),
@@ -155,6 +199,10 @@ pub async fn customer_rows(db: &PgPool) -> Result<Vec<CustomerRow>, ApiError> {
                 computer_status: computers.get(&user_id).cloned(),
                 emails_sent: emails_by_user.remove(&user_id).unwrap_or_default(),
                 open_research: research.remove(&user_id),
+                last_active_at: active.as_ref().and_then(|a| a.last_active_at),
+                last_surface: active.as_ref().and_then(|a| a.last_surface.clone()),
+                segments: active.as_ref().map(|a| a.segments.clone()).unwrap_or_default(),
+                top_events: active.map(|a| a.top_events).unwrap_or_default(),
                 user_id,
             })
         })
@@ -291,6 +339,10 @@ mod tests {
             computer_status: computer.map(str::to_string),
             emails_sent: vec![],
             open_research: None,
+            last_active_at: None,
+            last_surface: None,
+            segments: vec![],
+            top_events: vec![],
         }
     }
 
