@@ -820,8 +820,12 @@ async fn halt(state: &Arc<AppState>, owner: &str, run_id: &str, reason: &str, ro
 /// approvals go with `computer_agent_display::end_run` (via
 /// `computer_block::forget_run`); task grants scoped to a run arrive with
 /// plan step B3 (`task_grants::revoke_for_run`) and are revoked here.
-fn revoke_run_grants(_state: &Arc<AppState>, _owner: &str, run_id: &str) {
+fn revoke_run_grants(state: &Arc<AppState>, owner: &str, run_id: &str) {
     crate::aci_credentials::RUN_CREDENTIAL_ALLOWS.forget_run(run_id);
+    let n = crate::task_grants::revoke_for_run(&state.db, owner, run_id);
+    if n > 0 {
+        tracing::info!(run_id, revoked = n, "stop: the run's \"For this task\" grants ended");
+    }
 }
 
 /// The one stop path (plan D4): `/computer-agents/:run_id/stop` and

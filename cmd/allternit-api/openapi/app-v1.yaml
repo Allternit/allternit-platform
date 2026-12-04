@@ -665,6 +665,59 @@ paths:
             text/event-stream:
               schema: { $ref: "#/components/schemas/ComputerRunEvent" }
         default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/toolset/preflight:
+    post:
+      operationId: preflightComputerToolset
+      summary: Ask once for a turn's sibling calls (one grouped approval)
+      description: |
+        Plan D8 (Agents wall B3). List the calls the model wants to make in
+        one turn, exactly as they will be sent. Nothing runs. Each call gets
+        one `status`:
+        - `allowed`: no card is expected (a forecast, not a grant: the safety
+          monitor may still ask on the real call). `task_grant_id` is set when
+          a live "For this task" grant covers it.
+        - `grouped`: covered by the ONE grouped approval in `approval`. After
+          the person approves it, send that call with
+          `approval_grant` = `approval_id`. Each listed call redeems once;
+          a call that is not on the list, or whose `input` changed in any way
+          (key order aside), is refused.
+        - `single`: asks on its own when sent (credential fills, access
+          requests, fan-out, or the only call that needs a person).
+        - `refused`: it would fail before any approval (`error`, `message`).
+        The server writes the card's `title` and item labels (masked, at most
+        120 characters, `label_source: "screen"`: they name what is on the
+        screen and are shown as plain text). It also sends
+        `computer.confirmation_required` with `kind: "batch"` and an
+        `aci_approval` push whose text is the title. A grouped approval waits
+        600 s. `409` with `run_stopped` / `breaker_paused` while the breaker
+        holds the run or computer.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_toolset.rs preflight
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ToolsetPreflightRequest" }
+      responses:
+        "200":
+          description: One answer per call, in order, plus the grouped approval when two or more calls need a person.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ToolsetPreflightResponse" }
+        "400":
+          description: "`no_calls`, `too_many_calls` (over 50) or `invalid_run_id`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "409":
+          description: "`run_stopped` or `breaker_paused`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
   /computers/{id}/block-resolve:
     post:
       operationId: resolveComputerBlock
@@ -1254,8 +1307,22 @@ paths:
         credential approval (`kind: "credential"`) is "Allow for this run":
         later fills of the same credential name into the same domain in the
         same run skip the prompt. It lives in memory only and ends with the
-        run; nothing is remembered per site. Any other approval is single-use
-        and answers `scope: "once"`. Deny is `POST /api/aci/handoff/{id}/deny`.
+        run; nothing is remembered per site. `{ "scope": "task" }` is "For
+        this task" (plan D9): when the approval's `task_grant_offered` was
+        true, it writes a task grant for the server-computed `action_class`
+        (member + op + app or domain), scoped to that run on that computer,
+        and answers `scope: "task"` with `task_grant`. Later calls of that
+        class in that run go on without a card, except irreversible,
+        watch-mode, safety-monitor and credential confirmations, which still
+        ask. The grant ends at run end, Stop, Stop all, a breaker trip,
+        Revoke (`DELETE /task-grants/{id}`) or after 8 h. On a delete, payment
+        or sign class, or an approval with no grantable class, `task` answers
+        `scope: "once"` with a `note`. `task` needs a person's session:
+        agent, run, API-key, MCP and service callers get 403
+        `forbidden_caller`, a caller with no session proof 403
+        `person_required`. A grouped approval (`kind: "batch"`) approves every
+        listed call, each once. Any other approval is single-use and answers
+        `scope: "once"`. Deny is `POST /api/aci/handoff/{id}/deny`.
         Only the run's owner may approve or deny: the user the approval was
         raised for, the owner of the computer it names, or the Desktop app on
         this device (its local access token, not relayed). Anyone else gets
@@ -1277,7 +1344,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/HandoffApproveResponse" }
         "403":
-          description: "`not_run_owner`: the caller doesn't own this run or computer."
+          description: "`not_run_owner`: the caller doesn't own this run or computer. `forbidden_caller`: an agent, run, API-key, MCP or service credential. `person_required`: `scope: task` without a person's session."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -2371,11 +2438,16 @@ components:
         run_id: { type: [string, "null"] }
         computer_id: { type: string }
         approval_id: { type: string }
-        kind: { type: string, enum: [action, credential] }
+        kind: { type: string, enum: [action, credential, batch], description: "`batch`: one grouped approval over `count` listed calls (`POST /computers/{id}/toolset/preflight`); Approve approves each listed call once." }
         credential: { oneOf: [{ $ref: "#/components/schemas/CredentialRef" }, { type: "null" }], description: "Set when `kind` is `credential`." }
         confirmation_class: { type: [string, "null"], description: "`risky` or `irreversible`." }
-        member: { type: string }
-        message: { type: string }
+        member: { type: string, description: "`batch` for a grouped approval." }
+        message: { type: string, description: "For a batch (and a `run_batch` call), the title." }
+        count: { type: integer, description: "`batch` and `run_batch`: how many calls / steps the card lists." }
+        title: { type: string, description: "Server text, e.g. \"Ada wants to delete 10 items in Reminders\". Never model text." }
+        items: { type: array, items: { $ref: "#/components/schemas/ApprovalCardItem" }, description: "`batch` and `run_batch`: one row per listed call or step." }
+        action_class: { type: [string, "null"], description: "The server-computed class (member + op + app or domain) \"For this task\" would grant. Null when the calls don't share one." }
+        task_grant_offered: { type: boolean, description: "Show \"For this task\" only when true. Never true for delete, payment or sign, irreversible, watch-mode, monitor or credential confirmations." }
     ConfirmationRequiredBody:
       type: object
       description: aci_safety.rs `enforce_confirmation_with_details`. The refusal body the toolset route answers 409 `approval_required` (other ACI routes 403 `confirmation_required`) with, among the toolset result fields.
@@ -2388,6 +2460,11 @@ components:
         kind: { type: string, enum: [action, credential] }
         credential: { $ref: "#/components/schemas/CredentialRef" }
         message: { type: string }
+        action_class: { type: [string, "null"] }
+        task_grant_offered: { type: boolean }
+        count: { type: integer, description: "`run_batch` only." }
+        title: { type: string, description: "`run_batch` only." }
+        items: { type: array, items: { $ref: "#/components/schemas/ApprovalCardItem" }, description: "`run_batch` only." }
     ComputerHumanEventData:
       type: object
       description: computer_v2.rs `emit_human_event` (`human_requested` / `human_resumed`). `human_requested` is also pushed as `aci_human`. Done is `POST /computers/{id}/human-done`.
@@ -2557,14 +2634,79 @@ components:
     HandoffApproveRequest:
       type: object
       properties:
-        scope: { type: string, enum: [once, run], description: "`run` = Allow for this run (credential approvals only)." }
+        scope: { type: string, enum: [once, run, task], description: "`run` = Allow for this run (credential approvals only). `task` = For this task (computer approvals with `task_grant_offered`; never delete, payment or sign)." }
     HandoffApproveResponse:
       type: object
       required: [approval_id, status, scope]
       properties:
         approval_id: { type: string }
         status: { type: string, const: approved }
-        scope: { type: string, enum: [once, run] }
+        scope: { type: string, enum: [once, run, task], description: "The scope that took effect. `task` asked but not granted answers `once` with `note`." }
+        task_grant: { $ref: "#/components/schemas/ComputerTaskGrantRef" }
+        note: { type: string, description: "Why `task` was answered as `once` (e.g. \"For this task is never offered for deleting, paying or signing, so it was approved once.\")." }
+    ComputerTaskGrantRef:
+      type: object
+      description: task_grants.rs `create_for_run`. A run-scoped "For this task" grant for one computer action class.
+      required: [id, action_class, run_id, computer_id, expires_at]
+      properties:
+        id: { type: string, description: "Revoke with `DELETE /task-grants/{id}`." }
+        action_class: { type: string, description: "`computer.<member>.<op>@<app bundle id, app name or domain>`, e.g. `computer.act.click@com.apple.reminders`." }
+        run_id: { type: string }
+        computer_id: { type: string }
+        expires_at: { type: string, format: date-time }
+    ApprovalCardItem:
+      type: object
+      description: One listed step on an approval card. Server text read from the screen (masked, at most 120 characters); show it as plain text.
+      required: [label, action_hash, label_source]
+      properties:
+        label: { type: string }
+        action_hash: { type: string, description: "The SHA-256 the step's grant is bound to. Every step of one `run_batch` call shares the call's hash." }
+        label_source: { type: string, const: screen }
+    ToolsetPreflightRequest:
+      type: object
+      required: [calls]
+      properties:
+        run_id: { type: string, description: "The run the calls belong to. Needed for \"For this task\"." }
+        turn_id: { type: string }
+        project_id: { type: string }
+        calls: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/ToolsetPreflightCall" } }
+    ToolsetPreflightCall:
+      type: object
+      description: The toolset request fields that decide what a call does. Send the real call with the identical `input`.
+      required: [toolset, member]
+      properties:
+        toolset: { type: string, enum: [computer, browser] }
+        member: { type: string }
+        input: { type: object }
+        call_index: { type: integer }
+        model_frame: { type: object, properties: { width: { type: integer }, height: { type: integer } } }
+        coordinate_space: { type: string }
+        browser_session_id: { type: string }
+        enable: { type: array, items: { type: string } }
+    ToolsetPreflightAnswer:
+      type: object
+      required: [index, member, status]
+      properties:
+        index: { type: integer, description: "Position in `calls`." }
+        call_index: { type: integer }
+        member: { type: string }
+        status: { type: string, enum: [allowed, grouped, single, refused] }
+        approval_id: { type: string, description: "With `grouped`: send the call with `approval_grant` = this id once approved." }
+        action_hash: { type: string, description: "With `grouped` / `single`: the hash the call's grant is bound to." }
+        task_grant_id: { type: string, description: "With `allowed`: the live \"For this task\" grant that covers it." }
+        error: { type: string, description: "With `refused`: unknown_member, invalid_input, member_disabled, policy_denied, target_unavailable or unimplemented." }
+        message: { type: string }
+    ToolsetPreflightResponse:
+      type: object
+      required: [computer_id, calls]
+      properties:
+        run_id: { type: [string, "null"] }
+        turn_id: { type: [string, "null"] }
+        computer_id: { type: string }
+        calls: { type: array, items: { $ref: "#/components/schemas/ToolsetPreflightAnswer" } }
+        approval:
+          description: The grouped approval, when two or more calls need a person (same fields as the `kind:"batch"` event).
+          oneOf: [{ $ref: "#/components/schemas/ComputerConfirmationRequiredEventData" }, { type: "null" }]
     AciPushNotify:
       type: object
       description: |
@@ -2588,7 +2730,8 @@ components:
         run_id: { type: string }
         computer_id: { type: string }
         approval_id: { type: string, description: "aci_approval only." }
-        approval_kind: { type: string, enum: [action, credential], description: "aci_approval only." }
+        approval_kind: { type: string, enum: [action, credential, batch], description: "aci_approval only. cloud-api's allowlist (`routes/aci_push.rs`) passes `batch` and `count` through (platform #3651); the body text is the batch title." }
+        count: { type: integer, description: "aci_approval with `approval_kind: batch`: how many calls it covers." }
         credential: { $ref: "#/components/schemas/CredentialRef" }
         message: { type: string, description: "aci_approval only." }
         reason: { type: string, description: "aci_human only: what the agent asked for." }
