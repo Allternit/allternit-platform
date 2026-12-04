@@ -289,6 +289,19 @@ impl Budget {
     }
 }
 
+impl Budget {
+    /// Which limit stopped a wake, for the watch view's `budgetReached`:
+    /// "watch", "user" or "spend" (None when it is not stopped).
+    pub fn kind(self) -> Option<&'static str> {
+        match self {
+            Budget::Ok => None,
+            Budget::WatchDay => Some("watch"),
+            Budget::UserDay => Some("user"),
+            Budget::Spend => Some("spend"),
+        }
+    }
+}
+
 fn day_of(now_ms: i64) -> String {
     chrono::DateTime::<chrono::Utc>::from_timestamp_millis(now_ms).unwrap_or_default().format("%Y-%m-%d").to_string()
 }
@@ -467,10 +480,25 @@ pub fn add_session_spend(c: &Connection, owner: &str, watch: Option<&str>, sessi
     Ok(spent)
 }
 
-/// Why a watch's wakes are stopped today, if they are (the watch view's
-/// `budgetReached`).
+/// Why a watch's wakes are stopped today, if they are (plain words).
 pub fn budget_reached(c: &Connection, owner: &str, watch: &str, now_ms: i64) -> rusqlite::Result<Option<&'static str>> {
     Ok(check(c, owner, Some(watch), now_ms)?.reason())
+}
+
+/// Which limit stops a watch's wakes today (the watch view's `budgetReached`:
+/// "watch" | "user" | "spend"), None when none does.
+pub fn budget_reached_kind(c: &Connection, owner: &str, watch: &str, now_ms: i64) -> rusqlite::Result<Option<&'static str>> {
+    Ok(check(c, owner, Some(watch), now_ms)?.kind())
+}
+
+/// The watch view's wake counts: (effective wakes per day, wakes used today).
+pub fn watch_counts(c: &Connection, owner: &str, watch: &str, now_ms: i64) -> rusqlite::Result<(i64, i64)> {
+    Ok((watch_limit(c, owner, watch)?, counters(c, &watch_scope(watch), &day_of(now_ms))?.0))
+}
+
+/// How many events the watch's most recent woken turn carried.
+pub fn last_wake_count(c: &Connection, watch: &str) -> rusqlite::Result<Option<i64>> {
+    c.query_row("SELECT lines FROM mcp_wake_turns WHERE watch_id=?1 AND origin='watch' ORDER BY started_ms DESC LIMIT 1", params![watch], |r| r.get(0)).optional()
 }
 
 // ---------------------------------------------------------------- batch window
@@ -583,7 +611,7 @@ pub struct WakeTurn {
 pub enum Flushed {
     Turn(WakeTurn),
     /// The budget stopped it; the lines stay on the watch.
-    Stopped { watch_id: String, reason: &'static str },
+    Stopped { watch_id: String, reason: &'static str, limit: &'static str },
 }
 
 /// Take every batch due at `now_ms`: each becomes one turn, or is stopped
@@ -615,7 +643,7 @@ pub fn flush(c: &Connection, now_ms: i64) -> rusqlite::Result<Vec<Flushed>> {
         tx.execute("DELETE FROM mcp_wake_queue WHERE watch_id=?1", params![b.watch_id])?;
         let budget = take(&tx, &b.user_id, Some(&b.watch_id), now_ms)?;
         if let Some(reason) = budget.reason() {
-            out.push(Flushed::Stopped { watch_id: b.watch_id, reason });
+            out.push(Flushed::Stopped { watch_id: b.watch_id, reason, limit: budget.kind().unwrap_or("user") });
             continue;
         }
         let id = format!("wak_{}", uuid::Uuid::new_v4().simple());
