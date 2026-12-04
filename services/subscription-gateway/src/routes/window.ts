@@ -134,6 +134,12 @@ export function windowOps(deps: GatewayDeps) {
   };
   const notFound: WindowReply = { status: 404, body: { error: "window_unavailable" } };
   const unavailable: WindowReply = { status: 502, body: { error: "window_unavailable" } };
+  // The Safari lane parks its window minimized and cannot capture it until it is shown:
+  // a normal state the card answers with "Show <App> window", not a failure.
+  const failed = (e: unknown): WindowReply =>
+    (e as { code?: unknown } | null)?.code === "frames_unavailable"
+      ? { status: 409, body: { error: "frames_unavailable", hint: "show_window" } }
+      : unavailable;
 
   return {
     sourceOf,
@@ -144,8 +150,8 @@ export function windowOps(deps: GatewayDeps) {
         await sessionFor(id, source);
         markLaneActivity(id);
         return { status: 200, body: { available: true } };
-      } catch {
-        return unavailable;
+      } catch (e) {
+        return failed(e);
       }
     },
     async frame(id: string, after: number, wait: number): Promise<WindowReply> {
@@ -171,8 +177,8 @@ export function windowOps(deps: GatewayDeps) {
             focus: hint.value.focus, challenge: hint.value.challenge,
           },
         };
-      } catch {
-        return unavailable;
+      } catch (e) {
+        return failed(e);
       }
     },
     async input(id: string, raw: unknown): Promise<WindowReply> {

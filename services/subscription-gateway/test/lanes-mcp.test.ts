@@ -221,3 +221,24 @@ describe("refusals", () => {
     expect(r.body.error.code).toBe(-32602);
   });
 });
+
+describe("window frame when the lane cannot capture yet", () => {
+  it("a parked Safari-style window answers 409 frames_unavailable (show_window), not a 502", async () => {
+    account("acc-park", "healthy");
+    registerWindowSource("acc-park", async () => {
+      throw Object.assign(new Error("parked minimized"), { code: "frames_unavailable" });
+    });
+    keys.push("acc-park");
+    const r = await request(app).get("/v1/accounts/acc-park/window/frame?after=0&wait=0").set("Authorization", `Bearer ${tok}`).expect(409);
+    expect(r.body).toEqual({ error: "frames_unavailable", hint: "show_window" });
+  });
+  it("any other capture failure stays 502 window_unavailable", async () => {
+    account("acc-broke", "healthy");
+    registerWindowSource("acc-broke", async () => {
+      throw new Error("cdp gone");
+    });
+    keys.push("acc-broke");
+    const r = await request(app).get("/v1/accounts/acc-broke/window/frame?after=0&wait=0").set("Authorization", `Bearer ${tok}`).expect(502);
+    expect(r.body).toEqual({ error: "window_unavailable" });
+  });
+});
