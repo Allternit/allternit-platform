@@ -2,10 +2,10 @@
 // The CDP session is the edge, so it is the only thing faked.
 import { describe, expect, it } from "vitest";
 import { ScreencastSession, type CdpLike } from "../adapters/_shared/screencast.js";
-import { applyWindowInput, parseEvents, RateWindow } from "../adapters/_shared/window-input.js";
+import { applyWindowInput, parseEvents, RateWindow, windowHint } from "../adapters/_shared/window-input.js";
 import { headlessAllowed, hasDisplay } from "../src/worker/hidden_chrome.js";
 
-function fakeCdp(page: { password?: boolean; challenge?: boolean } = {}) {
+function fakeCdp(page: { password?: boolean; challenge?: boolean; text?: boolean } = {}) {
   const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
   const handlers = new Map<string, (p: any) => void>();
   const cdp: CdpLike = {
@@ -14,6 +14,7 @@ function fakeCdp(page: { password?: boolean; challenge?: boolean } = {}) {
       if (method === "Runtime.evaluate") {
         const e = String(params?.expression);
         if (e.includes("innerWidth")) return { result: { value: [1000, 500] } };
+        if (e.includes("focus:text")) return { result: { value: page.password ? "focus:password" : page.text ? "focus:text" : null } };
         if (e.includes("password")) return { result: { value: !!page.password } };
         return { result: { value: !!page.challenge } };
       }
@@ -82,6 +83,12 @@ describe("window input", () => {
     const clicked = await applyWindowInput(ch.cdp, parseEvents([{ type: "mouse", action: "click", x: 0.1, y: 0.1 }])!, new RateWindow());
     expect(clicked.error).toBe("sign_in_elsewhere");
     expect(ch.calls.some((c) => c.method === "Input.dispatchMouseEvent")).toBe(false);
+  });
+
+  it("reports focus and challenge hints with the same checks that refuse input", async () => {
+    expect(await windowHint(fakeCdp({ password: true }).cdp)).toEqual({ focus: "password", challenge: false });
+    expect(await windowHint(fakeCdp({ text: true }).cdp)).toEqual({ focus: "text", challenge: false });
+    expect(await windowHint(fakeCdp({ challenge: true }).cdp)).toEqual({ focus: null, challenge: true });
   });
 
   it("rejects extra keys, oversize calls and over-rate bursts", async () => {
