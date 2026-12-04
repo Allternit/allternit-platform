@@ -40,6 +40,10 @@ pub mod oauth_tokens;
 pub mod ops_alert;
 /// Product activity allow-list, usage prefs and unsubscribe tokens (migration 176).
 pub mod product_activity;
+/// Nightly segments + gift email queue (contract §8).
+pub mod activity_segments;
+/// Approving and sending queued gift / recap / survey / newsletter emails.
+pub mod product_emails;
 pub mod provisioning;
 pub mod quota_service;
 pub mod r2;

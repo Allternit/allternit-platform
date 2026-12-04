@@ -111,6 +111,8 @@ pub mod oauth_server;
 pub mod oauth_grants;
 /// Product activity, usage prefs, email unsubscribe and the admin activity views (migration 176).
 pub mod product_activity;
+pub mod admin_emails;
+pub mod survey_pages;
 pub mod mcp_events;
 pub mod mcp_event_callbacks;
 pub mod allternit_events;
