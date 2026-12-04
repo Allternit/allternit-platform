@@ -171,6 +171,7 @@ pub fn connector_events_router_with(ctx: Ctx) -> Router<Arc<AppState>> {
         .route("/watches", get(watches_list_h).post(watch_start_h))
         .route("/watches/:id", delete(watch_stop_h))
         .route("/watches/:id/lines", get(watch_lines_h))
+        .route("/watches/:id/resume", post(watch_resume_h))
         .route("/connectors/:id/feedback", post(crate::mcp_feedback::feedback_h))
         .layer(Extension(ctx))
 }
@@ -879,6 +880,7 @@ pub async fn tick(state: &Arc<AppState>, ctx: &Ctx) -> usize {
 pub async fn run(state: Arc<AppState>) {
     let ctx = Ctx::production();
     if let Err(e)=crate::mcp_event_automations::recover(&state){warn!(error=%e,"event automation recovery failed");}
+    resume_on_start(&state, &ctx).await;
     let lifecycle=async {loop {
         tokio::time::sleep(LOOP_EVERY).await;
         let n=tick(&state,&ctx).await;
@@ -1242,14 +1244,21 @@ async fn skill_prefs_h(
 //
 // A watch is held by one live session (lane 37's "Watching" chip). While it
 // exists a task polls the connector; delete it (or let its lease lapse) and
-// the task ends. Nothing is persisted and nothing runs on a schedule: with no
-// watch, events keep arriving the old way, by webhook, and wake the bot.
+// the task ends. Each watch also has a row in `mcp_watches`
+// ([`crate::mcp_watch_store`], contract C4): the map is the live view, the
+// row the durable copy (cursor, lease, state), so a restart resumes active
+// watches from their cursor ([`resume_on_start`]) and marks the rest lapsed.
+// Nothing runs on a schedule: with no watch, events keep arriving the old
+// way, by webhook, and wake the bot.
 // Events a watch fetches go through [`ingest`] against the active
 // subscription for the same event (same dedupe key as the webhook copy), so
 // a bot is woken once however the event arrived.
 
 use mcp_client::PollBatch;
 use tokio_util::sync::CancellationToken;
+
+use crate::db::DbHandle;
+use crate::mcp_watch_store::{self as store, WatchRow};
 
 const WATCH_LEASE: Duration = Duration::from_secs(2 * 60 * 60);
 const MAX_WATCHES_PER_USER: usize = 20;
@@ -1286,6 +1295,11 @@ struct WatchEntry {
     wake: Option<WakeTarget>,
     /// Events whose data was over 64 KB and dropped.
     too_large: Arc<std::sync::atomic::AtomicU64>,
+    /// Whether a poll batch was truncated (the server dropped events this
+    /// watch can never see). Stays true once set.
+    truncated: Arc<std::sync::atomic::AtomicBool>,
+    /// The durable copy (`None` only in tests that run without a database).
+    store: Option<DbHandle>,
 }
 
 /// Who a watch wakes, and its 1-per-minute gate.
@@ -1405,6 +1419,10 @@ impl WatchEntry {
             "lastWokeAt": self.wake.as_ref().and_then(|w| w.last_woke_at.lock().ok().and_then(|g| g.clone())),
             "tooLargeCount": self.too_large.load(Relaxed),
             "lastWakeError": self.wake.as_ref().and_then(|w| w.last_wake_error.lock().ok().and_then(|g| g.clone())),
+            "state": store::ACTIVE,
+            "stateReason": null,
+            "truncated": self.truncated.load(Relaxed),
+            "resumable": false,
         })
     }
 }
@@ -1414,17 +1432,34 @@ fn watches() -> &'static Mutex<HashMap<String, WatchEntry>> {
     W.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// What a poll loop runs with besides its poller.
+struct LoopParts {
+    token: CancellationToken,
+    lease_until: Arc<Mutex<Instant>>,
+    sink: Sink,
+    timing: (Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicU64>),
+    lines: Arc<Mutex<LineRing>>,
+    truncated: Arc<std::sync::atomic::AtomicBool>,
+    /// The cursor to start from (a resumed watch's stored cursor).
+    cursor: Option<String>,
+    /// Where each new cursor is stored: (database, watch id).
+    store: Option<(DbHandle, String)>,
+}
+
 /// The poll loop: runs until `token` is cancelled or the lease lapses.
-async fn poll_loop<P: EventPoller>(mut poller: P, token: CancellationToken, lease_until: Arc<Mutex<Instant>>, sink: Sink, timing: (Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicU64>), lines: Arc<Mutex<LineRing>>) {
-    let mut cursor: Option<String> = None;
+/// Returns true when it ended because the lease lapsed.
+async fn poll_loop<P: EventPoller>(mut poller: P, parts: LoopParts) -> bool {
+    let LoopParts { token, lease_until, sink, timing, lines, truncated, mut cursor, store } = parts;
     let mut delay = Duration::ZERO;
     let mut fails = 0u32;
+    let mut lapsed = false;
     loop {
         tokio::select! {
             _ = token.cancelled() => break,
             _ = tokio::time::sleep(delay) => {}
         }
         if lease_until.lock().map(|l| Instant::now() >= *l).unwrap_or(true) {
+            lapsed = true;
             break;
         }
         let polled = tokio::select! {
@@ -1437,6 +1472,7 @@ async fn poll_loop<P: EventPoller>(mut poller: P, token: CancellationToken, leas
                 let ms = batch.next_poll_ms.max(1);
                 timing.0.store(ms, std::sync::atomic::Ordering::Relaxed);
                 let _ = timing.1.compare_exchange(0, ms, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+                truncated.fetch_or(batch.truncated, std::sync::atomic::Ordering::Relaxed);
                 if batch.truncated {
                     // Once per batch: the server dropped events we can never see.
                     if let Ok(mut l) = lines.lock() {
@@ -1446,7 +1482,15 @@ async fn poll_loop<P: EventPoller>(mut poller: P, token: CancellationToken, leas
                 for e in batch.events {
                     sink(e).await;
                 }
-                cursor = batch.cursor;
+                // A batch with no cursor keeps the one we have (C4: a null
+                // cursor is never stored and never replaces a stored one).
+                if let Some(next) = batch.cursor.filter(|c| cursor.as_deref() != Some(c.as_str())) {
+                    if let Some((db, id)) = &store {
+                        let (id, c) = (id.clone(), next.clone());
+                        store::spawn_write(db, "cursor", move |conn| store::set_cursor(conn, &id, &c));
+                    }
+                    cursor = Some(next);
+                }
                 delay = Duration::from_millis(batch.next_poll_ms);
             }
             Err(e) => {
@@ -1457,9 +1501,11 @@ async fn poll_loop<P: EventPoller>(mut poller: P, token: CancellationToken, leas
         }
     }
     poller.close().await;
+    lapsed
 }
 
 /// Register a watch and start its task. Returns the watch id.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn spawn_watch<P: EventPoller + 'static>(user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, poller: P, sink: Sink) -> String {
     spawn_watch_with(user_id, server, event, arguments, session_id, poller, sink, None)
@@ -1468,16 +1514,44 @@ fn spawn_watch<P: EventPoller + 'static>(user_id: &str, server: &str, event: &st
 /// [`spawn_watch`] that also wakes the watched chat: each fresh event takes the
 /// watch's 1-per-minute gate and hands the turn to the [`WakeFn`], the same
 /// turn a webhook watch starts.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn spawn_watch_with<P: EventPoller + 'static>(user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, poller: P, sink: Sink, wake: Option<(WakeTarget, WakeFn)>) -> String {
+    let spec = WatchSpec { id: new_watch_id(), user_id: user_id.to_string(), server: server.to_string(), event: event.to_string(), arguments, session_id: session_id.to_string(), cursor: None, lease: WATCH_LEASE, store: None };
+    spawn_watch_spec(spec, poller, sink, wake)
+}
+
+fn new_watch_id() -> String {
+    format!("wch_{}", uuid::Uuid::new_v4().simple())
+}
+
+/// Everything a poll watch starts from: a new watch, or a stored row resumed.
+struct WatchSpec {
+    id: String,
+    user_id: String,
+    server: String,
+    event: String,
+    arguments: Value,
+    session_id: String,
+    /// The stored cursor of a resumed watch.
+    cursor: Option<String>,
+    /// How long until the lease lapses.
+    lease: Duration,
+    /// The database holding the watch's row; cursor and state go there.
+    store: Option<DbHandle>,
+}
+
+fn spawn_watch_spec<P: EventPoller + 'static>(spec: WatchSpec, poller: P, sink: Sink, wake: Option<(WakeTarget, WakeFn)>) -> String {
+    let WatchSpec { id, user_id, server, event, arguments, session_id, cursor, lease, store: db } = spec;
+    let (user_id, server, event, session_id) = (user_id.as_str(), server.as_str(), event.as_str(), session_id.as_str());
     let (wake, on_wake) = match wake {
         Some((t, f)) => (Some(t), Some(f)),
         None => (None, None),
     };
     let too_large = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let id = format!("wch_{}", uuid::Uuid::new_v4().simple());
+    let truncated = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let token = CancellationToken::new();
-    let lease_until = Arc::new(Mutex::new(Instant::now() + WATCH_LEASE));
+    let lease_until = Arc::new(Mutex::new(Instant::now() + lease));
     let count = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let last = Arc::new(Mutex::new(None));
     let lines = Arc::new(Mutex::new(LineRing::default()));
@@ -1529,15 +1603,24 @@ fn spawn_watch_with<P: EventPoller + 'static>(user_id: &str, server: &str, event
         lines: lines.clone(),
         wake,
         too_large,
+        truncated: truncated.clone(),
+        store: db.clone(),
     };
     if let Ok(mut w) = watches().lock() {
         w.insert(id.clone(), entry);
     }
     let reg_id = id.clone();
+    let parts = LoopParts { token, lease_until: lease_until.clone(), sink: counted, timing: (poll_ms, first_poll_ms), lines, truncated, cursor, store: db.clone().map(|d| (d, id.clone())) };
     tokio::spawn(async move {
-        poll_loop(poller, token, lease_until, counted, (poll_ms, first_poll_ms), lines).await;
+        let lapsed = poll_loop(poller, parts).await;
+        // Only this run's entry: a resume may already hold the same id.
         if let Ok(mut w) = watches().lock() {
-            w.remove(&reg_id);
+            if w.get(&reg_id).is_some_and(|e| Arc::ptr_eq(&e.lease_until, &lease_until)) {
+                w.remove(&reg_id);
+            }
+        }
+        if let (true, Some(db)) = (lapsed, db) {
+            store::spawn_write(&db, "lapse", move |c| store::lapse_if_expired(c, &reg_id, chrono::Utc::now()));
         }
     });
     id
@@ -1545,9 +1628,16 @@ fn spawn_watch_with<P: EventPoller + 'static>(user_id: &str, server: &str, event
 
 /// A webhook watch: a session entry with no poller. Deliveries bump it
 /// ([`bump_webhook_watches`]); it lives until the user stops it.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn register_webhook_watch(user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, bot_id: &str, server_name: &str, instruction: Option<String>, owned_subscription: Option<String>) -> String {
-    let id = format!("wch_{}", uuid::Uuid::new_v4().simple());
+    register_webhook_watch_as(new_watch_id(), None, user_id, server, event, arguments, session_id, bot_id, server_name, instruction, owned_subscription)
+}
+
+/// A webhook watch under a given id (a new row, or a stored row re-attached
+/// after a restart or a resume), with the database holding its row.
+#[allow(clippy::too_many_arguments)]
+fn register_webhook_watch_as(id: String, db: Option<DbHandle>, user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, bot_id: &str, server_name: &str, instruction: Option<String>, owned_subscription: Option<String>) -> String {
     let entry = WatchEntry {
         id: id.clone(),
         user_id: user_id.to_string(),
@@ -1566,6 +1656,8 @@ fn register_webhook_watch(user_id: &str, server: &str, event: &str, arguments: V
         lines: Arc::new(Mutex::new(LineRing::default())),
         wake: Some(WakeTarget::new(bot_id, server_name, instruction, owned_subscription)),
         too_large: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        truncated: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        store: db,
     };
     if let Ok(mut w) = watches().lock() {
         w.insert(id.clone(), entry);
@@ -1590,12 +1682,160 @@ fn bump_webhook_watches(owner: &str, connector_id: &str, event_name: &str, event
         if let Ok(mut l) = e.lines.lock() {
             l.push(line.clone());
         }
-        if let Ok(mut l) = e.lease_until.lock() {
-            *l = Instant::now() + WATCH_LEASE;
-        }
+        renew_lease(e);
         out.push(gate_wake(e, owner, &line));
     }
     out
+}
+
+/// A fresh [`WATCH_LEASE`], in memory and in the watch's row.
+fn renew_lease(e: &WatchEntry) {
+    if let Ok(mut l) = e.lease_until.lock() {
+        *l = Instant::now() + WATCH_LEASE;
+    }
+    if let Some(db) = &e.store {
+        let (id, until) = (e.id.clone(), lease_deadline());
+        store::spawn_write(db, "lease", move |c| store::set_lease(c, &id, until));
+    }
+}
+
+/// When a lease taken now ends, as stored in `mcp_watches.lease_until`.
+fn lease_deadline() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now() + chrono::Duration::from_std(WATCH_LEASE).unwrap_or_default()
+}
+
+// ---- durable watches (contract C4) and where they may run (P16)
+
+/// The cloud's no-computer 409 (`ApiError::ComputeRequired`, cloud
+/// error.rs; body from `account_compute::compute_required_body`).
+const COMPUTE_REQUIRED_MESSAGE: &str = "Agents need a computer. Link your own, subscribe, or buy credits.";
+const COMPUTE_DOCS_URL: &str = "https://docs.allternit.com/api/account-compute-status";
+
+/// P16: watches run only on the owner's own computer (Desktop, an Allternit
+/// cloud computer or a self-hosted server), the same rule as the ready scan.
+/// Anywhere else, such as a plan chat with no computer, start and resume
+/// answer with the cloud's 409 no-computer body. Local dev (the dev bypass)
+/// and unit tests, whose AppState has no host flags, are let through.
+fn may_run_watches(state: &AppState) -> bool {
+    crate::ready_scan::Host::of(state).allows_scan() || state.config.local_dev_bypass() || cfg!(test)
+}
+
+fn compute_required(state: &Arc<AppState>) -> Option<Response> {
+    if may_run_watches(state) {
+        return None;
+    }
+    let body = json!({ "error": { "code": "compute_required", "message": COMPUTE_REQUIRED_MESSAGE, "docs_url": COMPUTE_DOCS_URL, "paths": [] } });
+    Some((StatusCode::CONFLICT, Json(body)).into_response())
+}
+
+/// The connector's display name, for wake turns.
+async fn server_name(state: &Arc<AppState>, user_id: &str, server: &str) -> String {
+    let (uid, cid) = (user_id.to_string(), server.to_string());
+    blocking(state, move |c| c.query_row("SELECT name FROM mcp_connectors WHERE id = ?1 AND user_id = ?2", params![cid, uid], |r| r.get::<_, String>(0)).optional())
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| server.to_string())
+}
+
+/// Write a new watch's row. A failed write is logged; the watch still runs.
+async fn persist(state: &Arc<AppState>, row: &WatchRow) {
+    let r = row.clone();
+    if let Err(e) = blocking(state, move |c| store::insert(c, &r)).await {
+        warn!(error = %e, watch = %row.id, "mcp watch store: insert failed");
+    }
+}
+
+/// Start the task of a poll row (new, resumed, or back after a restart): the
+/// connector poller from `cursor`, the ingest sink, and a wake when the row
+/// has a bot (a chat with no bot still gets the lines).
+async fn start_poll_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, max_age_ms: Option<u64>, lease: Duration) -> String {
+    let poller = ConnectorPoller {
+        state: state.clone(),
+        ctx: ctx.clone(),
+        user: row.user_id.clone(),
+        connector_id: row.connector_id.clone(),
+        event: row.event.clone(),
+        arguments: row.arguments.clone(),
+        max_age_ms,
+        client: None,
+    };
+    let sink: Sink = {
+        let (state, owner, connector, event) = (state.clone(), row.user_id.clone(), row.connector_id.clone(), row.event.clone());
+        Arc::new(move |e: Value| {
+            let (state, owner, connector, event) = (state.clone(), owner.clone(), connector.clone(), event.clone());
+            Box::pin(async move { wake_from_poll(&state, &owner, &connector, &event, e).await })
+        })
+    };
+    let wake = match row.bot_id.as_deref() {
+        Some(bot_id) => {
+            let name = server_name(state, &row.user_id, &row.connector_id).await;
+            let on_wake: WakeFn = {
+                let state = state.clone();
+                Arc::new(move |w: Wake| {
+                    let state = state.clone();
+                    tokio::spawn(async move { run_wake(&state, w).await });
+                })
+            };
+            Some((WakeTarget::new(bot_id, &name, row.instruction.clone(), None), on_wake))
+        }
+        None => None,
+    };
+    let spec = WatchSpec {
+        id: row.id.clone(),
+        user_id: row.user_id.clone(),
+        server: row.connector_id.clone(),
+        event: row.event.clone(),
+        arguments: row.arguments.clone(),
+        session_id: row.session_id.clone(),
+        cursor: row.cursor.clone(),
+        lease,
+        store: Some(state.db.clone()),
+    };
+    spawn_watch_spec(spec, poller, sink, wake)
+}
+
+/// Put a stored row back to work. Poll rows restart from the stored cursor
+/// with `maxAgeMs` = min(age of the cursor, 24 h); webhook rows go back on the
+/// map. False when the row cannot run (a webhook row with no bot). The
+/// subscription a webhook watch created is not in the row, so after a restart
+/// stopping that watch leaves its subscription in place.
+async fn attach_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, lease: Duration) -> bool {
+    if row.delivery == "webhook" {
+        let Some(bot_id) = row.bot_id.as_deref() else { return false };
+        let name = server_name(state, &row.user_id, &row.connector_id).await;
+        register_webhook_watch_as(row.id.clone(), Some(state.db.clone()), &row.user_id, &row.connector_id, &row.event, row.arguments.clone(), &row.session_id, bot_id, &name, row.instruction.clone(), None);
+        return true;
+    }
+    start_poll_row(state, ctx, row, row.resume_max_age_ms(chrono::Utc::now()), lease).await;
+    true
+}
+
+/// On start (C4): every `active` row whose lease is still valid resumes from
+/// its cursor for the rest of its lease; every other `active` row becomes
+/// `lapsed`. On a runtime that may not run watches (P16) every `active` row
+/// becomes `lapsed` (`compute_required`).
+async fn resume_on_start(state: &Arc<AppState>, ctx: &Ctx) {
+    let allowed = may_run_watches(state);
+    let at = chrono::Utc::now();
+    let rows = blocking(state, move |c| if allowed { store::start_pass(c, at) } else { store::lapse_all_active(c, store::NO_COMPUTER).map(|_| Vec::new()) }).await;
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(e) => {
+            warn!(error = %e, "mcp watch store: start pass failed");
+            return;
+        }
+    };
+    let mut resumed = 0usize;
+    for row in rows {
+        if attach_row(state, ctx, &row, row.lease_left(at)).await {
+            resumed += 1;
+        } else {
+            let id = row.id.clone();
+            store::spawn_write(&state.db, "lapse", move |c| store::set_state(c, &id, store::LAPSED, Some(store::RESTART)));
+        }
+    }
+    info!(resumed, "mcp watches: resumed after start");
 }
 
 /// The watch's 1-per-minute gate: the turn to start now, or `None` when the
@@ -1794,15 +2034,16 @@ async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Exten
         Some("webhook") => true,
         Some(_) => return err(StatusCode::BAD_REQUEST, "bad_request", "delivery must be poll or webhook"),
     };
+    if let Some(r) = compute_required(&state) {
+        return r;
+    }
     let want = if webhook { "webhook" } else { "poll" };
     {
         let w = watches().lock().unwrap_or_else(|p| p.into_inner());
         if let Some(e) = w.values().find(|e| {
             e.user_id == user.user_id && e.server == req.server && e.event == req.event && e.session_id == req.session_id && e.delivery == want && ev::canonical_json(&e.arguments) == ev::canonical_json(&req.arguments)
         }) {
-            if let Ok(mut l) = e.lease_until.lock() {
-                *l = Instant::now() + WATCH_LEASE;
-            }
+            renew_lease(e);
             return Json(json!({ "watch_id": e.id })).into_response();
         }
         if w.values().filter(|e| e.user_id == user.user_id).count() >= MAX_WATCHES_PER_USER {
@@ -1850,54 +2091,18 @@ async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Exten
             }
         };
         let owned = (!existing.contains(&row.id)).then(|| row.id.clone());
-        let (uid, cid) = (user.user_id.clone(), req.server.clone());
-        let server_name = blocking(&state, move |c| c.query_row("SELECT name FROM mcp_connectors WHERE id = ?1 AND user_id = ?2", params![cid, uid], |r| r.get::<_, String>(0)).optional())
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| req.server.clone());
-        let id = register_webhook_watch(&user.user_id, &req.server, &req.event, req.arguments, &req.session_id, &bot_id, &server_name, req.instruction, owned);
+        let name = server_name(&state, &user.user_id, &req.server).await;
+        let stored = WatchRow::new(&new_watch_id(), &user.user_id, &req.server, &req.event, &req.arguments, &req.session_id, Some(bot_id.as_str()), "webhook", req.instruction.as_deref(), lease_deadline());
+        persist(&state, &stored).await;
+        let id = register_webhook_watch_as(stored.id, Some(state.db.clone()), &user.user_id, &req.server, &req.event, req.arguments, &req.session_id, &bot_id, &name, req.instruction, owned);
         return Json(json!({ "watch_id": id })).into_response();
     }
-    let poller = ConnectorPoller {
-        state: state.clone(),
-        ctx: ctx.clone(),
-        user: user.user_id.clone(),
-        connector_id: req.server.clone(),
-        event: req.event.clone(),
-        arguments: req.arguments.clone(),
-        max_age_ms: req.max_age_ms,
-        client: None,
-    };
-    let sink: Sink = {
-        let (state, owner, connector, event) = (state.clone(), user.user_id.clone(), req.server.clone(), req.event.clone());
-        Arc::new(move |e: Value| {
-            let (state, owner, connector, event) = (state.clone(), owner.clone(), connector.clone(), event.clone());
-            Box::pin(async move { wake_from_poll(&state, &owner, &connector, &event, e).await })
-        })
-    };
     // A poll watch wakes its chat like a webhook watch does. A chat with no
     // bot still gets the lines.
-    let wake = match crate::mcp_user_proxy::session_bot(&state, &req.session_id).await {
-        Some(bot_id) => {
-            let (uid, cid) = (user.user_id.clone(), req.server.clone());
-            let server_name = blocking(&state, move |c| c.query_row("SELECT name FROM mcp_connectors WHERE id = ?1 AND user_id = ?2", params![cid, uid], |r| r.get::<_, String>(0)).optional())
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| req.server.clone());
-            let on_wake: WakeFn = {
-                let state = state.clone();
-                Arc::new(move |w: Wake| {
-                    let state = state.clone();
-                    tokio::spawn(async move { run_wake(&state, w).await });
-                })
-            };
-            Some((WakeTarget::new(&bot_id, &server_name, req.instruction.clone(), None), on_wake))
-        }
-        None => None,
-    };
-    let id = spawn_watch_with(&user.user_id, &req.server, &req.event, req.arguments, &req.session_id, poller, sink, wake);
+    let bot_id = crate::mcp_user_proxy::session_bot(&state, &req.session_id).await;
+    let row = WatchRow::new(&new_watch_id(), &user.user_id, &req.server, &req.event, &req.arguments, &req.session_id, bot_id.as_deref(), "poll", req.instruction.as_deref(), lease_deadline());
+    persist(&state, &row).await;
+    let id = start_poll_row(&state, &ctx, &row, req.max_age_ms, WATCH_LEASE).await;
     Json(json!({ "watch_id": id })).into_response()
 }
 
@@ -1921,16 +2126,71 @@ async fn wake_from_poll(state: &Arc<AppState>, owner: &str, connector_id: &str, 
 /// `DELETE /api/v1/mcp/watches/:id` → 204 (404 when not the caller's).
 /// Stopping a webhook watch also removes the subscription it created
 /// (`events/unsubscribe` at the app, removal at the cloud).
+/// A lapsed or paused watch (stored, not running) is ended the same way.
 async fn watch_stop_h(State(state): State<Arc<AppState>>, Extension(ctx): Extension<Ctx>, Extension(user): Extension<AuthUser>, Path(id): Path<String>) -> Response {
-    let Some(owned) = stop_watch(&user.user_id, &id) else {
-        return err(StatusCode::NOT_FOUND, "watch_not_found", "watch not found");
+    let owned = match stop_watch(&user.user_id, &id) {
+        Some(owned) => owned,
+        None => {
+            let (uid, wid) = (user.user_id.clone(), id.clone());
+            let stored = blocking(&state, move |c| store::get(c, &wid)).await.ok().flatten().filter(|r| r.user_id == uid && r.state != store::ENDED);
+            if stored.is_none() {
+                return err(StatusCode::NOT_FOUND, "watch_not_found", "watch not found");
+            }
+            None
+        }
     };
+    let wid = id.clone();
+    if let Err(e) = blocking(&state, move |c| store::set_state(c, &wid, store::ENDED, Some(store::STOPPED))).await {
+        warn!(error = %e, watch = %id, "mcp watch store: end failed");
+    }
     if let Some(sid) = owned {
         if let Ok(Some(row)) = get_row(&state, &sid).await.map(|r| r.filter(|r| r.user_id == user.user_id)) {
             unsubscribe(&state, &ctx, &row).await;
         }
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// `POST /api/v1/mcp/watches/:id/resume` → `{watch_id, watch}` (C4). A
+/// lapsed or paused watch starts again from its stored cursor (poll:
+/// `maxAgeMs` = min(age of the cursor, 24 h)) with a fresh lease; a running
+/// watch just gets a fresh lease. 404 when not the caller's, 409
+/// `not_resumable` for an ended watch, 409 `compute_required` on a runtime
+/// that is not the owner's computer (P16).
+async fn watch_resume_h(State(state): State<Arc<AppState>>, Extension(ctx): Extension<Ctx>, Extension(user): Extension<AuthUser>, Path(id): Path<String>) -> Response {
+    if let Some(r) = compute_required(&state) {
+        return r;
+    }
+    {
+        let w = watches().lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(e) = w.get(&id).filter(|e| e.user_id == user.user_id) {
+            renew_lease(e);
+            return Json(json!({ "watch_id": e.id, "watch": e.view() })).into_response();
+        }
+        if w.values().filter(|e| e.user_id == user.user_id).count() >= MAX_WATCHES_PER_USER {
+            return err(StatusCode::TOO_MANY_REQUESTS, "too_many_watches", "stop a watch before starting another");
+        }
+    }
+    let wid = id.clone();
+    let row = match blocking(&state, move |c| store::get(c, &wid)).await {
+        Ok(Some(row)) if row.user_id == user.user_id => row,
+        Ok(_) => return err(StatusCode::NOT_FOUND, "watch_not_found", "watch not found"),
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e),
+    };
+    if row.state == store::ENDED {
+        return err(StatusCode::CONFLICT, "not_resumable", "this watch has ended; start a new one");
+    }
+    let (wid, until) = (row.id.clone(), lease_deadline());
+    if let Err(e) = blocking(&state, move |c| store::reactivate(c, &wid, until)).await {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e);
+    }
+    if !attach_row(&state, &ctx, &row, WATCH_LEASE).await {
+        let wid = row.id.clone();
+        store::spawn_write(&state.db, "lapse", move |c| store::set_state(c, &wid, store::LAPSED, Some(store::RESTART)));
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "no_bot", "this session has no bot to wake");
+    }
+    let view = watches().lock().unwrap_or_else(|p| p.into_inner()).get(&row.id).map(WatchEntry::view);
+    Json(json!({ "watch_id": row.id, "watch": view })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1959,12 +2219,20 @@ struct WatchQuery {
     session_id: Option<String>,
 }
 
-/// `GET /api/v1/mcp/watches?session_id=` → `{watches: [...]}`.
-async fn watches_list_h(Extension(user): Extension<AuthUser>, axum::extract::Query(q): axum::extract::Query<WatchQuery>) -> Response {
-    let w = watches().lock().unwrap_or_else(|p| p.into_inner());
-    let mut list: Vec<&WatchEntry> = w.values().filter(|e| e.user_id == user.user_id && q.session_id.as_deref().map_or(true, |s| e.session_id == s)).collect();
-    list.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.id.cmp(&b.id)));
-    Json(json!({ "watches": list.iter().map(|e| e.view()).collect::<Vec<_>>() })).into_response()
+/// `GET /api/v1/mcp/watches?session_id=` → `{watches: [...]}`: the running
+/// watches, then the stored ones that can be resumed (lapsed or paused, with
+/// `state`, `stateReason` and `resumable: true`).
+async fn watches_list_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, axum::extract::Query(q): axum::extract::Query<WatchQuery>) -> Response {
+    let (mut views, live): (Vec<Value>, std::collections::HashSet<String>) = {
+        let w = watches().lock().unwrap_or_else(|p| p.into_inner());
+        let mut list: Vec<&WatchEntry> = w.values().filter(|e| e.user_id == user.user_id && q.session_id.as_deref().map_or(true, |s| e.session_id == s)).collect();
+        list.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.id.cmp(&b.id)));
+        (list.iter().map(|e| e.view()).collect(), list.iter().map(|e| e.id.clone()).collect())
+    };
+    let (uid, sid) = (user.user_id.clone(), q.session_id.clone());
+    let stored = blocking(&state, move |c| store::resumable_for(c, &uid, sid.as_deref())).await.unwrap_or_default();
+    views.extend(stored.iter().filter(|r| !live.contains(&r.id)).map(WatchRow::view));
+    Json(json!({ "watches": views })).into_response()
 }
 
 #[cfg(test)]
@@ -2131,6 +2399,71 @@ mod watch_tests {
         assert_eq!(lines["lines"][0]["text"], "event too large (69 KB), data dropped");
         assert_eq!(view["tooLargeCount"], 1);
         assert!(stop_watch("big-user", &id).is_some());
+    }
+
+    /// Records the cursor of every poll and plays its batches in order, then idles.
+    struct Script(Arc<Mutex<Vec<Option<String>>>>, std::collections::VecDeque<PollBatch>);
+
+    #[async_trait]
+    impl EventPoller for Script {
+        async fn poll(&mut self, cursor: Option<&str>) -> Result<PollBatch, String> {
+            self.0.lock().unwrap().push(cursor.map(String::from));
+            Ok(self.1.pop_front().unwrap_or(PollBatch { events: vec![], cursor: None, next_poll_ms: 30_000, truncated: false }))
+        }
+    }
+
+    fn stored_row(db: &DbHandle, id: &str, cursor: Option<&str>) -> WatchRow {
+        let c = db.connect().unwrap();
+        let row = WatchRow::new(id, "store-user", "conn", "email.received", &json!({}), "sess", None, "poll", None, chrono::Utc::now() + chrono::Duration::hours(1));
+        store::insert(&c, &row).unwrap();
+        if let Some(cur) = cursor {
+            store::set_cursor(&c, id, cur).unwrap();
+        }
+        store::get(&c, id).unwrap().unwrap()
+    }
+
+    fn spec_from(row: &WatchRow, db: &DbHandle) -> WatchSpec {
+        WatchSpec { id: row.id.clone(), user_id: row.user_id.clone(), server: row.connector_id.clone(), event: row.event.clone(), arguments: row.arguments.clone(), session_id: row.session_id.clone(), cursor: row.cursor.clone(), lease: row.lease_left(chrono::Utc::now()), store: Some(db.clone()) }
+    }
+
+    #[tokio::test]
+    async fn a_restarted_watch_resumes_from_its_stored_cursor() {
+        let db = DbHandle::new_memory().unwrap();
+        stored_row(&db, "wch_resume", Some("c7"));
+        // The start pass hands back the active row with its cursor and a short maxAgeMs.
+        let rows = store::start_pass(&db.connect().unwrap(), chrono::Utc::now()).unwrap();
+        let row = rows.into_iter().find(|r| r.id == "wch_resume").expect("valid lease resumes");
+        assert!(row.resume_max_age_ms(chrono::Utc::now()).is_some_and(|ms| ms < 60_000));
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let id = spawn_watch_spec(spec_from(&row, &db), Script(seen.clone(), Default::default()), noop_sink(), None);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(seen.lock().unwrap().first().cloned().flatten().as_deref(), Some("c7"), "the first poll sends the stored cursor");
+        let view = watches().lock().unwrap()[&id].view();
+        assert_eq!((view["state"].as_str(), view["resumable"].as_bool()), (Some("active"), Some(false)));
+        assert!(stop_watch("store-user", &id).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_batch_with_no_cursor_never_clears_the_stored_one() {
+        let db = DbHandle::new_memory().unwrap();
+        let row = stored_row(&db, "wch_nullcur", None);
+        let batch = |cursor: Option<&str>| PollBatch { events: vec![], cursor: cursor.map(String::from), next_poll_ms: 1, truncated: false };
+        let script = Script(Arc::new(Mutex::new(Vec::new())), vec![batch(Some("c8")), batch(None), batch(None)].into());
+        let id = spawn_watch_spec(spec_from(&row, &db), script, noop_sink(), None);
+        let mut stored = None;
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            stored = store::get(&db.connect().unwrap(), "wch_nullcur").unwrap().and_then(|r| r.cursor);
+            if stored.is_some() {
+                break;
+            }
+        }
+        // Let the two cursor-less batches run, then look again.
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let after = store::get(&db.connect().unwrap(), "wch_nullcur").unwrap().unwrap();
+        assert_eq!((stored.as_deref(), after.cursor.as_deref()), (Some("c8"), Some("c8")));
+        assert!(stop_watch("store-user", &id).is_some());
     }
 
     #[tokio::test]
