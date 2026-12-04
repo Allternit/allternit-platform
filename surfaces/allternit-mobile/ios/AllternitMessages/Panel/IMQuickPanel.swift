@@ -10,6 +10,7 @@ enum IMAccountState: Equatable {
 /// signed-in session open Allternit with the request filled in; nothing is
 /// sent on its own.
 struct IMQuickPanel: View {
+    @Environment(\.colorScheme) private var colorScheme
     var fixedState: IMAccountState? = nil
     var fixedRun: SharedPhoneRun? = nil
     /// Opens an `allternit://` link in the app (the view controller's extension context).
@@ -52,12 +53,15 @@ struct IMQuickPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("A://")
-                    .font(.system(size: 13, weight: .heavy, design: .monospaced))
-                    .foregroundColor(Color("BgPrimary"))
-                    .lineLimit(1).minimumScaleFactor(0.6)
+                // The pixel A:// mark (shared asset), drawn in the opposite
+                // appearance so it reads on the ink tile.
+                Image("AProtocol")
+                    .resizable().scaledToFit()
+                    .frame(width: 22)
+                    .environment(\.colorScheme, colorScheme == .dark ? .light : .dark)
                     .frame(width: 30, height: 30)
                     .background(Color("TextPrimary"), in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityLabel("A://")
                 Text("Allternit").font(.system(size: 15, weight: .semibold))
                 Spacer()
             }

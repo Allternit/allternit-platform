@@ -47,6 +47,13 @@
 //! [`ready_response`]; `POST /inbox/ready/seen {seq}` moves `inbox_ready_seen` (V314) forward
 //! only. Approve runs through the same handler and `contentHash` check as every other kind;
 //! a draft whose write is staged as a gateway approval (`approvalId`) decides that approval.
+//!
+//! Ready v2 (`GET /inbox?scope=ready&v=2`, [`ready_response_v2`]) carries every open item of
+//! [`READY_V2_KINDS`], each with `ready: true`, `readySeq` and `readyAnswer`
+//! ([`ready_answer`]), plus `kinds`. Items other than `ready_action` take their seq from the
+//! `inbox_ready_seq` ledger (V317): the owner's next seq the first time a v2 read sees them
+//! open, pruned once closed, so an item that opens again gets a higher seq. Both counters
+//! share one next-seq rule, and the seen marker clamps to the highest seq of either.
 
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
@@ -1074,14 +1081,23 @@ pub fn insert_ready_action(
     let meta = json!({ "source": d.source, "threadId": d.thread_id, "person": d.person, "card": card, "approvalId": d.approval_id });
     let now = Utc::now().to_rfc3339();
     // One statement, so two writers cannot take the same seq.
-    conn.execute(
+    let sql = format!(
         "INSERT INTO inbox_items (id, user_id, agent_id, type, title, body, severity, status, metadata, created_at, updated_at)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'info', 'unread',
-                json_set(?7, '$.readySeq', 1 + MAX(
-                    COALESCE((SELECT MAX(CAST(json_extract(x.metadata, '$.readySeq') AS INTEGER)) FROM inbox_items x WHERE x.user_id = ?2 AND x.type = ?4), 0),
-                    COALESCE((SELECT s.seen_seq FROM inbox_ready_seen s WHERE s.owner = ?2), 0))),
-                ?8, ?8",
-        params![id, owner, d.bot_id, READY_KIND, d.title, d.body, meta.to_string(), now],
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'info', 'unread', json_set(?7, '$.readySeq', {}), ?8, ?8",
+        next_ready_seq_sql("?2")
+    );
+    conn.execute(
+        &sql,
+        params![
+            id,
+            owner,
+            d.bot_id,
+            READY_KIND,
+            d.title,
+            d.body,
+            meta.to_string(),
+            now
+        ],
     )
     .map_err(|e| e.to_string())?;
     let seq: i64 = conn
@@ -1102,12 +1118,12 @@ pub fn ready_seen_seq(conn: &Connection, owner: &str) -> rusqlite::Result<i64> {
         .unwrap_or(0))
 }
 
-/// Move the seen marker forward to `seq` (never back, never past the highest seq given).
-/// Answers the stored marker.
+/// Move the seen marker forward to `seq` (never back, never past the highest seq given by
+/// either counter: `ready_action` rows or the v2 ledger). Answers the stored marker.
 pub fn mark_ready_seen(conn: &Connection, owner: &str, seq: i64) -> rusqlite::Result<i64> {
     let newest: i64 = conn.query_row(
-        "SELECT COALESCE(MAX(CAST(json_extract(metadata, '$.readySeq') AS INTEGER)), 0) FROM inbox_items WHERE user_id = ?1 AND type = ?2",
-        params![owner, READY_KIND],
+        &format!("SELECT {}", highest_ready_seq_sql("?1")),
+        params![owner],
         |r| r.get(0),
     )?;
     conn.execute(
@@ -1145,6 +1161,174 @@ pub fn ready_response(conn: &Connection, owner: &str, all: Vec<Value>) -> rusqli
         .collect();
     let ready = ready_counts(conn, owner, &items)?;
     Ok(json!({ "items": items, "ready": ready }))
+}
+
+/// The kinds `GET /inbox?scope=ready&v=2` carries (Eoj's O4 defaults, 2026-12-03).
+pub const READY_V2_KINDS: &[&str] = &[
+    "ready_action",
+    "email_draft",
+    "approval",
+    "held_send",
+    "suggestion",
+    "factory_approval",
+    "gizzi_permission",
+    "kernel_approval",
+    "thread",
+];
+
+/// The `inbox_ready_seq` row that keeps the owner's highest ledger seq, so pruning closed
+/// items never lets a seq be given twice. No inbox id has this shape.
+const READY_SEQ_HIGH: &str = "#high";
+
+/// How a Ready card answers an item of `kind` in place: `approve` (the approve route, with
+/// `contentHash`), `reply` (a bot thread question), `resolve` (the kernel route) or `open`.
+pub fn ready_answer(kind: &str) -> &'static str {
+    match kind {
+        "ready_action" | "email_draft" | "approval" | "held_send" | "suggestion"
+        | "factory_approval" | "gizzi_permission" => "approve",
+        "thread" => "reply",
+        "kernel_approval" => "resolve",
+        _ => "open",
+    }
+}
+
+/// The highest seq either counter gave `owner` (`ready_action` rows and the v2 ledger), as
+/// one SQL expression; `owner` is a placeholder such as `?1`.
+fn highest_ready_seq_sql(owner: &str) -> String {
+    format!(
+        "MAX(COALESCE((SELECT MAX(CAST(json_extract(x.metadata, '$.readySeq') AS INTEGER)) FROM inbox_items x
+                       WHERE x.user_id = {owner} AND x.type = '{READY_KIND}'), 0),
+             COALESCE((SELECT MAX(q.seq) FROM inbox_ready_seq q WHERE q.owner = {owner}), 0))"
+    )
+}
+
+/// The owner's next ready seq as one SQL expression: one past the highest seq of both
+/// counters and the seen marker. The only rule that hands out seqs: `insert_ready_action`
+/// and the v2 ledger both embed it in their insert, so a new item always shows.
+fn next_ready_seq_sql(owner: &str) -> String {
+    format!(
+        "1 + MAX({}, COALESCE((SELECT s.seen_seq FROM inbox_ready_seen s WHERE s.owner = {owner}), 0))",
+        highest_ready_seq_sql(owner)
+    )
+}
+
+/// The seq the owner's next new Ready item would get (see [`next_ready_seq_sql`]).
+pub fn next_ready_seq(conn: &Connection, owner: &str) -> rusqlite::Result<i64> {
+    conn.query_row(
+        &format!("SELECT {}", next_ready_seq_sql("?1")),
+        params![owner],
+        |r| r.get(0),
+    )
+}
+
+/// Give every open item in `items` its ledger seq (`readySeq`). An item gets the owner's next
+/// seq the first time it is seen open; rows of items no longer open are pruned, so an item
+/// that opens again gets a higher seq. `ready_action` items keep the seq stored on their row.
+fn assign_ready_seqs(conn: &Connection, owner: &str, items: &mut [Value]) -> rusqlite::Result<()> {
+    let open: Vec<String> = items
+        .iter()
+        .filter(|i| i["kind"] != READY_KIND)
+        .filter_map(|i| i["id"].as_str().map(str::to_string))
+        .collect();
+    // Fast path for polling clients: when every open item already has its seq and no stored
+    // row belongs to a closed item, nothing changes, so read only and take no write lock.
+    {
+        let stored: std::collections::HashMap<String, i64> = {
+            let mut st =
+                conn.prepare("SELECT item_id, seq FROM inbox_ready_seq WHERE owner = ?1")?;
+            let rows = st.query_map(params![owner], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let all_assigned = open.iter().all(|id| stored.contains_key(id));
+        let none_closed = stored
+            .keys()
+            .all(|id| id == READY_SEQ_HIGH || open.contains(id));
+        if all_assigned && none_closed {
+            for it in items.iter_mut().filter(|i| i["kind"] != READY_KIND) {
+                if let Some(seq) = it["id"].as_str().and_then(|id| stored.get(id)) {
+                    it["readySeq"] = json!(seq);
+                }
+            }
+            return Ok(());
+        }
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let now = Utc::now().to_rfc3339();
+    {
+        // Oldest first (collect() sorts newest first), so later items get higher seqs.
+        let mut add = tx.prepare(&format!(
+            "INSERT OR IGNORE INTO inbox_ready_seq (owner, item_id, seq, created_at) SELECT ?1, ?2, {}, ?3",
+            next_ready_seq_sql("?1")
+        ))?;
+        for id in open.iter().rev() {
+            add.execute(params![owner, id, now])?;
+        }
+    }
+    tx.execute(
+        "INSERT INTO inbox_ready_seq (owner, item_id, seq, created_at)
+         SELECT ?1, ?2, COALESCE(MAX(seq), 0), ?3 FROM inbox_ready_seq WHERE owner = ?1
+         ON CONFLICT(owner, item_id) DO UPDATE SET seq = MAX(inbox_ready_seq.seq, excluded.seq)",
+        params![owner, READY_SEQ_HIGH, now],
+    )?;
+    let seqs = {
+        let mut st = tx.prepare("SELECT item_id, seq FROM inbox_ready_seq WHERE owner = ?1")?;
+        let rows = st.query_map(params![owner], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<std::collections::HashMap<String, i64>>>()?
+    };
+    {
+        let mut prune =
+            tx.prepare("DELETE FROM inbox_ready_seq WHERE owner = ?1 AND item_id = ?2")?;
+        for id in seqs.keys() {
+            if id != READY_SEQ_HIGH && !open.contains(id) {
+                prune.execute(params![owner, id])?;
+            }
+        }
+    }
+    tx.commit()?;
+    for it in items.iter_mut().filter(|i| i["kind"] != READY_KIND) {
+        if let Some(seq) = it["id"].as_str().and_then(|id| seqs.get(id)) {
+            it["readySeq"] = json!(seq);
+        }
+    }
+    Ok(())
+}
+
+/// `GET /inbox?scope=ready&v=2`: every open item of [`READY_V2_KINDS`] from `all` (the
+/// owner's [`collect`] output), each with `ready: true`, `readySeq` and `readyAnswer`, the
+/// counts over all of them against the seen marker, and the `kinds` it covers.
+pub fn ready_response_v2(
+    conn: &Connection,
+    owner: &str,
+    all: Vec<Value>,
+) -> rusqlite::Result<Value> {
+    let mut items: Vec<Value> = all
+        .into_iter()
+        .filter(|i| {
+            i["kind"]
+                .as_str()
+                .is_some_and(|k| READY_V2_KINDS.contains(&k))
+        })
+        .collect();
+    assign_ready_seqs(conn, owner, &mut items)?;
+    for it in items.iter_mut() {
+        let answer = ready_answer(it["kind"].as_str().unwrap_or(""));
+        it["ready"] = json!(true);
+        it["readyAnswer"] = json!(answer);
+    }
+    let ready = ReadyCounts {
+        count: items.len() as u32,
+        newest_seq: items
+            .iter()
+            .filter_map(|i| i["readySeq"].as_i64())
+            .max()
+            .unwrap_or(0),
+        seen_seq: ready_seen_seq(conn, owner)?,
+    };
+    Ok(json!({ "items": items, "ready": ready, "kinds": READY_V2_KINDS }))
 }
 
 /// Close an open ready draft (`approved`, `denied` or `dismissed`). False when it was already closed.
@@ -2005,5 +2189,145 @@ mod tests {
             .map(|i| i["id"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(ids, ["approval:ap1"]);
+    }
+
+    fn v2(c: &Connection) -> Value {
+        ready_response_v2(c, "user-a", collect(c, "user-a", 30).unwrap()).unwrap()
+    }
+
+    fn seq_of(v: &Value, id: &str) -> Option<i64> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == id)
+            .and_then(|i| i["readySeq"].as_i64())
+    }
+
+    #[tokio::test]
+    async fn ready_v2_gives_each_item_exactly_one_seq() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        let (rid, rseq) = insert_ready_action(&c, "user-a", &draft("d1", None)).unwrap();
+        thread(&c, "t1", "bot-a", "user-a", "needs_you", "decide");
+        thread(&c, "t2", "bot-a", "user-a", "review", "");
+        let first = v2(&c);
+        let items = first["items"].as_array().unwrap();
+        assert_eq!(kinds(items), ["ready_action", "thread", "thread"]);
+        assert_eq!(first["kinds"].as_array().unwrap().len(), 9);
+        let ready_id = format!("ready:{rid}");
+        assert_eq!(seq_of(&first, &ready_id), Some(rseq));
+        let mut seqs: Vec<i64> = items
+            .iter()
+            .map(|i| i["readySeq"].as_i64().unwrap())
+            .collect();
+        seqs.sort();
+        assert_eq!(seqs, [1, 2, 3]);
+        for it in items {
+            let want = if it["kind"] == "thread" {
+                "reply"
+            } else {
+                "approve"
+            };
+            assert_eq!(
+                (it["ready"].as_bool(), it["readyAnswer"].as_str()),
+                (Some(true), Some(want)),
+                "{it}"
+            );
+        }
+        assert_eq!(
+            first["ready"],
+            json!({ "count": 3, "newestSeq": 3, "seenSeq": 0 })
+        );
+        // A second read gives the same seqs: no item takes a second one.
+        let again = v2(&c);
+        for id in [ready_id.as_str(), "thread:t1", "thread:t2"] {
+            assert_eq!(seq_of(&again, id), seq_of(&first, id), "{id}");
+        }
+        let rows: i64 = c
+            .query_row("SELECT COUNT(*) FROM inbox_ready_seq WHERE owner = 'user-a' AND item_id LIKE 'thread:%'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 2);
+        assert_eq!(ready_answer("kernel_approval"), "resolve");
+        assert_eq!(ready_answer("memory_import"), "open");
+    }
+
+    #[tokio::test]
+    async fn ready_v2_reopened_item_gets_a_higher_seq() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        thread(&c, "t1", "bot-a", "user-a", "needs_you", "decide");
+        assert_eq!(seq_of(&v2(&c), "thread:t1"), Some(1));
+        thread(&c, "t2", "bot-a", "user-a", "needs_you", "decide");
+        assert_eq!(seq_of(&v2(&c), "thread:t2"), Some(2));
+        // t2 (the highest seq) closes: its ledger row goes.
+        c.execute("UPDATE bot_threads SET status = 'idle' WHERE id = 't2'", [])
+            .unwrap();
+        assert_eq!(seq_of(&v2(&c), "thread:t2"), None);
+        // It opens again: a new seq above every seq given, not its old 2 again.
+        c.execute(
+            "UPDATE bot_threads SET status = 'needs_you' WHERE id = 't2'",
+            [],
+        )
+        .unwrap();
+        let v = v2(&c);
+        assert_eq!(
+            (seq_of(&v, "thread:t1"), seq_of(&v, "thread:t2")),
+            (Some(1), Some(3))
+        );
+    }
+
+    #[tokio::test]
+    async fn ready_v2_item_opened_after_the_seen_marker_still_shows() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        insert_ready_action(&c, "user-a", &draft("d1", None)).unwrap();
+        insert_ready_action(&c, "user-a", &draft("d2", None)).unwrap();
+        let shows = |v: &Value| {
+            serde_json::from_value::<ReadyCounts>(v["ready"].clone())
+                .unwrap()
+                .should_show()
+        };
+        assert!(shows(&v2(&c)));
+        // Skip: the marker moves to the newest shown, the sequence hides.
+        assert_eq!(mark_ready_seen(&c, "user-a", 2).unwrap(), 2);
+        assert!(!shows(&v2(&c)));
+        // A bot thread starts waiting on the owner: it lands past the marker and shows.
+        thread(&c, "t1", "bot-a", "user-a", "needs_you", "decide");
+        let v = v2(&c);
+        assert_eq!(seq_of(&v, "thread:t1"), Some(3));
+        assert_eq!(
+            v["ready"],
+            json!({ "count": 3, "newestSeq": 3, "seenSeq": 2 })
+        );
+        assert!(shows(&v));
+    }
+
+    #[tokio::test]
+    async fn ready_seen_marker_covers_both_counters() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        thread(&c, "t1", "bot-a", "user-a", "needs_you", "decide");
+        thread(&c, "t2", "bot-a", "user-a", "needs_you", "decide");
+        v2(&c);
+        // Only ledger seqs exist: the marker still moves to them.
+        assert_eq!(mark_ready_seen(&c, "user-a", 2).unwrap(), 2);
+        // One counter: a ready draft lands past the ledger seqs and the marker.
+        assert_eq!(
+            insert_ready_action(&c, "user-a", &draft("d1", None))
+                .unwrap()
+                .1,
+            3
+        );
+        assert_eq!(next_ready_seq(&c, "user-a").unwrap(), 4);
+        thread(&c, "t3", "bot-a", "user-a", "needs_you", "decide");
+        assert_eq!(seq_of(&v2(&c), "thread:t3"), Some(4));
+        // The clamp is the highest seq of either counter (ledger 4 > ready_action 3).
+        assert_eq!(mark_ready_seen(&c, "user-a", i64::MAX).unwrap(), 4);
+        assert!(
+            !serde_json::from_value::<ReadyCounts>(v2(&c)["ready"].clone())
+                .unwrap()
+                .should_show()
+        );
     }
 }

@@ -244,14 +244,36 @@ struct ComposerView: View {
     @ObservedObject private var serverSkills = ServerSkillsStore.shared
     @ObservedObject private var runtimeTargetStore = RuntimeTargetStore.shared
 
+    /// Chat runs as the main bot, so another bot can't take a chat message:
+    /// the @ list says so and opens that bot in Bot mode instead (web
+    /// ChatComposer `chatBotGate`). Bot chats, the Bots home and artifact
+    /// sessions pick any bot.
+    private var chatBotGate: Bool {
+        modeStore.shellMode == .home && mode == .chat && chatBot == nil && topDeck == nil && artifactKind == nil
+    }
+
+    /// The gate's switch: drops the typed "@query", moves to Bot mode and
+    /// opens the picked bot there (nil = just the Bots home).
+    private func openInBotMode(_ botId: String?) {
+        ComposerEditorView.active?.dropMentionQuery()
+        mentionQuery = nil
+        Haptics.selection()
+        modeStore.setShellMode(.bots)
+        if let botId { BotModeStore.shared.pendingOpenBotId = botId }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Typing `@` opens the picker above the card (I18).
             if let mentionQuery, !mentionDismissed, !isTerminal {
-                AtMentionPicker(query: mentionQuery) { item in
-                    Haptics.light()
-                    ComposerTokens.pick(item)
-                }
+                AtMentionPicker(
+                    query: mentionQuery,
+                    onPick: { item in
+                        Haptics.light()
+                        ComposerTokens.pick(item)
+                    },
+                    onOpenInBotMode: chatBotGate ? { botId in openInBotMode(botId) } : nil
+                )
                 .padding(.horizontal, 8)
                 .padding(.bottom, 6)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
@@ -847,10 +869,14 @@ struct ComposerView: View {
 
     private var voiceButton: some View {
         Group {
+            // One end slot, as on Desktop: the dark round call button while
+            // the box is empty; the send arrow takes its place once there's text.
             Button(action: voiceModeTapped) {
                 Image(systemName: "waveform")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(Color("TextSecondary").opacity(isVoiceModeEnabled ? 1 : 0.4))
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Color("BgPrimary"))
+                    .frame(width: 34, height: 34)
+                    .background(Color("TextPrimary").opacity(isVoiceModeEnabled ? 1 : 0.35), in: Circle())
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
             }
@@ -1733,9 +1759,14 @@ final class ComposerTokenAttachment: NSTextAttachment {
             .font: UIFont.systemFont(ofSize: 12.5, weight: .semibold),
             .foregroundColor: textColor,
         ]
-        let label = token.label as NSString
+        // A name starting "A://" (the main bot) leads with the pixel mark,
+        // never the typed letters (web ComposerAgentChip / BotName).
+        let markHeight: CGFloat = 9
+        let mark: UIImage? = token.label.hasPrefix("A://") ? AProtocolMark.image(height: markHeight, ink: textColor) : nil
+        let markWidth: CGFloat = mark.map { $0.size.width + 2 } ?? 0
+        let label = (mark != nil ? String(token.label.dropFirst(4)) : token.label) as NSString
         let labelSize = label.size(withAttributes: attrs)
-        let labelWidth = min(ceil(labelSize.width), 160)
+        let labelWidth = min(ceil(labelSize.width), 160) + markWidth
         let at: NSString? = token.isMention ? "@" : nil
         let atWidth = at.map { ceil($0.size(withAttributes: attrs).width) } ?? 0
         let icon = iconImage(side: iconSide, tint: textColor, traits: traits)
@@ -1767,7 +1798,10 @@ final class ComposerTokenAttachment: NSTextAttachment {
                                      width: drawn.width, height: drawn.height))
             }
             x += iconSide + gap
-            label.draw(with: CGRect(x: x, y: (height - labelSize.height) / 2, width: labelWidth, height: labelSize.height),
+            if let mark {
+                mark.draw(at: CGPoint(x: x, y: (height - mark.size.height) / 2))
+            }
+            label.draw(with: CGRect(x: x + markWidth, y: (height - labelSize.height) / 2, width: labelWidth - markWidth, height: labelSize.height),
                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs, context: nil)
             x += labelWidth + gap
             if let close = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))?
@@ -2174,6 +2208,9 @@ private struct MentionEmptyArt: View {
 struct AtMentionPicker: View {
     let query: String
     let onPick: (MentionPickerItem) -> Void
+    /// Set in plain chat (web `botGate`): bots other than the main bot are
+    /// dimmed, a tap opens them in Bot mode, and a notice says why.
+    var onOpenInBotMode: ((String?) -> Void)? = nil
 
     @ObservedObject private var source = MentionPickerSource.shared
     @ObservedObject private var skills = ServerSkillsStore.shared
@@ -2186,8 +2223,17 @@ struct AtMentionPicker: View {
     /// Fixed list height: the card does not jump while the query filters.
     private static let listHeight: CGFloat = 220
 
+    private var mainBotId: String? { bots.bots.first(where: \.isMainBot)?.id }
+
+    /// A bot row the chat can't take (gate on, not the main bot).
+    private func isGated(_ item: MentionPickerItem) -> Bool {
+        guard onOpenInBotMode != nil, case .mention(let mention) = item.payload, mention.kind == .bot else { return false }
+        return mention.id != mainBotId
+    }
+
     var body: some View {
         let rows = source.filtered(tab, query: query)
+        let showsBotNotice = onOpenInBotMode != nil && (tab == .bots || rows.contains(where: isGated))
         VStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -2206,6 +2252,27 @@ struct AtMentionPicker: View {
                 .padding(.horizontal, 10).padding(.vertical, 8)
             }
             Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
+            if showsBotNotice, let onOpenInBotMode {
+                HStack(spacing: 8) {
+                    Text("Chats run as your main bot. Other bots answer in Bot mode.")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("TextSecondary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { onOpenInBotMode(nil) } label: {
+                        Text("Switch to Bot mode")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Color("TextPrimary"))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Color("BgPanel"), in: Capsule())
+                            .overlay(Capsule().stroke(Color("BorderSubtle")))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 8).padding(.top, 6)
+            }
             if rows.isEmpty {
                 MentionEmptyArt(message: query.isEmpty ? "Nothing here yet" : "No match for “\(query)”")
                     .frame(height: Self.listHeight)
@@ -2213,9 +2280,17 @@ struct AtMentionPicker: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(rows) { item in
-                            Button { onPick(item) } label: { MentionPickerRow(item: item) }
+                            let gated = isGated(item)
+                            Button {
+                                if gated, case .mention(let mention) = item.payload {
+                                    onOpenInBotMode?(mention.id)
+                                } else {
+                                    onPick(item)
+                                }
+                            } label: { MentionPickerRow(item: item).opacity(gated ? 0.55 : 1) }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("\(item.title), \(item.tab.rawValue.dropLast())")
+                                .accessibilityHint(gated ? "Opens in Bot mode" : "")
                         }
                     }
                 }

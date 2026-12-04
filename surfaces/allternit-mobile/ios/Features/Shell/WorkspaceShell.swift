@@ -55,6 +55,24 @@ struct MainWorkspaceView: View {
         shellBody
             // 409 compute_required from any agent route opens the gate.
             .sheet(isPresented: $computeGate.showGateSheet) { ComputeGateSheet() }
+            // New pill → Incognito (kept off shellBody's long chain so it type-checks in time).
+            .onReceive(NotificationCenter.default.publisher(for: .composerNewIncognito)) { _ in openIncognito() }
+    }
+
+    /// New pill → Incognito: a private chat (Home) or a private thread
+    /// with the main bot (Bots), like web NewOrb `startIncognitoThread`.
+    private func openIncognito() {
+        switch modeStore.shellMode {
+        case .home:
+            selectedSessionId = nil
+            modeStore.selectBarItem(.chats)
+            NotificationCenter.default.post(name: .shellNewIncognitoChat, object: nil)
+        case .bots:
+            modeStore.selectBarItem(.agents)
+            hubBots.pendingIncognitoThread = true
+        case .code, .aci:
+            break
+        }
     }
 
     private var shellBody: some View {
@@ -280,6 +298,13 @@ struct MainWorkspaceView: View {
             if launchArgumentEnabled("open-customize") {
                 modeStore.selectBarItem(.customize)
             }
+            // `-customize-mcp-apps` / `-open-mcp-maker`: Catalog › MCP › MCP Apps
+            // (the maker sheet opens from ACIMcpAppsView).
+            if launchArgumentEnabled("customize-mcp-apps") || launchArgumentEnabled("open-mcp-maker") || launchArgumentEnabled("mcp-sample-apps")
+                || UserDefaults.standard.string(forKey: "open-mcp-app") != nil {
+                CatalogTabRequest.open(.mcp, page: .mcpApps)
+                modeStore.selectBarItem(.customize)
+            }
             if launchArgumentEnabled("open-tasks") {
                 modeStore.selectBarItem(.tasks)
             }
@@ -399,7 +424,6 @@ struct MainWorkspaceView: View {
             modeStore.selectBarItem(.aci)
             switch part {
             case .computers: ACINavStore.shared.open(.computers)
-            case .mcpApps: ACINavStore.shared.open(.apps)
             case .extensions: ACINavStore.shared.open(.extensions)
             case .teach: ACINavStore.shared.openTeach()
             }

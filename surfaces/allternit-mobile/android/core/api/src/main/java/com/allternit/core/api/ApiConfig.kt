@@ -62,6 +62,13 @@ fun interface BearerProvider {
 
 /** Builds the OkHttp clients the native app shares (one per process is the norm). */
 object ApiClients {
+    /**
+     * Debug hook: the app's sample workspace (feature/shell SampleWorkspaceApi) sets this in a debuggable build only.
+     * Read on every request, so clients built before it is set still see it. Null (always, in release) = no effect.
+     */
+    @Volatile
+    var debugInterceptor: Interceptor? = null
+
     fun okHttp(
         bearer: BearerProvider,
         builder: OkHttpClient.Builder = OkHttpClient.Builder(),
@@ -69,6 +76,7 @@ object ApiClients {
         .connectTimeout(15, TimeUnit.SECONDS)
         // SSE and long polls stay open; the stream layer owns its own idle timeout.
         .readTimeout(0, TimeUnit.SECONDS)
+        .addInterceptor { chain -> debugInterceptor?.intercept(chain) ?: chain.proceed(chain.request()) }
         .addInterceptor(bearerInterceptor(bearer))
         .build()
 

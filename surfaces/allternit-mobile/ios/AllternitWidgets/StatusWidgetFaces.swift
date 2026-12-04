@@ -123,8 +123,12 @@ struct StatusFace: View {
     var body: some View {
         if let state = Copy.state(entry.content) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("A://TERNIT").font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Palette.secondary)
+                // The pixel A://TERNIT wordmark (shared asset), never typed letters.
+                Image("AternitWordmark")
+                    .resizable().scaledToFit()
+                    .frame(height: 8)
+                    .opacity(0.75)
+                    .accessibilityLabel("Allternit")
                 Spacer(minLength: 0)
                 Text(state.title).font(.system(compact ? .headline : .title3, weight: .semibold))
                     .foregroundStyle(Palette.primary).lineLimit(2).minimumScaleFactor(0.8)

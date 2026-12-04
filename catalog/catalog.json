@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "catalog/scripts/build_catalog.py",
+  "counts": {
+    "plugins": 1,
+    "skills": 2,
+    "commands": 0,
+    "agents": 0,
+    "defaultOn": 1
+  },
+  "plugins": [
+    {
+      "id": "allternit-essentials",
+      "name": "allternit-essentials",
+      "displayName": "Essentials",
+      "description": "Everyday work skills: summarize anything to the length you need, and turn a meeting transcript or rough notes into decisions, action items and open questions.",
+      "version": "0.1.0",
+      "author": "Allternit",
+      "licence": "Apache-2.0",
+      "origin": "allternit",
+      "defaultOn": true,
+      "category": "essentials",
+      "reviewGate": false,
+      "path": "plugins/allternit-essentials",
+      "skills": [
+        {
+          "name": "meeting-notes",
+          "description": "Turn a meeting transcript, recording summary or rough notes into clear notes with decisions, action items with owners and dates, and open questions. Use when someone shares a meeting transcript or asks for meeting notes, minutes or a recap.",
+          "path": "skills/meeting-notes/SKILL.md"
+        },
+        {
+          "name": "summarize",
+          "description": "Summarize a document, thread, page, transcript or file to the length and audience the person needs. Use when someone asks for a summary, a TL;DR, the key points, or what something says.",
+          "path": "skills/summarize/SKILL.md"
+        }
+      ],
+      "commands": [],
+      "agents": [],
+      "hooks": false,
+      "mcp": [],
+      "counts": {
+        "skills": 2,
+        "commands": 0,
+        "agents": 0
+      }
+    }
+  ]
+}

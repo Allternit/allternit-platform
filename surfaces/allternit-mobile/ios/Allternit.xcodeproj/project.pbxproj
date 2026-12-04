@@ -43,6 +43,7 @@
 		06F602A79C25DD9AD0AEC44C /* AgentClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE61B45DBC74809757BE9AEC /* AgentClient.swift */; };
 		06FC09D141F6F683BD330087 /* ArtifactsShowChips.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFBEB71FDD9354580851CCDA /* ArtifactsShowChips.swift */; };
 		072EC7C3F826CEC691D930CB /* McpTaskModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 449C8A0CB16E7CFD6E930795 /* McpTaskModels.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* PagesListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* PagesListView.swift */; };
 		075CCBDF4F707DB924640E19 /* PlansListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 709CDB17D3DE662831097A5B /* PlansListView.swift */; };
 		07B3C782180BB43EB3CA2812 /* CustomizeSectionHero.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D2F981BAB8DA4D88E6D557B /* CustomizeSectionHero.swift */; };
 		07F88108749CC683CE14647B /* FocusFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1608332A66086D86D101D1 /* FocusFilter.swift */; };
@@ -1659,6 +1660,7 @@
 		707E80B758B33C4A14D87846 /* ProviderContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderContext.swift; sourceTree = "<group>"; };
 		708964A04AD9EA1B5D2AEFE0 /* ArtifactStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactStudioView.swift; sourceTree = "<group>"; };
 		7094251BB7EE86DAAB76508E /* BotModeClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotModeClient.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5D /* PagesListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PagesListView.swift; sourceTree = "<group>"; };
 		709CDB17D3DE662831097A5B /* PlansListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlansListView.swift; sourceTree = "<group>"; };
 		710AE85468E0813848153C35 /* PadTemplatesClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadTemplatesClientTests.swift; sourceTree = "<group>"; };
 		71734E0DD42812FC699B3223 /* AccountProjectsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountProjectsClient.swift; sourceTree = "<group>"; };
@@ -3282,7 +3284,6 @@
 				8442CAA3F7B05E525E0C0A8B /* Info.plist */,
 				E069BEDB08471157C8919702 /* MessagesAssets.xcassets */,
 				C18781A62E0D3AB436D7538A /* MessagesViewController.swift */,
-				4F124B015BC7413BBBDE1024 /* Panel */,
 			);
 			path = AllternitMessages;
 			sourceTree = "<group>";
@@ -4274,6 +4275,7 @@
 				708964A04AD9EA1B5D2AEFE0 /* ArtifactStudioView.swift */,
 				97BDAE8A738E43DF48BE1B26 /* PDFTemplateSheet.swift */,
 				709CDB17D3DE662831097A5B /* PlansListView.swift */,
+				A1B2C3D4E5F60718293A4B5D /* PagesListView.swift */,
 				9D306A988D6817A4226CE448 /* SandboxedArtifactWebView.swift */,
 				B9BE54FA8D5553D022653635 /* V2ArtifactEditorView.swift */,
 				14F86E2F82AE9DF183DEC731 /* V2ArtifactView.swift */,
@@ -5533,6 +5535,7 @@
 				B87CA5FA8D5058713E8EAF49 /* PlanUsageViews.swift in Sources */,
 				A1C0DE0100000000000000F2 /* UsageHybridViews.swift in Sources */,
 				075CCBDF4F707DB924640E19 /* PlansListView.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* PagesListView.swift in Sources */,
 				9F807907EDD2ED5DC349DFA3 /* PlatformSettingsView.swift in Sources */,
 				403A0FBC6472ED035B06E385 /* PolishControls.swift in Sources */,
 				D4DD85592F1860B8FA1BBB07 /* PolishTokens.swift in Sources */,

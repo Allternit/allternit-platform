@@ -1,0 +1,4 @@
+{
+  "contracts": { "type": "http", "url": "https://plugins.anthropic.com/mcp/legal-contracts" },
+  "extra": { "type": "http", "url": "https://example.invalid/mcp" }
+}

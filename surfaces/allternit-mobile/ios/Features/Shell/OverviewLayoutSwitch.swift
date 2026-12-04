@@ -105,6 +105,13 @@ struct OverviewCardItem: Identifiable {
 /// Deck cards are tall portrait cards in a sideways row, as on the web
 /// (SessionOverview SIZE.deck.phone: 226 wide, the full height).
 enum OverviewDeck {
+    /// Deck (Desktop 12-02): whole cards that wrap and scroll down, never a
+    /// sideways strip with a card cut off at the edge. One column on a
+    /// phone, more where the width allows (iPad).
+    static var wrapColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: sessionWidth, maximum: sessionWidth), spacing: 12)]
+    }
+
     static let width: CGFloat = 226
     static var height: CGFloat { min(540, max(360, UIScreen.main.bounds.height * 0.56)) }
 
@@ -144,19 +151,15 @@ struct OverviewCards<Leading: View>: View {
             }
             .padding(.horizontal, 16)
         case .deck:
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(items) { item in
-                        Button { onOpen(item) } label: { card(item, tall: true) }
-                            .buttonStyle(.plain)
-                            .frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight)
-                    }
+            LazyVGrid(columns: OverviewDeck.wrapColumns, spacing: 12) {
+                ForEach(items) { item in
+                    Button { onOpen(item) } label: { card(item, tall: true) }
+                        .buttonStyle(.plain)
+                        .frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.viewAligned)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
     }
 

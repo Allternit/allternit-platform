@@ -63,10 +63,10 @@ Every phone header is one row. On the left is **☰**, or **‹** on a detail vi
 | Sessions (Recents › View all) | **‹** | Search, Filter, View |
 | Bot sessions | **‹** | Search, Filter, View |
 | Code sessions | **‹** | Search, Filter, View |
-| Projects, Artifacts, Automation Tasks, Catalog, Computers, MCP Apps, Extensions | **☰** | Search, Filter, View |
+| Projects, Artifacts, Automation Tasks, Catalog, Computers, Extensions | **☰** | Search, Filter, View |
 
 - **No Search or Filter on mode homes.** The composer starts work there.
-- **Pages icon.** A stacked-pages glyph. It opens the mode's pages with the current page highlighted. Pick one and the highlight slides to it, the menu closes and the page opens. Home: Chat, Projects, Artifacts, Automation Tasks, Catalog, Phones, Meetings. Bots: Bots home, Projects, Artifacts. Code: Code home, Projects, Artifacts, Automation Tasks. ACI: ACI home, MCP Apps, Extensions, Computers, Teach.
+- **Pages icon.** A stacked-pages glyph. It opens the mode's pages with the current page highlighted. Pick one and the highlight slides to it, the menu closes and the page opens. Home: Chat, Projects, Artifacts, Automation Tasks, Catalog, Phones, Meetings. Bots: Bots home, Projects, Artifacts. Code: Code home, Projects, Artifacts, Automation Tasks. ACI: ACI home, Computers, Extensions, Teach. MCP Apps are not an ACI page; they live in Catalog › MCP Apps (on the phone web layout, Build and Review open from Catalog › Make an app into a full-screen manager).
 - **Sessions icon.** On Home, Bots and Code it opens that mode's sessions view: the same cards, tabs and header as Code sessions. Every sessions view (chat sessions, the Code overview and the Bots threads overview) has the dot-word title **SESSIONS**, and it docks as you scroll.
 - **View button.** One button. Each tap cycles the layout: List, Grid, Deck. The icon shows the next layout. Artifacts starts on Grid. Automation Tasks cycles List, Grid, Calendar.
 - **Filter.** The menu for that view (see Artifacts filter).
@@ -130,7 +130,7 @@ One auth state feeds the rail, Bots onboarding and the lists. An expired session
 
 ## Search
 
-Search uses one placement everywhere: the field drops in at the very top under the status bar, the page slides down one row, the keyboard comes up, and **Cancel** closes it. It covers Bots, Projects, Artifacts, Code sessions, Settings, Catalog, Computers, MCP Apps and ACI Extensions. The rail uses the same field inside the rail. The Search icon in the capsule opens the same top field on every view that has one, with no floating bottom search. On Android every screen in this list uses the top field.
+Search uses one placement everywhere: the field drops in at the very top under the status bar, the page slides down one row, the keyboard comes up, and **Cancel** closes it. It covers Bots, Projects, Artifacts, Code sessions, Settings, Catalog, Computers and ACI Extensions. The rail uses the same field inside the rail. The Search icon in the capsule opens the same top field on every view that has one, with no floating bottom search. On Android every screen in this list uses the top field.
 
 ## Artifacts layouts
 
@@ -212,7 +212,9 @@ Accounts used on a device are remembered under one key on both platforms: `allte
 
 ## iOS launch arguments (DEBUG builds)
 
-These open a screen directly, for screenshots and checks. They exist in DEBUG builds only, are listed in the onboarding bypass in `AllternitApp.swift`, and are constants on `LaunchArgument`. Add `-sample-workspace` for sample data; the Code ones also take `-code`.
+These open a screen directly, for screenshots and checks. They exist in DEBUG builds only, are listed in the onboarding bypass in `AllternitApp.swift`, and are constants on `LaunchArgument`. Add `-sample-workspace` for sample data (the Harbor Bakery workspace: bots, threads, projects, connectors and a computer); the Code ones also take `-code`.
+
+Shell and review arguments: `-shell-mode bots|code|aci|home` starts in that mode, `-open-connectors` opens Connectors, `-open-bot-detail` opens a sample bot, and `-open-project-detail` opens a sample project. Example: `-sample-workspace -shell-mode aci`.
 
 | Argument | Opens |
 | --- | --- |

@@ -33,6 +33,7 @@ struct BotLaunchpadView: View {
     @State private var hint: String?
     @State private var isNewBotPresented = false
     @State private var isTemplatesPresented = false
+    @State private var isVendorPresented = false
     @State private var templateError: String?
     /// An account bot's page (no computer): what it is and that it runs once one connects.
     @State private var accountDetail: AccountProject?
@@ -151,6 +152,19 @@ struct BotLaunchpadView: View {
             AgentTemplateSheet(onConfirm: createFromTemplate)
         }
         .sheet(item: $accountDetail) { AccountBotPage(bot: $0) }
+        .sheet(isPresented: $isVendorPresented) {
+            NavigationStack {
+                VendorConnectView { _, _ in
+                    isVendorPresented = false
+                    hub.fetchAgentsIfNeeded(force: true)
+                }
+                .navigationTitle("Add a Connected bot")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { isVendorPresented = false } }
+                }
+            }
+        }
         .sheet(isPresented: $isMainSetupPresented) {
             MainBotSetupSheet(bots: bots.filter { !$0.isMainBot }) { botId in
                 hub.fetchAgentsIfNeeded(force: true)
@@ -317,6 +331,7 @@ struct BotLaunchpadView: View {
                         navigator.open(.chat(botId: botId, sessionId: nil))
                     },
                     onPickModeTemplate: { draft = $0.prompt },
+                    onAddConnected: { isVendorPresented = true },
                     onClose: { closeGallery() }
                 )
                 .id(Self.galleryAnchor)
@@ -1310,6 +1325,8 @@ struct BotsHomeGallery: View {
     let onPickTeam: (MeetTeamTemplate) -> Void
     let onOpenRoutine: (AutomationRoutine) -> Void
     let onPickModeTemplate: (ArtifactTemplate) -> Void
+    /// The first Marketplace card: opens the Add a Connected bot sheet (R75).
+    var onAddConnected: (() -> Void)? = nil
     let onClose: () -> Void
 
     enum TabId: Hashable { case bots, marketplace, routines, mode }
@@ -1351,7 +1368,7 @@ struct BotsHomeGallery: View {
     private func count(_ id: TabId) -> Int {
         switch id {
         case .bots: return botTemplates.count
-        case .marketplace: return MeetBotCatalogData.teams.count
+        case .marketplace: return MeetBotCatalogData.teams.count + (onAddConnected == nil ? 0 : 1)
         case .routines: return liveRoutines.count
         case .mode: return modeTile.map { ArtifactTemplate.templates(for: $0).count } ?? 0
         }
@@ -1373,7 +1390,12 @@ struct BotsHomeGallery: View {
                 ), chip: pick.category.isEmpty ? nil : pick.category.capitalized, onPick: { onPickBotTemplate(pick) })
             }
         case .marketplace:
-            return MeetBotCatalogData.teams.map { team in
+            let connect: [Card] = onAddConnected.map { open in
+                [Card(id: "connected-add", name: "Add a connected bot",
+                      line: "Bring a bot from Claude Code, Codex or another vendor",
+                      tile: Self.iconTile("powerplug"), onPick: open)]
+            } ?? []
+            return connect + MeetBotCatalogData.teams.map { team in
                 let n = team.bots.count
                 let steps = team.plan.isEmpty ? "standing" : "\(team.plan.count) threads"
                 return Card(id: "team-\(team.id)", name: team.title,

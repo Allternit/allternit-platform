@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -494,4 +496,349 @@ private fun SheetButton(label: String, spoken: String, primary: Boolean, testTag
 private fun copyCommand(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText("Command", text))
+}
+
+// MARK: - On <computer> outside the Code home (drawer recents, Sessions overview; web OnThisComputerRows, R45.3/R51/R52)
+
+/**
+ * The shared live-sessions store for the shell (null until the shell has made its backend). While [enabled] and
+ * the app is in the foreground it refreshes once, then every [periodMs] (0 = once per [refreshKey] change).
+ * A runtime without the route (404), no computer, or a signed-out account leaves [TerminalSessionsStore.rows] empty.
+ */
+@Composable
+fun rememberComputerSessions(enabled: Boolean, periodMs: Long = TerminalPoll.LIVE_SESSION_MS, refreshKey: Any? = null): TerminalSessionsStore? {
+    val backend = com.allternit.feature.chat.PendingStart.backend ?: return null
+    val store = remember(backend) { ComputerSessions.store(backend) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var resumed by remember { mutableStateOf(owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumed = true
+            else if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) resumed = false
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(store, enabled && resumed, refreshKey) {
+        if (!enabled || !resumed) return@LaunchedEffect
+        while (true) {
+            store.refreshLive()
+            if (periodMs <= 0L) break
+            kotlinx.coroutines.delay(periodMs)
+        }
+    }
+    return store
+}
+
+/** "Working" / "Needs you · blocked 3m" / "Idle", or the Move's progress while one runs. */
+private fun computerStatusText(session: LiveSession, job: AdoptJob?): String {
+    job?.takeIf { !it.finished }?.let { j -> OnYourComputer.jobStateText(j.state)?.let { return it } }
+    if (OnYourComputer.isBlocked(session)) return "Needs you · ${OnYourComputer.blockedLabel(session.blockedSince)}"
+    return OnYourComputer.statusWord(session.status)
+}
+
+@Composable
+private fun computerStatusColor(session: LiveSession): Color = when (session.status) {
+    "busy", "working" -> AllternitTheme.colors.accentCode
+    "blocked" -> AllternitStatic.StatusWarning
+    "idle" -> AllternitStatic.StatusSuccess
+    else -> AllternitTheme.colors.textTertiary
+}
+
+/** Folder (~/…), app · pid, "started N ago": the card body and the sheet's detail line. */
+private fun computerDetails(session: LiveSession): List<String> = listOfNotNull(
+    OnYourComputer.tildePath(session.cwd).takeIf { it.isNotEmpty() },
+    OnYourComputer.appLine(session),
+    OnYourComputer.startedAgo(session),
+)
+
+/** Which sheet a live row has open: its actions, or the Move confirm (a Move always asks first on a phone). */
+private enum class ComputerSheet { Actions, ConfirmMove }
+
+/**
+ * Hold (long-press) on a live row or card: the peek (the last screen rows of its Allternit terminal, else what is
+ * known about it) with the row's actions under it. Move goes through the confirm sheet.
+ */
+@Composable
+private fun rememberComputerHold(
+    session: LiveSession,
+    store: TerminalSessionsStore,
+    onOpenTerminal: (String, String) -> Unit,
+    onSheet: (ComputerSheet) -> Unit,
+): com.allternit.core.design.SessionHoldState {
+    val name = OnYourComputer.displayName(session)
+    val screen = !session.terminalId.isNullOrEmpty()
+    return com.allternit.core.design.rememberSessionHold(
+        title = name,
+        screen = screen,
+        emptyText = if (screen) "Nothing on screen yet." else "Running in ${OnYourComputer.harnessName(session.harness)} outside Allternit.",
+        actions = {
+            buildList {
+                OnYourComputer.rowActions(session.movable, session.canCopy).actions.forEach { action ->
+                    val icon = when (action) {
+                        OnYourComputer.RowAction.Move, OnYourComputer.RowAction.MoveWhenIdle -> DesignR.drawable.ph_arrow_square_out
+                        OnYourComputer.RowAction.Copy -> DesignR.drawable.ph_copy
+                        OnYourComputer.RowAction.New -> DesignR.drawable.ph_plus
+                    }
+                    add(com.allternit.core.design.SessionHoldAction(action.label, icon) {
+                        if (action.isMove) onSheet(ComputerSheet.ConfirmMove) else store.start(session, action, onOpenTerminal)
+                    })
+                }
+                session.terminalId?.takeIf { it.isNotEmpty() }?.let { id ->
+                    add(com.allternit.core.design.SessionHoldAction("Open", DesignR.drawable.ph_terminal_window) { onOpenTerminal(id, name) })
+                }
+                if (OnYourComputer.canSteer(session)) {
+                    add(com.allternit.core.design.SessionHoldAction("Tell it what to do", DesignR.drawable.ph_chat_circle) { onSheet(ComputerSheet.Actions) })
+                }
+            }
+        },
+        load = {
+            if (screen) store.screenRows(session)?.map { com.allternit.core.design.SessionHoldLine(user = false, text = it) }
+            else listOfNotNull(session.doing?.let { com.allternit.core.design.SessionHoldLine(false, it) }) +
+                computerDetails(session).map { com.allternit.core.design.SessionHoldLine(user = true, text = it) }
+        },
+    )
+}
+
+/**
+ * One session in the drawer's Code recents "On <computer>" group: the CLI's logo, doing ?: name ?: folder, and a
+ * status dot. Tap opens the actions sheet; hold shows the peek.
+ */
+@Composable
+fun ComputerSessionRow(session: LiveSession, store: TerminalSessionsStore, onOpenTerminal: (terminalId: String, name: String) -> Unit) {
+    var sheet by remember { mutableStateOf<ComputerSheet?>(null) }
+    val name = OnYourComputer.displayName(session)
+    val hold = rememberComputerHold(session, store, onOpenTerminal) { sheet = it }
+    com.allternit.core.design.SessionHoldOverlay(hold)
+    val dot = computerStatusColor(session)
+    com.allternit.core.design.QuietSessionRow(
+        title = name,
+        testTag = "drawerLive-${session.sessionId}",
+        onLongClick = hold::show,
+        onClick = { sheet = ComputerSheet.Actions },
+        leading = {
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                com.allternit.core.design.SessionRuntimeMark(OnYourComputer.logoKey(session), 20.dp)
+            }
+        },
+        status = {
+            Box(
+                Modifier.size(7.dp).clip(CircleShape).background(dot)
+                    .semantics { contentDescription = computerStatusText(session, store.adoptJobs[session.sessionId]) },
+            )
+        },
+    )
+    ComputerSessionSheets(session, store, sheet, onSheet = { sheet = it }, onOpenTerminal = { id, n -> sheet = null; onOpenTerminal(id, n) })
+}
+
+/**
+ * One session as a Sessions overview card (List, Grid or Deck): logo, doing ?: name ?: folder, "<CLI> · <computer>";
+ * body folder (~/…), app · pid, started N ago; footer one line: status, then the one main action. Every line is a
+ * single line (ellipsis), so nothing wraps or clips. Tap opens the actions sheet; hold shows the peek.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun ComputerSessionCard(
+    session: LiveSession,
+    store: TerminalSessionsStore,
+    onOpenTerminal: (terminalId: String, name: String) -> Unit,
+    layout: SessionCardLayout,
+    modifier: Modifier = Modifier,
+) {
+    val c = AllternitTheme.colors
+    val view = LocalView.current
+    var sheet by remember { mutableStateOf<ComputerSheet?>(null) }
+    val name = OnYourComputer.displayName(session)
+    val harness = OnYourComputer.harnessName(session.harness)
+    val job = store.adoptJobs[session.sessionId]
+    val running = job != null && !job.finished
+    val set = OnYourComputer.rowActions(session.movable, session.canCopy)
+    val pending = store.pending[session.sessionId]
+    val hold = rememberComputerHold(session, store, onOpenTerminal) { sheet = it }
+    com.allternit.core.design.SessionHoldOverlay(hold)
+    val open: (String, String) -> Unit = { id, n -> sheet = null; onOpenTerminal(id, n) }
+    val status = computerStatusText(session, job)
+    val details = computerDetails(session)
+    SessionCard(
+        model = SessionCardModel(
+            runtime = OnYourComputer.logoKey(session),
+            title = name,
+            subtitle = "$harness · ${session.machineName.ifEmpty { "Your computer" }}",
+        ),
+        layout = layout,
+        working = session.status == "busy" || session.status == "working",
+        accent = c.accentCode,
+        chrome = layout != SessionCardLayout.List,
+        modifier = modifier
+            .testTag("overviewLive-${session.sessionId}")
+            .combinedClickable(role = Role.Button, onLongClickLabel = "Preview and actions", onLongClick = hold::show) { sheet = ComputerSheet.Actions }
+            .semantics { contentDescription = "$name, $harness, $status" }
+            .then(if (layout == SessionCardLayout.List) Modifier.padding(horizontal = 20.dp) else Modifier),
+    ) {
+        details.firstOrNull()?.let { Text(it, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        details.drop(1).takeIf { it.isNotEmpty() }?.let {
+            Text(it.joinToString(" · "), color = c.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (layout == SessionCardLayout.Deck) Spacer(Modifier.weight(1f))
+        // The footer: status (it gives way first), then the one main action. One line, never wraps.
+        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (running) CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
+            else Box(Modifier.size(7.dp).clip(CircleShape).background(computerStatusColor(session)))
+            Text(
+                status, color = if (OnYourComputer.isBlocked(session)) AllternitStatic.StatusWarning else c.textSecondary,
+                fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            val terminal = session.terminalId?.takeIf { it.isNotEmpty() }
+            val main = set.actions.firstOrNull()
+            if (!running) when {
+                main != null -> FooterPill(
+                    label = if (pending == main) "Opening…" else if (main.isMove) "Move here" else if (main == OnYourComputer.RowAction.New) "New session" else "Copy",
+                    spoken = "${main.label}: $name", enabled = pending == null, testTag = "overviewLiveMain-${session.sessionId}",
+                ) {
+                    if (main.isMove) sheet = ComputerSheet.ConfirmMove else { Haptics.perform(view, Haptics.Kind.Tap); store.start(session, main, open) }
+                }
+                terminal != null -> FooterPill("Open", "Open: $name", enabled = true, testTag = "overviewLiveOpen-${session.sessionId}") {
+                    Haptics.perform(view, Haptics.Kind.Tap)
+                    open(terminal, name)
+                }
+            }
+        }
+    }
+    ComputerSessionSheets(session, store, sheet, onSheet = { sheet = it }, onOpenTerminal = open)
+}
+
+/** A small one-line pill for the card footer (dark = the main action). */
+@Composable
+private fun FooterPill(label: String, spoken: String, enabled: Boolean, testTag: String, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    Box(
+        Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(14.dp)).background(c.textPrimary.copy(alpha = if (enabled) 1f else 0.4f))
+            .testTag(testTag)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = spoken }
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = c.bgPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+    }
+}
+
+/** The row's sheets: the actions sheet, or the Move confirm. */
+@Composable
+private fun ComputerSessionSheets(
+    session: LiveSession,
+    store: TerminalSessionsStore,
+    sheet: ComputerSheet?,
+    onSheet: (ComputerSheet?) -> Unit,
+    onOpenTerminal: (String, String) -> Unit,
+) {
+    val view = LocalView.current
+    when (sheet) {
+        null -> Unit
+        ComputerSheet.ConfirmMove -> MoveConfirmSheet(
+            session = session,
+            onCancel = { onSheet(ComputerSheet.Actions) },
+            onMove = {
+                Haptics.perform(view, Haptics.Kind.Tap)
+                store.start(session, if (session.movable == "busy") OnYourComputer.RowAction.MoveWhenIdle else OnYourComputer.RowAction.Move, onOpenTerminal)
+                // Back to the actions sheet, which follows the Move's progress.
+                onSheet(ComputerSheet.Actions)
+            },
+        )
+        ComputerSheet.Actions -> ComputerSessionSheet(session, store, onOpenTerminal, onMove = { onSheet(ComputerSheet.ConfirmMove) }, onDismiss = { onSheet(null) })
+    }
+}
+
+/**
+ * Tap on a live row or card (R45.3): who it is (logo, title, CLI · computer, folder, app · pid, started), its state,
+ * then Move here (main; asks first), Open a copy, New session here, Open (an Allternit terminal), and "Tell it what
+ * to do" (steer) when the runtime can send it text. A running Move shows its progress and Cancel instead.
+ */
+@Composable
+fun ComputerSessionSheet(
+    session: LiveSession,
+    store: TerminalSessionsStore,
+    onOpenTerminal: (terminalId: String, name: String) -> Unit,
+    onMove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = AllternitTheme.colors
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val name = OnYourComputer.displayName(session)
+    val harness = OnYourComputer.harnessName(session.harness)
+    val set = OnYourComputer.rowActions(session.movable, session.canCopy)
+    val job = store.adoptJobs[session.sessionId]
+    val progress = job?.takeIf { !it.finished }?.let { OnYourComputer.jobStateText(it.state) }
+    val failure = job?.takeIf { it.state == "failed" }?.let { OnYourComputer.moveErrorText(it.code, it.error) }
+    val pending = store.pending[session.sessionId]
+    var text by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var steerError by remember { mutableStateOf<String?>(null) }
+    LibrarySheet(title = session.machineName.ifEmpty { "Your computer" }, testTag = "computerSessionSheet", onDismiss = onDismiss, leading = LibrarySheetAction("Done", onClick = onDismiss)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                com.allternit.core.design.SessionRuntimeMark(OnYourComputer.logoKey(session), 36.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(name, color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+                    Text("$harness · ${computerStatusText(session, job)}", color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            computerDetails(session).takeIf { it.isNotEmpty() }?.let {
+                Text(it.joinToString(" · "), color = c.textSecondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (set.openElsewhere) Text(OnYourComputer.openElsewhereText(session.holders), color = AllternitStatic.StatusWarning, fontSize = 13.sp)
+            if (set.noResume) Text("This CLI can't resume a session by id.", color = c.textTertiary, fontSize = 13.sp)
+            when {
+                job != null && progress != null -> ProgressLine(progress, job, name, onCancel = { store.cancel(session) })
+                failure != null -> FailureBox(failure, onDismiss = { store.dismiss(session.sessionId) })
+                else -> {
+                    set.actions.forEachIndexed { i, action ->
+                        SheetButton(
+                            label = if (pending == action) "Opening…" else action.label,
+                            spoken = "${action.label}: $name",
+                            primary = i == 0,
+                            testTag = "computerSheet-${action.name}",
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (pending != null) return@SheetButton
+                            if (action.isMove) onMove() else { Haptics.perform(view, Haptics.Kind.Tap); store.start(session, action, onOpenTerminal) }
+                        }
+                    }
+                    session.terminalId?.takeIf { it.isNotEmpty() }?.let { id ->
+                        SheetButton("Open", "Open: $name", primary = set.actions.isEmpty(), testTag = "computerSheetOpen", modifier = Modifier.fillMaxWidth()) {
+                            Haptics.perform(view, Haptics.Kind.Tap)
+                            onOpenTerminal(id, name)
+                        }
+                    }
+                }
+            }
+            if (OnYourComputer.canSteer(session)) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.fillNeutral).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        if (text.isEmpty()) Text("Tell it what to do", color = c.textTertiary, fontSize = 15.sp, maxLines = 1)
+                        BasicTextField(
+                            text, { text = it; steerError = null }, maxLines = 4, textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp), cursorBrush = SolidColor(c.textPrimary),
+                            modifier = Modifier.fillMaxWidth().testTag("computerSheetSteer").semantics { contentDescription = "Tell $name what to do" },
+                        )
+                    }
+                    FooterPill(if (sending) "Sending…" else "Send", "Send to $name", enabled = !sending && text.isNotBlank(), testTag = "computerSheetSend") {
+                        sending = true
+                        scope.launch {
+                            val error = store.steer(session, text)
+                            sending = false
+                            if (error != null) steerError = error else { text = ""; Haptics.perform(view, Haptics.Kind.Success) }
+                        }
+                    }
+                }
+                steerError?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
 }

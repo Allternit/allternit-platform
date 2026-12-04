@@ -418,6 +418,12 @@ export namespace MessageV2 {
     }),
     /** Token counts were estimated because the provider reported none. */
     tokensEstimated: z.boolean().optional(),
+    /**
+     * The step's variable tail (PromptSegments.tailText) as sent right before
+     * this reply. toModelMessages replays it unchanged, so history stays
+     * append-only: Claude binds thinking blocks to the exact prefix that made them.
+     */
+    tail: z.string().optional(),
     /** Memory entries this turn touched, collected from memory tool parts (never model self-report). */
     memory_refs: z
       .array(
@@ -801,14 +807,36 @@ export namespace MessageV2 {
               })
           }
           if (part.type === "reasoning") {
+            // A compaction summary's thinking was produced against the whole
+            // pre-compaction history; replayed after the summary it no longer matches.
+            if (msg.info.summary) continue
+            // Claude to Claude on the same provider: pass the block back unchanged and
+            // let the API drop what the current model can't read (never strip it here).
+            const claudeToClaude =
+              msg.info.providerID === model.providerID &&
+              msg.info.modelID.toLowerCase().includes("claude") &&
+              model.id.toLowerCase().includes("claude")
             assistantMessage.parts.push({
               type: "reasoning",
               text: part.text,
-              ...(differentModel ? {} : { providerMetadata: part.metadata }),
+              ...(differentModel && !claudeToClaude ? {} : { providerMetadata: part.metadata }),
             })
           }
         }
         if (assistantMessage.parts.length > 0) {
+          // The step's tail went out after the previous messages and before this
+          // reply: joined to a user message before it, else its own user message
+          // (the same shape PromptSegments.withTail sent).
+          if (msg.info.tail) {
+            const prev = result[result.length - 1]
+            if (prev?.role === "user") prev.parts.push({ type: "text", text: msg.info.tail })
+            else
+              result.push({
+                id: Identifier.ascending("message"),
+                role: "user",
+                parts: [{ type: "text", text: msg.info.tail }],
+              })
+          }
           result.push(assistantMessage)
           // Inject pending media as a user message for providers that don't support
           // media (images, PDFs) in tool results

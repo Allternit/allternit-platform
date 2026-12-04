@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +44,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -106,6 +109,13 @@ internal fun ShellDrawer(
     onInbox: () -> Unit = {},
     inboxCount: Int = 0,
     newOptions: List<NewOption> = emptyList(),
+    /**
+     * Bots mode's rail (RAIL-SPEC-R75-77): the shell fills it from feature:bots (`botsDrawerRail`), since feature:bots
+     * cannot be reached from here without a cycle the other way. Non-null in Bots mode replaces Recents.
+     */
+    botsRail: (LazyListScope.() -> Unit)? = null,
+    /** The "+" on the BOTS label: create a bot. */
+    onCreateBot: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = AllternitTheme.colors
@@ -122,6 +132,13 @@ internal fun ShellDrawer(
             }
         }
         .filter { s -> date.days?.let { d -> now - s.timestampMillis <= d * 86_400_000L } ?: true }
+    // The "On <computer>" group (Code only): one live-sessions fetch per reveal, keyed to the recents load.
+    val context = LocalContext.current
+    val live = com.allternit.feature.code.rememberComputerSessions(
+        enabled = mode == ShellMode.Code && account != null, periodMs = 0L, refreshKey = store.isLoading,
+    )
+    // Where the drawer is now (it is slid off screen, never removed, while closed).
+    val drawerCoords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     // Pull-to-search: pulling the list down past the top grows the search button; past
     // PullSearchThreshold it is the blue Search pill (one haptic); release there opens search,
     // an earlier release does nothing (iOS #3377).
@@ -162,10 +179,12 @@ internal fun ShellDrawer(
             }
         }
     }
-    Box(modifier.fillMaxSize().statusBarsPadding()) {
+    Box(modifier.fillMaxSize().statusBarsPadding().onGloballyPositioned { drawerCoords[0] = it }) {
         Column(Modifier.fillMaxSize()) {
-            DrawerHeader(mode = mode, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullProgress = (pull / thresholdPx).coerceIn(0f, 1f), pullArmed = armed)
+            DrawerHeader(mode = mode, onCreateBot = if (mode == ShellMode.Bots) onCreateBot else null, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullProgress = (pull / thresholdPx).coerceIn(0f, 1f), pullArmed = armed)
+            val rail = if (mode == ShellMode.Bots && account != null) botsRail else null
             LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(pullConnection)) {
+              if (rail != null) rail() else {
                 item(key = "recents-label") {
                     RecentsLabel(
                         filtered = filtered,
@@ -220,6 +239,26 @@ internal fun ShellDrawer(
                         RecentRow(session, store, unread = store.isUnread(session)) { onOpenSession(session) }
                     }
                 }
+                // Code: coding-agent sessions running outside Allternit on the computer (R45.3), fetched on each
+                // reveal (the recents load). Hidden signed out, on a runtime without the route (404), or when empty.
+                val liveRows = live?.rows.orEmpty()
+                if (mode == ShellMode.Code && account != null && liveRows.isNotEmpty() && live != null) {
+                    item(key = "live-label") {
+                        Text(
+                            com.allternit.feature.code.OnYourComputer.sectionTitle(liveRows),
+                            color = c.textSecondary, fontSize = 14.sp,
+                            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp).semantics { heading() }.testTag("drawerLiveLabel"),
+                        )
+                    }
+                    items(liveRows, key = { "live-${it.sessionId}" }) { s ->
+                        com.allternit.feature.code.ComputerSessionRow(s, live) { id, _ ->
+                            // A Move can finish after the drawer closed: only close it (Back) while it is still on screen.
+                            val shown = drawerCoords[0]?.let { it.isAttached && it.positionInWindow().x > -it.size.width / 2f } == true
+                            openComputerTerminal(context, id, closeDrawer = shown)
+                        }
+                    }
+                }
+              }
                 // Room for the floating footer.
                 item(key = "foot-space") { Spacer(Modifier.height(92.dp)) }
             }
@@ -237,7 +276,7 @@ internal fun ShellDrawer(
 
 /** `phone-drawer-top-modes`: the mode dial, the wordmark, Inbox and Search (iOS header). */
 @Composable
-private fun DrawerHeader(mode: ShellMode, onInbox: () -> Unit, inboxCount: Int, onSearch: () -> Unit, pullProgress: Float = 0f, pullArmed: Boolean = false) {
+private fun DrawerHeader(mode: ShellMode, onCreateBot: (() -> Unit)? = null, onInbox: () -> Unit, inboxCount: Int, onSearch: () -> Unit, pullProgress: Float = 0f, pullArmed: Boolean = false) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     Row(
@@ -250,10 +289,17 @@ private fun DrawerHeader(mode: ShellMode, onInbox: () -> Unit, inboxCount: Int, 
             modifier = Modifier.padding(start = 8.dp).weight(1f).heightIn(min = 44.dp).testTag("shellWordmark${mode.raw}"),
             contentAlignment = Alignment.CenterStart,
         ) {
-            when {
-                mode == ShellMode.Code -> GizziCodeWordmark(height = 15.dp)
-                mode.wordmarkSuffix.isNotEmpty() -> PixelWordmark(height = 16.dp, suffix = mode.wordmarkSuffix, wordOnly = true)
-                else -> PixelWordmark(height = 16.dp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                when {
+                    mode == ShellMode.Code -> GizziCodeWordmark(height = 15.dp)
+                    mode.wordmarkSuffix.isNotEmpty() -> PixelWordmark(height = 16.dp, suffix = mode.wordmarkSuffix, wordOnly = true)
+                    else -> PixelWordmark(height = 16.dp)
+                }
+                // Bots: "+" on the BOTS label creates a bot (RAIL-SPEC section 1).
+                if (onCreateBot != null) Box(
+                    Modifier.size(44.dp).clickable(role = Role.Button, onClickLabel = "Create bot", onClick = onCreateBot).testTag("drawerCreateBot"),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(painterResource(DesignR.drawable.ph_plus), contentDescription = "Create bot", tint = c.textSecondary, modifier = Modifier.size(18.dp)) }
             }
         }
         // A skipped Ready item pulses the badge once (iOS readyBadgePulse); reduced motion dims it instead.
@@ -763,4 +809,16 @@ internal fun rememberHoldFor(
         },
         load = { loadHoldLines(s.id) },
     )
+}
+
+/**
+ * Opens a computer terminal from the shell's live rows: the workspace routes it into Code (MainActivity.openLiveUrl,
+ * the blocked-push path). From the drawer, a Back closes the drawer over it.
+ */
+internal fun openComputerTerminal(context: android.content.Context, terminalId: String, closeDrawer: Boolean) {
+    var ctx: android.content.Context? = context
+    while (ctx is android.content.ContextWrapper && ctx !is MainActivity) ctx = ctx.baseContext
+    val activity = ctx as? MainActivity ?: return
+    activity.openLiveUrl("/terminal/$terminalId")
+    if (closeDrawer) activity.onBackPressedDispatcher.onBackPressed()
 }

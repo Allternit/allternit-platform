@@ -1,11 +1,10 @@
 import Foundation
 
-/// ACI's four views — the web phone's `AciTab` (phone-nav.ts): the computer
-/// agent, MCP Apps beside it, the paired computers and ACI extensions. The
+/// ACI's three views — the web phone's `AciTab` (phone-nav.ts): the computer
+/// agent, the paired computers and ACI extensions (MCP Apps lives in Catalog). The
 /// drawer's ACI rail picks one; the screen itself shows no tab strip.
 enum ACITab: String, CaseIterable, Sendable {
     case agent
-    case apps
     case computers
     case extensions
 }

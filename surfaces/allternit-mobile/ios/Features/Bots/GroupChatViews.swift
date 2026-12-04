@@ -579,6 +579,8 @@ struct GroupChatView: View {
                                         colors: memberColors(group))
             }
             .onChange(of: groupId) { _, _ in docked = false }
+            .onAppear { GroupReadMarks.markRead(groupId) }
+            .onChange(of: group.log.count) { _, _ in GroupReadMarks.markRead(groupId) }
         } else {
             FriendlyStateView(style: .empty, icon: "person.3", title: "Group not found",
                               message: "This room was deleted on another device.")

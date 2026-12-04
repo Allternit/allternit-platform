@@ -37,6 +37,17 @@ Swipe a reply to the right to quote it in your next message.
 
 Open a session and the screen has a **back** button, a jump list of the session's messages, and a **⋯** menu with **Rename**, **Pin**, **Fork** and **Delete**. On iPhone, Pin is kept on the phone and Fork starts a new session linked to this one. A new session opens on its own screen with the back button on its own row, so it does not overlap GIZZI CODE, and it uses this same composer. On Android the session screen has the same actions and there is no separate New session screen.
 
+## Commands, this computer and peek
+
+These match Desktop. See [Terminal and prompt](/code/terminal-and-prompt).
+
+- **One menu for the session.** In the iPhone and Android apps, the session title's menu holds the session switcher and every action: **Share**, **Pin**, **Rename**, **Fork**, **View: Terminal**, **Archive** and **Delete**. There is no separate menu button. On the ai.allternit.com phone layout and m.allternit.com the title opens the same shared menu.
+- **One column in the terminal.** The terminal and the agent composer share one centred column, with no rule above the composer. On Android the column is at most 768 dp wide.
+- **The `/` menu.** In the terminal, `/` lists only the running agent's own commands (Claude Code, Codex or Gizzi), and a pick is typed into the terminal as text. A plain shell has no menu. In a Code thread, `/` also has a **Gizzi** group with the commands your Gizzi runtime lists. A known `/name` runs in the runtime.
+- **On this computer.** The apps list coding-agent sessions running outside Allternit as an **On** group (the computer's name) in the drawer's Code recents and in the Sessions overview. Each row shows the CLI's logo and what it is doing. Cards show the folder, the app and pid, how long ago it started and one line of status. Tap one for **Move here** (it asks first), **Open a copy**, **New session here**, **Open** and **Tell it what to do**. The group is hidden when you are signed out, when no computer is connected and when the runtime has no live-sessions route. See [Live sessions](/guides/live-sessions#move-a-session-into-allternit).
+- **Peek.** There is no hover on a phone. Hold a Code session card or a terminal to peek at it. A terminal peek shows the last rows of its screen in a light panel.
+- **Gizzi mark.** Gizzi and Gizzi Code sessions show the compact Gizzi Code mark, not the mascot.
+
 ## Runtime sheet
 
 Tap the runtime chip to open the runtime sheet. It lists the runtimes and, for each, its choices (the choices come from the runtime catalog). A command-line runtime, such as Claude Code, Codex or Gizzi, shows **Needs a computer** on a phone until a computer is connected. The cloud runtime does not.

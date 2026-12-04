@@ -74,6 +74,12 @@ cat > /etc/systemd/system/allternit-api.service.d/50-port.conf <<'UNIT'
 [Service]
 Environment=ALLTERNIT_API_PORT=8013
 UNIT
+# The company VPS is infrastructure, not a user's computer: never seed the
+# Allternit plugin catalog into its ~/.gizzi (catalog seed runs at startup).
+cat > /etc/systemd/system/allternit-api.service.d/51-no-catalog-seed.conf <<'UNIT'
+[Service]
+Environment=ALLTERNIT_CATALOG_SEED=0
+UNIT
 systemctl daemon-reload
 
 systemctl start allternit-api

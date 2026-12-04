@@ -40,6 +40,8 @@ struct ChatView: View {
     private var title: String {
         let id = viewModel.currentSessionId ?? selectedSessionId
         if let name = sessions.session(id: id)?.name, !name.isEmpty { return name }
+        // An incognito chat says so in the bar (web: the thread is "Incognito").
+        if viewModel.isIncognito { return "Incognito" }
         return ""
     }
 
@@ -128,6 +130,12 @@ struct ChatView: View {
         // selection was already nil (a just-sent chat has no selection).
         .onReceive(NotificationCenter.default.publisher(for: .shellNewChat)) { _ in
             startNewChat()
+        }
+        // The New pill's Incognito: a fresh chat stamped ephemeral, kept out
+        // of history.
+        .onReceive(NotificationCenter.default.publisher(for: .shellNewIncognitoChat)) { _ in
+            selectedSessionId = nil
+            viewModel.startNewSession(ephemeral: true)
         }
         // A sent first message names the chat (after its first reply): pick
         // up the new title when a turn settles.
@@ -298,6 +306,9 @@ struct ChatContentView: View {
     var transcriptHeader: AnyView? = nil
     /// The stage already shows cards: no empty-chat hint under them.
     var hidesStageHint: Bool = false
+    /// The stage shows the bot's greeting bubble: no transcript rows (the
+    /// stored greeting) and no empty-chat hint until someone speaks.
+    var hidesTranscriptForGreeting: Bool = false
     /// The artifact session this chat belongs to. Its context and composer come
     /// from the session, never from what's picked on the home screen.
     var artifactStudio: ArtifactStudioSession? = nil
@@ -713,8 +724,10 @@ struct ChatContentView: View {
                     LazyVStack(spacing: 20) {
                         if let transcriptHeader { transcriptHeader }
                         let runHosts = isTerminal ? [:] : phoneRunHosts
-                        if viewModel.messages.isEmpty {
-                            if isTerminal {
+                        if viewModel.messages.isEmpty || hidesTranscriptForGreeting {
+                            if hidesTranscriptForGreeting {
+                                EmptyView()
+                            } else if isTerminal {
                                 // Code thread empty state: terminal boot header.
                                 TerminalEmptyState(folder: codeFolder)
                                     .padding(.top, 24)
@@ -1030,8 +1043,11 @@ struct ChatContentView: View {
                 viewModel.stopStreaming()
             },
             onVoiceMode: {
+                // Same as Desktop (Eoj 12-03): in Chat the dark call button starts the
+                // full-screen call; a bot thread keeps its inline call, as Bot mode does there.
                 voiceHost.start(chat: viewModel, runtimeModelId: modelStore.selectedModelId,
-                                effort: modelStore.effortForSend, bot: chatBot, presentation: .bar)
+                                effort: modelStore.effortForSend, bot: chatBot,
+                                presentation: chatBot == nil ? .full : .bar)
             },
             onAgentModeChanged: { isOn in
                 if isOn, viewModel.currentSessionId == nil, viewModel.messages.isEmpty {

@@ -27,6 +27,82 @@ function mimeToModality(mime: string): Modality | undefined {
 export namespace ProviderTransform {
   export const OUTPUT_TOKEN_MAX = Flag.GIZZI_EXPERIMENTAL_OUTPUT_TOKEN_MAX || DEFAULT_OUTPUT_TOKEN_MAX
 
+  /** Bare Claude id with "." read as "-" (`anthropic.claude-opus-5.5` -> `claude-opus-5-5`), else undefined. */
+  function claudeID(modelID: string): string | undefined {
+    const id = modelID.slice(modelID.lastIndexOf("/") + 1).toLowerCase().replaceAll(".", "-")
+    return id.includes("claude-") ? id : undefined
+  }
+
+  /** Claude models that return a 400 on forced tool_choice ("any" / "tool"); "auto" and "none" still work. */
+  export function rejectsForcedToolChoice(model: Provider.Model): boolean {
+    const id = claudeID(model.api.id)
+    return !!id && /claude-(opus-5-5|sonnet-5-5|fable-5-[12]|mythos-5-[12])/.test(id)
+  }
+
+  /** Claude models that return a 400 on temperature / top_p / top_k. */
+  export function rejectsSampling(model: Provider.Model): boolean {
+    const id = claudeID(model.api.id)
+    return !!id && /claude-(opus-(4-[78]|5)|sonnet-5|haiku-5|fable|mythos)/.test(id)
+  }
+
+  /**
+   * Claude models that bind thinking blocks to the conversation that produced
+   * them ("preserved thinking"): editing an earlier turn invalidates every later
+   * block, a 400 on enforced accounts (every account on Fable / Mythos 5.2).
+   */
+  export function bindsThinking(modelID: string): boolean {
+    const id = claudeID(modelID)
+    return !!id && /claude-(opus-5-5|sonnet-5-5|haiku-5-5|fable-5-[12]|mythos-5-[12])/.test(id)
+  }
+
+  /**
+   * Request fields the bundled @ai-sdk/anthropic (2.0.65) can't send, added to
+   * the JSON body in Provider's fetch wrapper:
+   * - `effort: "xhigh"`: the SDK's enum stops at max, so the level rides the
+   *   `x-gizzi-effort` header (LLM.stream) and lands in `output_config` here.
+   * - `thinking.display: "updates"` (direct Anthropic): Claude 5.x returns the
+   *   notes it writes between tool calls as thinking blocks, empty by default.
+   * - `thinking.block_binding: drop_block` (direct Anthropic): a thinking block
+   *   whose prefix changed is dropped instead of failing the request.
+   */
+  export function claudeWire(
+    model: Provider.Model,
+    body: string,
+    effort: string | null,
+  ): { body: string; betas: string[] } | undefined {
+    const id = claudeID(model.api.id)
+    if (!id) return undefined
+    const direct = model.providerID === "anthropic"
+    const updates = direct && /claude-(opus-5-5|sonnet-5-5|fable-5|mythos-5-[12])/.test(id)
+    const binds = direct && bindsThinking(id)
+    // Effort xhigh exists on the Claude 5 family only.
+    const xhigh = effort === "xhigh" && /claude-(opus-5|sonnet-5|haiku-5|fable|mythos)/.test(id)
+    if (!updates && !binds && !xhigh) return undefined
+    let json: Record<string, any>
+    try {
+      json = JSON.parse(body)
+    } catch {
+      return undefined
+    }
+    const betas: string[] = []
+    if (updates || binds) {
+      const thinking = json.thinking ?? { type: "adaptive" }
+      if (thinking.type === "adaptive") {
+        if (updates && thinking.display === undefined) {
+          thinking.display = "updates"
+          betas.push("thinking-display-updates-2026-08-18")
+        }
+        if (binds && thinking.block_binding === undefined) {
+          thinking.block_binding = { prefix_mismatch_behavior: "drop_block" }
+          betas.push("thinking-binding-controls-2026-08-01")
+        }
+        json.thinking = thinking
+      }
+    }
+    if (xhigh) json.output_config = { ...json.output_config, effort: "xhigh" }
+    return { body: JSON.stringify(json), betas }
+  }
+
   // Maps npm package to the key the AI SDK expects for providerOptions
   function sdkKey(npm: string): string | undefined {
     switch (npm) {
@@ -56,8 +132,13 @@ export namespace ProviderTransform {
           }
           if (!Array.isArray(msg.content)) return msg
           const filtered = msg.content.filter((part) => {
-            if (part.type === "text" || part.type === "reasoning") {
-              return part.text !== ""
+            if (part.type === "text") return part.text !== ""
+            // Claude 5.x returns thinking with empty text (display "omitted"): the
+            // signature is the block, so keep it and send it back unchanged.
+            if (part.type === "reasoning") {
+              const meta = (part as { providerOptions?: { anthropic?: { signature?: string; redactedData?: string } } })
+                .providerOptions?.anthropic
+              return part.text !== "" || !!meta?.signature || !!meta?.redactedData
             }
             return true
           })
@@ -275,7 +356,8 @@ export namespace ProviderTransform {
     const option = (level: string): Record<string, any> => {
       switch (model.api.npm) {
         case "@ai-sdk/anthropic":
-          return { thinking: { type: "adaptive" }, effort: level }
+          // The bundled SDK's effort enum has no xhigh: claudeWire sends it from the header.
+          return level === "xhigh" ? { thinking: { type: "adaptive" } } : { thinking: { type: "adaptive" }, effort: level }
         case "@ai-sdk/google":
           return { thinkingConfig: { includeThoughts: true, thinkingLevel: level } }
         case "@ai-sdk/openai":

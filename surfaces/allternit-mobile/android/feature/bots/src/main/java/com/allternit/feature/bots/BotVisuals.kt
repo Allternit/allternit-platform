@@ -242,8 +242,10 @@ enum class RosterStatus(val word: String) {
 /** Section header in a list (iOS List Section header). */
 @Composable
 internal fun SectionHeader(title: String, modifier: Modifier = Modifier) {
-    Text(
-        title.uppercase(), color = AllternitTheme.colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp,
+    // A main bot named "A://" draws as the pixel mark, never typed-out text.
+    com.allternit.core.design.BotNameText(
+        title.uppercase(), color = AllternitTheme.colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+        style = androidx.compose.ui.text.TextStyle(letterSpacing = 0.4.sp),
         modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp).semantics { heading() },
     )
 }

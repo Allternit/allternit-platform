@@ -457,15 +457,26 @@ struct AgentComposerBar: View {
             if let dialog = frame.dialog {
                 question(dialog)
             }
+            // R50: "/" lists only the running CLI's own commands; a plain
+            // shell or an unknown CLI gets none. Picking types it; Enter
+            // sends the raw text to the terminal.
+            let slashMatches = SlashMenuItem.matching(AgentSlashCommands.list(for: frame.agent), query: text)
+            if !slashMatches.isEmpty {
+                SlashCommandMenu(title: agentName, items: slashMatches, terminal: true) { command in
+                    text = command + " "
+                    isFocused = true
+                }
+                .padding(.top, 8)
+            }
             edge
             DashedHairline(strong: isFocused, terminal: true)
             prompt
             DashedHairline(strong: isFocused, terminal: true)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, CodeColumn.gutter)
         .padding(.bottom, 4)
+        // No rule above the prompt (R48): the dashed rules are the only edges.
         .background(TerminalPalette.background)
-        .overlay(alignment: .top) { Rectangle().fill(TerminalPalette.line).frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(agentName) composer")
     }

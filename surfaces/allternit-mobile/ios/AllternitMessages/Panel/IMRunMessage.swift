@@ -77,12 +77,11 @@ enum IMRunMessage {
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             UIColor.black.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
-            let mark = NSAttributedString(string: "A://", attributes: [
-                .font: UIFont.monospacedSystemFont(ofSize: 96, weight: .heavy),
-                .foregroundColor: UIColor.white,
-            ])
-            let m = mark.size()
-            mark.draw(at: CGPoint(x: (size.width - m.width) / 2, y: (size.height - m.height) / 2 - 12))
+            // The pixel A:// mark (shared asset, light-ink variant for the black card).
+            if let mark = UIImage(named: "AProtocol", in: nil, compatibleWith: UITraitCollection(userInterfaceStyle: .dark)) {
+                let m = CGSize(width: 240, height: 80)
+                mark.draw(in: CGRect(x: (size.width - m.width) / 2, y: (size.height - m.height) / 2 - 16, width: m.width, height: m.height))
+            }
             let name = NSAttributedString(string: "ALLTERNIT", attributes: [
                 .font: UIFont.systemFont(ofSize: 20, weight: .semibold),
                 .foregroundColor: UIColor.white.withAlphaComponent(0.55),

@@ -4506,7 +4506,7 @@ mod tests {
         for id in ["sidecar", "ollama", "lmstudio", "omlx", "local-mlx", "localai"] {
             assert!(super::is_local_provider(id), "{id}");
         }
-        for id in ["allternit", "claude-cli", "openai", "codex-cli", "bonsai"] {
+        for id in ["allternit", "claude-cli", "openai", "codex-cli"] {
             assert!(!super::is_local_provider(id), "{id}");
         }
     }

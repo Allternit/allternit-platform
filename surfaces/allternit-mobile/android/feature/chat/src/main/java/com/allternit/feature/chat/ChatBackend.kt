@@ -247,7 +247,7 @@ class ChatBackend(
             put("bodyEncoding", "utf8")
         }.toString()
         repeat(WARM_TRIES) { attempt ->
-            val request = ApiCall.request("POST", relay.proxyUrl(runtimeId), envelope)
+            val request = ApiCall.request("POST", com.allternit.core.api.RuntimeProxy.url(config, runtimeId), envelope)
             when (val r = ApiCall.execute(okHttp, json, request, kotlinx.serialization.json.JsonElement.serializer())) {
                 is ApiResult.Ok -> {
                     relay.markReachable(runtimeId)
@@ -286,7 +286,7 @@ class ChatBackend(
             put("headers", buildJsonObject { put("accept", accept) })
             put("bodyEncoding", "utf8")
         }.toString()
-        val request = ApiCall.request("POST", relay.proxyUrl(runtimeId), envelope, accept = accept)
+        val request = ApiCall.request("POST", com.allternit.core.api.RuntimeProxy.url(config, runtimeId), envelope, accept = accept)
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 okHttp.newCall(request).execute().use { it.code to (it.body?.bytes() ?: ByteArray(0)) }
@@ -388,7 +388,7 @@ class ChatBackend(
             put("headers", buildJsonObject { put("accept", "text/event-stream") })
             put("bodyEncoding", "utf8")
         }.toString()
-        val request = ApiCall.request("POST", relay.proxyUrl(runtimeId), envelope, accept = "text/event-stream")
+        val request = ApiCall.request("POST", com.allternit.core.api.RuntimeProxy.url(config, runtimeId), envelope, accept = "text/event-stream")
         val client = okHttp.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
         val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { client.newCall(request).execute() }
         response.use { r ->
@@ -438,7 +438,7 @@ class ChatBackend(
             put("body", withSkill.toString())
             put("bodyEncoding", "utf8")
         }.toString()
-        val request = ApiCall.request("POST", relay.proxyUrl(runtimeId), envelope, accept = "text/event-stream")
+        val request = ApiCall.request("POST", com.allternit.core.api.RuntimeProxy.url(config, runtimeId), envelope, accept = "text/event-stream")
         return stream.stream(request)
     }
 }

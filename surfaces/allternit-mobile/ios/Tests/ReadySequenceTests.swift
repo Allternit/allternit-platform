@@ -17,6 +17,112 @@ final class ReadySequenceTests: XCTestCase {
         ReadyInbox(items: ids.map { item($0) }, counts: ReadyCounts(count: count ?? ids.count, newestSeq: newest, seenSeq: seen))
     }
 
+    private func v2Item(_ id: String, kind: String, answer: String?, extra: String = "") -> InboxItem {
+        let answerField = answer.map { ",\"readyAnswer\":\"\($0)\"" } ?? ""
+        let json = """
+        {"id":"\(id)","kind":"\(kind)","botId":"b","botName":"Gizzi","summary":"S","at":"2026-12-01T10:00:00Z",
+         "primary":{"action":"approve","label":"Send"},"actions":["approve"],"readySeq":1,"contentHash":"h-\(id)"\(answerField)\(extra)}
+        """
+        return try! JSONDecoder().decode(InboxItem.self, from: Data(json.utf8))
+    }
+
+    // MARK: Ready v2
+
+    func testV2AnswerIsReadFromReadyAnswer() throws {
+        let data = Data("""
+        {"items":[{"id":"t","kind":"thread","botId":"b","botName":"G","threadId":"th","summary":"Which?","at":"x",
+        "primary":{"action":"reply","label":"Reply"},"actions":[],"ready":true,"readySeq":2,"readyAnswer":"reply"}],
+        "ready":{"count":1,"newestSeq":2,"seenSeq":0},"kinds":["thread"]}
+        """.utf8)
+        let ready = try XCTUnwrap(try InboxClient.parseReady(data))
+        XCTAssertEqual(ready.items.first?.answerKind, .reply)
+    }
+
+    func testV1AnswerWithoutKindsKeepsTheApproveCard() throws {
+        let data = Data("""
+        {"items":[{"id":"a","kind":"ready_action","botId":"b","botName":"G","summary":"S","at":"x",
+        "primary":{"action":"approve","label":"Send"},"actions":["approve"],"readySeq":1,"readyAnswer":"reply"}],
+        "ready":{"count":1,"newestSeq":1,"seenSeq":0}}
+        """.utf8)
+        let ready = try XCTUnwrap(try InboxClient.parseReady(data))
+        XCTAssertEqual(ready.items.first?.answerKind, .approve)
+    }
+
+    func testMissingReadyShowsNothing() throws {
+        let data = Data(#"{"items":[{"id":"a","kind":"ready_action","botId":"b","botName":"G","summary":"S","at":"x","primary":{"action":"approve","label":"Send"},"actions":["approve"],"readySeq":1}]}"#.utf8)
+        XCTAssertNil(try InboxClient.parseReady(data))
+    }
+
+    func testUnknownAnswerFallsBackToOpen() {
+        XCTAssertEqual(v2Item("x", kind: "attention", answer: "later").answerKind, .open)
+        XCTAssertEqual(v2Item("x", kind: "attention", answer: nil).answerKind, .open)
+    }
+
+    func testApproveCardSendsContentHashForApproveAndDeny() async {
+        var approved: [String?] = []
+        var denied: [String?] = []
+        let model = ReadySequenceModel(
+            fetch: { ReadyInbox(items: [self.v2Item("a", kind: "email_draft", answer: "approve"), self.v2Item("b", kind: "email_draft", answer: "approve")], counts: ReadyCounts(count: 2, newestSeq: 3, seenSeq: 0)) },
+            markSeen: { _ in },
+            approve: { _, hash in approved.append(hash); return nil },
+            deny: { _, hash in denied.append(hash) }
+        )
+        await model.load()
+        await model.answer()
+        await model.denyCurrent()
+        XCTAssertEqual(approved, ["h-a"])
+        XCTAssertEqual(denied, ["h-b"])
+    }
+
+    func testReplyCardSendsToTheBotThread() async {
+        var sent: [(String, String)] = []
+        let item = v2Item("t", kind: "thread", answer: "reply", extra: ",\"threadId\":\"th-9\"")
+        let model = ReadySequenceModel(
+            fetch: { ReadyInbox(items: [item], counts: ReadyCounts(count: 1, newestSeq: 2, seenSeq: 0)) },
+            markSeen: { _ in },
+            reply: { sent.append(($0, $1)) }
+        )
+        await model.load()
+        await model.sendReply("  The blue one  ")
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?.0, "th-9")
+        XCTAssertEqual(sent.first?.1, "The blue one")
+        XCTAssertEqual(model.phase, .caught)
+    }
+
+    func testResolveCardUsesTheKernelRoute() async {
+        var resolved: [(String, Bool)] = []
+        let item = v2Item("k", kind: "kernel_approval", answer: "resolve", extra: ",\"kernel\":{\"requestId\":\"rq1\",\"actionSummary\":\"Deploy\",\"actionClass\":\"deploy\"}")
+        let model = ReadySequenceModel(
+            fetch: { ReadyInbox(items: [item], counts: ReadyCounts(count: 1, newestSeq: 2, seenSeq: 0)) },
+            markSeen: { _ in },
+            resolve: { resolved.append(($0, $1)) }
+        )
+        await model.load()
+        await model.answer()
+        XCTAssertEqual(resolved.first?.0, "rq1")
+        XCTAssertEqual(resolved.first?.1, true)
+    }
+
+    func testConflictReloadsTheCardInsteadOfFailing() async {
+        var fresh = v2Item("a", kind: "email_draft", answer: "approve")
+        var calls = 0
+        let model = ReadySequenceModel(
+            fetch: {
+                calls += 1
+                return ReadyInbox(items: [fresh], counts: ReadyCounts(count: 1, newestSeq: 4, seenSeq: 0))
+            },
+            markSeen: { _ in },
+            approve: { _, _ in throw APIError.httpError(statusCode: 409, message: "changed") }
+        )
+        await model.load()
+        fresh = v2Item("a", kind: "email_draft", answer: "approve", extra: ",\"text\":\"New text\"")
+        await model.answer()
+        XCTAssertEqual(model.phase, .feed)
+        XCTAssertEqual(model.item?.text, "New text")
+        XCTAssertEqual(calls, 2)
+    }
+
     // MARK: Show rule
 
     func testShowRuleNeedsCountAndNewerSeq() {

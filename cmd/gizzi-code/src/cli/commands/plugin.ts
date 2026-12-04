@@ -71,17 +71,71 @@ const PluginInstallCommand = cmd({
   },
 })
 
+const PluginCatalogCommand = cmd({
+  command: "catalog",
+  describe: "list the plugins in the Allternit catalog",
+  builder: (yargs) =>
+    yargs.option("json", { type: "boolean", describe: "print the list as JSON" }),
+  handler: async (args) => {
+    const { ensureCatalog, listCatalog } = await import("@/runtime/plugins/catalog")
+    await ensureCatalog()
+    const plugins = listCatalog()
+    if (args.json) {
+      UI.println(JSON.stringify(plugins.map(({ id, displayName, description, category, author, installed, counts }) => ({ id, displayName, description, category, author, installed, counts })), null, 2))
+      return
+    }
+    if (plugins.length === 0) {
+      UI.println("The Allternit catalog is empty in this build.")
+      return
+    }
+    const width = Math.max(...plugins.map((p) => p.id.length))
+    UI.println(`Allternit catalog (${plugins.length} plugins, ✓ = added):\n`)
+    for (const p of plugins) {
+      const parts = [`${p.counts.skills} skill${p.counts.skills === 1 ? "" : "s"}`]
+      if (p.counts.commands) parts.push(`${p.counts.commands} command${p.counts.commands === 1 ? "" : "s"}`)
+      if (p.counts.agents) parts.push(`${p.counts.agents} agent${p.counts.agents === 1 ? "" : "s"}`)
+      UI.println(`  ${p.installed ? "✓" : " "} ${p.id.padEnd(width)}  ${p.displayName} · ${parts.join(", ")}`)
+    }
+    UI.println("\nAdd one: gizzi plugin add <id>   Remove one: gizzi plugin remove <id>")
+  },
+})
+
+const PluginAddCommand = cmd({
+  command: "add <id>",
+  describe: "add a plugin from the Allternit catalog",
+  builder: (yargs) =>
+    yargs.positional("id", { type: "string", describe: "plugin id from `gizzi plugin catalog`", demandOption: true }),
+  handler: async (args) => {
+    const { addCatalogPlugin, findCatalogPlugin } = await import("@/runtime/plugins/catalog")
+    const id = args.id as string
+    try {
+      await addCatalogPlugin(id)
+    } catch (e) {
+      UI.error(e instanceof Error ? e.message : String(e))
+      process.exitCode = 1
+      return
+    }
+    UI.println(`Added ${findCatalogPlugin(id)?.displayName ?? id} (${id}). New sessions load it.`)
+  },
+})
+
 const PluginRemoveCommand = cmd({
   command: "remove <package>",
-  describe: "remove a plugin package",
+  describe: "remove an Allternit catalog plugin by id, or a plugin package by npm name",
   builder: (yargs) =>
     yargs.positional("package", {
       type: "string",
-      describe: "npm package name to remove",
+      describe: "catalog plugin id, or npm package name to remove",
       demandOption: true,
     }),
   handler: async (args) => {
     const pkg = args.package as string
+    const { findCatalogPlugin, removeCatalogPlugin } = await import("@/runtime/plugins/catalog")
+    if (findCatalogPlugin(pkg)) {
+      await removeCatalogPlugin(pkg)
+      UI.println(`Removed ${findCatalogPlugin(pkg)?.displayName ?? pkg} (${pkg}). Add it back with: gizzi plugin add ${pkg}`)
+      return
+    }
     const plugins = await getPluginList()
     const baseName = pkg.includes("@") ? pkg.substring(0, pkg.lastIndexOf("@")) : pkg
 
@@ -223,6 +277,8 @@ export const PluginCommand = cmd({
   describe: "manage plugins",
   builder: (yargs) =>
     yargs
+      .command(PluginCatalogCommand)
+      .command(PluginAddCommand)
       .command(PluginInstallCommand)
       .command(PluginRemoveCommand)
       .command(PluginListCommand)
@@ -230,6 +286,6 @@ export const PluginCommand = cmd({
       .command(PluginEnableCommand)
       .command(PluginDisableCommand)
       .command(PluginMigrateCommand)
-      .demandCommand(1, "specify a subcommand: install, remove, list, search, enable, disable, migrate"),
+      .demandCommand(1, "specify a subcommand: catalog, add, remove, install, list, search, enable, disable, migrate"),
   handler: () => {},
 })

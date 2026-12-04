@@ -39,6 +39,9 @@ struct CodeLaunchComposer: View {
     @State private var dictationBase = ""
     @State private var showsPairing = false
     @FocusState private var isFocused: Bool
+    /// Code mode's `/` menu: Gizzi Code's own commands (R50).
+    @ObservedObject private var gizziCommands = GizziCommandMenuState.shared
+    @State private var isRunningCommand = false
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -52,6 +55,13 @@ struct CodeLaunchComposer: View {
                 .padding(.bottom, 6)
             if contextBarRaw == CodeContextBarPosition.above.rawValue {
                 CodeContextBar(state: contextState, terminal: terminal)
+            }
+            let slashMatches = SlashMenuItem.matching(gizziCommands.items, query: text)
+            if !slashMatches.isEmpty {
+                SlashCommandMenu(title: "Gizzi Code", items: slashMatches, terminal: terminal) { command in
+                    text = command + " "
+                    isFocused = true
+                }
             }
             CodePromptEdge(strong: isFocused, terminal: terminal, isRunning: isRunning, usage: lastRunUsage,
                            context: contextState,
@@ -166,6 +176,15 @@ struct CodeLaunchComposer: View {
             await contextState.load(sessionId: sessionId)
         }
         .sheet(isPresented: $showsPairing) { RuntimePairingView() }
+        .onChange(of: text) { _, value in
+            if value.hasPrefix("/") { gizziCommands.loadIfNeeded() }
+        }
+        .alert("Couldn't run the command", isPresented: Binding(get: { gizziCommands.runError != nil },
+                                                               set: { if !$0 { gizziCommands.runError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(gizziCommands.runError ?? "")
+        }
         .sheet(isPresented: $contextState.showsUsage) {
             NavigationStack {
                 List {
@@ -190,8 +209,28 @@ struct CodeLaunchComposer: View {
 
     private func send() {
         let value = trimmed
-        guard !value.isEmpty, !isRunning else { return }
+        guard !value.isEmpty, !isRunning, !isRunningCommand else { return }
         dictation.stop()
+        // "/init", "/review src/" …: a listed Gizzi Code command runs through
+        // the runtime's command route in this session's Gizzi session; a
+        // session with none (or any other text) sends as a normal message.
+        if let slash = gizziCommands.parse(value), let sessionId {
+            text = ""
+            isRunningCommand = true
+            let model = ModelStore.shared.selectedModelId.flatMap { $0.contains("/") ? $0 : nil }
+            Task { @MainActor in
+                defer { isRunningCommand = false }
+                do {
+                    let ran = try await gizziCommands.source.run(appSessionId: sessionId, command: slash.command,
+                                                                 arguments: slash.arguments, model: model)
+                    if ran { Haptics.light() } else { onSend(value) }
+                } catch {
+                    text = value
+                    gizziCommands.runError = FriendlyErrorMessage.from(error.localizedDescription)
+                }
+            }
+            return
+        }
         text = ""
         onSend(value)
     }
@@ -730,7 +769,8 @@ enum CodeWorktree {
 /// The environment picker (CodeWorkspaceBar's Environment dropdown, a
 /// bottom sheet on the phone): This computer, the cloud runtimes it can run
 /// on, and "Pair or configure runtime…".
-private struct CodeEnvironmentSheet: View {
+/// Also opened from the session title menu's "Edit environment".
+struct CodeEnvironmentSheet: View {
     let onPair: () -> Void
     @StateObject private var environmentStore = EnvironmentStore.shared
     @ObservedObject private var relay = RuntimeRelayStore.shared
@@ -978,5 +1018,225 @@ enum CodeComputerName {
         if label.contains("linux") { return "Linux" }
         let first = full.split(separator: " ").first.map(String.init) ?? full
         return String(first.prefix(10))
+    }
+}
+
+// MARK: - Column
+
+/// The Code composer's column (web `COMPOSER_WIDTH`, R48): the terminal
+/// screen and its agent composer sit centred in it, on the same gutter.
+enum CodeColumn {
+    static let maxWidth: CGFloat = 600
+    static let gutter: CGFloat = 10
+}
+
+// MARK: - Slash commands (R50)
+
+/// One `/` menu row: what picking it types, and what it does.
+struct SlashMenuItem: Identifiable, Equatable, Sendable {
+    let command: String
+    let label: String
+    var id: String { command }
+
+    /// Rows whose command starts with `query` while the text is still one
+    /// `/word` (no space yet); nothing otherwise.
+    static func matching(_ items: [SlashMenuItem], query: String) -> [SlashMenuItem] {
+        guard query.hasPrefix("/"), !query.contains(where: \.isWhitespace) else { return [] }
+        let q = query.lowercased()
+        return items.filter { $0.command.lowercased().hasPrefix(q) }
+    }
+}
+
+/// The `/` commands of the coding CLI running in a Code terminal, keyed by
+/// the agent name AgentFrameParser reads off the screen
+/// (allternit-ai `lib/terminal/agent-slash-commands.ts`). A plain shell or a
+/// CLI with no list gets none, so paths like `/usr/bin` type freely.
+enum AgentSlashCommands {
+    private static func c(_ command: String, _ label: String) -> SlashMenuItem {
+        SlashMenuItem(command: "/\(command)", label: label)
+    }
+
+    static let claudeCode: [SlashMenuItem] = [
+        c("clear", "Clear the conversation"), c("compact", "Compact the conversation"),
+        c("context", "Show context usage"), c("model", "Pick the model"),
+        c("resume", "Resume a conversation"), c("rewind", "Rewind to an earlier point"),
+        c("review", "Review a pull request"), c("init", "Write a CLAUDE.md for this project"),
+        c("memory", "Edit memory files"), c("agents", "Manage subagents"),
+        c("mcp", "Manage MCP servers"), c("hooks", "Manage hooks"),
+        c("permissions", "Allow and deny tools"), c("add-dir", "Add a working folder"),
+        c("config", "Open settings"), c("status", "Version, model, account"),
+        c("cost", "Token cost of this session"), c("usage", "Plan usage"),
+        c("export", "Export the conversation"), c("doctor", "Check the install"),
+        c("help", "Help"), c("login", "Sign in"), c("logout", "Sign out"), c("exit", "Quit"),
+    ]
+
+    static let codex: [SlashMenuItem] = [
+        c("model", "Pick the model and effort"), c("approvals", "What Codex may do without asking"),
+        c("new", "Start a new chat"), c("compact", "Summarize the chat"),
+        c("review", "Review the current changes"), c("diff", "Show the git diff"),
+        c("mention", "Mention a file"), c("init", "Write an AGENTS.md"),
+        c("status", "Session settings and usage"), c("mcp", "List MCP tools"),
+        c("logout", "Sign out"), c("quit", "Quit"),
+    ]
+
+    /// Gizzi Code's TUI commands, the ones people reach for first.
+    static let gizziCode: [SlashMenuItem] = [
+        c("clear", "Clear the conversation"), c("compact", "Compact the conversation"),
+        c("context", "Show context usage"), c("model", "Pick the model"),
+        c("effort", "Thinking effort"), c("fast", "Fast mode"), c("plan", "Plan mode"),
+        c("resume", "Resume a session"), c("sessions", "Sessions"), c("fork", "Fork this session"),
+        c("rename", "Rename this session"), c("rewind", "Rewind to an earlier point"),
+        c("review", "Review recent changes"), c("init", "Initialize this project"),
+        c("diff", "Show the diff"), c("commit", "Commit"), c("memory", "Memory"),
+        c("agents", "Agents"), c("bots", "Bots"), c("mcp", "MCP servers"), c("skills", "Skills"),
+        c("hooks", "Hooks"), c("permissions", "Permissions"), c("add-dir", "Add a working folder"),
+        c("share", "Share this session"), c("remote", "Remote control"), c("config", "Settings"),
+        c("theme", "Theme"), c("status", "Status"), c("cost", "Cost"), c("usage", "Usage"),
+        c("export", "Export"), c("doctor", "Check the install"), c("help", "Help"),
+        c("login", "Sign in"), c("logout", "Sign out"), c("exit", "Quit"),
+    ]
+
+    /// The running CLI's commands; empty for a plain shell or an unknown CLI.
+    static func list(for agent: String?) -> [SlashMenuItem] {
+        switch agent {
+        case "Claude Code": return claudeCode
+        case "Codex": return codex
+        case "Gizzi": return gizziCode
+        default: return []
+        }
+    }
+}
+
+/// Gizzi Code's own `/` commands for Code (non-terminal) mode, behind a
+/// small protocol so the composer does not care where they come from.
+protocol GizziCommandSource: Sendable {
+    /// The runtime's commands (`GET /v1/command/list`, `[{name, description}]`).
+    func list() async throws -> [SlashMenuItem]
+    /// Runs `/command arguments` in the app session's Gizzi session. Returns
+    /// false when this session has no Gizzi session to run it in (the caller
+    /// then sends the text as a normal message).
+    func run(appSessionId: String, command: String, arguments: String, model: String?) async throws -> Bool
+}
+
+/// The paired computer's Gizzi runtime, reached the same way as the
+/// permission queue and the session diff (`InstanceConnection`: explicit
+/// URL → mesh → the relay). The Gizzi session id comes from the app
+/// session's `metadata.gizziSessionId` (allternit-api agent-sessions).
+struct GizziRuntimeCommands: GizziCommandSource {
+    private struct Row: Decodable { let name: String; let description: String? }
+    private struct Body: Encodable { let command: String; let arguments: String; let model: String? }
+    private struct SessionList: Decodable {
+        struct Item: Decodable {
+            struct Meta: Decodable { let gizziSessionId: String? }
+            let id: String
+            let metadata: Meta?
+        }
+        let sessions: [Item]
+    }
+
+    func list() async throws -> [SlashMenuItem] {
+        let client = try await InstanceConnection.gizziClient(for: AppConfig.gizziCodeBaseURL)
+        let rows: [Row] = try await client.get(path: "v1/command/list")
+        return rows.map { SlashMenuItem(command: "/\($0.name)", label: $0.description ?? "") }
+    }
+
+    func run(appSessionId: String, command: String, arguments: String, model: String?) async throws -> Bool {
+        let list: SessionList = try await APIClient.shared.get(path: "agent-sessions")
+        guard let gizziId = list.sessions.first(where: { $0.id == appSessionId })?.metadata?.gizziSessionId,
+              !gizziId.isEmpty else { return false }
+        let escaped = gizziId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? gizziId
+        let client = try await InstanceConnection.gizziClient(for: AppConfig.gizziCodeBaseURL)
+        try await client.post(path: "v1/session/\(escaped)/command",
+                              body: Body(command: command, arguments: arguments, model: model))
+        return true
+    }
+}
+
+/// Code mode's "Gizzi Code" group: read once per launch and kept; a runtime
+/// that can't be reached gives none (no group rather than dead commands).
+@MainActor
+final class GizziCommandMenuState: ObservableObject {
+    static let shared = GizziCommandMenuState()
+    @Published private(set) var items: [SlashMenuItem] = []
+    @Published var runError: String? = nil
+    let source: GizziCommandSource
+    private var loaded = false
+
+    init(source: GizziCommandSource = GizziRuntimeCommands()) { self.source = source }
+
+    func loadIfNeeded() {
+        guard !loaded else { return }
+        loaded = true
+        Task {
+            if let list = try? await source.list() { items = list } else { loaded = false }
+        }
+    }
+
+    /// `"/name args"` when `name` is a listed command.
+    func parse(_ text: String) -> (command: String, arguments: String)? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.hasPrefix("/") else { return nil }
+        let body = value.dropFirst()
+        let name = String(body.prefix { !$0.isWhitespace })
+        guard !name.isEmpty, items.contains(where: { $0.command == "/\(name)" }) else { return nil }
+        let args = body.dropFirst(name.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (name, args)
+    }
+}
+
+/// The `/` list over a Code prompt: a titled group of `/command — what it
+/// does` rows; picking one types it.
+struct SlashCommandMenu: View {
+    let title: String
+    let items: [SlashMenuItem]
+    var terminal: Bool = false
+    let onPick: (String) -> Void
+
+    private static let rowHeight: CGFloat = 44
+
+    var body: some View {
+        let ink = CodeInk(terminal: terminal)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(ink.tertiary)
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(items) { item in
+                        Button { Haptics.selection(); onPick(item.command) } label: {
+                            HStack(spacing: 10) {
+                                Text(item.command)
+                                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(ink.primary)
+                                    .lineLimit(1)
+                                Text(item.label)
+                                    .font(.system(size: 13))
+                                    .foregroundColor(ink.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: Self.rowHeight)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.label.isEmpty ? item.command : "\(item.command), \(item.label)")
+                        .accessibilityHint("Types the command")
+                    }
+                }
+            }
+            .frame(height: min(CGFloat(items.count) * Self.rowHeight, Self.rowHeight * 5))
+        }
+        .background(terminal ? TerminalPalette.strip : Color("BgPrimary"),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ink.border, lineWidth: 1))
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(title) commands")
     }
 }

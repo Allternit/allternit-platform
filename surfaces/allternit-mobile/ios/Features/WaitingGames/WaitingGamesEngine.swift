@@ -1100,8 +1100,9 @@ private final class MemoryGame: WaitingGame {
                 c.draw(Text(FACES[k.f].0).font(.system(size: (L.ch * 0.24).rounded(), weight: .semibold, design: .monospaced))
                     .foregroundColor(Ink.color(FACES[k.f].1)), at: .zero, anchor: .center)
             } else {
-                c.draw(Text("A://").font(.system(size: (L.ch * 0.16).rounded(), weight: .semibold, design: .monospaced))
-                    .foregroundColor(Ink.color("#8b7bb0")), at: .zero, anchor: .center)
+                // The card back: the pixel A:// mark, never typed letters.
+                c.draw(Image(uiImage: AProtocolMark.image(height: (L.ch * 0.12).rounded(), ink: UIColor(Ink.color("#8b7bb0")))),
+                       at: .zero, anchor: .center)
             }
         }
     }

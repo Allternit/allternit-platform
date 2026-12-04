@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// "Show" chips on the Artifacts page: Everything, Apps, Plans, Shared
+/// "Show" chips on the Artifacts page: Everything, Apps, Plans, Pages, Shared
 /// (web src/views/library/parts/ShowChips.tsx; look R2-C-phone.png).
 /// One radio-style group; replaces the owner part of the filter popover.
 enum ArtifactShowChip: String, CaseIterable, Identifiable {
-    case all, apps, plans, shared
+    case all, apps, plans, pages, shared
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum ArtifactShowChip: String, CaseIterable, Identifiable {
         case .all: return "Everything"
         case .apps: return "Apps"
         case .plans: return "Plans"
+        case .pages: return "Pages"
         case .shared: return "Shared"
         }
     }
