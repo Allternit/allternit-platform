@@ -944,6 +944,50 @@ async fn a_budget_stop_pauses_the_stored_watch_and_resume_clears_it() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
+#[test]
+fn a_placed_server_honors_ask_only_when_it_says_so() {
+    assert!(placed_honors_ask(&Ok(json!({ "eventTurnAsk": true }))));
+    assert!(!placed_honors_ask(&Ok(json!({ "eventTurnAsk": false }))));
+    assert!(!placed_honors_ask(&Ok(json!({}))));
+    assert!(!placed_honors_ask(&Err("Server refused (404 Not Found): ".into())));
+}
+
+/// One-shot HTTP server that answers every request with `status` and `body`.
+async fn fake_placed_server(status: &'static str, body: &'static str) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await;
+            let reply = format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            let _ = sock.write_all(reply.as_bytes()).await;
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_placed_chat_wakes_only_on_a_server_that_advertises_ask() {
+    let fx = fixture().await;
+    let current = fake_placed_server("200 OK", r#"{"eventTurnAsk":true}"#).await;
+    let older = fake_placed_server("404 Not Found", r#"{"error":"not found"}"#).await;
+    {
+        let c = fx.state.db.connect().unwrap();
+        for (id, url) in [("tgt-new", &current), ("tgt-old", &older)] {
+            c.execute("INSERT INTO remote_backend_targets (id, user_id, name, status, gateway_url) VALUES (?1, ?2, 'Server', 'ready', ?3)", params![id, OWNER, url]).unwrap();
+        }
+    }
+    crate::placement::record(&fx.state.db, "ses_new", "tgt-new");
+    crate::placement::record(&fx.state.db, "ses_old", "tgt-old");
+    for ses in ["ses_new", "ses_old"] {
+        fx.state.db.set_session_metadata(ses, &json!({ "isBot": true, "agentId": "bot-a" })).unwrap();
+    }
+    assert_eq!(cannot_ask(&fx.state, OWNER, "bot-a", "ses_new").await, None);
+    assert_eq!(cannot_ask(&fx.state, OWNER, "bot-a", "ses_old").await, Some(CANNOT_ASK_PLACED));
+}
+
 #[tokio::test]
 async fn a_chat_on_another_computer_is_not_woken_without_ask() {
     let _events = owner_events_lock();
