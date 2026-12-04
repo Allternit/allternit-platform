@@ -706,6 +706,8 @@ async fn main() {
     // Adopt projects and bots made with no computer (inert until paired).
     allternit_api::account_sync::spawn(state.db.clone());
     allternit_api::computer_idle::spawn_idle_sweeper(state.clone(), shutdown_tx.subscribe());
+    // Agents wall: a run with no call for 120 s (the lease TTL) ends as done.
+    allternit_api::computer_agents::spawn_idle_sweeper(state.clone(), shutdown_tx.subscribe());
 
     // BYOK credential revalidation sweep (P1.7): re-probe every active
     // user/org route credential against its provider on an interval and mark
@@ -1250,6 +1252,8 @@ async fn main() {
         .merge(agent_cloud_router())
         .merge(allternit_api::computer_routes::router())
         .merge(allternit_api::computer_toolset::router())
+        // The Agents wall: /computer-agents list, frame, steps, end, SSE.
+        .merge(allternit_api::computer_agents::router())
         .merge(allternit_api::factory_peer_proxy::router())
         .merge(allternit_api::computer_groups::router())
         .merge(allternit_api::computer_ws::computer_api_router())
@@ -1367,6 +1371,11 @@ async fn main() {
         .nest(
             "/ws/computers",
             allternit_api::computer_ws::computer_ws_router(),
+        )
+        // The Agents wall's owner-wide event socket (purpose "agents" token).
+        .nest(
+            "/ws/computer-agents",
+            allternit_api::computer_agents::ws_router(),
         )
         // Phones 2.0: the desktop-attached phone-link session socket. Behind
         // the auth middleware like /ws/computers/* — the Desktop's

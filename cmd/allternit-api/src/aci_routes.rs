@@ -396,9 +396,12 @@ fn buffer_mark_done(run_id: &str) {
 }
 
 /// Drain one ACU SSE response into the per-run buffer (runs detached).
-async fn drain_acu_events(run_id: String, resp: reqwest::Response) {
+/// Returns the `data` of the run's `done` frame (ACU `run.ended`), or `None`
+/// when the stream ended without one.
+async fn drain_acu_events(run_id: String, resp: reqwest::Response) -> Option<serde_json::Value> {
     let mut byte_stream = resp.bytes_stream();
     let mut buf = String::new();
+    let mut ended: Option<serde_json::Value> = None;
     while let Some(chunk) = byte_stream.next().await {
         let bytes = match chunk {
             Ok(b) => b,
@@ -428,6 +431,9 @@ async fn drain_acu_events(run_id: String, resp: reqwest::Response) {
                 Some(mapped) => {
                     let done =
                         mapped.get("type").and_then(|t| t.as_str()) == Some("done");
+                    if done {
+                        ended = Some(mapped.get("data").cloned().unwrap_or(serde_json::Value::Null));
+                    }
                     buffer_push(&run_id, mapped, done);
                 }
                 None => warn!("aci run {}: unparseable frame skipped", run_id),
@@ -435,6 +441,19 @@ async fn drain_acu_events(run_id: String, resp: reqwest::Response) {
         }
     }
     buffer_mark_done(&run_id);
+    ended
+}
+
+/// The Agents wall status of a finished ACU run (`computer_agents`): from the
+/// `run.ended` data's `status`, else failed (the stream broke off).
+fn acu_end_status(ended: Option<&serde_json::Value>) -> (&'static str, Option<String>) {
+    let Some(data) = ended else { return ("failed", Some("stream_ended".into())) };
+    let status = data.get("status").and_then(|s| s.as_str()).unwrap_or("completed").to_ascii_lowercase();
+    match status.as_str() {
+        "completed" | "complete" | "succeeded" | "success" | "done" => ("done", None),
+        "cancelled" | "canceled" | "stopped" => ("stopped", Some("cancelled".into())),
+        other => ("failed", Some(other.chars().take(80).collect())),
+    }
 }
 
 /// True when the owner gave a live one-task grant on this bot thread covering
@@ -901,12 +920,27 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
         let model = crate::phone_replay::brain(&state.db, body.bot_id.as_deref(), body.model.as_deref());
         buffer_create(&run_id);
         PHONE_WEB_RUNS.lock().map(|mut m| m.insert(run_id.clone(), false)).ok();
+        crate::computer_agents::on_run_started(
+            &state.db,
+            crate::computer_agents::NewRun {
+                run_id: run_id.clone(),
+                owner: user.user_id.clone(),
+                target: "phone".into(),
+                computer_name: Some("iPhone".into()),
+                bot_id: body.bot_id.clone(),
+                thread_id: body.thread_id.clone(),
+                step: Some(decision.sanitized_goal.clone()),
+                ..Default::default()
+            },
+        )
+        .await;
         let (id, goal, db) = (run_id.clone(), decision.sanitized_goal.clone(), state.db.clone());
         // The signed-in caller owns the run: its approval holds ask them.
         let (data_dir, ctx) = (
             state.data_dir.clone(),
             crate::phone_guard::TaskCtx { owner: user.user_id.clone(), bot_id: body.bot_id.clone(), source: "api".into(), ..Default::default() },
         );
+        let ctx_owner = user.user_id.clone();
         tokio::spawn(async move {
             let push_id = id.clone();
             let cancel_id = id.clone();
@@ -924,6 +958,12 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
             )
             .await;
             crate::phone_runs::record_run_completed(&db, &report, "aci");
+            let (wall_status, wall_reason) = match report["status"].as_str() {
+                Some("done") => ("done", None),
+                Some("cancelled") => ("stopped", Some("cancelled")),
+                _ => ("failed", report["status"].as_str()),
+            };
+            crate::computer_agents::on_run_ended(&db, &ctx_owner, &id, wall_status, wall_reason).await;
             let status = match report["status"].as_str() {
                 Some("done") => "Done",
                 Some("cancelled") => "Idle",
@@ -997,7 +1037,41 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
     // A browser run's first toolset call on this device (macOS) opens its
     // own Safari window (computer_safari_window).
     crate::computer_safari_window::mark_browser_run(&run_id);
-    tokio::spawn(drain_acu_events(run_id.clone(), resp));
+    // The Agents wall row; the engine's toolset calls (same run id) count
+    // its steps and fill in the computer.
+    // No computer named: the engine drives this device's browser.
+    let (computer_id, computer_name, target) = match body.computer_id.as_deref() {
+        Some(cid) => match crate::computer_routes::fetch_computer(&state, &user, cid).await {
+            Ok(Some(c)) => {
+                let target = if crate::computer_routes::is_this_device(&c) { "this_device" } else { "cloud" };
+                (Some(c.id), Some(c.name), target)
+            }
+            _ => (None, None, "browser"),
+        },
+        None => (None, None, "browser"),
+    };
+    crate::computer_agents::on_run_started(
+        &state.db,
+        crate::computer_agents::NewRun {
+            run_id: run_id.clone(),
+            owner: user.user_id.clone(),
+            target: target.into(),
+            computer_id,
+            computer_name,
+            bot_id: body.bot_id.clone(),
+            thread_id: body.thread_id.clone(),
+            step: Some(decision.sanitized_goal.clone()),
+        },
+    )
+    .await;
+    {
+        let (id, owner, db) = (run_id.clone(), user.user_id.clone(), state.db.clone());
+        tokio::spawn(async move {
+            let ended = drain_acu_events(id.clone(), resp).await;
+            let (status, reason) = acu_end_status(ended.as_ref());
+            crate::computer_agents::on_run_ended(&db, &owner, &id, status, reason.as_deref()).await;
+        });
+    }
 
     (
         StatusCode::OK,

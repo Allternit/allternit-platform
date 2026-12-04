@@ -735,6 +735,167 @@ paths:
             application/json:
               schema: { type: object, x-kotlin-raw: true }
         default: { $ref: "#/components/responses/Error" }
+  /computer-agents:
+    get:
+      operationId: listComputerAgents
+      summary: Every computer-use agent run of the caller (the Agents wall), live first
+      description: |
+        One row per run (`computer_agent_runs`), written by the server at the
+        toolset choke point (every executed step of a call that names a
+        `run_id`) and by `POST /api/aci/run` / `POST /computers/{id}/runs`.
+        A live run with no call for 120 s ends as `done` with
+        `stop_reason: "idle"`; a run waiting on the person ends after 1 h.
+        Owner-scoped: another owner's runs never appear. `breaker` is
+        `{state: "closed", scopes: [], reason: null, since: null, settings: null}`
+        until the breaker routes ship. `counts` follow the same filters as
+        `agents` (not the `status` scope).
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs list_h
+      tags: [Computers]
+      parameters:
+        - { name: status, in: query, required: false, schema: { type: string, enum: [active, recent, all], default: recent }, description: "active = working / needs_you / paused; recent = live plus ended in the last 24 h; all = every stored run (at most 200)." }
+        - { name: session_id, in: query, required: false, schema: { type: string }, description: "Only runs linked to this chat session (this chat's agents)." }
+        - { name: bot_id, in: query, required: false, schema: { type: string } }
+        - { name: computer_id, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: The runs, the breaker and the counts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComputerAgentList" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/events:
+    get:
+      operationId: streamComputerAgentEvents
+      summary: Owner-wide agent events (SSE), the fan-in every Agents wall reads
+      description: |
+        One JSON object per `data:` line, shaped `ComputerAgentEvent`
+        (`{type, ts, data}`); the SSE `event:` name is the same `type`.
+        Only the caller's own runs. Types:
+        - `agent.upserted` `{agent: ComputerAgent}`: a run appeared, came back from idle, or its status changed.
+        - `agent.step`: `ComputerAgentStepEventData`, one per executed step.
+        - `agent.ended` `{run_id, status, stop_reason, agent}`.
+        Clients ignore types they don't know (`breaker.changed` and
+        `computer.subtask` join this stream later). The same frames go out on
+        `/ws/computer-agents/events?token=` (token from
+        `POST /computer-agents/ws-token`), which also sends `{type: "ping"}`
+        every 25 s.
+      x-base: api
+      x-stream: sse
+      x-handler: cmd/allternit-api/src/computer_agents.rs events_sse_h
+      tags: [Computers]
+      responses:
+        "200":
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/ComputerAgentEvent" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/ws-token:
+    post:
+      operationId: issueComputerAgentsWsToken
+      summary: A 5-minute token (purpose "agents") for /ws/computer-agents/events?token=
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_ws.rs issue_agents_ws_token
+      tags: [Computers]
+      responses:
+        "200":
+          description: The token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expires_in]
+                properties:
+                  token: { type: string }
+                  expires_in: { type: integer, description: Seconds. }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/{run_id}/frame:
+    get:
+      operationId: getComputerAgentFrame
+      summary: The run's newest redacted step snapshot (PNG), the tile frame
+      description: |
+        The newest `computer_history` snapshot of the run (always redacted),
+        at most `w` px on its long side. 404 `run_not_found` for another
+        owner's run or an unknown id, 404 `no_frame` before the first
+        snapshot. Refresh on `agent.step` when `frame_step_id` changes.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs frame_h
+      tags: [Computers]
+      parameters:
+        - { name: run_id, in: path, required: true, schema: { type: string } }
+        - { name: w, in: query, required: false, schema: { type: integer, minimum: 64, maximum: 1280, default: 480 } }
+      responses:
+        "200":
+          description: The frame.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/{run_id}/steps:
+    get:
+      operationId: getComputerAgentSteps
+      summary: The run's history steps, oldest first (Replay)
+      description: |
+        Each step has a 192 px `thumbnail` data URL when it has a snapshot; the
+        full frame is `GET /computers/{computer_id}/history/{id}/snapshot`.
+        30-day / 500-step retention per computer. 404 for another owner's run.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs steps_h
+      tags: [Computers]
+      parameters:
+        - { name: run_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The steps.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, computer_id, steps]
+                properties:
+                  run_id: { type: string }
+                  computer_id: { type: [string, "null"] }
+                  steps: { type: array, items: { $ref: "#/components/schemas/ComputerHistoryStep" } }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/{run_id}/end:
+    post:
+      operationId: endComputerAgent
+      summary: The driving client marks its run finished (done or failed)
+      description: |
+        Sends `agent.ended`. Ending a run that already ended answers its row as
+        it is. Stopping a run is `POST /computer-agents/{run_id}/stop` (not this
+        route). 404 for another owner's run; 400 `invalid_status`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs end_h
+      tags: [Computers]
+      parameters:
+        - { name: run_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [done, failed], default: done }
+                reason: { type: string, description: Shown as stop_reason (at most 200 chars). }
+      responses:
+        "200":
+          description: The run after the call.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, status, agent]
+                properties:
+                  run_id: { type: string }
+                  status: { type: string }
+                  agent: { $ref: "#/components/schemas/ComputerAgent" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /api/aci/run:
     post:
       operationId: startAciRun
@@ -1892,6 +2053,87 @@ components:
         actor: { type: [object, "null"], x-kotlin-raw: true, description: "`{agent_id, name}` for the cursor badge." }
         step: { type: [string, "null"] }
         rerun_of: { type: [string, "null"], description: "The run this run re-runs, when the client started it with `rerun_of`." }
+    ComputerAgent:
+      type: object
+      description: |
+        One computer-use run (computer_agents.rs `AgentRun`). `session_id`,
+        `thread_id` and `project_id` are display links the server checked
+        against the caller's own rows. Times are RFC 3339 UTC with ms.
+      required: [run_id, target, status, step_count, started_at, updated_at]
+      properties:
+        run_id: { type: string }
+        computer_id: { type: [string, "null"] }
+        computer_name: { type: [string, "null"] }
+        target: { type: string, enum: [this_device, cloud, sandbox, browser, phone] }
+        bot_id: { type: [string, "null"] }
+        agent_name: { type: [string, "null"] }
+        session_id: { type: [string, "null"] }
+        thread_id: { type: [string, "null"] }
+        project_id: { type: [string, "null"] }
+        parent_run_id: { type: [string, "null"] }
+        app: { type: [string, "null"], description: "The app or site of the latest step (display only)." }
+        status: { type: string, enum: [working, needs_you, paused, stopped, done, failed] }
+        stop_reason: { type: [string, "null"], description: "`idle` for a run ended by the 120 s sweep." }
+        step_count: { type: integer }
+        step: { type: [string, "null"], description: "The latest step's few words (masked), or the run's goal before its first step." }
+        frame_step_id: { type: [string, "null"], description: "The newest history step with a snapshot; a change means a new frame." }
+        started_at: { type: string }
+        updated_at: { type: string }
+        ended_at: { type: [string, "null"] }
+    ComputerAgentList:
+      type: object
+      required: [agents, breaker, counts]
+      properties:
+        agents: { type: array, items: { $ref: "#/components/schemas/ComputerAgent" } }
+        breaker:
+          type: object
+          x-kotlin-raw: true
+          description: "`{state: closed|paused|tripped, scopes[], reason, since, settings}`; closed placeholder until the breaker ships."
+        counts:
+          type: object
+          required: [active, working, needs_you, paused, ended_recent]
+          properties:
+            active: { type: integer }
+            working: { type: integer }
+            needs_you: { type: integer }
+            paused: { type: integer }
+            ended_recent: { type: integer, description: Ended in the last 24 h. }
+    ComputerAgentEvent:
+      type: object
+      description: One owner-wide agent event. `data` depends on `type`.
+      required: [type, ts, data]
+      properties:
+        type: { type: string, description: "agent.upserted | agent.step | agent.ended (more later; ignore unknown types)" }
+        ts: { type: string }
+        data: { type: object, x-kotlin-raw: true }
+    ComputerAgentStepEventData:
+      type: object
+      description: computer_agents.rs `on_step`. Apply to the row with the same run_id.
+      required: [run_id, step_count, member, ok, at]
+      properties:
+        run_id: { type: string }
+        step_count: { type: integer }
+        step: { type: [string, "null"] }
+        member: { type: string }
+        ok: { type: boolean }
+        x: { type: [integer, "null"] }
+        y: { type: [integer, "null"] }
+        screen_w: { type: [integer, "null"] }
+        screen_h: { type: [integer, "null"] }
+        frame_step_id: { type: [string, "null"] }
+        at: { type: string, description: The row's new updated_at. }
+    ComputerHistoryStep:
+      type: object
+      description: computer_history.rs `Step`.
+      required: [id, run_id, at, label, ok, snapshot]
+      properties:
+        id: { type: string }
+        run_id: { type: string }
+        at: { type: string }
+        label: { type: string }
+        ok: { type: boolean }
+        thumbnail: { type: [string, "null"], description: 192 px PNG data URL. }
+        snapshot: { type: boolean, description: A full frame exists. }
     CredentialRef:
       type: object
       description: A vault credential named for an approval. Never carries the value.
