@@ -18,6 +18,12 @@ import Foundation
 enum DeepLink: Equatable, Sendable {
     /// A chat session (`?session=<id>`).
     case session(String)
+    /// A gift-email link, `?allternit_template=<id>[,<id>]`: the bot template
+    /// set up and ready to start. Unknown ids open the bots gallery.
+    case template([String])
+    /// A gift-email link, `?allternit_connect=<connector_id>`: that connector's
+    /// connect step.
+    case connect(String)
     /// A bot's page (`/b/<botId>`).
     case bot(String)
     /// A bot thread (push `allternit_thread`).
@@ -137,6 +143,16 @@ enum DeepLink: Equatable, Sendable {
         }
         if let room = query["allternit_call"] {
             return .call(room: room, from: query["from"] ?? "", threadId: query["thread"] ?? "", botId: query["bot"] ?? "")
+        }
+        if let raw = query["allternit_template"] {
+            let ids = raw.split(separator: ",").compactMap { part -> String? in
+                let id = part.trimmingCharacters(in: .whitespaces).lowercased()
+                return id.isEmpty ? nil : id
+            }
+            if !ids.isEmpty { return .template(ids) }
+        }
+        if let connector = query["allternit_connect"] {
+            return .connect(connector.lowercased())
         }
         if let provider = query["allternit_channel"] {
             return .channel(provider)
@@ -310,6 +326,20 @@ final class DeepLinkRouter: ObservableObject {
         pending = link
     }
 
+    /// Template ids from an `allternit_template` link, waiting for the bots
+    /// launchpad to open the first one it knows (it takes them on appear).
+    private(set) var pendingTemplateIds: [String] = []
+
+    func setPendingTemplates(_ ids: [String]) {
+        pendingTemplateIds = ids
+        NotificationCenter.default.post(name: .openBotTemplateLink, object: nil)
+    }
+
+    func takePendingTemplates() -> [String] {
+        defer { pendingTemplateIds = [] }
+        return pendingTemplateIds
+    }
+
     /// Text a `botChat` link puts in the next bot composer that appears.
     /// Never sent by itself.
     private(set) var composerPrefill: String?
@@ -339,4 +369,9 @@ final class DeepLinkRouter: ObservableObject {
         defer { pending = nil }
         return pending
     }
+}
+
+extension Notification.Name {
+    /// A gift-email template link is waiting in `DeepLinkRouter.pendingTemplateIds`.
+    static let openBotTemplateLink = Notification.Name("com.allternit.openBotTemplateLink")
 }

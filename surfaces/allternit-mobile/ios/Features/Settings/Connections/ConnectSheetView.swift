@@ -383,6 +383,11 @@ private struct ConnLoginStep: View {
         }
         // Closing the sheet before the sign-in ends: drop "Connecting…" and
         // show the server's real state.
+        .onChange(of: phase) { _, next in
+            if next == .done { ProductActivity.track("connector.connected", ["connector_id": id]) }
+            if case .failed = next { ProductActivity.track("connector.failed", ["connector_id": id, "error_code": "connect_failed"]) }
+            if next == .expired { ProductActivity.track("connector.failed", ["connector_id": id, "error_code": "expired"]) }
+        }
         .onDisappear {
             if phase != .done {
                 store.setConnecting(id, false)

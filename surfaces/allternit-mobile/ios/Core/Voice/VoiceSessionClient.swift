@@ -62,6 +62,7 @@ final class VoiceSessionClient {
     func start(options: VoiceSessionOptions) async throws {
         self.options = options
         ending = false
+        ProductActivity.track("voice.session", ["count": 1])
         emit(.state(.connecting))
         do {
             let ready = try await connectAndHandshake()

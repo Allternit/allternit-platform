@@ -288,6 +288,7 @@ final class StorePurchaseManager: ObservableObject {
             notice = .signedOut
             return
         }
+        ProductActivity.track("checkout.started", ["plan_id": item.id])
         guard let product = products[item.productId] else {
             notice = .storeUnavailable
             return

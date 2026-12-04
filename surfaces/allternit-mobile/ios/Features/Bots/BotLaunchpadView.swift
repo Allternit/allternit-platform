@@ -121,6 +121,10 @@ struct BotLaunchpadView: View {
             }
         }
         .refreshable { await refresh() }
+        // A gift-email template link: open the first template we know, else
+        // the gallery (unknown ids).
+        .onAppear { openLinkedTemplate() }
+        .onReceive(NotificationCenter.default.publisher(for: .openBotTemplateLink)) { _ in openLinkedTemplate() }
         .task {
             await refresh()
             // The web refreshes threads + projects every 20 s while the hub is up.
@@ -359,6 +363,16 @@ struct BotLaunchpadView: View {
         guard !library.noComputer,
               let rows = try? await AutomationClient.shared.listRoutines(recentRuns: 0) else { return }
         routines = rows.filter { $0.isEnabled && $0.agentId != nil }
+    }
+
+    private func openLinkedTemplate() {
+        let ids = DeepLinkRouter.shared.takePendingTemplates()
+        guard !ids.isEmpty else { return }
+        if let t = ids.compactMap({ MeetBotCatalog.shared.template($0) }).first {
+            pendingBotTemplate = .bundled(t)
+        } else {
+            store.templatesGalleryOpen = true
+        }
     }
 
     /// A bot template from the gallery: create it (or save it to the account
@@ -713,6 +727,7 @@ struct BotLaunchpadView: View {
         Task {
             do {
                 let id = try await MeetTemplateCreate.create(template, makeMain: false)
+                ProductActivity.track("bot.created", ["template_id": template.id])
                 hub.fetchAgentsIfNeeded(force: true)
                 await refresh()
                 store.pendingOpenBotId = id
@@ -775,6 +790,7 @@ struct BotLaunchpadView: View {
         Task {
             do {
                 let agent = try await hub.createFromTemplate(templateId: template.id)
+                ProductActivity.track("bot.created", ["template_id": template.id])
                 hub.fetchAgentsIfNeeded(force: true)
                 await refresh()
                 // A new bot opens straight into its chat, like New bot does.
