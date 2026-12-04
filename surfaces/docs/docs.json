@@ -464,7 +464,8 @@
               "dev/computer-pairing",
               "dev/aci-image-jobs",
               "dev/shared-art",
-              "dev/refresh-catalog"
+              "dev/refresh-catalog",
+              "dev/catalog-contract"
             ],
             "icon": "/icons/book.svg"
           },
@@ -960,7 +961,8 @@
                   "api/design-connector",
                   "api/automation",
                   "api/library",
-                  "api/marketplace"
+                  "api/marketplace",
+                  "api/catalog"
                 ]
               },
               {
@@ -972,6 +974,7 @@
                   "api/meetings",
                   "api/conversations",
                   "api/artifacts",
+                  "api/answer-pages",
                   "api/artifacts-v2",
                   "api/artifact-runtime",
                   "api/apps-mcp-2026",

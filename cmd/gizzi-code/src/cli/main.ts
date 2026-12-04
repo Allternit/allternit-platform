@@ -133,6 +133,21 @@ const cli = yargs(hideBin(process.argv))
       })
     }
 
+    // Allternit catalog: copy the bundled catalog to ~/.gizzi/allternit-catalog,
+    // register it as the "allternit" marketplace, and turn on its defaultOn
+    // plugins whose enabledPlugins key is not set yet (a removed plugin stays
+    // removed). Cheap after the first run: it only compares a version stamp.
+    if (process.env.GIZZI_DISABLE_CATALOG !== "1") {
+      try {
+        const { ensureCatalog } = await import("@/runtime/plugins/catalog")
+        await ensureCatalog()
+      } catch (error) {
+        Log.Default.warn("allternit catalog setup failed", {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+
     // Onboarding wizard:
     // - `--onboarding` forces it (runs to completion, then exits).
     // - Otherwise it auto-triggers once on the first interactive launch when

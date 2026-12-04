@@ -384,7 +384,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
             }
             NavRow(if (store.isPinned(bot.id)) "Unpin" else "Pin", com.allternit.core.design.R.drawable.ph_star, null, "botMenuPin", last = false) { store.togglePin(bot.id); menuOpen = false }
             NavRow("Edit bot", com.allternit.core.design.R.drawable.ph_pencil_simple, null, "botMenuEdit", last = false) { menuOpen = false; editOpen = true }
-            NavRow("Bot settings", com.allternit.core.design.R.drawable.ph_gear, null, "botMenuSettings", last = bot.isPrimaryTemplateBot) { menuOpen = false; nav.open(BotRoute.BotHome(bot.id, BotHomeTab.Config)) }
+            NavRow("Bot settings", com.allternit.core.design.R.drawable.ph_gear, null, "botMenuSettings", last = bot.isPrimaryTemplateBot) { menuOpen = false; deck = DeckTab.Bot } // the deck's Bot page, same as the bot chip (web: gear sets deck to Bot)
             if (!bot.isPrimaryTemplateBot) NavRow("Delete bot", DesignR.drawable.ph_trash, null, "botMenuDelete", destructive = true) { menuOpen = false; deleteOpen = true }
         }
         Gap(12.dp)

@@ -1,0 +1,94 @@
+---
+title: Catalog API
+description: "GET /api/v1/catalog on cloud-api and allternit-api, and the plugin install, uninstall and installed routes on a computer's runtime: the local allternit marketplace, enabledPlugins, and the first-run seed."
+---
+
+The plugin Catalog has one source, the platform repo's `catalog/` folder ([Catalog contract](/dev/catalog-contract)). These routes serve it and turn its plugins on and off for Gizzi. Users see them as **Catalog › Plugins** ([user guide](/guides/catalog)).
+
+Every route takes the same session auth as the rest of `/api/v1`. Errors are `{ "error": "plugin_install_failed", "message": "<text>" }`.
+
+## GET /api/v1/catalog
+
+Returns `catalog/catalog.json` exactly as `catalog/scripts/build_catalog.py` generated it. Its shape is `catalog/schema.json` → `$defs.catalog`.
+
+Two servers answer it with the same file:
+
+- **cloud-api** embeds only `catalog.json`. Use it when there is no computer, for example on the web before sign-in to a computer. It sends `Cache-Control: public, max-age=300`.
+- **allternit-api** on the computer embeds `catalog.json` and every `catalog/plugins/<id>/` folder, because installs happen there. It sends `Cache-Control: no-cache`.
+
+```json
+{
+  "schemaVersion": 1,
+  "generatedBy": "catalog/scripts/build_catalog.py",
+  "counts": { "plugins": 1, "skills": 2, "commands": 0, "agents": 0, "defaultOn": 1 },
+  "plugins": [{
+    "id": "allternit-essentials",
+    "name": "allternit-essentials",
+    "displayName": "Essentials",
+    "author": "Allternit",
+    "licence": "Apache-2.0",
+    "origin": "allternit",
+    "defaultOn": true,
+    "category": "essentials",
+    "reviewGate": false,
+    "path": "plugins/allternit-essentials",
+    "skills": [{ "name": "summarize", "description": "…", "path": "skills/summarize/SKILL.md" }],
+    "commands": [], "agents": [], "hooks": false, "mcp": [],
+    "counts": { "skills": 2, "commands": 0, "agents": 0 }
+  }]
+}
+```
+
+## How a plugin reaches Gizzi
+
+Gizzi loads plugins from marketplaces named in its user settings, not from loose folders. allternit-api does three things:
+
+1. It writes the embedded catalog to `~/.gizzi/allternit-catalog/`: `.claude-plugin/marketplace.json`, `plugins/<id>/…`, and a `.catalog-version` stamp, which is a hash of the embedded files. It rewrites the folder only when the stamp differs. The new copy is built in a temp folder and swapped in with renames, so Gizzi never reads half a catalog.
+2. It sets `extraKnownMarketplaces.allternit` in `~/.gizzi/settings.json` to `{ "source": { "source": "directory", "path": "<absolute path of ~/.gizzi/allternit-catalog>" } }`.
+3. It sets `enabledPlugins["<id>@allternit"]` to `true` (install) or `false` (uninstall).
+
+settings.json is read, changed and written back, and every other key is kept. If the file is not a JSON object, nothing is written: the call returns `500` and the runtime logs it. `GIZZI_CONFIG_DIR` moves `~/.gizzi`, as it does for Gizzi.
+
+## First run: every default plugin on
+
+When allternit-api starts, it writes the catalog, registers the marketplace, and sets `enabledPlugins["<id>@allternit"] = true` for every plugin with `defaultOn: true` whose key is absent. A plugin the user turned off has the key set to `false`, so it stays off after restarts and updates. A plugin added to the catalog later is turned on the first time a runtime with it starts. There is no marker file: the keys are the record.
+
+Set `ALLTERNIT_CATALOG_SEED=0` to skip this on a server that is nobody's computer.
+
+## GET /api/v1/plugins/catalog/installed
+
+Read only. Lists the catalog ids whose `enabledPlugins["<id>@allternit"]` is `true`, sorted.
+
+```json
+{ "marketplace": "allternit", "installed": ["allternit-essentials"] }
+```
+
+## POST /api/v1/plugins/catalog/install
+
+Body: `{ "id": "allternit-essentials" }`. An id that is not in the embedded `catalog.json` gets `404`, and nothing is written.
+
+```json
+{
+  "id": "allternit-essentials",
+  "enabled": true,
+  "plugin": "allternit-essentials@allternit",
+  "installed": ["allternit-essentials"],
+  "agentReloaded": true
+}
+```
+
+`agentReloaded` says whether Gizzi answered the rescan request. When it is `false`, the plugin loads in the next session.
+
+## POST /api/v1/plugins/catalog/uninstall
+
+Body: `{ "id": "allternit-essentials" }`. Sets the key to `false` and returns the same shape with `"enabled": false`. The plugin's files stay in `~/.gizzi/allternit-catalog/`, because that folder is the whole marketplace.
+
+## Single catalog skills
+
+A single skill from a catalog plugin can also be installed on its own into `~/.agents/skills/<skill>` through `POST /api/v1/skills/catalog/install` with the id `<plugin>:<skill>`, for example `allternit-essentials:summarize`. The id must be listed in `catalog.json`. `GET /api/v1/skills/catalog/<plugin>:<skill>/files` shows its files before install. Older skill ids (`claude-<name>`, `allternit-docx` and the others) work as before.
+
+## Source
+
+- allternit-api: `cmd/allternit-api/src/catalog_routes.rs` (`GET /catalog`, the embedded catalog), `cmd/allternit-api/src/plugin_catalog_install.rs` (install, uninstall, installed and the startup seed), `cmd/allternit-api/src/skill_catalog_install.rs` (`<plugin>:<skill>` ids).
+- cloud-api: `cmd/allternit-cloud-api/src/routes/catalog.rs`.
+- Contract for the phone apps: `cmd/allternit-api/openapi/app-v1.yaml` (tag `Catalog`).

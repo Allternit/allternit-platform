@@ -1135,7 +1135,8 @@ struct MeetYourBotsView: View {
                             .stroke(MeetPalette.ink, lineWidth: selected ? 2 : 0)
                             .padding(-4)
                     )
-                Text(label)
+                // "A://" is drawn as the pixel mark, never typed letters.
+                BotNameText(label, size: 11.5)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(MeetPalette.ink)
                     .multilineTextAlignment(.center)

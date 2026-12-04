@@ -7,6 +7,7 @@ import PROMPT_INITIALIZE from "./prompts/initialize.txt"
 import PROMPT_REVIEW from "./prompts/review.txt"
 import { MCP } from "@/runtime/tools/mcp"
 import { Skill } from "@/runtime/skills/skill"
+import { frontmatterString, pluginMarkdown } from "@/runtime/plugins/pluginComponents"
 
 export namespace Command {
   export const Event = {
@@ -69,6 +70,19 @@ export namespace Command {
         template: PROMPT_REVIEW,
         hints: [],
       },
+    }
+
+    // Commands of enabled plugins (e.g. the Allternit catalog), named
+    // "<plugin>:<command>" as in the TUI. $ARGUMENTS and $1.. work as usual.
+    for (const item of await pluginMarkdown("commands")) {
+      if (result[item.name]) continue
+      result[item.name] = {
+        name: item.name,
+        description: frontmatterString(item.data, "description"),
+        source: "command",
+        template: item.body,
+        hints: hints(item.body),
+      }
     }
 
     return result

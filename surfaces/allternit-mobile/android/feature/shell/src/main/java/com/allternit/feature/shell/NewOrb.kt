@@ -54,6 +54,8 @@ internal fun ComposerOrbs(
     onNew: () -> Unit,
     onQuickTask: () -> Unit,
     focusedBot: com.allternit.feature.bots.BotRecord? = null,
+    /** Null when there is no main bot to host the thread: no Incognito item (web newPillItems). */
+    onIncognito: (() -> Unit)? = null,
 ) {
     var modesExpanded by remember(mode) { mutableStateOf(false) }
     var newExpanded by remember(mode) { mutableStateOf(false) }
@@ -66,14 +68,15 @@ internal fun ComposerOrbs(
             onOpenHub = { modesExpanded = false; newExpanded = false; onOpenHub() }, botsWaiting = botsWaiting, focusedBot = focusedBot)
         Spacer(Modifier.weight(1f))
         if (sessionOpen && !modesExpanded) {
-            NewOrb(mode, newExpanded, { newExpanded = it }, onNew, onQuickTask)
+            NewOrb(mode, newExpanded, { newExpanded = it }, onNew, onQuickTask,
+                onIncognito = onIncognito?.takeIf { ModeHubSpec.showsIncognito(mode) })
         }
     }
 }
 
-/** Phone New orb: Quick task at the left, mode-specific New item at the right. */
+/** Phone New orb: Quick task at the left, mode-specific New item, then Incognito in Chat and Bots (web newPillItems). */
 @Composable
-internal fun NewOrb(mode: ShellMode, expanded: Boolean, onExpandedChange: (Boolean) -> Unit, onNew: () -> Unit, onQuickTask: () -> Unit) {
+internal fun NewOrb(mode: ShellMode, expanded: Boolean, onExpandedChange: (Boolean) -> Unit, onNew: () -> Unit, onQuickTask: () -> Unit, onIncognito: (() -> Unit)? = null) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     Box(Modifier.size(44.dp)) {
@@ -97,6 +100,20 @@ internal fun NewOrb(mode: ShellMode, expanded: Boolean, onExpandedChange: (Boole
                             HubHaptic.Medium.play(view)
                             onNew()
                         }.padding(horizontal = 12.dp, vertical = 14.dp).testTag("newOrbNew"))
+                    if (onIncognito != null) {
+                        Row(
+                            Modifier.heightIn(min = 44.dp).clip(CircleShape).clickable(role = Role.Button) {
+                                onExpandedChange(false)
+                                HubHaptic.Medium.play(view)
+                                onIncognito()
+                            }.padding(horizontal = 12.dp, vertical = 14.dp).testTag("newOrbIncognito"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(painterResource(DesignR.drawable.ph_eye), null, tint = c.textSecondary, modifier = Modifier.size(13.dp))
+                            Text(ModeHubSpec.INCOGNITO_LABEL, color = c.textPrimary, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
         } else {

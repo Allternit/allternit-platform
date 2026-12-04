@@ -470,6 +470,10 @@ data class LiveSession(
     val terminalId: String? = null,
     /** terminal | delivery | none; null on an older runtime (no steer). */
     val steer: String? = null,
+    /** What the session is doing now (the CLI's current task); the row's title when present. */
+    val doing: String? = null,
+    /** RFC 3339: when the session started ("started 12m ago"). */
+    val since: String? = null,
 )
 
 /** A terminal-list or live-sessions call's answer. */
@@ -533,6 +537,7 @@ internal object LiveWire {
             newCommand = strings(o["newCommand"]), move = job(o.child("move")),
             paneId = o.str("paneId")?.takeIf { it.isNotEmpty() }, blockedSince = o.str("blockedSince"),
             terminalId = o.str("terminalId")?.takeIf { it.isNotEmpty() }, steer = o.str("steer"),
+            doing = o.str("doing")?.trim()?.takeIf { it.isNotEmpty() }, since = o.str("since")?.takeIf { it.isNotEmpty() },
         )
     }
 

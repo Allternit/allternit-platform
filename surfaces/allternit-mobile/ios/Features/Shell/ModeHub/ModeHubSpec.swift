@@ -27,7 +27,6 @@ import SwiftUI
 // | Code  | code-artifacts| ArtifactsLibraryView (.artifacts)                               |
 // | Code  | code-automation| AutomationTasksPhoneView (.automation)                         |
 // | ACI   | computers     | ACIComputersPane (inside ACITabView, .aci)                      |
-// | ACI   | mcp-apps      | ACIMcpAppsView / MiniAppsStoreView (inside ACITabView)           |
 // | ACI   | extensions    | ACIExtensionsView (inside ACITabView)                           |
 // | ACI   | teach         | TeachView (inside ACITabView)                                   |
 //
@@ -76,7 +75,7 @@ enum ModeHubTarget: Equatable, Sendable {
     case aci(ACIPart)
 
     enum BotsPart: String, Sendable { case mainBot, launchpad, groups, office, projects }
-    enum ACIPart: String, Sendable { case computers, mcpApps, extensions, teach }
+    enum ACIPart: String, Sendable { case computers, extensions, teach }
 
     /// The tab the host switches to first.
     var rootTab: ModeBarItem? {
@@ -131,7 +130,6 @@ enum ModeHubSpec {
         .init(id: "code-automation", mode: .code, label: "Automation Tasks", short: "Automations", phosphor: "Timer", symbol: "timer", more: "All tasks", requires: nil, target: .tab(.automation)),
         // ACI
         .init(id: "computers", mode: .aci, label: "Computers", short: "Computers", phosphor: "Desktop", symbol: "desktopcomputer", more: "All computers", requires: nil, target: .aci(.computers)),
-        .init(id: "mcp-apps", mode: .aci, label: "MCP Apps", short: "Apps", phosphor: "SquaresFour", symbol: "square.grid.2x2", more: "All apps", requires: nil, target: .aci(.mcpApps)),
         .init(id: "extensions", mode: .aci, label: "ACI Extensions", short: "Extensions", phosphor: "PuzzlePiece", symbol: "puzzlepiece.extension", more: "All extensions", requires: nil, target: .aci(.extensions)),
         .init(id: "teach", mode: .aci, label: "Teach", short: "Teach", phosphor: "Record", symbol: "record.circle", more: "Open Teach", requires: nil, target: .aci(.teach)),
     ]

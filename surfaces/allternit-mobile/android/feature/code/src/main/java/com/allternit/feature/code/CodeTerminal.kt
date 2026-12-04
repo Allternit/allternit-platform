@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,6 +67,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -785,6 +787,9 @@ fun BoundTerminalThread(backend: ChatBackend, runtimeId: String, terminalId: Str
     ShellPane(session, onConnect = session::retry, modifier = modifier.testTag("boundTerminalThread"), reader = reader)
 }
 
+/** R48: the terminal + composer column's max width (the Code composer's column; web max-w-3xl). */
+private val TERMINAL_COLUMN_MAX_WIDTH = 768.dp
+
 @Composable
 fun PtyTerminalView(session: PtySession, modifier: Modifier = Modifier) {
     ShellPane(session, onConnect = {}, modifier = modifier)
@@ -807,19 +812,25 @@ private fun ShellPane(session: ShellSession, onConnect: () -> Unit, modifier: Mo
             Text(session.message ?: "The shell didn't start.", color = TerminalColors.foreground, fontSize = 15.sp)
             CodePill("Retry", testTag = "codeTerminalRetry", onClick = session::retry)
         }
-        else -> Column(modifier) {
+        else -> Column(modifier.background(TerminalColors.background)) {
             if (reader != null) LaunchedEffect(session, session.version) { reader.schedule() }
             val ended = session.state == PtyState.Ended
             val frame = if (ended) null else reader?.frame
-            TerminalSurface(session.screen, session.version, Modifier.weight(1f), hiddenRows = if (reader != null) reader.hiddenRows else 0) { cols, rows -> session.resize(cols, rows) }
-            if (ended) {
-                Row(Modifier.fillMaxWidth().background(TerminalColors.strip).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(session.message ?: "The shell ended.", color = TerminalColors.secondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    if (session.canReattach) CodePill("Reconnect", testTag = "codeTerminalReconnect", onClick = session::retry)
-                    else CodePill("New terminal", testTag = "codeTerminalRenew", onClick = session::retry)
+            // R48: the terminal and the composer share one centred column at the composer's max width, no rule between.
+            Column(
+                Modifier.weight(1f).fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = TERMINAL_COLUMN_MAX_WIDTH)
+                    .testTag("codeTerminalColumn"),
+            ) {
+                TerminalSurface(session.screen, session.version, Modifier.weight(1f), hiddenRows = if (reader != null) reader.hiddenRows else 0) { cols, rows -> session.resize(cols, rows) }
+                if (ended) {
+                    Row(Modifier.fillMaxWidth().background(TerminalColors.strip).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(session.message ?: "The shell ended.", color = TerminalColors.secondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        if (session.canReattach) CodePill("Reconnect", testTag = "codeTerminalReconnect", onClick = session::retry)
+                        else CodePill("New terminal", testTag = "codeTerminalRenew", onClick = session::retry)
+                    }
                 }
+                if (frame != null) AgentComposer(frame, onSend = session::send)
             }
-            if (frame != null) AgentComposer(frame, onSend = session::send)
             // "/" at a plain shell lists runtimes; with an agent running there is no field here and "/" goes to the agent.
             var slashOpen by remember { mutableStateOf(false) }
             if (slash != null && frame == null && slashOpen) RuntimeSlashList(slash, onClose = { slashOpen = false })
@@ -1013,19 +1024,24 @@ private fun AgentComposer(frame: AgentFrame, onSend: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     val agentName = frame.agent ?: "Agent"
     val trimmed = text.trim()
+    // R50: "/" lists only the running CLI's own commands; a plain shell or an unknown CLI gets none.
+    val slashRows = AgentSlashCommands.matching(frame.agent, text)
+    val ownCommand = trimmed.startsWith("/") && AgentSlashCommands.forAgent(frame.agent).isNotEmpty()
     fun send() {
         if (trimmed.isEmpty()) return
         val value = trimmed
         text = ""
         Haptics.perform(view, Haptics.Kind.Tap)
-        onSend(AgentKeys.promptPaste(value))
+        // A CLI command goes in as typed text so the CLI runs it; anything else is a bracketed paste.
+        onSend(if (ownCommand) value else AgentKeys.promptPaste(value))
         scope.launch { delay(60L); onSend(AgentKeys.ENTER) }
     }
     Column(
-        Modifier.fillMaxWidth().background(TerminalColors.background).drawTopLine().padding(horizontal = 10.dp).padding(bottom = 4.dp)
+        Modifier.fillMaxWidth().background(TerminalColors.background).padding(horizontal = 10.dp).padding(bottom = 4.dp)
             .testTag("codeAgentComposer"),
     ) {
         frame.dialog?.let { AgentQuestion(frame, it, onSend) }
+        if (slashRows.isNotEmpty()) AgentSlashList(agentName, slashRows) { picked -> text = picked.command + " " }
         // Agent · status, Stop while it works; the agent's own mode on the right.
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(agentName, color = TerminalColors.secondary, fontSize = 11.sp, fontFamily = CodeMono, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
@@ -1141,7 +1157,27 @@ private fun AgentQuestion(frame: AgentFrame, dialog: AgentDialog, onSend: (Strin
     }
 }
 
-/** The 1 px rule along the top of the composer (phone.css). */
-private fun Modifier.drawTopLine(): Modifier = drawBehind {
-    drawLine(TerminalColors.line, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), strokeWidth = 1.dp.toPx())
+/** R50: the running CLI's `/` commands, above the prompt; picking one types it. */
+@Composable
+private fun AgentSlashList(agentName: String, rows: List<AgentSlashCommand>, onPick: (AgentSlashCommand) -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        Modifier.fillMaxWidth().padding(top = 8.dp).clip(shape).background(TerminalColors.key).border(1.dp, TerminalColors.keyBorder, shape)
+            .heightIn(max = 220.dp).verticalScroll(rememberScrollState()).testTag("codeAgentSlashList"),
+    ) {
+        Text(
+            agentName, color = TerminalColors.tertiary, fontSize = 11.sp, fontFamily = CodeMono,
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp).semantics { heading() },
+        )
+        rows.forEach { row ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClickLabel = "Type ${row.command}") { onPick(row) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp).testTag("codeAgentSlash-${row.command.drop(1)}"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(row.command, color = TerminalColors.foreground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = CodeMono, maxLines = 1)
+                Text(row.label, color = TerminalColors.secondary, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+        }
+    }
 }

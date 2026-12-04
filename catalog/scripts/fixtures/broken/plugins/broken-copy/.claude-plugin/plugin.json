@@ -1,0 +1,18 @@
+{
+  "id": "broken-legal",
+  "name": "broken-legal",
+  "displayName": "Broken Copy",
+  "description": "Uses another plugin's id, so the check reports a duplicate.",
+  "version": "1.0.0",
+  "author": "Allternit",
+  "licence": "Apache-2.0",
+  "origin": "allternit",
+  "defaultOn": true,
+  "category": "essentials",
+  "reviewGate": false,
+  "skills": [{ "name": "ok", "path": "skills/ok/SKILL.md" }],
+  "commands": [],
+  "agents": [],
+  "hooks": false,
+  "mcp": []
+}

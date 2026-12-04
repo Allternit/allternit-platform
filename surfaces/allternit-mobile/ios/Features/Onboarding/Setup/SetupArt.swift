@@ -405,7 +405,7 @@ struct SetupResultCardView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 AllternitOrbView(state: working ? .working : (card.done ? .idle : .working), size: 16)
-                (Text("A:// ").foregroundStyle(SetupPalette.ink) + Text("· \(card.title)").foregroundStyle(SetupPalette.mut))
+                (Text(Image(uiImage: AProtocolMark.image(height: 8, ink: UIColor(SetupPalette.ink)))) + Text(" ") + Text("· \(card.title)").foregroundStyle(SetupPalette.mut))
                     .font(SetupPalette.mono(11, .semibold))
                     .lineLimit(1)
                 Spacer(minLength: 4)

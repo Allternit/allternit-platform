@@ -37,7 +37,6 @@ import com.allternit.core.design.R as DesignR
  *  | Code  | code-artifacts | rail "artifacts-library"                                                  |
  *  | Code  | code-automation| rail "code-automations" (AutomationRoot)                                  |
  *  | ACI   | computers      | rail "computers" (AciRoot, AciTab.Computers)                              |
- *  | ACI   | mcp-apps       | rail "mcp-apps" (AciTab.Apps)                                             |
  *  | ACI   | extensions     | rail "browser-extensions" (AciTab.Extensions)                             |
  *  | ACI   | teach          | rail "site-apis" (AciNav.openTeach)                                       |
  *
@@ -88,8 +87,6 @@ internal object ModeHubSpec {
         HubSection("main-bot", "Main bot", "Main bot", DesignR.drawable.ph_star, HubTarget.Bots(BotsHint.MainBot), "Open main bot"),
         HubSection("bots", "Bots", "Bots", DesignR.drawable.ph_cpu /* Robot: none */, HubTarget.Bots(BotsHint.Root), "All bots"),
         HubSection("groups", "Group chats", "Groups", DesignR.drawable.ph_users_three, HubTarget.Bots(BotsHint.Groups), "All group chats"),
-        HubSection("office", "Office", "Office", DesignR.drawable.ph_buildings, HubTarget.Bots(BotsHint.Office), "Open Office"),
-        HubSection("bot-projects", "Projects", "Projects", folder, HubTarget.Bots(BotsHint.Root), "All projects"),
     )
     private val code = listOf(
         HubSection("sessions", "Sessions", "Sessions", DesignR.drawable.ph_terminal_window, HubTarget.AllChats, "All sessions"),
@@ -99,7 +96,6 @@ internal object ModeHubSpec {
     )
     private val aci = listOf(
         HubSection("computers", "Computers", "Computers", DesignR.drawable.ph_desktop, HubTarget.Rail("computers"), "All computers"),
-        HubSection("mcp-apps", "MCP Apps", "Apps", DesignR.drawable.ph_squares_four, HubTarget.Rail("mcp-apps"), "All apps"),
         HubSection("extensions", "ACI Extensions", "Extensions", DesignR.drawable.ph_puzzle_piece, HubTarget.Rail("browser-extensions"), "All extensions"),
         HubSection("teach", "Teach", "Teach", DesignR.drawable.ph_record_fill, HubTarget.Rail("site-apis"), "Open Teach"),
     )
@@ -126,6 +122,10 @@ internal object ModeHubSpec {
 
     /** Quick task shows in the New pill only when a session is open. */
     const val QUICK_TASK_LABEL = "Quick task"
+
+    /** Incognito opens a private thread with the main bot (web INCOGNITO_LABEL); only in Chat and Bots, only with a main bot. */
+    const val INCOGNITO_LABEL = "Incognito"
+    fun showsIncognito(mode: ShellMode): Boolean = mode == ShellMode.Home || mode == ShellMode.Bots
 
     // Timings (CONTRACT.md "Timings and motion").
     const val HOLD_MILLIS = 450L

@@ -270,6 +270,13 @@ internal val DeckModes: List<DeckMode> = AgentModes.modes("chat").map { e ->
     DeckMode(e.id, e.label, deckIcon(e.id), deckColor(e.id), e.placeholder, e.beta, e.isNew, e.agentMode, e)
 }
 
+/** One composer placement for Bots, Home, Code and Chat (R68): full width minus the standard side padding, one bottom inset. */
+internal object ComposerPlacement {
+    val side = 16.dp
+    val top = 6.dp
+    val bottom = 10.dp
+}
+
 /** Which deck rides under the card (iOS ComposerDeckVariant): Full on Home, Compact in a chat, None on Bots. */
 internal enum class ComposerDeck { None, Compact, Full }
 
@@ -326,6 +333,8 @@ internal fun Composer(
     /** A host with its own "To:" row (Bots home) owns the runtime target: picks set it there and no chip is drawn here. */
     hostRuntimeTarget: Pair<String, String>? = null,
     onHostRuntimeTarget: ((Pair<String, String>?) -> Unit)? = null,
+    /** Bots home (R68, Desktop BotLaunchpad): the + menu gets Templates, Create a bot and Manage plugins. Null elsewhere. */
+    onCreateBot: (() -> Unit)? = null,
     /** Attachment id to upload state (missing = pending). Callers without a ChatViewModel leave the defaults: plain thumbnails. */
     attachmentUploads: Map<String, com.allternit.feature.chat.AttachmentUploadState> = emptyMap(),
     /** A picture or file was attached: start its upload now (ChatViewModel.stageAttachment). */
@@ -336,6 +345,8 @@ internal fun Composer(
     /** A failed send's attachments, with their ids, to put back next to the restored draft. */
     restoreAttachments: List<ComposerAttachment>? = null,
     onAttachmentsRestored: () -> Unit = {},
+    /** Code mode (R50): Gizzi Code's `/` commands as a "Gizzi Code" group; a sent "/name args" runs as that command. Null = none. */
+    gizziCommands: GizziCommandSource? = null,
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -378,6 +389,12 @@ internal fun Composer(
     LaunchedEffect(skillsOn, plusOpen, text.startsWith("/")) {
         if (skillsOn && (plusOpen || text.startsWith("/"))) skills = com.allternit.feature.chat.ServerSkillsRepository.enabled()
     }
+    // R50: Gizzi Code's commands, read from the runtime the first time "/" is typed.
+    var gizziList by remember(gizziCommands) { mutableStateOf(gizziCommands?.cached.orEmpty()) }
+    LaunchedEffect(gizziCommands, text.startsWith("/")) {
+        if (gizziCommands != null && text.startsWith("/") && gizziList.isEmpty()) gizziList = gizziCommands.list()
+    }
+    val gizziScope = androidx.compose.runtime.rememberCoroutineScope()
     var pickerOpen by remember { mutableStateOf(false) }
     var placeholderIndex by remember { mutableIntStateOf(0) }
     var webSearch by remember { mutableStateOf(prefs.getBoolean("composer-web-search", false)) }
@@ -402,7 +419,9 @@ internal fun Composer(
     val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
     val armedMode = DeckModes.firstOrNull { it.id == agentMode }
     // Tools opens only from the sliders button, regardless of typing/focus.
-    val deckOpen = deck != ComposerDeck.None && !deckFolded
+    // R68: on Home and the Bots home (the shared deck: Agent mode, description, Templates) the deck also opens on focus or typing.
+    val deckFollowsFocus = deck == ComposerDeck.Full || (topDeck == null && onTemplates != null)
+    val deckOpen = deck != ComposerDeck.None && (!deckFolded || (deckFollowsFocus && (focused || text.isNotEmpty())))
     // N14: the card sits in the layout above the field and steps aside while the field is focused.
     val chipVisible = noComputer && !chipDismissed && !focused
     val canSend = hasDraft && !sendDisabled && !runtimeFilesBlocked
@@ -501,6 +520,17 @@ internal fun Composer(
 
     // The @ picker (A17): opens on a typed "@query", or from the + sheet's Use rows on one tab.
     val atSources = remember { AtSources() }
+    val botGate = LocalComposerBotGate.current
+    // The plan window the plain-chat usage meter fills from (`GET /api/v1/me/usage`, as Code's meter).
+    var usageFraction by remember { mutableStateOf<Double?>(null) }
+    var usageSheet by remember { mutableStateOf(false) }
+    if (agentChips == null) LaunchedEffect(Unit) {
+        com.allternit.feature.billing.StoreBillingClient.usage()?.let { u ->
+            usageFraction = if (u.weeklyLimit > 0) u.weeklyUsed / u.weeklyLimit else 0.0
+        }
+    }
+    // The bot an @ pick addresses: a chip leading the text line with the A:// mark and a visible ✕.
+    var botChip by remember { mutableStateOf<AtItem?>(null) }
     var atTab by remember { mutableStateOf(AtTab.All) }
     var atForced by remember { mutableStateOf<AtTab?>(null) }
     var atDismissedAt by remember { mutableStateOf<Int?>(null) }
@@ -528,6 +558,20 @@ internal fun Composer(
                 onEditorChange(TextFieldValue(t.removeRange(range.start, range.end.coerceAtMost(t.length)), TextRange(range.start)))
             }
             runCatching { inputFocus.requestFocus() }
+        } else if (item.tab == AtTab.Bots) {
+            // A bot is not a pill in the text: it is the line's leading chip (web ComposerAgentChip). In Chat mode
+            // only the main bot can take the message; another bot opens in Bots instead (web openBotInBotMode).
+            if (range != null) {
+                val t = fieldValue.text
+                onEditorChange(TextFieldValue(t.removeRange(range.start, range.end.coerceAtMost(t.length)), TextRange(range.start)))
+            }
+            atForced = null
+            if (botGate != null && !item.main) {
+                botGate.openInBots(item.id)
+            } else {
+                botChip = item
+                runCatching { inputFocus.requestFocus() }
+            }
         } else if (mention != null) {
             insertMention(mention, range)
         } else if (item.tab == AtTab.Artifacts) {
@@ -606,12 +650,26 @@ internal fun Composer(
             return
         }
         Haptics.perform(view, Haptics.Kind.Tap)
+        // R50: a known Gizzi Code command runs on the runtime (POST /v1/session/:id/command), not as a chat turn.
+        val gizziHit = gizziCommands?.let { knownGizziCommand(text, it.cached) }
+        if (gizziCommands != null && gizziHit != null && attachments.isEmpty()) {
+            text = ""
+            val model = models.selectedId
+            gizziScope.launch {
+                gizziCommands.run(gizziHit.first, gizziHit.second, model)?.let { err ->
+                    android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         // Attached artifacts ride as one text line each (web); every other attachment still uploads.
         val artifactLines = attachments.filter { it.kind == "artifact" && it.artifactId != null }
             .joinToString("\n") { attachedArtifactLine(it.artifactId.orEmpty(), it.name, it.artifactKind) }
         val skillHit = if (skillsOn) com.allternit.feature.chat.ServerSkillsRepository.match(skills, text.trim()) else null
+        val addressed = botChip?.let { "@${it.name} " + text.trim() } ?: text.trim()
+        botChip = null
         val draft = ComposerDraft(
-            text = if (artifactLines.isEmpty()) text.trim() else text.trim() + "\n\n" + artifactLines,
+            text = if (artifactLines.isEmpty()) addressed else addressed + "\n\n" + artifactLines,
             skillId = skillHit?.first?.id,
             skillArguments = skillHit?.second,
             attachments = attachments.filter { it.kind != "artifact" },
@@ -644,7 +702,7 @@ internal fun Composer(
             .fillMaxWidth()
             .navigationBarsPadding()
             .imePadding()
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+            .padding(start = ComposerPlacement.side, end = ComposerPlacement.side, top = ComposerPlacement.top, bottom = ComposerPlacement.bottom),
     ) {
         if (phoneArmed) {
             Row(Modifier.padding(bottom = 6.dp)) { PhoneArmedChip(onClear = onClearPhone) }
@@ -676,6 +734,7 @@ internal fun Composer(
         WatchingRows(watchSessionId)
         LocalComposerOrbs.current(deckOpen, sessionOpen, onNewItem)
 
+        if (gizziCommands != null) GizziSlashList(gizziList, text) { cmd -> text = "/${cmd.name} " }
         if (skillsOn) SkillSlashList(skills, text) { s -> text = "/${s.id} " }
         if (atOpen) AtPicker(
             sources = atSources,
@@ -684,6 +743,7 @@ internal fun Composer(
             onTab = { atTab = it },
             onPick = ::pickAt,
             onClose = { atForced = null; atDismissedAt = atQuery?.second?.start },
+            gate = botGate,
         )
 
         // Rest is one line. Focus or a draft opens the field without a pointer-focus ring.
@@ -748,7 +808,8 @@ internal fun Composer(
             // No chip row: toggles, attachments and mentions are pills inside the text (A16).
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (rest) ComposerPlusButton(open = plusOpen) { plusOpen = true }
-                Box(Modifier.weight(1f).padding(start = if (rest) 0.dp else 16.dp, end = 16.dp, top = if (rest) 12.dp else 14.dp, bottom = if (rest) 12.dp else 4.dp)) {
+                botChip?.let { b -> ComposerBotChip(b.name, Modifier.padding(start = if (rest) 0.dp else 12.dp)) { Haptics.perform(view, Haptics.Kind.Tap); botChip = null } }
+                Box(Modifier.weight(1f).padding(start = if (rest) 0.dp else if (botChip != null) 6.dp else 16.dp, end = 16.dp, top = if (rest) 12.dp else 14.dp, bottom = if (rest) 12.dp else 4.dp)) {
                     val pillStyle = SpanStyle(color = c.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     val visual = remember(fieldValue.text, pillStyle, attachments.toList(), mentions.toList()) {
                         pillTransform(fieldValue.text, { ch -> ComposerTokenText.token(ch, attachments, mentions) }, pillStyle, pills)
@@ -851,15 +912,13 @@ internal fun Composer(
                 Spacer(Modifier.weight(1f))
                 if (deck != ComposerDeck.None) ControlGlyph(DesignR.drawable.ph_sliders_horizontal,
                     if (deckOpen) "Hide tools" else "Show tools", "composerTools") { setDeckFolded(!deckFolded) }
+                // Plain chat: the usage meter sits in this row, before the mic (web ComposerUsageMeter slot).
+                if (agentChips == null) com.allternit.feature.code.CodeUsageMeter(usageFraction) { usageSheet = true }
                 if (dictationAvailable) ControlGlyph(
                     if (dictation.isRecording) DesignR.drawable.ph_microphone_fill else DesignR.drawable.ph_microphone,
                     if (dictation.isRecording) "Stop dictation" else "Dictate", "composerMic",
                     tint = if (dictation.isRecording) c.accentPrimary else null,
                 ) { toggleDictation() }
-                ControlGlyph(DesignR.drawable.ph_waveform, "Start voice mode", "composerVoice", enabled = onVoiceMode != null) {
-                    Haptics.perform(view, Haptics.Kind.Tap)
-                    startVoice()
-                }
                 // The waiting games' Play button is never drawn (N20); it stays composed so it can tell an open game the reply is ready.
                 com.allternit.feature.chat.games.WaitingGamesPlayButton(busy = isStreaming, anytime = false, hidden = true) // N20: no gamepad button on any composer (Home's composer is the standard)
                 if (isStreaming) {
@@ -882,18 +941,54 @@ internal fun Composer(
                         Box(Modifier.size(12.dp).clip(RoundedCornerShape(2.dp)).background(c.textPrimary))
                     }
                 } else if (hasDraft) {
+                    // R68: Live stays visible beside Send while text is typed (Desktop ThreadComposer).
+                    if (onVoiceMode != null) Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(c.fillNeutral)
+                            .border(1.dp, c.borderSubtle, CircleShape)
+                            .testTag("composerVoice")
+                            .clickable(role = Role.Button, onClickLabel = "Live") {
+                                Haptics.perform(view, Haptics.Kind.Tap)
+                                startVoice()
+                            }
+                            .semantics { contentDescription = "Live" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(painterResource(DesignR.drawable.ph_waveform), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+                    }
+                    // One dark end slot (web): the call button while the box is empty, the send arrow once there is text.
                     Box(
                         modifier = Modifier
                             .size(44.dp)
                             .alpha(if (canSend) 1f else 0.7f)
                             .clip(CircleShape)
-                            .background(c.accentPrimary)
+                            .background(c.textPrimary)
                             .testTag("composerSend")
                             .clickable(role = Role.Button, onClickLabel = "Send message") { send() }
                             .semantics { contentDescription = "Send message" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(painterResource(DesignR.drawable.ph_arrow_up), contentDescription = null, tint = c.onAccent, modifier = Modifier.size(18.dp))
+                        Icon(painterResource(DesignR.drawable.ph_arrow_up), contentDescription = null, tint = c.bgPrimary, modifier = Modifier.size(18.dp))
+                    }
+                } else {
+                    // The same slot, empty box: start a call (what the voice button did; look only).
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .alpha(if (onVoiceMode != null) 1f else 0.4f)
+                            .clip(CircleShape)
+                            .background(c.textPrimary)
+                            .testTag("composerVoice")
+                            .clickable(enabled = onVoiceMode != null, role = Role.Button, onClickLabel = "Start a call") {
+                                Haptics.perform(view, Haptics.Kind.Tap)
+                                startVoice()
+                            }
+                            .semantics { contentDescription = "Start a call" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(painterResource(DesignR.drawable.ph_waveform), contentDescription = null, tint = c.bgPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -931,10 +1026,13 @@ internal fun Composer(
     }
 
     if (watchSheet) WatchEventSheet(watchSessionId, onDismiss = { watchSheet = false })
+    if (usageSheet) com.allternit.feature.settings.UsageHybridSheet(onDismiss = { usageSheet = false })
     if (plusOpen) {
         PlusSheet(
             showWatch = true,
             onWatchEvent = { plusOpen = false; watchSheet = true },
+            onBotTemplates = if (onCreateBot != null) onTemplates?.let { t -> { plusOpen = false; t() } } else null,
+            onCreateBot = onCreateBot?.let { cb -> { plusOpen = false; cb() } },
             noComputer = noComputer,
             webSearch = webSearch,
             research = research,
@@ -973,6 +1071,26 @@ internal fun Composer(
             pickerOpen = false
             onOpenSection(row)
         }, onDismiss = { pickerOpen = false })
+    }
+}
+
+/**
+ * The bot a message goes to (web ComposerAgentChip): its name, the main bot's A:// drawn as the pixel mark,
+ * and a ✕ that is always visible with its own 32dp hit area.
+ */
+@Composable
+private fun ComposerBotChip(name: String, modifier: Modifier = Modifier, onRemove: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        modifier.height(28.dp).clip(CircleShape).background(c.fillNeutral).border(1.dp, c.borderSubtle, CircleShape)
+            .padding(start = 10.dp).testTag("composerBotChip").semantics(mergeDescendants = true) { contentDescription = "To $name" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        com.allternit.core.design.BotNameText(name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.widthIn(max = 140.dp))
+        Box(
+            Modifier.size(32.dp, 28.dp).clickable(role = Role.Button, onClickLabel = "Remove $name", onClick = onRemove).testTag("composerBotChipRemove"),
+            contentAlignment = Alignment.Center,
+        ) { Icon(painterResource(DesignR.drawable.ph_x), contentDescription = "Remove $name", tint = c.textSecondary, modifier = Modifier.size(11.dp)) }
     }
 }
 
@@ -1473,7 +1591,7 @@ internal fun CodeLaunchComposer(
             .fillMaxWidth()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 10.dp)
+            .padding(start = ComposerPlacement.side, end = ComposerPlacement.side, top = ComposerPlacement.top, bottom = ComposerPlacement.bottom)
             .testTag("codeComposer"),
     ) {
         AnimatedVisibility(visible = noComputer && !chipDismissed && !focused, enter = fadeIn(), exit = fadeOut()) {
@@ -1864,10 +1982,23 @@ internal fun Modifier.drawPills(
  * Settings Plugins page scans the computer's plugin folders through the files API, one call per folder), so a
  * Plugins tab would always be empty. Add it here when a plugin source exists.
  */
+/**
+ * Chat mode runs as the main bot (web chatBotGate): another bot can't take a chat message, so the @ list
+ * says so and opens that bot in Bots instead. Null outside Chat mode (every bot is pickable there).
+ */
+internal class ComposerBotGate(val openInBots: (botId: String?) -> Unit) {
+    companion object {
+        const val NOTICE = "Chats run as your main bot. Other bots answer in Bot mode."
+        const val ACTION = "Switch to Bot mode"
+    }
+}
+
+internal val LocalComposerBotGate = androidx.compose.runtime.staticCompositionLocalOf<ComposerBotGate?> { null }
+
 internal enum class AtTab(val label: String) { All("All"), Connectors("Connectors"), Skills("Skills"), Artifacts("Artifacts"), Bots("Bots"), Runtimes("Runtimes") }
 
 /** One row in the @ picker. An artifact row attaches the artifact; every other row inserts an @ mention. */
-internal data class AtItem(val tab: AtTab, val id: String, val name: String, val detail: String?, val icon: Int, val artifactKind: String? = null) {
+internal data class AtItem(val tab: AtTab, val id: String, val name: String, val detail: String?, val icon: Int, val artifactKind: String? = null, val main: Boolean = false) {
     fun mention(): ComposerMention? = when (tab) {
         AtTab.Connectors -> ComposerMention(ComposerMention.Kind.Connector, id, name)
         AtTab.Skills -> ComposerMention(ComposerMention.Kind.Skill, id, name)
@@ -1975,7 +2106,7 @@ internal class AtSources {
         launch {
             bots = when (val r = com.allternit.feature.bots.BotsApi.listAgents()) {
                 is com.allternit.feature.bots.BotsResult.Ok -> r.value.filter { it.id.isNotBlank() }
-                    .map { AtItem(AtTab.Bots, it.id, it.name, it.description, DesignR.drawable.ph_user_circle) }
+                    .map { AtItem(AtTab.Bots, it.id, it.name, it.description, DesignR.drawable.ph_user_circle, main = it.isMainBot) }
                     .also { if (it.isEmpty()) note(AtTab.Bots, "No bots yet.") }
                 is com.allternit.feature.bots.BotsResult.Failed -> emptyList<AtItem>().also { note(AtTab.Bots, "Couldn't load bots.") }
             }
@@ -2006,11 +2137,12 @@ internal class AtSources {
  * the composer column above the card, so it grows up and never covers the field.
  */
 @Composable
-private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTab) -> Unit, onPick: (AtItem) -> Unit, onClose: () -> Unit) {
+private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTab) -> Unit, onPick: (AtItem) -> Unit, onClose: () -> Unit, gate: ComposerBotGate? = null) {
     val c = AllternitTheme.colors
     val shape = RoundedCornerShape(14.dp)
     val all = sources.items(tab)
     val rows = sources.shown(tab, query)
+    fun gated(item: AtItem) = gate != null && item.tab == AtTab.Bots && !item.main
     Column(
         Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(shape).background(c.bgPanel)
             .border(BorderStroke(1.dp, c.borderSubtle), shape).testTag("atPicker"),
@@ -2037,6 +2169,21 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(DesignR.drawable.ph_x), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(12.dp)) }
         }
+        // Chat mode: why other bots are greyed, with the switch that fixes it (web AtPicker botNotice).
+        if (gate != null && (tab == AtTab.Bots || rows.orEmpty().any(::gated))) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(c.fillNeutral)
+                .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp).testTag("atPickerBotNotice"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(ComposerBotGate.NOTICE, color = c.textSecondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
+            Text(
+                ComposerBotGate.ACTION, color = c.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                modifier = Modifier.heightIn(min = 32.dp).clip(CircleShape).background(c.bgPrimary).border(1.dp, c.borderSubtle, CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = ComposerBotGate.ACTION) { gate.openInBots(null) }
+                    .padding(horizontal = 10.dp, vertical = 7.dp).testTag("atPickerSwitchToBots"),
+            )
+        }
         Column(Modifier.fillMaxWidth().height(240.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
             when {
                 rows == null -> Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2057,7 +2204,12 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                 else -> rows.forEach { item ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .clickable(role = Role.Button, onClickLabel = if (item.tab == AtTab.Artifacts) "Attach ${item.name}" else if (item.tab == AtTab.Runtimes) "Send to ${item.name}" else "Mention ${item.name}") { onPick(item) }
+                            .clickable(role = Role.Button, onClickLabel = when {
+                                item.tab == AtTab.Artifacts -> "Attach ${item.name}"
+                                gated(item) -> "Open ${item.name} in Bot mode"
+                                item.tab == AtTab.Runtimes -> "Send to ${item.name}"
+                                else -> "Mention ${item.name}"
+                            }) { onPick(item) }
                             .padding(horizontal = 14.dp, vertical = 8.dp).testTag("atRow_${item.tab.name}_${item.id}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2073,7 +2225,9 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                             Icon(painterResource(item.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(item.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (item.tab == AtTab.Bots) com.allternit.core.design.BotNameText(item.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                                color = if (gated(item)) c.textSecondary else c.textPrimary)
+                            else Text(item.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (!item.detail.isNullOrBlank()) Text(item.detail, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (tab == AtTab.All) Text(item.tab.label, color = c.textTertiary, fontSize = 11.sp, maxLines = 1)

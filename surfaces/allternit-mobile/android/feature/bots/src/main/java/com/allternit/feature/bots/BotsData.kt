@@ -542,6 +542,22 @@ object BotsApi {
         }
     }
 
+    /** A private thread with [botId] (web startIncognitoThread, POST /threads incognito): its session id. */
+    suspend fun createIncognitoThread(botId: String): BotsResult<String> {
+        val body = buildJsonObject {
+            put("botId", botId)
+            put("title", "Incognito")
+            put("kind", "task")
+            put("incognito", true)
+            put("createdBy", "user")
+        }
+        return when (val r = send("POST", "threads", body, "start an incognito chat")) {
+            is BotsResult.Ok -> r.value.obj?.child("thread")?.str("currentSessionId")?.let { BotsResult.Ok(it) }
+                ?: BotsResult.Failed("The incognito thread has no session.")
+            is BotsResult.Failed -> r
+        }
+    }
+
     suspend fun storeGreeting(sessionId: String, text: String) {
         send("POST", "agent-sessions/${esc(sessionId)}/messages", buildJsonObject {
             put("text", text); put("role", "assistant"); put("noReply", true)

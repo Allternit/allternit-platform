@@ -324,6 +324,8 @@ struct LiveSession: Decodable, Equatable, Identifiable, Sendable {
     let blockedSince: String?
     /// How to steer it: terminal | delivery | none. `none` on an older runtime.
     let steer: String
+    /// What the CLI is doing right now (web `doing`); the row title when present.
+    var doing: String? = nil
 
     var id: String { sessionId }
 
@@ -358,7 +360,7 @@ struct LiveSession: Decodable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case address, name, harness, machineName, pid, sessionId, cwd, status, holders
         case carriedFlags, canCopy, external, movable, moveCommand, copyCommand, newCommand, move
-        case paneId, terminalId, blockedSince, steer
+        case paneId, terminalId, blockedSince, steer, doing
     }
 
     init(from decoder: Decoder) throws {
@@ -384,6 +386,7 @@ struct LiveSession: Decodable, Equatable, Identifiable, Sendable {
         terminalId = try? c.decodeIfPresent(String.self, forKey: .terminalId)
         blockedSince = try? c.decodeIfPresent(String.self, forKey: .blockedSince)
         steer = (try? c.decodeIfPresent(String.self, forKey: .steer)) ?? "none"
+        doing = try? c.decodeIfPresent(String.self, forKey: .doing)
     }
 }
 

@@ -81,6 +81,9 @@ internal fun PlusSheet(
     attachBlockedHint: String? = null,
     /** Types `/` in the composer to open the server skills list; null hides the row (no skills, flag off). */
     onServerSkills: (() -> Unit)? = null,
+    /** Bots home only (R68): Templates, Create a bot, Manage plugins. Null [onCreateBot] hides the group. */
+    onBotTemplates: (() -> Unit)? = null,
+    onCreateBot: (() -> Unit)? = null,
     onOpenSection: (RailRow) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -181,6 +184,20 @@ internal fun PlusSheet(
                 if (page != "menu" && startBackend != null) {
                     StartSubPage(page, startBackend, runtime, onBack = { page = "menu" }, onOpenSection = onOpenSection)
                 } else {
+                if (onCreateBot != null) {
+                    PlusGroupHeader("BOTS")
+                    PlusGroup {
+                        if (onBotTemplates != null) {
+                            PlusRow(DesignR.drawable.ph_squares_four, "Templates", chevron = true, testTag = "plusSheetBotTemplates") { onBotTemplates() }
+                            PlusDivider()
+                        }
+                        PlusRow(DesignR.drawable.ph_plus, "Create a bot", chevron = true, testTag = "plusSheetCreateBot") { onCreateBot() }
+                        PlusDivider()
+                        PlusRow(DesignR.drawable.ph_puzzle_piece, "Manage plugins", chevron = true, testTag = "plusSheetManagePlugins") {
+                            onOpenSection(RailRow("plugins", "Plugins", DesignR.drawable.ph_puzzle_piece))
+                        }
+                    }
+                }
                 PlusGroupHeader("ADD")
                 if (attachBlockedHint != null) {
                     Text(attachBlockedHint, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp).testTag("plusSheetAttachBlocked"))

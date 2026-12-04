@@ -168,14 +168,18 @@ internal fun ChatPage(
     }
 
     val title = store.sessions.firstOrNull { it.id == chat.currentSessionId }?.title.orEmpty()
-    // Wave H2: voice mode (iOS ChatView voiceHost): the bar over the composer, expanding to full screen. Like iOS,
-    // the composer's voice button (and the home's, which opens this chat) starts it as the bar.
+    // R50: Code threads reach Gizzi Code's commands on the runtime (a bound thread's computer and gizziSessionId).
+    val gizziCommands = if (codeSessionBar != null) remember(backend, chat) {
+        RuntimeGizziCommands(backend, sessionId = { chat.binding?.sessionId ?: chat.currentSessionId }, runtimeId = { chat.binding?.runtimeId })
+    } else null
+    // Wave H2: voice mode (iOS ChatView voiceHost). Same as Desktop (Eoj 12-03): the composer's call button (and the
+    // home's, which opens this chat) starts the full-screen call; bot threads (BotChat) keep the inline bar.
     val voiceContext = androidx.compose.ui.platform.LocalContext.current
     val voiceHost = remember(chat) { com.allternit.feature.chat.voice.VoiceHost(voiceContext) }
     com.allternit.feature.chat.voice.VoiceHostWiring(voiceHost, chat)
     LaunchedEffect(startVoice) {
         if (startVoice) {
-            voiceHost.start(chat, models.selectedId, models.selected?.let { models.level(it) })
+            voiceHost.start(chat, models.selectedId, models.selected?.let { models.level(it) }, presentation = com.allternit.feature.chat.voice.VoiceHost.Presentation.Full)
             onVoiceStarted()
         }
     }
@@ -281,7 +285,7 @@ internal fun ChatPage(
                     onPrefillConsumed = { prefill = null },
                     pickerRequest = pickerRequest,
                     onVoiceMode = {
-                        voiceHost.start(chat, models.selectedId, models.selected?.let { models.level(it) })
+                        voiceHost.start(chat, models.selectedId, models.selected?.let { models.level(it) }, presentation = com.allternit.feature.chat.voice.VoiceHost.Presentation.Full)
                     },
                     playGamesAnytime = playGamesAnytime,
                     sessionOpen = true,
@@ -295,6 +299,8 @@ internal fun ChatPage(
                     onRetryAttachment = chat::retryAttachment,
                     restoreAttachments = restoredAttachments,
                     onAttachmentsRestored = { chat.attachmentsToRestore = null },
+                    // R50: Code mode is Gizzi Code; its `/` menu holds the runtime's commands.
+                    gizziCommands = gizziCommands,
                 )
             },
             modifier = Modifier.weight(1f),

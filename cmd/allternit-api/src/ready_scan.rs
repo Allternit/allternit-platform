@@ -20,7 +20,11 @@
 //!   except StructuredOutput, as the Agency and phone loops do): `read` one tool, `propose`
 //!   drafts, or `done`. The runtime runs a `read` only when the tool is on the allowlist built
 //!   from the connected apps' tools marked `readOnlyHint` (and not held for confirmation);
-//!   anything else is refused before any call. `propose` is the `propose_ready_action` step:
+//!   anything else is refused before any call. The connected apps are the owner's MCP
+//!   connectors (`mcp_connectors`, through `mcp_user_proxy`) and their Settings › Connections
+//!   links held by the open-connector sidecar (`connector_connections`, through
+//!   `open_connector_proxy::proxy_mcp`; only its read-only tools are used, see
+//!   [`sidecar_tools`]). `propose` is the `propose_ready_action` step:
 //!   each proposal names one write tool of a connected app with its args.
 //! * **Drafts.** Each proposal becomes an answer envelope (`quick-answer`, checked with
 //!   `answer_contract::validate`) with one primary `mutation` action (`serverId` = the
@@ -185,7 +189,13 @@ pub fn spawn(state: Arc<AppState>) {
     }
     tokio::spawn(async move {
         tokio::time::sleep(STARTUP_DELAY).await;
-        for owner in owners(&state) {
+        let owners = owners(&state);
+        // Logged even when it is 0: no owner means no scan line at all.
+        info!(
+            owners = owners.len(),
+            "ready scan: owners with a connected app"
+        );
+        for owner in owners {
             scan_owner(&state, &owner, "start").await;
         }
     });
@@ -203,7 +213,22 @@ fn owners(state: &AppState) -> Vec<String> {
     let Ok(conn) = state.db.connect() else {
         return vec![];
     };
-    let Ok(mut st) = conn.prepare("SELECT DISTINCT user_id FROM mcp_connectors") else {
+    owners_in(&conn)
+}
+
+/// A live Settings › Connections link held by the open-connector sidecar (Rust keeps only
+/// this index row; the tokens are in the sidecar).
+const SIDECAR_LINK: &str = "status = 'connected' AND backend = 'open_connector'";
+
+/// Owners of an MCP connector (`mcp_connectors`) or of a live open-connector link
+/// (`connector_connections`), each once.
+fn owners_in(conn: &Connection) -> Vec<String> {
+    let sql = format!(
+        "SELECT user_id FROM mcp_connectors WHERE user_id IS NOT NULL
+         UNION SELECT user_id FROM connector_connections WHERE user_id IS NOT NULL AND {SIDECAR_LINK}
+         ORDER BY 1"
+    );
+    let Ok(mut st) = conn.prepare(&sql) else {
         return vec![];
     };
     let owners = st
@@ -211,6 +236,21 @@ fn owners(state: &AppState) -> Vec<String> {
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default();
     owners
+}
+
+/// True when `owner` has a live open-connector link, so the scan also lists the sidecar.
+fn has_sidecar_link(conn: &Connection, owner: &str) -> bool {
+    conn.query_row(
+        &format!(
+            "SELECT 1 FROM connector_connections WHERE user_id = ?1 AND {SIDECAR_LINK} LIMIT 1"
+        ),
+        params![owner],
+        |_| Ok(()),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
 }
 
 // ---------------------------------------------------------------- the scan
@@ -266,21 +306,77 @@ impl LivePorts {
         .ok_or("the connectors gave no answer")?;
         crate::card_write::rpc_outcome(out)
     }
+
+    /// The open-connector sidecar's `/mcp`, as the owner (the same path as
+    /// `/connectors/mcp`).
+    async fn sidecar_rpc(&self, method: &str, params: Value) -> Result<Value, String> {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let out = crate::open_connector_proxy::proxy_mcp(&self.owner, body)
+            .await
+            .map_err(|e| e.message)?;
+        crate::card_write::rpc_outcome(out)
+    }
+
+    fn has_sidecar_link(&self) -> bool {
+        self.state
+            .db
+            .connect()
+            .is_ok_and(|c| has_sidecar_link(&c, &self.owner))
+    }
+}
+
+/// Name prefix of the sidecar's tools in a scan. `:` never survives
+/// `mcp_apps::normalize_name`, so no connector proxy prefix can be the same.
+const SIDECAR_PREFIX: &str = "open-connector:";
+
+/// The sidecar's guarded read tool as a scan names it. It runs one catalogue action with
+/// every request held to GET/HEAD/OPTIONS (the sidecar refuses anything else before it is
+/// sent), so the sidecar marks it `readOnlyHint`, unlike `execute_action`.
+const SIDECAR_READ_ACTION: &str = "open-connector:read_action";
+
+/// The sidecar tools a scan may use: only the read-only ones (the same allowlist as
+/// [`is_read_only`]), named with [`SIDECAR_PREFIX`]. Its other tools are left out, not
+/// offered as change tools: an approved draft runs through `card_write::run`, which reaches
+/// only the owner's MCP connectors, so a sidecar write could never run.
+fn sidecar_tools(tools: Vec<Value>) -> Vec<Value> {
+    tools
+        .into_iter()
+        .filter(is_read_only)
+        .filter_map(|mut t| {
+            let name = t["name"].as_str().filter(|n| !n.is_empty())?.to_string();
+            t["name"] = json!(format!("{SIDECAR_PREFIX}{name}"));
+            Some(t)
+        })
+        .collect()
 }
 
 #[async_trait]
 impl ScanPorts for LivePorts {
     async fn list_tools(&self) -> Vec<Value> {
-        match self.rpc("tools/list", json!({})).await {
+        let mut tools = match self.rpc("tools/list", json!({})).await {
             Ok(v) => v["tools"].as_array().cloned().unwrap_or_default(),
             Err(e) => {
                 warn!("ready scan: listing connector tools failed: {e}");
                 vec![]
             }
+        };
+        if self.has_sidecar_link() {
+            match self.sidecar_rpc("tools/list", json!({})).await {
+                Ok(v) => tools.extend(sidecar_tools(
+                    v["tools"].as_array().cloned().unwrap_or_default(),
+                )),
+                Err(e) => warn!("ready scan: listing open-connector tools failed: {e}"),
+            }
         }
+        tools
     }
 
     async fn read(&self, name: &str, args: Value) -> Result<Value, String> {
+        if let Some(raw) = name.strip_prefix(SIDECAR_PREFIX) {
+            return self
+                .sidecar_rpc("tools/call", json!({ "name": raw, "arguments": args }))
+                .await;
+        }
         self.rpc("tools/call", json!({ "name": name, "arguments": args }))
             .await
     }
@@ -485,6 +581,14 @@ fn scan_prompt(
     for t in reads.iter().take(TOOLS_SHOWN) {
         p += &tool_line(t);
         p.push('\n');
+    }
+    if reads
+        .iter()
+        .any(|t| t["name"].as_str() == Some(SIDECAR_READ_ACTION))
+    {
+        p += &format!(
+            "To read a Settings › Connections app: find the action with {SIDECAR_PREFIX}search_actions, get its input with {SIDECAR_PREFIX}get_action_guide, then call {SIDECAR_READ_ACTION} with {{\"actionId\", \"input\"}}.\n"
+        );
     }
     p += "\nChange tools (you may only propose these):\n";
     if writes.is_empty() {
@@ -798,6 +902,7 @@ mod tests {
         tools: Vec<Value>,
         answers: Mutex<VecDeque<Value>>,
         reads: Mutex<Vec<String>>,
+        prompts: Mutex<Vec<String>>,
         decisions: AtomicUsize,
     }
 
@@ -817,6 +922,7 @@ mod tests {
                 ],
                 answers: Mutex::new(answers.into()),
                 reads: Mutex::new(vec![]),
+                prompts: Mutex::new(vec![]),
                 decisions: AtomicUsize::new(0),
             }
         }
@@ -831,8 +937,9 @@ mod tests {
             self.reads.lock().unwrap().push(name.to_string());
             Ok(json!({ "content": [{ "type": "text", "text": "ALT-218 has no owner" }] }))
         }
-        async fn decide(&self, _p: &str, _s: &str, _schema: &Value) -> Result<String, String> {
+        async fn decide(&self, p: &str, _s: &str, _schema: &Value) -> Result<String, String> {
             self.decisions.fetch_add(1, Ordering::SeqCst);
+            self.prompts.lock().unwrap().push(p.to_string());
             Ok(self
                 .answers
                 .lock()
@@ -1080,6 +1187,104 @@ mod tests {
         let kinds: Vec<_> = items.iter().map(|i| i["kind"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["ready_action"]);
         assert_eq!(items[0]["card"]["actions"][0]["serverId"], "conn-lin");
+    }
+
+    /// Runtime views everywhere, step 10: a Settings › Connections link made through the
+    /// open-connector sidecar is only a `connector_connections` row. Its owner is scanned and
+    /// the sidecar's read-only tools are offered and read; its other tools are never run or
+    /// staged. Scan reads (Eoj 12-03): the sidecar's `tools/list` marks `list_apps`,
+    /// `search_actions`, `get_action_guide` and the guarded `read_action` `readOnlyHint`, so
+    /// those four are offered (with the search → guide → read_action line) and
+    /// `execute_action` never is.
+    #[tokio::test]
+    async fn an_owner_with_only_an_open_connector_link_is_scanned_with_its_read_tools() {
+        let st = setup().await;
+        {
+            let c = st.db.connect().unwrap();
+            c.execute_batch(
+                "INSERT INTO connector_connections (id, connector_id, user_id, auth_type, status, backend, account_key, is_default)
+                   VALUES ('oc1', 'gmail', 'user-s', 'oauth2', 'connected', 'open_connector', 's@x', 1);
+                 INSERT INTO connector_connections (id, connector_id, user_id, auth_type, status, backend, account_key, is_default)
+                   VALUES ('oc2', 'slack', 'user-x', 'oauth2', 'disconnected', 'open_connector', 'x@x', 1);
+                 INSERT INTO connector_connections (id, connector_id, user_id, auth_type, status, backend, account_key, is_default)
+                   VALUES ('oc3', 'github', 'user-r', 'oauth2', 'connected', 'rust_native', 'r@x', 1);
+                 INSERT INTO mcp_connectors (id, user_id, name, name_id, url, enabled)
+                   VALUES ('mc-m', 'user-m', 'Wiki', 'wiki', 'https://wiki.test/mcp', 1);",
+            )
+            .unwrap();
+            assert_eq!(owners_in(&c), ["user-m", "user-s"]);
+            assert!(has_sidecar_link(&c, "user-s"));
+            assert!(!has_sidecar_link(&c, "user-x"));
+        }
+        // The sidecar's tools/list as services/open-connector/src/mcp.ts serves it.
+        let read_hint = json!({ "readOnlyHint": true, "destructiveHint": false });
+        let tool = |name: &str, annotations: Option<&Value>| {
+            let mut t = json!({ "name": name, "description": format!("{name} tool"), "inputSchema": { "type": "object" } });
+            if let Some(a) = annotations {
+                t["annotations"] = a.clone();
+            }
+            t
+        };
+        let tools = sidecar_tools(vec![
+            tool("list_apps", Some(&read_hint)),
+            tool("search_actions", Some(&read_hint)),
+            tool("get_action_guide", Some(&read_hint)),
+            tool("read_action", Some(&read_hint)),
+            tool("execute_action", None),
+        ]);
+        let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "open-connector:list_apps",
+                "open-connector:search_actions",
+                "open-connector:get_action_guide",
+                "open-connector:read_action",
+            ]
+        );
+        let fake = Fake {
+            tools,
+            ..Fake::new(vec![
+                json!({ "step": "read", "tool": "open-connector:execute_action", "args": { "actionId": "gmail.send_message" } }),
+                json!({ "step": "read", "tool": "open-connector:search_actions", "args": { "query": "unread", "service": "gmail" } }),
+                json!({ "step": "read", "tool": "open-connector:get_action_guide", "args": { "actionId": "gmail.list_messages" } }),
+                json!({ "step": "read", "tool": "open-connector:read_action", "args": { "actionId": "gmail.list_messages", "input": {} } }),
+                json!({ "step": "propose", "proposals": [{
+                    "title": "Send the reply", "summary": "Reply to Dana.",
+                    "tool": "open-connector:execute_action", "args": { "actionId": "gmail.send_message" }, "label": "Send"
+                }]}),
+            ])
+        };
+        assert_eq!(
+            scan_with(&st, "user-s", DESKTOP, true, &fake, Utc::now()).await,
+            Outcome::Drafted(0)
+        );
+        assert_eq!(
+            *fake.reads.lock().unwrap(),
+            [
+                "open-connector:search_actions",
+                "open-connector:get_action_guide",
+                "open-connector:read_action"
+            ]
+        );
+        let first = fake.prompts.lock().unwrap()[0].clone();
+        assert!(first.contains("- open-connector:read_action:"), "{first}");
+        assert!(
+            first.contains("then call open-connector:read_action with"),
+            "{first}"
+        );
+        assert!(!first.contains("execute_action"), "{first}");
+        let staged: i64 = st
+            .db
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM gateway_approvals WHERE owner = 'user-s'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(staged, 0);
     }
 
     #[tokio::test]
