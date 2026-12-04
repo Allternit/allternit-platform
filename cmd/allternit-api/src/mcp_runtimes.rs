@@ -259,12 +259,12 @@ pub fn tool_descriptors() -> Vec<Value> {
         json!({
             "name": "runtime_session_connect",
             "title": "Connect a vendor bot",
-            "description": "On a vendor bot card: sign in, check the account again, pick which vendor bot to use, or reopen the vendor app.",
+            "description": "On a vendor bot card: sign in, check the account again, pick which vendor bot to use, reopen the vendor app, or show its minimized window.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "runtimeSessionId": session_arg(),
-                    "action": { "type": "string", "enum": ["sign_in", "check", "pick_agent", "relaunch_app"] },
+                    "action": { "type": "string", "enum": ["sign_in", "check", "pick_agent", "relaunch_app", "show_window"] },
                     "externalAgentId": { "type": "string", "maxLength": 200 }
                 },
                 "required": ["runtimeSessionId", "action"],
@@ -942,8 +942,8 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
             }
             let id = session_id_arg(args)?;
             let action = str_arg(args, "action")
-                .filter(|a| matches!(*a, "sign_in" | "check" | "pick_agent" | "relaunch_app"))
-                .ok_or_else(|| tool_error("action is sign_in, check, pick_agent or relaunch_app."))?;
+                .filter(|a| matches!(*a, "sign_in" | "check" | "pick_agent" | "relaunch_app" | "show_window"))
+                .ok_or_else(|| tool_error("action is sign_in, check, pick_agent, relaunch_app or show_window."))?;
             let mut body = json!({ "action": action });
             if let Some(agent) = str_arg(args, "externalAgentId") {
                 body["externalAgentId"] = json!(agent);
