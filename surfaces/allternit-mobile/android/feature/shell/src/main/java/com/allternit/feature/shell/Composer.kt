@@ -719,8 +719,8 @@ internal fun Composer(
                     Box(Modifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (agentChips != null) agentChips(false) else {
-                                PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
-                                ModelChip(models = models, open = pickerOpen, iconOnly = false) { pickerOpen = true }
+                                if (runtimeTarget == null) PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
+                                ModelChip(models = models, open = pickerOpen, iconOnly = false, runtimeName = runtimeTarget?.second) { pickerOpen = true }
                             }
                         }
                     }
@@ -824,8 +824,8 @@ internal fun Composer(
                 // Rest has no hanging controls: icon chips and Tools share the input line.
                 if (rest) {
                     if (agentChips != null) agentChips(true) else {
-                        PlainChatRuntimeChip(models, iconOnly = true, terminalSwitch = terminalSwitch)
-                        ModelChip(models = models, open = pickerOpen, iconOnly = true) { pickerOpen = true }
+                        if (runtimeTarget == null) PlainChatRuntimeChip(models, iconOnly = true, terminalSwitch = terminalSwitch)
+                        ModelChip(models = models, open = pickerOpen, iconOnly = true, runtimeName = runtimeTarget?.second) { pickerOpen = true }
                     }
                     if (deck != ComposerDeck.None) ControlGlyph(DesignR.drawable.ph_sliders_horizontal,
                         "Show tools", "composerTools") { setDeckFolded(false) }
@@ -995,23 +995,27 @@ private fun ControlGlyph(icon: Int, label: String, testTag: String, enabled: Boo
 
 /** Model chip: the matrix mark, the model's short name or "Pick a brain", and ▾ (iOS modelChip). */
 @Composable
-private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = false, onClick: () -> Unit) {
+private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = false, runtimeName: String? = null, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val turn by animateFloatAsState(if (open) 180f else 0f, tween(180), label = "chipTurn")
-    val label = models.chipLabel
+    // A runtime target (To: Claude Code) brings its own model: the chip names the runtime and has no picker.
+    val label = runtimeName ?: models.chipLabel
     Row(
         modifier = Modifier
             .heightIn(min = 44.dp)
             .widthIn(min = if (iconOnly) 44.dp else 0.dp)
             .clip(RoundedCornerShape(10.dp))
             .testTag("composerModelChip")
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "Model: $label" }
+            .then(if (runtimeName == null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .semantics(mergeDescendants = true) { contentDescription = if (runtimeName != null) "$runtimeName uses its own model" else "Model: $label" }
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
-        if (models.isLoading && models.chatModels.isEmpty()) {
+        if (runtimeName != null) {
+            Icon(painterResource(com.allternit.core.design.R.drawable.ph_desktop), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
+            if (!iconOnly) Text(label, color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
+        } else if (models.isLoading && models.chatModels.isEmpty()) {
             CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
             if (!iconOnly) Text("Loading...", color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         } else {
@@ -1025,7 +1029,7 @@ private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = fal
             ) { MatrixLogo(size = 18.dp) }
             if (!iconOnly) Text(label, color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
         }
-        if (!iconOnly) Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.8f), modifier = Modifier.size(10.dp).rotate(turn))
+        if (!iconOnly && runtimeName == null) Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary.copy(alpha = 0.8f), modifier = Modifier.size(10.dp).rotate(turn))
     }
 }
 
