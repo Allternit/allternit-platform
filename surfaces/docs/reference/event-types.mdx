@@ -26,7 +26,7 @@ Work-runtime runs have no public event stream today. The API event types are a p
 | Event | What fires it | Data keys | Delivery |
 |-------|---------------|-----------|----------|
 | `approval.requested` | A kernel-origin approval request is created | `approvalId`, `summary`, `run_id`, `action`, `source` | Push by default; wakes watching bots |
-| `approval.resolved` | That request is approved or denied (a refused resolve emits nothing) | `approvalId`, `decision`, `state`, `source`, `reason` | Push by default |
+| `approval.resolved` | That request is approved or denied (a refused resolve emits nothing) | `approvalId`, `decision`, `state`, `source`, `reason` | Digest by default (change it in Settings › Notifications) |
 | `task.updated` | A long-running tool call changes state | `task_id`, `tool`, `status`, `client`, `error` | App event feed; watchable |
 | `computer.status.changed` | A cloud computer session starts or stops | `computer_id`, `status`, `reason` | App event feed; watchable |
 | `factory.node.updated` | A Factory run node changes status | `dagId`, `nodeId`, `status`, `cause`, `eventId` | App event feed; watchable |
