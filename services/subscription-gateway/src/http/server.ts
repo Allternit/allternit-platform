@@ -34,6 +34,7 @@ import type { AaiHost } from "../aai/registry.js";
 import type { RouteDirector } from "../routes/director.js";
 import type { AppRouteTasks } from "../routes/app-route-tasks.js";
 import { windowRouter } from "../routes/window.js";
+import { lanesMcpRouter } from "../mcp/lanes.js";
 
 export interface GatewayDeps {
   db: Db;
@@ -150,6 +151,7 @@ export function createServer(deps: GatewayDeps): Express {
   app.use(settingsRouter(deps));
   app.use(phoneHandoverRouter(deps));
   app.use(windowRouter(deps));
+  app.use(lanesMcpRouter(deps));
 
   app.use((_req, res) => res.status(404).json({ error: "not_found" }));
   return app;
