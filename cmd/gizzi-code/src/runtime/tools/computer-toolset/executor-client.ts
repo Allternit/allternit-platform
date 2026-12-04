@@ -13,6 +13,7 @@
  */
 import { platformApiBase, platformFetch } from "@/runtime/bots/platform-api"
 import type { ToolsetRequest, ToolsetResult } from "./contract.gen"
+import { sessionRuns } from "./agents-client"
 
 export interface ExecutorReply {
   status: number
@@ -125,6 +126,11 @@ export interface ExecutorClient {
     body: { run_id?: string; turn_id?: string; calls: PreflightCall[] },
     signal?: AbortSignal,
   ): Promise<PreflightReply>
+  /**
+   * The runs linked to a chat (GET /computer-agents?status=all&session_id=),
+   * read once per session after a restart to find its run generation.
+   */
+  sessionRuns?(rootSessionId: string): Promise<Array<{ run_id: string; status: string }>>
   /** Approve with an explicit scope: `once`, or `task` ("For this task", only when the card offered it). */
   approveWith?(approvalId: string, scope: "once" | "task", signal?: AbortSignal): Promise<ApproveReply>
   deny?(approvalId: string, signal?: AbortSignal): Promise<boolean>
@@ -193,6 +199,9 @@ export const httpExecutor: ExecutorClient = {
       parsed = { message: text }
     }
     return { status: res.status, body: parsed }
+  },
+  async sessionRuns(rootSessionId) {
+    return sessionRuns(rootSessionId, 2_000)
   },
   async approveWith(approvalId, scope, signal) {
     const res = await platformFetch("POST", `/api/aci/handoff/${enc(approvalId)}/approve`, { scope }, { signal, timeoutMs: 10_000 })

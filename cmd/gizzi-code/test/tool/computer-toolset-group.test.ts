@@ -6,7 +6,8 @@ import { tmpdir } from "../fixture/fixture"
 import { runToolsetCall } from "../../src/runtime/tools/computer-toolset"
 
 /**
- * Agents wall G2: the root-session walk behind `session_id`, and a turn's
+ * Agents wall G2: the root-session walk behind `session_id`, the new run
+ * generation after a stop, and a turn's
  * grouped approval redeemed with the identical input. Real session store and
  * real tool code; only the executor (allternit-api, the network edge) is a
  * scripted fake.
@@ -76,6 +77,47 @@ describe("computer toolset G2", () => {
         expect(fake.runs).toHaveLength(1)
         expect(fake.runs[0].session_id).toBe(root.id)
         expect(fake.runs[0].run_id).toBe(grandchild.id)
+      },
+    })
+  })
+
+  test("after a stop the same turn stays stopped and the person's next message gets a new run id", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await Session.create({})
+        const stoppedRun = session.id
+        const fake = executor({
+          // The server refuses the stopped run for good; any other run works.
+          async run(_id: string, req: any) {
+            fake.runs.push(req)
+            if (req.run_id === stoppedRun) {
+              return {
+                status: 409,
+                body: { is_error: true, error: "run_stopped", content: [{ type: "text", text: "This run was stopped. Stop now and do not retry." }], screen },
+              }
+            }
+            return ok(`${req.member} done`)
+          },
+        })
+        const deps = { executor: fake.client, computerId: "this-device", grid: false }
+        const user1 = { info: { id: Identifier.ascending("message"), role: "user" }, parts: [] }
+        const turn1 = { ...makeCtx(session.id).ctx, messages: [user1] }
+        // A later step of the same turn: a new assistant message, same user message.
+        const turn1Later = { ...makeCtx(session.id).ctx, messages: [user1] }
+        const user2 = { info: { id: Identifier.ascending("message"), role: "user" }, parts: [] }
+        const turn2 = { ...makeCtx(session.id).ctx, messages: [user1, user2] }
+
+        const first = await runToolsetCall("computer", { action: "screenshot" }, turn1 as any, deps).catch((e) => e)
+        expect(first.message).toBe("The agent was stopped.")
+        const again = await runToolsetCall("computer", { action: "screenshot" }, turn1Later as any, deps).catch((e) => e)
+        expect(again.message).toBe("The agent was stopped.")
+        const next = await runToolsetCall("computer", { action: "screenshot" }, turn2 as any, deps)
+        expect(next.output).toBe("screenshot done")
+
+        expect(fake.runs.map((r: any) => r.run_id)).toEqual([session.id, session.id, `${session.id}:r1`])
+        expect(fake.runs.every((r: any) => r.session_id === session.id)).toBe(true)
       },
     })
   })

@@ -194,6 +194,8 @@ export interface Listener {
   executor: ExecutorClient
   /** Who is driving, for "<bot> needs you". */
   botName: string
+  /** The run the call belongs to (events name it); defaults to the session id. */
+  runId?: string
   /** Ends the waiting call with this error (the person chose Stop). */
   stop(err: Error): void
   /** The person chose "Re-run on my Mac" for this run: where, and the held run's id. */
@@ -227,10 +229,13 @@ export function watchNeedsYou(computerId: string, listener: Listener): () => voi
   if (w.linger) clearTimeout(w.linger)
   w.linger = undefined
   w.inflight++
-  w.listeners.set(listener.ctx.sessionID, listener)
+  // Events name the run, which is the session id only for its first run
+  // (index.ts starts `<session>:r<n>` after a stop, `<session>:rerun:<id>` after a block).
+  const key = listener.runId ?? listener.ctx.sessionID
+  w.listeners.set(key, listener)
   const watch = w
   return () => {
-    if (watch.listeners.get(listener.ctx.sessionID) === listener) watch.listeners.delete(listener.ctx.sessionID)
+    if (watch.listeners.get(key) === listener) watch.listeners.delete(key)
     if (--watch.inflight > 0) return
     watch.linger = setTimeout(() => {
       watch.abort.abort()

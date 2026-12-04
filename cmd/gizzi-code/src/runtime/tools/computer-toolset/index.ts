@@ -20,6 +20,9 @@
  *   prompt; each grouped call is then sent with `approval_grant` and the very
  *   same `input` object it was listed with (the grant is bound to its hash);
  * - `run_stopped` / `breaker_paused` end the turn's tool loop, no retry;
+ *   after a stop, the person's NEXT message starts a new run generation
+ *   (`<session>:r<n>`), so the chat can use the computer again while the
+ *   stopped run stays refused for the rest of its turn;
  * - when the session that drove the calls goes idle, its runs are ended
  *   (POST /computer-agents/:run_id/end), best effort.
  */
@@ -108,7 +111,7 @@ function nextCallIndex(turn: string): number {
   return i
 }
 
-type CallCtx = Pick<Tool.Context, "sessionID" | "messageID" | "abort" | "ask">
+type CallCtx = Pick<Tool.Context, "sessionID" | "messageID" | "abort" | "ask"> & Partial<Pick<Tool.Context, "messages">>
 
 /**
  * The run was stopped (`run_stopped`) or agents are paused (`breaker_paused`).
@@ -159,6 +162,94 @@ export async function rootSession(sessionID: string): Promise<string> {
   return root
 }
 
+/**
+ * Run generation per session. The server refuses a stopped run_id for good,
+ * so a stop moves the session to a new run on the person's next message:
+ * generation 0 sends `run_id` = the session id, generation n sends
+ * `<session>:r<n>`. `stoppedTurn` is the user message whose turn was stopped
+ * (null while it is being looked up or can't be known: then the run stays
+ * stopped). A pause never changes the generation: the run resumes as itself.
+ */
+interface RunGeneration {
+  gen: number
+  stoppedTurn?: string | null
+}
+const generations = new Map<string, RunGeneration>()
+const generationLoads = new Map<string, Promise<RunGeneration>>()
+
+export function generationRunId(sessionID: string, gen: number): string {
+  return gen === 0 ? sessionID : `${sessionID}:r${gen}`
+}
+
+function generationOf(sessionID: string, runId: string): number | undefined {
+  if (runId === sessionID) return 0
+  const rest = runId.startsWith(`${sessionID}:r`) ? runId.slice(sessionID.length + 2) : ""
+  return /^\d+$/.test(rest) ? Number(rest) : undefined
+}
+
+/** The user message that started the turn this call belongs to. */
+async function userTurnOf(ctx: CallCtx): Promise<string | undefined> {
+  const listed = ctx.messages?.findLast((m) => m.info.role === "user")?.info.id
+  if (listed) return listed
+  const own = await MessageV2.get({ sessionID: ctx.sessionID, messageID: ctx.messageID }).catch(() => undefined)
+  return own?.info.role === "assistant" ? own.info.parentID : undefined
+}
+
+/**
+ * The first call of a session in this process: after a gizzi restart, carry
+ * on from the chat's runs on the wall (highest `:r<n>`, plus one when that run
+ * was stopped). Without the lookup (a fake executor) or when it fails: 0.
+ */
+function loadGeneration(sessionID: string, rootId: string, executor: ExecutorClient): Promise<RunGeneration> {
+  const known = generations.get(sessionID)
+  if (known) return Promise.resolve(known)
+  let load = generationLoads.get(sessionID)
+  if (!load) {
+    load = (async () => {
+      const rows = executor.sessionRuns ? await executor.sessionRuns(rootId).catch(() => []) : []
+      let best = -1
+      let status: string | undefined
+      for (const r of rows) {
+        const n = generationOf(sessionID, r.run_id)
+        if (n !== undefined && n > best) {
+          best = n
+          status = r.status
+        }
+      }
+      const g = generations.get(sessionID) ?? { gen: best < 0 ? 0 : status === "stopped" ? best + 1 : best }
+      generations.set(sessionID, g)
+      if (generations.size > 500) generations.delete(generations.keys().next().value!)
+      generationLoads.delete(sessionID)
+      return g
+    })()
+    generationLoads.set(sessionID, load)
+  }
+  return load
+}
+
+/** The run_id this call sends: a new generation once the person writes again after a stop. */
+async function currentRunId(ctx: CallCtx, rootId: string, executor: ExecutorClient): Promise<string> {
+  const g = await loadGeneration(ctx.sessionID, rootId, executor)
+  if (g.stoppedTurn !== undefined) {
+    const turn = await userTurnOf(ctx)
+    // Re-read after the await: a sibling call may have moved on already.
+    if (turn && g.stoppedTurn && turn !== g.stoppedTurn) {
+      g.gen++
+      g.stoppedTurn = undefined
+    }
+  }
+  return generationRunId(ctx.sessionID, g.gen)
+}
+
+/** A call came back `run_stopped`: the session's current run stays stopped for the rest of this turn. */
+async function noteStopped(ctx: CallCtx, runId: string | undefined) {
+  const g = generations.get(ctx.sessionID)
+  if (!g || !runId || generationRunId(ctx.sessionID, g.gen) !== runId || g.stoppedTurn !== undefined) return
+  g.stoppedTurn = null
+  const turn = await userTurnOf(ctx).catch(() => undefined)
+  if (g.stoppedTurn === null && generationRunId(ctx.sessionID, g.gen) === runId) g.stoppedTurn = turn ?? null
+}
+
 /** Runs a session drove this turn: ended when that session goes idle. */
 const driven = new Map<string, { runs: Set<string>; halted: Set<string>; abort: AbortSignal; off: () => void }>()
 
@@ -207,6 +298,7 @@ async function send(deps: RunDeps, req: ExecutorRequest, ctx: CallCtx): Promise<
   const halt = haltOf(reply.status, reply.body)
   if (halt) {
     markHalted(ctx.sessionID, req.run_id)
+    if (halt.code === "run_stopped") await noteStopped(ctx, req.run_id)
     log.info("toolset call halted", { member: req.member, error: halt.code })
     throw halt
   }
@@ -336,6 +428,7 @@ async function settleGroup(entries: GroupEntry[], deps: RunDeps): Promise<void> 
   const halt = haltOf(reply.status, reply.body)
   if (halt) {
     markHalted(lead.ctx.sessionID, lead.req.run_id)
+    if (halt.code === "run_stopped") await noteStopped(lead.ctx, lead.req.run_id)
     return entries.forEach((e) => e.settle({ kind: "fail", error: halt }))
   }
   // 404: a runtime from before the route. Anything else odd: ask one by one, as before.
@@ -456,7 +549,7 @@ export interface RunDeps {
 export async function runToolsetCall(
   toolset: ToolsetName,
   args: Record<string, unknown>,
-  ctx: Pick<Tool.Context, "sessionID" | "messageID" | "abort" | "ask">,
+  ctx: CallCtx,
   deps: RunDeps,
 ): Promise<ToolsetOutput> {
   // A person can be needed while the call waits inside the executor (a human
@@ -464,16 +557,20 @@ export async function runToolsetCall(
   // "Stop" ends the waiting call; "Re-run on my Mac" reruns it there.
   const rerouted = reroutes.get(ctx.sessionID)
   const computerId = rerouted?.computerId ?? deps.computerId
+  const sessionId = await rootSession(ctx.sessionID)
+  const run = rerouted
+    ? { runId: rerouted.runId, sessionId, rerunOf: rerouted.rerunOf }
+    : { runId: await currentRunId(ctx, sessionId, deps.executor), sessionId }
   let stop!: (err: Error) => void
   const stopped = new Promise<never>((_, reject) => (stop = reject))
   stopped.catch(() => {})
-  const listener: Listener = { ctx, executor: deps.executor, botName: runningAgent().agent_name ?? "Your bot", stop }
+  const listener: Listener = { ctx, executor: deps.executor, botName: runningAgent().agent_name ?? "Your bot", stop, runId: run.runId }
   const release = watchNeedsYou(computerId, listener)
   try {
     let out: ToolsetOutput | undefined
     let failure: unknown
     try {
-      out = await Promise.race([runToolsetCallInner(toolset, args, ctx, { ...deps, computerId }, rerouted), stopped])
+      out = await Promise.race([runToolsetCallInner(toolset, args, ctx, { ...deps, computerId }, run), stopped])
     } catch (err) {
       failure = err
     }
@@ -492,13 +589,14 @@ const reroutes = new Map<string, { computerId: string; runId: string; rerunOf: s
 async function rerunOnTarget(
   toolset: ToolsetName,
   args: Record<string, unknown>,
-  ctx: Pick<Tool.Context, "sessionID" | "messageID" | "abort" | "ask">,
+  ctx: CallCtx,
   deps: RunDeps,
   rerun: { computerId: string; fromRunId: string },
 ): Promise<ToolsetOutput> {
   const route = { computerId: rerun.computerId, runId: `${ctx.sessionID}:rerun:${Date.now().toString(36)}`, rerunOf: rerun.fromRunId }
   reroutes.set(ctx.sessionID, route)
-  const out = await runToolsetCallInner(toolset, args, ctx, { ...deps, computerId: route.computerId }, route)
+  const run = { runId: route.runId, sessionId: await rootSession(ctx.sessionID), rerunOf: route.rerunOf }
+  const out = await runToolsetCallInner(toolset, args, ctx, { ...deps, computerId: route.computerId }, run)
   return {
     ...out,
     output: `The blocked run was stopped and re-run on your Mac (${route.computerId}, run ${route.runId}); it starts fresh, with no logins carried over. Later steps go there too.\n${out.output}`,
@@ -508,9 +606,9 @@ async function rerunOnTarget(
 async function runToolsetCallInner(
   toolset: ToolsetName,
   args: Record<string, unknown>,
-  ctx: Pick<Tool.Context, "sessionID" | "messageID" | "abort" | "ask">,
+  ctx: CallCtx,
   deps: RunDeps,
-  route?: { runId: string; rerunOf: string },
+  run: { runId: string; sessionId: string; rerunOf?: string },
 ): Promise<ToolsetOutput> {
   const { action, step, ...input } = args
   const member = String(action)
@@ -518,14 +616,13 @@ async function runToolsetCallInner(
   const frameKey = `${ctx.sessionID}:${toolset}`
   const actor = runningAgent()
   const stepText = typeof step === "string" ? step.trim().slice(0, 120) : ""
-  const sessionId = await rootSession(ctx.sessionID)
   const req: ExecutorRequest = {
     toolset,
     member,
     input,
-    run_id: route?.runId ?? ctx.sessionID,
-    session_id: sessionId,
-    ...(route ? { rerun_of: route.rerunOf } : {}),
+    run_id: run.runId,
+    session_id: run.sessionId,
+    ...(run.rerunOf ? { rerun_of: run.rerunOf } : {}),
     turn_id: ctx.messageID,
     call_index: nextCallIndex(`${ctx.messageID}:${toolset}`),
     model_frame: frames.get(frameKey),
@@ -534,7 +631,7 @@ async function runToolsetCallInner(
     ...(actor.agent_name ? { agent_name: actor.agent_name } : {}),
     ...(stepText ? { step: stepText } : {}),
   }
-  trackRun(ctx, req.run_id!)
+  trackRun(ctx, run.runId)
   // A sibling of other approval-class calls in this turn: list them together
   // first, so the person answers one grouped prompt instead of N.
   let first = req
@@ -559,7 +656,7 @@ async function runToolsetCallInner(
   // The app in front holds a lower tier than this step needs: ask the person
   // for that tier, record it with request_access, then run the step once more.
   if (reply.body.error === "access_required" && accessOf(reply.body)?.entries?.length) {
-    await grantAccessFor(member, req.call_index, reply.body, stepText, ctx, deps, sessionId)
+    await grantAccessFor(member, req.call_index, reply.body, stepText, ctx, deps, run)
     reply = await send(deps, first, ctx)
   }
   const cred = (reply.status === 409 || reply.status === 403) && reply.body.approval_id ? credentialOf(reply.body) : undefined
@@ -646,9 +743,9 @@ async function grantAccessFor(
   callIndex: number | undefined,
   body: ToolsetResult & { message?: string },
   stepText: string,
-  ctx: Pick<Tool.Context, "sessionID" | "messageID" | "abort" | "ask">,
+  ctx: CallCtx,
   deps: RunDeps,
-  sessionId?: string,
+  run: { runId: string; sessionId: string },
 ): Promise<void> {
   const access = accessOf(body)!
   const needed = access.needed_tier ?? "click"
@@ -673,8 +770,8 @@ async function grantAccessFor(
     toolset: "computer",
     member: "request_access",
     input: { entries: entries.map((e) => ({ bundle_id: e.bundle_id, tier: e.tier })), reason },
-    run_id: ctx.sessionID,
-    ...(sessionId ? { session_id: sessionId } : {}),
+    run_id: run.runId,
+    session_id: run.sessionId,
     turn_id: ctx.messageID,
     // The step's own index: the executor halts a turn's later calls after a
     // failed one, and this request stands in for the refused step.

@@ -91,6 +91,12 @@ export function listAgents(status: AgentsFilter = "active"): Promise<AgentsReply
   return call("GET", `${BASE}?status=${enc(status)}`)
 }
 
+/** Every run linked to one chat (root session), newest state per run; short timeout. */
+export async function sessionRuns(rootSessionId: string, timeoutMs = 2_000): Promise<ComputerAgent[]> {
+  const r = await call<AgentsReply>("GET", `${BASE}?status=all&session_id=${enc(rootSessionId)}`, undefined, timeoutMs)
+  return r.agents ?? []
+}
+
 export function stopAgent(runId: string, reason?: string): Promise<{ run_id: string; status: string }> {
   return call("POST", `${BASE}/${enc(runId)}/stop`, reason ? { reason } : {})
 }
