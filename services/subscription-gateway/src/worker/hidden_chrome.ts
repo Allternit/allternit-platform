@@ -1,22 +1,29 @@
 // Browser lanes on the person's own computer (local_desktop.ts): the installed
-// Google Chrome, on the account's own profile, with no window. Never Chrome
-// for Testing: OpenAI geoblocks it and it draws far more checks (Eoj,
-// 2026-10-17). Never the person's own Chrome profile.
+// Google Chrome, on the account's own profile, in a REAL window placed far off
+// every display. Never Chrome for Testing: OpenAI geoblocks it and it draws
+// far more checks (Eoj, 2026-10-17). Never the person's own Chrome profile.
+//
+// Headed, not headless (Eoj, 2026-12-04): claude.ai shows a Cloudflare check
+// to headless Chrome (seen live on claude.ai/duet), and chatgpt.com held
+// "HeadlessChrome" on "Just a moment..." (2026-10-17). A normal windowed Chrome
+// passes both, so the window opens at --window-position far off the displays
+// (nobody sees it; the Live window card reads it through CDP screencast, see
+// adapters/_shared/screencast.ts). A vendor known to allow headless can opt
+// back in per vendor: SUBS_GATEWAY_HEADLESS_VENDORS=<provider,provider> or the
+// `headless` launch option. A host with no display (Linux without DISPLAY or
+// WAYLAND_DISPLAY) has no window to place, so it stays headless there.
 //
 // Playwright's own launch adds automation switches (--enable-automation and
 // friends) that vendors detect, so Chrome is started here the way the ChatGPT
-// image lane on Eoj's Mac starts it (headless=new, automation features off,
-// a debugging port) and Playwright attaches over CDP.
+// image lane on Eoj's Mac starts it (automation features off, a debugging
+// port) and Playwright attaches over CDP. --disable-features=MacAppCodeSignClone
+// stops macOS leaving a ~0.6 GB code_sign_clone copy per launch (workspace
+// AGENTS.md). In the headless fallback the user agent is set from the
+// installed version (headless says "HeadlessChrome"); a window sends its own.
 //
-// Headless Chrome says "HeadlessChrome" in its user agent, and Cloudflare
-// holds such a browser on "Just a moment…" (checked live on chatgpt.com,
-// 2026-10-17). The same Chrome's normal user agent passes, so the launch sets
-// it from the installed version. The client-hint brands already read
-// "Google Chrome" in headless=new.
-//
-// A window never opens from here. When a vendor shows a check, the account
-// reports it (challenge_presented) and the person clears it from Settings,
-// which opens the login browser on the same profile — on their click.
+// When a vendor shows a check, the account reports it (challenge_presented)
+// and the person clears it from Settings, which opens the login browser on
+// the same profile, on their click.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -39,6 +46,25 @@ export interface HiddenChromeOptions {
   isRoot?: boolean;
   /** Override the detected user agent (tests). */
   userAgent?: string | null;
+  /** Force headless (true) or a real off-screen window (false). Default: headedOffscreen unless there is no display. */
+  headless?: boolean;
+}
+
+/** Position far outside any display arrangement (negative x is a valid left-of-main display). */
+export const OFFSCREEN_POSITION = "-32000,-32000";
+
+/** Vendors (adapter provider ids) that allow headless Chrome. Empty by default: claude.ai and chatgpt.com both gate it. */
+export function headlessAllowed(provider: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!provider) return false;
+  return (env.SUBS_GATEWAY_HEADLESS_VENDORS ?? "")
+    .split(",")
+    .map((v) => v.trim().toLowerCase())
+    .includes(provider.toLowerCase());
+}
+
+/** No display server means no window can open: headless is the only way to run. */
+export function hasDisplay(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): boolean {
+  return platform !== "linux" || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
 }
 
 const majorCache = new Map<string, number | null>();
@@ -89,9 +115,15 @@ export function normalUserAgent(major: number, platform: NodeJS.Platform = proce
   return `Mozilla/5.0 (${os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
 }
 
-export function hiddenChromeArgs(userDataDir: string, isRoot: boolean, userAgent?: string | null): string[] {
+export function hiddenChromeArgs(
+  userDataDir: string,
+  isRoot: boolean,
+  userAgent?: string | null,
+  headless = false
+): string[] {
   return [
-    "--headless=new",
+    ...(headless ? ["--headless=new"] : [`--window-position=${OFFSCREEN_POSITION}`]),
+    "--disable-features=MacAppCodeSignClone",
     `--user-data-dir=${userDataDir}`,
     // Port 0: Chrome picks one and writes it to DevToolsActivePort.
     "--remote-debugging-port=0",
@@ -104,7 +136,7 @@ export function hiddenChromeArgs(userDataDir: string, isRoot: boolean, userAgent
     "--disable-blink-features=AutomationControlled",
     "--hide-crash-restore-bubble",
     "--window-size=1400,1000",
-    ...(userAgent ? [`--user-agent=${userAgent}`] : []),
+    ...(headless && userAgent ? [`--user-agent=${userAgent}`] : []),
     "about:blank",
   ];
 }
@@ -123,13 +155,14 @@ export async function launchHiddenChrome(userDataDir: string, opts: HiddenChrome
   // A killed Chrome leaves its singleton lock behind.
   for (const lock of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) rmSync(join(userDataDir, lock), { force: true });
 
+  const headless = opts.headless ?? !hasDisplay();
   let userAgent = opts.userAgent;
-  if (userAgent === undefined) {
+  if (userAgent === undefined && headless) {
     if (!majorCache.has(opts.executable)) majorCache.set(opts.executable, chromeMajorVersion(opts.executable));
     const major = majorCache.get(opts.executable);
     userAgent = major ? normalUserAgent(major) : null;
   }
-  const child: ChildProcess = spawnFn(opts.executable, hiddenChromeArgs(userDataDir, isRoot, userAgent), {
+  const child: ChildProcess = spawnFn(opts.executable, hiddenChromeArgs(userDataDir, isRoot, userAgent, headless), {
     stdio: "ignore",
     env: process.env,
     windowsHide: true,

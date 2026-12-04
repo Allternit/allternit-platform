@@ -1,20 +1,59 @@
-# claude-duet-web selectors v1 — copied from claude-web (Duet runs inside claude.ai on the web).
-# (data-testid / role+name first, CSS last).
-# *** v1-unverified: written from public knowledge of the claude.ai UI, NOT
-# *** validated against a logged-in session. The fixtures are shaped to these
-# *** selectors, so the suite proves internal consistency, not live fidelity.
-# Known shape: composer is a ProseMirror contenteditable; assistant messages
-# sit in a [data-is-streaming] wrapper (true while the reply streams) around
-# .font-claude-response (older UI: .font-claude-message); user turns are
-# [data-testid=user-message]; threads live under /chat/<uuid>.
+# claude-duet-web selectors v1 — Duet-specific keys read from the REAL page, "live 12-04".
+# Live check 2026-12-04 (Eoj consented; Chrome lane profile, CDP): entry
+# https://claude.ai/duet; one thread plus a channel rail; reply seen in ~10 s.
+# Rows marked "live 12-04" were seen on the real page. Rows marked "inferred"
+# were copied from claude-web and NOT seen on Duet's page: the bot reply bubble,
+# the streaming marker and the stop button were not recorded.
+# Known claude-web shape (inferred here): assistant messages sit in a
+# [data-is-streaming] wrapper around .font-claude-response; user turns are
+# [data-testid=user-message].
+# claude.ai shows a Cloudflare check to headless Chrome: the lane runs a real
+# window off screen (worker/hidden_chrome.ts).
 
-composer:
+# ---- live 12-04 ----
+composer: # live 12-04: textarea, Enter sends
   critical: true
   strategies:
-    - { testid: chat-input }
-    - { role: textbox, name: /write your prompt|talk to claude|how can i help|reply to claude/i }
-    - { css: "div.ProseMirror[contenteditable=true]" }
-    - { css: "div[contenteditable=true][role=textbox]" }
+    - { css: "textarea[aria-label='Message Claude Duet']" }
+    - { testid: messages-composer }
+thread: # live 12-04
+  critical: false
+  strategies:
+    - { testid: messages-thread }
+thread_header: # live 12-04: the live status text ("Running a command") appears here
+  critical: false
+  strategies:
+    - { testid: messages-thread-header }
+composer_wrapper: # live 12-04
+  critical: false
+  strategies:
+    - { testid: messages-composer }
+mascot: # live 12-04
+  critical: false
+  strategies:
+    - { testid: messages-bar-mascot }
+tasks_button: # live 12-04 (pages: messages-pages-button, sessions: messages-sessions-button)
+  critical: false
+  strategies:
+    - { testid: messages-tasks-button }
+served_request_card: # live 12-04: "Questions for you", multi-select options, Not now / Skip / Next; the approval shape
+  critical: false
+  strategies:
+    - { testid: messages-served-request-card }
+request_notice: # live 12-04
+  critical: false
+  strategies:
+    - { testid: request-notice }
+dock_notices: # live 12-04
+  critical: false
+  strategies:
+    - { testid: messages-dock-notices }
+jump_to_latest: # live 12-04
+  critical: false
+  strategies:
+    - { testid: jump-to-latest }
+
+# ---- inferred (copied from claude-web, not recorded on Duet's page) ----
 send_button:
   critical: true
   strategies:

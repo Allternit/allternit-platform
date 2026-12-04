@@ -59,7 +59,7 @@ export class BrowserDotsDriver implements DotsDriver {
 
   async showDotList() { await this.page.goto(nav(DOTS_LIST_URL), { waitUntil: "domcontentloaded" }); return true; }
   async openDot(id: string) {
-    const row = this.page.locator(`a[href$="/dots/${id}"], a[href$="/dots/${encodeURIComponent(id)}"]`).first();
+    const row = this.page.locator(`a[href*="/dots/${id}"], a[href*="/dots/${encodeURIComponent(id)}"]`).first();
     if (await row.count()) await row.click({ timeout: 8000 });
     else await this.page.goto(nav(DOT_URL(id)), { waitUntil: "domcontentloaded" });
     return true;

@@ -43,8 +43,10 @@ Launch is gated: nothing opens Chrome unless `SUBS_GATEWAY_DOTS_CONSENT=1` and `
 |---|---|---|
 | composer, send button, stop button | live | chatgpt-web, checked against a logged-in UI 2026-09-27 (role textbox "Ask ChatGPT", `button[type=submit]` "Send", "Stop") |
 | assistant turn, user turn | live | chatgpt-web (`data-markdown-text-style=assistant-message`, `data-user-message-bubble=true`) |
-| logged-in probe, login button, alert/banner, Cloudflare challenge iframe | live | chatgpt-web |
-| dots route `/dots`, `/dots/<id>` | inferred | assumption; the live driver falls back to clicking the row link |
+| logged-in probe, alert/banner, Cloudflare challenge iframe | live | chatgpt-web |
+| login button: a button with the text "Log in" (no `data-testid=login-button` any more) | live 12-04 | chatgpt-web `login_button` text fallback |
+| dot composer `div[aria-label="Message"]` (contenteditable, placeholder "Send a message"), send `button[aria-label="Send"]`, turns `<article>` (no testids in the thread) | live 12-04 | Safari lane on Eoj's account |
+| dots route: `/dots` redirects to `/dots/home` (onboarding: "Meet your dot", Continue, skip the Google step); a conversation is `/dots/<dotId>~<convId>` | live 12-04 | Safari lane |
 | dot row, name, handle, avatar (`dot-row`, `dot-name`, `dot-handle`, `dot-avatar`, `a[href^=/dots/]`) | inferred | memo section 6 (handle `@name-dot`, character/pet avatar); markup unseen |
 | dot header (identity of the open dot) | inferred | unseen |
 | Ask first / Hand off card (`dot-confirmation`, `role=group`, label text) | inferred | memo section 7 vocabulary; container markup unseen. Detection is by visible label text first, `data-policy` second |
