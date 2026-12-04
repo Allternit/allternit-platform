@@ -32,7 +32,10 @@ When the vendor bot asks for permission, the card shows it with the vendor's own
 - Only you can answer. Bots, API keys and outside apps (Claude, ChatGPT) cannot.
 - The app asks you to confirm before your answer is sent.
 - Passwords, payments and verification challenges are never answered in the card. The card offers to open the vendor's app instead.
-- **Always allow** currently approves once only. A remembered allow is coming, and the card does not say it is remembered.
+- **Always allow** creates a standing allow for that bot, that tool and that target (for example, opening pages on one site). Later approvals with the same scope are answered by the rule. The card shows the notice "Allowed by your standing rule (revoke in the card)" and the allow's use count.
+- A standing allow never covers money (payments, purchases, transfers, subscriptions) or sending as you (email, messages, posts, comments, invites). Those always ask you.
+- To revoke an allow, use the revoke control the notice points to in the card. The next matching approval asks you again. A revoked allow is kept in the record, marked revoked.
+- Only you can create or revoke an allow. Bots, API keys and outside apps are refused.
 
 ## Reopen app
 
@@ -59,12 +62,15 @@ The avatar inside the card can be the official icon, the vendor's Bot Mode look,
 
 ## Handoffs between bots
 
-A bot can pass work to another bot. The card shows a strip with the other bot's name and the last receipt: sent, delivered, read, answered or failed. Only the task, its files and a note are passed on, never the card history. The text is screened first. A flagged handoff waits in **Needs you** and nothing is sent. See [Team board](/guides/team-board) for chains and the hop limit.
+A bot can pass work to another bot. The card shows a strip with the other bot's name and the last receipt: sent, delivered, read, answered or failed. Only the task, its files and a note are passed on, never the card history. The text is screened first. A flagged handoff waits in **Needs you** and nothing is sent. A chain stops at 10 hops. **Pause chain** on the card stops it. See [Team board](/guides/team-board) for the views, who can do what and how bots pick up and propose tasks.
+
+Only proactive bots and bots running with skip-permissions may claim and move tasks. Claude Duet is set as proactive when it connects. A bot acts as itself: its identity comes from its own key or session, never from what it types. A Gizzi bot session sends its bot id automatically.
 
 ## Add Allternit's MCP connector to your vendor bot
 
 With the connector, a bot reads its task and reports steps and results as structured items instead of text read off a page. Without it, the card falls back to reading the page.
 
+- **Team board tools:** the connector gives a bot eight board tools: `list_tasks`, `claim_task`, `move_task`, `comment`, `attach_file`, `read_file`, `tag_bot` and `report_result`.
 - **Claude Duet:** Duet does not see claude.ai account connectors. It uses the tools of the computer it works on. Add the server to that computer's Claude Code. On this Mac the Desktop can do it in one click.
 - **dots:** a custom connector needs developer mode in ChatGPT. Whether a dot calls it is not confirmed, so check live first. dots keep the page-reading path until then.
 - **Grok Bot and Gemini Spark:** each has its own MCP support. Not checked live.

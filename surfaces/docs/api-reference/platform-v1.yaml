@@ -2794,6 +2794,293 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Approval" }
         default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/board:
+    servers:
+      - url: http://127.0.0.1:3000
+        description: "The runtime API on the owner's computer or cloud computer. Owner-authed. Not a /v1 route."
+    get:
+      operationId: getTeamBoard
+      summary: "Team board in one view"
+      description: "The Tasks board as board, needs_you or by_bot. Each card adds owner, botsMayPickUp, blocked, needsYou, needsYouWhy, runtimeSessionId, files and chain. The board view adds columns and viewer. Another view is 400 bad_view."
+      tags: ["Team board"]
+      parameters:
+        - { name: view, in: query, required: false, schema: { type: string, enum: [board, needs_you, by_bot] } }
+        - { name: workspace, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/factory/tasks/nodes/{node}/claim:
+    post:
+      operationId: claimTeamTask
+      summary: "Claim a task for a bot"
+      description: "A second claim is 409 already_claimed with the holder. 404 bot_not_found if the bot is not the owner's."
+      tags: ["Team board"]
+      parameters:
+        - { name: node, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agentId]
+              properties:
+                agentId: { type: string }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/factory/tasks/nodes/{node}/move:
+    post:
+      operationId: moveTeamTask
+      summary: "Move a task between columns"
+      description: "Only a person moves a task to done. Any other caller goes through the bot rules, which refuse it."
+      tags: ["Team board"]
+      parameters:
+        - { name: node, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [column]
+              properties:
+                column: { type: string, enum: [backlog, todo, in-progress, in-review, done] }
+                note: { type: string }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/factory/tasks/nodes/{node}/tag:
+    post:
+      operationId: tagTeamTask
+      summary: "Hand a task to another bot"
+      description: "Returns wake: started, waiting, held, paused or hop_limit. The note is screened; a flagged one is held in Needs you."
+      tags: ["Team board"]
+      parameters:
+        - { name: node, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agentId, note]
+              properties:
+                agentId: { type: string }
+                note: { type: string }
+      responses:
+        "202":
+          description: "Accepted, with the wake result."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/factory/tasks/nodes/{node}/release:
+    post:
+      operationId: releaseTeamTask
+      summary: "Release a task to bots, or take it back"
+      description: "Owner only (403 human_only otherwise)."
+      tags: ["Team board"]
+      parameters:
+        - { name: node, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [botsMayPickUp]
+              properties:
+                botsMayPickUp: { type: boolean }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/factory/tasks/nodes/{node}/hold:
+    post:
+      operationId: holdTeamTask
+      summary: "Hold a task or lift a hold"
+      description: "Owner only (403 human_only otherwise)."
+      tags: ["Team board"]
+      parameters:
+        - { name: node, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [held]
+              properties:
+                held: { type: boolean }
+                note: { type: string }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/factory/tasks/nodes/{node}/review:
+    post:
+      operationId: reviewTeamTask
+      summary: "Approve a task In review or send it back"
+      description: "approve moves it to Done; changes moves it to In progress. Owner only (403 human_only). 409 not_in_review, 400 bad_decision."
+      tags: ["Team board"]
+      parameters:
+        - { name: node, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, changes] }
+                note: { type: string }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/factory/tasks/nodes/{node}/report:
+    post:
+      operationId: reportTeamTask
+      summary: "A bot reports a task's result"
+      description: "Exactly taskId, status (done, blocked, needs_approval, handoff), result (4000 characters at most) and nextBot. A bad shape is 400 invalid_report and writes nothing. done lands in In review."
+      tags: ["Team board"]
+      parameters:
+        - { name: node, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [taskId, status, result, nextBot]
+              properties:
+                taskId: { type: string }
+                status: { type: string, enum: [done, blocked, needs_approval, handoff] }
+                result: { type: string, maxLength: 4000 }
+                nextBot: { type: [string, "null"] }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/factory/tasks/chains/{chain}/pause:
+    post:
+      operationId: pauseTeamChain
+      summary: "Pause chain"
+      description: "Stops pending handoffs and refuses new ones until resume. Owner only (403 human_only). 404 chain_not_found. Returns chain and droppedWakes."
+      tags: ["Team board"]
+      parameters:
+        - { name: chain, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/factory/tasks/chains/{chain}/resume:
+    post:
+      operationId: resumeTeamChain
+      summary: "Resume a paused chain"
+      description: "Owner only (403 human_only). 404 chain_not_found."
+      tags: ["Team board"]
+      parameters:
+        - { name: chain, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/factory/tasks/chains/{chain}:
+    patch:
+      operationId: setTeamChainLimit
+      summary: "Set a chain's hop limit"
+      description: "1 to 100, default 10. Owner only (403 human_only). 400 bad_limit. Raising it above the hops used lifts a hop-limit stop."
+      tags: ["Team board"]
+      parameters:
+        - { name: chain, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [limit]
+              properties:
+                limit: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/v1/runtime-sessions/{id}/allows:
+    get:
+      operationId: listRuntimeSessionAllows
+      summary: "Standing allows on a vendor bot card"
+      description: "Active allows for the card's bot: id, botId, tool, target, createdAt, uses. Owner only; a stranger gets 404."
+      tags: ["Runtime sessions"]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
+  /api/v1/runtime-sessions/{id}/allows/{allowId}:
+    delete:
+      operationId: revokeRuntimeSessionAllow
+      summary: "Revoke a standing allow"
+      description: "Returns revoked: true and the remaining allows. 404 allow_not_found when it is not active on this card. Owner only (403 human_only)."
+      tags: ["Runtime sessions"]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: allowId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: "The board card or the new state."
+        "403":
+          description: "human_only (an outside client, API key or bot on an owner-only action) or identity_mismatch (the call names a bot other than the one signed in)."
+        "404":
+          description: "Not found, or not yours."
 
 components:
   securitySchemes:
