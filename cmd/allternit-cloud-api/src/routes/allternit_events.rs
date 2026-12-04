@@ -532,14 +532,17 @@ pub fn visible(audience: Audience) -> impl Iterator<Item = &'static EventType> {
     REGISTRY.iter().filter(move |e| e.visible_to(audience))
 }
 
-/// `events/list` entries for an audience.
+/// `events/list` entries for an audience. Every event is offered by webhook
+/// (`events/subscribe`), poll (`events/poll`) and push (`events/stream`):
+/// all three read the same user backbone (`mcp_events`, `mcp_events::stream`).
 pub fn mcp_list(audience: Audience) -> Vec<mcp_protocol::events::EventDef> {
+    use mcp_protocol::events::DeliveryMode;
     visible(audience)
         .filter(|e| e.agents || e.bot)
         .map(|e| mcp_protocol::events::EventDef {
             name: e.name,
             description: e.description,
-            delivery: vec![mcp_protocol::events::DeliveryMode::Webhook],
+            delivery: vec![DeliveryMode::Webhook, DeliveryMode::Poll, DeliveryMode::Push],
             input_schema: e.input_schema(audience),
             payload_schema: e.payload_schema(),
         })

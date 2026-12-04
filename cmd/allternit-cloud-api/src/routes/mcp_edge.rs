@@ -36,10 +36,11 @@
 //! that, or with every computer offline, the caller gets a JSON-RPC error in
 //! plain words.
 //!
-//! **MCP Events** (`events/list|subscribe|unsubscribe`) are answered here,
-//! never relayed: the edge owns the subscriptions, knows the verified
-//! principal and the owner's approvals, and delivery runs from the cloud
-//! event backbone. See `routes::mcp_events`. `server/discover` (and a relayed
+//! **MCP Events** (`events/list|subscribe|unsubscribe|poll|stream`) are
+//! answered here, never relayed: the edge owns the subscriptions, knows the
+//! verified principal and the owner's approvals, and delivery runs from the
+//! cloud event backbone. See `routes::mcp_events`; `events/poll` and
+//! `events/stream` (an SSE response) are `routes::mcp_events::stream`. `server/discover` (and a relayed
 //! `initialize` answer) advertise `"events": {"listChanged": false}`.
 //!
 //! **Human page**: `GET /` on the MCP host, and `GET /mcp` from a browser
@@ -395,6 +396,11 @@ pub trait EdgeBackend: Send + Sync {
     fn events_store(&self) -> Option<&dyn crate::routes::mcp_events::EventsStore> {
         None
     }
+    /// The user event backbone `events/poll` and `events/stream` read (owned:
+    /// a stream outlives the request handler); `None` = poll and push unavailable.
+    fn event_log(&self) -> Option<Arc<dyn crate::routes::mcp_events::stream::EventLog>> {
+        None
+    }
     /// Exported artifact apps (MCP Apps, lane 46); `None` = no apps here.
     fn apps_store(&self) -> Option<&dyn super::mcp_edge_apps::AppsStore> {
         None
@@ -603,6 +609,21 @@ fn rpc_error(id: Value, message: &str) -> Response {
     Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": message } })).into_response()
 }
 
+/// An open `events/stream` as Streamable HTTP SSE: one `data:` frame per
+/// JSON-RPC notification. No `: keepalive` comments: the stream's own
+/// heartbeat notification carries the cursor (SEP-3415). The body ends when
+/// the stream does; a client that hangs up drops it and frees its place.
+fn events_sse(messages: crate::routes::mcp_events::stream::Messages) -> Response {
+    use axum::response::sse::{Event, Sse};
+    use futures::StreamExt;
+    let frames = messages.map(|m| Ok::<_, std::convert::Infallible>(Event::default().data(m.to_string())));
+    let mut resp = Sse::new(frames).into_response();
+    // Proxies (nginx, Cloudflare) must pass frames through as they come.
+    resp.headers_mut().insert("x-accel-buffering", HeaderValue::from_static("no"));
+    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    resp
+}
+
 fn is_bot_not_found(status: u16, body: &[u8]) -> bool {
     status == 404 && serde_json::from_slice::<Value>(body).ok().and_then(|v| v["error"].as_str().map(|e| e == "not_found")).unwrap_or(false)
 }
@@ -783,6 +804,22 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
             return rpc_reply(&era, mcp_protocol::rpc_err(&id, mcp_protocol::codes::METHOD_NOT_FOUND, "Events are not available"));
         };
         let principal = crate::routes::mcp_events::Principal { user_id: caller.user_id.clone(), client: caller.client.clone(), target: target.approval_target() };
+        if matches!(rpc_method, "events/poll" | "events/stream") {
+            use crate::routes::mcp_events::stream as pull;
+            let Some(log) = backend.event_log() else {
+                return rpc_reply(&era, mcp_protocol::rpc_err(&id, mcp_protocol::codes::METHOD_NOT_FOUND, "Events are not available"));
+            };
+            let now = chrono::Utc::now();
+            let dialect = crate::routes::mcp_events::pick_dialect(&era, &request["params"]);
+            if rpc_method == "events/poll" {
+                let reply = pull::poll(log.as_ref(), &principal, &id, &request["params"], now, dialect).await;
+                return rpc_reply(&era, mcp_protocol::finish(&spec, &era, rpc_method, reply));
+            }
+            return match pull::open(log, &principal, &id, &request["params"], now, dialect).await {
+                Ok(messages) => events_sse(messages),
+                Err(reply) => rpc_reply(&era, mcp_protocol::finish(&spec, &era, rpc_method, reply)),
+            };
+        }
         let reply = crate::routes::mcp_events::handle(store, &principal, &id, rpc_method, &request["params"], chrono::Utc::now(), crate::routes::mcp_events::pick_dialect(&era, &request["params"])).await;
         return rpc_reply(&era, mcp_protocol::finish(&spec, &era, rpc_method, reply));
     }
@@ -1430,7 +1467,7 @@ th{{color:var(--muted);font-weight:600}}ol{{padding-left:20px}}
 </ol>
 
 <h2>Events</h2>
-<p>Both servers support MCP Events (<code>events/list</code>, <code>events/subscribe</code>, <code>events/unsubscribe</code>) with signed webhook delivery (Standard Webhooks). Subscriptions last 24 hours by default and up to 7 days; refresh them before <code>refreshBefore</code>.</p>
+<p>Both servers support MCP Events (<code>events/list</code>, <code>events/subscribe</code>, <code>events/unsubscribe</code>, <code>events/poll</code>, <code>events/stream</code>). Webhook delivery is signed (Standard Webhooks); subscriptions last 24 hours by default and up to 7 days; refresh them before <code>refreshBefore</code>. Poll from a cursor at the <code>nextPollMs</code> the server asks for, or hold an <code>events/stream</code> (SSE, up to 8 per account) for events as they happen. Cursors replay up to 7 days.</p>
 <h3 class="muted" style="font-size:1rem">Agents server</h3>
 <table><thead><tr><th scope="col">Event</th><th scope="col">When</th></tr></thead><tbody>{agents}</tbody></table>
 <h3 class="muted" style="font-size:1rem">Vendor bot connector</h3>
@@ -1586,6 +1623,10 @@ impl EdgeBackend for ProdBackend<'_> {
 
     fn events_store(&self) -> Option<&dyn crate::routes::mcp_events::EventsStore> {
         Some(&self.events)
+    }
+
+    fn event_log(&self) -> Option<Arc<dyn crate::routes::mcp_events::stream::EventLog>> {
+        Some(Arc::new(crate::routes::mcp_events::stream::PgEventLog { db: self.state.db.clone() }))
     }
 
     fn tasks(&self) -> Option<edge_tasks::TaskRuntime> {
@@ -1814,10 +1855,30 @@ mod tests {
         }
     }
 
+    /// An event backbone with nothing in it (poll/stream wiring only; the
+    /// cursor and stream logic is tested in `mcp_events::stream`).
+    struct NoEvents;
+
+    #[async_trait::async_trait]
+    impl crate::routes::mcp_events::stream::EventLog for NoEvents {
+        async fn head(&self, _: &str) -> Result<i64, String> {
+            Ok(0)
+        }
+        async fn read(&self, _: &str, _: &str, _: &Value, _: i64, _: i64, _: chrono::DateTime<chrono::Utc>, _: usize) -> Result<Vec<crate::routes::mcp_events::stream::StoredEvent>, String> {
+            Ok(Vec::new())
+        }
+        async fn skipped(&self, _: &str, _: &str, _: &Value, _: i64, _: i64, _: chrono::DateTime<chrono::Utc>) -> Result<bool, String> {
+            Ok(false)
+        }
+    }
+
     #[async_trait::async_trait]
     impl EdgeBackend for Fake {
         fn events_store(&self) -> Option<&dyn crate::routes::mcp_events::EventsStore> {
             Some(&self.events)
+        }
+        fn event_log(&self) -> Option<Arc<dyn crate::routes::mcp_events::stream::EventLog>> {
+            Some(Arc::new(NoEvents))
         }
         fn tasks(&self) -> Option<edge_tasks::TaskRuntime> {
             self.tasks.clone()
@@ -2346,6 +2407,37 @@ mod tests {
         assert_eq!(stored.principal, crate::routes::mcp_events::Principal { user_id: "user-a".into(), client: "claude-connector".into(), target: "bot:b-d".into() });
         assert_eq!(stored.arguments, json!({ "bot_id": "b-d" }));
         assert!(f.paths().is_empty(), "events/* never reach a runtime");
+    }
+
+    #[tokio::test]
+    async fn poll_answers_json_and_stream_answers_sse_at_the_edge() {
+        use http_body_util::BodyExt;
+        let f = Fake::new(&["rt1"]).token("agents", claims(BASE, AGENTS_SCOPE, "edge-stream-user"));
+        let poll = r#"{"jsonrpc":"2.0","id":5,"method":"events/poll","params":{"name":"approval.requested","cursor":null,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#;
+        let (status, _, body) = post(&f, Target::Agents, &bearer("agents"), poll).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!((body["result"]["resultType"].as_str(), body["result"]["nextPollMs"].as_u64()), (Some("complete"), Some(15_000)), "{body}");
+        assert!(body["result"]["cursor"].as_str().unwrap().starts_with("mcp1:"));
+
+        let stream = r#"{"jsonrpc":"2.0","id":6,"method":"events/stream","params":{"name":"approval.requested"}}"#;
+        let resp = serve(&f, BASE, Target::Agents, &Method::POST, &bearer("agents"), Bytes::from(stream)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "text/event-stream");
+        let mut body = resp.into_body();
+        let frame = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        let text = String::from_utf8(frame.to_vec()).unwrap();
+        let first: Value = serde_json::from_str(text.trim().strip_prefix("data: ").unwrap()).unwrap();
+        assert_eq!(first["method"], "notifications/events/active");
+        assert_eq!(first["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], 6);
+        assert_eq!(crate::routes::mcp_events::stream::open_streams("edge-stream-user"), 1);
+        drop(body);
+        assert_eq!(crate::routes::mcp_events::stream::open_streams("edge-stream-user"), 0, "hanging up frees the place");
+        // An unknown event is a JSON-RPC error, not a stream.
+        let bad = r#"{"jsonrpc":"2.0","id":7,"method":"events/stream","params":{"name":"no.such.event"}}"#;
+        let (_, headers, body) = post(&f, Target::Agents, &bearer("agents"), bad).await;
+        assert_ne!(headers.get(header::CONTENT_TYPE).map(|v| v.as_bytes()), Some(&b"text/event-stream"[..]));
+        assert_eq!(body["error"]["code"], mcp_protocol::events::codes::NOT_FOUND);
+        assert!(f.paths().is_empty(), "poll and stream never reach a runtime");
     }
 
     #[tokio::test]
