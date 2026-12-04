@@ -283,6 +283,8 @@ fun SettingsRoot(host: SettingsHost) {
             "models" -> ModelsPage(host, back, push)
             "subagents" -> SubagentsPage(host, back)
             "mcp" -> McpPage(host, back)
+            // Automation > Events rows land here: the Events list straight away, back leaves Settings.
+            "mcp-events" -> McpPage(host, back, startOnEvents = true)
             "webhooks" -> WebhooksPage(host, back)
             "about" -> AboutPage(host, back)
             "customize" -> CustomizeRoot(host, back)

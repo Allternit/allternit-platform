@@ -55,6 +55,24 @@ class McpEventsModelTest {
         assertEquals("Linear · Issue assigned", titles.first())
     }
 
+    @Test fun connectorIdsReadAsBrandNames() {
+        assertEquals("GitHub", mcpAppLabel("github"))
+        assertEquals("GitLab", mcpAppLabel("gitlab"))
+        assertEquals("Google Calendar", mcpAppLabel("google_calendar"))
+        assertEquals("Google Calendar", mcpAppLabel("gcal"))
+        assertEquals("HubSpot", mcpAppLabel("hubspot"))
+        assertEquals("Allternit", mcpAppLabel("allternit-events"))
+        assertEquals("Acme", mcpAppLabel("acme"))
+        assertEquals("", mcpAppLabel(""))
+    }
+
+    @Test fun watchRowTitleUsesTheBrandName() {
+        val o = parseEventsOverview(Json.parseToJsonElement("""{"subscriptions":[],"watches":[{"watchId":"w9","server":"github","event":"pull_request.opened","sessionId":"s9","eventCount":0}],"rules":[],"recent":[]}"""))
+        val row = eventTasksFromOverview(o) { null }.single()
+        assertEquals("GitHub · Pull request opened", row.title)
+        assertEquals("s9", row.sessionId)
+    }
+
     @Test fun lapsedWatchAndInactiveWebhookShowAsPaused() {
         val rows = eventTasksFromOverview(overview().copy(webhooks = listOf(EventWebhook("wh2", "Old", "bot1", null, "disabled")))) { null }
         assertTrue(rows.first { it.key == "watch-w2" }.paused)
@@ -89,7 +107,7 @@ class McpEventsModelTest {
 
     @Test fun templateForAnAppThatIsNotConnectedSaysConnectFirst() {
         val t = parseEventTemplates(Json.parseToJsonElement(templatesJson))
-        assertEquals("Connect Github", templateAction(t[0], emptySet()))
+        assertEquals("Connect GitHub", templateAction(t[0], emptySet()))
         assertEquals("Use template", templateAction(t[0], setOf("github")))
         assertEquals("Use template", templateAction(t[1], emptySet()))
     }

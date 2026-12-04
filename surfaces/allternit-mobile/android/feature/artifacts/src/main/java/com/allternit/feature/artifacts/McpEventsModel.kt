@@ -29,8 +29,19 @@ fun mcpEventTitle(name: String): String {
     return if (words.isEmpty()) name else words.replaceFirstChar { it.uppercase() }
 }
 
-/** "github" -> "GitHub"-ish: the first letter up. Ids are shown as the app's name until the connector list gives one. */
-fun mcpAppLabel(id: String): String = if (id.isEmpty()) id else id.replaceFirstChar { it.uppercase() }
+private val APP_NAMES = mapOf(
+    "github" to "GitHub", "gitlab" to "GitLab", "linear" to "Linear", "stripe" to "Stripe", "slack" to "Slack", "gmail" to "Gmail",
+    "google_calendar" to "Google Calendar", "gcal" to "Google Calendar", "google_drive" to "Google Drive", "hubspot" to "HubSpot",
+    "notion" to "Notion", "jira" to "Jira", "figma" to "Figma", "sentry" to "Sentry",
+)
+
+/** The app's brand name for a connector id ("github" -> "GitHub"); Allternit's own sources read "Allternit"; anything else gets its first letter up. */
+fun mcpAppLabel(id: String): String {
+    if (id.isEmpty()) return id
+    val key = id.trim().lowercase().replace('-', '_').replace(' ', '_')
+    if (key.startsWith("allternit")) return "Allternit"
+    return APP_NAMES[key] ?: id.replaceFirstChar { it.uppercase() }
+}
 
 /** An allternit source id (or none) is Allternit's own event, anything else is a connected app. */
 fun isAllternitEventSource(connectorId: String?): Boolean = connectorId.isNullOrBlank() || connectorId.startsWith("allternit", ignoreCase = true)

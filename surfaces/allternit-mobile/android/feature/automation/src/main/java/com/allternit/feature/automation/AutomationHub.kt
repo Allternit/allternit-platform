@@ -100,6 +100,12 @@ class AutomationHost(
     val openSignIn: () -> Unit,
     /** First-visit intro state (`introAutomationSeenAt`). Null means no intro (the shell wires it in). */
     val introStore: IntroSeenStore? = null,
+    /** Opens a chat by session id (a watch row). */
+    val openChat: (String) -> Unit = {},
+    /** Opens Settings, MCP servers, Events (a rule row, or a watch row with no chat). */
+    val openEvents: () -> Unit = {},
+    /** Opens the Webhooks settings page (a webhook row). */
+    val openWebhooks: () -> Unit = {},
 )
 
 private enum class Top(val label: String) { Scheduled("Scheduled"), Board("Board"), Templates("Templates") }
@@ -240,8 +246,8 @@ fun AutomationRoot(host: AutomationHost) {
                             store.noComputer -> item("noComputerEmpty") { NoTasksBox(null, null, null) }
                             store.error != null && store.tasks.isEmpty() -> item("error") { ErrorState("Couldn't load your automations", store.error.orEmpty(), { scope.launch { store.load() } }) }
                             tab == TaskTab.Events -> item("events") {
-                                if (eventRows.isEmpty()) EmptyState(if (query.isBlank()) "No events or webhooks yet" else "No events match your search", "Add event rules and webhooks from Settings, MCP servers, Events.", Modifier.padding(horizontal = 20.dp))
-                                else AutomationEventRows(eventRows, view, store::botName)
+                                if (eventRows.isEmpty()) EmptyState(if (query.isBlank()) "No events or webhooks yet" else "No events match your search", "Add event rules and webhooks from the Catalog.", Modifier.padding(horizontal = 20.dp))
+                                else AutomationEventRows(eventRows, view, store::botName, onOpen = { openEventRow(host, it) })
                             }
                             tab == TaskTab.Heartbeats && view == RoutinesView.List -> item("heartbeats") { Box(Modifier.fillParentMaxHeight()) { HeartbeatsTab(store, hbAgent) { hbAgent = it } } }
                             view == RoutinesView.Graph -> {
@@ -250,11 +256,11 @@ fun AutomationRoot(host: AutomationHost) {
                                         AutomationGraph(store, if (tab == TaskTab.Goals) shown else shown.filter { it.type != TaskType.Goal }, all = tab == TaskTab.All, onOpen = { selected = it })
                                     }
                                 }
-                                if (eventRows.isNotEmpty()) item("eventsGraph") { AutomationEventRows(eventRows, view, store::botName) }
+                                if (eventRows.isNotEmpty()) item("eventsGraph") { AutomationEventRows(eventRows, view, store::botName, onOpen = { openEventRow(host, it) }) }
                             }
                             view == RoutinesView.Calendar && tab != TaskTab.Goals -> {
                                 item("calendar") { Box(Modifier.fillParentMaxHeight()) { AutomationCalendar(store, shown.filter { it.type != TaskType.Goal }, onOpen = { selected = it }, onNewAt = { cron -> slotCron = cron; creating = true }) } }
-                                if (eventRows.isNotEmpty()) item("eventsCalendar") { AutomationEventRows(eventRows, view, store::botName) }
+                                if (eventRows.isNotEmpty()) item("eventsCalendar") { AutomationEventRows(eventRows, view, store::botName, onOpen = { openEventRow(host, it) }) }
                             }
                             shown.isEmpty() && eventRows.isEmpty() -> item("empty") { NoTasksBox(tab.type, query.ifBlank { null }, newTask) }
                             else -> {
@@ -266,7 +272,7 @@ fun AutomationRoot(host: AutomationHost) {
                                         if (row.size == 1) Spacer(Modifier.weight(1f))
                                     }
                                 } else items(shown, key = { it.key }) { t -> Box(Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) { TaskCard(store, t, onOpen = { selected = t }) } }
-                                if (eventRows.isNotEmpty()) item("events") { AutomationEventRows(eventRows, view, store::botName) }
+                                if (eventRows.isNotEmpty()) item("events") { AutomationEventRows(eventRows, view, store::botName, onOpen = { openEventRow(host, it) }) }
                                 item("local") { Box(Modifier.padding(horizontal = 6.dp)) { LocalLink { local = true } } }
                                 if (store.heartbeatsAway && (tab == TaskTab.Heartbeats || tab == TaskTab.All)) item("away") {
                                     Text("Agent heartbeats live on your computer. Connect it to see them here.", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))

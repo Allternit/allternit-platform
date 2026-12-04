@@ -67,17 +67,17 @@ import kotlinx.serialization.json.contentOrNull
 /** The Events list's source words, same as web `sourceLabel`. */
 internal fun eventSourceLabel(connectorId: String?) = if (isAllternitEventSource(connectorId)) "Allternit event" else "App event"
 
-private fun statusWords(s: String) = when (s) { "active" -> "Active"; "pending" -> "Pending"; "error" -> "Error"; "needs_reauth" -> "Needs sign-in"; "ended" -> "Stopping"; else -> s }
+private fun statusWords(s: String) = when (s) { "active" -> "Active"; "pending" -> "Pending"; "error" -> "Error"; "needs_reauth" -> "Needs sign-in"; "ended" -> "Stopping"; else -> "Active" }
 private fun watchStateWords(s: String?) = when (s) { "paused" -> "Paused"; "lapsed" -> "Lapsed"; "ended" -> "Ended"; else -> "Watching" }
 
 /**
  * Settings, MCP servers, Events (MCP Events M6 revised, step 4.12). One screen, no tab: what wakes a bot ("Wakes a bot"), what is
  * watched ("Watches"), then the templates (A://TERNIT OFFICIAL, then Community). Same data and words as web CatalogEvents (ai #1646).
  * "Use template" opens the watch sheet prefilled; nothing starts until the person taps Start watching. A template for an app that is
- * not connected says "Connect <App>" first.
+ * not connected says "Connect <App>" and that button jumps to Apps & Extensions (the connectors list; Android has no per-app connector screen).
  */
 @Composable
-internal fun McpEventsPage(onBack: () -> Unit) {
+internal fun McpEventsPage(onBack: () -> Unit, onConnect: () -> Unit = {}) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
@@ -85,6 +85,7 @@ internal fun McpEventsPage(onBack: () -> Unit) {
     var templates by remember { mutableStateOf<List<EventTemplate>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var connected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var bots by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var using by remember { mutableStateOf<EventTemplate?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
@@ -94,6 +95,10 @@ internal fun McpEventsPage(onBack: () -> Unit) {
         failed = o !is ApiResult.Ok
         overview = (o as? ApiResult.Ok)?.let { parseEventsOverview(it.value) }
         templates = parseEventTemplates((LibraryNet.get("mcp/events/templates") as? ApiResult.Ok)?.value)
+        (LibraryNet.get("agents") as? ApiResult.Ok)?.let { r ->
+            val rows = (((r.value as? JsonObject)?.get("agents") as? JsonArray) ?: (r.value as? JsonArray)).orEmpty().mapNotNull { it as? JsonObject }
+            bots = rows.mapNotNull { o2 -> val id = (o2["id"] as? JsonPrimitive)?.contentOrNull; val n = (o2["name"] as? JsonPrimitive)?.contentOrNull; if (id != null && n != null) id to n else null }.toMap()
+        }
         (LibraryNet.get("mcp/connectors") as? ApiResult.Ok)?.let { r ->
             val rows = (((r.value as? JsonObject)?.get("connectors") as? JsonArray) ?: (r.value as? JsonArray)).orEmpty().mapNotNull { it as? JsonObject }
             connected = rows.flatMap { o2 -> listOfNotNull((o2["id"] as? JsonPrimitive)?.contentOrNull, (o2["name"] as? JsonPrimitive)?.contentOrNull) }.map { it.lowercase() }.toSet()
@@ -115,13 +120,13 @@ internal fun McpEventsPage(onBack: () -> Unit) {
             val o = overview
             when {
                 o == null && !failed -> item("loading") { Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.textSecondary); Text("Loading events\u2026", color = c.textSecondary, fontSize = 13.sp) } }
-                failed -> item("failed") { Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { failed = false; reload++ }, verticalAlignment = Alignment.CenterVertically) { Text("Couldn\u2019t load your events. Try again", color = c.textSecondary, fontSize = 13.sp) } }
+                failed -> item("failed") { Column { Text("Couldn\u2019t load your events.", color = c.textSecondary, fontSize = 13.sp); Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { failed = false; reload++ }, verticalAlignment = Alignment.CenterVertically) { Text("Try again", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium) } } }
                 o != null -> {
                     if (o.subscriptions.isEmpty() && o.watches.isEmpty()) item("empty") { Text("No events yet. Pick a template below to wake a bot when something happens, or watch it from a chat.", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(12.dp)) }
                     else {
                         item("g1") { GroupTitle("Wakes a bot") }
                         if (o.subscriptions.isEmpty()) item("g1e") { Text("Nothing wakes a bot yet.", color = c.textSecondary, fontSize = 13.sp) }
-                        o.subscriptions.forEach { s -> item("sub-${s.id}") { SubRow(s, o, busy == s.id, { reauth(s) }, { stopSub(s) }) } }
+                        o.subscriptions.forEach { s -> item("sub-${s.id}") { SubRow(s, s.botId?.let { bots[it] } ?: "a bot", busy == s.id, { reauth(s) }, { stopSub(s) }) } }
                         item("g2") { GroupTitle("Watches") }
                         if (o.watches.isEmpty()) item("g2e") { Text("Nothing is being watched.", color = c.textSecondary, fontSize = 13.sp) }
                         o.watches.forEach { w -> item("watch-${w.watchId}") { WatchRowCard(w, busy == w.watchId) { stopWatch(w) } } }
@@ -133,11 +138,16 @@ internal fun McpEventsPage(onBack: () -> Unit) {
             if (tpl == null) item("tplL") { Text("Loading templates\u2026", color = c.textSecondary, fontSize = 13.sp) }
             else {
                 item("official") { GroupTitle("A://TERNIT OFFICIAL") }
-                tpl.filter { it.official }.forEach { t -> item("t-${t.id}") { TemplateRow(t, connected) { if (templateNeedsConnect(t, connected)) note = "Connect ${mcpAppLabel(t.connector)} in Settings, Connectors first, then use this template." else using = t } } }
+                tpl.filter { it.official }.forEach { t -> item("t-${t.id}") { TemplateRow(t, connected) { if (templateNeedsConnect(t, connected)) onConnect() else using = t } } }
                 item("community") { GroupTitle("Community") }
                 val community = tpl.filter { !it.official }
-                if (community.isEmpty()) item("communityE") { Text("No community templates yet. Add one: docs.allternit.com/guides/event-templates", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(12.dp)) }
-                community.forEach { t -> item("t-${t.id}") { TemplateRow(t, connected) { if (templateNeedsConnect(t, connected)) note = "Connect ${mcpAppLabel(t.connector)} in Settings, Connectors first, then use this template." else using = t } } }
+                if (community.isEmpty()) item("communityE") {
+                    Column {
+                        Text("No community templates yet.", color = c.textSecondary, fontSize = 13.sp)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Open the event template guide") { runCatching { uriHandler.openUri("https://docs.allternit.com/guides/event-templates") } }, verticalAlignment = Alignment.CenterVertically) { Text("Add an event template", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+                    }
+                }
+                community.forEach { t -> item("t-${t.id}") { TemplateRow(t, connected) { if (templateNeedsConnect(t, connected)) onConnect() else using = t } } }
             }
         }
         Box(Modifier.statusBarsPadding()) { LibraryHeader(title = "Events", onBack = onBack, glass = true) }
@@ -176,14 +186,14 @@ private fun Pill(label: String, desc: String, primary: Boolean = false, enabled:
 }
 
 @Composable
-private fun SubRow(s: EventSub, o: EventsOverview, busy: Boolean, onReauth: () -> Unit, onStop: () -> Unit) {
+private fun SubRow(s: EventSub, botName: String, busy: Boolean, onReauth: () -> Unit, onStop: () -> Unit) {
     val title = mcpEventTitle(s.name)
     val app = if (isAllternitEventSource(s.connectorId)) "Allternit" else mcpAppLabel(s.connectorId)
-    val problem = if (s.needsSignIn) "Sign-in needed. Reconnect the app and it resumes by itself." else if (s.status == "error") "Something is wrong with this event. Retrying." else null
-    val line = if (s.eventCount > 0) "Wakes a bot \u00b7 ${s.eventCount} ${if (s.eventCount == 1) "event" else "events"} so far" else "Wakes a bot \u00b7 No events yet"
+    val problem = if (s.needsSignIn) "Sign in to $app again to resume." else if (s.status == "error") "Couldn\u2019t read $app\u2019s events." else null
+    val line = "Wakes $botName \u00b7 " + (s.lastEventAt?.let { "Last event ${agoWords(it)} (${s.eventCount})" } ?: "No events yet")
     RowCard(title, "$app \u00b7 ${eventSourceLabel(s.connectorId)} \u00b7 ${statusWords(s.status)}", problem ?: line, problem != null, "mcpEventSub_${s.id}") {
         if (s.needsSignIn) Pill(if (busy) "Signing in\u2026" else "Sign in again", "Sign in again for $title", primary = true, enabled = !busy, onClick = onReauth)
-        Pill(if (busy) "Stopping\u2026" else "Stop", "Stop $title waking a bot", enabled = !busy, onClick = onStop)
+        Pill(if (busy) "Stopping\u2026" else "Stop", "Stop $title waking $botName", enabled = !busy, onClick = onStop)
     }
 }
 
@@ -191,7 +201,7 @@ private fun SubRow(s: EventSub, o: EventsOverview, busy: Boolean, onReauth: () -
 private fun WatchRowCard(w: EventWatch, busy: Boolean, onStop: () -> Unit) {
     val title = mcpEventTitle(w.event)
     val app = if (isAllternitEventSource(w.server)) "Allternit" else mcpAppLabel(w.server)
-    val line = "${if (w.mode == "webhook") "Keeps watching when closed" else "While the chat is open"} \u00b7 ${if (w.eventCount > 0) "${w.eventCount} ${if (w.eventCount == 1) "event" else "events"} so far" else "No events yet"}"
+    val line = "${if (w.mode == "webhook") "Keeps watching when closed" else "While the chat is open"} \u00b7 ${w.lastEventAt?.let { "Last event ${agoWords(it)} (${w.eventCount})" } ?: "No events yet"}"
     RowCard(title, "$app \u00b7 ${eventSourceLabel(w.server)} \u00b7 ${watchStateWords(w.state)}", line, w.stopped, "mcpEventWatch_${w.watchId}") {
         Pill(if (busy) "Stopping\u2026" else "Stop", "Stop watching $title", enabled = !busy, onClick = onStop)
     }

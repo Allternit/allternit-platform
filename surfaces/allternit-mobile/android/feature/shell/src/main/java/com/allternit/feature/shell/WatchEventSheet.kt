@@ -246,12 +246,12 @@ internal fun WatchEventSheet(sessionId: String?, onDismiss: () -> Unit, template
     }
 }
 
-/** "Sign in to <App> again to see its events." with Sign in again (opens the sign-in page when the server gives one). */
+/** "The app\u2019s sign-in has lapsed, so a watch can\u2019t start." (iOS words) with Sign in again (opens the sign-in page when the server gives one). */
 @Composable
 private fun SignInNote(app: String, busy: Boolean, onSignIn: () -> Unit) {
     val c = AllternitTheme.colors
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Sign in to $app again to see its events.", color = limitWarnColor(), fontSize = 13.sp)
+        Text("The app\u2019s sign-in has lapsed, so a watch can\u2019t start.", color = limitWarnColor(), fontSize = 13.sp)
         Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.textPrimary.copy(alpha = if (busy) 0.4f else 1f)).clickable(enabled = !busy, role = Role.Button, onClick = onSignIn).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
             Text(if (busy) "Signing in\u2026" else "Sign in again", color = c.bgPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
