@@ -152,6 +152,72 @@ A subscription that passes `refreshBefore` without being renewed gets one `termi
 
 `events/unsubscribe` with the same name, arguments and URL ends one subscription. It always answers `{}`.
 
+## Events in the Catalog
+
+Events are in **Catalog › MCP › Events**, next to Webhooks. They work for any app, not only MCP apps, and for Allternit's own events too. Events are not in ACI. The section has the dot wordmark title, the same scroll dock and layout as the other Catalog views, and **Layout** cycles list, grid and deck (deck is full screen).
+
+Two groups hold what you have set up:
+
+- **Wakes a bot**: rules that start a bot's turn when an event arrives.
+- **Watches**: events you follow in a chat, or with a notice only.
+
+Each row says which app or Allternit event it follows, its state (Watching, Paused, Lapsed or Ended) and when it last fired. Open a row to see its history: each wake, state change and error, newest first.
+
+The same data is one read: `GET /api/v1/mcp/events/overview` (see [Connector events API](/api/connector-events#overview-history-and-sign-in-again)).
+
+## Event templates
+
+Events in Catalog › MCP ship with the app as **templates**. Under **A://TERNIT OFFICIAL** you get the official set; **Community templates** lists templates other people added. Each template names the app, the event, whether it wakes a bot or only watches, the filters, and the instruction.
+
+**Use template** opens the same form you use for a hand-made rule or watch, already filled in. Change anything, then confirm. Nothing starts until you confirm. If the template's app is not connected, the card says **Connect** first.
+
+See [Event templates](/guides/event-templates) for the official set and how to add one.
+
+## Watch while the chat is closed, or only while it is open
+
+**Watch this event** asks how long to watch:
+
+| Choice | What it does |
+|---|---|
+| **While this chat is open** | The watch polls and stops when the chat closes. |
+| **Even when the chat is closed** | The app calls Allternit (a webhook) and the watch keeps going. It needs a bot to wake, or you can pick **Just notify me**. |
+
+With no chat open, the first choice is greyed out with the line "No chat is open. Open a chat to watch only while it is open." and the second is chosen.
+
+After you connect an app, a prompt suggests one watch at the top and lists the app's other events with checkboxes and a bot picker. Pick **Wake my bot for these** or skip it. Some apps also have skills that go with their events; **Skills for these events** turns each on or off.
+
+## Sign in again
+
+When an app's sign-in has lapsed, a watch cannot start, and a running watch shows **Needs sign-in**. Choose **Sign in again**. A page opens for the app; finish there and the watch resumes by itself. The route behind it is `POST /api/v1/mcp/connectors/:id/events/reauth`.
+
+## Automation Tasks
+
+Event rules, watches and webhooks also show in **Automation Tasks**, beside routines. The **Events** filter pill shows all three. Each row has a chip for what starts it: **App event**, **Allternit event** or **Webhook** (a bolt icon; routines keep the clock).
+
+- **List** shows the rows with their chips.
+- **Graph** starts each one at a trigger node.
+- **Calendar** lists them under **When something happens**, with no clock time.
+
+Add rules and webhooks from the Catalog. A webhook that was deleted shows "This webhook no longer exists."
+
+<Note>
+iPhone and Android (to confirm in the native pass): an **Events** row sits at the top of **Settings › MCP servers**. It opens the list of what you watch, plus the templates with **Use**. Event and webhook rows appear in Automation tasks. This text is written from the plan, and a later pass checks it against the shipped apps.
+</Note>
+
+## Push, poll or stream
+
+An app can learn about an event in three ways. Every event on Allternit's servers offers all three.
+
+| Way | In plain words | Good for |
+|---|---|---|
+| **Push (webhook)** | Allternit calls your app's URL when it happens. | Anything that must arrive while you are away. |
+| **Poll** | Your app asks "anything new?" with `events/poll` and a saved position. Allternit says when to ask again: 15 seconds when idle, 1 second when there is more. | Apps that cannot be called, and Gizzi. |
+| **Stream** | Your app keeps one connection open (`events/stream`) and events arrive on it as they happen. | Live views. A user can hold 8 streams at once. |
+
+Poll and stream details are in [Connector events API](/api/connector-events#poll-and-stream-on-mcpallternitcom).
+
+In a terminal, Gizzi uses poll or stream for servers connected to it: [gizzi mcp events](/cli/mcp#mcp-events).
+
 ## Choose how events reach you
 
 Open **Settings › Notifications › Events from apps**. It is the same on Desktop, ai.allternit.com, the phone layout, the m.allternit.com app, the iPhone app and the Android app. Four rows are always there:
@@ -300,6 +366,7 @@ Allternit is also an MCP Events **client**. When a server you connected as a con
 
 ## Related
 
+- [Event templates](/guides/event-templates)
 - [Connected apps](/guides/connected-apps)
 - [Wake a bot from a connected app's events](/guides/wake-a-bot-from-app-events)
 - [MCP Servers API](/api/mcp-servers)
