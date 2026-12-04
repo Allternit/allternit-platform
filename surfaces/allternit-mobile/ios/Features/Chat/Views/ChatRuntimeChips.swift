@@ -182,7 +182,7 @@ struct ComposerChatChips: View {
         if let target = targetStore.target {
             // Not a picker: the target runtime's logo + name, and a note on tap.
             RuntimeBrainChip(runtimeId: target.id, runtimeName: target.name, brainName: "Its own model",
-                             state: .ready, lockedVendor: target.name) {
+                             state: .ready) {
                 Haptics.selection()
                 isOwnModelNoteShown = true
             }
