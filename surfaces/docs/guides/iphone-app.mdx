@@ -439,6 +439,14 @@ When the bot needs you, a sheet opens over the run:
 
 The same questions arrive as notifications with buttons. A credential or action approval has **Approve** (needs the phone unlocked) and **Deny** (works from the lock screen). A bot that needs you has **Continue** and **Stop**. A blocked site has **Open**. Tapping any of them opens the run through a `/computers/ID?run=RUN_ID` link. A notification never contains the password.
 
+## Agents, Stop all and grouped approvals
+
+In **Computers**, the **Agents** section lists every agent working on your computers, live first: the bot, the app and computer, its status and its latest step. Tap one to see its screen and Replay its steps. A run that needs you shows a banner with **Take over**. **Stop** ends one run. **Stop all** at the top stops every agent on every computer at once, with no confirmation, and says "Stopped N agents". If a safety pause is on, the banner says why. Only you can resume, from the app: an agent can't resume itself.
+
+When a bot has several things to do in one turn that need you, you get one card instead of many, for example "Ada wants to delete 10 items in Reminders". It lists each item. **Approve** approves each listed item once. **Deny** refuses all of them. When the card offers **For this task**, it allows that kind of action for this run only; it is never offered for deleting, paying or signing. The same card arrives as a notification, with the same title.
+
+When a computer subagent works for a chat, the chat shows one line for it with its goal and its latest step, and the result when it finishes. Tap it to open that agent in Computers.
+
 ## Phone tasks: Review, status cards and Run on my phone
 
 When a bot asks to do something sensitive on your linked phone, the item in **Needs you** says **Review**, not Approve. Tap it, or the **Review** button on the notification, to open the Review pane. It shows the phone's screen at that step, the goal and the action. **Approve** turns on only after the screen has loaded; **Deny** always works. If the screen moved since the bot asked, the pane says it changed and asks again. If nobody answered in 5 minutes, it says the task expired and nothing was done.

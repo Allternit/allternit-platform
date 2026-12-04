@@ -1,0 +1,38 @@
+---
+title: "Computers and agents in the terminal"
+description: "gizzi computers agents lists the agents driving your computers and stops one run. gizzi computers stop-all stops all of them. The TUI /computers command has an Agents view."
+---
+
+`gizzi computers` works with the computers your agents drive. The agent commands use the same API as the Agents wall in the apps, so a stop here shows everywhere. The contract is in [Agents wall contract](/dev/agents-wall-contract).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `gizzi computers agents [--json] [--status active\|recent\|all]` | Lists agent runs: bot, app and computer, status, step count and the latest step. `--status` defaults to `recent`. `--json` prints the API's answer. |
+| `gizzi computers agents stop <run_id>` | Stops one run. |
+| `gizzi computers stop-all [--reason <text>]` | Stops every live agent run, on all your computers. No confirmation. Prints `Stopped N agents`. |
+| `gizzi computers ls` | Lists computer names and ids. |
+
+`gizzi computers stop <computer>` stops a computer, not an agent run. To stop one run, use `gizzi computers agents stop <run_id>`.
+
+## The Agents view in the TUI
+
+In the terminal app, type `/computers`, then press `a` for **Agents**. It lists each run with its bot, app and computer, status, step number and latest step. It updates live and checks again every 5 seconds if the live stream drops.
+
+| Key | Action |
+|---|---|
+| `x` | Stop the selected run. |
+| `X` | Stop all agents, with no confirmation. Prints "Stopped N agents". |
+| `r` | Resume after a pause. |
+
+When agents are paused, the view shows a line such as "Paused · reason · r to resume".
+
+## Resuming
+
+Only a person can resume. A resume from a terminal that isn't signed in as a person is refused with `403`, and gizzi says "Resume from the Allternit app". Open Allternit on your Mac, phone or the web and resume there.
+
+## Errors
+
+- Signed out: "Sign in with gizzi login".
+- Allternit can't be reached: a plain message and exit code 1.

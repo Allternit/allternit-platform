@@ -108,6 +108,8 @@ sysctl kernel.unprivileged_userns_clone
 
 **Shortcuts do not work on Wayland.** Wayland blocks global shortcuts from apps. Set them in your desktop's keyboard settings instead.
 
+**Stop all on Linux.** The Stop all key is `Ctrl+Alt+Shift+.` (there is no Command key). On Wayland, Desktop may get no global shortcut, so use **Stop all** on the Agents tab in Computers instead. If another app holds the key, Safety shows "Hotkey unavailable: taken by another app". After a stop the driver stays stopped until you click **Resume** in the banner "Stopped on this Mac · Resume"; if Allternit can't be reached, the stop is retried when it is back. See [Allternit Desktop](/surfaces/desktop#stop-all).
+
 **Start at login.** Desktop adds `~/.config/autostart/allternit.desktop`. Delete that file to stop it.
 
 **AppImage does not start: "dlopen(): error loading libfuse.so.2".** Install FUSE 2 (see [Install](#install)), or run the AppImage with `--appimage-extract-and-run`.

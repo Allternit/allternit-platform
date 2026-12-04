@@ -1,0 +1,265 @@
+---
+title: "Agents wall contract"
+description: "The developer contract for the Agents wall: run rows, the /computer-agents routes, events, the breaker, cloud stop-all, security rules and migrations."
+---
+
+The Agents wall lists every computer-use agent run of one owner, live first, and gives the person Stop and Stop all. This page is the contract that Desktop, the web app, the phone apps and Gizzi Code build against. For the user view see Agents wall in [Computers and apps](/guides/computers-and-apps). The routes are in `cmd/allternit-api/openapi/app-v1.yaml`.
+
+All routes below are under `/api/v1` on allternit-api and are owner-scoped: another owner's runs never appear, and an unknown run id and another owner's run both answer `404 run_not_found`.
+
+## Run row
+
+One row per run in `computer_agent_runs`. The server writes it where a run is actually driven: every executed step of a [toolset](/tools/computer-toolset) call that names a `run_id`, and `POST /api/aci/run` and `POST /computers/:id/runs`. Subtask children get their own rows.
+
+```json
+{
+  "run_id": "ses_123",
+  "computer_id": "cmp_1",
+  "computer_name": "Ada's MacBook",
+  "target": "this_device",
+  "bot_id": "bot_123",
+  "agent_name": "Raven",
+  "session_id": "ses_root",
+  "thread_id": null,
+  "project_id": null,
+  "parent_run_id": null,
+  "app": "Reminders",
+  "status": "working",
+  "stop_reason": null,
+  "step_count": 7,
+  "step": "Clicking Send",
+  "frame_step_id": "hst_42",
+  "started_at": "2026-12-04T15:02:11.123Z",
+  "updated_at": "2026-12-04T15:02:19.480Z",
+  "ended_at": null
+}
+```
+
+| Field | Notes |
+|---|---|
+| `target` | `this_device`, `cloud`, `sandbox`, `browser` or `phone`. |
+| `session_id`, `thread_id`, `project_id` | Display links. The server stores them only when they belong to the caller. Send `session_id` as the root chat session. |
+| `parent_run_id` | Set on a subtask child (`run_subtask`, `run_skill`, `run_parallel`). Stopping the parent stops its children. |
+| `app` | The app or site of the latest step. Display only. |
+| `step` | The latest step in a few words, masked, or the goal before the first step. |
+| `frame_step_id` | The newest history step with a snapshot. When it changes, fetch a new frame. |
+| `stop_reason` | `idle` for a run ended by the sweep; `api_restart` for a server-driven run whose task was gone at boot; otherwise the reason given on stop or end. |
+
+Status set: `working`, `needs_you`, `paused`, `stopped`, `done`, `failed`.
+
+- A run held for approval shows `needs_you`. It ends after 1 hour if nobody answers.
+- A run with no call for 120 seconds ends as `done` with `stop_reason: "idle"`, and comes back to `working` on its next call. Server-driven runs (ACU, phone web, subtask loops) are not swept; if the API restarts under one, it ends as `failed` with `api_restart`.
+- `paused` is a person or device pause, or a breaker trip (see [Breaker](#breaker)).
+
+An ACU run's `run_id` equals its `sessionId`.
+
+## Routes
+
+### List
+
+```http
+GET /api/v1/computer-agents?status=active|recent|all&session_id=&bot_id=&computer_id=
+```
+
+`status` defaults to `recent`. `active` is working, needs_you and paused. `session_id` gives "this chat's agents".
+
+```json
+{
+  "agents": [ { "run_id": "ses_123", "status": "working" } ],
+  "breaker": { "state": "closed", "scopes": [], "reason": null, "since": null, "epoch": 0, "settings": {} },
+  "counts": { "active": 2, "working": 1, "needs_you": 1, "paused": 0, "ended_recent": 4 }
+}
+```
+
+`agents` rows are the full run row above. `counts` follow the same filters as `agents` but not the `status` scope. `ended_recent` is runs ended in the last 24 hours.
+
+### Events
+
+See [Events and streams](#events-and-streams).
+
+### Frame
+
+```http
+GET /api/v1/computer-agents/:run_id/frame?w=480
+```
+
+The run's newest snapshot as a PNG, always redacted, at most `w` pixels on its long side (64 to 1280, default 480). `404 run_not_found`, or `404 no_frame` before the first snapshot. Refresh it on `agent.step` when `frame_step_id` changes.
+
+### Steps (replay)
+
+```http
+GET /api/v1/computer-agents/:run_id/steps
+```
+
+```json
+{
+  "run_id": "ses_123",
+  "computer_id": "cmp_1",
+  "steps": [
+    { "id": "hst_1", "run_id": "ses_123", "at": "2026-12-04T15:02:12.001Z", "label": "Click Send", "ok": true, "thumbnail": "data:image/png;base64,...", "snapshot": true }
+  ]
+}
+```
+
+Oldest first. `thumbnail` is a 192 px data URL when the step has a snapshot. The full frame is `GET /api/v1/computers/:computer_id/history/:id/snapshot`. History keeps 30 days and 500 steps per computer.
+
+### End
+
+```http
+POST /api/v1/computer-agents/:run_id/end
+```
+
+The driving client marks its own run finished. Body is optional: `{ "status": "done" | "failed", "reason": "..." }` (default `done`; reason up to 200 characters). Answers `{ "run_id", "status", "agent" }`. Ending a run that already ended answers its row as it is. `400 invalid_status`. This is not Stop.
+
+### Stop one run
+
+```http
+POST /api/v1/computer-agents/:run_id/stop
+```
+
+Body is optional: `{ "reason": "..." }` (up to 200 characters, default `stopped`).
+
+```json
+{ "run_id": "ses_123", "status": "stopped", "agent": { "run_id": "ses_123", "status": "stopped" } }
+```
+
+This is the one stop path, also behind `POST /api/aci/stop/:id`. It works for ACU, phone web, phone task, skill and Explore runs, subtasks and toolset-driven runs. It signals the run's loop, ends its row and its children as `stopped`, releases its agent lease, ends its agent display, revokes its run-scoped grants, writes a `stop` event row and an audit row, and sends `agent.ended`. The run's next toolset call gets `409 run_stopped`. Stopping a run that already ended answers its row as it is. `agent` is `null` for a phone run with no row.
+
+### Stop all
+
+```http
+POST /api/v1/computer-agents/stop-all
+```
+
+```json
+{ "reason": "hotkey", "source": "hotkey" }
+```
+
+Both fields are optional. `source` is `person`, `hotkey` or `driver`, and labels the event row.
+
+```json
+{ "stopped": 3, "run_ids": ["ses_1", "ses_2", "ses_3"], "epoch": 12 }
+```
+
+It stops every live run through the one stop path, including the caller's phone runs, bumps the stored stop epoch, writes one `stop_all` event row and an audit row, and sends `breaker.changed`. Any of the owner's sessions or agents may call it, because stopping never acts.
+
+### Breaker routes
+
+```http
+GET  /api/v1/computer-agents/breaker
+POST /api/v1/computer-agents/breaker/pause    { "computer_id"?, "reason"?, "source"? }
+POST /api/v1/computer-agents/breaker/resume   { "computer_id"?, "run_id"? }
+```
+
+All three answer the [breaker JSON](#breaker). Pause with no `computer_id` pauses every run of the owner. `404 computer_not_found` for a computer the caller can't use. Resume closes the scopes you name (`computer_id` closes `computer:<id>`, `run_id` closes `run:<id>`), or every open scope when you name none. Resume is person-only (see [Security rules](#security-rules)).
+
+## Events and streams
+
+```http
+GET  /api/v1/computer-agents/events
+POST /api/v1/computer-agents/ws-token
+GET  /ws/computer-agents/events?token=
+```
+
+`events` is server-sent events, one JSON object per `data:` line, shaped `{ "type", "ts", "data" }`. The SSE `event:` name is the same `type`. Only the caller's own runs are sent. Clients ignore types they don't know.
+
+`POST /computer-agents/ws-token` answers `{ "token", "expires_in": 300 }`. The token has purpose `agents` and works on `/ws/computer-agents/events?token=`, which sends the same frames and `{ "type": "ping" }` every 25 seconds. Use it where a client can't set headers on a stream.
+
+| Type | `data` |
+|---|---|
+| `agent.upserted` | `{ agent }`. A run appeared, came back from idle, or changed status. |
+| `agent.step` | `{ run_id, step_count, step, member, ok, x, y, screen_w, screen_h, frame_step_id, at }`. One per executed step. Apply it to the row with the same `run_id`. `x`, `y`, `screen_w`, `screen_h` and `frame_step_id` can be null. |
+| `agent.ended` | `{ run_id, status, stop_reason, agent }`. `agent` is null for a stopped phone run with no row. |
+| `breaker.changed` | `{ breaker }`. A pause, resume, trip or stop-all. |
+| `computer.subtask` | `{ phase, run_id, parent_run_id, goal, message? }`. |
+
+`computer.subtask` reports a `run_subtask`, `run_skill` or `run_parallel` child. `phase` is `started`, `step` or `finished`. `run_id` is the child (`<parent>:s1` for `run_parallel`, `<parent>:r1` for best-of-N, `<parent>:t<hex>` for `run_subtask` and `run_skill`). `goal` is masked. `message` is plain server words on a `step` ("Reading the screen") and the child's one-line summary on `finished` ("Done in 2 actions."), masked. The child also gets `agent.upserted` and `agent.ended`.
+
+The batch confirmation is the `computer.confirmation_required` event with `kind: "batch"`: `count`, `title`, `items`, `action_class` and `task_grant_offered`. See [Batch confirmations](/api/aci#batch-confirmations) and [preflight](/tools/computer-toolset#ask-once-for-a-turn-preflight). Approving it takes `POST /api/aci/handoff/:id/approve` with `{ "scope": "once" | "run" | "task" }`.
+
+## Breaker
+
+```json
+{
+  "state": "tripped",
+  "scopes": [
+    { "scope": "run:ses_123", "kind": "run", "id": "ses_123", "state": "tripped", "reason": "5 failed actions in 30 s", "since": "2026-12-04T15:04:00.000Z" }
+  ],
+  "reason": "5 failed actions in 30 s",
+  "since": "2026-12-04T15:04:00.000Z",
+  "epoch": 12,
+  "settings": {
+    "max_failures": 5,
+    "failure_window_secs": 30,
+    "max_actions_per_minute": 60,
+    "pause_on_person_input": true,
+    "hotkey": "Control+Alt+Command+.",
+    "run_starts_per_minute": 30,
+    "run_starts_per_hour": 300
+  }
+}
+```
+
+- `state` is `closed` when no scope is open, `tripped` when any open scope was tripped by the breaker, otherwise `paused`.
+- `scopes` are objects: `scope` is `owner`, `computer:<id>` or `run:<id>`; `kind` is `owner`, `computer` or `run`; `id` is null for the owner scope; `state` is `paused` or `tripped`; `reason` can be null.
+- `reason` and `since` are the owner scope's when it is open, otherwise the oldest open scope's.
+- `epoch` is the owner's stop epoch. Every stop-all bumps it.
+- `settings` are the effective values with defaults filled in. They save as the `breaker` key in the owner's `default` safety scope (`PUT /computers/:id/safety` with `scope: "default"`). `run_starts_per_minute` and `run_starts_per_hour` come from the environment (`ALLTERNIT_ACI_MAX_ACTIONS_PER_MINUTE`, `ALLTERNIT_ACI_MAX_ACTIONS_PER_HOUR`) and are not saved.
+
+Trips: 5 failed actions of one run in 30 seconds pause that run (`run:<id>`, `tripped`). More than 60 actions in a minute pause every run (`owner`, `tripped`). The state is stored, read on every check and survives a restart. While a run or its computer is paused, its toolset calls get `409 breaker_paused`; after a stop, `409 run_stopped`. A stop-all, a trip or a pause revokes run-scoped task grants.
+
+## Cloud routes
+
+cloud-api sits in front of the owner's runtimes.
+
+```http
+POST /api/v1/computer-agents/stop-all   { "reason"?, "source"? }
+GET  /api/v1/computer-agents?status=&session_id=&bot_id=&computer_id=
+```
+
+**Stop all.** A person's session or a paired runtime's signature may call it. cloud-api stores a new stop epoch in `computer_stop_epochs`, then forwards `POST /api/v1/computer-agents/stop-all` with `{ "source": "cloud", "epoch" }` to each of the owner's online runtimes at the same time, through the signed relay. It never wakes a sleeping computer and waits 5 seconds per runtime. The runtime that signed the call is skipped.
+
+```json
+{
+  "stopped": 4,
+  "run_ids": ["ses_1"],
+  "epoch": 12,
+  "runtimes": [
+    { "runtime_id": "rt_1", "stopped": 3, "run_ids": ["ses_1"] },
+    { "runtime_id": "rt_2", "error": "unreachable" }
+  ],
+  "unreachable": ["rt_2"]
+}
+```
+
+**Merged list.** A person's session only; machine headers get 403. It merges the lists of the online runtimes. Each row has `runtime_id`. `counts` are summed. `breaker` is the worst of the runtimes (tripped, then paused, then closed) with that runtime's `runtime_id`. `unreachable[]` names runtimes that did not answer.
+
+**Epoch replay.** A runtime that was offline misses the stop. When a runtime connects to the relay, cloud-api sends it the owner's newest epoch with `before` set to the epoch's time. The runtime applies a cloud epoch once (a breaker scope named `cloud`, no new table) and stops only runs that started before `before`. If the runtime's clock is ahead of cloud-api's, runs that started within that skew before the epoch can survive. Phone runs with no row have no start time, so replay stops them.
+
+**No loops.** A stop-all pressed on a computer (a person, the hotkey or the driver) is sent up to cloud-api with the runtime's signature, best effort. A `source: "cloud"` stop is never sent back up.
+
+## Security rules
+
+- **Only a person resumes or approves.** `POST /computer-agents/breaker/resume` and `POST /api/aci/handoff/:id/approve` accept a person's session only. Agent, run, API-key, MCP and service credentials get `403 forbidden_caller` (`person_required` when "For this task" is asked without a session proof). Stopping is open to every owner credential, because it never acts.
+- **Titles and labels are server text.** The batch `title` and every item `label` are written by the server from what is on the screen, masked and cut to 120 characters. They are never model text. Show them as plain text.
+- **No approve tool in the driver MCP.** The [`allternit-driver` MCP server](/tools/allternit-driver) has no approve or resume tool, so an agent cannot approve its own action.
+- **Grouped approvals are bound to the action.** Each listed call has its own single-use grant bound to a SHA-256 of its descriptor. A call that is not on the list, or whose input changed, is refused.
+- **Stop is local first.** The Desktop hotkey halts the local driver over its own socket before it calls the API, so a stop works with the API down.
+
+## Migrations
+
+| Migration | What it adds |
+|---|---|
+| allternit-api V318 | `computer_agent_runs`, `computer_breaker`, `computer_breaker_events`. |
+| allternit-api V321 | Nullable `driver` column (`server` or `client`) on `computer_agent_runs`. |
+| allternit-api V322 | `run_id` and `computer_id` on `task_grants`, plus a partial index. |
+| cloud-api 175 | `computer_stop_epochs`. |
+
+All are additive. Numbers can shift if another train merges first.
+
+## Related pages
+
+- [Computer toolset](/tools/computer-toolset)
+- [ACI API](/api/aci)
+- [Computer safety](/tools/computer-safety)
+- [Gizzi Code computers commands](/cli/computers)

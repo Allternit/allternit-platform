@@ -61,6 +61,8 @@ A subtask that has run before replays from the **replay cache** with no decision
 
 `run_parallel` runs independent subtasks on separate computers at the same time, each under its own computer's control lease, and returns every result in order. `run_subtask` with `best_of: N` runs N rollouts on N sandbox computers and a judge decision picks one by the rollouts' step narratives; it is refused on the person's own machine. See [Parallel subtasks and Best-of-N](/tools/computer-parallel).
 
+The result bodies of `run_subtask`, `run_skill` and `run_parallel` carry `run_id` (the child's own run id) and `parent_run_id` (the run that made the call). Each child is also a row on the [Agents wall](/dev/agents-wall-contract), and stopping the parent stops its children. A client links the tool call to the child's tile with `run_id`. The child's id has a random suffix, so the result is its only source: do not build it from the parent id.
+
 ```json
 {
   "member": "run_subtask",
@@ -126,6 +128,8 @@ POST /api/v1/computers/:id/toolset
 }
 ```
 
+`session_id` is optional. Send the root chat session (the chat the run belongs to) so the run shows under that chat in the [Agents wall](/dev/agents-wall-contract). The server stores it only when it is one of the caller's own sessions. It is a display link and grants nothing.
+
 `model_frame` is the size of the last screenshot the model saw. Leave it out and the executor uses the default frame for the screen. `coordinate_space` is `pixels` (the default) or `normalized_1000`.
 
 `agent_id`, `agent_name` and `step` are optional and only label the [agent cursor](/guides/computers-and-apps#the-agent-cursor). They never grant anything.
@@ -154,6 +158,69 @@ Every call returns this result shape:
 ```
 
 Refusals add an `error` code. Text results that carry screen or page content arrive [spotlighted](/tools/computer-safety#untrusted-observations-spotlighting) as untrusted data, and screenshots arrive with personal data blacked out and a short text note after the image.
+
+### Run stopped and breaker paused
+
+Every call that names a `run_id` is checked against the [stop and breaker state](/dev/agents-wall-contract#breaker) first. Two errors answer with `409`:
+
+```json
+{ "error": "run_stopped" }
+```
+
+```json
+{ "error": "breaker_paused" }
+```
+
+`run_stopped`: a person stopped this run (or pressed Stop all). `breaker_paused`: the run or its computer is paused, by a person, by Desktop when it saw person input, or by the circuit breaker. Both mean stop. Do not retry the call, do not start the same work again, and tell the person in plain words. Only a person can resume a paused run.
+
+### Ask once for a turn: preflight
+
+```http
+POST /api/v1/computers/:id/toolset/preflight
+```
+
+When a model wants several calls in one turn, list them first and ask the person once. Nothing runs.
+
+```json
+{
+  "run_id": "ses_123",
+  "turn_id": "msg_456",
+  "calls": [
+    { "toolset": "computer", "member": "left_click", "input": { "coordinate": [640, 400] }, "call_index": 0 },
+    { "toolset": "computer", "member": "left_click", "input": { "coordinate": [640, 440] }, "call_index": 1 }
+  ]
+}
+```
+
+Send each call exactly as you will send it later. `run_id` is needed for "For this task". A request has at least one call and at most 50 (`400 no_calls`, `400 too_many_calls`; `400 invalid_run_id`). It answers `409 run_stopped` or `409 breaker_paused` when the breaker holds the run.
+
+The answer has one entry per call, in order:
+
+```json
+{
+  "run_id": "ses_123",
+  "turn_id": "msg_456",
+  "computer_id": "cmp_1",
+  "calls": [
+    { "index": 0, "call_index": 0, "member": "left_click", "status": "grouped", "approval_id": "apr_1", "action_hash": "9f2c..." },
+    { "index": 1, "call_index": 1, "member": "left_click", "status": "grouped", "approval_id": "apr_1", "action_hash": "41ab..." }
+  ],
+  "approval": { "kind": "batch", "count": 2, "title": "Ada wants to delete 2 items in Reminders", "approval_id": "apr_1" }
+}
+```
+
+Each call has one `status`:
+
+| Status | Meaning |
+|---|---|
+| `allowed` | No card is expected. This is a forecast, not a grant: the safety monitor can still ask on the real call. `task_grant_id` is set when a live "For this task" grant covers the call. |
+| `grouped` | Covered by the one grouped approval in `approval`. |
+| `single` | Asks on its own when sent: credential fills, access requests, fan-out, or the only call that needs a person. |
+| `refused` | Would fail before any approval. `error` is one of `unknown_member`, `invalid_input`, `member_disabled`, `policy_denied`, `target_unavailable`, `unimplemented`, with a `message`. |
+
+Calls are grouped only when two or more need a person. A single call that needs a person stays `single`. The server writes the card's `title` and item labels, so they are never model text.
+
+To redeem a grouped approval, wait until the person approves it, then send each call to `POST /api/v1/computers/:id/toolset` with `approval_grant` set to the `approval_id` and the identical `input` (key order does not matter). Each listed call redeems once. A call that is not on the list, or whose input changed, is refused. A grouped approval waits 600 seconds. The approval is a `computer.confirmation_required` event with `kind: "batch"` (see the [ACI API](/api/aci#batch-confirmations)).
 
 ### Human hand-off
 
@@ -360,7 +427,7 @@ The same stream carries the run's gates, so a client that shows the live view ca
 
 | Event | `data` | Push kind |
 |---|---|---|
-| `computer.confirmation_required` | `{ run_id, computer_id, approval_id, kind: "action" \| "credential", credential: { name, domain } \| null, confirmation_class, member, message }` | `aci_approval` |
+| `computer.confirmation_required` | `{ run_id, computer_id, approval_id, kind: "action" \| "credential" \| "batch", credential: { name, domain } \| null, confirmation_class, member, message, count?, title?, items?, action_class?, task_grant_offered? }` (the last five on a batch, see the [ACI API](/api/aci#batch-confirmations)) | `aci_approval` |
 | `computer.human_requested` / `computer.human_resumed` | `{ computer_id, run_id, reason, live_view, input_enabled, … }` ([Human hand-off](#human-hand-off)) | `aci_human` |
 | `computer.block_detected` / `computer.block_resolved` | see [Blocked pages](#blocked-pages) | `aci_blocked` |
 | `computer.agent_display` | `{ run_id, computer_id, agent_id, display, vnc_port, state: "started" \| "stopped" }`: a run on a Linux cloud computer got (or gave back) its own X display and browser ([Agent displays](#agent-displays-on-linux-cloud-computers)) | none |
@@ -369,7 +436,7 @@ The same stream carries the run's gates, so a client that shows the live view ca
 
 `GET /api/v1/computers/:id/screenshot?run_id=<run>` answers one PNG of that run's own display (see below); without `run_id`, the one run on that computer with its own display, else the shared desktop.
 
-Approve a `computer.confirmation_required` with `POST /api/aci/handoff/:approval_id/approve` (optional `{ "scope": "run" }` for a credential, see [Allow for this run](/tools/computer-credentials#allow-for-this-run)); the agent then resends the call with the grant. Only the run's owner (the user the approval was raised for, the computer's owner, or the Desktop app on this device) may approve or deny; anyone else gets `403 not_run_owner`.
+Approve a `computer.confirmation_required` with `POST /api/aci/handoff/:approval_id/approve` (optional `{ "scope": "once" | "run" | "task" }`: `run` for a credential, see [Allow for this run](/tools/computer-credentials#allow-for-this-run); `task` is "For this task", see the [ACI API](/api/aci#approve-a-computer-handoff)); the agent then resends the call with the grant. Only the run's owner (the user the approval was raised for, the computer's owner, or the Desktop app on this device) may approve or deny; anyone else gets `403 not_run_owner`.
 
 ### Agent displays on Linux cloud computers
 

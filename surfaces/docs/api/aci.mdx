@@ -126,7 +126,7 @@ data: {"type":"trace","data":{"message":"Navigating to allternit.com","event_typ
 POST /api/aci/stop/:id
 ```
 
-Cancels the run in ACU and returns the upstream response.
+Stops the run through the one stop path (the same as [`POST /api/v1/computer-agents/:run_id/stop`](/dev/agents-wall-contract#stop-one-run)) and answers `{ run_id, status: "cancelled", agent }`. Owner only: another owner's run or an unknown id answers `404 run_not_found`.
 
 ### Example response
 
@@ -162,6 +162,56 @@ curl -X POST "https://api.allternit.com/api/aci/approve/550e8400-e29b-41d4-a716-
 }
 ```
 
+## Approve a computer handoff
+
+```http
+POST /api/aci/handoff/:id/approve
+```
+
+Approves a `computer.confirmation_required` approval. Deny is `POST /api/aci/handoff/:id/deny`. The body is optional:
+
+```json
+{ "scope": "task" }
+```
+
+| `scope` | Meaning |
+|---|---|
+| `once` | The default. Approves this action (or, for a batch, each listed action once). |
+| `run` | Credential approvals only: allow for this run. |
+| `task` | "For this task". Offered only when the approval's `task_grant_offered` is true. Writes a grant for the action class the server computed (member, operation and app or domain), scoped to this run on this computer. |
+
+The answer names the scope that took effect:
+
+```json
+{ "scope": "task", "task_grant": { "id": "tg_1", "action_class": "computer.act.click@com.apple.reminders", "run_id": "ses_123", "computer_id": "cmp_1", "expires_at": "2026-12-04T22:00:00Z" } }
+```
+
+If you ask for `task` and it is not granted, the answer is `scope: "once"` with a `note` saying why, for example `For this task is never offered for deleting, paying or signing, so it was approved once.` That covers delete, payment and sign classes, and approvals with no grantable class. Treat it as a downgrade, not an error: the action was approved once.
+
+A task grant ends at the end of the run, Stop, Stop all, a breaker trip, `DELETE /task-grants/:id`, or after 8 hours. Irreversible, watch-mode, safety-monitor and credential confirmations still ask under a live grant.
+
+Only a person approves. Errors:
+
+| Status | Code | Meaning |
+|---|---|---|
+| `403` | `not_run_owner` | The caller does not own this run or computer. |
+| `403` | `forbidden_caller` | An agent, run, API-key, MCP or service credential called it. |
+| `403` | `person_required` | `scope: "task"` without a person's session. |
+
+### Batch confirmations
+
+A `computer.confirmation_required` event with `kind: "batch"` is one approval for several calls. It comes from [`POST /computers/:id/toolset/preflight`](/tools/computer-toolset#ask-once-for-a-turn-preflight), and from a `run_batch` call (one item per step). Extra fields:
+
+| Field | Meaning |
+|---|---|
+| `count` | How many calls or steps the card lists. |
+| `title` | Server text, for example `Ada wants to delete 10 items in Reminders`. Never model text. The `message` is the same text. |
+| `items` | `[{ label, action_hash, label_source: "screen" }]`, one per call. Labels name what is on the screen, at most 120 characters. Show them as plain text. |
+| `action_class` | The class "For this task" would grant, or null when the calls don't share one. |
+| `task_grant_offered` | Show "For this task" only when true. Never true for delete, payment, sign, irreversible, watch-mode, monitor or credential confirmations. |
+
+Approving a batch approves every listed call, each once. The push (`aci_approval`) carries `approval_kind: "batch"` and `count`, and its text is the title.
+
 ## Error codes
 
 | Status | Code | Meaning |
@@ -172,6 +222,8 @@ curl -X POST "https://api.allternit.com/api/aci/approve/550e8400-e29b-41d4-a716-
 | `502 Bad Gateway` | `acu_unavailable` | ACU gateway could not be reached. |
 | `502 Bad Gateway` | `acu_error` | ACU returned a non-success status. |
 | `404 Not Found` | — | Stream id not known and ACU has no events for it. |
+| `404 Not Found` | `run_not_found` | `/api/aci/stop/:id` for another owner's run or an unknown id. |
+| `409 Conflict` | `run_stopped` / `breaker_paused` | A toolset call of a stopped or paused run. Stop and do not retry. |
 
 ## Related pages
 

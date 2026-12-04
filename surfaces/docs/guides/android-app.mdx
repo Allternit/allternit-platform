@@ -96,6 +96,14 @@ Every chat's composer shows two chips where the model pill was: **Runtime** (how
 
 For developers: the chip and pages live in `feature/bots/.../runtimes/` (`ChatRuntime.kt`, `RuntimeDetail.kt`). A chat started on another runtime sends `metadata.runtime` and `metadata.botBrain` (the normalized bot-record shape from the Harness & Bots 2.0 contract) on `POST agent-sessions`. The runtime check uses the chat relay, then `GET /api/v1/native-sessions/harnesses` on the computer.
 
+## Agents, Stop all and grouped approvals
+
+In **Computers**, the **Agents** section lists every agent working on your computers, live first: the bot, the app and computer, its status and its latest step. Tap one to see its screen and Replay its steps. A run that needs you shows a banner with **Take over**. **Stop** ends one run. **Stop all** stops every agent on every computer at once, with no confirmation, and says "Stopped N agents". Only you can resume a paused agent, from the app.
+
+When a bot has several things to do in one turn that need you, you get one card instead of many, for example "Ada wants to delete 10 items in Reminders", with each item listed. **Approve** approves each listed item once. **Deny** refuses all of them. **For this task** shows only when the server offers it, and never for deleting, paying or signing. The notification for a grouped card uses the same title; its Approve button approves once.
+
+When a computer subagent works for a chat, the chat shows one line for it with its goal and latest step, and the result when it finishes. Tap it to open that agent in Computers.
+
 ## Rating the app
 
 If you installed Allternit from Google Play, the app may show Google Play's in-app review card when you open it, after you have used it several times over a few days. The app opens right after, whether or not you rate. Google Play decides whether the card shows. The app installed from allternit.com/android has no rating prompt.
