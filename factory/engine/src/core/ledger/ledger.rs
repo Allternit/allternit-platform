@@ -14,6 +14,18 @@ pub struct LedgerOptions {
     pub ledger_dir: Option<PathBuf>,
 }
 
+/// Process-wide "a ledger line was just appended" signal. A wake-up only, never
+/// data: a woken reader re-reads the ledger from its own cursor.
+fn append_signal() -> &'static tokio::sync::watch::Sender<u64> {
+    static TX: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> = std::sync::OnceLock::new();
+    TX.get_or_init(|| tokio::sync::watch::channel(0).0)
+}
+
+/// Subscribe before reading the ledger, so an append during the read is not lost.
+pub fn subscribe_appends() -> tokio::sync::watch::Receiver<u64> {
+    append_signal().subscribe()
+}
+
 pub struct Ledger {
     events_dir: PathBuf,
 }
@@ -50,6 +62,7 @@ impl Ledger {
         let date_file = event.ts.get(0..10).unwrap_or("unknown");
         let path = self.events_dir.join(format!("{}.jsonl", date_file));
         append_json_line(&path, &event)?;
+        append_signal().send_modify(|n| *n = n.wrapping_add(1));
         Ok(event.event_id)
     }
 

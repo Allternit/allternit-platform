@@ -89,6 +89,10 @@ pub enum Kind {
     /// An Island bar job changed state (`bar_routes::record_job_changed`).
     /// cloud-api turns it into a Live Activity push, not a stored event.
     BarJobChanged,
+    /// A Factory node changed status (`factory_approvals::bridge_to_backbone`).
+    FactoryNodeUpdated,
+    /// Every node of a Factory run ended (same bridge).
+    FactoryRunCompleted,
 }
 
 impl Kind {
@@ -131,6 +135,8 @@ impl Kind {
             Kind::FilesConflict => Some("files.conflict"),
             Kind::AgentMessageSent => Some("agent.message.sent"),
             Kind::BarJobChanged => Some("bar_job.changed"),
+            Kind::FactoryNodeUpdated => Some("factory.node.updated"),
+            Kind::FactoryRunCompleted => Some("factory.run.completed"),
         }
     }
 }
@@ -175,6 +181,8 @@ pub fn classify(event_type: &str, payload: &Value) -> Option<Kind> {
         "files.conflict" => Some(Kind::FilesConflict),
         "agent.message.sent" => Some(Kind::AgentMessageSent),
         "bar_job.changed" => Some(Kind::BarJobChanged),
+        "factory.node.updated" => Some(Kind::FactoryNodeUpdated),
+        "factory.run.completed" => Some(Kind::FactoryRunCompleted),
         _ => None,
     }
 }

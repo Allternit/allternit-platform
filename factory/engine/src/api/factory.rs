@@ -626,7 +626,7 @@ struct EventsQ {
 /// Server-Sent Events. Each ledger fact that is an API.md event is sent with
 /// its ledger event id as the SSE id, so `Last-Event-ID` replays exactly what
 /// was missed. `agent.state` events are live facts (pane state, not ledger
-/// events) and carry no id. Polls the ledger and the panes once a second.
+/// events) and carry no id. Reads the ledger when a line is appended (or every 30 s as a fallback) and looks at the panes once a second.
 async fn events_h(State(state): S, headers: HeaderMap, Query(q): Query<EventsQ>) -> Response {
     let last = header(&headers, "last-event-id").or(q.after);
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(256);
@@ -640,8 +640,17 @@ async fn events_h(State(state): S, headers: HeaderMap, Query(q): Query<EventsQ>)
         };
         let mut states: HashMap<String, String> = HashMap::new();
         let mut first = true;
+        // Subscribe before the first read so an append during it is not lost.
+        let mut appended = crate::ledger::ledger::subscribe_appends();
+        let mut last_read = std::time::Instant::now();
+        let mut read_ledger = true;
         loop {
-            if let Ok(events) = ledger.query(LedgerQuery::default()).await {
+            // The ledger is read when a line was appended, or after the fallback
+            // tick (covers a writer in another process). Panes keep their 1 s look.
+            if read_ledger {
+                last_read = std::time::Instant::now();
+            }
+            if let Ok(events) = if read_ledger { ledger.query(LedgerQuery::default()).await } else { Err(anyhow::anyhow!("no read")) } {
                 let after = cursor.clone().unwrap_or_default();
                 for evt in events.iter().filter(|e| e.event_id.as_str() > after.as_str()) {
                     cursor = Some(evt.event_id.clone());
@@ -670,13 +679,21 @@ async fn events_h(State(state): S, headers: HeaderMap, Query(q): Query<EventsQ>)
             if tx.is_closed() {
                 return;
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            read_ledger = tokio::select! {
+                changed = appended.changed() => changed.is_ok(),
+                _ = tokio::time::sleep(PANE_TICK) => last_read.elapsed() >= LEDGER_FALLBACK,
+            };
         }
     });
     Sse::new(tokio_stream::wrappers::ReceiverStream::new(rx))
         .keep_alive(KeepAlive::default())
         .into_response()
 }
+
+/// How often the panes are looked at for `agent.state`.
+const PANE_TICK: Duration = Duration::from_secs(1);
+/// Longest the events stream goes without reading the ledger when nothing signals.
+const LEDGER_FALLBACK: Duration = Duration::from_secs(30);
 
 // ---------------------------------------------------------------- templates / runs
 
