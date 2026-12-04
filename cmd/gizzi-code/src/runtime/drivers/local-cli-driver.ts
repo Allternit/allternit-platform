@@ -728,9 +728,18 @@ export class LocalCliDriver implements RuntimeDriver {
         // malformed JSON and silently drop task visibility again.
         await observe(evt)
         try {
+          if (evt.type === "system" && evt.subtype === "init") {
+            noteSessionInfo(options.sessionID, this.cliName, {
+              ...(evt.model ? { model: evt.model } : {}),
+              ...(evt.cwd ? { cwd: evt.cwd } : {}),
+              ...(evt.claude_code_version ? { version: evt.claude_code_version } : {}),
+              ...(options.cwd && !evt.cwd ? { cwd: options.cwd } : {}),
+            })
+          }
           const vendorId = vendorSessionIdFromEvent(this.cliName, evt)
           if (vendorId && vendorId !== lastVendorId) {
             lastVendorId = vendorId
+            noteSessionInfo(options.sessionID, this.cliName, { vendorSessionId: vendorId })
             const vEv = { type: "vendor_session", id: vendorId } as AgentEvent
             yield vEv
             await this.logEvent(handle.taskId, vEv)
@@ -3039,8 +3048,33 @@ interface ClaudeCallUsage {
   cache_creation_input_tokens?: number
 }
 
+/** What a CLI turn reported about its session, kept per Gizzi session for the session info route. */
+export interface RuntimeSessionInfo {
+  cli: string
+  vendorSessionId: string | null
+  version: string | null
+  model: string | null
+  plan: string | null
+  cwd: string | null
+}
+const sessionInfo = new Map<string, RuntimeSessionInfo>()
+export function runtimeSessionInfo(sessionID: string): RuntimeSessionInfo | undefined {
+  return sessionInfo.get(sessionID)
+}
+function noteSessionInfo(sessionID: string | undefined, cli: string, patch: Partial<RuntimeSessionInfo>) {
+  if (!sessionID) return
+  const prev = sessionInfo.get(sessionID) ?? { cli, vendorSessionId: null, version: null, model: null, plan: null, cwd: null }
+  sessionInfo.set(sessionID, { ...prev, cli, ...patch })
+}
+
 interface StreamJsonEvent {
   type: string
+  /** Claude Code `system` init event fields. */
+  subtype?: string
+  model?: string
+  cwd?: string
+  claude_code_version?: string
+  permissionMode?: string
   status?: string
   message?: { id?: string; content?: Array<Record<string, unknown>>; usage?: ClaudeCallUsage }
   /** `result`: per-model totals for the turn, with each model's context window. */

@@ -1,0 +1,730 @@
+{
+  "_about": "Muse (Meta), runtime id `muse`, skin id `meta-muse`. NOT CHECKED LIVE (no account): every selector, the entry URL and the WhatsApp fallback are inferred; guarantee best_effort; verified null.",
+  "session": {
+    "id": "rs_muse01",
+    "runtimeId": "muse",
+    "name": "Muse",
+    "host": {
+      "sessionId": "ses_host_1",
+      "kind": "chat"
+    },
+    "sessionId": "ses_child_se01",
+    "state": "needs_approval",
+    "connect": null,
+    "driver": "gateway",
+    "terminalId": null,
+    "resumable": false,
+    "resume": "none",
+    "vendorSessionId": null,
+    "look": "desktop",
+    "looks": [
+      "desktop",
+      "window"
+    ],
+    "avatar": {
+      "choice": "official",
+      "badge": false
+    },
+    "banner": {
+      "version": "",
+      "model": "",
+      "plan": "Your account",
+      "cwd": "~"
+    },
+    "gateway": {
+      "pack": "meta",
+      "profileId": "meta-web",
+      "adapterId": "meta-muse-web",
+      "accountBindingId": "pab_muse01",
+      "vendorBotId": "bot_muse",
+      "threadId": "thr_muse01",
+      "externalAgentId": "meta-muse:main",
+      "agentName": "Muse",
+      "host": {
+        "kind": "this_device",
+        "runtimeId": null,
+        "online": true
+      },
+      "lane": {
+        "browser": "chrome_profile",
+        "offscreen": true,
+        "profile": "meta-muse-web"
+      },
+      "guarantee": "best_effort",
+      "verified": null,
+      "sources": [
+        "lane",
+        "channel"
+      ]
+    },
+    "window": {
+      "kind": "cdp",
+      "available": true,
+      "reason": null,
+      "input": {
+        "supported": true,
+        "via": "cdp_input"
+      }
+    },
+    "pause": null,
+    "block": null,
+    "seq": 9,
+    "anchorSeq": 2,
+    "createdAt": "2026-12-04T14:40:00Z",
+    "lastActiveAt": "2026-12-04T15:10:00Z"
+  },
+  "runtime": {
+    "id": "muse",
+    "name": "Muse",
+    "vendor": "Meta",
+    "category": "personal",
+    "tool": null,
+    "more": false,
+    "adapter": {
+      "kind": "gateway"
+    },
+    "gateway": {
+      "pack": "meta",
+      "agentNoun": "agent",
+      "agents": "one",
+      "consumesMcp": "unverified",
+      "mcp": {
+        "setup": "none",
+        "status": "unverified",
+        "note": "G-Muse-2: does Muse accept a remote MCP connector. Not checked: Eoj has no Muse account."
+      },
+      "profiles": [
+        {
+          "id": "meta-web",
+          "adapterId": "meta-muse-web",
+          "authType": "browser_session",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "browsers": [
+            "chrome_profile",
+            "safari"
+          ],
+          "window": "cdp",
+          "windowSafari": "capture",
+          "input": true,
+          "guarantee": "best_effort",
+          "verified": null
+        }
+      ]
+    },
+    "connect": {
+      "kind": "gateway",
+      "launch": {
+        "web": "https://ai.meta.com/muse/"
+      },
+      "note": "Talks to Muse through your own signed-in account. Open it in the vendor app any time."
+    },
+    "desktopApp": {
+      "has": true,
+      "name": "Muse",
+      "source": "https://ai.meta.com/muse/",
+      "checked": "2026-12-04"
+    },
+    "look": {
+      "default": "desktop",
+      "desktop": {
+        "kind": "app",
+        "bg": "#1c1c1e",
+        "fg": "#ececec",
+        "mu": "#8e8e93",
+        "ac": "#0064e1",
+        "ac2": "#0064e1",
+        "radius": 12,
+        "userStyle": "bubble",
+        "input": "round",
+        "light": {
+          "bg": "#f5f5f6",
+          "fg": "#1d1d1b",
+          "mu": "#6e6e73",
+          "ac": "#0064e1",
+          "ac2": "#0064e1",
+          "ok": "#1a7f37",
+          "err": "#cf222e"
+        },
+        "skin": {
+          "header": "stack",
+          "newRule": true,
+          "stamp": "",
+          "stampTop": "",
+          "stepStatus": "Done",
+          "composerLeft": "+",
+          "composerRight": [
+            "mic"
+          ],
+          "send": "↑",
+          "placeholder": "Message",
+          "id": "meta-muse"
+        }
+      },
+      "avatar": {
+        "default": "official",
+        "options": [
+          "official",
+          "fighter"
+        ],
+        "official": {
+          "icon": "meta-muse"
+        }
+      },
+      "sample": {
+        "version": "1.0",
+        "model": "Meta",
+        "plan": "Your account",
+        "cwd": "~"
+      }
+    },
+    "words": {
+      "status": {
+        "idle": "Ready",
+        "working": "Working",
+        "needs_approval": "Needs your approval",
+        "rate_limited": "Usage limit reached",
+        "signed_out": "Sign in",
+        "paused": "Paused",
+        "blocked": "Needs you",
+        "consent": "Not allowed yet",
+        "app_open": "App is open"
+      },
+      "approval": {
+        "title": "Needs your approval",
+        "allow": "Allow once",
+        "always": "Always allow",
+        "deny": "Deny",
+        "approve": "Allow"
+      },
+      "askFirst": "Ask first",
+      "handoff": {
+        "title": "Do this in Muse",
+        "open": "Open Muse"
+      },
+      "tasks": {
+        "progress": "In progress",
+        "scheduled": "Scheduled",
+        "done": "Completed"
+      },
+      "routine": "Routine"
+    },
+    "approvalStyle": "approve",
+    "installCommand": null
+  },
+  "events": {
+    "seq": 9,
+    "state": "needs_approval",
+    "driver": "gateway",
+    "terminalId": null,
+    "items": [
+      {
+        "seq": 1,
+        "kind": "user",
+        "text": "Plan a long weekend in Lisbon and tell Sam on WhatsApp."
+      },
+      {
+        "seq": 2,
+        "kind": "step",
+        "tool": "Search",
+        "arg": "flights MSP to LIS",
+        "result": "3 options",
+        "status": "done",
+        "source": "lane"
+      },
+      {
+        "seq": 3,
+        "kind": "step",
+        "tool": "Read",
+        "arg": "calendar",
+        "result": "Feb 13 to 16 free",
+        "status": "done",
+        "source": "lane"
+      },
+      {
+        "seq": 4,
+        "kind": "text",
+        "id": "gw-m1",
+        "text": "Draft plan: fly Fri Feb 13, hotel in Alfama, Sintra on Saturday. I messaged Sam on WhatsApp and I am waiting for a reply.",
+        "final": true,
+        "source": "lane",
+        "guarantee": "best_effort",
+        "untrusted": true,
+        "via": null
+      },
+      {
+        "seq": 5,
+        "kind": "note",
+        "text": "Sent over WhatsApp."
+      },
+      {
+        "seq": 6,
+        "kind": "text",
+        "id": "ch-m1",
+        "text": "Sam: Lisbon sounds great, I am in.",
+        "final": true,
+        "source": "channel",
+        "guarantee": "inferred",
+        "untrusted": true,
+        "via": null
+      },
+      {
+        "seq": 7,
+        "kind": "task",
+        "taskId": "tk_m1",
+        "title": "Waiting for Sam on WhatsApp",
+        "status": "progress",
+        "when": "Sent 9:12",
+        "progress": null,
+        "routine": false,
+        "schedule": null,
+        "needs_approval": false
+      },
+      {
+        "seq": 8,
+        "kind": "notice",
+        "level": "warn",
+        "code": "lane_fallback",
+        "text": "The browser lane is signed out. Replies come over WhatsApp until you sign in.",
+        "retryAt": null,
+        "action": null
+      },
+      {
+        "seq": 9,
+        "kind": "approval",
+        "approvalId": "ap_m1",
+        "authority": "vendor",
+        "variant": "approve",
+        "title": "Needs your approval",
+        "detail": "Free cancellation until Feb 10",
+        "what": "Book Hotel Alfama, 3 nights, $412",
+        "options": [
+          {
+            "id": "approve",
+            "label": "Allow",
+            "kind": "approve"
+          },
+          {
+            "id": "deny",
+            "label": "Deny",
+            "kind": "deny"
+          }
+        ],
+        "action": null,
+        "status": "pending",
+        "by": null,
+        "source": "lane",
+        "guarantee": "inferred",
+        "untrusted": true
+      }
+    ],
+    "screen": null,
+    "connect": null,
+    "pause": null,
+    "block": null,
+    "window": {
+      "available": true,
+      "rev": null
+    }
+  },
+  "window": {
+    "rev": 1,
+    "mime": "image/jpeg",
+    "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCADIAUADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDr6KKkoAjoqSigCOipKKAI6KkooAjoqSigCOipKKAI6KkooAjoqSigCOipKKAI6KkooAjoqSigCOipKKAI6KkooAjoqSigCOipKKAI6KkooAjoqSigCOipKKAI6KkooAjoqSo6ACpKjqSgAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqOpKjoAKkqOjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKKjyfWjJ9aAJKjoyfWigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/Z",
+    "width": 1280,
+    "height": 800,
+    "at": "2026-12-04T15:10:00Z",
+    "input": {
+      "supported": true,
+      "via": "cdp_input",
+      "scale": 1
+    },
+    "_note": "fixture frame is a 320x200 stand-in; real frames are up to 1280 wide, JPEG quality 60"
+  },
+  "stateExamples": {
+    "connect_no_plan": {
+      "id": "rs_muse02",
+      "runtimeId": "muse",
+      "name": "Muse",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_se02",
+      "state": "connect",
+      "connect": {
+        "reason": "no_plan",
+        "message": "Muse is not available for this account or region yet.",
+        "action": {
+          "kind": "none",
+          "url": "https://ai.meta.com/muse/"
+        },
+        "launch": {
+          "web": "https://ai.meta.com/muse/"
+        }
+      },
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "meta",
+        "profileId": "meta-web",
+        "adapterId": "meta-muse-web",
+        "accountBindingId": "pab_muse01",
+        "vendorBotId": "bot_muse",
+        "threadId": "thr_muse01",
+        "externalAgentId": "meta-muse:main",
+        "agentName": "Muse",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "meta-muse-web"
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": [
+          "lane",
+          "channel"
+        ]
+      },
+      "window": {
+        "kind": "none",
+        "available": false,
+        "reason": "no_plan",
+        "input": {
+          "supported": false,
+          "via": "none"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "connecting": {
+      "id": "rs_muse03",
+      "runtimeId": "muse",
+      "name": "Muse",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_se03",
+      "state": "connecting",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "meta",
+        "profileId": "meta-web",
+        "adapterId": "meta-muse-web",
+        "accountBindingId": "pab_muse01",
+        "vendorBotId": "bot_muse",
+        "threadId": "thr_muse01",
+        "externalAgentId": "meta-muse:main",
+        "agentName": "Muse",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "meta-muse-web"
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": [
+          "lane",
+          "channel"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "connecting",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "idle": {
+      "id": "rs_muse04",
+      "runtimeId": "muse",
+      "name": "Muse",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_se04",
+      "state": "idle",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop",
+        "window"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "meta",
+        "profileId": "meta-web",
+        "adapterId": "meta-muse-web",
+        "accountBindingId": "pab_muse01",
+        "vendorBotId": "bot_muse",
+        "threadId": "thr_muse01",
+        "externalAgentId": "meta-muse:main",
+        "agentName": "Muse",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "meta-muse-web"
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": [
+          "lane",
+          "channel"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": true,
+        "reason": null,
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 12,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "paused": {
+      "id": "rs_muse05",
+      "runtimeId": "muse",
+      "name": "Muse",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_se05",
+      "state": "paused",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop",
+        "window"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "meta",
+        "profileId": "meta-web",
+        "adapterId": "meta-muse-web",
+        "accountBindingId": "pab_muse01",
+        "vendorBotId": "bot_muse",
+        "threadId": "thr_muse01",
+        "externalAgentId": "meta-muse:main",
+        "agentName": "Muse",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "meta-muse-web"
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": [
+          "lane",
+          "channel"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": true,
+        "reason": null,
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": {
+        "reason": "rate_limited",
+        "retryAt": "2026-12-04T17:30:00Z"
+      },
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "blocked_adapter_drift": {
+      "id": "rs_muse06",
+      "runtimeId": "muse",
+      "name": "Muse",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_se06",
+      "state": "blocked",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "meta",
+        "profileId": "meta-web",
+        "adapterId": "meta-muse-web",
+        "accountBindingId": "pab_muse01",
+        "vendorBotId": "bot_muse",
+        "threadId": "thr_muse01",
+        "externalAgentId": "meta-muse:main",
+        "agentName": "Muse",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "meta-muse-web"
+        },
+        "guarantee": "best_effort",
+        "verified": null,
+        "sources": [
+          "lane",
+          "channel"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "blocked",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": {
+        "reason": "adapter_drift",
+        "message": "Muse changed and the lane cannot read it. Entry URL is unverified (G-Muse-1).",
+        "action": {
+          "kind": "launch",
+          "url": "https://ai.meta.com/muse/"
+        }
+      },
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    }
+  }
+}
