@@ -292,6 +292,7 @@ async fn rows_where(state: &Arc<AppState>, clause: &'static str, args: Vec<Strin
 /// Set the status (and error, cleared for `active`/`pending`).
 async fn set_status(state: &Arc<AppState>, id: &str, status: &str, code: Option<i64>, reason: Option<&str>, message: Option<&str>) {
     let (id, status, reason, message) = (id.to_string(), status.to_string(), reason.map(String::from), message.map(|m| m.chars().take(500).collect::<String>()));
+    let (sub_id, needs_reauth) = (id.clone(), status == "needs_reauth");
     let _ = blocking(state, move |c| {
         c.execute(
             "UPDATE mcp_event_subscriptions SET status = ?2, error_code = ?3, error_reason = ?4, error_message = ?5, updated_at = ?6 WHERE id = ?1",
@@ -299,6 +300,9 @@ async fn set_status(state: &Arc<AppState>, id: &str, status: &str, code: Option<
         )
     })
     .await;
+    if needs_reauth {
+        crate::mcp_event_push::reauth_subscription(state, &sub_id).await;
+    }
 }
 
 fn now() -> String {
@@ -1676,7 +1680,11 @@ fn spawn_watch_spec<P: EventPoller + 'static>(spec: WatchSpec, poller: P, sink: 
             }
         }
         if let (true, Some(db)) = (lapsed, db) {
-            store::spawn_write(&db, "lapse", move |c| store::lapse_if_expired(c, &reg_id, chrono::Utc::now()));
+            store::spawn_write(&db, "lapse", move |c| {
+                store::lapse_if_expired(c, &reg_id, chrono::Utc::now())?;
+                crate::mcp_event_push::watch_lapsed(c, &crate::mcp_event_push::CloudSink, &reg_id);
+                Ok(())
+            });
         }
     });
     id
@@ -1973,6 +1981,7 @@ async fn run_flushed(state: &Arc<AppState>, flushed: Flushed) {
             debug!(watch = %watch_id, reason, "mcp watch: wake stopped by the budget");
             set_budget_reached(&watch_id, Some(reason.to_string()));
             pause_for_budget(state, &watch_id).await;
+            crate::mcp_event_push::attention(state, &watch_id, "budget").await;
             return;
         }
         Flushed::Turn(t) => t,
@@ -2001,6 +2010,9 @@ async fn run_flushed(state: &Arc<AppState>, flushed: Flushed) {
     if let Some(e) = &error {
         warn!(watch = %watch_id, "mcp watch: woken turn failed: {e}");
         set_wake_result(&watch_id, Some(wake_error_message(e)), false);
+    }
+    if error.is_none() {
+        crate::mcp_event_push::wake_finished(state, &watch_id, &t.batch.server_name, &t.batch.event, t.batch.lines.first().map(String::as_str).unwrap_or("")).await;
     }
     crate::mcp_wake::finish_async(&state.db, t, error).await;
 }

@@ -63,7 +63,7 @@ impl Mode {
 /// lapsed, budget); everything else is a digest line until the person says otherwise.
 pub fn default_mode(key: &str) -> Mode {
     match key {
-        "approval.requested" | "phone.approval.requested" | "subscription.login_needed" | "thread.needs_user" | "agent.message.sent" => Mode::Push,
+        "mcp_event_approval" | "mcp_watch_attention" | "act.wake.finished" | "approval.requested" | "phone.approval.requested" | "subscription.login_needed" | "thread.needs_user" | "agent.message.sent" => Mode::Push,
         _ => Mode::Digest,
     }
 }
