@@ -85,6 +85,55 @@ pub struct UsageWindow {
     pub used_ratio: Option<f64>,
     pub resets_at: String,
     pub enforced: bool,
+    /// Telemetry, additive and optional. `runs` = settled Cloud completions billed in the window
+    /// (`inference_usage` rows); `avgLatencyMs` = mean `latency_ms` over rows that recorded one,
+    /// absent when none did. `toolCalls` and `successRate` have no server-side source (the ledger
+    /// keeps neither tool calls nor failures), so they are never emitted.
+    #[serde(rename = "runs", skip_serializing_if = "Option::is_none")]
+    pub runs: Option<i64>,
+    #[serde(rename = "avgLatencyMs", skip_serializing_if = "Option::is_none")]
+    pub avg_latency_ms: Option<f64>,
+}
+
+/// Run count and mean latency over one window.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct WindowTelemetry {
+    pub runs: i64,
+    pub avg_latency_ms: Option<f64>,
+}
+
+/// Telemetry for the 5h, 7d and month windows (same cut-offs as [`window_spend`]), in that order.
+/// `None` when the ledger could not be read, so the fields are omitted rather than zeroed.
+pub(crate) async fn window_telemetry(
+    db: &sqlx::PgPool,
+    user_id: &str,
+    now: DateTime<Utc>,
+) -> Option<[WindowTelemetry; 3]> {
+    let row: (i64, Option<f64>, i64, Option<f64>, i64, Option<f64>) = sqlx::query_as(
+        r#"
+        SELECT
+            COUNT(*) FILTER (WHERE created_at >= $2),
+            (AVG(latency_ms) FILTER (WHERE created_at >= $2))::float8,
+            COUNT(*) FILTER (WHERE created_at >= $3),
+            (AVG(latency_ms) FILTER (WHERE created_at >= $3))::float8,
+            COUNT(*) FILTER (WHERE created_at >= $4),
+            (AVG(latency_ms) FILTER (WHERE created_at >= $4))::float8
+        FROM inference_usage
+        WHERE user_id = $1 AND created_at >= LEAST($2, $3, $4)
+        "#,
+    )
+    .bind(user_id)
+    .bind(now - Duration::hours(5))
+    .bind(now - Duration::days(7))
+    .bind(month_start(now))
+    .fetch_one(db)
+    .await
+    .ok()?;
+    Some([
+        WindowTelemetry { runs: row.0, avg_latency_ms: row.1 },
+        WindowTelemetry { runs: row.2, avg_latency_ms: row.3 },
+        WindowTelemetry { runs: row.4, avg_latency_ms: row.5 },
+    ])
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -299,6 +348,8 @@ pub(crate) fn compose_windows(
             used_ratio: limit.filter(|l| *l > 0.0).map(|l| used / l),
             resets_at: resets.to_rfc3339(),
             enforced: is_enforced_window(id, *limit),
+            runs: None,
+            avg_latency_ms: None,
         })
         .collect();
 
@@ -1176,6 +1227,12 @@ async fn get_my_usage(
     );
     let (windows, pace) = compose_windows(spend, limits, now);
     usage.windows = windows;
+    if let Some(telemetry) = window_telemetry(&state.db, &user_id, now).await {
+        for (window, t) in usage.windows.iter_mut().zip(telemetry) {
+            window.runs = Some(t.runs);
+            window.avg_latency_ms = t.avg_latency_ms;
+        }
+    }
     usage.pace = pace;
     usage.carry_past_windows = carry;
     usage.open_models = open_models;

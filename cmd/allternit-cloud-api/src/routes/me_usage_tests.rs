@@ -741,3 +741,47 @@ async fn usage_settings_route_reads_and_sets_the_toggle() {
     assert_eq!(put(r#"{"carry_past_windows":true}"#, tok.clone()).await, StatusCode::OK);
     assert_eq!(get(&app, "/api/v1/me/usage/settings", Some(&tok)).await.json(), json!({ "carry_past_windows": true }));
 }
+
+#[tokio::test]
+async fn window_telemetry_counts_runs_and_averages_only_recorded_latency() {
+    let (state, _) = setup_billing().await;
+    // In 5h: one row with latency 100, one with latency 300, one without. 3 days old: one with 200.
+    for (ago, latency) in [(1, Some(100)), (2, Some(300)), (3, None)] {
+        spend_row(&state, "u_tel", 0.1, Duration::hours(ago)).await;
+        if let Some(ms) = latency {
+            sqlx::query("UPDATE inference_usage SET latency_ms = $1 WHERE user_id = 'u_tel' AND created_at = (SELECT MAX(created_at) FROM inference_usage WHERE user_id = 'u_tel')")
+                .bind(ms as i64)
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+    }
+    spend_row(&state, "u_tel", 0.1, Duration::days(3)).await;
+    sqlx::query("UPDATE inference_usage SET latency_ms = 200 WHERE user_id = 'u_tel' AND created_at < now() - interval '2 days'")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let now = Utc::now();
+    let t = window_telemetry(&state.db, "u_tel", now).await.unwrap();
+    assert_eq!(t[0].runs, 3);
+    assert_eq!(t[0].avg_latency_ms, Some(200.0));
+    assert_eq!(t[1].runs, 4);
+    // An account with no rows reports zero runs and no latency, never a made-up average.
+    let empty = window_telemetry(&state.db, "u_none", now).await.unwrap();
+    assert_eq!(empty[0], WindowTelemetry { runs: 0, avg_latency_ms: None });
+}
+
+#[test]
+fn window_telemetry_fields_are_additive_and_omitted_when_unknown() {
+    let (w, _) = compose_windows(WindowSpend::default(), WindowLimits::default(), hr(12));
+    let bare = serde_json::to_value(&w[0]).unwrap();
+    assert!(bare.get("runs").is_none() && bare.get("avgLatencyMs").is_none());
+    assert!(bare.get("toolCalls").is_none() && bare.get("successRate").is_none());
+    let mut with = w[0].clone();
+    with.runs = Some(7);
+    with.avg_latency_ms = Some(150.5);
+    let v = serde_json::to_value(&with).unwrap();
+    assert_eq!(v["runs"], json!(7));
+    assert_eq!(v["avgLatencyMs"], json!(150.5));
+    assert_eq!(v["used_usd"], json!(0.0));
+}
