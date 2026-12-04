@@ -690,6 +690,11 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
         )
             .into_response();
     }
+    // The breaker (computer_breaker): a paused owner (or the named computer)
+    // starts nothing until a person resumes it.
+    if let Some(block) = crate::computer_breaker::gate(&state, &user.user_id, None, body.computer_id.as_deref()).await {
+        return (StatusCode::CONFLICT, Json(json!({ "error": block.code(), "message": block.message() }))).into_response();
+    }
     // A run aimed at the iPhone app's browser must never fall through to this
     // runtime's own browser: it runs as a phone web task (phone_task.rs) that
     // drives the app's ACI browser over its control socket, streamed through
@@ -782,7 +787,7 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
     let decision = crate::aci_safety::evaluate_request(&goal, &actor_key);
     let mut granted = false;
     if !decision.allowed {
-        crate::aci_safety::record_aci_error(&actor_key);
+        crate::computer_breaker::run_start_error(&actor_key);
 
         if decision.handoff_required {
             // The action payload the grant is bound to: the goal the client
@@ -1023,15 +1028,15 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
     {
         Ok(r) => r,
         Err(e) => {
-            crate::aci_safety::record_aci_error(&actor_key);
+            crate::computer_breaker::run_start_error(&actor_key);
             return acu_unavailable(e);
         }
     };
     if !resp.status().is_success() {
-        crate::aci_safety::record_aci_error(&actor_key);
+        crate::computer_breaker::run_start_error(&actor_key);
         return forward_acu_error(resp).await;
     }
-    crate::aci_safety::record_aci_success(&actor_key);
+    crate::computer_breaker::run_start_ok(&actor_key);
     buffer_create(&run_id);
     register_run_cards(&state.db, &run_id, &user.user_id, body.bot_id.as_deref(), body.thread_id.as_deref(), &decision.sanitized_goal);
     // A browser run's first toolset call on this device (macOS) opens its
@@ -1309,32 +1314,56 @@ async fn aci_stream_passthrough(state: Arc<AppState>, id: String) -> Response {
 
 // ─── POST /api/aci/stop/:id ───────────────────────────────────────────────────
 
-async fn aci_stop(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
-    if let Ok(mut runs) = PHONE_WEB_RUNS.lock() {
-        if let Some(stop) = runs.get_mut(&id) {
-            *stop = true;
-            return Json(json!({"run_id": id, "status": "cancelled"})).into_response();
+/// A thin caller of the one stop path (`computer_agents::stop_run`): ACU,
+/// phone web, phone task / skill / Explore and toolset-driven runs. Owner
+/// only: another owner's run (or an unknown id) answers 404. The answer keeps
+/// the old shape, `{run_id, status: "cancelled"}`, plus the run's `agent` row.
+pub(crate) async fn aci_stop(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: axum::http::HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let actor = crate::computer_breaker::actor_for(&headers, credential.is_some(), &user);
+    match crate::computer_agents::stop_run(&state, &user.user_id, &id, Some("stopped"), &actor).await {
+        Ok(stopped) => Json(json!({"run_id": stopped.run_id, "status": "cancelled", "agent": stopped.agent})).into_response(),
+        Err(crate::computer_agents::StopError::NotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "run_not_found", "message": "No run with that id on your account."})),
+        )
+            .into_response(),
+        Err(crate::computer_agents::StopError::Db(_)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "db_error", "message": "The run couldn't be stopped."})),
+        )
+            .into_response(),
+    }
+}
+
+/// Set a phone web run's stop flag (its loop checks it before each step).
+/// `false` when no such run is in flight.
+pub(crate) fn request_phone_web_stop(run_id: &str) -> bool {
+    match PHONE_WEB_RUNS.lock() {
+        Ok(mut runs) => runs.get_mut(run_id).map(|stop| *stop = true).is_some(),
+        Err(_) => false,
+    }
+}
+
+/// Ask the ACU engine to cancel a run it plans (detached, 5 s cap): the
+/// run's row is already `stopped`, so its next toolset call is refused even
+/// when ACU can't be reached.
+pub(crate) fn cancel_acu_run(state: &AppState, run_id: &str) {
+    let url = format!("{}/v1/computer-use/runs/{}/cancel", acu_base(state), run_id);
+    let id = run_id.to_string();
+    tokio::spawn(async move {
+        let sent = crate::net_client::client().post(url).timeout(std::time::Duration::from_secs(5)).send().await;
+        match sent {
+            Ok(r) if r.status().is_success() => {}
+            Ok(r) => warn!(run_id = %id, status = %r.status(), "ACU cancel answered an error"),
+            Err(e) => warn!(run_id = %id, error = %e, "ACU cancel not sent"),
         }
-    }
-    // A phone task, skill or App Map Explore run: its loop checks the flag before each step.
-    if crate::phone_runs::request_stop(&id) {
-        return Json(json!({"run_id": id, "status": "cancelled"})).into_response();
-    }
-    crate::computer_agent_display::end_run(&id);
-    let acu = acu_base(&state);
-    let client = crate::net_client::client();
-    match client
-        .post(format!("{}/v1/computer-use/runs/{}/cancel", acu, id))
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => match r.json::<serde_json::Value>().await {
-            Ok(v) => Json(v).into_response(),
-            Err(_) => Json(json!({"run_id": id, "status": "cancelled"})).into_response(),
-        },
-        Ok(r) => forward_acu_error(r).await,
-        Err(e) => acu_unavailable(e),
-    }
+    });
 }
 
 // ─── POST /api/aci/approve/:id[?deny=true] ────────────────────────────────────

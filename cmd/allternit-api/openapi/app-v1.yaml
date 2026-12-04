@@ -774,9 +774,10 @@ paths:
         Only the caller's own runs. Types:
         - `agent.upserted` `{agent: ComputerAgent}`: a run appeared, came back from idle, or its status changed.
         - `agent.step`: `ComputerAgentStepEventData`, one per executed step.
-        - `agent.ended` `{run_id, status, stop_reason, agent}`.
-        Clients ignore types they don't know (`breaker.changed` and
-        `computer.subtask` join this stream later). The same frames go out on
+        - `agent.ended` `{run_id, status, stop_reason, agent}` (`agent` is null for a stopped phone run with no row).
+        - `breaker.changed` `{breaker: ComputerBreaker}`: a pause, resume, trip or stop-all.
+        Clients ignore types they don't know (`computer.subtask` joins this
+        stream later). The same frames go out on
         `/ws/computer-agents/events?token=` (token from
         `POST /computer-agents/ws-token`), which also sends `{type: "ping"}`
         every 25 s.
@@ -894,6 +895,190 @@ paths:
                   run_id: { type: string }
                   status: { type: string }
                   agent: { $ref: "#/components/schemas/ComputerAgent" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/{run_id}/stop:
+    post:
+      operationId: stopComputerAgent
+      summary: Stop one agent run (owner only; the one stop path)
+      description: |
+        `computer_agents::stop_run`, the same path as `POST /api/aci/stop/{id}`.
+        Stops ACU, phone web, phone task / skill / Explore, subtask and
+        toolset-driven runs: signals the run's loop, ends its row (and its
+        fan-out children) as `stopped`, releases its agent lease, ends its
+        agent display, revokes its run-scoped grants, writes a `stop` event row
+        and an audit row, sends `agent.ended`. The run's next toolset call gets
+        409 `run_stopped`. Stopping a run that already ended answers its row as
+        it is. 404 `run_not_found` for another owner's run.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs stop_h
+      tags: [Computers]
+      parameters:
+        - { name: run_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, description: Stored as stop_reason (at most 200 chars; default "stopped"). }
+      responses:
+        "200":
+          description: The run is stopped.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, status]
+                properties:
+                  run_id: { type: string }
+                  status: { type: string, description: '"stopped" (or the status of a run that had already ended).' }
+                  agent:
+                    description: The run's row; null for a phone run with no row.
+                    oneOf:
+                      - { $ref: "#/components/schemas/ComputerAgent" }
+                      - { type: "null" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/stop-all:
+    post:
+      operationId: stopAllComputerAgents
+      summary: Stop every live agent run of the caller (instant, no confirm)
+      description: |
+        Stops each live run through the one stop path, plus the caller's
+        phone runs, bumps the stored stop epoch, writes ONE `stop_all` event
+        row and an audit row, sends `breaker.changed`. Any of the owner's
+        sessions or agents may call it: stopping never acts. `source`
+        (`hotkey` | `driver`) labels who pressed it on the event row.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs stop_all_h
+      tags: [Computers]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+                source: { type: string, enum: [person, hotkey, driver] }
+      responses:
+        "200":
+          description: What was stopped.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stopped, run_ids, epoch]
+                properties:
+                  stopped: { type: integer, description: Number of runs stopped. }
+                  run_ids: { type: array, items: { type: string } }
+                  epoch: { type: integer, description: The owner's stop epoch after this call. }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/breaker:
+    get:
+      operationId: getComputerBreaker
+      summary: The circuit breaker's state and settings
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_breaker.rs get_h
+      tags: [Computers]
+      responses:
+        "200":
+          description: The breaker.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComputerBreaker" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/breaker/pause:
+    post:
+      operationId: pauseComputerBreaker
+      summary: Pause the runs on a computer (Desktop / driver person-input signal), or all runs
+      description: |
+        No `computer_id`: every run of the owner (scope `owner`). Paused runs
+        show `paused`, their leases go back to the person, and their toolset
+        calls get 409 `breaker_paused` until a person resumes. Writes a
+        `pause` event row and an audit row, sends `breaker.changed`. 404
+        `computer_not_found` for a computer the caller can't use.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_breaker.rs pause_h
+      tags: [Computers]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                computer_id: { type: string }
+                reason: { type: string, description: 'Shown on the banner (default "paused").' }
+                source: { type: string, enum: [person, hotkey, driver] }
+      responses:
+        "200":
+          description: The breaker after the pause.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComputerBreaker" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/breaker/resume:
+    post:
+      operationId: resumeComputerBreaker
+      summary: Resume paused or tripped runs (a person's session only)
+      description: |
+        Closes the named scopes (`computer_id` → `computer:<id>`, `run_id` →
+        `run:<id>`), or every open scope when neither is sent, and sets each
+        paused run nothing else holds back to `working`. Only a person's
+        session: agent, run, API-key, MCP and service credentials get 403
+        `forbidden_caller` (the same gate as handoff approvals). Writes a
+        `resume` event row and an audit row, sends `breaker.changed`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_breaker.rs resume_h
+      tags: [Computers]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                computer_id: { type: string }
+                run_id: { type: string }
+      responses:
+        "200":
+          description: The breaker after the resume.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComputerBreaker" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/aci/stop/{id}:
+    post:
+      operationId: stopAciRun
+      summary: Stop a run (owner only; thin caller of the one stop path)
+      description: |
+        Mounted at `/api/aci/...` on the same host, not under `/api/v1`.
+        Same as `POST /api/v1/computer-agents/{run_id}/stop`, with the old
+        answer shape `{run_id, status: "cancelled", agent}`. 404
+        `run_not_found` for another owner's run or an unknown id.
+      x-base: api
+      x-handler: cmd/allternit-api/src/aci_routes.rs aci_stop
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The run is stopped.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, status]
+                properties:
+                  run_id: { type: string }
+                  status: { type: string, enum: [cancelled] }
+                  agent: { description: The run's row (null for a phone run with no row). }
         "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
   /api/aci/run:
@@ -2085,10 +2270,7 @@ components:
       required: [agents, breaker, counts]
       properties:
         agents: { type: array, items: { $ref: "#/components/schemas/ComputerAgent" } }
-        breaker:
-          type: object
-          x-kotlin-raw: true
-          description: "`{state: closed|paused|tripped, scopes[], reason, since, settings}`; closed placeholder until the breaker ships."
+        breaker: { $ref: "#/components/schemas/ComputerBreaker" }
         counts:
           type: object
           required: [active, working, needs_you, paused, ended_recent]
@@ -2098,12 +2280,52 @@ components:
             needs_you: { type: integer }
             paused: { type: integer }
             ended_recent: { type: integer, description: Ended in the last 24 h. }
+    ComputerBreaker:
+      type: object
+      description: |
+        computer_breaker.rs `state_json`. `state` is `closed` when no scope is
+        open, `tripped` when any open scope was tripped by the breaker, else
+        `paused`. `reason` / `since` are the owner scope's when it is open,
+        else the oldest open scope's.
+      required: [state, scopes, reason, since, epoch, settings]
+      properties:
+        state: { type: string, enum: [closed, paused, tripped] }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ComputerBreakerScope" } }
+        reason: { type: [string, "null"] }
+        since: { type: [string, "null"] }
+        epoch: { type: integer, description: The owner's stop epoch (bumped by every stop-all). }
+        settings: { $ref: "#/components/schemas/ComputerBreakerSettings" }
+    ComputerBreakerScope:
+      type: object
+      required: [scope, kind, state, since]
+      properties:
+        scope: { type: string, description: 'owner | computer:<id> | run:<id>' }
+        kind: { type: string, enum: [owner, computer, run] }
+        id: { type: [string, "null"], description: The computer or run id (null for owner). }
+        state: { type: string, enum: [paused, tripped] }
+        reason: { type: [string, "null"] }
+        since: { type: string }
+    ComputerBreakerSettings:
+      type: object
+      description: |
+        Effective settings (defaults filled in). Saved as `breaker` in the
+        owner's `default` safety scope (`PUT /computers/{id}/safety` with
+        `scope: "default"`); the run-start limits come from env only.
+      required: [max_failures, failure_window_secs, max_actions_per_minute, pause_on_person_input, hotkey, run_starts_per_minute, run_starts_per_hour]
+      properties:
+        max_failures: { type: integer, default: 5, description: Failed actions of one run in the window that pause that run. }
+        failure_window_secs: { type: integer, default: 30 }
+        max_actions_per_minute: { type: integer, default: 60, description: Over this many actions a minute across all runs pauses every run. }
+        pause_on_person_input: { type: boolean, default: true }
+        hotkey: { type: string, default: "Control+Alt+Command+." }
+        run_starts_per_minute: { type: integer, default: 30, description: "/api/aci/run starts (env ALLTERNIT_ACI_MAX_ACTIONS_PER_MINUTE)." }
+        run_starts_per_hour: { type: integer, default: 300, description: "env ALLTERNIT_ACI_MAX_ACTIONS_PER_HOUR." }
     ComputerAgentEvent:
       type: object
       description: One owner-wide agent event. `data` depends on `type`.
       required: [type, ts, data]
       properties:
-        type: { type: string, description: "agent.upserted | agent.step | agent.ended (more later; ignore unknown types)" }
+        type: { type: string, description: "agent.upserted | agent.step | agent.ended | breaker.changed (more later; ignore unknown types)" }
         ts: { type: string }
         data: { type: object, x-kotlin-raw: true }
     ComputerAgentStepEventData:

@@ -347,7 +347,16 @@ pub(crate) async fn release_for_person(state: &Arc<AppState>, computer_id: &str,
 /// Guests: take the lease back after a person's window. A person who is
 /// still driving keeps control (agents never preempt a person): after 15 s
 /// this answers `Ok(Some(holder label))` and the agent stays off the input.
+/// While the breaker holds this computer or run (`computer_breaker`), the
+/// agent does not take control back: `breaker_paused` until a person resumes.
 pub(crate) async fn take_back_after_person(state: &Arc<AppState>, computer_id: &str, caller: &lease::Holder) -> Result<Option<Option<String>>, Fail> {
+    let (db, cid, run) = (state.db.clone(), computer_id.to_string(), caller.id.clone());
+    if let Ok(Ok(true)) = tokio::task::spawn_blocking(move || crate::computer_breaker::holds_computer(&db.connect()?, &cid, &run)).await {
+        return Err(Fail::coded(
+            crate::computer_breaker::BREAKER_PAUSED,
+            crate::computer_breaker::Block::Paused { scope: String::new(), state: "paused".into(), reason: None }.message(),
+        ));
+    }
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     loop {
         let (db, cid, caller) = (state.db.clone(), computer_id.to_string(), caller.clone());

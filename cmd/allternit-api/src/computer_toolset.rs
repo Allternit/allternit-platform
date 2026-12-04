@@ -13,6 +13,8 @@
 //! 1. contract validation (member exists, enabled on this target, input matches
 //!    the member schema; the batch rule: a call after a failed or unresolved
 //!    call of the same turn answers with the contract's halt text),
+//!    then the breaker (`computer_breaker`: `409` `run_stopped` for a stopped
+//!    run, `breaker_paused` while the owner, computer or run is paused),
 //! 2. control lease (`423` when someone else holds control; this-device needs
 //!    its owner to have taken control),
 //! 3. declarative policy (deny = `403`), then risk and approval (`409
@@ -1997,6 +1999,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         Ok(c) => c,
         Err((status, message)) => return respond(status, error_result("computer_unavailable", message, None)),
     };
+    // 1b. The breaker (computer_breaker), before anything acts: a stopped run
+    // gets `run_stopped`, a paused owner / computer / run `breaker_paused`.
+    if let Some(block) = crate::computer_breaker::gate(state, &user.user_id, req.run_id.as_deref(), Some(&computer.id)).await {
+        return respond(StatusCode::CONFLICT, error_result(block.code(), block.message(), None));
+    }
     let batch_key = req.turn_id.as_deref().map(|t| format!("{}:{}:{}", user.user_id, computer.id, t));
     let index = req.call_index.unwrap_or(0);
     if let Some(key) = &batch_key {
@@ -2502,6 +2509,11 @@ pub(crate) async fn execute_step(
     input: Value,
     run_id: &str,
 ) -> Result<Value, Fail> {
+    // The breaker first: a subtask loop stops between steps when its run is
+    // stopped or paused (`run_stopped` / `breaker_paused`).
+    if let Some(block) = crate::computer_breaker::gate(state, &user.user_id, Some(run_id), Some(&computer.id)).await {
+        return Err(Fail::coded(block.code(), block.message()));
+    }
     let structured_target = matches!(target, Target::ThisDevice)
         || (matches!(target, Target::Guest { .. }) && crate::guest_driver::guest_driver_available(target).await);
     if !matches!(member, "read_ui" | "act" | "run_batch" | "verify") || !structured_target {

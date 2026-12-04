@@ -66,6 +66,11 @@ pub(crate) trait Io: Send + Sync {
     fn cached(&self, key: &str) -> Option<replay::Entry>;
     fn save(&self, entry: &replay::Entry) -> Result<(), String>;
     fn hit(&self, id: &str);
+    /// The run was stopped or the breaker paused it (`computer_breaker`):
+    /// checked before each decision so a stopped loop spends no model call.
+    async fn halted(&self) -> Option<Fail> {
+        None
+    }
 }
 
 struct Live<'a> {
@@ -80,6 +85,11 @@ struct Live<'a> {
 impl Io for Live<'_> {
     async fn step(&self, member: &str, input: Value) -> Result<Value, Fail> {
         execute_step(self.state, self.user, self.computer, self.target, member, input, self.run_id).await
+    }
+    async fn halted(&self) -> Option<Fail> {
+        crate::computer_breaker::gate(self.state, &self.user.user_id, Some(self.run_id), Some(&self.computer.id))
+            .await
+            .map(|b| Fail::coded(b.code(), b.message()))
     }
     async fn decide(&self, body: Value) -> Result<Value, String> {
         crate::agency_api::decisions::decide_value(self.state, self.user, body).await
@@ -1501,6 +1511,9 @@ async fn drive(io: &dyn Io, run_id: &str, spec: Spec, pinned: Option<replay::Ent
                 Some("safety_paused") => "paused",
                 Some("needs_confirmation") => "needs_confirmation",
                 Some("safety_denied") => "denied",
+                // Stop / the breaker (computer_breaker): the planner stops too.
+                Some("run_stopped") => "stopped",
+                Some("breaker_paused") => "paused",
                 _ => return Err(f),
             };
             Ok(run.finish(status, Some(f.message), &screen, json!(false)))
@@ -1566,6 +1579,9 @@ async fn drive_loop(run: &mut Run<'_>, screen: &mut Screen, pinned: Option<repla
     }
 
     loop {
+        if let Some(f) = run.io.halted().await {
+            return Err(f);
+        }
         if run.left().is_zero() {
             let why = format!("budget_ms ({} ms) spent", run.spec.budget.as_millis());
             return Ok(ending("escalated", Some(why), json!(false)));

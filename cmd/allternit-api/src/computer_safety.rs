@@ -257,6 +257,59 @@ pub struct SafetySettings {
     /// (default on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_before_risky: Option<bool>,
+    /// The circuit breaker (`computer_breaker`). Owner-wide: only the
+    /// `default` scope may set it (a computer or project scope is refused).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breaker: Option<BreakerSettings>,
+}
+
+/// Circuit-breaker settings (Settings → Computers → Safety). Every field is
+/// optional; `computer_breaker::Limits` fills the defaults (pick P6).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BreakerSettings {
+    /// This many failed actions of one run inside `failure_window_secs`
+    /// pause that run (default 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_failures: Option<u32>,
+    /// Default 30.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_window_secs: Option<u32>,
+    /// Over this many actions in a minute, across all of the owner's runs,
+    /// pauses every run (default 60).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_actions_per_minute: Option<u32>,
+    /// Person input on this Mac pauses the runs on it (default on; read by
+    /// Desktop and the driver).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_on_person_input: Option<bool>,
+    /// The Stop all hotkey, as an Electron accelerator (Desktop registers it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<String>,
+}
+
+impl BreakerSettings {
+    fn validate(&self) -> Result<(), String> {
+        let in_range = |v: Option<u32>, lo: u32, hi: u32| v.is_none_or(|n| (lo..=hi).contains(&n));
+        if !in_range(self.max_failures, 1, 100) {
+            return Err("breaker.max_failures is 1 to 100".into());
+        }
+        if !in_range(self.failure_window_secs, 5, 3600) {
+            return Err("breaker.failure_window_secs is 5 to 3600".into());
+        }
+        if !in_range(self.max_actions_per_minute, 1, 1000) {
+            return Err("breaker.max_actions_per_minute is 1 to 1000".into());
+        }
+        if self.hotkey.as_deref().is_some_and(|h| h.trim().is_empty() || h.len() > 64) {
+            return Err("breaker.hotkey is 1 to 64 characters".into());
+        }
+        Ok(())
+    }
+}
+
+/// The owner's breaker settings (the `default` scope), or none set.
+pub fn read_breaker_settings(conn: &rusqlite::Connection, owner: &str) -> rusqlite::Result<Option<BreakerSettings>> {
+    Ok(read_settings(conn, owner, "default")?.and_then(|s| s.breaker))
 }
 
 impl SafetySettings {
@@ -275,10 +328,14 @@ impl SafetySettings {
             redaction: self.redaction.or(base.redaction),
             redact: self.redact.or(base.redact),
             snapshot_before_risky: self.snapshot_before_risky.or(base.snapshot_before_risky),
+            breaker: self.breaker.or(base.breaker),
         }
     }
 
     fn validate(&self) -> Result<(), String> {
+        if let Some(b) = &self.breaker {
+            b.validate()?;
+        }
         if let Some(r) = &self.redaction {
             if !matches!(r.as_str(), "required" | "best_effort" | "off") {
                 return Err("redaction must be required, best_effort or off".into());
@@ -1894,6 +1951,9 @@ pub async fn put_safety(
         "default" => scope_key(None),
         other => return err(StatusCode::BAD_REQUEST, format!("scope must be computer or default, not {other}")),
     };
+    if body.settings.breaker.is_some() && scope != scope_key(None) {
+        return err(StatusCode::BAD_REQUEST, "breaker settings are owner-wide: save them with scope \"default\"");
+    }
     let (db, owner, settings) = (state.db.clone(), user.user_id.clone(), body.settings.clone());
     let saved = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
         let conn = db.connect()?;
@@ -1953,6 +2013,9 @@ pub async fn put_project_safety(
     }
     if let Err(m) = body.settings.validate() {
         return err(StatusCode::BAD_REQUEST, m);
+    }
+    if body.settings.breaker.is_some() {
+        return err(StatusCode::BAD_REQUEST, "breaker settings are owner-wide: save them on a computer with scope \"default\"");
     }
     let (db, owner, settings) = (state.db.clone(), user.user_id.clone(), body.settings.clone());
     let saved = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
