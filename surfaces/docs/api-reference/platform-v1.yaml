@@ -2958,9 +2958,14 @@ components:
       type: object
       additionalProperties: false
       description: How the agent's thread is shown. The request may also call it `agentView`.
+      deprecated: true
       properties:
-        view: { type: string, enum: [allternit, runtime, split] }
-        look: { type: string, enum: [terminal, desktop] }
+        view:
+          type: string
+          enum: [allternit, runtime, split]
+          deprecated: true
+          description: Kept for compatibility and ignored by current apps. A thread always shows the Allternit chat. A runtime shows as a live card in the chat (see Runtimes as MCP apps).
+        look: { type: string, enum: [terminal, desktop], deprecated: true }
     KnowledgeFile:
       type: object
       required: [id, object, agent_id, account_id, name, content_type, bytes, chunk_count, created_at]

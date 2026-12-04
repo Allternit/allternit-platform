@@ -1,98 +1,99 @@
 ---
-title: "Runtime views"
-description: "Watch a bot's work in the Allternit view, in the runtime's own view (its terminal or desktop look), or both side by side. Runtimes with a web app of their own can open it live on Desktop."
+title: "Runtimes as MCP apps"
+description: "Use Claude Code, Codex, Goose and the other runtimes inside any Allternit chat. Each runtime session is one live card that never ends, drawn the way the runtime draws itself. Available in the next release."
 ---
 
-Every runtime draws its work differently. Claude Code has its orange-bordered welcome box and `⏺` tool lines. Codex has its `>_` header and "Explored / Edited / Ran" steps. Goose has a desktop app with tool rows in a box. In Allternit you can watch any bot's session the way its runtime draws it, the Allternit way, or both at once.
+<Note>
+Available in the next release. Nothing on this page is live yet.
+</Note>
 
-This is the **View** part of [the agent model](/concepts/agent-model). It changes how a session is drawn, never what runs.
+A runtime is the program that does the work: Claude Code, Codex, Goose and more (see [Runtimes](/guides/runtimes)). In the next release, every runtime is also an **MCP app**. When you use one in a chat, Allternit shows it as a card in the conversation, drawn the way that runtime draws itself, so it reads as someone using their favorite coding runtime inside Allternit.
 
-## The three views
+The chat stays the Allternit chat. There is no full-screen runtime mode and no switch on Home.
 
-| View | What you see | Where |
-|---|---|---|
-| **Allternit** | Our chat: your request, each tool step as a checked line, the answer, and the provenance line ("Ran on Claude Code · 3 tool calls passed policy · saved to the record"). | Every surface |
-| **Runtime** | The same session in the runtime's own look: its banner, prompt glyph, step lines, input box and footer. | Every surface |
-| **Split** | Both, side by side. | Screens 900 px wide and over |
+## One live card per runtime session
 
-Switch with the **Runtime · Allternit · Split** control at the top of a bot's session. The choice is saved on the bot (`agentView.view`), so it opens the same way next time and on your other devices. Split is hidden on screens under 900 px wide, which covers phones and the PWA; a bot saved as Split opens in the Runtime view there.
+- Each runtime session has its own card. The card header reads, for example, "Claude Code · MCP App".
+- A card never ends. When the work stops it goes **idle**, and its input line reads "Pick up where you left off…". Send there and it continues.
+- Start or bring back a card with `@`. Type `@` in the composer, open the **Runtimes** tab and pick one. Runtimes you have set up come first; the rest show **Set up**.
+- `@`-ing a different runtime starts, or brings back, that runtime's card. Earlier cards stay in the chat, collapsed to one row, and you can open them again.
+- Only the newest card of a session runs live. An older one shows "Claude Code · continues below".
 
-<Frame caption="Split on Desktop: Claude Code's terminal look on the left, the Allternit view of the same run on the right.">
-  <img src="/images/runtimes/split-claude-code.jpg" alt="Split view of one Claude Code session: terminal look left, Allternit chat right" />
-</Frame>
+### The "To:" chip
 
-## How one session becomes every view
+After you pick a runtime, a **To: Claude Code ✕** chip sits in the composer. It stays until you clear it with the X: every message goes to that runtime. Clear it and messages go to the chat's own assistant again. Your message is a normal Allternit bubble; the reply is the card.
 
-```mermaid
-flowchart LR
-  RT["Runtime<br/>Claude Code, Codex, agy …"] --> AD["Adapter<br/>ACP · stream JSON · app server · text"]
-  AD --> EV["Allternit events<br/>request · tool step · answer"]
-  EV --> AV["Allternit view"]
-  EV --> RV["Runtime view"]
-  REG[("Registry entry<br/>look tokens")] --> RV
-  REG -. "liveUi" .-> LIVE["Live web app<br/>Desktop only"]
-  LIVE --> FRAME["MCP Apps frame<br/>ui://allternit/live-app"]
-```
+A runtime takes text only. While the chip is set, attach is turned off and the hint reads "Runtimes take text only. Clear To: to attach files".
 
-1. The [adapter](/build-on-allternit/add-a-runtime#adapter-kinds) turns what the runtime does into Allternit events: one request, each tool step, one answer.
-2. The Allternit view draws those events in our style.
-3. The Runtime view draws the **same events** with the runtime's **look tokens** from the registry: colors, banner lines, the prompt glyph, how a Read, Edit or Run step is written, the input box and the footer.
+### Bot threads
 
-Because the look is data in the registry, not code in one app, every renderer draws it the same way: the web renderer on Desktop, ai.allternit.com and the PWA, and the native `RuntimeLookView` on iPhone and Android.
+A bot that runs on a runtime other than Allternit uses the same runtime session in its thread, and the card appears with no `@`. Bot threads no longer have a separate full-screen Runtime view.
 
-## Terminal looks and desktop looks
+## The CLI look and the Desktop look
 
-Every runtime with a screen of its own has a **terminal look**: it copies the runtime's terminal (TUI) screen. Some also have a **desktop look** that copies their desktop app. Today OpenClaw, Goose and OpenHands have desktop looks, and they open in them by default. When a runtime has both, the Runtime view shows a **Terminal look · Desktop app look** switch, saved on the bot as `agentView.look`.
+By default the card draws the runtime's terminal: its banner, prompt glyph, step lines, input box and footer. The banner shows your real version, model, plan and folder, not sample text.
 
-<Frame caption="Goose in its desktop look: tool calls in one box, the answer under it, Goose's own input box.">
-  <img src="/images/runtimes/desktop-look-goose.jpg" alt="Goose desktop look showing developer__text_editor and developer__shell tool rows and the answer" />
-</Frame>
+Many runtimes also have a desktop app. For those, the card has a **Desktop look** button (and a **CLI look** button to go back). The choice is saved per card. The Desktop look shows the coding screen of the desktop app, drawn from public screenshots, not the whole app.
 
-A runtime with no screen of its own, such as an agent framework, uses the Allternit view only.
+The look is data in the runtime's catalog entry, so web, iPhone and Android draw the same thing. See [Runtimes API](/api/runtimes).
 
-### Checked against the real screen
+## Card states
 
-Each look is compared side by side with the runtime's real screen before it ships. Where the CLI was not installed to check, it is compared with the vendor's public screenshots. Runtimes with no checked reference yet use the default look in their brand color.
+| State | What you see |
+|---|---|
+| `connect` | The runtime is not ready. The card says why and has one button: **Install**, **Sign in**, **Connect computer** or **Open**. |
+| `starting` | The runtime is starting. |
+| `live` | A turn is running. **Stop** ends the turn, not the card. |
+| `idle` | Waiting. Always resumable. |
+| `failed` | The last turn failed; the reason is on the card. |
 
-<Frame caption="Codex: the real terminal (left) and Allternit's Runtime view of a session (right).">
-  <img src="/images/runtimes/compare-codex.jpg" alt="Side by side: real Codex terminal and Allternit's Codex Runtime view" />
-</Frame>
+**Connect** also covers runtimes that Allternit does not drive. Vendor bots such as Grok bot, Muse, Claude Duet, dots, Gemini Spark, Manus and Perplexity Computer are **launch-only**: the card opens their app or web page, or names the chat app they live in (Slack, Teams or WhatsApp), and shows a labelled **Preview** when there is a screenshot. Allternit does not run them.
 
-<Frame caption="Claude Code: the real terminal (left) and the Runtime view (right).">
-  <img src="/images/runtimes/compare-claude-code.jpg" alt="Side by side: real Claude Code terminal and Allternit's Claude Code Runtime view" />
-</Frame>
+If you have no reachable computer, the card shows **Connect computer**, which opens the Connect kit. Runtime cards need your computer for now.
 
-## On a phone
+Resume depends on the runtime. Claude Code, Codex, Qwen, OpenCode and Grok resume their own session. ACP runtimes resume when the agent supports loading a session. For the rest, a card still never ends, but picking it up starts a fresh session in the same card and says "Started a new session. This tool cannot resume the old one."
 
-The phone layout, the PWA, and the iPhone and Android apps show **Runtime · Allternit** (no Split). The look is drawn to fit the width, with the same tokens.
+## Code › Terminal: type "/"
 
-<Frame caption="Claude Code's Runtime view at phone width. Split is not offered.">
-  <img src="/images/runtimes/phone-view-claude-code.jpg" alt="Claude Code Runtime view on a 390 px wide phone screen with a Runtime and Allternit switch" width="300" />
-</Frame>
+In Code › Terminal, at a plain shell with no agent running, `/` lists your runtimes (set up first, then **Set up**). Picking one starts the real CLI in that terminal. The card and the terminal are the same session: **Open in terminal** on a card attaches the terminal, and what you type in one shows in the other. Close the terminal and the card stays, idle, with the last screen kept.
+
+While an agent already runs in the terminal, `/` goes to that agent, as it always has.
+
+In Gizzi Code the same tether is `/runtime open`, `/runtime sessions` and `/runtime stop`. See [`gizzi runtime`](/cli/runtime).
+
+## Catalog › Runtimes
+
+**Catalog › Runtimes** lists every runtime, with or without a look, and mixes the installed ones into **Installed**. A launch-only runtime is listed in the `connect` state. A detail page shows the sample look (labelled **Sample**), the Desktop look when there is one, and a **Connect** section. **Open** starts a new chat with that runtime's card.
+
+## Claude, ChatGPT and other MCP clients
+
+The same cards are served by the `mcp/runtimes` MCP server. See [MCP servers](/api/mcp-servers#runtimes-mcp-server).
+
+## On each surface
+
+<Tabs>
+  <Tab title="Desktop and web">
+    Cards in every chat, thread and project thread, the **Runtimes** tab in `@`, the **To:** chip, `/` in Code › Terminal, and Catalog › Runtimes. ai.allternit.com and the m.allternit.com app use the same build, sized for the phone layout.
+  </Tab>
+  <Tab title="iPhone">
+    The card host in transcripts, the `@` tab and **To:** chip (also on the bot project page), `/` on an empty line in a Code terminal, and **Apps › Runtimes**. No new tab in the rail.
+  </Tab>
+  <Tab title="Android">
+    The same as iPhone: card host, `@` tab and **To:** chip (chat, bot launch, project composers), `/` in the Code terminal, **Apps › Runtimes**.
+  </Tab>
+  <Tab title="Gizzi Code">
+    A card is drawn as a text block ("Claude Code · MCP App · idle", the last lines, keys to open or stop). `/runtime open <id>` runs the real CLI in the terminal.
+  </Tab>
+</Tabs>
 
 ## Live web apps
 
-Some runtimes ship a web app of their own. On Desktop, the Runtime view for these opens the **live app** itself, running on your computer, inside Allternit:
-
-| Runtime | App | Desktop | Web, PWA, phones |
-|---|---|---|---|
-| OpenCode | OpenCode web app (`opencode serve`) | Live app | Look, with a note to open it on your computer |
-| OpenClaw | OpenClaw Control UI (`openclaw gateway run`) | Live app. If your own Gateway already runs, Allternit uses it and never stops it. The Control UI asks for your Gateway token the first time. | Look, with the note |
-| Aider | Aider browser UI (`aider --browser`), experimental | Live app | Look, with the note |
-| OpenHands | OpenHands web app | Not started: it runs in Docker on a fixed port that can't be kept to your computer | Look |
-
-How it works:
-
-- The app runs on **your** computer, in the session's folder, and only answers on that computer. Nothing is hosted by Allternit.
-- It is shown through the same MCP Apps frame that hosts other app screens in chat, at `ui://allternit/live-app`, not as a plain web page.
-- If the app does not start within 20 seconds, or stops, the Runtime view goes back to the look and says why.
-- On the web, the PWA and phones, the app can't be reached yet, so you see the look with a line saying to open it on your computer.
-
-Developers: the start, status and stop routes are in [Runtimes API](/api/runtimes#a-runtimes-own-web-app).
+Some runtimes ship a web app of their own (OpenCode, OpenClaw, Aider; OpenHands runs in Docker and is not started). On Desktop, an expanded card offers **Open live app**, which shows that app, running on your computer, inside the same MCP Apps frame (`ui://allternit/live-app`). Developers: the start, status and stop routes are in [Runtimes API](/api/runtimes#a-runtimes-own-web-app).
 
 ## Related
 
-- [The agent model](/concepts/agent-model)
+- [Runtime sessions API](/api/runtime-sessions)
 - [Runtimes](/guides/runtimes)
-- [Agent card](/guides/agent-card)
+- [MCP Apps integration status](/guides/mcp-apps-status)
 - [Add a runtime](/build-on-allternit/add-a-runtime)
+- [The agent model](/concepts/agent-model)
