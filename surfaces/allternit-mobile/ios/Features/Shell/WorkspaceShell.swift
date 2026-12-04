@@ -56,8 +56,14 @@ struct MainWorkspaceView: View {
     private func openAgentsWallDemoIfRequested() {
         #if DEBUG
         guard launchArgumentEnabled("AgentsWallDemo") else { return }
-        modeStore.selectBarItem(.aci)
-        ACINavStore.shared.open(.computers)
+        // Later too: the shell restores its own mode after first appear and would undo a single early pick.
+        Task { @MainActor in
+            for delay in [0.0, 1.5, 3.5] {
+                try? await Task.sleep(for: .seconds(delay))
+                modeStore.selectBarItem(.aci)
+                ACINavStore.shared.open(.computers)
+            }
+        }
         #endif
     }
 
