@@ -106,6 +106,8 @@ thiserror = "1"
 rand = "0.8"
 anyhow = "1"
 dirs = "5"
+# Shell IA B2: mDNS browse for SSH hosts on the local network (`/computers/discover`).
+mdns-sd = "0.22"
 include_dir = "0.7"
 # v10 requires an explicit crypto-provider feature; aws_lc_rs matches the
 # provider `auth`'s RS256 path already uses process-wide.
