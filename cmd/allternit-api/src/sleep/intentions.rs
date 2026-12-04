@@ -24,7 +24,13 @@
 //! fired rows once and marks them `done`, so the runtime preloads each
 //! reminder on its next request and never twice.
 //!
-//! With the stage off nothing is captured, fired or delivered.
+//! **Due event.** A time row that comes due also raises `intention.due` on the
+//! owner ledger ([`emit_due`]), once per row (idempotency key
+//! `intention.due:<id>`), so a watch or push can react without a user turn and
+//! without a model call. [`sweep_due`] runs from the sleep worker's poll; the
+//! row stays `open` until a turn fires it, so no extra state is stored.
+//!
+//! With the stage off nothing is captured, fired, delivered or emitted.
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use rusqlite::{params, Connection};
@@ -299,6 +305,7 @@ pub fn on_turn(conn: &Connection, user: &str, observation_id: &str, text: &str, 
 pub fn fire(conn: &Connection, user: &str, text: &str, now: DateTime<Utc>) -> rusqlite::Result<usize> {
     let now_s = fmt_ts(now);
     expire(conn, user, now)?;
+    emit_due(conn, user, now)?;
     let mut fired = conn.execute(
         "UPDATE memory_intentions SET state = 'fired', fired_at = ?2
          WHERE user_id = ?1 AND state = 'open' AND cue_kind = 'time' AND due_at IS NOT NULL AND due_at <= ?2",
@@ -314,6 +321,45 @@ pub fn fire(conn: &Connection, user: &str, text: &str, now: DateTime<Utc>) -> ru
         }
     }
     Ok(fired)
+}
+
+/// Raise `intention.due` for each open time row of `user` whose `due_at` has
+/// passed. The ledger key makes it once per row however often this runs; the
+/// row's state is untouched. Returns how many events were newly written.
+pub fn emit_due(conn: &Connection, user: &str, now: DateTime<Utc>) -> rusqlite::Result<usize> {
+    let mut stmt = conn.prepare(
+        "SELECT id, content, due_at FROM memory_intentions
+         WHERE user_id = ?1 AND state = 'open' AND cue_kind = 'time' AND due_at IS NOT NULL AND due_at <= ?2
+           AND (expires_at IS NULL OR expires_at >= ?2)",
+    )?;
+    let rows = stmt
+        .query_map(params![user, fmt_ts(now)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut n = 0;
+    for (id, content, due_at) in rows {
+        let payload = json!({ "intentionId": id, "title": content, "dueAt": due_at });
+        if crate::runtime_events::record_user_event(conn, user, "intention.due", None, &payload, Some(&format!("intention.due:{id}")))? {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// [`emit_due`] for every user with a due open time row and the stage on.
+/// Called from the sleep worker's poll; never creates a turn.
+pub fn sweep_due(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<usize> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT user_id FROM memory_intentions
+         WHERE state = 'open' AND cue_kind = 'time' AND due_at IS NOT NULL AND due_at <= ?1",
+    )?;
+    let users = stmt.query_map(params![fmt_ts(now)], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut n = 0;
+    for user in users {
+        if config::load(conn, &user)?.stage_on(Stage::Intentions) {
+            n += emit_due(conn, &user, now)?;
+        }
+    }
+    Ok(n)
 }
 
 /// Open rows past `expires_at` become `expired`.
@@ -499,5 +545,50 @@ mod tests {
         assert!(parse("I will remind myself later", t0()).is_none());
         let p = parse("remind me to send the deck when I mention Acme", t0()).unwrap();
         assert_eq!((p.cue.as_str(), p.content.as_str()), ("acme", "send the deck"));
+    }
+
+    fn due_events(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM runtime_user_events WHERE user_id = 'u1' AND event_type = 'intention.due'", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_time_intention_raises_intention_due_once_with_no_turn() {
+        let db = db();
+        set(&db, true);
+        let conn = db.connect().unwrap();
+        turn(&conn, "remind me tomorrow at 9 to call the bank", t0());
+        let turns = |c: &Connection| -> i64 { c.query_row("SELECT COUNT(*) FROM memory_observations", [], |r| r.get(0)).unwrap() };
+        let before = turns(&conn);
+        let early = parse_ts("2026-01-02 08:59:00").unwrap();
+        assert_eq!(sweep_due(&conn, early).unwrap(), 0);
+        assert_eq!(due_events(&conn), 0);
+        let due = parse_ts("2026-01-02 09:01:00").unwrap();
+        assert_eq!(sweep_due(&conn, due).unwrap(), 1);
+        assert_eq!(due_events(&conn), 1);
+        // A second check, and a later one, add nothing.
+        assert_eq!(sweep_due(&conn, due).unwrap(), 0);
+        assert_eq!(sweep_due(&conn, due + Duration::hours(1)).unwrap(), 0);
+        assert_eq!(due_events(&conn), 1);
+        // No turn was created and the row waits for its first turn.
+        assert_eq!(turns(&conn), before);
+        assert_eq!(state_of(&conn), "open");
+        // The turn that fires it does not raise a second event.
+        turn(&conn, "hello", due + Duration::hours(2));
+        assert_eq!(state_of(&conn), "fired");
+        assert_eq!(due_events(&conn), 1);
+    }
+
+    #[test]
+    fn intention_due_needs_the_stage_on_and_skips_event_cues() {
+        let db = db();
+        set(&db, true);
+        let conn = db.connect().unwrap();
+        turn(&conn, "remind me when I mention Acme, to ask about the renewal", t0());
+        turn(&conn, "remind me tomorrow at 9 to call the bank", t0());
+        let due = parse_ts("2026-01-02 09:01:00").unwrap();
+        set(&db, false);
+        assert_eq!(sweep_due(&conn, due).unwrap(), 0);
+        set(&db, true);
+        assert_eq!(sweep_due(&conn, due).unwrap(), 1, "only the time row");
     }
 }
