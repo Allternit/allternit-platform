@@ -54,14 +54,14 @@ final class McpEventsStore: ObservableObject {
     }
 
     /// Brand names for connector ids; anything else gets its first letter capitalized.
-    private static let brandNames: [String: String] = [
+    nonisolated private static let brandNames: [String: String] = [
         "github": "GitHub", "gitlab": "GitLab", "linear": "Linear", "stripe": "Stripe", "slack": "Slack",
         "gmail": "Gmail", "google_calendar": "Google Calendar", "gcal": "Google Calendar",
         "google_drive": "Google Drive", "hubspot": "HubSpot", "notion": "Notion", "jira": "Jira",
         "figma": "Figma", "sentry": "Sentry",
     ]
 
-    static func label(_ id: String) -> String {
+    nonisolated static func label(_ id: String) -> String {
         let key = id.lowercased()
         if key.hasPrefix("allternit") { return "Allternit" }
         if let brand = brandNames[key] { return brand }
@@ -123,7 +123,7 @@ struct McpEventsListView: View {
     static let templatesDocs = URL(string: "https://docs.allternit.com/guides/event-templates")!
 
     private func botName(_ id: String?) -> String {
-        hub.agents.first { $0.id == id }?.botDisplayName ?? "A bot"
+        hub.agents.first { $0.id == id }?.botDisplayName ?? "a bot"
     }
 
     var body: some View {
@@ -496,12 +496,14 @@ struct McpEventsListFixtureView: View {
 
 struct McpAutomationEventsFixtureView: View {
     var body: some View {
-        VStack(spacing: 0) {
+        NavigationStack { VStack(spacing: 0) {
             Picker("View", selection: .constant(2)) {
                 Text("Routines").tag(0); Text("Goals").tag(1); Text("Events").tag(2)
             }.pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 8)
             McpAutomationEventsList(preview: McpEventsFixtures.overview)
         }.background(Color("BgPrimary"))
+        // Rows are NavigationLinks; outside a stack they draw disabled (grey), so render inside one like the app does.
+        .toolbar(.hidden, for: .navigationBar) }
     }
 }
 
