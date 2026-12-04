@@ -1,4 +1,4 @@
--- V318: durable MCP watches (MCP Events contract C4, src/mcp_watch_store.rs).
+-- V320: durable MCP watches (MCP Events contract C4, src/mcp_watch_store.rs).
 --
 -- The in-memory watch map in src/mcp_events_client.rs stays the live view;
 -- this table is the copy that survives a restart. `state` is active, paused,

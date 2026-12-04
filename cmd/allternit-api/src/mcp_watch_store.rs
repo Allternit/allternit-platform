@@ -1,5 +1,5 @@
 //! Durable copy of MCP watches (MCP Events contract C4, table `mcp_watches`,
-//! migration V318).
+//! migration V320).
 //!
 //! The live view of a watch is the in-memory map in
 //! [`crate::mcp_events_client`]; this table is what survives a restart. A row
