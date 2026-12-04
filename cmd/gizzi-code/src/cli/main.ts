@@ -317,6 +317,14 @@ function isLongLivedCommand(argv: { _: (string | number)[]; print?: boolean }): 
 
 let parsedArgv: { _: (string | number)[]; print?: boolean } | undefined
 try {
+  // One plain line, once, after sign-in, before the interactive TUI starts.
+  if (process.stderr.isTTY && (process.argv.length <= 2 || process.argv[2] === "run")) {
+    try {
+      const { Usage } = await import("@/runtime/services/usage/usage")
+      const line = await Usage.firstRunNotice()
+      if (line) process.stderr.write(line + "\n")
+    } catch {}
+  }
   parsedArgv = await cli.parse()
 } catch (e) {
   let data: Record<string, any> = {}

@@ -1630,6 +1630,16 @@ export namespace Config {
             .describe("Share of the usable window that triggers a handoff (default: 0.7)"),
         })
         .optional(),
+      usage: z
+        .object({
+          share: z
+            .boolean()
+            .optional()
+            .describe(
+              "Share which Gizzi commands you use (names only, never arguments or content) with Allternit when signed in to Allternit Cloud. Set false to turn off (also: GIZZI_NO_USAGE=1). Default: true.",
+            ),
+        })
+        .optional(),
       experimental: z
         .object({
           disable_paste_summary: z.boolean().optional(),
