@@ -358,6 +358,7 @@ pub mod official_mcp;
 pub mod mcp_agents;
 pub mod mcp_vendor_bots;
 pub mod mcp_vendor_cards;
+pub mod mcp_runtimes;
 pub mod vendor_local_connector;
 pub mod twin_persona;
 pub mod vendor_tickets;
@@ -442,6 +443,9 @@ pub mod provider_routes;
 pub mod cli_catalog;
 pub mod picker_catalog;
 pub mod runtime_live;
+pub mod runtime_session_gateway;
+pub mod runtime_session_items;
+pub mod runtime_sessions;
 pub mod model_thinking;
 pub mod cli_tools;
 /// The `allternit-brain-runner` program (runs in a person's runner box).
