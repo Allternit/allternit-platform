@@ -2,9 +2,11 @@
  * "Needs you" prompts for agent browser runs, through gizzi's one permission
  * prompt (ctx.ask), never a second prompt system.
  *
- * Three things can hold or refuse a toolset call until a person answers:
+ * Four things can hold or refuse a toolset call until a person answers:
  * - a credential approval (409/403 `kind: "credential"`): handled in index.ts
  *   with `credentialAsk` below; Approve / Allow for this run / Deny;
+ * - a grouped approval for a turn's sibling calls (preflight, plan D8):
+ *   `batchAsk` below; Approve N / For this task (only when offered) / Deny;
  * - `request_human` (`computer.human_requested`, and the masked box
  *   `computer.secret_requested`): Continue or Stop; the secret is typed into a
  *   masked field and goes straight to POST /computers/:id/secret;
@@ -21,9 +23,10 @@
  * and is never logged, put in metadata, or sent to the model.
  */
 import { Log } from "@/shared/util/log"
+import { Bus } from "@/shared/bus"
 import { PermissionNext } from "@/runtime/tools/guard/permission/next"
 import type { Tool } from "@/runtime/tools/builtins/tool"
-import type { ComputerEvent, ExecutorClient } from "./executor-client"
+import type { ApprovalCard, ComputerEvent, ExecutorClient } from "./executor-client"
 
 const log = Log.create({ service: "computer-needs-you" })
 
@@ -98,12 +101,101 @@ export async function credentialAsk(
   }
 }
 
+/** The most item labels written into a grouped prompt's text; the rest are counted. */
+const BATCH_LIST_MAX = 20
+
+/** The grouped prompt's text: the server's title, then its item labels as plain text. */
+export function batchSummary(card: ApprovalCard, count: number): string {
+  const title = (card.title || card.message || `Approve ${count} computer actions?`).trim()
+  const labels = (card.items ?? []).map((i) => String(i.label ?? "").trim()).filter(Boolean)
+  const shown = labels.slice(0, BATCH_LIST_MAX).map((l, n) => `${n + 1}. ${l}`)
+  if (labels.length > BATCH_LIST_MAX) shown.push(`and ${labels.length - BATCH_LIST_MAX} more`)
+  return shown.length ? `${title}\n${shown.join("\n")}` : title
+}
+
+/**
+ * One prompt for a turn's grouped calls (preflight `approval`). The title and
+ * labels are server text (masked, read from the screen), shown as plain text,
+ * never model text. Approve N = once, For this task = task (only when the card
+ * offers it), Deny = posts /deny and rethrows, so every listed call is refused.
+ * Nobody to ask rethrows too (the approval stays pending for the app).
+ * `permission` / `patterns` are the ones a single call of these members uses,
+ * so the person's permission rules apply to the group exactly as to one call.
+ * That class is not an ALT_REPLY class, so the second button arrives as the
+ * permission reply "task" (read from permission.replied for this ask), not as
+ * ReplyData.alt.
+ */
+export async function batchAsk(
+  card: ApprovalCard & { approval_id: string },
+  info: { permission: string; patterns: string[]; count: number; toolset: string; computer: string },
+  ctx: AskCtx,
+  executor: ExecutorClient,
+): Promise<{ scope: "once" | "task" }> {
+  const offered = card.task_grant_offered === true
+  const options: ButtonOption[] = [
+    { reply: "once", label: `Approve ${info.count}` },
+    ...(offered ? [{ reply: "task" as const, label: "For this task" }] : []),
+    { reply: "reject", label: "Deny" },
+  ]
+  // Which reply this ask got: permission.asked names its request (by approval
+  // id), permission.replied carries "once" / "task".
+  let requestID: string | undefined
+  let reply: string | undefined
+  const offs: Array<() => void> = []
+  try {
+    offs.push(
+      Bus.subscribe(PermissionNext.Event.Asked, (e) => {
+        if (e.properties.sessionID === ctx.sessionID && e.properties.metadata?.approval_id === card.approval_id) requestID = e.properties.id
+      }),
+      Bus.subscribe(PermissionNext.Event.Replied, (e) => {
+        if (requestID && e.properties.requestID === requestID) reply = e.properties.reply
+      }),
+    )
+  } catch {
+    // No instance (a bare test call): only ReplyData.alt can say "task".
+  }
+  try {
+    const data = (await ctx.ask({
+      permission: info.permission,
+      patterns: info.patterns,
+      always: [],
+      metadata: {
+        summary: batchSummary(card, info.count),
+        kind: "batch",
+        title: card.title ?? card.message ?? "",
+        items: (card.items ?? []).map((i) => String(i.label ?? "")),
+        count: info.count,
+        approval_id: card.approval_id,
+        action_class: card.action_class ?? null,
+        task_grant_offered: offered,
+        options,
+        toolset: info.toolset,
+        computer: info.computer,
+      },
+    })) as PermissionNext.ReplyData | undefined
+    return { scope: offered && (data?.alt || reply === "task") ? "task" : "once" }
+  } catch (err) {
+    // The person's own Deny: tell the executor so the listed calls are refused and audited.
+    if (
+      (err instanceof PermissionNext.RejectedError && !(err instanceof PermissionNext.UnattendedError)) ||
+      err instanceof PermissionNext.CorrectedError
+    ) {
+      await executor.deny?.(card.approval_id, ctx.abort).catch(() => false)
+    }
+    throw err
+  } finally {
+    for (const off of offs) off()
+  }
+}
+
 /** A call in flight that the watcher can route an event to. */
 export interface Listener {
   ctx: AskCtx
   executor: ExecutorClient
   /** Who is driving, for "<bot> needs you". */
   botName: string
+  /** The run the call belongs to (events name it); defaults to the session id. */
+  runId?: string
   /** Ends the waiting call with this error (the person chose Stop). */
   stop(err: Error): void
   /** The person chose "Re-run on my Mac" for this run: where, and the held run's id. */
@@ -137,10 +229,13 @@ export function watchNeedsYou(computerId: string, listener: Listener): () => voi
   if (w.linger) clearTimeout(w.linger)
   w.linger = undefined
   w.inflight++
-  w.listeners.set(listener.ctx.sessionID, listener)
+  // Events name the run, which is the session id only for its first run
+  // (index.ts starts `<session>:r<n>` after a stop, `<session>:rerun:<id>` after a block).
+  const key = listener.runId ?? listener.ctx.sessionID
+  w.listeners.set(key, listener)
   const watch = w
   return () => {
-    if (watch.listeners.get(listener.ctx.sessionID) === listener) watch.listeners.delete(listener.ctx.sessionID)
+    if (watch.listeners.get(key) === listener) watch.listeners.delete(key)
     if (--watch.inflight > 0) return
     watch.linger = setTimeout(() => {
       watch.abort.abort()
