@@ -1,0 +1,747 @@
+{
+  "_about": "dots (OpenAI), runtime id `dots`, skin id `chatgpt-dots`. Eoj's account is in Safari, so the primary session uses the Safari lane (window capture). Selectors: CONTRACT appendix A.",
+  "session": {
+    "id": "rs_dots01",
+    "runtimeId": "dots",
+    "name": "dots",
+    "host": {
+      "sessionId": "ses_host_1",
+      "kind": "chat"
+    },
+    "sessionId": "ses_child_ts01",
+    "state": "needs_approval",
+    "connect": null,
+    "driver": "gateway",
+    "terminalId": null,
+    "resumable": false,
+    "resume": "none",
+    "vendorSessionId": null,
+    "look": "desktop",
+    "looks": [
+      "desktop",
+      "window"
+    ],
+    "avatar": {
+      "choice": "official",
+      "badge": false
+    },
+    "banner": {
+      "version": "",
+      "model": "",
+      "plan": "Your account",
+      "cwd": "~"
+    },
+    "gateway": {
+      "pack": "openai",
+      "profileId": "openai-browser",
+      "adapterId": "chatgpt-dots",
+      "accountBindingId": "pab_dots01",
+      "vendorBotId": "bot_dot",
+      "threadId": "thr_dots01",
+      "externalAgentId": "chatgpt-dots:dot",
+      "agentName": "Dot",
+      "host": {
+        "kind": "this_device",
+        "runtimeId": null,
+        "online": true
+      },
+      "lane": {
+        "browser": "safari",
+        "offscreen": true,
+        "profile": null
+      },
+      "guarantee": "best_effort",
+      "verified": "2026-12-04",
+      "sources": [
+        "lane"
+      ]
+    },
+    "window": {
+      "kind": "capture",
+      "available": true,
+      "reason": null,
+      "input": {
+        "supported": true,
+        "via": "apple_events",
+        "best_effort": true
+      }
+    },
+    "pause": null,
+    "block": null,
+    "seq": 8,
+    "anchorSeq": 2,
+    "createdAt": "2026-12-04T14:40:00Z",
+    "lastActiveAt": "2026-12-04T15:10:00Z"
+  },
+  "runtime": {
+    "id": "dots",
+    "name": "dots",
+    "vendor": "OpenAI",
+    "category": "personal",
+    "tool": null,
+    "more": false,
+    "adapter": {
+      "kind": "gateway"
+    },
+    "gateway": {
+      "pack": "openai",
+      "agentNoun": "dot",
+      "agents": "many",
+      "consumesMcp": "unverified",
+      "mcp": {
+        "setup": "developer_mode",
+        "status": "unverified",
+        "note": "A dot sees ChatGPT's built-in apps. A custom connector is unconfirmed (live gate 12-04)."
+      },
+      "profiles": [
+        {
+          "id": "openai-browser",
+          "adapterId": "chatgpt-dots",
+          "authType": "browser_session",
+          "hosts": [
+            "this_device",
+            "cloud_computer"
+          ],
+          "browsers": [
+            "chrome_profile",
+            "safari"
+          ],
+          "window": "cdp",
+          "windowSafari": "capture",
+          "input": true,
+          "guarantee": "best_effort",
+          "verified": "2026-12-04"
+        }
+      ]
+    },
+    "connect": {
+      "kind": "gateway",
+      "launch": {
+        "web": "https://chatgpt.com/dots"
+      },
+      "note": "Talks to dots through your own signed-in account. Open it in the vendor app any time."
+    },
+    "desktopApp": {
+      "has": true,
+      "name": "dots",
+      "source": "https://chatgpt.com/dots",
+      "checked": "2026-12-04"
+    },
+    "look": {
+      "default": "desktop",
+      "desktop": {
+        "kind": "app",
+        "bg": "#1c1c1e",
+        "fg": "#ececec",
+        "mu": "#8e8e93",
+        "ac": "#10a37f",
+        "ac2": "#10a37f",
+        "radius": 12,
+        "userStyle": "bubble",
+        "input": "round",
+        "light": {
+          "bg": "#f4f4f4",
+          "fg": "#1d1d1b",
+          "mu": "#6e6e73",
+          "ac": "#0d0d0d",
+          "ac2": "#0d0d0d",
+          "ok": "#1a7f37",
+          "err": "#cf222e"
+        },
+        "skin": {
+          "header": "stack",
+          "composerLeft": "+",
+          "composerRight": [
+            "mic"
+          ],
+          "send": "↑",
+          "placeholder": "Send a message",
+          "vars": {
+            "--dot": "#b8d648",
+            "--dot-fg": "#1a1a1a",
+            "--ac": "#6f8a14",
+            "--ac2": "#6f8a14"
+          },
+          "id": "chatgpt-dots"
+        }
+      },
+      "avatar": {
+        "default": "official",
+        "options": [
+          "official",
+          "fighter",
+          "Bot Mode look: Dot"
+        ],
+        "official": {
+          "icon": "chatgpt-dots"
+        }
+      },
+      "sample": {
+        "version": "1.0",
+        "model": "OpenAI",
+        "plan": "Your account",
+        "cwd": "~"
+      }
+    },
+    "words": {
+      "status": {
+        "idle": "Ready",
+        "working": "Working",
+        "needs_approval": "Ask first",
+        "rate_limited": "Usage limit reached",
+        "signed_out": "Log in",
+        "paused": "Paused",
+        "blocked": "Needs you",
+        "consent": "Not allowed yet",
+        "app_open": "App is open",
+        "hand_off": "Hand off"
+      },
+      "approval": {
+        "title": "Ask first",
+        "allow": "Allow once",
+        "always": "Always allow",
+        "deny": "Deny",
+        "approve": "Approve"
+      },
+      "askFirst": "Ask first",
+      "handoff": {
+        "title": "Do this in dots",
+        "open": "Open dots"
+      },
+      "tasks": {
+        "progress": "In progress",
+        "scheduled": "Scheduled",
+        "done": "Completed"
+      },
+      "routine": "Routine"
+    },
+    "approvalStyle": "askfirst",
+    "installCommand": null
+  },
+  "events": {
+    "seq": 8,
+    "state": "needs_approval",
+    "driver": "gateway",
+    "terminalId": null,
+    "items": [
+      {
+        "seq": 1,
+        "kind": "user",
+        "text": "Book dinner for 4 on Friday near the office."
+      },
+      {
+        "seq": 2,
+        "kind": "step",
+        "tool": "Search",
+        "arg": "tables near 55401",
+        "result": "6 places",
+        "status": "done",
+        "source": "lane"
+      },
+      {
+        "seq": 3,
+        "kind": "step",
+        "tool": "Check",
+        "arg": "calendar",
+        "result": "Fri 7:30 pm free",
+        "status": "done",
+        "source": "lane"
+      },
+      {
+        "seq": 4,
+        "kind": "text",
+        "id": "gw-d1",
+        "text": "Spoon & Stable has a table for 4 at 7:30 pm. It is 6 minutes from the office.",
+        "final": true,
+        "source": "lane",
+        "guarantee": "best_effort",
+        "untrusted": true,
+        "via": null
+      },
+      {
+        "seq": 5,
+        "kind": "task",
+        "taskId": "tk_d1",
+        "title": "Confirm the table by email",
+        "status": "scheduled",
+        "when": "Thu 9:00",
+        "progress": null,
+        "routine": false,
+        "schedule": null,
+        "needs_approval": false
+      },
+      {
+        "seq": 6,
+        "kind": "approval",
+        "approvalId": "ap_d1",
+        "authority": "vendor",
+        "variant": "askfirst",
+        "title": "Ask first",
+        "detail": "Uses your saved card as the hold. No charge today.",
+        "what": "Reserve Spoon & Stable, Fri 7:30 pm, 4 guests",
+        "options": [
+          {
+            "id": "allow_once",
+            "label": "Allow once",
+            "kind": "approve"
+          },
+          {
+            "id": "allow_always",
+            "label": "Always allow",
+            "kind": "approve_always"
+          },
+          {
+            "id": "deny",
+            "label": "Deny",
+            "kind": "deny"
+          }
+        ],
+        "action": null,
+        "status": "approved",
+        "by": "you",
+        "source": "lane",
+        "guarantee": "best_effort",
+        "untrusted": true
+      },
+      {
+        "seq": 7,
+        "kind": "notice",
+        "level": "info",
+        "code": "lane_fallback",
+        "text": "Safari lane: reading the reply from the page. Add Allternit to your dot for structured steps.",
+        "retryAt": null,
+        "action": null
+      },
+      {
+        "seq": 8,
+        "kind": "approval",
+        "approvalId": "ap_d2",
+        "authority": "vendor",
+        "variant": "handoff",
+        "title": "Do this in dots",
+        "detail": "A payment step needs you in the dots app.",
+        "what": "Add your card to finish the booking",
+        "options": [],
+        "action": {
+          "kind": "open_app",
+          "label": "Open dots",
+          "url": "https://chatgpt.com/dots"
+        },
+        "status": "pending",
+        "by": null,
+        "source": "lane",
+        "guarantee": "best_effort",
+        "untrusted": true
+      }
+    ],
+    "screen": null,
+    "connect": null,
+    "pause": null,
+    "block": null,
+    "window": {
+      "available": true,
+      "rev": 9
+    }
+  },
+  "window": {
+    "rev": 9,
+    "mime": "image/jpeg",
+    "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCADIAUADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDlKKK9eoA8hor16igDyGivXqKAPIaK9eooA8hor16igDyGivXqKAPIaK9eooA8hor16igDyGivXqKAPIaK9eooA8hor16igDyGivXqKAPIaK9eooA8hor16igDyGivXqKAPIaK9eooA8hor16igDyGivXqKAPIaK9eooA8hor16vIaACvXq8hr16gAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAryGvXq8hoAK9eryGrn9raj/z/wB1/wB/m/xoA9Sory3+1tR/5/7r/v8AN/jR/a2o/wDP/df9/m/xoA9Sory3+1tR/wCf+6/7/N/jR/a2o/8AP/df9/m/xoA9Sory3+1tR/5/7r/v83+NH9raj/z/AN1/3+b/ABoA9Sory3+1tR/5/wC6/wC/zf40f2tqP/P/AHX/AH+b/GgD1KivLf7W1H/n/uv+/wA3+NH9raj/AM/91/3+b/GgD1KivLf7W1H/AJ/7r/v83+NH9raj/wA/91/3+b/GgD1KivLf7W1H/n/uv+/zf40f2tqP/P8A3X/f5v8AGgD1KivLf7W1H/n/ALr/AL/N/jR/a2o/8/8Adf8Af5v8aAPUqK8t/tbUf+f+6/7/ADf40f2tqP8Az/3X/f5v8aAPUqK8t/tbUf8An/uv+/zf40f2tqP/AD/3X/f5v8aAPUqK8t/tbUf+f+6/7/N/jR/a2o/8/wDdf9/m/wAaAPUqK8t/tbUf+f8Auv8Av83+NH9raj/z/wB1/wB/m/xoA9Sory3+1tR/5/7r/v8AN/jR/a2o/wDP/df9/m/xoA9Sory3+1tR/wCf+6/7/N/jR/a2o/8AP/df9/m/xoA9Sory3+1tR/5/7r/v83+NH9raj/z/AN1/3+b/ABoA9Sory3+1tR/5/wC6/wC/zf40f2tqP/P/AHX/AH+b/GgD1KivLf7W1H/n/uv+/wA3+NH9raj/AM/91/3+b/GgD1KivLf7W1H/AJ/7r/v83+NH9raj/wA/91/3+b/GgD1KvIauf2tqP/P/AHX/AH+b/GqdABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAf//Z",
+    "width": 1280,
+    "height": 800,
+    "at": "2026-12-04T15:10:00Z",
+    "input": {
+      "supported": true,
+      "via": "apple_events",
+      "scale": 1
+    },
+    "_note": "fixture frame is a 320x200 stand-in; real frames are up to 1280 wide, JPEG quality 60"
+  },
+  "stateExamples": {
+    "connect_not_signed_in": {
+      "id": "rs_dots02",
+      "runtimeId": "dots",
+      "name": "dots",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ts02",
+      "state": "connect",
+      "connect": {
+        "reason": "not_signed_in",
+        "message": "Sign in to ChatGPT in Safari to use your dot.",
+        "action": {
+          "kind": "sign_in"
+        },
+        "launch": {
+          "web": "https://chatgpt.com/dots"
+        }
+      },
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "openai",
+        "profileId": "openai-browser",
+        "adapterId": "chatgpt-dots",
+        "accountBindingId": "pab_dots01",
+        "vendorBotId": "bot_dot",
+        "threadId": "thr_dots01",
+        "externalAgentId": "chatgpt-dots:dot",
+        "agentName": "Dot",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "safari",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": "2026-12-04",
+        "sources": [
+          "lane"
+        ]
+      },
+      "window": {
+        "kind": "capture",
+        "available": false,
+        "reason": "not_signed_in",
+        "input": {
+          "supported": true,
+          "via": "apple_events"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "connect_no_plan": {
+      "id": "rs_dots03",
+      "runtimeId": "dots",
+      "name": "dots",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ts03",
+      "state": "connect",
+      "connect": {
+        "reason": "no_plan",
+        "message": "dots is not on this ChatGPT plan yet.",
+        "action": {
+          "kind": "none",
+          "url": "https://openai.com/index/introducing-dots/"
+        }
+      },
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "openai",
+        "profileId": "openai-browser",
+        "adapterId": "chatgpt-dots",
+        "accountBindingId": "pab_dots01",
+        "vendorBotId": "bot_dot",
+        "threadId": "thr_dots01",
+        "externalAgentId": "chatgpt-dots:dot",
+        "agentName": "Dot",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "safari",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": "2026-12-04",
+        "sources": [
+          "lane"
+        ]
+      },
+      "window": {
+        "kind": "none",
+        "available": false,
+        "reason": "no_plan",
+        "input": {
+          "supported": false,
+          "via": "none"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "live_chrome_profile_lane": {
+      "id": "rs_dots04",
+      "runtimeId": "dots",
+      "name": "dots",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ts04",
+      "state": "live",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop",
+        "window"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "openai",
+        "profileId": "openai-browser",
+        "adapterId": "chatgpt-dots",
+        "accountBindingId": "pab_dots01",
+        "vendorBotId": "bot_dot",
+        "threadId": "thr_dots01",
+        "externalAgentId": "chatgpt-dots:dot",
+        "agentName": "Dot",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": "chatgpt-dots"
+        },
+        "guarantee": "best_effort",
+        "verified": "2026-12-04",
+        "sources": [
+          "lane"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": true,
+        "reason": null,
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 5,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "blocked_lane_blocked": {
+      "id": "rs_dots05",
+      "runtimeId": "dots",
+      "name": "dots",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ts05",
+      "state": "blocked",
+      "connect": null,
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "openai",
+        "profileId": "openai-browser",
+        "adapterId": "chatgpt-dots",
+        "accountBindingId": "pab_dots01",
+        "vendorBotId": "bot_dot",
+        "threadId": "thr_dots01",
+        "externalAgentId": "chatgpt-dots:dot",
+        "agentName": "Dot",
+        "host": {
+          "kind": "this_device",
+          "runtimeId": null,
+          "online": true
+        },
+        "lane": {
+          "browser": "safari",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": "2026-12-04",
+        "sources": [
+          "lane"
+        ]
+      },
+      "window": {
+        "kind": "capture",
+        "available": false,
+        "reason": "blocked",
+        "input": {
+          "supported": true,
+          "via": "apple_events"
+        }
+      },
+      "pause": null,
+      "block": {
+        "reason": "lane_blocked",
+        "message": "ChatGPT asked for a check. Finish it in the browser, then try again.",
+        "action": {
+          "kind": "launch",
+          "url": "https://chatgpt.com/dots"
+        }
+      },
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    },
+    "host_offline_cloud": {
+      "id": "rs_dots06",
+      "runtimeId": "dots",
+      "name": "dots",
+      "host": {
+        "sessionId": "ses_host_1",
+        "kind": "chat"
+      },
+      "sessionId": "ses_child_ts06",
+      "state": "connect",
+      "connect": {
+        "reason": "host_offline",
+        "message": "Your cloud computer is offline.",
+        "action": {
+          "kind": "connect_computer"
+        }
+      },
+      "driver": "gateway",
+      "terminalId": null,
+      "resumable": false,
+      "resume": "none",
+      "vendorSessionId": null,
+      "look": "desktop",
+      "looks": [
+        "desktop"
+      ],
+      "avatar": {
+        "choice": "official",
+        "badge": false
+      },
+      "banner": {
+        "version": "",
+        "model": "",
+        "plan": "Your account",
+        "cwd": "~"
+      },
+      "gateway": {
+        "pack": "openai",
+        "profileId": "openai-browser",
+        "adapterId": "chatgpt-dots",
+        "accountBindingId": "pab_dots01",
+        "vendorBotId": "bot_dot",
+        "threadId": "thr_dots01",
+        "externalAgentId": "chatgpt-dots:dot",
+        "agentName": "Dot",
+        "host": {
+          "kind": "cloud_computer",
+          "runtimeId": null,
+          "online": false
+        },
+        "lane": {
+          "browser": "chrome_profile",
+          "offscreen": true,
+          "profile": null
+        },
+        "guarantee": "best_effort",
+        "verified": "2026-12-04",
+        "sources": [
+          "lane"
+        ]
+      },
+      "window": {
+        "kind": "cdp",
+        "available": false,
+        "reason": "host_offline",
+        "input": {
+          "supported": true,
+          "via": "cdp_input"
+        }
+      },
+      "pause": null,
+      "block": null,
+      "seq": 0,
+      "anchorSeq": 2,
+      "createdAt": "2026-12-04T14:40:00Z",
+      "lastActiveAt": "2026-12-04T15:10:00Z"
+    }
+  }
+}
