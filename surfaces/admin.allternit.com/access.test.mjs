@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createSign } from 'node:crypto';
 import { verifyAccessJwt, _clearCertCache } from './_worker.js/access.js';
-import worker from './_worker.js/index.js';
+import worker, { isSpaRoute } from './_worker.js/index.js';
 
 const team = 'allternit.cloudflareaccess.com', aud = 'aud-123';
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -43,4 +43,63 @@ test('worker fails closed', async () => {
   assert.equal((await worker.fetch(req(), env({ ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud }))).status, 403);
   assert.equal((await worker.fetch(req({ 'cf-access-jwt-assertion': 'x.y.z' }), env({ ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud }))).status, 403);
   assert.equal(served, 0);
+});
+
+// SPA fallback: only after Access passes, only for app routes, never for files or the map.
+async function withAccessFetch(fn) {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => (String(url).endsWith('/cdn-cgi/access/certs') ? fetcher() : real(url));
+  try { return await fn(); } finally { globalThis.fetch = real; }
+}
+function assetsFrom(files) {
+  const asked = [];
+  return {
+    asked,
+    fetch: async (req) => {
+      const path = new URL(req.url).pathname;
+      asked.push(path);
+      return path in files ? new Response(files[path], { status: 200 }) : new Response('not found', { status: 404 });
+    },
+  };
+}
+
+test('SPA fallback serves the app for client routes after Access passes', async () => {
+  _clearCertCache();
+  await withAccessFetch(async () => {
+    const ASSETS = assetsFrom({ '/': 'spa-index', '/assets/app.js': 'js', '/map/': 'map-index' });
+    const env = { ASSETS, ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud };
+    const get = (path, init = {}) =>
+      worker.fetch(new Request('https://admin.allternit.com' + path, { ...init, headers: { 'cf-access-jwt-assertion': sign(good()) } }), env);
+
+    const route = await get('/customers/user_123');
+    assert.equal(route.status, 200);
+    assert.equal(await route.text(), 'spa-index');
+
+    const asset = await get('/assets/app.js');
+    assert.equal(await asset.text(), 'js');
+
+    assert.equal((await get('/assets/missing.js')).status, 404);
+    assert.equal((await get('/map/nope')).status, 404);
+    assert.equal((await get('/map/')).status, 200);
+    assert.equal((await get('/customers', { method: 'POST' })).status, 404);
+  });
+});
+
+test('SPA fallback never serves the app without Access', async () => {
+  _clearCertCache();
+  const ASSETS = assetsFrom({ '/': 'spa-index' });
+  const res = await worker.fetch(new Request('https://admin.allternit.com/customers'), { ASSETS, ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud });
+  assert.equal(res.status, 403);
+  assert.deepEqual(ASSETS.asked, []);
+});
+
+test('isSpaRoute: extensionless GET/HEAD outside /map only', () => {
+  const r = (path, method = 'GET') => new Request('https://admin.allternit.com' + path, { method });
+  assert.equal(isSpaRoute(r('/emails')), true);
+  assert.equal(isSpaRoute(r('/customers/user_2abc')), true);
+  assert.equal(isSpaRoute(r('/activity', 'HEAD')), true);
+  assert.equal(isSpaRoute(r('/favicon.ico')), false);
+  assert.equal(isSpaRoute(r('/map')), false);
+  assert.equal(isSpaRoute(r('/map/graph')), false);
+  assert.equal(isSpaRoute(r('/emails', 'POST')), false);
 });

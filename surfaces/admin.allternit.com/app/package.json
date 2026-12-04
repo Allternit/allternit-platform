@@ -1,0 +1,29 @@
+{
+  "name": "@allternit/admin-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "admin.allternit.com: company admin (customers, activity, emails, funding, OAuth review). Built by scripts/build-admin-site.sh.",
+  "scripts": {
+    "dev": "vite --port 3017 --strictPort",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@clerk/clerk-react": "^5.30.0",
+    "@phosphor-icons/react": "^2.1.7",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.26.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.28",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.1",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.19",
+    "typescript": "^6.0.3",
+    "vite": "^5.4.0"
+  }
+}
