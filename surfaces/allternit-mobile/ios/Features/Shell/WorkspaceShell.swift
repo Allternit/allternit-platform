@@ -51,8 +51,19 @@ struct MainWorkspaceView: View {
         Motion.pick(PolishTokens.push, reduced: reduceMotion)
     }
 
+    /// `-AgentsWallDemo`: ACI on Computers, with fake agents. A method of its own because the
+    /// launch-argument closure below is at the compiler's type-check limit.
+    private func openAgentsWallDemoIfRequested() {
+        #if DEBUG
+        guard launchArgumentEnabled("AgentsWallDemo") else { return }
+        modeStore.selectBarItem(.aci)
+        ACINavStore.shared.open(.computers)
+        #endif
+    }
+
     var body: some View {
         shellBody
+            .background(OpenComputerAgentListener())
             // 409 compute_required from any agent route opens the gate.
             .sheet(isPresented: $computeGate.showGateSheet) { ComputeGateSheet() }
             // New pill → Incognito (kept off shellBody's long chain so it type-checks in time).
@@ -317,11 +328,7 @@ struct MainWorkspaceView: View {
             if launchArgumentEnabled("open-aci") {
                 modeStore.selectBarItem(.aci)
             }
-            // `-AgentsWallDemo`: ACI on Computers, with two fake agents.
-            if launchArgumentEnabled("AgentsWallDemo") {
-                modeStore.selectBarItem(.aci)
-                ACINavStore.shared.open(.computers)
-            }
+            openAgentsWallDemoIfRequested()
             // `-open-aci-teach`: ACI with Teach open over the Agent.
             if launchArgumentEnabled("open-aci-teach") {
                 modeStore.selectBarItem(.aci)
@@ -743,4 +750,18 @@ final class ShellOrbLineTracker {
 struct TerminalChromeKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+
+/// A chat line's Open (`ACINavStore.focusAgent`) switches the shell to ACI. Kept as its
+/// own view so the shell's long modifier chain does not grow.
+private struct OpenComputerAgentListener: View {
+    @EnvironmentObject private var modeStore: AppModeStore
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onReceive(NotificationCenter.default.publisher(for: .openComputerAgent)) { _ in
+                modeStore.selectBarItem(.aci)
+            }
+    }
 }

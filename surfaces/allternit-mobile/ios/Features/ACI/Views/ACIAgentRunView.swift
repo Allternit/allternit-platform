@@ -208,7 +208,15 @@ final class ACIAgentRunViewModel: ObservableObject {
         guard case .approval(let request) = gate else { return }
         gate = nil
         let client = self.client, runtime = computerId
-        Task { [client] in try? await client.approveHandoff(approvalId: request.approvalId, scope: scope, runtimeId: runtime) }
+        Task { [client, weak self] in
+            do {
+                let result = try await client.approveHandoff(approvalId: request.approvalId, scope: scope, runtimeId: runtime)
+                // "For this task" was asked but the server approved once: say so.
+                if let note = result.note { await MainActor.run { self?.lastMessage = note } }
+            } catch let error as ACIApproveError {
+                await MainActor.run { self?.lastMessage = error.errorDescription }
+            } catch {}
+        }
     }
 
     func denyGate() {

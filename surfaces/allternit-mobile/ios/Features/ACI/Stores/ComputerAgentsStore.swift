@@ -25,6 +25,17 @@ final class ComputerAgentsStore: ObservableObject {
     /// Latest pointer position per run, from `agent.step` events that carry x/y.
     @Published private(set) var cursors: [String: ComputerAgentCursor] = [:]
 
+    /// Latest `computer.subtask` per child run id (chat line fallback before the row arrives).
+    @Published private(set) var subtasks: [String: ACISubtaskEvent] = [:]
+    /// First load still running after 1.5 s: the pane says "Checking for running agents…".
+    @Published private(set) var isSlowFirstLoad = false
+
+    /// One store for the chat lines (all of the owner's runs), started while a line is on screen.
+    static let shared = ComputerAgentsStore()
+    private var retainCount = 0
+    func retain() { retainCount += 1; start() }
+    func release() { retainCount = max(0, retainCount - 1); if retainCount == 0 { stop() } }
+
     let filter: ComputerAgentFilter
 
     private let client: ComputerAgentsClient
@@ -53,6 +64,8 @@ final class ComputerAgentsStore: ObservableObject {
         self.cursors = cursors
         recount()
     }
+
+    func seedDemoSubtask(_ t: ACISubtaskEvent) { subtasks[t.runId] = t }
     #endif
 
     func agent(runId: String) -> ComputerAgent? { agents.first { $0.runId == runId } }
@@ -62,9 +75,27 @@ final class ComputerAgentsStore: ObservableObject {
     // MARK: Lifecycle
 
     func start() {
+        #if DEBUG
+        if launchArgumentEnabled("AgentsWallDemo") { return }
+        #endif
         guard streamTask == nil else { return }
         streamTask = Task { [weak self] in await self?.runStream() }
         pollTask = Task { [weak self] in await self?.runPolling() }
+    }
+
+    /// Sign-out, account switch or a changed runtime: end the stream and polling and drop every
+    /// row, cursor, subtask and error, so nothing of the old account stays live or visible.
+    func resetForAccountChange() {
+        stop()
+        agents = []; counts = .zero; breaker = .closed; unreachable = []
+        cursors = [:]; subtasks = [:]; stopping = []
+        isLoading = false; isSlowFirstLoad = false; isStoppingAll = false
+        errorMessage = nil; lastRefreshed = nil
+    }
+
+    /// After a switch: connect again for the new account when a chat line is still on screen.
+    func restartIfRetained() {
+        if retainCount > 0 { start() }
     }
 
     func stop() {
@@ -81,7 +112,14 @@ final class ComputerAgentsStore: ObservableObject {
     /// Reads the list now (pull to refresh, after a stop).
     func refresh() async {
         isLoading = agents.isEmpty
-        defer { isLoading = false }
+        var slowTimer: Task<Void, Never>?
+        if isLoading && lastRefreshed == nil {
+            slowTimer = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1500))
+                if !Task.isCancelled { self?.isSlowFirstLoad = true }
+            }
+        }
+        defer { slowTimer?.cancel(); isSlowFirstLoad = false; isLoading = false }
         do {
             let list = try await client.list(filter)
             apply(list)
@@ -221,6 +259,8 @@ final class ComputerAgentsStore: ObservableObject {
             recount()
         case .breakerChanged(let b):
             breaker = b
+        case .subtask(let t):
+            subtasks[t.runId] = t
         case .unknown:
             break
         }

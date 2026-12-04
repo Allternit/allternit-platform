@@ -11,6 +11,9 @@ struct ACIAgentTile: View {
     var isStopping = false
     var onStop: () -> Void = {}
     var onReplay: () -> Void = {}
+    /// "Take over" on the needs-you banner (the existing take-control call).
+    var onTakeOver: () -> Void = {}
+    var isTakingOver = false
     /// Loads the frame; the default asks the registry (auth needed, so never AsyncImage).
     var loadFrame: (ComputerAgent) async -> Data? = { agent in
         try? await ComputerAgentsClient.shared.frame(runId: agent.runId, width: 480)
@@ -22,6 +25,7 @@ struct ACIAgentTile: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if agent.status == .needsYou { needsYouBanner }
             frame
             Text(stepLine)
                 .font(.system(size: 13))
@@ -89,6 +93,39 @@ struct ACIAgentTile: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 48)
+    }
+
+    /// "Scout needs you · reason" with one Take over button (web tile, mockup b6_phone).
+    private var needsYouBanner: some View {
+        HStack(spacing: 8) {
+            Text("\(agent.displayName) needs you" + (reasonText.map { " · \($0)" } ?? ""))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(Color("TextPrimary"))
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                Haptics.medium()
+                onTakeOver()
+            } label: {
+                Text(isTakingOver ? "Taking over" : "Take over")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .frame(minWidth: 44, minHeight: 36)
+                    .background(Capsule().fill(PolishTokens.ink))
+            }
+            .buttonStyle(.plain)
+            .disabled(isTakingOver)
+            .accessibilityLabel("Take over from \(agent.displayName)")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color("FillNeutral"))
+    }
+
+    private var reasonText: String? {
+        guard let step = agent.step?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty else { return nil }
+        return step
     }
 
     // MARK: Frame

@@ -189,6 +189,8 @@ enum ComputerAgentEvent: Sendable, Equatable {
     case step(ComputerAgentStepEvent)
     case ended(ComputerAgentEndedEvent)
     case breakerChanged(ComputerBreaker)
+    /// `computer.subtask` (B4): a run_subtask / run_parallel child started, stepped or finished.
+    case subtask(ACISubtaskEvent)
     case unknown(String)
 
     /// nil for a frame that is not JSON of the `{type, data}` shape (keep-alives, pings).
@@ -212,6 +214,13 @@ enum ComputerAgentEvent: Sendable, Equatable {
             struct Body: Decodable { let breaker: ComputerBreaker }
             guard let b = try? decoder.decode(Body.self, from: data) else { return nil }
             self = .breakerChanged(b.breaker)
+        case "computer.subtask":
+            struct Body: Decodable {
+                let phase: String?; let runId: String; let parentRunId: String?; let goal: String?; let message: String?
+            }
+            guard let b = try? decoder.decode(Body.self, from: data) else { return nil }
+            self = .subtask(ACISubtaskEvent(phase: ACISubtaskEvent.Phase(rawValue: b.phase ?? "") ?? .unknown,
+                                            runId: b.runId, parentRunId: b.parentRunId, goal: b.goal, message: b.message))
         default:
             self = .unknown(type)
         }

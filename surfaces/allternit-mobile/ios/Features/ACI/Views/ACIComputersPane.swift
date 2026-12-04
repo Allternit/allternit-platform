@@ -33,6 +33,13 @@ struct ACIComputersPane: View {
     @StateObject private var agentsStore = ComputerAgentsStore()
     @State private var replayAgent: ComputerAgent? = nil
     @State private var showEndedAgents = false
+    @State private var takingOver: Set<String> = []
+    #if DEBUG
+    enum DemoSheet: String, Identifiable { case batch, chat; var id: String { rawValue } }
+    @State private var demoSheet: DemoSheet? = nil
+    #endif
+    /// Set by a chat line's Open: scroll to that tile.
+    @ObservedObject private var nav = ACINavStore.shared
 
     /// The Filter menu's Status group (the row's own online rule).
     private enum StatusFilter: CaseIterable {
@@ -82,7 +89,14 @@ struct ACIComputersPane: View {
     var body: some View {
         NavigationStack {
             DockingTitleScrollView(title: "Computers") {
+                ScrollViewReader { proxy in
                 VStack(alignment: .leading, spacing: 0) {
+                    if agentsStore.isSlowFirstLoad && agentsStore.agents.isEmpty {
+                        Text("Checking for running agents…")
+                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.bottom, 8)
+                    }
                     if agentsStore.hasActive || !agentsStore.endedAgents.isEmpty { agentsSection }
                     ACIWideButton(systemName: "display", title: "View a computer's screen") { isScreenPickerOpen = true }
                     if consoleOn { ACIConsoleSection() }
@@ -97,6 +111,9 @@ struct ACIComputersPane: View {
                 .padding(.horizontal, 2)
                 .padding(.top, 8)
                 .padding(.bottom, 32)
+                .onChange(of: nav.focusRunId) { _, id in focus(id, proxy) }
+                .onAppear { focus(nav.focusRunId, proxy) }
+                }
             }
             .refreshable { await relay.refresh() }
             .tracksScrollForHide($barHidden)
@@ -154,6 +171,26 @@ struct ACIComputersPane: View {
         .onAppear { startAgents() }
         .onDisappear { agentsStore.stop() }
         .sheet(item: $replayAgent) { replay(for: $0) }
+        #if DEBUG
+        .sheet(item: $demoSheet) { sheet in
+            switch sheet {
+            case .batch:
+                ACIRunGateSheet(gate: .approval(ACIAgentsDemo.batchRequest), botName: "Ada",
+                                onApprove: { _ in }, onDeny: {}, onContinue: {}, onStop: {}, onRerun: { _ in })
+            case .chat:
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("open reminders and notes, clear done reminders, draft standup notes")
+                        .font(.system(size: 15)).padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(PolishTokens.neutralFill))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    Text("On it. I split this into two computer agents.").font(.system(size: 15))
+                    ToolCallsRail(calls: ACIAgentsDemo.chatCalls, isStreaming: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(20).background(Color.white).presentationBackground(Color.white)
+            }
+        }
+        #endif
         .task { consoleOn = (try? await AccountFlagsClient.shared.string("computers_console")) != nil }
         .overlay(alignment: .bottom) { ACIToast(message: $toast) }
         .sheet(isPresented: $isPairOpen) { ACIPairComputerSheet() }
@@ -173,6 +210,15 @@ struct ACIComputersPane: View {
         #if DEBUG
         if launchArgumentEnabled("AgentsWallDemo") {
             agentsStore.seedDemo(ACIAgentsDemo.rows, cursors: ACIAgentsDemo.cursors)
+            ComputerAgentsStore.shared.seedDemo(ACIAgentsDemo.rows, cursors: ACIAgentsDemo.cursors)
+            if launchArgumentEnabled("AgentsWallBatch") { demoSheet = .batch }
+            if launchArgumentEnabled("AgentsWallChat") { demoSheet = .chat }
+            if launchArgumentEnabled("AgentsWallNeeds") {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    nav.focusRunId = "r2"
+                }
+            }
             if launchArgumentEnabled("AgentsWallReplay") { replayAgent = ACIAgentsDemo.rows.last }
             return
         }
@@ -275,7 +321,36 @@ struct ACIComputersPane: View {
                      isStopping: agentsStore.stopping.contains(agent.runId),
                      onStop: { Task { await agentsStore.stop(runId: agent.runId) } },
                      onReplay: { replayAgent = agent },
+                     onTakeOver: { takeOver(agent) },
+                     isTakingOver: takingOver.contains(agent.runId),
                      loadFrame: demoLoader)
+            .id(agent.runId)
+    }
+
+    /// Open from a chat line: reveal and scroll to that agent's tile, then clear the request.
+    private func focus(_ runId: String?, _ proxy: ScrollViewProxy) {
+        guard let runId else { return }
+        if agentsStore.endedAgents.contains(where: { $0.runId == runId }) { showEndedAgents = true }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            withAnimation(PolishTokens.sheet) { proxy.scrollTo(runId, anchor: .top) }
+            nav.focusRunId = nil
+        }
+    }
+
+    /// The existing take-control call, same as the run view's Take over.
+    private func takeOver(_ agent: ComputerAgent) {
+        guard let computer = agent.computerId, !takingOver.contains(agent.runId) else { return }
+        takingOver.insert(agent.runId)
+        Task {
+            defer { takingOver.remove(agent.runId) }
+            do {
+                try await ACIAgentClient().takeControl(computerId: computer, runtimeId: computer)
+                withAnimation { toast = .init(kind: .success, title: "You have control", detail: "Hand it back from the run view when you are done.") }
+            } catch {
+                withAnimation { toast = .init(kind: .error, title: "Couldn't take control") }
+            }
+        }
     }
 
     /// The computer that runs inside this app's web view (iOS 27 or later).
