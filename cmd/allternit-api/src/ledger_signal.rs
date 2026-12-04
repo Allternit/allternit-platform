@@ -18,6 +18,21 @@ fn sender() -> &'static watch::Sender<u64> {
     TX.get_or_init(|| watch::channel(0).0)
 }
 
+fn board_sender() -> &'static watch::Sender<u64> {
+    static TX: OnceLock<watch::Sender<u64>> = OnceLock::new();
+    TX.get_or_init(|| watch::channel(0).0)
+}
+
+/// Call after a board_items row is inserted, updated or deleted.
+pub fn notify_board() {
+    board_sender().send_modify(|n| *n = n.wrapping_add(1));
+}
+
+/// Wakes on board writes only (the board stream also subscribes to the ledger).
+pub fn subscribe_board() -> Waiter {
+    Waiter(board_sender().subscribe())
+}
+
 /// Call after a ledger row is committed.
 pub fn notify() {
     sender().send_modify(|n| *n = n.wrapping_add(1));
@@ -67,5 +82,19 @@ mod tests {
         // No further append: the fallback tick releases it.
         w.wait(FALLBACK).await;
         assert!(Instant::now() - start >= FALLBACK);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_board_write_wakes_the_board_waiter() {
+        let mut w = subscribe_board();
+        let start = Instant::now();
+        let waiter = tokio::spawn(async move {
+            w.wait(FALLBACK).await;
+            Instant::now()
+        });
+        tokio::task::yield_now().await;
+        notify_board();
+        let woke_at = waiter.await.unwrap();
+        assert!(woke_at - start < Duration::from_millis(200));
     }
 }
