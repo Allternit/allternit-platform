@@ -15,7 +15,7 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -65,7 +65,12 @@ if (!binary) {
   process.exit(1);
 }
 
-const child = spawn(binary, process.argv.slice(2), { stdio: 'inherit' });
+// Invoked as `allternit-driver` (the bin alias): `allternit-driver mcp` == `gizzi driver mcp`.
+const invokedAs = basename(process.argv[1] || '').replace(/\.(js|cmd|exe)$/i, '');
+const args = process.argv.slice(2);
+if (invokedAs === 'allternit-driver') args.unshift('driver');
+
+const child = spawn(binary, args, { stdio: 'inherit' });
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => child.kill(signal));
 }

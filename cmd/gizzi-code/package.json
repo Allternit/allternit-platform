@@ -44,7 +44,8 @@
   },
   "bin": {
     "gizzi": "./bin/gizzi.js",
-    "gizzi-code": "./bin/gizzi.js"
+    "gizzi-code": "./bin/gizzi.js",
+    "allternit-driver": "./bin/gizzi.js"
   },
   "exports": {
     "./*": "./src/*.ts"

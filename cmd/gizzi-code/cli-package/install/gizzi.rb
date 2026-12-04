@@ -40,6 +40,12 @@ class GizziCode < Formula
     libexec.install "allternit-files-mount" if File.exist?("allternit-files-mount")
     bin.install_symlink libexec/"gizzi-code"
     bin.install_symlink libexec/"gizzi-code" => "gizzi"
+    # `allternit-driver mcp` == `gizzi driver mcp` (stdio MCP server for other agents).
+    (bin/"allternit-driver").write <<~SH
+      #!/bin/sh
+      exec "#{libexec}/gizzi-code" driver "$@"
+    SH
+    (bin/"allternit-driver").chmod 0755
   end
 
   service do
