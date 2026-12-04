@@ -181,6 +181,14 @@ pub fn handoff_payload(node: &DagNode, note: &str, from: &str, chain: &Chain) ->
 #[async_trait]
 pub trait Waker: Send + Sync {
     async fn wake(&self, owner: &str, card_id: &str, text: &str) -> bool;
+
+    /// [`Waker::wake`] for a hand-off whose hop [`tag`] already admitted. A
+    /// waker whose send records a hop of its own (an Allternit bot's turn
+    /// through `aai_facade::send`) reuses `hop_id` instead, so one hand-off is
+    /// one hop row and the chain depth moves by one (gap 28).
+    async fn wake_hop(&self, owner: &str, card_id: &str, text: &str, _hop_id: &str) -> bool {
+        self.wake(owner, card_id, text).await
+    }
 }
 
 /// Production: a `send` on the vendor bot's card session.
@@ -301,7 +309,7 @@ pub async fn tag(rails: &RailsState, db: &DbHandle, waker: &dyn Waker, t: &TagIn
     // Wake now, in this request; else the wake waits on the card for connect-to-live.
     let text = fence("handoff", &handoff_payload(&node, t.note, t.from_bot, &chain).to_string());
     let started = match t.to_card {
-        Some(card) => waker.wake(t.owner, card, &text).await,
+        Some(card) => waker.wake_hop(t.owner, card, &text, &hop_id).await,
         None => false,
     };
     if let Ok(conn) = db.connect() {

@@ -632,7 +632,11 @@ pub async fn call_tool(db: &DbHandle, actions: &dyn Actions, s: &Session, name: 
             other => other,
         },
         "list_open_tickets" => crate::vendor_tickets::tool_list_open_tickets(db, &s.owner, &s.vendor_bot_id),
-        n if crate::mcp_board_tools::is_tool(n) => actions.board(s, n, &args).await,
+        // The board acts as this key's own bot; `fromBotId` may only repeat it (gap 29).
+        n if crate::mcp_board_tools::is_tool(n) => match crate::mcp_board_tools::strip_claimed(&args, Some(&s.vendor_bot_id)) {
+            Ok(own) => actions.board(s, n, &own).await,
+            Err(e) => Err(e),
+        },
         "twin_context" => crate::twin_persona::tool_twin_context(db, &s.owner),
         "twin_propose" => crate::twin_persona::tool_twin_propose(db, &s.owner, &s.vendor_bot_id, &args),
         "memory_questions" | "memory_ask" | "memory_answer" => crate::memory_drive_scopes::tool_questions(db, &s.owner, &s.vendor_bot_id, name, &args),
@@ -680,7 +684,10 @@ pub async fn call_tool(db: &DbHandle, actions: &dyn Actions, s: &Session, name: 
     let card = crate::mcp_vendor_cards::card_uri(name);
     let mut result = match &outcome {
         Ok(v) => json!({ "content": [{ "type": "text", "text": v.to_string() }], "structuredContent": v, "isError": false }),
-        Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+        Err(e) => match crate::mcp_board_tools::refusal(e) {
+            Some(r) => json!({ "content": [{ "type": "text", "text": e }], "structuredContent": r, "isError": true }),
+            None => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+        },
     };
     if let Some(uri) = card {
         result["structuredContent"] = crate::mcp_vendor_cards::structured(name, &args, &outcome);
@@ -1327,6 +1334,10 @@ mod tests {
             self.0.lock().unwrap().push(format!("ask_bot {text}"));
             Ok(json!({}))
         }
+        async fn board(&self, s: &Session, name: &str, args: &Value) -> Result<Value, String> {
+            self.0.lock().unwrap().push(format!("board {} {name} {args}", s.vendor_bot_id));
+            Ok(json!({ "ok": true }))
+        }
     }
 
     #[tokio::test]
@@ -1464,5 +1475,29 @@ mod tests {
         // A clean email still goes the approval-gated path.
         assert_eq!(call_tool(&st.db, &fake, &s, "send_email", json!({ "to": "a@b.co", "subject": "Hi", "body": "See you at 3" })).await["isError"], false);
         assert_eq!(fake.0.lock().unwrap().len(), 1);
+    }
+    /// Gap 29: a vendor-bot key acts on the board as its own bot. Naming itself
+    /// in `fromBotId` passes (the argument is dropped before the board sees it).
+    #[tokio::test]
+    async fn board_identity_a_vendor_bot_key_acting_as_itself_passes() {
+        let st = setup("board-self").await;
+        let (s, fake) = (session(&st), Fake::default());
+        let out = call_tool(&st.db, &fake, &s, "list_tasks", json!({ "fromBotId": "bot-vendor" })).await;
+        assert_eq!(out["isError"], false, "{out}");
+        let calls = fake.0.lock().unwrap().clone();
+        assert_eq!(calls, vec!["board bot-vendor list_tasks {}".to_string()], "ran as bot-vendor, without fromBotId");
+    }
+
+    /// Gap 29: the same key naming another bot (a proactive one, say) in
+    /// `fromBotId` is refused with 403 identity_mismatch, and nothing runs.
+    #[tokio::test]
+    async fn board_identity_a_vendor_bot_key_naming_another_bot_gets_403_identity_mismatch() {
+        let st = setup("board-other").await;
+        let (s, fake) = (session(&st), Fake::default());
+        let out = call_tool(&st.db, &fake, &s, "claim_task", json!({ "taskId": "t-1", "fromBotId": "bot-native" })).await;
+        assert_eq!(out["isError"], true, "{out}");
+        assert_eq!(out["structuredContent"]["error"], "identity_mismatch", "{out}");
+        assert_eq!(out["structuredContent"]["status"], 403, "{out}");
+        assert!(fake.0.lock().unwrap().is_empty(), "nothing ran");
     }
 }

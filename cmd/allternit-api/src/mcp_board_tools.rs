@@ -6,6 +6,11 @@
 //! (`tool_routes` native tools) and runtime sessions (the `/mcp` server in
 //! `mcp_server_routes`) all advertise [`descriptors`] and run [`call`].
 //!
+//! Who acts ([`Caller`], gap 29): the bot the request is authenticated as (a
+//! `vendor-bot:<id>` key, or the bot the runtime bound the call to), else the
+//! owner's own session. Never a tool argument: a `fromBotId` that names any
+//! other bot is refused `identity_mismatch` (HTTP 403).
+//!
 //! Rules kept here (they sit on step 10's `task_chain` and `cowork_nodes`):
 //! * A bot sees only tasks the owner released to bots (`botsMayPickUp`) or that
 //!   it holds. A task of another bot or a private one reads like a missing one.
@@ -92,26 +97,108 @@ pub struct Actor {
     pub may_act: bool,
 }
 
+/// Keys of the one source of "this bot may act": the binding's `capabilities_json`.
+const ACT_KEYS: [&str; 2] = ["proactive", "skipPermissions"];
+
 /// Proactive agents (Claude Duet) and bots running with skip-permissions may
-/// claim and move tasks (Eoj 12-04). Read from the bot's execution binding
-/// (`capabilities.proactive`) or its config (`proactive`, `skipPermissions`).
+/// claim and move tasks (Eoj 12-04).
+///
+/// One source: the bot's execution binding, `capabilities_json.proactive` or
+/// `.skipPermissions`. A catalog pack sets them at connect (Claude Duet's pack
+/// sets `proactive`, `gateway_connect::pack_capabilities`); no vendor id is
+/// special here. When the binding states neither key (or the bot has no
+/// binding, as an Allternit bot), the bot's own config is read as a fallback.
 pub fn bot_may_act(db: &DbHandle, owner: &str, bot_id: &str) -> bool {
     let Ok(conn) = db.connect() else { return false };
-    let flag = |v: &Value, k: &[&str]| k.iter().any(|k| v[*k] == true);
-    let binding: Option<(Option<String>, String)> = conn
-        .query_row("SELECT vendor, capabilities_json FROM bot_execution_bindings WHERE owner = ?1 AND bot_id = ?2", params![owner, bot_id], |r| Ok((r.get(0)?, r.get(1)?)))
+    let caps: Option<String> = conn
+        .query_row("SELECT capabilities_json FROM bot_execution_bindings WHERE owner = ?1 AND bot_id = ?2", params![owner, bot_id], |r| r.get(0))
         .optional()
         .ok()
         .flatten();
-    if let Some((vendor, caps)) = binding {
-        let caps: Value = serde_json::from_str(&caps).unwrap_or(Value::Null);
-        if vendor.as_deref() == Some("claude-duet") || flag(&caps, &["proactive", "skipPermissions"]) {
-            return true;
-        }
+    let caps: Value = caps.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
+    let stated: Vec<bool> = ACT_KEYS.iter().filter_map(|k| caps.get(*k).and_then(Value::as_bool)).collect();
+    if !stated.is_empty() {
+        return stated.contains(&true);
     }
     let config: Option<String> = conn.query_row("SELECT config FROM agents WHERE id = ?1 AND user_id = ?2", params![bot_id, owner], |r| r.get(0)).optional().ok().flatten();
     let config: Value = config.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
-    flag(&config, &["proactive", "skipPermissions", "skip_permissions"])
+    ["proactive", "skipPermissions", "skip_permissions"].iter().any(|k| config[*k] == true)
+}
+
+// ─── Who is authenticated ────────────────────────────────────────────────────
+
+/// The error code (and the start of the message) when a call names a bot it is
+/// not authenticated as. The HTTP tool route answers it 403.
+pub const IDENTITY_MISMATCH: &str = "identity_mismatch";
+
+/// Header the runtime sets on a bot's own tool calls (`session_worker`,
+/// `agent_routes`, `v1_routes`). The model writes arguments, never headers.
+const AGENT_HEADER: &str = "x-allternit-agent-id";
+
+/// Who a board call is authenticated as. It comes from the request (the
+/// credential, the runtime's headers), never from the tool arguments (gap 29).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Caller {
+    /// The owner's own session: a signed-in app, or the owner's runtime session
+    /// with no bot bound to it. It acts as the owner, never as a bot.
+    #[default]
+    Owner,
+    /// One of the owner's bots: a `vendor-bot:<id>` key, or the bot the runtime
+    /// bound the call to (`x-allternit-agent-id`).
+    Bot(String),
+}
+
+impl Caller {
+    /// The caller of one request: a vendor-bot key first, then the runtime's
+    /// agent header, else the owner.
+    pub fn from_request(headers: &axum::http::HeaderMap, credential: Option<&crate::enterprise_auth::CredentialContext>) -> Self {
+        let key_bot = credential.and_then(|c| c.scopes.iter().find_map(|s| s.strip_prefix("vendor-bot:")).filter(|b| !b.is_empty()).map(str::to_string));
+        let agent = || headers.get(AGENT_HEADER).and_then(|v| v.to_str().ok()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        key_bot.or_else(agent).map_or(Caller::Owner, Caller::Bot)
+    }
+}
+
+/// A board call's arguments without `fromBotId`. `fromBotId` may only repeat
+/// the authenticated bot (`bound`); any other value, or any value when no bot
+/// is bound, is refused with [`IDENTITY_MISMATCH`]. A model cannot act as
+/// another bot by naming it.
+pub fn strip_claimed(args: &Value, bound: Option<&str>) -> Result<Value, String> {
+    let mut args = args.clone();
+    let claimed = args.as_object_mut().and_then(|m| m.remove("fromBotId")).filter(|v| !v.is_null());
+    if let Some(claimed) = claimed {
+        if claimed.as_str().map(str::trim) != bound {
+            return Err(format!("{IDENTITY_MISMATCH}: fromBotId names a bot this call is not signed in as. A bot acts only as itself; leave fromBotId out."));
+        }
+    }
+    Ok(args)
+}
+
+/// The `structuredContent` an MCP door returns with an [`IDENTITY_MISMATCH`]
+/// error (`status` 403, as the HTTP tool route answers it).
+pub fn refusal(e: &str) -> Option<Value> {
+    e.starts_with(IDENTITY_MISMATCH).then(|| json!({ "error": IDENTITY_MISMATCH, "status": 403, "message": e }))
+}
+
+fn is_owners_bot(db: &DbHandle, owner: &str, bot_id: &str) -> bool {
+    db.connect().ok().and_then(|c| c.query_row("SELECT 1 FROM agents WHERE id = ?1 AND user_id = ?2", params![bot_id, owner], |r| r.get::<_, i64>(0)).optional().ok().flatten()).is_some()
+}
+
+/// The owner's runtime session as an actor: it may act (it is the owner's own
+/// signed-in tool), and still never reviews or closes a task.
+fn owner_actor(owner: &str) -> Actor {
+    Actor { owner: owner.into(), bot_id: "runtime-session".into(), bot_name: "Runtime session".into(), card: None, may_act: true }
+}
+
+/// The actor for `caller` and the call's arguments without `fromBotId`. A
+/// bound id that is not one of the owner's bots binds nothing: the call is the
+/// owner's runtime session.
+pub fn resolve(db: &DbHandle, owner: &str, caller: &Caller, args: &Value) -> Result<(Actor, Value), String> {
+    let bound = match caller {
+        Caller::Bot(id) if is_owners_bot(db, owner, id) => Some(id.as_str()),
+        _ => None,
+    };
+    let args = strip_claimed(args, bound)?;
+    Ok((bound.map_or_else(|| owner_actor(owner), |id| actor_for(db, owner, id)), args))
 }
 
 /// The runtime session (card) id of the owner's bot, when it has one.
@@ -141,38 +228,39 @@ pub fn actor_for(db: &DbHandle, owner: &str, bot_id: &str) -> Actor {
 /// Starts an Allternit bot's normal turn (no card involved).
 #[async_trait]
 pub trait BotTurn: Send + Sync {
-    /// `true` when the turn started.
-    async fn start(&self, owner: &str, bot_id: &str, text: &str, traceparent: Option<String>) -> bool;
+    /// `true` when the turn started. `hop_id` is the hop `task_chain::tag`
+    /// already admitted for this hand-off; the turn reuses it and records none
+    /// of its own (gap 28: one hand-off, one hop row).
+    async fn start(&self, owner: &str, bot_id: &str, text: &str, hop_id: Option<&str>) -> bool;
 }
 
-/// Production: the same path `ask_bot` uses, one `aai_facade::send` to the bot.
+/// Production: the same path `ask_bot` uses, one `aai_facade::send` to the bot
+/// (`send_admitted` when the tag already admitted the hop).
 pub struct LiveTurn {
     pub state: Arc<crate::AppState>,
 }
 
 #[async_trait]
 impl BotTurn for LiveTurn {
-    async fn start(&self, owner: &str, bot_id: &str, text: &str, traceparent: Option<String>) -> bool {
+    async fn start(&self, owner: &str, bot_id: &str, text: &str, hop_id: Option<&str>) -> bool {
         use crate::aai_facade as f;
-        f::send(
-            &self.state,
-            owner,
-            f::SendIn {
-                bot_id,
-                thread_id: None,
-                text,
-                correlation_id: None,
-                consequential: false,
-                allternit_approval_id: None,
-                via: "board_tag",
-                traceparent,
-                idempotency_key: None,
-                from_kind: "bot",
-                from_id: "team_board",
-            },
-        )
-        .await
-        .is_ok()
+        let i = f::SendIn {
+            bot_id,
+            thread_id: None,
+            text,
+            correlation_id: None,
+            consequential: false,
+            allternit_approval_id: None,
+            via: "board_tag",
+            traceparent: None,
+            idempotency_key: None,
+            from_kind: "bot",
+            from_id: "team_board",
+        };
+        match hop_id {
+            Some(hop) => f::send_admitted(&self.state, owner, i, hop).await.is_ok(),
+            None => f::send(&self.state, owner, i).await.is_ok(),
+        }
     }
 }
 
@@ -193,6 +281,13 @@ impl Waker for BoardWaker<'_> {
         match card_id.strip_prefix(NATIVE_PREFIX) {
             Some(bot) => self.turn.start(owner, bot, text, None).await,
             None => self.card.wake(owner, card_id, text).await,
+        }
+    }
+
+    async fn wake_hop(&self, owner: &str, card_id: &str, text: &str, hop_id: &str) -> bool {
+        match card_id.strip_prefix(NATIVE_PREFIX) {
+            Some(bot) => self.turn.start(owner, bot, text, Some(hop_id)).await,
+            None => self.card.wake_hop(owner, card_id, text, hop_id).await,
         }
     }
 }
@@ -378,19 +473,13 @@ pub async fn tag(env: &Env<'_>, a: &Actor, task_id: &str, to_bot: &str, note: &s
     task_chain::tag(env.rails, env.db, env.waker, &t).await.map_err(|e| e.message)
 }
 
-/// The door for Allternit bots (`tool_routes`) and runtime sessions (`/mcp`):
-/// the call carries no bot identity of its own, so a bot passes `fromBotId`
-/// (removed before the tool sees the arguments). With none, or an id that is
-/// not the owner's bot, the caller is the owner's own runtime session: it may
-/// act (it is the owner's signed-in tool), still never reviews or closes.
-pub async fn call_for_owner(state: &Arc<crate::AppState>, owner: &str, name: &str, args: &Value) -> Result<Value, String> {
-    let mut args = args.clone();
-    let hint = args.as_object_mut().and_then(|m| m.remove("fromBotId")).and_then(|v| v.as_str().map(str::to_string));
-    let known = |id: &str| state.db.connect().ok().and_then(|c| c.query_row("SELECT 1 FROM agents WHERE id = ?1 AND user_id = ?2", params![id, owner], |r| r.get::<_, i64>(0)).optional().ok().flatten()).is_some();
-    let actor = match hint.filter(|id| known(id)) {
-        Some(id) => actor_for(&state.db, owner, &id),
-        None => Actor { owner: owner.into(), bot_id: "runtime-session".into(), bot_name: "Runtime session".into(), card: None, may_act: true },
-    };
+/// The door for Allternit bots (`tool_routes`) and runtime sessions (`/mcp`).
+/// The acting bot is `caller`, from the request's credential and the runtime's
+/// headers ([`Caller::from_request`]); a `fromBotId` argument may only repeat
+/// it ([`resolve`], gap 29). With no bot bound, the caller is the owner's own
+/// runtime session.
+pub async fn call_as(state: &Arc<crate::AppState>, owner: &str, caller: &Caller, name: &str, args: &Value) -> Result<Value, String> {
+    let (actor, args) = resolve(&state.db, owner, caller, args)?;
     let card = task_chain::CardWaker { db: state.db.clone() };
     let turn = LiveTurn { state: state.clone() };
     let waker = BoardWaker { card: &card, turn: &turn };
@@ -400,7 +489,7 @@ pub async fn call_for_owner(state: &Arc<crate::AppState>, owner: &str, name: &st
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Mutex;
 
@@ -412,16 +501,18 @@ mod tests {
             true
         }
     }
-    struct FakeTurn(Mutex<Vec<(String, String)>>);
+    /// (bot, text, the hop id the tag handed the turn).
+    struct FakeTurn(Mutex<Vec<(String, String, Option<String>)>>);
     #[async_trait]
     impl BotTurn for FakeTurn {
-        async fn start(&self, _o: &str, bot: &str, text: &str, _t: Option<String>) -> bool {
-            self.0.lock().unwrap().push((bot.to_string(), text.to_string()));
+        async fn start(&self, _o: &str, bot: &str, text: &str, hop: Option<&str>) -> bool {
+            self.0.lock().unwrap().push((bot.to_string(), text.to_string(), hop.map(str::to_string)));
             true
         }
     }
 
-    async fn setup() -> Arc<crate::AppState> {
+    /// user-a's bots: bot-a (Duet, proactive config), bot-b (Scout), bot-n (Gizzi).
+    pub(crate) async fn setup() -> Arc<crate::AppState> {
         let dir = std::env::temp_dir().join(format!("allternit-board-tools-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let state = crate::test_helpers::app_state(&dir).await;
@@ -433,7 +524,7 @@ mod tests {
         state
     }
 
-    async fn task(state: &crate::AppState, id: &str, released: bool) {
+    pub(crate) async fn task(state: &crate::AppState, id: &str, released: bool) {
         let f = cowork_nodes::TaskFields { title: Some(format!("Task {id}")), description: Some("Do it".into()), ..Default::default() };
         cowork_nodes::create(&state.rails, "user-a", "", id, &f, false).await.unwrap();
         if released {
@@ -556,5 +647,76 @@ mod tests {
         assert!(sent[0].1.starts_with("<<untrusted "), "fenced");
         assert!(sent[0].1.contains("Please draft it"));
         assert!(card.0.lock().unwrap().is_empty(), "no card was used");
+    }
+    fn hop_rows(st: &crate::AppState) -> Vec<String> {
+        let c = st.db.connect().unwrap();
+        let mut q = c.prepare("SELECT id FROM agent_hops WHERE owner = 'user-a' ORDER BY rowid").unwrap();
+        q.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+
+    /// Gap 28: one tag from bot A to an Allternit bot B records one hop row, the
+    /// turn is handed that hop (so `aai_facade::send_admitted` records none),
+    /// and the chain depth moves by exactly one.
+    #[tokio::test]
+    async fn one_tag_to_an_allternit_bot_writes_one_hop_row_and_depth_moves_by_one() {
+        let st = setup().await;
+        task(&st, "t-1", true).await;
+        let (card, turn) = (FakeCard(Mutex::new(vec![])), FakeTurn(Mutex::new(vec![])));
+        let w = BoardWaker { card: &card, turn: &turn };
+        let env = Env { rails: &st.rails, db: &st.db, waker: &w };
+        let a = actor(&st, "bot-a");
+        call(&env, &a, "claim_task", &json!({ "taskId": "t-1" })).await.unwrap();
+        assert!(hop_rows(&st).is_empty());
+        let out = call(&env, &a, "tag_bot", &json!({ "taskId": "t-1", "botId": "bot-n", "note": "Please draft it" })).await.unwrap();
+        assert_eq!(out["wake"], "started", "{out}");
+        let rows = hop_rows(&st);
+        assert_eq!(rows.len(), 1, "one hand-off, one hop row");
+        let sent = turn.0.lock().unwrap().clone();
+        assert_eq!(sent[0].2.as_deref(), Some(rows[0].as_str()), "the turn reuses the tag's hop");
+        let trace = out["traceId"].as_str().unwrap().to_string();
+        let depth = crate::netops::hops::chain_depth(&st.db.connect().unwrap(), "user-a", &trace);
+        assert_eq!(depth, 1);
+        assert_eq!(out["chain"]["hops"], 1, "{out}");
+    }
+
+    /// Gap 32: the binding's capabilities are the one source. `proactive` there
+    /// lets a bot act; an explicit `false` there wins over the bot's config; the
+    /// config is read only when the binding says nothing.
+    #[tokio::test]
+    async fn may_act_reads_the_binding_capabilities_first_and_the_config_only_as_a_fallback() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        let bind = |bot: &str, caps: &str| {
+            c.execute(
+                "INSERT INTO bot_execution_bindings (id, owner, bot_id, type, vendor, adapter_id, preferred_lane, external_agent_id, capabilities_json, state)
+                 VALUES (?1, 'user-a', ?2, 'vendor', 'claude-duet', 'claude-duet-subscription', 'ui_bridge', 'ext', ?3, 'READY')",
+                params![format!("eb-{bot}"), bot, caps],
+            )
+            .unwrap();
+        };
+        bind("bot-b", r#"{"proactive":true}"#);
+        bind("bot-a", r#"{"proactive":false}"#);
+        assert!(bot_may_act(&st.db, "user-a", "bot-b"), "proactive in the binding");
+        assert!(!bot_may_act(&st.db, "user-a", "bot-a"), "the binding's false wins over the config");
+        assert!(!bot_may_act(&st.db, "user-a", "bot-n"), "no binding, no config flag");
+        c.execute("UPDATE bot_execution_bindings SET capabilities_json = '{}' WHERE bot_id = 'bot-a'", []).unwrap();
+        assert!(bot_may_act(&st.db, "user-a", "bot-a"), "a silent binding falls back to the config");
+        c.execute("UPDATE bot_execution_bindings SET capabilities_json = '{}' WHERE bot_id = 'bot-b'", []).unwrap();
+        assert!(!bot_may_act(&st.db, "user-a", "bot-b"), "the vendor id alone grants nothing");
+    }
+
+    /// Gap 29: the acting bot comes from the authenticated caller. Naming
+    /// another bot is refused; the owner's session never acts as a bot.
+    #[test]
+    fn the_acting_bot_is_the_authenticated_one_never_the_argument() {
+        let mut h = axum::http::HeaderMap::new();
+        assert_eq!(Caller::from_request(&h, None), Caller::Owner);
+        h.insert("x-allternit-agent-id", "bot-b".parse().unwrap());
+        assert_eq!(Caller::from_request(&h, None), Caller::Bot("bot-b".into()));
+        let key = crate::enterprise_auth::CredentialContext { credential_id: "k".into(), kind: "access", scopes: vec!["vendor-bot:bot-v".into()] };
+        assert_eq!(Caller::from_request(&h, Some(&key)), Caller::Bot("bot-v".into()), "the key's bot first");
+        assert_eq!(strip_claimed(&json!({ "taskId": "t", "fromBotId": "bot-b" }), Some("bot-b")).unwrap(), json!({ "taskId": "t" }));
+        assert!(strip_claimed(&json!({ "fromBotId": "bot-a" }), Some("bot-b")).unwrap_err().starts_with(IDENTITY_MISMATCH));
+        assert!(strip_claimed(&json!({ "fromBotId": "bot-a" }), None).unwrap_err().starts_with(IDENTITY_MISMATCH), "the owner never acts as a bot");
     }
 }
