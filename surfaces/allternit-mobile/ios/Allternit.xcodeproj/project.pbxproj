@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1A100000000000000000013 /* ComputerAgentsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000003 /* ComputerAgentsStore.swift */; };
+		A1A100000000000000000012 /* ComputerAgentsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000002 /* ComputerAgentsClient.swift */; };
+		A1A100000000000000000011 /* ComputerAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000001 /* ComputerAgent.swift */; };
 		A1C0DE0100000000000000F2 /* UsageHybridViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0100000000000000F1 /* UsageHybridViews.swift */; };
 		38B2E491161AD7EFFACB656B /* ReadySequenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */; };
 		CAE600C5ABA4DAC0F944CA18 /* ReadySequenceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */; };
@@ -1209,6 +1212,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A1A100000000000000000003 /* ComputerAgentsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerAgentsStore.swift; sourceTree = "<group>"; };
+		A1A100000000000000000002 /* ComputerAgentsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerAgentsClient.swift; sourceTree = "<group>"; };
+		A1A100000000000000000001 /* ComputerAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerAgent.swift; sourceTree = "<group>"; };
 		A1C0DE0100000000000000F1 /* UsageHybridViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageHybridViews.swift; sourceTree = "<group>"; };
 		8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadySequenceTests.swift; sourceTree = "<group>"; };
 		AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadySequenceView.swift; sourceTree = "<group>"; };
@@ -2301,6 +2307,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		A1A100000000000000000020 /* Stores */ = {
+			isa = PBXGroup;
+			children = (
+				A1A100000000000000000003 /* ComputerAgentsStore.swift */,
+			);
+			path = Stores;
+			sourceTree = "<group>";
+		};
 		043FE374BFF2397B563A1CFB /* AgentActivity */ = {
 			isa = PBXGroup;
 			children = (
@@ -2384,6 +2398,7 @@
 			isa = PBXGroup;
 			children = (
 				563960A3AC57DCEFE6DADD4B /* ACIEvent.swift */,
+				A1A100000000000000000001 /* ComputerAgent.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -2393,6 +2408,7 @@
 			children = (
 				2381F311EC679E52A7820C09 /* ACIAgentClient.swift */,
 				065746AA1AAB611D27D806F6 /* ACIComputersClient.swift */,
+				A1A100000000000000000002 /* ComputerAgentsClient.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -3837,6 +3853,7 @@
 				F11791914996239156DFB1DE /* BrowserComputerToolLoop.swift */,
 				1158C1010E8C7FC28DF8B31E /* Models */,
 				11937EA1437F67594508C73D /* Services */,
+				A1A100000000000000000020 /* Stores */,
 				3A8BF9065CEDFF8CBB477934 /* Views */,
 			);
 			path = ACI;
@@ -4964,6 +4981,9 @@
 				D731DA00E2ABCAC5EA9A1FF6 /* ACIComputersPane.swift in Sources */,
 				0ABC103578A8870EAB8382E1 /* ACIConsoleTerminalFiles.swift in Sources */,
 				BD7F631405D1D2919CF47B8E /* ACIEvent.swift in Sources */,
+				A1A100000000000000000013 /* ComputerAgentsStore.swift in Sources */,
+				A1A100000000000000000012 /* ComputerAgentsClient.swift in Sources */,
+				A1A100000000000000000011 /* ComputerAgent.swift in Sources */,
 				8FC14EF1D85C458EC58EA0CE /* ACIExtensionsView.swift in Sources */,
 				176C7A09EBA19F29D89A74D0 /* ACIHoldButton.swift in Sources */,
 				AF8A87A3DFCA30D17D3A2793 /* ACIMcpAppsView.swift in Sources */,
