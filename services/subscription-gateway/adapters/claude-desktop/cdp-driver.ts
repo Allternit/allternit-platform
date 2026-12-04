@@ -121,3 +121,47 @@ export async function launchWithDebugPort(
   await deps.launch(input.port, { token: input.authToken, userDataDir: input.userDataDir });
   return ok({ port: input.port });
 }
+
+export interface RelaunchDeps extends LaunchDeps {
+  /** True when the debugging port already answers (the app is attached-ready). */
+  isAttached(port: number): Promise<boolean>;
+  /** Ask the running app to quit (graceful), resolving once the process is gone. */
+  quit(): Promise<void>;
+}
+const realRelaunchDeps: RelaunchDeps = {
+  ...realDeps,
+  async isAttached(port) {
+    try { return (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; }
+  },
+  async quit() {
+    await pexec("osascript", ["-e", `tell application "${APP_NAME}" to quit`]);
+    for (let i = 0; i < 40; i++) {
+      if (!(await realDeps.isRunning())) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw new Error(`${APP_NAME} did not quit`);
+  },
+};
+
+/**
+ * AAI op `app.relaunch`. Needs `consent: true`. Attached already: nothing happens. Running without the port: quit it
+ * (gracefully) and start it again with the port. Not running: just start it. The user-data dir is only passed through
+ * as a path, never read or changed. Without the vendor-signed token the lane is blocked BEFORE anything is quit.
+ */
+export async function relaunchWithDebugPort(
+  input: { consent?: boolean; port: number; authToken?: string; userDataDir?: string },
+  deps: RelaunchDeps = realRelaunchDeps,
+): Promise<AaiResult<{ relaunched: boolean; port: number }>> {
+  if (input.consent !== true)
+    return fail("POLICY_DENIED", `consent_required: restarting ${APP_NAME} with a local debugging port needs your explicit consent.`, { retryable: false, details: { code: "consent_required" } });
+  if (await deps.isAttached(input.port)) return ok({ relaunched: false, port: input.port });
+  if (!input.authToken || !input.userDataDir)
+    return launchWithDebugPort({ userConsented: true, port: input.port }, deps) as Promise<AaiResult<never>>; // LANE_BLOCKED, nothing quit
+  if (await deps.isRunning()) {
+    try { await deps.quit(); } catch (e) {
+      return fail("LANE_BLOCKED", `${APP_NAME} would not quit: ${(e as Error).message}. Quit it yourself, then connect again.`, { retryable: false });
+    }
+  }
+  const r = await launchWithDebugPort({ userConsented: true, port: input.port, authToken: input.authToken, userDataDir: input.userDataDir }, deps);
+  return r.ok ? ok({ relaunched: true, port: input.port }) : r;
+}
