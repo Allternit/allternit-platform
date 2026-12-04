@@ -365,10 +365,8 @@ async fn propose(state: &Arc<AppState>, user_id: &str, origin: &Origin, args: &V
         status: Some("backlog".into()),
         ..Default::default()
     };
-    if let Err(e) = cowork_nodes::create(&state.rails, user_id, "", &task_id, &fields, false).await {
-        return tool_error(e.fact);
-    }
-    if let Err(e) = cowork_nodes::set_task_states(&state.rails, user_id, &task_id, &[("proposed_by", by_id)]).await {
+    // `proposed_by` rides in the create's own write: the task is never a plain Backlog task.
+    if let Err(e) = cowork_nodes::create_with_states(&state.rails, user_id, "", &task_id, &fields, &[("proposed_by", by_id)], false).await {
         return tool_error(e.fact);
     }
     tool_ok(
@@ -802,6 +800,26 @@ mod tests {
         assert_eq!(out["isError"], true, "{out}");
         // The card resource names no raw HTML sinks.
         assert!(!CARD_HTML.contains("innerHTML") && CARD_HTML.contains("__TEAM_BOARD_FIXTURE__"));
+    }
+
+    /// GAP 36: the marker is in the create's own write, so the task is never a plain Backlog task.
+    #[tokio::test]
+    async fn mcp_board_propose_task_carries_proposed_by_from_the_create() {
+        let st = state().await;
+        let origin = Origin { headers: HeaderMap::new(), client: Some("claude-ai".into()) };
+        let out = call_tool(&st, "user-a", Surface::Rpc, &origin, "propose_task", &json!({ "title": "Rotate logs", "botId": "bot-a" })).await;
+        let id = out["structuredContent"]["proposed"]["taskId"].as_str().unwrap().to_string();
+        let events = cowork_nodes::ledger_events(&st.rails).await.unwrap();
+        let (_, node) = cowork_nodes::find(&events, "user-a", &id).unwrap();
+        assert_eq!(cowork_nodes::state_of(&node, "proposed_by"), Some("bot-a"));
+        let seen = call_tool(&st, "user-a", Surface::Rpc, &origin, "board_view", &json!({ "view": "needs_you" })).await;
+        assert!(seen["structuredContent"]["cards"].as_array().unwrap().iter().any(|c| c["taskId"] == id.as_str()), "{seen}");
+        // The create itself takes initial states: one write, node and marker together.
+        let f = TaskFields { title: Some("Direct".into()), status: Some("backlog".into()), ..Default::default() };
+        cowork_nodes::create_with_states(&st.rails, "user-a", "", "t-direct", &f, &[("proposed_by", "bot-a".into())], false).await.unwrap();
+        let events = cowork_nodes::ledger_events(&st.rails).await.unwrap();
+        let (_, node) = cowork_nodes::find(&events, "user-a", "t-direct").unwrap();
+        assert_eq!(cowork_nodes::state_of(&node, "proposed_by"), Some("bot-a"));
     }
 
     #[tokio::test]

@@ -488,6 +488,13 @@ pub enum Created {
 
 /// Create a task node. A repeated id returns the existing task.
 pub async fn create(rails: &RailsState, user_id: &str, workspace_id: &str, task_id: &str, f: &TaskFields, dry_run: bool) -> CoworkResult<Created> {
+    create_with_states(rails, user_id, workspace_id, task_id, f, &[], dry_run).await
+}
+
+/// [`create`] that writes `states` (node state pairs such as `proposed_by`) in
+/// the same ledger write as the node, so the task never exists without them.
+/// A repeated id returns the existing task and writes no states.
+pub async fn create_with_states(rails: &RailsState, user_id: &str, workspace_id: &str, task_id: &str, f: &TaskFields, states: &[(&str, String)], dry_run: bool) -> CoworkResult<Created> {
     if !valid_task_id(task_id) {
         return Err(CoworkError::usage(format!("task id {task_id:?} isn't valid"), "Use letters, digits, '-', '_', '.' or ':' (at most 128)."));
     }
@@ -500,7 +507,8 @@ pub async fn create(rails: &RailsState, user_id: &str, workspace_id: &str, task_
         return Err(CoworkError::new("refused", format!("task id {task_id:?} is taken"), "Create it without an id, or with a different one."));
     }
     let dag = dag_id(user_id, workspace_id);
-    let muts = create_mutations(user_id, workspace_id, task_id, None, f)?;
+    let mut muts = create_mutations(user_id, workspace_id, task_id, None, f)?;
+    muts.extend(states.iter().map(|(k, v)| set_state(&node_id(task_id), k, v)));
     if dry_run {
         let mut records = vec![format!("ensure DAG {dag}")];
         records.extend(muts.iter().map(describe));

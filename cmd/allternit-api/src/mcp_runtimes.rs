@@ -325,6 +325,23 @@ pub fn tool_descriptors() -> Vec<Value> {
             "annotations": annotations(false),
             "_meta": ui_meta(&["app"], false)
         }),
+        json!({
+            "name": "runtime_session_chain",
+            "title": "Pause or resume a chain",
+            "description": "On a vendor bot card: pause or resume a task chain that bot is part of. A person only (outside apps, API keys and bots are refused).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "runtimeSessionId": session_arg(),
+                    "action": { "type": "string", "enum": ["pause", "resume"] },
+                    "chainId": { "type": "string", "maxLength": 80, "description": "The chain id, like tr_01." }
+                },
+                "required": ["runtimeSessionId", "action", "chainId"],
+                "additionalProperties": false
+            },
+            "annotations": annotations(false),
+            "_meta": ui_meta(&["app"], false)
+        }),
     ]
 }
 
@@ -963,6 +980,20 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
                 "Answered.",
             ))
         }
+        "runtime_session_chain" => {
+            // Human only, like respond: an outside client never pauses a chain.
+            if client.is_some() {
+                return Err(refused(crate::runtime_session_gateway::HUMAN_ONLY, crate::runtime_session_gateway::HUMAN_ONLY_MESSAGE));
+            }
+            let id = session_id_arg(args)?;
+            let action = str_arg(args, "action").filter(|a| matches!(*a, "pause" | "resume")).ok_or_else(|| tool_error("action is pause or resume."))?;
+            let chain = str_arg(args, "chainId").filter(|c| safe_id(c)).ok_or_else(|| tool_error("chainId is required."))?;
+            if !chain_is_the_cards(state, user_id, id, chain).await {
+                return Err(refused("not_found", "That chain is not this bot's."));
+            }
+            let uri = format!("/factory/tasks/chains/{chain}/{action}");
+            Ok(from_route(factory_route(state, user_id, origin, Method::POST, &uri).await, "Updated."))
+        }
         "runtime_session_window_input" => {
             if client.is_some() {
                 return Err(app_only());
@@ -988,6 +1019,35 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
         }
         other => Err(tool_error(format!("Unknown tool: {other}"))),
     }
+}
+
+/// A route of the board's task API, in-process, for the owner carrying the
+/// request's proof headers (the route's own person check judges the caller).
+async fn factory_route(state: &Arc<AppState>, user_id: &str, origin: &Origin, method: Method, uri: &str) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri).header("x-allternit-user-id", user_id);
+    if let Some(h) = builder.headers_mut() {
+        h.extend(origin.headers.clone());
+    }
+    let Ok(request) = builder.body(Body::empty()) else {
+        return (StatusCode::BAD_REQUEST, json!({ "error": "bad_request", "message": "Bad chain request." }));
+    };
+    let response = crate::factory_tasks::router().with_state(state.clone()).oneshot(request).await.unwrap_or_else(|never| match never {});
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 8 << 20).await.unwrap_or_default();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// True when some task of `chain` is claimed by this card's bot or waits on
+/// this card.
+async fn chain_is_the_cards(state: &Arc<AppState>, user_id: &str, session_id: &str, chain: &str) -> bool {
+    let Ok(record) = crate::runtime_sessions::get_one(&state.db, user_id, session_id) else { return false };
+    let bot = record["gateway"]["vendorBotId"].as_str().map(str::to_string);
+    let Ok(events) = crate::cowork_nodes::ledger_events(&state.rails).await else { return false };
+    crate::cowork_nodes::user_task_nodes(&events, user_id, None).into_iter().any(|(_, n)| {
+        crate::cowork_nodes::state_of(&n, "chain_id") == Some(chain)
+            && (bot.as_deref().is_some_and(|b| crate::cowork_nodes::state_of(&n, "claim_owner_id") == Some(b))
+                || crate::cowork_nodes::state_of(&n, "chain_waiting_cards").unwrap_or_default().split(',').any(|c| c == session_id))
+    })
 }
 
 /// A refusal with its code as structured content (`{ error, message }`).
@@ -1265,6 +1325,7 @@ mod tests {
             "list_runtimes", "open_runtime_session", "start_runtime_session", "send_to_runtime_session",
             "stop_runtime_session", "runtime_session_events", "runtime_session_set_look", "runtime_session_terminal",
             "runtime_session_connect", "runtime_session_respond", "runtime_session_window", "runtime_session_window_input",
+            "runtime_session_chain",
         ]);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
@@ -1350,7 +1411,12 @@ mod tests {
             assert_eq!(out["structuredContent"]["error"], "first_party_only", "{client}: {out}");
             let out = call_tool(&st, "u1", Some(client), "runtime_session_window", &json!({ "runtimeSessionId": rs, "after": 0 })).await;
             assert_eq!(out["structuredContent"]["error"], "first_party_only", "{client}: {out}");
+            let out = call_tool(&st, "u1", Some(client), "runtime_session_chain", &json!({ "runtimeSessionId": rs, "action": "pause", "chainId": "tr_01" })).await;
+            assert_eq!(out["structuredContent"]["error"], "human_only", "{client}: {out}");
         }
+        // The owner pausing a chain that is not this card's bot's is refused.
+        let out = call_tool(&st, "u1", None, "runtime_session_chain", &json!({ "runtimeSessionId": rs, "action": "pause", "chainId": "tr_nope" })).await;
+        assert_eq!((out["isError"].as_bool(), out["structuredContent"]["error"].as_str()), (Some(true), Some("not_found")), "{out}");
         // The owner's own card reaches the route, which answers on its own terms (a Claude card is no vendor bot).
         let out = call_tool(&st, "u1", None, "runtime_session_connect", &json!({ "runtimeSessionId": rs, "action": "check" })).await;
         assert_eq!(out["isError"], true, "{out}");
