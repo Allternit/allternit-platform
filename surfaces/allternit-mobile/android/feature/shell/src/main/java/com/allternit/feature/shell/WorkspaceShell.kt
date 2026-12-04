@@ -1235,6 +1235,21 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     .testTag("shellDrawer")
                     .then(if (p == 0f) Modifier.clearAndSetSemantics {} else Modifier.semantics { contentDescription = "${mode.label} menu" }),
             ) {
+                // Bots rail taps (RAIL-SPEC-R75-77): every tap closes the drawer then routes.
+                val botsRailActions = com.allternit.feature.bots.BotsRailActions(
+                    onOpenBot = { setDrawer(false); openBotChat(it) },
+                    onNewInProject = { id ->
+                        setDrawer(false)
+                        botsLaunch = com.allternit.feature.bots.BotsLaunch(projectId = id)
+                        page = ShellPage.Home
+                    },
+                    onCreateBot = ::createBotFromDrawer,
+                    onOpenGroups = {
+                        setDrawer(false)
+                        botsLaunch = com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Groups)
+                        page = ShellPage.Home
+                    },
+                )
                 ShellDrawer(
                     mode = mode,
                     account = account,
@@ -1264,25 +1279,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     inboxCount = inbox.badgeCount,
                     newOptions = newOptions(),
                     // Bots rail from feature:bots (RAIL-SPEC-R75-77); every tap closes the drawer then routes.
-                    botsRail = {
-                        botsDrawerRail(
-                            context, botsStore,
-                            com.allternit.feature.bots.BotsRailActions(
-                                onOpenBot = { setDrawer(false); openBotChat(it) },
-                                onNewInProject = { id ->
-                                    setDrawer(false)
-                                    botsLaunch = com.allternit.feature.bots.BotsLaunch(projectId = id)
-                                    page = ShellPage.Home
-                                },
-                                onCreateBot = ::createBotFromDrawer,
-                                onOpenGroups = {
-                                    setDrawer(false)
-                                    botsLaunch = com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Groups)
-                                    page = ShellPage.Home
-                                },
-                            ),
-                        )
-                    },
+                    botsRail = { botsDrawerRail(context, botsStore, botsRailActions) },
+                    botsBottom = { com.allternit.feature.bots.BotsGroupChatsRow(botsRailActions) },
                     onCreateBot = ::createBotFromDrawer,
                 )
             }
