@@ -7,6 +7,7 @@
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import { UI } from "@/cli/ui"
+import { formatAgentsTable, listAgents, stopAgent, stopAll, type AgentsFilter } from "@/runtime/tools/computer-toolset/agents-client"
 import {
   Asleep,
   bytes,
@@ -238,6 +239,38 @@ const ComputersStatusCommand = cmd({
     }
     const s = await fetchComputeStatus()
     process.stdout.write((args.json ? JSON.stringify(s, null, 2) : formatComputeStatus(s)) + "\n")
+  }),
+})
+
+const ComputersAgentsCommand = cmd({
+  command: "agents",
+  describe: "list the agents driving your computers, or stop them (agents stop <run_id>)",
+  builder: (y: Argv) =>
+    y
+      .option("json", { type: "boolean", describe: "print JSON" })
+      .option("status", { type: "string", choices: ["active", "recent", "all"] as const, default: "active", describe: "which agents to list" })
+      .command(
+        "stop <run_id>",
+        "stop one agent run",
+        (z: Argv) => z.positional("run_id", { type: "string", demandOption: true }),
+        (args) => guard(async () => {
+          const r = await stopAgent(String(args.run_id))
+          process.stdout.write(`Stopped ${r.run_id} (${r.status})\n`)
+        }),
+      ),
+  handler: (args) => guard(async () => {
+    const r = await listAgents((args.status as AgentsFilter) ?? "active")
+    process.stdout.write((args.json ? JSON.stringify(r, null, 2) : formatAgentsTable(r)) + "\n")
+  }),
+})
+
+const ComputersStopAllCommand = cmd({
+  command: "stop-all",
+  describe: "stop every agent running on your computers, at once",
+  builder: (y: Argv) => y.option("reason", { type: "string", describe: "why (kept in the audit log)" }),
+  handler: (args) => guard(async () => {
+    const r = await stopAll(args.reason as string | undefined)
+    process.stdout.write(`Stopped ${r.stopped} agent${r.stopped === 1 ? "" : "s"}\n`)
   }),
 })
 
@@ -570,6 +603,8 @@ export const ComputersCommand = cmd({
       .command(lifecycle("stop"))
       .command(ComputersStatusCommand)
       .command(ComputersLinkCommand)
+      .command(ComputersAgentsCommand)
+      .command(ComputersStopAllCommand)
       .command(hostList<HostService>("services", "services", "services on a computer", formatServices))
       .command(hostList<HostPort>("ports", "ports", "listening ports on a computer", formatPorts))
       .command(hostList<HostUpdate>("updates", "updates", "available updates on a computer", formatUpdates))
