@@ -70,16 +70,25 @@ export function parseEvents(raw: unknown): WindowEvent[] | null {
 }
 
 // Page-side checks, evaluated through Runtime.evaluate. Shadow roots and same-origin frames are followed.
-const FOCUSED_IS_PASSWORD = `(() => {
-  let d = document, e = d.activeElement;
+const FOCUSED_WALK = `let d = document, e = d.activeElement;
   for (let i = 0; i < 8 && e; i++) {
     if (e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; continue; }
     if (e.tagName === 'IFRAME') { try { const n = e.contentDocument && e.contentDocument.activeElement; if (n && n !== e) { e = n; continue; } } catch (_) {} }
     break;
-  }
+  }`;
+const IS_PASSWORD_EL = `((e.tagName === 'INPUT' && String(e.type).toLowerCase() === 'password') || /(current|new)-password/.test((e.getAttribute && e.getAttribute('autocomplete') || '').toLowerCase()))`;
+const FOCUSED_IS_PASSWORD = `(() => {
+  ${FOCUSED_WALK}
   if (!e) return false;
-  const ac = (e.getAttribute && e.getAttribute('autocomplete') || '').toLowerCase();
-  return (e.tagName === 'INPUT' && String(e.type).toLowerCase() === 'password') || /(current|new)-password/.test(ac);
+  return ${IS_PASSWORD_EL};
+})()`;
+// The same walk and password test, plus "text" for any other editable element.
+const FOCUS_KIND = `(() => {
+  ${FOCUSED_WALK}
+  if (!e) return null;
+  if (${IS_PASSWORD_EL}) return 'focus:password';
+  if (e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|file|image|range|color)$/i.test(String(e.type)))) return 'focus:text';
+  return null;
 })()`;
 
 const CHALLENGE_PRESENT = `(() => {
@@ -100,6 +109,21 @@ async function evalBool(cdp: CdpLike, expression: string): Promise<boolean> {
 export const challengeVisible = (cdp: CdpLike) => evalBool(cdp, CHALLENGE_PRESENT).catch(() => false);
 /** Whether the focused element is a password field. */
 export const passwordFocused = (cdp: CdpLike) => evalBool(cdp, FOCUSED_IS_PASSWORD).catch(() => false);
+
+export interface WindowHint {
+  focus: "password" | "text" | null;
+  challenge: boolean;
+}
+
+/** Focus and challenge hint for a frame response, using the same checks that refuse input. */
+export async function windowHint(cdp: CdpLike): Promise<WindowHint> {
+  const kind = await cdp
+    .send("Runtime.evaluate", { expression: FOCUS_KIND, returnByValue: true })
+    .then((r) => r?.result?.value)
+    .catch(() => null);
+  const focus = kind === "focus:password" ? "password" : kind === "focus:text" ? "text" : null;
+  return { focus, challenge: await challengeVisible(cdp) };
+}
 
 /** Sliding one-second window for the 120 events/s limit. */
 export class RateWindow {
