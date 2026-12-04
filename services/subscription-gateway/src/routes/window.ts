@@ -17,14 +17,16 @@ import { requireScope, type GatewayDeps } from "../http/server.js";
 import { getAccount } from "../store/queries.js";
 import { ScreencastSession, windowSources, type CdpLike, type CdpSource } from "../../adapters/_shared/screencast.js";
 import { OFFSCREEN_POSITION } from "../worker/hidden_chrome.js";
-import { applyWindowInput, parseEvents, RateWindow } from "../../adapters/_shared/window-input.js";
+import { applyWindowInput, parseEvents, RateWindow, windowHint, type WindowHint } from "../../adapters/_shared/window-input.js";
 
 interface Live {
   source: CdpSource;
   cdp: CdpLike | null;
   session: ScreencastSession | null;
   rate: RateWindow;
+  hint?: { at: number; value: WindowHint };
 }
+const HINT_TTL_MS = 1000;
 const live = new Map<string, Live>();
 
 async function sessionFor(id: string, source: CdpSource): Promise<{ s: ScreencastSession; cdp: CdpLike; rate: RateWindow }> {
@@ -129,14 +131,24 @@ export function windowRouter(deps: GatewayDeps): Router {
       return;
     }
     try {
-      const { s } = await sessionFor(r.id, r.source);
+      const { s, cdp } = await sessionFor(r.id, r.source);
       const frame = await s.read(after, wait);
       res.set("Cache-Control", "no-store");
       if (!frame) {
         res.status(204).end();
         return;
       }
-      res.json({ rev: frame.rev, mime: frame.mime, data: frame.data, width: frame.width, height: frame.height, at: frame.at, input: frame.input });
+      // At most one hint probe per second, however fast frames arrive.
+      const l = live.get(r.id);
+      let hint = l?.hint;
+      if (!hint || Date.now() - hint.at >= HINT_TTL_MS) {
+        hint = { at: Date.now(), value: await windowHint(cdp) };
+        if (l) l.hint = hint;
+      }
+      res.json({
+        rev: frame.rev, mime: frame.mime, data: frame.data, width: frame.width, height: frame.height, at: frame.at, input: frame.input,
+        focus: hint.value.focus, challenge: hint.value.challenge,
+      });
     } catch {
       res.status(502).json({ error: "window_unavailable" });
     }
