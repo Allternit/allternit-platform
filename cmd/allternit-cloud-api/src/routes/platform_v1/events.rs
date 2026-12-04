@@ -35,9 +35,19 @@
 //! sent); a `410 Gone` ends the subscription and a `413` fails the delivery
 //! without retry; an expired (`refresh_before` passed) or ended subscription
 //! gets nothing further. Platform API endpoints keep the 051 retry rules.
+//!
+//! ## Concurrency (migration 174)
+//!
+//! Deliveries to one endpoint go one at a time, oldest event first. Up to
+//! [`MAX_ENDPOINTS_IN_FLIGHT`] endpoints are served at once, so one slow
+//! receiver (10 s per POST) cannot hold up the rest of the batch. The same
+//! rule covers MCP `terminated` notices
+//! (`mcp_events::deliver_control_due`). Counters are in [`DELIVERY_METRICS`]
+//! and on `GET /api/v1/metrics`.
 
 use std::net::IpAddr;
-use std::time::Duration;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
@@ -59,8 +69,135 @@ pub const SIGNER_ALLTERNIT: &str = "allternit";
 pub const SIGNER_STANDARD: &str = "standard_webhooks";
 
 /// How long a delivery keeps retrying.
-const RETRY_WINDOW_HOURS: i64 = 24;
-const BATCH: i64 = 50;
+pub(crate) const RETRY_WINDOW_HOURS: i64 = 24;
+pub(crate) const BATCH: i64 = 50;
+/// Endpoints served at once; deliveries inside one endpoint stay serial.
+pub const MAX_ENDPOINTS_IN_FLIGHT: usize = 8;
+
+/// What happened to one delivery attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Delivered,
+    /// Still pending, tried again after the backoff.
+    Retry,
+    /// Given up (permanent answer, window over, ended or expired endpoint).
+    Failed,
+}
+
+/// Process-lifetime delivery counters (`GET /api/v1/metrics`).
+pub struct DeliveryMetrics {
+    event: [AtomicU64; 3],
+    control: [AtomicU64; 3],
+    posts: AtomicU64,
+    post_micros: AtomicU64,
+    in_flight: AtomicI64,
+    terminated_ended: AtomicU64,
+    terminated_expired: AtomicU64,
+}
+
+pub static DELIVERY_METRICS: DeliveryMetrics = DeliveryMetrics {
+    event: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+    control: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+    posts: AtomicU64::new(0),
+    post_micros: AtomicU64::new(0),
+    in_flight: AtomicI64::new(0),
+    terminated_ended: AtomicU64::new(0),
+    terminated_expired: AtomicU64::new(0),
+};
+
+const OUTCOMES: [(Outcome, &str); 3] = [(Outcome::Delivered, "delivered"), (Outcome::Retry, "retry"), (Outcome::Failed, "failed")];
+
+impl DeliveryMetrics {
+    fn slot(o: Outcome) -> usize {
+        match o {
+            Outcome::Delivered => 0,
+            Outcome::Retry => 1,
+            Outcome::Failed => 2,
+        }
+    }
+
+    /// One event delivery (`control = false`) or control notice finished an attempt.
+    pub fn record(&self, control: bool, outcome: Outcome) {
+        let set = if control { &self.control } else { &self.event };
+        set[Self::slot(outcome)].fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `n` terminated notices queued; `expired` = by the expiry check, else an end or revoke.
+    pub fn terminated_queued(&self, expired: bool, n: u64) {
+        let c = if expired { &self.terminated_expired } else { &self.terminated_ended };
+        c.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// Prometheus text for the metrics route.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        out.push_str("# HELP allternit_webhook_deliveries_total Webhook delivery attempts by kind (event, control) and outcome\n");
+        out.push_str("# TYPE allternit_webhook_deliveries_total counter\n");
+        for (kind, set) in [("event", &self.event), ("control", &self.control)] {
+            for (o, name) in OUTCOMES {
+                out.push_str(&format!("allternit_webhook_deliveries_total{{kind=\"{kind}\",outcome=\"{name}\"}} {}\n", set[Self::slot(o)].load(Ordering::Relaxed)));
+            }
+        }
+        out.push_str("# HELP allternit_webhook_posts_total Webhook POSTs sent\n# TYPE allternit_webhook_posts_total counter\n");
+        out.push_str(&format!("allternit_webhook_posts_total {}\n", self.posts.load(Ordering::Relaxed)));
+        out.push_str("# HELP allternit_webhook_post_seconds_total Time spent in webhook POSTs\n# TYPE allternit_webhook_post_seconds_total counter\n");
+        out.push_str(&format!("allternit_webhook_post_seconds_total {:.3}\n", self.post_micros.load(Ordering::Relaxed) as f64 / 1e6));
+        out.push_str("# HELP allternit_webhook_posts_in_flight Webhook POSTs waiting on a receiver now\n# TYPE allternit_webhook_posts_in_flight gauge\n");
+        out.push_str(&format!("allternit_webhook_posts_in_flight {}\n", self.in_flight.load(Ordering::Relaxed)));
+        out.push_str("# HELP allternit_mcp_terminated_queued_total MCP terminated notices queued by cause\n# TYPE allternit_mcp_terminated_queued_total counter\n");
+        out.push_str(&format!("allternit_mcp_terminated_queued_total{{cause=\"ended\"}} {}\n", self.terminated_ended.load(Ordering::Relaxed)));
+        out.push_str(&format!("allternit_mcp_terminated_queued_total{{cause=\"expired\"}} {}\n", self.terminated_expired.load(Ordering::Relaxed)));
+        out
+    }
+}
+
+/// Send one POST through `poster`, counted in [`DELIVERY_METRICS`].
+pub(crate) async fn timed_post(poster: &dyn Poster, url: &str, headers: &[(String, String)], body: &[u8]) -> Result<(u16, Vec<u8>), PostError> {
+    let m = &DELIVERY_METRICS;
+    m.in_flight.fetch_add(1, Ordering::Relaxed);
+    let started = Instant::now();
+    let out = poster.post(url, headers, body).await;
+    m.in_flight.fetch_sub(1, Ordering::Relaxed);
+    m.posts.fetch_add(1, Ordering::Relaxed);
+    m.post_micros.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+    out
+}
+
+/// Run `f` over `items`: items with the same `key` one after another, in the
+/// given order; up to [`MAX_ENDPOINTS_IN_FLIGHT`] keys at once. Every group
+/// runs to its end or its first error; the first error is returned.
+pub(crate) async fn per_endpoint<T, K, F, Fut>(items: Vec<T>, key: K, f: F) -> Result<(), sqlx::Error>
+where
+    K: Fn(&T) -> String,
+    F: Fn(T) -> Fut,
+    Fut: std::future::Future<Output = Result<(), sqlx::Error>>,
+{
+    use futures::stream::{self, StreamExt};
+    let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut groups: Vec<Vec<T>> = Vec::new();
+    for item in items {
+        let k = key(&item);
+        match index.get(&k) {
+            Some(&i) => groups[i].push(item),
+            None => {
+                index.insert(k, groups.len());
+                groups.push(vec![item]);
+            }
+        }
+    }
+    let f = &f;
+    let results: Vec<Result<(), sqlx::Error>> = stream::iter(groups)
+        .map(|group| async move {
+            for item in group {
+                f(item).await?;
+            }
+            Ok::<(), sqlx::Error>(())
+        })
+        .buffer_unordered(MAX_ENDPOINTS_IN_FLIGHT)
+        .collect()
+        .await;
+    results.into_iter().collect()
+}
 
 /// Store `type` for the project and queue it for every endpoint that wants it.
 /// Returns the event id.
@@ -334,15 +471,21 @@ async fn finish_failed(db: &PgPool, id: &str, attempts: i32, status: Option<i32>
 
 /// End an MCP subscription: nothing further is delivered to it.
 pub async fn deactivate_endpoint(db: &PgPool, endpoint_id: &str, reason: &str) -> Result<(), sqlx::Error> {
+    let mut conn = db.acquire().await?;
+    deactivate_endpoint_in(&mut conn, endpoint_id, reason).await
+}
+
+/// [`deactivate_endpoint`] on one connection (or inside a transaction).
+pub async fn deactivate_endpoint_in(conn: &mut sqlx::PgConnection, endpoint_id: &str, reason: &str) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE platform_webhooks SET deleted_at = COALESCE(deleted_at, now()), deactivated_reason = $2, updated_at = now() WHERE id = $1")
         .bind(endpoint_id)
         .bind(reason)
-        .execute(db)
+        .execute(&mut *conn)
         .await?;
     sqlx::query("UPDATE platform_webhook_deliveries SET state = 'failed', last_error = $2 WHERE webhook_id = $1 AND state = 'pending'")
         .bind(endpoint_id)
         .bind(format!("subscription ended: {reason}"))
-        .execute(db)
+        .execute(&mut *conn)
         .await?;
     Ok(())
 }
@@ -372,7 +515,7 @@ pub async fn deliver_due(db: &PgPool, _client: &reqwest::Client) -> Result<usize
 
 /// [`deliver_due`] through any [`Poster`].
 pub async fn deliver_due_with(db: &PgPool, poster: &dyn Poster) -> Result<usize, sqlx::Error> {
-    let due: Vec<Due> = sqlx::query_as(
+    let mut due: Vec<Due> = sqlx::query_as(
         "UPDATE platform_webhook_deliveries d SET next_attempt_at = now() + interval '5 minutes' \
          FROM platform_webhooks w, platform_events e \
          WHERE d.id IN (SELECT id FROM platform_webhook_deliveries WHERE state = 'pending' AND next_attempt_at <= now() ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED) \
@@ -386,69 +529,83 @@ pub async fn deliver_due_with(db: &PgPool, poster: &dyn Poster) -> Result<usize,
     .bind(BATCH)
     .fetch_all(db)
     .await?;
-    for d in &due {
-        let mcp = d.endpoint_kind == KIND_MCP;
-        let attempts = d.attempts + 1;
-        if mcp && d.endpoint_ended {
-            finish_failed(db, &d.id, d.attempts, None, "subscription ended").await?;
-            continue;
+    let n = due.len();
+    // Oldest event first inside each endpoint (RETURNING has no order).
+    due.sort_by(|a, b| (a.event_created, &a.id).cmp(&(b.event_created, &b.id)));
+    per_endpoint(due, |d| d.endpoint_id.clone(), |d| async move {
+        let outcome = deliver_one(db, poster, &d).await?;
+        DELIVERY_METRICS.record(false, outcome);
+        Ok::<(), sqlx::Error>(())
+    })
+    .await?;
+    Ok(n)
+}
+
+/// One claimed delivery: send it and store what happened.
+async fn deliver_one(db: &PgPool, poster: &dyn Poster, d: &Due) -> Result<Outcome, sqlx::Error> {
+    let mcp = d.endpoint_kind == KIND_MCP;
+    let attempts = d.attempts + 1;
+    if mcp && d.endpoint_ended {
+        finish_failed(db, &d.id, d.attempts, None, "subscription ended").await?;
+        return Ok(Outcome::Failed);
+    }
+    if mcp && d.refresh_before.is_some_and(|r| r <= Utc::now()) {
+        finish_failed(db, &d.id, d.attempts, None, "subscription expired").await?;
+        return Ok(Outcome::Failed);
+    }
+    let body = body_for(d);
+    if mcp && body.len() > mcp_protocol::events::MAX_EVENT_BYTES {
+        finish_failed(db, &d.id, d.attempts, None, "payload too large (over 256 KiB)").await?;
+        return Ok(Outcome::Failed);
+    }
+    let headers = match headers_for(d, Utc::now().timestamp(), &body) {
+        Ok(h) => h,
+        Err(e) => {
+            finish_failed(db, &d.id, d.attempts, None, &e).await?;
+            return Ok(Outcome::Failed);
         }
-        if mcp && d.refresh_before.is_some_and(|r| r <= Utc::now()) {
-            finish_failed(db, &d.id, d.attempts, None, "subscription expired").await?;
-            continue;
-        }
-        let body = body_for(d);
-        if mcp && body.len() > mcp_protocol::events::MAX_EVENT_BYTES {
-            finish_failed(db, &d.id, d.attempts, None, "payload too large (over 256 KiB)").await?;
-            continue;
-        }
-        let headers = match headers_for(d, Utc::now().timestamp(), &body) {
-            Ok(h) => h,
-            Err(e) => {
-                finish_failed(db, &d.id, d.attempts, None, &e).await?;
-                continue;
-            }
-        };
-        let outcome = poster.post(&d.url, &headers, &body).await;
-        match outcome {
-            Ok((status, _)) if (200..300).contains(&status) => {
-                sqlx::query("UPDATE platform_webhook_deliveries SET state = 'delivered', attempts = $2, last_status = $3, last_error = NULL, delivered_at = now() WHERE id = $1")
-                    .bind(&d.id)
-                    .bind(attempts)
-                    .bind(status as i32)
-                    .execute(db)
-                    .await?;
-            }
-            Ok((410, _)) if mcp => {
-                finish_failed(db, &d.id, attempts, Some(410), "HTTP 410").await?;
-                deactivate_endpoint(db, &d.endpoint_id, "gone").await?;
-            }
-            Ok((413, _)) if mcp => {
-                finish_failed(db, &d.id, attempts, Some(413), "HTTP 413").await?;
-            }
-            other => {
-                let (status, error) = match other {
-                    Ok((s, _)) => (Some(s as i32), format!("HTTP {s}")),
-                    Err(e) => (None, e.message()),
-                };
-                let give_up = Utc::now() - d.created_at > chrono::Duration::hours(RETRY_WINDOW_HOURS);
-                sqlx::query(
-                    "UPDATE platform_webhook_deliveries SET attempts = $2, last_status = $3, last_error = $4, \
-                     state = CASE WHEN $5 THEN 'failed' ELSE 'pending' END, \
-                     next_attempt_at = now() + make_interval(secs => $6::float8) WHERE id = $1",
-                )
+    };
+    match timed_post(poster, &d.url, &headers, &body).await {
+        Ok((status, _)) if (200..300).contains(&status) => {
+            sqlx::query("UPDATE platform_webhook_deliveries SET state = 'delivered', attempts = $2, last_status = $3, last_error = NULL, delivered_at = now() WHERE id = $1")
                 .bind(&d.id)
                 .bind(attempts)
-                .bind(status)
-                .bind(&error)
-                .bind(give_up)
-                .bind(backoff_secs(attempts) as f64)
+                .bind(status as i32)
                 .execute(db)
                 .await?;
-            }
+            Ok(Outcome::Delivered)
+        }
+        Ok((410, _)) if mcp => {
+            finish_failed(db, &d.id, attempts, Some(410), "HTTP 410").await?;
+            deactivate_endpoint(db, &d.endpoint_id, "gone").await?;
+            Ok(Outcome::Failed)
+        }
+        Ok((413, _)) if mcp => {
+            finish_failed(db, &d.id, attempts, Some(413), "HTTP 413").await?;
+            Ok(Outcome::Failed)
+        }
+        other => {
+            let (status, error) = match other {
+                Ok((s, _)) => (Some(s as i32), format!("HTTP {s}")),
+                Err(e) => (None, e.message()),
+            };
+            let give_up = Utc::now() - d.created_at > chrono::Duration::hours(RETRY_WINDOW_HOURS);
+            sqlx::query(
+                "UPDATE platform_webhook_deliveries SET attempts = $2, last_status = $3, last_error = $4, \
+                 state = CASE WHEN $5 THEN 'failed' ELSE 'pending' END, \
+                 next_attempt_at = now() + make_interval(secs => $6::float8) WHERE id = $1",
+            )
+            .bind(&d.id)
+            .bind(attempts)
+            .bind(status)
+            .bind(&error)
+            .bind(give_up)
+            .bind(backoff_secs(attempts) as f64)
+            .execute(db)
+            .await?;
+            Ok(if give_up { Outcome::Failed } else { Outcome::Retry })
         }
     }
-    Ok(due.len())
 }
 
 /// Monthly number fees: one `number_*_month` usage row per live API number per
@@ -512,7 +669,8 @@ pub async fn record_agent_months(db: &PgPool) -> Result<u64, sqlx::Error> {
     Ok(n)
 }
 
-/// Background worker: webhook deliveries every 5 s; the approvals expiry sweep
+/// Background worker: webhook deliveries and queued MCP `terminated` notices
+/// every 5 s, the MCP subscription expiry check every 60 s (both workers); the approvals expiry sweep
 /// every 60 s (`approvals::expire_due`); stuck responses every 5 minutes
 /// (`responses::fail_abandoned`); number, agent, mailbox and identity months
 /// every 6 h; usage to Stripe every 5 min, only when that is switched on
@@ -569,6 +727,16 @@ fn spawn_worker_with(db: PgPool, number_months: bool) {
             }
             if let Err(e) = deliver_due(&db, &client).await {
                 tracing::warn!("platform webhook delivery: {e}");
+            }
+            // MCP subscriptions past their TTL get one `terminated` notice, every 60 s.
+            if ticks % 12 == 0 {
+                if let Err(e) = crate::routes::mcp_events::queue_expired_terminations(&db).await {
+                    tracing::warn!("mcp events expiry check: {e}");
+                }
+            }
+            // Queued `terminated` notices (owner end, revoke, expiry), retried with backoff.
+            if let Err(e) = crate::routes::mcp_events::deliver_control_due(&db).await {
+                tracing::warn!("mcp events terminated delivery: {e}");
             }
             ticks = ticks.wrapping_add(1);
             tokio::time::sleep(Duration::from_secs(5)).await;
