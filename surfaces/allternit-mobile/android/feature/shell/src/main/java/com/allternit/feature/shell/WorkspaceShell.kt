@@ -70,6 +70,7 @@ import com.allternit.feature.projects.ProjectsNav
 import com.allternit.feature.shell.backdrop.BackdropScope
 import com.allternit.feature.shell.backdrop.BackdropSurface
 import com.allternit.feature.shell.backdrop.StageBackdrop
+import com.allternit.feature.bots.botsDrawerRail
 import com.allternit.feature.shell.backdrop.StageBackdrops
 import com.allternit.feature.shell.backdrop.StageBackdropStore
 import kotlinx.coroutines.flow.first
@@ -132,7 +133,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     val scope = rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(Unit) { com.allternit.feature.chat.ChatHooks.onNotificationsGranted = { com.allternit.feature.push.AllternitPush.registerIfAuthorized(context) } }
 
-    var mode by remember { mutableStateOf(launch.mode ?: ShellModePrefs.load(context)) }
+    var mode by remember { mutableStateOf(launch.mode ?: if (account == null) ShellMode.Home else ShellModePrefs.load(context)) }
     // The home composer's voice button opens a new chat that starts voice mode once.
     var voiceOnOpen by remember { mutableStateOf(false) }
     /** A Settings page to open on top of the root ("subscriptions" = Connections); cleared when Settings closes. */
@@ -311,6 +312,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     }
     // Wave F4a: the live view of a linked phone (iOS ACIComputersPane fullScreenCover PhoneLiveView).
     var phoneLive by remember { mutableStateOf<com.allternit.feature.computer.CloudPhone?>(null) }
+    // Catalog > MCP Apps > "Build and review apps": the full-screen manager over the Catalog.
+    var mcpManager by remember { mutableStateOf(false) }
 
     // Wave F1: Code mode (iOS CodeModeView). The thread is this shell's chat screen on a code session;
     // the Code home, the tools and the terminal come from :feature:code.
@@ -417,6 +420,27 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         }
     }
     // Views that draw a composer host the orb in its row; every other view gets the shell's orb on the same line.
+    val chatBotGate = remember {
+        ComposerBotGate { botId -> if (botId != null) openBotChat(botId) else pickMode(ShellMode.Bots) }
+    }
+    // New orb › Incognito: a private thread with the main bot, opened in Bots (web startIncognitoThread).
+    val incognitoBot = botsStore.agents.firstOrNull { it.isMainBot }
+    val incognito: (() -> Unit)? = incognitoBot?.let { bot ->
+        {
+            scope.launch {
+                when (val r = com.allternit.feature.bots.BotsApi.createIncognitoThread(bot.id)) {
+                    is com.allternit.feature.bots.BotsResult.Ok -> {
+                        mode = ShellMode.Bots
+                        ShellModePrefs.save(context, ShellMode.Bots)
+                        botsLaunch = com.allternit.feature.bots.BotsLaunch(openBotId = bot.id, openSessionId = r.value)
+                        page = ShellPage.Home
+                    }
+                    is com.allternit.feature.bots.BotsResult.Failed ->
+                        android.widget.Toast.makeText(context, "Couldn't start an incognito chat. ${r.message}".trim(), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     var composerOrbHosts by remember { mutableIntStateOf(0) }
     val composerChrome: @Composable (Boolean, Boolean, (() -> Unit)?) -> Unit = { toolsOpen, sessionOpen, newAction ->
         DisposableEffect(Unit) {
@@ -429,7 +453,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 onOpenHub = { focusManager.clearFocus(); hubOpen = true },
                 onNew = newAction ?: ::newItem,
                 onQuickTask = { focusManager.clearFocus(); quickTaskOpen = true },
-                focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null)
+                focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null,
+                onIncognito = incognito)
         }
     }
     // Wave F3: ACI mode's host (iOS ACITabView): the relay for runs and workflows, ☰, sign-in.
@@ -507,6 +532,25 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         }
     }
     val onPickPdf: () -> Unit = { pickPdf.launch(arrayOf("application/pdf")) }
+    // Catalog > MCP Apps > Make an MCP app: a new chat that sends the prompt, the same path as the home composer's send.
+    val startChatWithPrompt: (String) -> Unit = { prompt ->
+        val draft = ComposerDraft(text = prompt)
+        chat.startNewSession()
+        chat.send(draft.toChatRequest())
+        page = ShellPage.Chat(session = null, draft = draft)
+    }
+    // The Catalog's host (the drawer's Catalog row, the mini-apps route): MCP Apps' "Build and review apps" opens the manager.
+    fun catalogHost() = com.allternit.feature.settings.SettingsHost(
+        account = account,
+        backend = chatBackend,
+        versionName = "",
+        onClose = { page = ShellPage.Settings },
+        connections = { _ -> },
+        openPhoneControl = { page = ShellPage.Section(RailRow("phone-control", "Phone control", DesignR.drawable.ph_cpu)) },
+        openModels = { page = ShellPage.Section(RailRow("models", "Models", DesignR.drawable.ph_cpu)) },
+        startChat = startChatWithPrompt,
+        openAppManager = { mcpManager = true },
+    )
     // The deck Artifacts menu's Open: that artifact in the library.
     val openArtifactId: (String) -> Unit = { id -> libraryStudio = null; libraryOpenId = id; libraryNonce++; page = ShellPage.Section(libraryRow) }
     // The studio's Chat pane: the shell's one chat, on the studio's session (iOS ArtifactStudioView).
@@ -578,6 +622,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 topDeck = spec.topDeck,
                 onTemplates = spec.onTemplates,
                 onTyping = spec.onTyping,
+                onCreateBot = spec.onCreateBot,
                 onVoiceMode = spec.onVoiceMode,
                 // iOS bot composers pass playGamesAnytime: true.
                 playGamesAnytime = true,
@@ -592,6 +637,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         noComputer = { store.noComputer },
         backdrop = { botId, hex -> BotBackdrop(botId, hex) },
         openConnections = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
+        replayIntro = { ModeIntroGate.replay(ShellMode.Bots) },
         openSignIn = { page = ShellPage.Settings },
         openArtifact = { a -> page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = page) },
         openProjectInLibrary = { id -> page = ShellPage.Project(id) },
@@ -601,6 +647,14 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     )
 
     /** iOS newOptions: press and hold the New pill. */
+    /** The rail's "+" and the New pill's Create bot: the Bots home with its new-bot sheet open. */
+    fun createBotFromDrawer() {
+        setDrawer(false)
+        mode = ShellMode.Bots
+        ShellModePrefs.save(context, ShellMode.Bots)
+        botsLaunch = com.allternit.feature.bots.BotsLaunch(createBot = true)
+        page = ShellPage.Home
+    }
     fun newOptions(): List<NewOption> {
         val quick = NewOption("quick-task", "Quick task", com.allternit.core.design.R.drawable.ph_lightning) { quickTaskOpen = true }
         val scheduled = NewOption("scheduled", "New scheduled task", com.allternit.core.design.R.drawable.ph_clock) {
@@ -610,7 +664,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         return when (mode) {
             ShellMode.Home -> listOf(continueCli("chat"), scheduled, quick)
             ShellMode.Code -> listOf(continueCli("code"), scheduled, quick)
-            ShellMode.Aci, ShellMode.Bots -> listOf(quick)
+            ShellMode.Aci -> listOf(quick)
+            ShellMode.Bots -> listOf(quick, NewOption("create-bot", "Create bot", com.allternit.core.design.R.drawable.ph_plus, ::createBotFromDrawer))
         }
     }
 
@@ -637,6 +692,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         com.allternit.core.design.LocalTapOffSignal provides tapOff,
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = ShellSans),
         LocalComposerOrbs provides composerChrome,
+        // Chat runs as the main bot: the @ list gates other bots and opens them in Bots (web chatBotGate).
+        LocalComposerBotGate provides (if (mode == ShellMode.Home) chatBotGate else null),
         LocalIntroSeenStore provides introStore,
         com.allternit.core.design.LocalBannerAccountId provides account?.userId,
     ) {
@@ -804,6 +861,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             codeSessionBar = if (mode == ShellMode.Code) (codeSessionBar@{ barTitle: String ->
                                 val sid = chat.currentSessionId
                                 var pins by remember(sid) { mutableStateOf(RailPinPrefs.pinned(context)) }
+                                var codeShareOpen by remember(sid) { mutableStateOf(false) }
                                 val barScope = androidx.compose.runtime.rememberCoroutineScope()
                                 // 79: one Code header. With no session yet it is the regular Code header (the GIZZI CODE title, the same
                                 // top-right capsules, the round menu button), never a separate "New session" bar, so Terminal and back stay in it.
@@ -851,8 +909,21 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                         onDelete = { chat.deleteCurrentSession { page = ShellPage.Home } },
                                         onBack = { chat.startNewSession(); page = ShellPage.Home; codeRoute = com.allternit.feature.code.CodeRoute.Overview },
                                         onJump = { codeHost.openSession(it) },
+                                        // R45: Share and Archive reuse the chat title menu's actions (ThreadShareSheet, store.setArchived).
+                                        onShare = { codeShareOpen = true },
+                                        onArchive = {
+                                            val err = store.setArchived(sid, true)
+                                            if (err == null) { chat.startNewSession(); page = ShellPage.Home; codeRoute = com.allternit.feature.code.CodeRoute.Overview }
+                                            err
+                                        },
                                     ),
                                 )
+                                if (codeShareOpen) {
+                                    com.allternit.feature.chat.ThreadShareSheet(
+                                        backend = chatBackend, sessionId = sid, title = barTitle.ifEmpty { "Allternit" },
+                                        messages = chat.messages, onDismiss = { codeShareOpen = false },
+                                    )
+                                }
                             }) else null,
                         )
                         is ShellPage.Section -> when (current.row.id) {
@@ -881,10 +952,25 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 com.allternit.feature.computer.AciRoot(aciHost)
                             }
                             // The drawer's More menu opens Mini Apps (iOS HistorySidebarView MiniAppsStoreView).
-                            "mini-apps" -> com.allternit.feature.computer.AciMiniAppsStore(onClose = { page = ShellPage.Home })
-                            "mcp-apps", "browser-extensions", "computers" -> {
+                            // Web phone parity (7f6f3cba8): mini-apps and the old ACI "mcp-apps" deep link land in Catalog > MCP Apps.
+                            "mini-apps", "mcp-apps" -> {
+                                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                                    com.allternit.feature.settings.CustomizeRoot(
+                                        catalogHost(),
+                                        onBack = { page = ShellPage.Home },
+                                        initialTab = com.allternit.feature.settings.CATALOG_INITIAL_TAB_MCP,
+                                    )
+                                    if (mcpManager) androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary)) {
+                                        com.allternit.feature.computer.AciMcpAppsView(aciHost)
+                                        androidx.compose.material3.TextButton(
+                                            onClick = { mcpManager = false },
+                                            modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(8.dp),
+                                        ) { androidx.compose.material3.Text("Done") }
+                                    }
+                                }
+                            }
+                            "browser-extensions", "computers" -> {
                                 val aciTab = when (current.row.id) {
-                                    "mcp-apps" -> com.allternit.feature.computer.AciTab.Apps
                                     "browser-extensions" -> com.allternit.feature.computer.AciTab.Extensions
                                     else -> com.allternit.feature.computer.AciTab.Computers
                                 }
@@ -926,15 +1012,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             )
                             // Wave G2: Customize (iOS CustomizeScreen) and Connectors (iOS ConnectorsListView), from the drawer and the + sheet.
                             "customize" -> com.allternit.feature.settings.CustomizeRoot(
-                                com.allternit.feature.settings.SettingsHost(
-                                    account = account,
-                                    backend = chatBackend,
-                                    versionName = "",
-                                    onClose = { page = ShellPage.Settings },
-                                    connections = { _ -> },
-                                    openPhoneControl = { page = ShellPage.Section(RailRow("phone-control", "Phone control", DesignR.drawable.ph_cpu)) },
-                                    openModels = { page = ShellPage.Section(RailRow("models", "Models", DesignR.drawable.ph_cpu)) },
-                                ),
+                                catalogHost(),
                                 onBack = { page = ShellPage.Home },
                             )
                             "connectors" -> com.allternit.feature.settings.ConnectorsRoot(onBack = { page = ShellPage.Home })
@@ -1028,6 +1106,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 openModels = { page = ShellPage.Section(RailRow("models", "Models", DesignR.drawable.ph_cpu)) },
                                 // Files & devices → Open Cowork workspace (iOS sets the mode to Cowork; Android opens the Cowork section).
                                 openCowork = { page = ShellPage.Section(RailRow("cowork", "Cowork", DesignR.drawable.ph_desktop)) },
+                                startChat = startChatWithPrompt,
                             ),
                         )
                         ShellPage.AllChats -> SessionOverviewScreen(
@@ -1086,7 +1165,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 onOpenHub = { focusManager.clearFocus(); hubOpen = true },
                                 onNew = ::newItem,
                                 onQuickTask = { focusManager.clearFocus(); quickTaskOpen = true },
-                                focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null)
+                                focusedBot = if (mode == ShellMode.Bots) botsStore.focusedBot else null,
+                                onIncognito = incognito)
                         }
                     }
                 }
@@ -1164,6 +1244,27 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     onInbox = { inboxOpen = true },
                     inboxCount = inbox.badgeCount,
                     newOptions = newOptions(),
+                    // Bots rail from feature:bots (RAIL-SPEC-R75-77); every tap closes the drawer then routes.
+                    botsRail = {
+                        botsDrawerRail(
+                            context, botsStore,
+                            com.allternit.feature.bots.BotsRailActions(
+                                onOpenBot = { setDrawer(false); openBotChat(it) },
+                                onNewInProject = { id ->
+                                    setDrawer(false)
+                                    botsLaunch = com.allternit.feature.bots.BotsLaunch(projectId = id)
+                                    page = ShellPage.Home
+                                },
+                                onCreateBot = ::createBotFromDrawer,
+                                onOpenGroups = {
+                                    setDrawer(false)
+                                    botsLaunch = com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Groups)
+                                    page = ShellPage.Home
+                                },
+                            ),
+                        )
+                    },
+                    onCreateBot = ::createBotFromDrawer,
                 )
             }
         }
@@ -1182,7 +1283,6 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     "main-bot" -> botsStore.agents.filter { it.isMainBot }.take(1).map { HubItem(it.id, it.displayName) }
                     "bots" -> botsStore.bots.take(4).map { HubItem(it.id, it.displayName) }
                     "groups" -> botsStore.groups.take(4).map { HubItem(it.id, it.name, it.lastLine) }
-                    "bot-projects" -> botsStore.projects.take(4).map { HubItem(it.id, it.title) }
                     else -> emptyList()
                 }
             },
@@ -1193,10 +1293,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 if (section.id == "recents" || section.id == "sessions") {
                     store.sessions.firstOrNull { it.id == item.key }?.let { openInItsMode(it) }
                 } else if (section.id == "bots" || section.id == "main-bot") openBotChat(item.key)
-                else if (section.id == "groups" || section.id == "bot-projects") {
+                else if (section.id == "groups") {
                     pickMode(ShellMode.Bots)
-                    botsLaunch = if (section.id == "groups") com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Group(item.key))
-                        else com.allternit.feature.bots.BotsLaunch(projectId = item.key)
+                    botsLaunch = com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Group(item.key))
                 } else openHubSection(m, section)
             },
             onDismiss = { hubOpen = false },
@@ -1288,6 +1387,8 @@ private fun launchSection(tab: String): RailRow? {
             "models" -> RailRow("models", "Models", DesignR.drawable.ph_cpu)
             "connectors" -> RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)
             "computers" -> RailRow("computers", "Computers", DesignR.drawable.ph_desktop)
+            // Not a rail row any more (web phone 7f6f3cba8); the route opens Catalog > MCP Apps.
+            "mcp-apps", "mini-apps" -> RailRow("mcp-apps", "MCP Apps", DesignR.drawable.ph_squares_four)
             else -> null
         }
 }

@@ -201,6 +201,9 @@ fun BotNameText(
     overflow: androidx.compose.ui.text.style.TextOverflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
     fontWeight: androidx.compose.ui.text.font.FontWeight? = null,
     maxLines: Int = Int.MAX_VALUE,
+    /** Extra text style (font family, letter spacing); the explicit params above win. */
+    style: androidx.compose.ui.text.TextStyle = androidx.compose.ui.text.TextStyle.Default,
+    textAlign: androidx.compose.ui.text.style.TextAlign? = null,
 ) {
     val parts = text.split("A://")
     val markHeight = fontSize * 0.78f
@@ -228,6 +231,8 @@ fun BotNameText(
         fontWeight = fontWeight,
         maxLines = maxLines,
         overflow = overflow,
+        style = style,
+        textAlign = textAlign,
         modifier = modifier.semantics { contentDescription = text },
     )
 }

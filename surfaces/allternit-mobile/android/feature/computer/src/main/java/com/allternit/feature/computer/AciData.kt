@@ -50,8 +50,11 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** ACI's four views (iOS ACITab, the web phone's `AciTab`): the drawer's ACI rail picks one. */
-enum class AciTab { Agent, Apps, Computers, Extensions }
+/**
+ * ACI's views: Computers and Extensions are rail pages, Agent is the landing (kept; open question Q5). MCP Apps left ACI
+ * (web phone 7f6f3cba8): they live in Catalog > MCP Apps, and the manager opens full screen from there (AciMcpAppsView).
+ */
+enum class AciTab { Agent, Computers, Extensions }
 
 /** Which ACI view shows, shared by the drawer rail and the ACI screen (iOS ACINavStore). */
 object AciNav {

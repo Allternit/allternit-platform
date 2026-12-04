@@ -1065,14 +1065,14 @@ mod tests {
     fn registered_bot_panes_get_bot_id_and_others_do_not() {
         let mut file = super::super::registry::RegistryFile::default();
         file.sessions.insert(
-            "ao-lead-bonsai-lead".into(),
+            "ao-lead-demo-lead".into(),
             super::super::registry::Entry {
-                bot: Some(super::super::registry::BotRef::placeholder("lead-bonsai-lead")),
+                bot: Some(super::super::registry::BotRef::placeholder("lead-demo-lead")),
                 ..Default::default()
             },
         );
         let bots = bots_of(&file);
-        assert_eq!(bots.get("ao-lead-bonsai-lead").map(String::as_str), Some("local:lead-bonsai-lead"));
+        assert_eq!(bots.get("ao-lead-demo-lead").map(String::as_str), Some("local:lead-demo-lead"));
         assert_eq!(bots.get("ao-pane-w3:p1"), None);
     }
 

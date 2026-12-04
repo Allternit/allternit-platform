@@ -154,6 +154,31 @@ export function readCraft() { return SNAPSHOT; }`,
         });
     },
 };
+// Inline the Allternit catalog (repo catalog/: catalog.json, .claude-plugin/marketplace.json,
+// plugins/**) into src/runtime/plugins/catalogFiles.ts. `gizzi plugin catalog|add|remove` and
+// the first-run seed copy it to ~/.gizzi/allternit-catalog, the directory marketplace "allternit".
+const catalogEmbedPlugin = {
+    name: "catalog-embed",
+    setup(build) {
+        build.onLoad({ filter: /[\\/]runtime[\\/]plugins[\\/]catalogFiles\.ts$/ }, async () => {
+            const { walkCatalog } = await import(resolve("src/runtime/plugins/catalogFiles.ts"));
+            const snapshot = walkCatalog(resolve("../../catalog"));
+            if (!snapshot) {
+                console.error("❌ ../../catalog has no catalog.json or .claude-plugin/marketplace.json. Run: python3 catalog/scripts/build_catalog.py");
+                process.exit(1);
+            }
+            const kb = Math.round(JSON.stringify(snapshot).length / 1024);
+            console.log(`   ✓ Allternit catalog inlined: ${snapshot.catalog.plugins.length} plugin(s), version ${snapshot.version} (${kb} KB)`);
+            return {
+                contents: `const SNAPSHOT = ${JSON.stringify(snapshot)};
+export const CATALOG_DIR = "";
+export function walkCatalog() { return SNAPSHOT; }
+export function readCatalog() { return SNAPSHOT; }`,
+                loader: "js",
+            };
+        });
+    },
+};
 // Embed .md and .txt files as string constants at bundle time
 const textEmbedPlugin = {
     name: "text-embed",
@@ -433,7 +458,7 @@ const workerBundleResult = await Bun.build({
     features: FEATURES,
     conditions: ["browser"],
     external: ["electron", "chromium-bidi/*", "playwright-core/*"],
-    plugins: [craftEmbedPlugin, wasmEmbedPlugin, textEmbedPlugin, bundlePlugin],
+    plugins: [craftEmbedPlugin, catalogEmbedPlugin, wasmEmbedPlugin, textEmbedPlugin, bundlePlugin],
 });
 if (!workerBundleResult.success) {
     console.error("Worker bundle failed:");
@@ -456,7 +481,7 @@ const bundleResult = await Bun.build({
     features: FEATURES,
     conditions: ["browser"],
     external: ["electron", "chromium-bidi/*", "playwright-core/*"],
-    plugins: [craftEmbedPlugin, wasmEmbedPlugin, textEmbedPlugin, bundlePlugin],
+    plugins: [craftEmbedPlugin, catalogEmbedPlugin, wasmEmbedPlugin, textEmbedPlugin, bundlePlugin],
 });
 if (!bundleResult.success) {
     console.error("Bundle failed:");

@@ -17,9 +17,13 @@ import UIKit
 /// - `GET  connectors` (the catalog), `POST connectors/:id/connect`
 /// - `POST /api/mcp/apps` `tools/list` (on the person's computer)
 /// - `GET  miniapps/submissions` (Build › Your apps)
+///
+/// It is a page pushed on the Catalog's NavigationStack (Catalog › MCP › MCP
+/// Apps), so it must not open a NavigationStack of its own: a stack inside a
+/// pushed destination makes SwiftUI drop the push, and the Catalog stays put.
 struct ACIMcpAppsView: View {
-    /// Opens the drawer from the ☰ in the nav bar (or the shelf's own header).
-    var onMenu: () -> Void = {}
+    /// The "Make an MCP app" maker sheet (F).
+    @State private var isMakerOpen = false
     enum Tab: String, CaseIterable {
         case installed, discover, build, shelf
 
@@ -104,9 +108,10 @@ struct ACIMcpAppsView: View {
 
     var body: some View {
         Group {
-            // One header for all four tabs (N6): block title MCP APPS, ☰ +
-            // Search · Filter · View, and the standard sliding pill row.
-            NavigationStack {
+            // One header for all four tabs (N6): block title MCP APPS, back +
+            // Search · Filter · View, and the standard sliding pill row. The
+            // Catalog's stack gives it the back button.
+            Group {
                 DockingTitleScrollView(title: "MCP Apps", description: Self.subtitle) {
                     // The pinned bar pins at the scroll view's top edge, below the docked title.
                     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -134,9 +139,6 @@ struct ACIMcpAppsView: View {
                 // The docked title stops left of the capsule.
                 .phoneToolbarDock(icons: 3)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        PhoneMenuButton(round: true, onOpen: onMenu)
-                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         // The capsule: Search, Filter (a flat icon; its menu is the
                         // overlay below), then View.
@@ -182,11 +184,16 @@ struct ACIMcpAppsView: View {
             await model.refresh()
             #if DEBUG
             // `-open-mcp-app <id>` (DEBUG only): Discover with that app's page open, for screenshots.
+            // `-open-mcp-maker` (DEBUG only): the Make an MCP app sheet.
+            if launchArgumentEnabled("open-mcp-maker") { isMakerOpen = true }
             if let id = UserDefaults.standard.string(forKey: "open-mcp-app"), detail == nil {
                 tab = .discover
                 detail = directory.first { $0.id == id || $0.id == "mcp:\(id)" }
             }
             #endif
+        }
+        .sheet(isPresented: $isMakerOpen) {
+            McpAppMakerSheet()
         }
         .sheet(isPresented: $isAddOpen) {
             ACIAddByURLSheet { url in
@@ -339,6 +346,8 @@ struct ACIMcpAppsView: View {
             }
             let shown = q.isEmpty ? byStatus : byStatus.filter { $0.name.lowercased().contains(q) }
             VStack(alignment: .leading, spacing: 16) {
+                // F: the first card makes a new MCP app in a chat.
+                if q.isEmpty { MakeMcpAppCard { isMakerOpen = true } }
                 if let failure = model.failure {
                     HStack(spacing: 8) {
                         Text(failure.message).foregroundColor(Color("TextSecondary"))
@@ -391,9 +400,20 @@ struct ACIMcpAppsView: View {
             status: app.connected ? .ok : .attention,
             statusLabel: app.connected ? "Connected" : "Needs sign-in",
             footer: app.connected ? "Connected" : "Needs sign-in",
+            tileHeight: 132,
             radius: 20,
             onOpen: { selected = app },
-            logo: { AppLogoView(id: app.logoKey ?? app.appId, name: app.name, url: app.url, size: 52) },
+            // Desktop shows each app's own screen from bundled screen packs
+            // (src/lib/app-screens); those are not served to iOS, so the card
+            // shows the app's icon large on a tinted tile instead.
+            logo: {
+                ZStack {
+                    McpAppTint.color(for: app.name)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    AppLogoView(id: app.logoKey ?? app.appId, name: app.name, url: app.url, size: 76)
+                        .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+                }
+            },
             action: {
                 if !app.connected && !app.readOnly {
                     GlassPill(title: "Reconnect") { Task { await reconnect(app) } }
@@ -708,6 +728,16 @@ final class ACIMcpAppsModel: ObservableObject {
         }
         installedIds = ids
         loaded = true
+        #if DEBUG
+        // `-mcp-sample-apps` (DEBUG only): sample installed apps for screenshots.
+        if launchArgumentEnabled("mcp-sample-apps") {
+            failure = nil
+            apps = [("Linear", "linear"), ("Notion", "notion"), ("Asana", "asana"), ("Figma", "figma")].map {
+                InstalledApp(appId: "mcp:\($0.1)", connectorId: $0.1, name: $0.0, url: nil, connected: true, logoKey: $0.1,
+                             description: "Sample app for screenshots.")
+            }
+        }
+        #endif
     }
 
     private static func isCancelled(_ error: Error?) -> Bool {
@@ -1355,5 +1385,154 @@ private struct ACIMcpBuildTab: View {
         case "published": return "Published"
         default: return state.replacingOccurrences(of: "_", with: " ").capitalized
         }
+    }
+}
+
+// MARK: - Make an MCP app (F)
+
+/// The first card on MCP Apps: describe an app and Gizzi builds its MCP
+/// server and screen in a new chat.
+struct MakeMcpAppCard: View {
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: { Haptics.light(); onOpen() }) {
+            HStack(spacing: 14) {
+                Image(systemName: "plus")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(Color("BgPrimary"))
+                    .frame(width: 52, height: 52)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("TextPrimary")))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Make an MCP app")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Color("TextPrimary"))
+                    Text("Describe it. Gizzi builds the server and its screen in a chat.")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(Color("TextSecondary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color("TextTertiary"))
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color("BgPanel")))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color("BorderSubtle"), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Make an MCP app")
+        .accessibilityHint("Describe an app and Gizzi builds it in a new chat")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// The maker: a description, three starting points, and Build it, which
+/// starts a new chat with the prompt in the composer (the shell's New chat
+/// path plus OnboardingStore.pendingPrompt).
+struct McpAppMakerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private static let starts: [(title: String, line: String)] = [
+        ("Issue board", "An issue board with To do, Doing and Done columns I can drag cards between"),
+        ("Sales chart", "A sales chart that shows revenue by month and lets me switch between regions"),
+        ("Order tracker", "An order tracker that lists orders with their status and lets me mark one shipped"),
+    ]
+
+    static func prompt(_ description: String) -> String {
+        let d = description.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return "Make an MCP app: \(d). Build the MCP server and its screen (MCP Apps UI) so it opens in this chat."
+    }
+
+    private var ready: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Make an MCP app")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundColor(Color("TextPrimary"))
+                    Text("Say what the app should show and do. Gizzi writes the MCP server and the screen that opens in the chat.")
+                        .font(.system(size: 14))
+                        .foregroundColor(Color("TextSecondary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                    TextField("An app that…", text: $text, axis: .vertical)
+                        .lineLimit(3...6)
+                        .font(.system(size: 15))
+                        .focused($focused)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("BgPanel")))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+                        .accessibilityLabel("Describe the app")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Self.starts, id: \.title) { start in
+                                Button {
+                                    Haptics.selection()
+                                    text = start.line
+                                } label: {
+                                    Text(start.title)
+                                        .font(.system(size: 13))
+                                        .foregroundColor(Color("TextPrimary"))
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: 32)
+                                        .background(Capsule().fill(Color("FillNeutral")))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Fills in a starting description")
+                            }
+                        }
+                    }
+                    Button(action: build) {
+                        Text("Build it")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(Color("BgPrimary"))
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(Capsule().fill(Color("TextPrimary")))
+                            .opacity(ready ? 1 : 0.4)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ready)
+                    Text("Starts a new chat. Nothing runs until you send it.")
+                        .font(.footnote)
+                        .foregroundColor(Color("TextTertiary"))
+                }
+                .padding(20)
+            }
+            .background(Color("BgPrimary").ignoresSafeArea())
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() } } }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func build() {
+        guard ready else { return }
+        Haptics.medium()
+        let prompt = Self.prompt(text)
+        dismiss()
+        // The shell opens a fresh chat, then the composer takes the prompt.
+        NotificationCenter.default.post(name: .composerNewItem, object: nil)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            OnboardingStore.shared.pendingPrompt = prompt
+        }
+    }
+}
+
+
+/// A soft, stable tint per app name for the large-icon card tile.
+enum McpAppTint {
+    static func color(for name: String) -> Color {
+        var h: UInt32 = 5381
+        for u in name.lowercased().unicodeScalars { h = (h &* 33) &+ u.value }
+        return Color(hue: Double(h % 360) / 360, saturation: 0.22, brightness: 0.97)
     }
 }

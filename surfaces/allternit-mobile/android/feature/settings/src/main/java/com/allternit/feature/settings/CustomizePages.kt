@@ -1,6 +1,5 @@
 package com.allternit.feature.settings
 
-import com.allternit.feature.artifacts.loadListGrid
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +21,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -97,12 +98,12 @@ internal suspend fun runtimeLoad(host: SettingsHost, method: String, path: Strin
         is RuntimeCall.Failed -> Load.Failed(r.message)
     }
 
-private fun JsonObject.isDir(): Boolean =
+internal fun JsonObject.isDir(): Boolean =
     bool("isDirectory") ?: bool("is_directory") ?: bool("is_dir") ?: bool("isDir") ?: (str("type") in setOf("directory", "dir", "folder"))
 
-private fun JsonObject.entryName() = str("name") ?: (str("path") ?: "").substringAfterLast('/')
+internal fun JsonObject.entryName() = str("name") ?: (str("path") ?: "").substringAfterLast('/')
 
-private suspend fun listDir(host: SettingsHost, path: String): Load<List<JsonObject>> =
+internal suspend fun listDir(host: SettingsHost, path: String): Load<List<JsonObject>> =
     when (val r = runtimeLoad(host, "GET", "/api/v1/files/list?path=${LibraryNet.escape(path)}&details=true")) {
         is Load.Ready -> Load.Ready(r.value.listUnder("entries", "files", "items"))
         Load.NoComputer -> Load.NoComputer
@@ -110,14 +111,14 @@ private suspend fun listDir(host: SettingsHost, path: String): Load<List<JsonObj
         Load.Loading -> Load.Loading
     }
 
-private suspend fun readEnabled(host: SettingsHost, dir: String): Boolean {
+internal suspend fun readEnabled(host: SettingsHost, dir: String): Boolean {
     val r = runtimeLoad(host, "GET", "/api/v1/files/read?path=${LibraryNet.escape("$dir/config.json")}") as? Load.Ready ?: return true
     val text = r.value.obj.str("content") ?: return true
     val config = runCatching { Json.parseToJsonElement(text).obj }.getOrNull()
     return config.bool("enabled") ?: true
 }
 
-private suspend fun writeFile(host: SettingsHost, path: String, content: String): Load<JsonElement> =
+internal suspend fun writeFile(host: SettingsHost, path: String, content: String): Load<JsonElement> =
     runtimeLoad(host, "POST", "/api/v1/files/write", buildJsonObject { put("path", path); put("content", content) }.toString())
 
 /** Skills: every folder holding a SKILL.md under the skill roots (breadth first, a skill's own subfolders aren't searched). Plugins: each folder under the plugin roots. */
@@ -382,20 +383,15 @@ fun ConnectorsRoot(onBack: () -> Unit) {
     }
 }
 
-private val CATALOG_TABS = listOf("All", "Connectors", "Skills")
-
-/** The Filter menu's Type icons (index 1 Connectors, 2 Skills). */
-private fun catalogTabIcon(i: Int): Int = if (i == 1) DesignR.drawable.ph_plugs_connected else DesignR.drawable.ph_sparkle
-
 /**
- * The Catalog (iOS twin; settings section id stays `customize`): search, All / Connectors / Skills, an Interactive filter, and the sections
- * Your connections, Most used, Trending, New and Categories. A row opens [CatalogDetail]. Skills and plugins already on the computer, and the
- * More group (MCP servers, Webhooks, Sources, Publish), stay below the list. Polished: the docking block title, search on the neutral fill,
- * and tabs whose underline slides.
+ * The Catalog (iOS twin; settings section id stays `customize`): search, the Desktop tabs (All, Connectors, Skills, Plugins, MCP,
+ * Commands, CLI tools, Webhooks, More; CatalogTabs.kt), a hero per tab, an Interactive filter, and List / Grid / Deck. All, Connectors and
+ * Skills show the sections Your connections, Most used, Trending, New and Categories; a row opens [CatalogDetail]. Polished: the docking
+ * block title, search on the neutral fill, and a tab row whose underline follows the pick.
  */
 @Composable
-fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
+fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit, initialTab: Int = 0) {
+    var tab by remember { mutableIntStateOf(initialTab) }
     var query by remember { mutableStateOf("") }
     var interactive by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf<String?>(null) }
@@ -405,9 +401,13 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
     var more by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
-    // SPEC batch 2 (Search · Filter · View): List <-> Grid, saved per view.
+    // A skill, plugin or command file open in the editor; a webhook opened from the Webhooks tab (or the New webhook form).
+    var editFile by remember { mutableStateOf<String?>(null) }
+    var webhook by remember { mutableStateOf<JsonObject?>(null) }
+    var newWebhook by remember { mutableStateOf(false) }
+    // Search · Filter · View: List -> Grid -> Deck on every tab, saved per view.
     val layoutContext = androidx.compose.ui.platform.LocalContext.current
-    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.loadListGrid(layoutContext, CATALOG_LAYOUT_KEY)) }
+    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.load(layoutContext, CATALOG_LAYOUT_KEY, com.allternit.feature.artifacts.LibraryLayout.List)) }
     val (load, reload) = rememberLoad(Triple(query.trim(), category, interactive)) {
         if (query.isNotBlank()) kotlinx.coroutines.delay(250) // a pause in typing, not a request per key
         CatalogClient.list(query, category, interactive)
@@ -416,11 +416,15 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
     LaunchedEffect(load) {
         if (category == null && !interactive && query.isBlank()) (load as? Load.Ready)?.let { r -> cats = r.value.flatMap { it.categories }.distinct().sorted() }
     }
-    BackHandler { if (open != null) open = null else if (more != null) more = null else if (searching) { query = ""; searching = false } else onBack() }
+    BackHandler { if (open != null) open = null else if (editFile != null) editFile = null else if (webhook != null) webhook = null else if (newWebhook) newWebhook = false else if (more != null) more = null else if (searching) { query = ""; searching = false } else onBack() }
     open?.let { CatalogDetail(host, it) { open = null }; return }
+    editFile?.let { CatalogFileEditor(host, it) { editFile = null }; return }
+    webhook?.let { WebhooksPage(host, { webhook = null }, initial = it); return }
+    if (newWebhook) { WebhooksPage(host, { newWebhook = false }, startCreating = true); return }
     when (more) {
         "mcp" -> { McpPage(host) { more = null }; return }
-        "webhooks" -> { WebhooksPage(host) { more = null }; return }
+        "mcpAdd" -> { AddMcpServer(host, onCancel = { more = null }, onSaved = { more = null }); return }
+        "webhooks" -> { WebhooksPage(host, { more = null }); return }
         "sources" -> { SourcesPage { more = null }; return }
         "skills" -> { CapabilitiesPage(host, plugins = false) { more = null }; return }
         "plugins" -> { CapabilitiesPage(host, plugins = true) { more = null }; return }
@@ -428,8 +432,21 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
     }
     val c = AllternitTheme.colors
     val dockOffset = rememberDockOffset(scroll)
+    // Item A: the tab row pins under the docked title once it scrolls past the bar (52 dp). [tabRowY] is the row's top in
+    // the scrolled content; a tab picked while pinned opens at its start with the row still pinned.
+    var connScope by remember { mutableIntStateOf(0) }
+    val pinScope = rememberCoroutineScope()
+    val pinPx = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
+    var viewport by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var tabRowY by remember { mutableStateOf(-1f) }
+    val pinned by remember { androidx.compose.runtime.derivedStateOf { tabRowY >= 0f && scroll.value >= tabRowY - pinPx } }
+    fun pickTab(i: Int) {
+        val wasPinned = pinned
+        tab = i
+        if (wasPinned) pinScope.launch { scroll.scrollTo((tabRowY - pinPx).toInt().coerceAtLeast(0)) }
+    }
     Box(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().navigationBarsPadding().testTag("customizeScreen")) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+        Column(Modifier.fillMaxSize().onGloballyPositioned { viewport = it }.verticalScroll(scroll)) {
             Spacer(Modifier.height(52.dp))
             TabPage(
                 description = "Connectors and skills that shape what the agent can do.",
@@ -440,25 +457,46 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                 if (host.account == null) {
                     StateBox("Sign in to browse the Catalog", "Connectors and skills belong to your account.", "Sign in", host.onClose)
                 } else {
-                    CatalogBody(load, reload, tab, query, category, interactive, yours, layout == com.allternit.feature.artifacts.LibraryLayout.Grid) { open = it }
-                    SLabel("On your computer")
-                    CCard {
-                        SRow("Skills", "catalog_more_skills", icon = DesignR.drawable.ph_plugs_connected_thin, onClick = { more = "skills" })
-                        SDivider()
-                        SRow("Plugins", "catalog_more_plugins", icon = DesignR.drawable.ph_plugs_connected_thin, onClick = { more = "plugins" })
+                    CatalogTabRow(
+                        tab,
+                        Modifier.onGloballyPositioned { rc ->
+                            val v = viewport
+                            if (v != null && v.isAttached && rc.isAttached) tabRowY = v.localPositionOf(rc, androidx.compose.ui.geometry.Offset.Zero).y + scroll.value
+                        }.then(if (pinned) Modifier.clearAndSetSemantics {} else Modifier),
+                    ) { pickTab(it) }
+                    // Item E: a rotating featured hero per tab; More keeps the plain hero (it has nothing to feature).
+                    if (query.isBlank()) {
+                        if (tab == CATALOG_TAB_MORE) CatalogTabHero(tab)
+                        else CatalogFeaturedHero(host, tab, load, onOpenEntry = { open = it }, onOpenPlugins = { more = "plugins" })
                     }
-                    SLabel("More")
-                    CCard {
-                        SRow("MCP servers", "customize_more_mcp", icon = DesignR.drawable.ph_plugs_connected_thin, onClick = { more = "mcp" })
-                        SDivider()
-                        SRow("Webhooks", "customize_more_webhooks", icon = DesignR.drawable.ph_webhooks_logo, onClick = { more = "webhooks" })
-                        SDivider()
-                        SRow("Sources", "customize_more_sources", icon = DesignR.drawable.ph_plugs_connected_thin, onClick = { more = "sources" })
-                        SDivider()
-                        SRow("Publish", "customize_more_publish", icon = DesignR.drawable.ph_arrow_square_out, onClick = { more = "publish" })
+                    when (tab) {
+                        CATALOG_TAB_SKILLS -> {
+                            CatalogCapsSection(host, plugins = false, query, layout, onEdit = { editFile = it }, onManage = { more = "skills" })
+                            SLabel("Directory")
+                            CatalogBody(load, reload, tab, query, category, interactive, yours, layout) { open = it }
+                        }
+                        CATALOG_TAB_PLUGINS -> CatalogCapsSection(host, plugins = true, query, layout, onEdit = { editFile = it }, onManage = { more = "plugins" })
+                        CATALOG_TAB_MCP -> CatalogMcpTab(query, layout, load, reload, onOpenEntry = { open = it }, startChat = host.startChat, openManager = host.openAppManager)
+                        // MCP Apps C: Connectors holds sign-in apps and the tools-only servers that run on your computer.
+                        CATALOG_TAB_CONNECTORS -> {
+                            ConnectorScopeChips(connScope) { connScope = it }
+                            if (connScope != 2) CatalogBody(load, reload, tab, query, category, interactive, yours, layout) { open = it }
+                            if (connScope != 1) CatalogMcpServersSection(host, query, layout, onAddServer = { more = "mcpAdd" })
+                        }
+                        CATALOG_TAB_COMMANDS -> CatalogCommandsTab(host, query, layout, onEdit = { editFile = it })
+                        CATALOG_TAB_CLI -> CatalogCliToolsTab(host, query, layout)
+                        CATALOG_TAB_WEBHOOKS -> CatalogWebhooksTab(query, layout, onOpen = { webhook = it }, onNew = { newWebhook = true })
+                        CATALOG_TAB_MORE -> CatalogMoreTab(layout) { more = it }
+                        else -> CatalogBody(load, reload, tab, query, category, interactive, yours, layout) { open = it }
                     }
                 }
             }
+        }
+        if (pinned && host.account != null) Box(
+            Modifier.padding(top = 52.dp).fillMaxWidth().background(c.bgPrimary).padding(horizontal = 14.dp).testTag("catalogTabsPinnedBar"),
+        ) {
+            CatalogTabRow(tab, tagPrefix = "catalogTabPinned") { pickTab(it) }
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(1.dp).background(c.borderSubtle))
         }
         // A1: Catalog docks 12 dp after the round back button, which reports its edge with dockLeadAnchor.
         CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {
@@ -492,7 +530,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
                             }
                         }
                     }
-                    com.allternit.feature.artifacts.LibraryListGridButton(layout) { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(layoutContext, CATALOG_LAYOUT_KEY, it) }
+                    com.allternit.feature.artifacts.LibraryLayoutButton(layout) { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(layoutContext, CATALOG_LAYOUT_KEY, it) }
                 }
             }
         }
@@ -504,14 +542,14 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit) {
 @Composable
 private fun CatalogBody(
     load: Load<List<CatEntry>>, retry: () -> Unit, tab: Int, query: String, category: String?, interactive: Boolean,
-    yours: Load<JsonElement>, grid: Boolean, onOpen: (CatEntry) -> Unit,
+    yours: Load<JsonElement>, layout: com.allternit.feature.artifacts.LibraryLayout, onOpen: (CatEntry) -> Unit,
 ) {
     LoadView(load, retry, "load the Catalog") { all ->
-        val entries = all.filter { tab == 0 || (tab == 1 && !it.isSkill) || (tab == 2 && it.isSkill) }
+        val entries = all.filter { tab == CATALOG_TAB_ALL || (tab == CATALOG_TAB_CONNECTORS && !it.isSkill) || (tab == CATALOG_TAB_SKILLS && it.isSkill) }
         val filtered = query.isNotBlank() || category != null || interactive
         if (!filtered) {
             val mine = (yours as? Load.Ready)?.value.listUnder("connectors", "items").filter { it["connection"].obj.str("status") == "connected" }
-            if (tab != 2 && mine.isNotEmpty()) {
+            if (tab != CATALOG_TAB_SKILLS && mine.isNotEmpty()) {
                 SLabel("Your connections")
                 CCard {
                     mine.forEachIndexed { i, m ->
@@ -523,22 +561,23 @@ private fun CatalogBody(
                     }
                 }
             }
-            CatalogSection("Most used", entries.sortedByDescending { it.popularity }.take(5), onOpen, grid)
-            CatalogSection("Trending", entries.filter { it.trending }.take(5), onOpen, grid)
-            CatalogSection("New", entries.filter { it.isNew }.take(5), onOpen, grid)
+            CatalogSection("Most used", entries.sortedByDescending { it.popularity }.take(5), onOpen, layout)
+            CatalogSection("Trending", entries.filter { it.trending }.take(5), onOpen, layout)
+            CatalogSection("New", entries.filter { it.isNew }.take(5), onOpen, layout)
         }
         if (filtered) {
             if (entries.isEmpty()) StateBox("Nothing matches", "Try another word or turn a filter off.", null, null, art = com.allternit.core.design.EmptyArtKind.Search)
-            else CatalogSection(null, entries, onOpen, grid)
+            else CatalogSection(null, entries, onOpen, layout)
         }
     }
 }
 
 @Composable
-private fun CatalogSection(title: String?, entries: List<CatEntry>, onOpen: (CatEntry) -> Unit, grid: Boolean) {
+private fun CatalogSection(title: String?, entries: List<CatEntry>, onOpen: (CatEntry) -> Unit, layout: com.allternit.feature.artifacts.LibraryLayout) {
     if (entries.isEmpty()) return
     if (title != null) SLabel(title)
-    if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(entries) { e -> CCard(Modifier.fillMaxHeight()) { CatalogRow(e) { onOpen(e) } } }
+    if (layout == com.allternit.feature.artifacts.LibraryLayout.Grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(entries) { e -> CCard(Modifier.fillMaxHeight()) { CatalogRow(e) { onOpen(e) } } }
+    else if (layout == com.allternit.feature.artifacts.LibraryLayout.Deck) CatalogDeck(entries) { e -> CCard(Modifier.fillMaxHeight()) { CatalogDeckCard(e) { onOpen(e) } } }
     else CCard {
         entries.forEachIndexed { i, e ->
             if (i > 0) SDivider()
@@ -548,6 +587,30 @@ private fun CatalogSection(title: String?, entries: List<CatEntry>, onOpen: (Cat
 }
 
 private const val CATALOG_LAYOUT_KEY = "allternit-overview-layout:phone:catalog"
+
+/** Deck card: a 44 dp logo, the name with verified, the whole blurb, "Connector · By author" and the Interactive chip. */
+@Composable
+private fun CatalogDeckCard(e: CatEntry, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    Column(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).testTag("catalogDeck_${e.id}").padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CatalogIcon(e, size = 44.dp)
+            Spacer(Modifier.weight(1f))
+            if (e.interactive) Box(Modifier.clip(RoundedCornerShape(50)).background(c.fillNeutral).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                androidx.compose.material3.Text("Interactive", color = c.textSecondary, fontSize = 11.sp)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            androidx.compose.material3.Text(e.name, color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (e.verified) androidx.compose.material3.Text("Verified", color = c.textTertiary, fontSize = 11.sp)
+        }
+        e.blurb?.let { androidx.compose.material3.Text(it, color = c.textSecondary, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 5, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+        androidx.compose.material3.Text(e.kindLine, color = c.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+}
 
 /** Logo tile 32 dp, name with verified, one-line blurb, "Connector · By author", and the Interactive chip. */
 @Composable

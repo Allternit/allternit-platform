@@ -165,6 +165,8 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
     let protected_routes = Router::new()
         // Vendor catalog for Settings → Connections (static; not relayed)
         .route("/api/v1/gateway/catalog", get(routes::gateway_catalog::catalog))
+        // Plugin Catalog (catalog/catalog.json; installs happen on the computer)
+        .route("/api/v1/catalog", get(routes::catalog::catalog))
         // Run endpoints (Cowork Runtime)
         .route("/api/v1/runs", post(routes::runs::create_run))
         .route("/api/v1/runs", get(routes::runs::list_runs))

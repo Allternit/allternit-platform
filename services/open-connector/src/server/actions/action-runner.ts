@@ -7,6 +7,12 @@ import type { Logger } from "../logger.ts";
 import type { IRunLogStore, RunLogListInput, RunLogPage, RunLogCaller } from "../storage/runtime-store.ts";
 
 import { executeAction as executeProviderAction } from "../../core/execution.ts";
+import {
+  createReadGuardedFetcher,
+  isReadGuardRefusedService,
+  outsideReadScope,
+  runReadGuarded,
+} from "../../core/read-guard.ts";
 import { summarizeForRunLog } from "./run-log-summary.ts";
 
 export interface ActionRunnerOptions {
@@ -24,6 +30,12 @@ export interface RunActionInput {
   input: unknown;
   caller: RunLogCaller;
   connectionName?: string;
+  /**
+   * Run under the read-only write guard (MCP `read_action`): every outbound
+   * request must be GET, HEAD or OPTIONS, and providers with transports the
+   * guard cannot see are refused before they run.
+   */
+  readOnly?: boolean;
 }
 
 export interface ActionRunResult {
@@ -73,13 +85,22 @@ export class ActionRunner {
           this.options.catalog.providers.find((provider) => provider.service === action.service)?.displayName,
         )
       : undefined;
-    const result = await executeProviderAction(
-      action,
-      executor,
-      input.input,
-      this.createExecutionContext(input.connectionName),
-      this.options.actionPolicy,
-    );
+    const context = this.createExecutionContext(input.connectionName);
+    const result = input.readOnly
+      ? await this.runReadOnly(action.service, () =>
+          executeProviderAction(
+            action,
+            executor,
+            input.input,
+            {
+              ...context,
+              getCredential: (service) => outsideReadScope(() => context.getCredential(service)),
+              fetcher: createReadGuardedFetcher(),
+            },
+            this.options.actionPolicy,
+          ),
+        )
+      : await executeProviderAction(action, executor, input.input, context, this.options.actionPolicy);
     const completedAtMs = Date.now();
     const executionId = crypto.randomUUID();
 
@@ -112,6 +133,33 @@ export class ActionRunner {
     }
 
     return { executionId, result };
+  }
+
+  private async runReadOnly(service: string, run: () => Promise<ExecutionResult>): Promise<ExecutionResult> {
+    if (isReadGuardRefusedService(service)) {
+      return {
+        ok: false,
+        error: {
+          code: "read_only_refused",
+          message: `read_action refuses ${service}: not readable safely (it can send through a transport the write guard cannot check); use execute_action through an approval`,
+        },
+      };
+    }
+
+    const { result, refusals } = await runReadGuarded(run);
+    if (refusals.length === 0) {
+      return result;
+    }
+    // A refused write fails the whole run, even when the executor caught the
+    // error and returned partial data.
+    return {
+      ok: false,
+      error: {
+        code: "read_only_refused",
+        message: refusals[0],
+        details: { refused: refusals },
+      },
+    };
   }
 
   listRuns(input?: RunLogListInput): Promise<RunLogPage> {

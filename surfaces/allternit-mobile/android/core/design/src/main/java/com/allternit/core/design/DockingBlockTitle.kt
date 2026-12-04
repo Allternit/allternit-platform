@@ -693,6 +693,31 @@ fun DockingBlockTitle(
             )
         }
 
+        // The bar's fill (iOS DockBackdropFade idea): content scrolling under the bar never shows through the
+        // docked title. A solid fill from the top to the bar's bottom, a short fade under it, both ramping in over
+        // the first 16 dp of scroll so a page at rest is untouched. (Feedback 12-02 M1: title over cards.)
+        run {
+            val ramp = (y / 16f).coerceIn(0f, 1f)
+            if (ramp > 0f) {
+                val barBottomPx = (2f * hc) * d
+                val fadePx = 14f * d
+                drawRect(
+                    color = bg.copy(alpha = ramp),
+                    topLeft = Offset(0f, 0f),
+                    size = Size(size.width, barBottomPx),
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(0f to bg.copy(alpha = ramp), 1f to bg.copy(alpha = 0f)),
+                        startY = barBottomPx,
+                        endY = barBottomPx + fadePx,
+                    ),
+                    topLeft = Offset(0f, barBottomPx),
+                    size = Size(size.width, fadePx),
+                )
+            }
+        }
+
         // No hairline under the docked title (Eoj 12-01).
 
         val shiftY = max(0f, y - DockSpec.DOCK)

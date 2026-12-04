@@ -1,11 +1,11 @@
 ---
 title: Plugin Management
-description: Install, remove, list, and manage Gizzi Code plugins from the terminal
+description: Add Allternit catalog plugins, and install, remove, list and manage other Gizzi Code plugins from the terminal
 ---
 
 ## Overview
 
-The `gizzi plugin` command manages plugins for Gizzi Code. Plugins extend the runtime with additional tools, agents, commands, output styles, and integrations. You can install packages from npm, search the registry, list currently configured plugins, and temporarily enable or disable plugins for the current session.
+The `gizzi plugin` command manages plugins for Gizzi Code. Plugins extend the runtime with additional skills, tools, agents, commands, output styles, and integrations. You can add plugins from the Allternit catalog, install packages from npm, search the registry, list currently configured plugins, and temporarily enable or disable plugins for the current session.
 
 Plugin configuration is stored in the Gizzi Code settings file (typically `~/.config/gizzi/gizzi.json`). Session-level enable and disable state is managed independently so you can turn plugins on or off without changing your saved configuration.
 
@@ -13,14 +13,43 @@ Plugin configuration is stored in the Gizzi Code settings file (typically `~/.co
 
 | Command | Description |
 |---------|-------------|
+| `gizzi plugin catalog` | List the plugins in the Allternit catalog; `✓` marks the ones you have added |
+| `gizzi plugin add <id>` | Add a catalog plugin |
+| `gizzi plugin remove <id>` | Remove a catalog plugin (or, for a name that is not a catalog id, an npm plugin package) |
 | `gizzi plugin install <package>` | Install or update an npm package as a plugin |
-| `gizzi plugin remove <package>` | Remove a plugin package from configuration |
 | `gizzi plugin list` | List configured plugins |
 | `gizzi plugin search <query>` | Search the npm registry for packages |
 | `gizzi plugin enable <name>` | Re-enable a disabled plugin for the current session |
 | `gizzi plugin disable <name>` | Disable a plugin for the current session |
 
-## Install a plugin
+## The Allternit catalog
+
+Gizzi Code ships with the Allternit catalog, the same plugins you see under Catalog in the Allternit app. Every catalog plugin is on for a new user.
+
+```bash
+gizzi plugin catalog            # list them; ✓ = added
+gizzi plugin catalog --json     # the same list as JSON
+gizzi plugin add <id>           # add one, for example: gizzi plugin add allternit-essentials
+gizzi plugin remove <id>        # remove one
+```
+
+`gizzi plugin catalog` shows each plugin's id, its name, and how many skills, commands and agents it has. Use the id with `add` and `remove`. New sessions load the change; a session that is already running keeps what it started with.
+
+A catalog plugin's skills, slash commands and agents are named `<plugin id>:<name>`, for example the skill `allternit-essentials:summarize`, the command `/allternit-essentials:brief` and the subagent `allternit-essentials:analyst`, so they never collide with your own. They load in the terminal UI, in `gizzi run`, and in sessions the Allternit app starts on your computer.
+
+### How it works
+
+The catalog is a plugin marketplace named `allternit`, bundled inside the `gizzi` binary. On each start Gizzi Code makes sure that:
+
+1. The bundled catalog is copied to `~/.gizzi/allternit-catalog/`. The copy carries a `.catalog-version` stamp (a hash of its files) and is rewritten only when a new Gizzi Code version brings a different catalog. When the stamp matches and `settings.json` has not changed since the last check, the start-up step reads two tiny files and stops.
+2. `~/.gizzi/settings.json` registers it: `extraKnownMarketplaces.allternit` points at that folder.
+3. Each catalog plugin that is on by default is set to `true` in `enabledPlugins` as `"<id>@allternit"`, but only when that key is not there yet.
+
+`gizzi plugin add <id>` sets `enabledPlugins["<id>@allternit"]` to `true`, and `gizzi plugin remove <id>` sets it to `false`. Because the first-run step never overwrites a key, a plugin you removed stays removed after an update. The Allternit app's Catalog writes the same keys when it runs on your computer, so the app and the terminal agree.
+
+Set `GIZZI_DISABLE_CATALOG=1` to skip the start-up step (the `plugin catalog`, `add` and `remove` commands still work).
+
+## Install a plugin package
 
 Install a plugin package from npm. If the package is already configured, the entry is updated to the new version.
 
@@ -34,9 +63,9 @@ gizzi plugin install my-plugin@1.2.3
 
 The package name is written to the Gizzi Code configuration file. Duplicate base names are deduplicated by package name, ignoring the version suffix, so installing `my-plugin@1.0.0` followed by `my-plugin@2.0.0` updates the existing entry rather than adding a second one.
 
-## Remove a plugin
+## Remove a plugin package
 
-Remove a plugin from your configuration by base package name.
+Remove an npm plugin package from your configuration by base package name. When the name is a catalog plugin id, `gizzi plugin remove` removes the catalog plugin instead.
 
 ```bash
 gizzi plugin remove my-plugin
@@ -76,7 +105,9 @@ These commands affect only the current Gizzi Code process. The next time Gizzi C
 
 ## Configuration file location
 
-`gizzi plugin install` and `gizzi plugin remove` write to the first existing file found in this order:
+Catalog plugins (`add`, `remove`, and the first-run step) are saved in your Gizzi Code user settings, `~/.gizzi/settings.json` (or `$GIZZI_CONFIG_DIR/settings.json`). Gizzi Code also reads Claude Code's `~/.claude/settings.json` underneath it, so settings you made there keep working, but it never writes that file; a key in `~/.gizzi/settings.json` wins.
+
+`gizzi plugin install` and `gizzi plugin remove` for npm packages write to the first existing file found in this order:
 
 1. `~/.config/gizzi/gizzi.jsonc`
 2. `~/.config/gizzi/gizzi.json`
@@ -100,6 +131,8 @@ gizzi plugin search --help
 | `Plugin my-plugin not found in config` | The package name does not match any configured plugin | Check `gizzi plugin list` and use the base package name without the version |
 | `Search failed` | npm is not installed or the registry is unreachable | Verify `npm` is on your PATH and your network connection |
 | `No plugins configured` | The plugin list in settings is empty | Install a plugin with `gizzi plugin install <package>` |
+| `No plugin "<id>" in the Allternit catalog` | The id is not in this Gizzi Code version's catalog | Run `gizzi plugin catalog` and copy the id from the first column |
+| A removed catalog plugin's skills still show | The session started before you removed it | Start a new session |
 
 ## Related docs
 
