@@ -5,6 +5,7 @@
  */
 import { Asleep, hostGet, listConsole, resolveRow, streamLogs, type ConsoleRow, type HostPort, type HostService, type HostSnapshot, type LogLine } from "@/cli/work/console"
 import { boundLogs, clampLines, isAsleep, MAX_ROWS } from "@/cli/work/console-view"
+import { listAgents, type AgentsFilter, type AgentsReply } from "@/runtime/tools/computer-toolset/agents-client"
 
 export type HostDetail = { row: ConsoleRow; asleep: boolean; snapshot?: HostSnapshot; services: HostService[]; ports: HostPort[] }
 
@@ -50,4 +51,9 @@ export async function tailLogs(key: string, unit: string, lines: unknown, signal
     ctl.abort()
   }
   return boundLogs(got, limit)
+}
+
+/** Agents driving computers right now (the Agents list in `/computers`). */
+export async function loadAgents(status: AgentsFilter = "active"): Promise<AgentsReply> {
+  return listAgents(status)
 }
