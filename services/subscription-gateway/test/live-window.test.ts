@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { ScreencastSession, type CdpLike } from "../adapters/_shared/screencast.js";
 import { applyWindowInput, parseEvents, RateWindow } from "../adapters/_shared/window-input.js";
+import { placeWindow } from "../src/routes/window.js";
 import { headlessAllowed, hasDisplay } from "../src/worker/hidden_chrome.js";
 
 function fakeCdp(page: { password?: boolean; challenge?: boolean } = {}) {
@@ -104,5 +105,32 @@ describe("window launch policy", () => {
     expect(hasDisplay("darwin", {})).toBe(true);
     expect(hasDisplay("linux", {})).toBe(false);
     expect(hasDisplay("linux", { DISPLAY: ":0" })).toBe(true);
+  });
+});
+
+describe("window show / hide", () => {
+  it("centers the window on the display and brings it forward, then returns it off screen", async () => {
+    const calls: Array<{ method: string; params?: Record<string, any> }> = [];
+    const cdp: CdpLike = {
+      async send(method, params) {
+        calls.push({ method, params });
+        if (method === "Browser.getWindowForTarget") return { windowId: 9 };
+        if (method === "Runtime.evaluate") return { result: { value: [1600, 1000] } };
+        return {};
+      },
+      on() {},
+    };
+    await placeWindow(cdp, "show");
+    const bounds = calls.filter((c) => c.method === "Browser.setWindowBounds");
+    expect(bounds[0].params).toMatchObject({ windowId: 9, bounds: { windowState: "normal" } });
+    expect(bounds[1].params?.bounds).toEqual({ left: 250, top: 100, width: 1100, height: 800 });
+    expect(calls.at(-1)?.method).toBe("Page.bringToFront");
+    expect(calls.some((c) => c.method.startsWith("Network.") || c.method.startsWith("Storage."))).toBe(false);
+
+    calls.length = 0;
+    await placeWindow(cdp, "hide");
+    const hb = calls.filter((c) => c.method === "Browser.setWindowBounds");
+    expect(hb.at(-1)?.params?.bounds).toEqual({ left: -32000, top: -32000 });
+    expect(calls.some((c) => c.method === "Page.bringToFront")).toBe(false);
   });
 });
