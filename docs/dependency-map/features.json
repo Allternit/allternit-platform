@@ -1017,6 +1017,23 @@
         "allternit/cmd/allternit-api/src/agent_session_routes.rs",
         "allternit/cmd/allternit-api/src/mcp_event_automations.rs",
         "allternit/cmd/allternit-api/src/event_notify_prefs.rs",
+        "allternit/cmd/allternit-api/src/mcp_events_overview.rs",
+        "allternit/cmd/allternit-api/src/mcp_event_templates.rs",
+        "allternit/cmd/allternit-api/assets/event_templates.json",
+        "allternit/cmd/allternit-api/src/mcp_watch_store.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/mcp_events_stream.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/mcp_edge.rs",
+        "allternit/mcp/mcp-client/src/events_stream.rs",
+        "allternit/cmd/gizzi-code/src/runtime/services/mcp/events-listener.ts",
+        "allternit/cmd/gizzi-code/src/runtime/services/mcp/events-view.ts",
+        "allternit/cmd/gizzi-code/src/cli/commands/mcp.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/components/PromptInput/EventsStatusRow.tsx",
+        "allternit-ai/src/views/catalog/CatalogEvents.tsx",
+        "allternit-ai/src/components/mcp/ConnectorEventsSection.tsx",
+        "allternit-ai/src/lib/ai/mcp/events-overview-api.ts",
+        "allternit-ai/src/lib/ai/mcp/connector-watches-api.ts",
+        "allternit-ai/src/views/tasks/AutomationEvents.tsx",
+        "allternit-ai/src/views/tasks/automation-events.ts",
         "allternit/cmd/allternit-api/src/ledger_signal.rs",
         "allternit/cmd/allternit-api/src/runtime_events.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/allternit_events.rs",
@@ -1060,6 +1077,10 @@
         {
           "on": "2026-12-04",
           "note": "Wave 3 UI: Settings > Notifications > Events from apps (Push/Digest/Mute per row, digest window), Approve/Deny/Open push buttons with an Android App events channel, rule filters (up to 8) and digest window on web and Desktop only, watching strip with Raise limit (defaults 20 per watch, 60 per user, $1.00 per day). ai #1640 #1641, platform #3655 #3661 #3675-#3678."
+        },
+        {
+          "on": "2026-12-04",
+          "note": "Eoj: Events live in Catalog > MCP (like webhooks), universal and not in ACI; they ship with the app as official templates and community templates are added later through reviewed PRs; webhooks show in Automation Tasks with the events. \"the events in mcp apps are ones we should have tha tship with the app so that they have templates and then we add more that are community based. as far as autmation tasks we should add webhooks in ther with the events because we aer doing events.\" Wave 4: platform #3692 #3693 #3696 #3697 #3698 #3699 #3701, ai #1643 #1645 #1646 #1647; docs: guides/mcp-events.mdx, guides/event-templates.mdx, api/connector-events.mdx. iOS and Android parts are written from the plan until the native pass confirms them."
         }
       ],
       "evidence": [
