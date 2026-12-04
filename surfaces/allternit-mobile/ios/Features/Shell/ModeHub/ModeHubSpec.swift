@@ -211,3 +211,102 @@ enum ModeHubSpec {
     static let openModeHub = Notification.Name("allternit:open-mode-hub")
     static let modeArrive = Notification.Name("allternit:mode-arrive")
 }
+
+// MARK: - Shell IA 2026-12-04 (additive; ModeHubSpec.modes keeps Bots until step I1)
+//
+// Mirrors CONTRACT.md section "2026-12-04 Shell IA" and allternit-ai
+// src/shell/mode-hub/contract.ts (#1644). Same ids, order and strings on every surface.
+// Storage keys use these exact names in UserDefaults (web: localStorage).
+
+enum ShellIA {
+    enum ShellMode: String, CaseIterable, Sendable { case home, code, aci }
+    static let shellModes: [ShellMode] = [.home, .code, .aci]
+    static let shellModeLabels: [ShellMode: String] = [.home: "Home", .code: "Code", .aci: "ACI"]
+
+    /// The 12 ACI views in the default order O5.
+    static let aciViewIds: [String] = [
+        "browser", "computers", "projects", "artifacts", "automation", "catalog",
+        "files", "freeweights", "extensions", "teach", "meetings", "phones",
+    ]
+
+    /// iOS screen per ACI view (CONTRACT.md "View target table"). Files has no standalone screen.
+    static let aciViewTargets: [String: String] = [
+        "browser": "ACIWebBrowserView",
+        "computers": "ACIComputersPane",
+        "projects": "ProjectsListView",
+        "artifacts": "ArtifactsLibraryView",
+        "automation": "AutomationTasksPhoneView",
+        "catalog": "CustomizeScreen",
+        "files": "ACIComputerDetailView Files",
+        "freeweights": "FreeweightsBrowseView",
+        "extensions": "ACIExtensionsView",
+        "teach": "TeachView",
+        "meetings": "MeetingsView",
+        "phones": "PhonesSheet",
+    ]
+
+    enum AciLayout: String, Sendable { case list, grid, deck }
+    static let aciDefaultBig: [String] = ["browser", "computers"]
+    static let aciDefaultHidden: [String] = []
+    static let aciDefaultLayout: AciLayout = .grid
+    static let aciDefaultWidgets: [String] = ["computers", "needs-you", "next-task"]
+
+    static let recentsOptions: [Int] = [3, 5, 10]
+    static let recentsDefault = 10
+
+    static let newMenuItems: [(id: String, label: String)] = [
+        (id: "new-chat", label: "New chat"),
+        (id: "new-code-session", label: "New Code session"),
+        (id: "new-automation-task", label: "New automation task"),
+        (id: "new-project", label: "New project"),
+        (id: "new-section", label: "New section"),
+    ]
+
+    /// UserDefaults keys (the same strings as web SHELL_KEYS). Existing keys stay unchanged.
+    enum Keys {
+        static let botsOpen = "allternit:rail:bots-open"
+        static let sections = "allternit:rail:sections"
+        static let recentsCount = "allternit:rail:recents-count"
+        static let aciViews = "allternit:aci:views"
+        static let aciLayout = "allternit:aci:layout"
+        static let aciWidgets = "allternit:aci:widgets"
+        static let pinned = "allternit:rail:pinned"
+    }
+
+    struct ParsedHost: Equatable, Sendable {
+        let user: String
+        let host: String
+        let port: Int
+    }
+
+    /// user@host:port. Host may be a bracketed IPv6. Defaults: user root, port 22.
+    static let hostParsePattern = #"^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:\s]+)(?::(\d+))?$"#
+
+    static func parseHost(_ input: String) -> ParsedHost? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let re = try? NSRegularExpression(pattern: hostParsePattern),
+              let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+        else { return nil }
+        func group(_ i: Int) -> String? {
+            let r = m.range(at: i)
+            guard r.location != NSNotFound, let rr = Range(r, in: text) else { return nil }
+            return String(text[rr])
+        }
+        guard let host = group(2) else { return nil }
+        var port = 22
+        if let p = group(3) {
+            guard let n = Int(p), (1...65535).contains(n) else { return nil }
+            port = n
+        }
+        return ParsedHost(user: group(1) ?? "root", host: host, port: port)
+    }
+
+    static let hostParseVectors: [(input: String, expected: ParsedHost?)] = [
+        ("example.com", ParsedHost(user: "root", host: "example.com", port: 22)),
+        ("eoj@10.0.0.5", ParsedHost(user: "eoj", host: "10.0.0.5", port: 22)),
+        ("build.local:2222", ParsedHost(user: "root", host: "build.local", port: 2222)),
+        ("deploy@box.example.com:2200", ParsedHost(user: "deploy", host: "box.example.com", port: 2200)),
+        ("ops@[fe80::1]:2222", ParsedHost(user: "ops", host: "[fe80::1]", port: 2222)),
+        ("not a host", nil),
+    ]
+}

@@ -195,3 +195,92 @@ internal fun rememberHubReducedMotion(): Boolean {
         }.getOrDefault(false)
     }
 }
+
+// ---------------------------------------------------------------------------
+// Shell IA 2026-12-04 (additive; ModeHubSpec keeps Bots until step A1).
+// Mirrors CONTRACT.md "2026-12-04 Shell IA" and allternit-ai
+// src/shell/mode-hub/contract.ts (#1644). Same ids, order and strings on every surface.
+// Storage keys are the SharedPreferences key names.
+// ---------------------------------------------------------------------------
+
+internal object ShellIA {
+    enum class ShellMode(val id: String, val label: String) {
+        Home("home", "Home"),
+        Code("code", "Code"),
+        Aci("aci", "ACI"),
+    }
+
+    /** The 12 ACI views in the default order O5. */
+    val aciViewIds: List<String> = listOf(
+        "browser", "computers", "projects", "artifacts", "automation", "catalog",
+        "files", "freeweights", "extensions", "teach", "meetings", "phones",
+    )
+
+    /** Android route / screen per ACI view (CONTRACT.md "View target table"). Files has no standalone route. */
+    val aciViewTargets: Map<String, String> = mapOf(
+        "browser" to "AciWebBrowser",
+        "computers" to "AciComputers",
+        "projects" to "ProjectsListScreen",
+        "artifacts" to "artifacts-library",
+        "automation" to "AutomationRoot",
+        "catalog" to "customize",
+        "files" to "AciFiles (inside the computers pane)",
+        "freeweights" to "ModelsRoot",
+        "extensions" to "AciExtensions",
+        "teach" to "AciTeachScreen",
+        "meetings" to "MeetingsScreens",
+        "phones" to "PhonesSheet",
+    )
+
+    enum class AciLayout(val id: String) { List("list"), Grid("grid"), Deck("deck") }
+
+    val aciDefaultBig: List<String> = listOf("browser", "computers")
+    val aciDefaultHidden: List<String> = emptyList()
+    val aciDefaultLayout: AciLayout = AciLayout.Grid
+    val aciDefaultWidgets: List<String> = listOf("computers", "needs-you", "next-task")
+
+    val recentsOptions: List<Int> = listOf(3, 5, 10)
+    const val RECENTS_DEFAULT: Int = 10
+
+    data class NewMenuItem(val id: String, val label: String)
+
+    val newMenuItems: List<NewMenuItem> = listOf(
+        NewMenuItem("new-chat", "New chat"),
+        NewMenuItem("new-code-session", "New Code session"),
+        NewMenuItem("new-automation-task", "New automation task"),
+        NewMenuItem("new-project", "New project"),
+        NewMenuItem("new-section", "New section"),
+    )
+
+    /** SharedPreferences keys (the same strings as web SHELL_KEYS). Existing keys stay unchanged. */
+    object Keys {
+        const val BOTS_OPEN = "allternit:rail:bots-open"
+        const val SECTIONS = "allternit:rail:sections"
+        const val RECENTS_COUNT = "allternit:rail:recents-count"
+        const val ACI_VIEWS = "allternit:aci:views"
+        const val ACI_LAYOUT = "allternit:aci:layout"
+        const val ACI_WIDGETS = "allternit:aci:widgets"
+        const val PINNED = "allternit:rail:pinned"
+    }
+
+    data class ParsedHost(val user: String, val host: String, val port: Int)
+
+    /** user@host:port. Host may be a bracketed IPv6. Defaults: user root, port 22. */
+    val hostParseRegex = Regex("""^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:\s]+)(?::(\d+))?$""")
+
+    fun parseHost(input: String): ParsedHost? {
+        val m = hostParseRegex.matchEntire(input.trim()) ?: return null
+        val port = m.groups[3]?.value?.let { it.toIntOrNull() ?: return null } ?: 22
+        if (port < 1 || port > 65535) return null
+        return ParsedHost(m.groups[1]?.value ?: "root", m.groups[2]!!.value, port)
+    }
+
+    val hostParseVectors: List<Pair<String, ParsedHost?>> = listOf(
+        "example.com" to ParsedHost("root", "example.com", 22),
+        "eoj@10.0.0.5" to ParsedHost("eoj", "10.0.0.5", 22),
+        "build.local:2222" to ParsedHost("root", "build.local", 2222),
+        "deploy@box.example.com:2200" to ParsedHost("deploy", "box.example.com", 2200),
+        "ops@[fe80::1]:2222" to ParsedHost("ops", "[fe80::1]", 2222),
+        "not a host" to null,
+    )
+}
