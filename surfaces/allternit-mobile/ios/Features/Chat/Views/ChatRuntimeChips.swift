@@ -19,6 +19,29 @@ extension Notification.Name {
     static let shellNewChatOnRuntime = Notification.Name("com.allternit.shellNewChatOnRuntime")
 }
 
+/// The official icon of a vendor bot (Grok Bot, dots, Claude Duet, Muse, ...). It identifies which vendor runs the
+/// bot, so it always shows on the To: chip and in the card header and cannot be changed: a custom in-card avatar
+/// only ever gets this icon as a corner badge. A bot with no icon of its own wears its vendor pack's mark.
+enum VendorBotIdentity {
+    /// An id `RuntimeLogo` can draw: the runtime's own, else its pack (`openai`, `xai`, ...), else its vendor name.
+    static func logoId(runtimeId: String, pack: String? = nil, vendor: String? = nil) -> String {
+        if RuntimeLogo.asset(for: runtimeId) != nil { return runtimeId }
+        for candidate in [pack, vendor] {
+            if let id = candidate?.lowercased().trimmingCharacters(in: .whitespaces), !id.isEmpty, RuntimeLogo.asset(for: id) != nil {
+                return id
+            }
+        }
+        return runtimeId
+    }
+
+    /// The same, from the runtime registry entry for `runtimeId` (a runtime the registry does not know keeps its own id).
+    @MainActor
+    static func logoId(runtimeId: String, in runtimes: [RuntimeEntry]) -> String {
+        let entry = runtimes.first { $0.id == runtimeId }
+        return logoId(runtimeId: runtimeId, pack: entry?.gateway?.pack, vendor: entry?.vendor)
+    }
+}
+
 /// Where a runtime can run right now, for this account.
 enum ChatRuntimeAvailability: Equatable {
     case ready
@@ -181,7 +204,8 @@ struct ComposerChatChips: View {
     var body: some View {
         if let target = targetStore.target {
             // Not a picker: the target runtime's logo + name, and a note on tap.
-            RuntimeBrainChip(runtimeId: target.id, runtimeName: target.name, brainName: "Its own model",
+            RuntimeBrainChip(runtimeId: VendorBotIdentity.logoId(runtimeId: target.id, in: registry.runtimes),
+                             runtimeName: target.name, brainName: "Its own model",
                              state: .ready) {
                 Haptics.selection()
                 isOwnModelNoteShown = true
