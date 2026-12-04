@@ -290,6 +290,67 @@ pub async fn ingest(db: &PgPool, user_id: &str, runtime_id: &str, events: Vec<Va
         // The user event commits first and dedupes on (source, id), so a fan-out
         // that failed would never run again on the runtime's retry. The fan-out
         // therefore stores its Platform events under a key derived from the same
+        // source id (idempotent), and a duplicate replays just that part.
+        let fan_key = format!("{source}:{}", ev.id);
+        match allternit_events::emit_user_event(db, user_id, name, &data, at, &source, Some(&ev.id)).await? {
+            Some(event_id) => {
+                platform_fan_out_keyed(db, user_id, name, &data, Some(FanOut { key: &fan_key, replay: false })).await?;
+                accepted += 1;
+                results.push(json!({ "id": ev.id, "status": "accepted", "eventId": event_id }));
+            }
+            None => {
+                // Replay: only the keyed, idempotent Platform event + delivery inserts run
+                // (conflicts are no-ops); bookkeeping already ran on the first emit.
+                platform_fan_out_keyed(db, user_id, name, &data, Some(FanOut { key: &fan_key, replay: true })).await?;
+                duplicates += 1;
+                    results.push(json!({ "id": ev.id, "status": "duplicate" }));
+                }
+                notifications::SnapshotIngest::Stored { revoke, previous } => {
+                    if !revoke.is_empty() {
+                        let (db, user) = (db.clone(), user_id.to_string());
+                        tokio::spawn(async move {
+                            apns::revoke(&db, &user, &revoke).await;
+                            super::fcm::revoke(&db, &user, &revoke).await;
+                        });
+                    }
+                    tokio::spawn(super::live_activity::on_snapshot(db.clone(), user_id.to_string(), runtime_id.to_string(), previous));
+                    accepted += 1;
+                    results.push(json!({ "id": ev.id, "status": "accepted" }));
+                }
+            }
+            continue;
+        }
+        if ev.kind == BAR_JOB_CHANGED {
+            // Not a stored event: the job's Live Activity push, for this runtime's owner.
+            if serde_json::to_vec(&data).map(|b| b.len()).unwrap_or(usize::MAX) > MAX_DATA_BYTES {
+                rejected += 1;
+                results.push(json!({ "id": ev.id, "status": "too_large" }));
+                continue;
+            }
+            tokio::spawn(super::live_activity::on_bar_job(db.clone(), user_id.to_string(), runtime_id.to_string(), data));
+            accepted += 1;
+            results.push(json!({ "id": ev.id, "status": "accepted" }));
+            continue;
+        }
+        let Some(name) = allternit_events::from_runtime(&ev.kind, &data) else {
+            ignored += 1;
+            results.push(json!({ "id": ev.id, "status": "ignored" }));
+            continue;
+        };
+        for (key, value) in [("bot_id", ev.bot_id), ("thread_id", ev.thread_id)] {
+            if let Some(v) = value {
+                data.as_object_mut().expect("object").entry(key).or_insert(json!(v));
+            }
+        }
+        data.as_object_mut().expect("object").insert("runtimeId".into(), json!(runtime_id));
+        if serde_json::to_vec(&data).map(|b| b.len()).unwrap_or(usize::MAX) > MAX_DATA_BYTES {
+            rejected += 1;
+            results.push(json!({ "id": ev.id, "status": "too_large" }));
+            continue;
+        }
+        // The user event commits first and dedupes on (source, id), so a fan-out
+        // that failed would never run again on the runtime's retry. The fan-out
+        // therefore stores its Platform events under a key derived from the same
         // source id (idempotent), and a duplicate re-runs it until that key exists.
         let fan_key = format!("{source}:{}", ev.id);
         match allternit_events::emit_user_event(db, user_id, name, &data, at, &source, Some(&ev.id)).await? {
@@ -326,17 +387,20 @@ pub(crate) async fn platform_fan_out(db: &PgPool, user_id: &str, name: &str, dat
     platform_fan_out_keyed(db, user_id, name, data, None).await
 }
 
+/// A keyed fan-out. `replay` = the event was already stored once: skip bookkeeping.
+#[derive(Clone, Copy)]
+struct FanOut<'a> {
+    key: &'a str,
+    replay: bool,
+}
+
 /// `platform_events.source` of a Platform event stored by a keyed fan-out.
 const FANOUT_SOURCE: &str = "runtime_fanout";
 
-fn escape_like(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
-}
-
 /// [`emit_event`](crate::routes::platform_v1::events::emit_event), stored once
 /// per `key` and project: a second call with the same key writes nothing.
-async fn emit_fan_out_event(db: &PgPool, project: &str, account: Option<&str>, name: &str, payload: Value, key: Option<&str>) -> Result<(), sqlx::Error> {
-    let Some(key) = key else {
+async fn emit_fan_out_event(db: &PgPool, project: &str, account: Option<&str>, name: &str, payload: Value, key: Option<FanOut<'_>>) -> Result<(), sqlx::Error> {
+    let Some(FanOut { key, .. }) = key else {
         crate::routes::platform_v1::events::emit_event(db, project, account, name, payload).await?;
         return Ok(());
     };
@@ -372,7 +436,8 @@ async fn emit_fan_out_event(db: &PgPool, project: &str, account: Option<&str>, n
     Ok(())
 }
 
-async fn platform_fan_out_keyed(db: &PgPool, user_id: &str, name: &str, data: &Value, key: Option<&str>) -> Result<(), sqlx::Error> {
+async fn platform_fan_out_keyed(db: &PgPool, user_id: &str, name: &str, data: &Value, key: Option<FanOut<'_>>) -> Result<(), sqlx::Error> {
+    let replay = key.is_some_and(|k| k.replay);
     if !crate::routes::platform_v1::events::EVENT_TYPES.contains(&name) {
         return Ok(());
     }
@@ -420,6 +485,9 @@ async fn platform_fan_out_keyed(db: &PgPool, user_id: &str, name: &str, data: &V
         // Decided on the runtime (the owner in the Allternit app, or our own
         // relay echoed back): the row moves once, and only that move is reported.
         "approval.resolved" => {
+            if replay {
+                return Ok(());
+            }
             if let (Some(source_ref), Some(state)) = (data["approvalId"].as_str(), data["state"].as_str().or_else(|| data["decision"].as_str())) {
                 if let Err(e) = crate::routes::platform_v1::approvals::mirror_twin_resolution(db, project, source_ref, state).await {
                     tracing::warn!("platform approvals: twin resolution not mirrored: {e}");
@@ -479,11 +547,12 @@ async fn twin_approval_row(
 /// phones are theirs, so every live Platform API project they own gets the
 /// event (project-wide, no account) when one of its endpoints subscribes to it. The payload is rebuilt from an allowlist; screen text, frames
 /// and typed values never reach the runtime's ledger row to begin with.
-async fn phone_fan_out(db: &PgPool, user_id: &str, name: &str, data: &Value, key: Option<&str>) -> Result<(), sqlx::Error> {
+async fn phone_fan_out(db: &PgPool, user_id: &str, name: &str, data: &Value, key: Option<FanOut<'_>>) -> Result<(), sqlx::Error> {
+    let replay = key.is_some_and(|k| k.replay);
     if user_id.starts_with("platform:") || user_id.starts_with(crate::services::provisioning::HOSTED_DRIVER_OWNER_PREFIX) {
         return Ok(());
     }
-    if name == "phone.run.completed" {
+    if name == "phone.run.completed" && !replay {
         // Runs a project started: close, meter minutes, finish fleet runs.
         // Bookkeeping must never stop the event itself from being delivered.
         if let Err(e) = crate::routes::platform_v1::phones::on_run_completed(db, user_id, data).await {
@@ -491,7 +560,7 @@ async fn phone_fan_out(db: &PgPool, user_id: &str, name: &str, data: &Value, key
         }
     }
     let approval = name.starts_with("phone.approval.");
-    if approval {
+    if approval && !replay {
         // A run that waits on a hold shows `waiting_approval` (bookkeeping, best effort).
         if let Err(e) = crate::routes::platform_v1::phones::on_approval_event(db, user_id, name, data).await {
             tracing::warn!("platform phones: hold not recorded: {e}");
@@ -506,7 +575,7 @@ async fn phone_fan_out(db: &PgPool, user_id: &str, name: &str, data: &Value, key
     };
     // Trace export: every live project of the owner that has it on (best
     // effort). A hold is not a span of its own; the run's span carries it.
-    let traced: Vec<String> = if approval {
+    let traced: Vec<String> = if approval || replay {
         Vec::new()
     } else {
         sqlx::query_scalar(
@@ -695,5 +764,59 @@ mod tests {
         let events: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_events WHERE project_id = 'prj_1' AND type = 'message.received'").fetch_one(&db).await.unwrap();
         let deliveries: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_webhook_deliveries WHERE webhook_id = 'wh_1'").fetch_one(&db).await.unwrap();
         assert_eq!((events, deliveries), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn a_phone_event_for_two_projects_that_failed_after_the_first_is_completed_by_the_retry() {
+        let db = test_pool().await;
+        crate::routes::test_support::platform_schema(&db).await;
+        for (p, w) in [("prj_1", "wh_1"), ("prj_2", "wh_2")] {
+            sqlx::query("INSERT INTO platform_projects (id, owner_user_id, name, env) VALUES ($1, 'user-1', 'Test', 'sandbox')").bind(p).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO platform_webhooks (id, project_id, url, events, secret) VALUES ($1, $2, 'https://93.184.216.34/p', ARRAY['phone.step'], 'whsec_x')")
+                .bind(w)
+                .bind(p)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        // The second project-scoped Platform event store fails once.
+        sqlx::raw_sql(
+            "CREATE SEQUENCE fail_once; \
+             CREATE FUNCTION fail_second() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF nextval('fail_once') = 2 THEN RAISE EXCEPTION 'transient'; END IF; RETURN NEW; END $$; \
+             CREATE TRIGGER fail_second BEFORE INSERT ON platform_events FOR EACH ROW WHEN (NEW.project_id IS NOT NULL) EXECUTE FUNCTION fail_second();",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let batch = vec![json!({ "id": "s1", "type": "phone.step", "data": { "run_id": "r1", "serial": "A1", "tool": "phone.tap", "ok": true } })];
+        assert!(ingest(&db, "user-1", "rt-1", batch.clone()).await.is_err());
+        let retry = ingest(&db, "user-1", "rt-1", batch.clone()).await.unwrap();
+        assert_eq!(retry["results"][0]["status"], "duplicate");
+        ingest(&db, "user-1", "rt-1", batch).await.unwrap();
+        for (p, w) in [("prj_1", "wh_1"), ("prj_2", "wh_2")] {
+            let events: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_events WHERE project_id = $1 AND type = 'phone.step'").bind(p).fetch_one(&db).await.unwrap();
+            let deliveries: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_webhook_deliveries WHERE webhook_id = $1").bind(w).fetch_one(&db).await.unwrap();
+            assert_eq!((events, deliveries), (1, 1), "{p}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_retry_does_not_run_the_phone_bookkeeping_again() {
+        let db = test_pool().await;
+        crate::routes::test_support::platform_schema(&db).await;
+        sqlx::query("INSERT INTO platform_projects (id, owner_user_id, name, env) VALUES ('prj_1', 'user-1', 'Test', 'sandbox')").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO platform_phone_runs (project_id, run_id, owner_user_id, serial, kind) VALUES ('prj_1', 'r1', 'user-1', 'A1', 'task')")
+            .execute(&db)
+            .await
+            .unwrap();
+        let batch = vec![json!({ "id": "a1", "type": "phone.approval.requested", "data": { "approval_id": "apr_1", "run_id": "r1", "serial": "A1", "effect": "pay", "tool": "phone.tap", "state": "requested" } })];
+        let status = || sqlx::query_scalar::<_, String>("SELECT status FROM platform_phone_runs WHERE run_id = 'r1'").fetch_one(&db);
+        ingest(&db, "user-1", "rt-1", batch.clone()).await.unwrap();
+        assert_eq!(status().await.unwrap(), "waiting_approval", "the first emit runs the bookkeeping");
+        // The run moved on (approved on the phone); the runtime resends the same event.
+        sqlx::query("UPDATE platform_phone_runs SET status = 'running' WHERE run_id = 'r1'").execute(&db).await.unwrap();
+        let again = ingest(&db, "user-1", "rt-1", batch).await.unwrap();
+        assert_eq!(again["results"][0]["status"], "duplicate");
+        assert_eq!(status().await.unwrap(), "running", "a duplicate must not flip the run back");
     }
 }
