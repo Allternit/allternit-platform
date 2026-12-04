@@ -1,34 +1,47 @@
+//! Saved SSH hosts: `/api/v1/ssh-connections/*`.
+//!
+//! ## Shell IA B1 (2026-12-04)
+//!
+//! - `POST /ssh-connections` stores the `key_id` it is given (an `ssh_keys`
+//!   row of the same user), seals any inline private key or password
+//!   (ssh_key_routes.rs [`seal_ssh_secret`]) and lists the host as a computer:
+//!   a `computers` row with kind `byo_vps`, provider [`SSH_PROVIDER`] and
+//!   `native_id` = the connection id. Deleting the connection deletes that row
+//!   (and deleting the computer deletes the connection, computer_routes.rs).
+//! - `POST /ssh-connections/:id/connect` dials the host from this runtime,
+//!   does the SSH handshake and signs in, within [`CONNECT_TIMEOUT`]. The host
+//!   key is pinned on the first successful connect (trust on first use); a
+//!   later connect that sees another key does not sign in. The answer is
+//!   always HTTP 200 with `status` one of `connected`, `auth_failed`,
+//!   `unreachable`, `host_key_changed`, plus `fingerprint` and `message`, on
+//!   top of the connection's fields. Key material is never returned.
+//!
+//! Out of scope here (Shell IA open decision O3): installing our public key
+//! with a one-time password, and installing the Allternit runtime on the host.
+
 use axum::extract::Extension;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use russh::client;
 use serde::Deserialize;
-use serde_json::json;
-use std::sync::Arc;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tracing::{info, warn};
 
 use crate::auth::AuthUser;
+use crate::computer_routes::SSH_PROVIDER;
+use crate::ssh_key_routes::{encryption_unavailable_body, open_ssh_secret, seal_ssh_secret};
 use crate::AppState;
 
-struct SshClient;
-
-impl client::Handler for SshClient {
-    type Error = russh::Error;
-
-    async fn check_server_key(
-        &mut self,
-        _server_public_key: &russh::keys::PublicKey,
-    ) -> Result<bool, Self::Error> {
-        // TODO: verify against known_hosts in production
-        Ok(true)
-    }
-}
+/// How long a connect may take: TCP, handshake and sign-in together.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub fn ssh_router() -> Router<Arc<AppState>> {
     Router::new()
@@ -44,59 +57,152 @@ pub fn ssh_router() -> Router<Arc<AppState>> {
         .route("/ssh-connections/test", post(test_ssh))
 }
 
+fn json_error(status: StatusCode, error: &str, message: impl Into<String>) -> Response {
+    (status, Json(json!({ "error": error, "message": message.into() }))).into_response()
+}
+
+fn internal_error(context: &str, e: impl std::fmt::Display) -> Response {
+    warn!("{context}: {e}");
+    json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Something went wrong on this runtime.")
+}
+
+// ─── Connection rows ─────────────────────────────────────────────────────────
+
+/// Columns for [`connection_from_row`]. Never selects a secret.
+fn connection_select() -> String {
+    format!(
+        "SELECT s.id, s.name, s.host, s.port, s.username, s.auth_type, s.key_id, s.status, \
+         s.os, s.architecture, s.docker_installed, s.allternit_installed, s.allternit_version, \
+         s.last_connected_at, s.host_key_fingerprint, s.created_at, s.updated_at, \
+         (SELECT c.id FROM computers c WHERE c.provider = '{SSH_PROVIDER}' AND c.native_id = s.id \
+            AND c.owner_type = 'user' AND c.owner_id = s.user_id AND c.status != 'deleted' LIMIT 1) \
+         FROM ssh_connections s"
+    )
+}
+
+fn connection_from_row(row: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id": row.get::<_, String>(0)?,
+        "name": row.get::<_, String>(1)?,
+        "host": row.get::<_, String>(2)?,
+        "port": row.get::<_, i64>(3)?,
+        "username": row.get::<_, String>(4)?,
+        "auth_type": row.get::<_, Option<String>>(5)?,
+        "key_id": row.get::<_, Option<String>>(6)?,
+        "status": row.get::<_, String>(7)?,
+        "os": row.get::<_, Option<String>>(8)?,
+        "architecture": row.get::<_, Option<String>>(9)?,
+        "docker_installed": row.get::<_, Option<i64>>(10)?.unwrap_or(0) != 0,
+        "allternit_installed": row.get::<_, Option<i64>>(11)?.unwrap_or(0) != 0,
+        "allternit_version": row.get::<_, Option<String>>(12)?,
+        "last_connected": row.get::<_, Option<String>>(13)?,
+        "host_key_fingerprint": row.get::<_, Option<String>>(14)?,
+        "created_at": row.get::<_, Option<String>>(15)?.unwrap_or_default(),
+        "updated_at": row.get::<_, Option<String>>(16)?.unwrap_or_default(),
+        "computer_id": row.get::<_, Option<String>>(17)?,
+    }))
+}
+
+fn load_connection(
+    conn: &rusqlite::Connection,
+    id: &str,
+    user_id: &str,
+) -> rusqlite::Result<Option<Value>> {
+    conn.query_row(
+        &format!("{} WHERE s.id = ?1 AND s.user_id = ?2", connection_select()),
+        params![id, user_id],
+        connection_from_row,
+    )
+    .optional()
+}
+
+/// Delete a saved host and the computer row that lists it. Returns how many
+/// connections were deleted (0 when it was not this user's).
+pub(crate) fn delete_ssh_host(
+    conn: &mut rusqlite::Connection,
+    ssh_id: &str,
+    user_id: &str,
+) -> rusqlite::Result<usize> {
+    let tx = conn.transaction()?;
+    let deleted = tx.execute(
+        "DELETE FROM ssh_connections WHERE id = ?1 AND user_id = ?2",
+        params![ssh_id, user_id],
+    )?;
+    tx.execute(
+        "UPDATE computers SET status = 'deleted', updated_at = CURRENT_TIMESTAMP \
+         WHERE provider = ?1 AND native_id = ?2 AND owner_type = 'user' AND owner_id = ?3",
+        params![SSH_PROVIDER, ssh_id, user_id],
+    )?;
+    tx.commit()?;
+    Ok(deleted)
+}
+
 async fn list_ssh(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
     _headers: HeaderMap,
 ) -> impl axum::response::IntoResponse {
-    let conn = match state.db.connect() {
-        Ok(c) => c,
-        Err(_) => return (StatusCode::OK, Json(json!([]))).into_response(),
-    };
-
-    let mut stmt = match conn.prepare(
-        "SELECT id, name, host, port, username, status, os, architecture, docker_installed, allternit_installed, allternit_version, last_connected_at, created_at, updated_at FROM ssh_connections WHERE user_id = ?1 ORDER BY created_at DESC"
-    ) {
-        Ok(s) => s,
-        Err(_) => return (StatusCode::OK, Json(json!([]))).into_response(),
-    };
-
-    let connections: Vec<serde_json::Value> = match stmt.query_map([&user.user_id], |row| {
-        Ok(json!({
-            "id": row.get::<_, String>(0)?,
-            "name": row.get::<_, String>(1)?,
-            "host": row.get::<_, String>(2)?,
-            "port": row.get::<_, i64>(3)?,
-            "username": row.get::<_, String>(4)?,
-            "status": row.get::<_, String>(5)?,
-            "os": row.get::<_, Option<String>>(6)?,
-            "architecture": row.get::<_, Option<String>>(7)?,
-            "docker_installed": row.get::<_, i64>(8)? != 0,
-            "allternit_installed": row.get::<_, i64>(9)? != 0,
-            "allternit_version": row.get::<_, Option<String>>(10)?,
-            "last_connected": row.get::<_, Option<String>>(11)?,
-            "created_at": row.get::<_, String>(12)?,
-            "updated_at": row.get::<_, String>(13)?,
-        }))
-    }) {
-        Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
-        Err(_) => vec![],
-    };
-
-    (StatusCode::OK, Json(json!(connections))).into_response()
+    let db = state.db.clone();
+    let user_id = user.user_id;
+    let rows = tokio::task::spawn_blocking(move || {
+        let conn = db.connect()?;
+        let mut stmt = conn.prepare(&format!(
+            "{} WHERE s.user_id = ?1 ORDER BY s.created_at DESC",
+            connection_select()
+        ))?;
+        let rows: Vec<Value> = stmt
+            .query_map([&user_id], connection_from_row)?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok::<_, rusqlite::Error>(rows)
+    })
+    .await;
+    match rows {
+        Ok(Ok(rows)) => (StatusCode::OK, Json(json!(rows))).into_response(),
+        _ => (StatusCode::OK, Json(json!([]))).into_response(),
+    }
 }
+
+// ─── Create ──────────────────────────────────────────────────────────────────
 
 #[derive(Deserialize)]
 struct CreateSsh {
-    name: String,
+    /// Defaults to the host.
+    name: Option<String>,
     host: String,
     port: Option<i64>,
     username: String,
     auth_type: Option<String>,
-    #[allow(dead_code)]
+    /// An `ssh_keys` row of this user to sign in with.
+    key_id: Option<String>,
     private_key: Option<String>,
-    #[allow(dead_code)]
     password: Option<String>,
+}
+
+fn is_key_auth(auth_type: &str) -> bool {
+    matches!(auth_type, "key" | "private_key" | "publickey")
+}
+
+/// The stored `auth_type`: `key` or `password`. An unknown or missing value
+/// is inferred from whether a key was given.
+fn normalize_auth_type(explicit: Option<&str>, has_key: bool) -> &'static str {
+    match explicit.map(str::trim) {
+        Some("password") => "password",
+        Some(t) if is_key_auth(t) => "key",
+        _ if has_key => "key",
+        _ => "password",
+    }
+}
+
+enum CreateError {
+    Db(rusqlite::Error),
+    KeyNotFound,
+}
+
+impl From<rusqlite::Error> for CreateError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Db(e)
+    }
 }
 
 async fn create_ssh(
@@ -105,31 +211,78 @@ async fn create_ssh(
     _headers: HeaderMap,
     Json(body): Json<CreateSsh>,
 ) -> impl axum::response::IntoResponse {
-    let conn = match state.db.connect() {
-        Ok(c) => c,
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "DB error"})),
-            )
-                .into_response()
-        }
+    let host = body.host.trim().to_string();
+    let username = body.username.trim().to_string();
+    if host.is_empty() || username.is_empty() {
+        return json_error(StatusCode::BAD_REQUEST, "invalid_host", "A user and a host are required.");
+    }
+    let port = body.port.unwrap_or(22);
+    if !(1..=65535).contains(&port) {
+        return json_error(StatusCode::BAD_REQUEST, "invalid_port", "The port must be between 1 and 65535.");
+    }
+    let name = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(host.as_str())
+        .to_string();
+    let key_id = body.key_id.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    let has_key = key_id.is_some() || body.private_key.as_deref().is_some_and(|k| !k.trim().is_empty());
+    let auth_type = normalize_auth_type(body.auth_type.as_deref(), has_key);
+
+    let (sealed_key, sealed_password) = match (
+        seal_ssh_secret(body.private_key.as_deref().map(str::trim)),
+        seal_ssh_secret(body.password.as_deref()),
+    ) {
+        (Ok(k), Ok(p)) => (k, p),
+        _ => return (StatusCode::SERVICE_UNAVAILABLE, Json(encryption_unavailable_body())).into_response(),
     };
 
+    let db = state.db.clone();
+    let user_id = user.user_id;
     let id = uuid::Uuid::new_v4().to_string();
-    match conn.execute(
-        "INSERT INTO ssh_connections (id, user_id, name, host, port, username, auth_type, encrypted_private_key, encrypted_password, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'disconnected')",
-        rusqlite::params![&id, &user.user_id, &body.name, &body.host, body.port.unwrap_or(22), &body.username, body.auth_type.as_deref().unwrap_or("password"), body.private_key.as_deref().unwrap_or(""), body.password.as_deref().unwrap_or("")],
-    ) {
-        Ok(_) => (StatusCode::CREATED, Json(json!({
-            "id": id,
-            "name": body.name,
-            "host": body.host,
-            "port": body.port.unwrap_or(22),
-            "username": body.username,
-            "status": "disconnected",
-        }))).into_response(),
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Failed to create"}))).into_response(),
+    let computer_id = format!("cmp_{}", uuid::Uuid::new_v4().simple());
+    let result = tokio::task::spawn_blocking(move || -> Result<Option<Value>, CreateError> {
+        let mut conn = db.connect()?;
+        let tx = conn.transaction()?;
+        if let Some(key_id) = &key_id {
+            let owned: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM ssh_keys WHERE id = ?1 AND user_id = ?2",
+                    params![key_id, user_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if owned.is_none() {
+                return Err(CreateError::KeyNotFound);
+            }
+        }
+        tx.execute(
+            "INSERT INTO ssh_connections (id, user_id, name, host, port, username, auth_type, key_id, encrypted_private_key, encrypted_password, status) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'disconnected')",
+            params![id, user_id, name, host, port, username, auth_type, key_id, sealed_key, sealed_password],
+        )?;
+        tx.execute(
+            "INSERT INTO computers (id, kind, provider, status, owner_type, owner_id, name, host, native_id, billing_source) \
+             VALUES (?1, 'byo_vps', ?2, 'stopped', 'user', ?3, ?4, ?5, ?6, 'free')",
+            params![computer_id, SSH_PROVIDER, user_id, name, host, id],
+        )?;
+        tx.commit()?;
+        Ok(load_connection(&conn, &id, &user_id)?)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(Some(row))) => (StatusCode::CREATED, Json(row)).into_response(),
+        Ok(Ok(None)) => internal_error("ssh connection missing after insert", "no row"),
+        Ok(Err(CreateError::KeyNotFound)) => json_error(
+            StatusCode::BAD_REQUEST,
+            "key_not_found",
+            "That key is not in your keys. Pick another key or add it first.",
+        ),
+        Ok(Err(CreateError::Db(e))) => internal_error("DB error creating ssh connection", e),
+        Err(e) => internal_error("ssh create task panicked", e),
     }
 }
 
@@ -139,26 +292,17 @@ async fn get_ssh(
     Extension(user): Extension<AuthUser>,
     _headers: HeaderMap,
 ) -> impl axum::response::IntoResponse {
-    let conn = match state.db.connect() {
-        Ok(c) => c,
-        Err(_) => {
-            return (StatusCode::NOT_FOUND, Json(json!({"error": "Not found"}))).into_response()
-        }
-    };
-
-    let result: Option<(String, String, String, i64, String, String)> = conn
-        .query_row(
-            "SELECT id, name, host, port, username, status FROM ssh_connections WHERE id = ?1 AND user_id = ?2",
-            [&id, &user.user_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
-        )
-        .ok();
-
-    match result {
-        Some((id, name, host, port, username, status)) => {
-            (StatusCode::OK, Json(json!({"id": id, "name": name, "host": host, "port": port, "username": username, "status": status}))).into_response()
-        }
-        None => (StatusCode::NOT_FOUND, Json(json!({"error": "Not found"}))).into_response(),
+    let db = state.db.clone();
+    let user_id = user.user_id;
+    let row = tokio::task::spawn_blocking(move || -> rusqlite::Result<Option<Value>> {
+        load_connection(&db.connect()?, &id, &user_id)
+    })
+    .await;
+    match row {
+        Ok(Ok(Some(row))) => (StatusCode::OK, Json(row)).into_response(),
+        Ok(Ok(None)) => json_error(StatusCode::NOT_FOUND, "not_found", "Not found"),
+        Ok(Err(e)) => internal_error("DB error reading ssh connection", e),
+        Err(e) => internal_error("ssh get task panicked", e),
     }
 }
 
@@ -178,52 +322,66 @@ async fn update_ssh(
     Path(id): Path<String>,
     Json(body): Json<UpdateSsh>,
 ) -> impl axum::response::IntoResponse {
+    if body.port.is_some_and(|p| !(1..=65535).contains(&p)) {
+        return json_error(StatusCode::BAD_REQUEST, "invalid_port", "The port must be between 1 and 65535.");
+    }
+    let auth_type = body
+        .auth_type
+        .as_deref()
+        .map(|t| normalize_auth_type(Some(t), is_key_auth(t)));
     let db = state.db.clone();
     let user_id = user.user_id;
 
-    let result = tokio::task::spawn_blocking(move || {
-        let conn = db.connect()?;
-        conn.execute(
+    let result = tokio::task::spawn_blocking(move || -> rusqlite::Result<Option<Value>> {
+        let mut conn = db.connect()?;
+        let tx = conn.transaction()?;
+        // A pinned host key belongs to the old host/port: a new address
+        // starts trust on first use again instead of reporting a changed key.
+        let updated = tx.execute(
             "UPDATE ssh_connections SET
                 name = COALESCE(?1, name),
                 host = COALESCE(?2, host),
                 port = COALESCE(?3, port),
                 username = COALESCE(?4, username),
                 auth_type = COALESCE(?5, auth_type),
+                host_key_fingerprint = CASE WHEN (?2 IS NOT NULL AND ?2 != host) OR (?3 IS NOT NULL AND ?3 != port)
+                    THEN NULL ELSE host_key_fingerprint END,
+                host_key_pinned_at = CASE WHEN (?2 IS NOT NULL AND ?2 != host) OR (?3 IS NOT NULL AND ?3 != port)
+                    THEN NULL ELSE host_key_pinned_at END,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = ?6 AND user_id = ?7",
             params![
-                body.name,
-                body.host,
+                body.name.as_deref().map(str::trim),
+                body.host.as_deref().map(str::trim),
                 body.port,
-                body.username,
-                body.auth_type,
+                body.username.as_deref().map(str::trim),
+                auth_type,
                 id,
                 user_id
             ],
         )?;
-        Ok::<_, rusqlite::Error>(())
+        if updated > 0 {
+            tx.execute(
+                "UPDATE computers SET
+                    name = (SELECT name FROM ssh_connections WHERE id = ?2),
+                    host = (SELECT host FROM ssh_connections WHERE id = ?2)
+                 WHERE provider = ?1 AND native_id = ?2 AND owner_type = 'user' AND owner_id = ?3 AND status != 'deleted'",
+                params![SSH_PROVIDER, id, user_id],
+            )?;
+        }
+        tx.commit()?;
+        load_connection(&conn, &id, &user_id)
     })
     .await;
 
     match result {
-        Ok(Ok(())) => Json(json!({"success": true})).into_response(),
-        Ok(Err(e)) => {
-            warn!("DB error updating ssh: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.to_string()})),
-            )
-                .into_response()
+        Ok(Ok(Some(mut row))) => {
+            row["success"] = json!(true);
+            Json(row).into_response()
         }
-        Err(e) => {
-            warn!("Task panicked: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "internal error"})),
-            )
-                .into_response()
-        }
+        Ok(Ok(None)) => json_error(StatusCode::NOT_FOUND, "not_found", "Not found"),
+        Ok(Err(e)) => internal_error("DB error updating ssh connection", e),
+        Err(e) => internal_error("ssh update task panicked", e),
     }
 }
 
@@ -235,36 +393,479 @@ async fn delete_ssh(
 ) -> impl axum::response::IntoResponse {
     let db = state.db.clone();
     let user_id = user.user_id;
+    let result = tokio::task::spawn_blocking(move || -> rusqlite::Result<usize> {
+        let mut conn = db.connect()?;
+        delete_ssh_host(&mut conn, &id, &user_id)
+    })
+    .await;
+    match result {
+        Ok(Ok(_)) => Json(json!({"success": true})).into_response(),
+        Ok(Err(e)) => internal_error("DB error deleting ssh connection", e),
+        Err(e) => internal_error("ssh delete task panicked", e),
+    }
+}
 
-    let result = tokio::task::spawn_blocking(move || {
+// ─── Host key pinning (trust on first use) ──────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PinDecision {
+    /// Nothing pinned yet: accept, and pin it once sign-in succeeds.
+    TrustOnFirstUse,
+    Match,
+    Mismatch,
+}
+
+fn pin_decision(pinned: Option<&str>, seen: &str) -> PinDecision {
+    match pinned.map(str::trim).filter(|p| !p.is_empty()) {
+        None => PinDecision::TrustOnFirstUse,
+        Some(p) if p == seen => PinDecision::Match,
+        Some(_) => PinDecision::Mismatch,
+    }
+}
+
+/// russh handler that checks the host key against the pin and remembers the
+/// key it saw (fingerprint only), so a refused key can be reported.
+struct PinningClient {
+    pinned: Option<String>,
+    seen: Arc<Mutex<Option<String>>>,
+}
+
+impl client::Handler for PinningClient {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        server_public_key: &russh::keys::PublicKey,
+    ) -> Result<bool, Self::Error> {
+        let seen = server_public_key
+            .fingerprint(russh::keys::HashAlg::Sha256)
+            .to_string();
+        let accept = pin_decision(self.pinned.as_deref(), &seen) != PinDecision::Mismatch;
+        if let Ok(mut slot) = self.seen.lock() {
+            *slot = Some(seen);
+        }
+        Ok(accept)
+    }
+}
+
+// ─── Connect outcome ─────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuthMethod {
+    Key,
+    Password,
+}
+
+/// What a connect attempt found. Carries fingerprints and messages only,
+/// never key material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProbeOutcome {
+    Connected { fingerprint: String },
+    AuthFailed { fingerprint: Option<String>, username: String, method: AuthMethod },
+    Unreachable { message: String },
+    HostKeyChanged { expected: String, seen: String },
+}
+
+impl ProbeOutcome {
+    /// The `status` of the connect response.
+    fn status(&self) -> &'static str {
+        match self {
+            Self::Connected { .. } => "connected",
+            Self::AuthFailed { .. } => "auth_failed",
+            Self::Unreachable { .. } => "unreachable",
+            Self::HostKeyChanged { .. } => "host_key_changed",
+        }
+    }
+
+    /// The fingerprint to show: the key seen on this attempt.
+    fn fingerprint(&self) -> Option<&str> {
+        match self {
+            Self::Connected { fingerprint } => Some(fingerprint.as_str()).filter(|f| !f.is_empty()),
+            Self::AuthFailed { fingerprint, .. } => fingerprint.as_deref(),
+            Self::Unreachable { .. } => None,
+            Self::HostKeyChanged { seen, .. } => Some(seen.as_str()),
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Self::Connected { .. } => "Connected.".to_string(),
+            Self::AuthFailed { username, method: AuthMethod::Key, .. } => format!(
+                "The server refused this key for {username}. Its public key needs to be in ~/.ssh/authorized_keys on the host."
+            ),
+            Self::AuthFailed { username, method: AuthMethod::Password, .. } => {
+                format!("The server refused the password for {username}.")
+            }
+            Self::Unreachable { message } => message.clone(),
+            Self::HostKeyChanged { expected, seen } => format!(
+                "This host's key changed (saved {expected}, now {seen}), so Allternit did not sign in. If you rebuilt the server, remove it and add it again."
+            ),
+        }
+    }
+
+    /// `ssh_connections.status` after this attempt. Stays inside the values
+    /// older clients decode (connected / disconnected / connecting / error).
+    fn connection_status(&self) -> &'static str {
+        match self {
+            Self::Connected { .. } => "connected",
+            _ => "error",
+        }
+    }
+
+    /// `computers.status` of the host's row after this attempt.
+    fn computer_status(&self) -> &'static str {
+        match self {
+            Self::Connected { .. } => "running",
+            Self::Unreachable { .. } => "stopped",
+            Self::AuthFailed { .. } | Self::HostKeyChanged { .. } => "error",
+        }
+    }
+
+    /// The fingerprint to pin: only after a successful sign-in. The store
+    /// keeps an existing pin (COALESCE), so this never replaces one.
+    fn pin_to_store(&self) -> Option<&str> {
+        match self {
+            Self::Connected { fingerprint } if !fingerprint.is_empty() => Some(fingerprint.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Body of the connect response, on top of the connection's fields.
+    fn apply_to(&self, row: &mut Value) {
+        row["status"] = json!(self.status());
+        row["success"] = json!(matches!(self, Self::Connected { .. }));
+        row["fingerprint"] = json!(self.fingerprint());
+        row["message"] = json!(self.message());
+        if let Self::HostKeyChanged { expected, .. } = self {
+            row["expected_fingerprint"] = json!(expected);
+        }
+    }
+}
+
+/// A failed `client::connect`: a refused pinned key is `host_key_changed`,
+/// anything else (refused, no route, DNS, handshake) is `unreachable`.
+fn classify_connect_error(
+    pinned: Option<&str>,
+    seen: Option<&str>,
+    error: &str,
+    host: &str,
+    port: u16,
+) -> ProbeOutcome {
+    if let (Some(expected), Some(seen)) = (pinned, seen) {
+        if pin_decision(Some(expected), seen) == PinDecision::Mismatch {
+            return ProbeOutcome::HostKeyChanged {
+                expected: expected.trim().to_string(),
+                seen: seen.to_string(),
+            };
+        }
+    }
+    ProbeOutcome::Unreachable { message: format!("Couldn't reach {host}:{port}: {error}") }
+}
+
+// ─── Credentials ─────────────────────────────────────────────────────────────
+
+/// Decrypted sign-in material. No Debug: it must never reach a log.
+enum Credentials {
+    Key { pem: String, passphrase: Option<String> },
+    Password(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CredentialsError {
+    MissingPrivateKey,
+    MissingPassword,
+}
+
+/// Pick what to sign in with. A key from the user's keys (`key_id`) wins,
+/// then the auth type decides between an inline key and a password.
+/// `vault_key` is `(private_key, passphrase)` of the `key_id` row.
+fn pick_credentials(
+    auth_type: &str,
+    vault_key: Option<(Option<String>, Option<String>)>,
+    inline_key: Option<String>,
+    password: Option<String>,
+) -> Result<Credentials, CredentialsError> {
+    if let Some((pem, passphrase)) = vault_key {
+        return pem
+            .map(|pem| Credentials::Key { pem, passphrase })
+            .ok_or(CredentialsError::MissingPrivateKey);
+    }
+    if is_key_auth(auth_type) {
+        return inline_key
+            .map(|pem| Credentials::Key { pem, passphrase: None })
+            .ok_or(CredentialsError::MissingPrivateKey);
+    }
+    match (password, inline_key) {
+        (Some(pw), _) => Ok(Credentials::Password(pw)),
+        (None, Some(pem)) => Ok(Credentials::Key { pem, passphrase: None }),
+        (None, None) => Err(CredentialsError::MissingPassword),
+    }
+}
+
+/// Ready-to-use signer: the key is parsed before any network traffic.
+enum Signer {
+    Key(Arc<russh::keys::PrivateKey>),
+    Password(String),
+}
+
+impl Signer {
+    fn method(&self) -> AuthMethod {
+        match self {
+            Self::Key(_) => AuthMethod::Key,
+            Self::Password(_) => AuthMethod::Password,
+        }
+    }
+}
+
+/// A saved host, loaded with its decrypted credentials.
+struct SshTarget {
+    host: String,
+    port: u16,
+    username: String,
+    key_id: Option<String>,
+    pinned: Option<String>,
+    signer: Signer,
+}
+
+/// Load a saved host for `user_id`, decrypt its credentials and parse the key.
+async fn load_target(state: &Arc<AppState>, id: &str, user_id: &str) -> Result<SshTarget, Response> {
+    struct Raw {
+        host: String,
+        port: i64,
+        username: String,
+        auth_type: String,
+        key_id: Option<String>,
+        inline_key: Option<String>,
+        password: Option<String>,
+        pinned: Option<String>,
+        vault_key: Option<Option<(Option<String>, Option<String>)>>,
+    }
+    let db = state.db.clone();
+    let (id, user_id) = (id.to_string(), user_id.to_string());
+    let raw = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        conn.execute(
-            "DELETE FROM ssh_connections WHERE id = ?1 AND user_id = ?2",
-            params![id, user_id],
-        )?;
-        Ok::<_, rusqlite::Error>(())
+        let mut raw = conn
+            .query_row(
+                "SELECT host, port, username, auth_type, key_id, encrypted_private_key, encrypted_password, host_key_fingerprint \
+                 FROM ssh_connections WHERE id = ?1 AND user_id = ?2",
+                params![id, user_id],
+                |row| {
+                    Ok(Raw {
+                        host: row.get(0)?,
+                        port: row.get(1)?,
+                        username: row.get(2)?,
+                        auth_type: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                        key_id: row.get::<_, Option<String>>(4)?.filter(|k| !k.is_empty()),
+                        inline_key: open_ssh_secret(row.get::<_, Option<String>>(5)?.as_deref()),
+                        password: open_ssh_secret(row.get::<_, Option<String>>(6)?.as_deref()),
+                        pinned: row.get::<_, Option<String>>(7)?.filter(|p| !p.is_empty()),
+                        vault_key: None,
+                    })
+                },
+            )
+            .optional()?;
+        if let Some(raw) = raw.as_mut() {
+            if let Some(key_id) = &raw.key_id {
+                raw.vault_key = Some(
+                    conn.query_row(
+                        "SELECT private_key, passphrase FROM ssh_keys WHERE id = ?1 AND user_id = ?2",
+                        params![key_id, user_id],
+                        |row| {
+                            Ok((
+                                open_ssh_secret(row.get::<_, Option<String>>(0)?.as_deref()),
+                                open_ssh_secret(row.get::<_, Option<String>>(1)?.as_deref()),
+                            ))
+                        },
+                    )
+                    .optional()?,
+                );
+            }
+        }
+        Ok::<_, rusqlite::Error>(raw)
     })
     .await;
 
-    match result {
-        Ok(Ok(())) => Json(json!({"success": true})).into_response(),
-        Ok(Err(e)) => {
-            warn!("DB error deleting ssh: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.to_string()})),
-            )
-                .into_response()
+    let raw = match raw {
+        Ok(Ok(Some(raw))) => raw,
+        Ok(Ok(None)) => return Err(json_error(StatusCode::NOT_FOUND, "not_found", "Not found")),
+        Ok(Err(e)) => return Err(internal_error("DB error loading ssh connection", e)),
+        Err(e) => return Err(internal_error("ssh load task panicked", e)),
+    };
+
+    let Ok(port) = u16::try_from(raw.port) else {
+        return Err(json_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_port", "The saved port is not valid."));
+    };
+    let vault_key = match raw.vault_key {
+        Some(None) => {
+            return Err(json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "key_not_found",
+                "The key saved for this host was deleted. Pick another key.",
+            ))
         }
+        Some(Some(key)) => Some(key),
+        None => None,
+    };
+    let credentials = match pick_credentials(&raw.auth_type, vault_key, raw.inline_key, raw.password) {
+        Ok(c) => c,
+        Err(CredentialsError::MissingPrivateKey) => {
+            return Err(json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "missing_private_key",
+                "No private key is saved for this host.",
+            ))
+        }
+        Err(CredentialsError::MissingPassword) => {
+            return Err(json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "missing_password",
+                "No key or password is saved for this host.",
+            ))
+        }
+    };
+    let signer = match credentials {
+        Credentials::Password(pw) => Signer::Password(pw),
+        Credentials::Key { pem, passphrase } => {
+            match russh::keys::decode_secret_key(&pem, passphrase.as_deref()) {
+                Ok(key) => Signer::Key(Arc::new(key)),
+                // The parse error is not returned: it could echo key text.
+                Err(_) => {
+                    return Err(json_error(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "invalid_private_key",
+                        "The saved key could not be read. If it has a passphrase, save the key again with it.",
+                    ))
+                }
+            }
+        }
+    };
+    Ok(SshTarget {
+        host: raw.host,
+        port,
+        username: raw.username,
+        key_id: raw.key_id,
+        pinned: raw.pinned,
+        signer,
+    })
+}
+
+// ─── Dial + sign in ──────────────────────────────────────────────────────────
+
+/// TCP + handshake + sign-in. On success returns the session and the host
+/// key fingerprint; otherwise the outcome to report.
+async fn open_session(
+    target: &SshTarget,
+) -> Result<(client::Handle<PinningClient>, String), ProbeOutcome> {
+    let seen = Arc::new(Mutex::new(None::<String>));
+    let handler = PinningClient { pinned: target.pinned.clone(), seen: seen.clone() };
+    let config = Arc::new(client::Config {
+        inactivity_timeout: Some(CONNECT_TIMEOUT),
+        ..Default::default()
+    });
+    let take_seen = || seen.lock().ok().and_then(|s| s.clone());
+
+    let mut handle = match client::connect(config, (target.host.as_str(), target.port), handler).await {
+        Ok(handle) => handle,
         Err(e) => {
-            warn!("Task panicked: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "internal error"})),
-            )
-                .into_response()
+            return Err(classify_connect_error(
+                target.pinned.as_deref(),
+                take_seen().as_deref(),
+                &e.to_string(),
+                &target.host,
+                target.port,
+            ))
+        }
+    };
+    let fingerprint = take_seen().unwrap_or_default();
+
+    let auth = match &target.signer {
+        Signer::Key(key) => {
+            // RSA keys sign with the best SHA-2 hash the server offers; other
+            // key types ignore the hash.
+            let hash = if key.algorithm().is_rsa() {
+                handle.best_supported_rsa_hash().await.ok().flatten().flatten()
+            } else {
+                None
+            };
+            handle
+                .authenticate_publickey(
+                    target.username.as_str(),
+                    russh::keys::PrivateKeyWithHashAlg::new(key.clone(), hash),
+                )
+                .await
+        }
+        Signer::Password(pw) => handle.authenticate_password(target.username.as_str(), pw.as_str()).await,
+    };
+
+    match auth {
+        Ok(client::AuthResult::Success) => Ok((handle, fingerprint)),
+        Ok(client::AuthResult::Failure { .. }) => {
+            let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+            Err(ProbeOutcome::AuthFailed {
+                fingerprint: Some(fingerprint).filter(|f| !f.is_empty()),
+                username: target.username.clone(),
+                method: target.signer.method(),
+            })
+        }
+        Err(e) => Err(ProbeOutcome::Unreachable {
+            message: format!("The connection to {}:{} dropped while signing in: {e}", target.host, target.port),
+        }),
+    }
+}
+
+/// [`open_session`] within [`CONNECT_TIMEOUT`].
+async fn open_session_timed(
+    target: &SshTarget,
+) -> Result<(client::Handle<PinningClient>, String), ProbeOutcome> {
+    match tokio::time::timeout(CONNECT_TIMEOUT, open_session(target)).await {
+        Ok(result) => result,
+        Err(_) => Err(ProbeOutcome::Unreachable {
+            message: format!(
+                "{}:{} did not answer within {} seconds.",
+                target.host,
+                target.port,
+                CONNECT_TIMEOUT.as_secs()
+            ),
+        }),
+    }
+}
+
+/// Store what a connect found: status, last connect, the first pin, the
+/// computer row's status and the key's last use.
+fn record_outcome(
+    conn: &mut rusqlite::Connection,
+    id: &str,
+    user_id: &str,
+    key_id: Option<&str>,
+    outcome: &ProbeOutcome,
+) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    let connected = matches!(outcome, ProbeOutcome::Connected { .. });
+    tx.execute(
+        "UPDATE ssh_connections SET
+            status = ?1,
+            last_connected_at = CASE WHEN ?2 THEN CURRENT_TIMESTAMP ELSE last_connected_at END,
+            host_key_pinned_at = CASE WHEN host_key_fingerprint IS NULL AND ?3 IS NOT NULL
+                THEN CURRENT_TIMESTAMP ELSE host_key_pinned_at END,
+            host_key_fingerprint = COALESCE(host_key_fingerprint, ?3),
+            updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?4 AND user_id = ?5",
+        params![outcome.connection_status(), connected, outcome.pin_to_store(), id, user_id],
+    )?;
+    tx.execute(
+        "UPDATE computers SET status = ?1 \
+         WHERE provider = ?2 AND native_id = ?3 AND owner_type = 'user' AND owner_id = ?4 AND status != 'deleted'",
+        params![outcome.computer_status(), SSH_PROVIDER, id, user_id],
+    )?;
+    if connected {
+        if let Some(key_id) = key_id {
+            tx.execute(
+                "UPDATE ssh_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?1 AND user_id = ?2",
+                params![key_id, user_id],
+            )?;
         }
     }
+    tx.commit()
 }
 
 async fn connect_ssh(
@@ -273,38 +874,50 @@ async fn connect_ssh(
     _headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl axum::response::IntoResponse {
-    let db = state.db.clone();
-    let user_id = user.user_id;
+    let target = match load_target(&state, &id, &user.user_id).await {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
 
-    let result = tokio::task::spawn_blocking(move || {
-        let conn = db.connect()?;
-        conn.execute(
-            "UPDATE ssh_connections SET status = 'connected', last_connected_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND user_id = ?2",
-            params![id, user_id],
-        )?;
-        Ok::<_, rusqlite::Error>(())
+    let outcome = match open_session_timed(&target).await {
+        Ok((handle, fingerprint)) => {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                handle.disconnect(russh::Disconnect::ByApplication, "", "en"),
+            )
+            .await;
+            ProbeOutcome::Connected { fingerprint }
+        }
+        Err(outcome) => outcome,
+    };
+    info!(
+        connection = %id,
+        status = outcome.status(),
+        "ssh connect {}@{}:{}",
+        target.username,
+        target.host,
+        target.port
+    );
+
+    let db = state.db.clone();
+    let user_id = user.user_id.clone();
+    let key_id = target.key_id.clone();
+    let recorded = outcome.clone();
+    let row = tokio::task::spawn_blocking(move || -> rusqlite::Result<Option<Value>> {
+        let mut conn = db.connect()?;
+        record_outcome(&mut conn, &id, &user_id, key_id.as_deref(), &recorded)?;
+        load_connection(&conn, &id, &user_id)
     })
     .await;
 
-    match result {
-        Ok(Ok(())) => Json(json!({"success": true, "status": "connected"})).into_response(),
-        Ok(Err(e)) => {
-            warn!("DB error connecting ssh: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.to_string()})),
-            )
-                .into_response()
-        }
-        Err(e) => {
-            warn!("Task panicked: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "internal error"})),
-            )
-                .into_response()
-        }
-    }
+    let mut body = match row {
+        Ok(Ok(Some(row))) => row,
+        Ok(Ok(None)) => return json_error(StatusCode::NOT_FOUND, "not_found", "Not found"),
+        Ok(Err(e)) => return internal_error("DB error recording ssh connect", e),
+        Err(e) => return internal_error("ssh connect task panicked", e),
+    };
+    outcome.apply_to(&mut body);
+    (StatusCode::OK, Json(body)).into_response()
 }
 
 async fn disconnect_ssh(
@@ -316,50 +929,32 @@ async fn disconnect_ssh(
     let db = state.db.clone();
     let user_id = user.user_id;
 
-    let result = tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || -> rusqlite::Result<Option<Value>> {
         let conn = db.connect()?;
         conn.execute(
             "UPDATE ssh_connections SET status = 'disconnected', updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND user_id = ?2",
             params![id, user_id],
         )?;
-        Ok::<_, rusqlite::Error>(())
+        load_connection(&conn, &id, &user_id)
     })
     .await;
 
     match result {
-        Ok(Ok(())) => Json(json!({"success": true, "status": "disconnected"})).into_response(),
-        Ok(Err(e)) => {
-            warn!("DB error disconnecting ssh: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.to_string()})),
-            )
-                .into_response()
+        Ok(Ok(Some(mut row))) => {
+            row["success"] = json!(true);
+            Json(row).into_response()
         }
-        Err(e) => {
-            warn!("Task panicked: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "internal error"})),
-            )
-                .into_response()
-        }
+        Ok(Ok(None)) => json_error(StatusCode::NOT_FOUND, "not_found", "Not found"),
+        Ok(Err(e)) => internal_error("DB error disconnecting ssh", e),
+        Err(e) => internal_error("ssh disconnect task panicked", e),
     }
 }
+
+// ─── Execute ─────────────────────────────────────────────────────────────────
 
 #[derive(Deserialize)]
 struct ExecuteSsh {
     command: String,
-}
-
-#[derive(Deserialize)]
-struct SshConnRow {
-    host: String,
-    port: i64,
-    username: String,
-    auth_type: String,
-    encrypted_private_key: Option<String>,
-    encrypted_password: Option<String>,
 }
 
 async fn execute_ssh(
@@ -369,139 +964,45 @@ async fn execute_ssh(
     Path(id): Path<String>,
     Json(body): Json<ExecuteSsh>,
 ) -> impl axum::response::IntoResponse {
-    let db = state.db.clone();
-    let user_id = user.user_id.clone();
-    let id2 = id.clone();
+    let target = match load_target(&state, &id, &user.user_id).await {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
 
-    let conn_row = tokio::task::spawn_blocking(move || {
-        let conn = db.connect()?;
-        let row = conn.query_row(
-            "SELECT host, port, username, auth_type, encrypted_private_key, encrypted_password FROM ssh_connections WHERE id = ?1 AND user_id = ?2",
-            params![id2, user_id],
-            |row| {
-                Ok(SshConnRow {
-                    host: row.get(0)?,
-                    port: row.get(1)?,
-                    username: row.get(2)?,
-                    auth_type: row.get(3)?,
-                    encrypted_private_key: row.get(4)?,
-                    encrypted_password: row.get(5)?,
-                })
-            },
-        )?;
-        Ok::<_, rusqlite::Error>(row)
-    })
-    .await;
-
-    let conn_info = match conn_row {
-        Ok(Ok(row)) => row,
-        Ok(Err(rusqlite::Error::QueryReturnedNoRows)) => {
-            return (StatusCode::NOT_FOUND, Json(json!({"error": "not_found"}))).into_response();
-        }
-        Ok(Err(e)) => {
-            warn!("DB error fetching ssh connection: {}", e);
+    let (handle, fingerprint) = match open_session_timed(&target).await {
+        Ok(session) => session,
+        Err(outcome) => {
+            let (status, error) = match outcome {
+                ProbeOutcome::AuthFailed { .. } => (StatusCode::UNAUTHORIZED, "ssh_auth_failed"),
+                ProbeOutcome::HostKeyChanged { .. } => (StatusCode::CONFLICT, "host_key_changed"),
+                _ => (StatusCode::SERVICE_UNAVAILABLE, "connection_failed"),
+            };
             return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.to_string()})),
-            )
-                .into_response();
-        }
-        Err(e) => {
-            warn!("Task panicked: {}", e);
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "internal error"})),
+                status,
+                Json(json!({
+                    "error": error,
+                    "status": outcome.status(),
+                    "fingerprint": outcome.fingerprint(),
+                    "message": outcome.message(),
+                })),
             )
                 .into_response();
         }
     };
 
-    // Attempt SSH connection and execute command
-    let config = Arc::new(client::Config::default());
-    let sh = SshClient;
-    let addr = (conn_info.host.as_str(), conn_info.port as u16);
-
-    let mut handle = match client::connect(config, addr, sh).await {
-        Ok(h) => h,
-        Err(e) => {
-            warn!(
-                "SSH connection failed to {}:{}: {}",
-                conn_info.host, conn_info.port, e
-            );
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({"error": "connection_failed", "message": e.to_string()})),
+    // First successful sign-in pins the host key here too.
+    if target.pinned.is_none() && !fingerprint.is_empty() {
+        let db = state.db.clone();
+        let (id, user_id) = (id.clone(), user.user_id.clone());
+        let fp = fingerprint.clone();
+        let _ = tokio::task::spawn_blocking(move || -> rusqlite::Result<usize> {
+            db.connect()?.execute(
+                "UPDATE ssh_connections SET host_key_fingerprint = ?1, host_key_pinned_at = CURRENT_TIMESTAMP \
+                 WHERE id = ?2 AND user_id = ?3 AND host_key_fingerprint IS NULL",
+                params![fp, id, user_id],
             )
-                .into_response();
-        }
-    };
-
-    let auth_result = match conn_info.auth_type.as_str() {
-        "password" => {
-            let password = conn_info.encrypted_password.unwrap_or_default();
-            if password.is_empty() {
-                return (
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(json!({"error": "missing_password"})),
-                )
-                    .into_response();
-            }
-            handle
-                .authenticate_password(&conn_info.username, password)
-                .await
-        }
-        "private_key" => {
-            let key_pem = conn_info.encrypted_private_key.unwrap_or_default();
-            if key_pem.is_empty() {
-                return (
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(json!({"error": "missing_private_key"})),
-                )
-                    .into_response();
-            }
-            match russh::keys::decode_secret_key(&key_pem, None) {
-                Ok(key) => {
-                    let key_with_alg = russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), None);
-                    handle
-                        .authenticate_publickey(&conn_info.username, key_with_alg)
-                        .await
-                }
-                Err(e) => {
-                    warn!("Failed to decode SSH private key: {}", e);
-                    return (
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        Json(json!({"error": "invalid_private_key", "message": e.to_string()})),
-                    )
-                        .into_response();
-                }
-            }
-        }
-        _ => {
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"error": "unsupported_auth_type", "auth_type": conn_info.auth_type})),
-            )
-                .into_response();
-        }
-    };
-
-    match auth_result {
-        Ok(russh::client::AuthResult::Success) => {}
-        Ok(russh::client::AuthResult::Failure { .. }) => {
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({"error": "ssh_auth_failed"})),
-            )
-                .into_response();
-        }
-        Err(e) => {
-            warn!("SSH authentication error: {}", e);
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "ssh_auth_error", "message": e.to_string()})),
-            )
-                .into_response();
-        }
+        })
+        .await;
     }
 
     let mut channel = match handle.channel_open_session().await {
@@ -551,7 +1052,7 @@ async fn execute_ssh(
 
     info!(
         "SSH execute success on {}@{}: {}",
-        conn_info.username, conn_info.host, body.command
+        target.username, target.host, body.command
     );
 
     Json(json!({
@@ -657,4 +1158,250 @@ async fn ssh_status() -> impl IntoResponse {
         "status": "ok",
         "service": "ssh",
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ensure_test_key() {
+        use std::sync::Once;
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            if std::env::var("ALLTERNIT_ENCRYPTION_KEY").is_err() {
+                std::env::set_var("ALLTERNIT_ENCRYPTION_KEY", "ssh-routes-test-key-0123456789abcdef");
+            }
+        });
+    }
+
+    fn test_user(id: &str) -> AuthUser {
+        AuthUser {
+            user_id: id.into(),
+            organization_id: None,
+            tenant_id: None,
+            email: None,
+            name: None,
+            avatar_url: None,
+            organization_role: None,
+            organization_slug: None,
+        }
+    }
+
+    async fn body_json(resp: Response) -> Value {
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn describe(r: Result<Credentials, CredentialsError>) -> String {
+        match r {
+            Ok(Credentials::Key { pem, passphrase }) => format!("key:{pem}:{}", passphrase.unwrap_or_default()),
+            Ok(Credentials::Password(pw)) => format!("password:{pw}"),
+            Err(e) => format!("err:{e:?}"),
+        }
+    }
+
+    #[test]
+    fn host_key_pin_trusts_first_use_then_requires_a_match() {
+        assert_eq!(pin_decision(None, "SHA256:a"), PinDecision::TrustOnFirstUse);
+        assert_eq!(pin_decision(Some(""), "SHA256:a"), PinDecision::TrustOnFirstUse);
+        assert_eq!(pin_decision(Some("SHA256:a"), "SHA256:a"), PinDecision::Match);
+        assert_eq!(pin_decision(Some(" SHA256:a "), "SHA256:a"), PinDecision::Match);
+        assert_eq!(pin_decision(Some("SHA256:a"), "SHA256:b"), PinDecision::Mismatch);
+    }
+
+    #[test]
+    fn refused_pinned_key_is_host_key_changed_everything_else_unreachable() {
+        assert_eq!(
+            classify_connect_error(Some("SHA256:old"), Some("SHA256:new"), "Unknown server key", "h", 22),
+            ProbeOutcome::HostKeyChanged { expected: "SHA256:old".into(), seen: "SHA256:new".into() }
+        );
+        // Same key, but the handshake failed for another reason.
+        assert!(matches!(
+            classify_connect_error(Some("SHA256:a"), Some("SHA256:a"), "kex failed", "h", 22),
+            ProbeOutcome::Unreachable { .. }
+        ));
+        // Never got as far as a host key.
+        let refused = classify_connect_error(None, None, "Connection refused", "10.0.0.5", 2222);
+        assert_eq!(refused.status(), "unreachable");
+        assert!(refused.message().contains("10.0.0.5:2222"));
+    }
+
+    #[test]
+    fn outcome_status_mapping() {
+        let connected = ProbeOutcome::Connected { fingerprint: "SHA256:a".into() };
+        let auth = ProbeOutcome::AuthFailed {
+            fingerprint: Some("SHA256:a".into()),
+            username: "root".into(),
+            method: AuthMethod::Key,
+        };
+        let down = ProbeOutcome::Unreachable { message: "Couldn't reach h:22".into() };
+        let changed = ProbeOutcome::HostKeyChanged { expected: "SHA256:a".into(), seen: "SHA256:b".into() };
+
+        let statuses: Vec<_> = [&connected, &auth, &down, &changed].iter().map(|o| o.status()).collect();
+        assert_eq!(statuses, ["connected", "auth_failed", "unreachable", "host_key_changed"]);
+        // Stored row statuses stay inside what older clients decode.
+        for o in [&connected, &auth, &down, &changed] {
+            assert!(["connected", "error"].contains(&o.connection_status()));
+        }
+        assert_eq!(connected.computer_status(), "running");
+        assert_eq!(down.computer_status(), "stopped");
+        assert_eq!(auth.computer_status(), "error");
+        assert_eq!(changed.computer_status(), "error");
+
+        // Only a successful sign-in pins a key.
+        assert_eq!(connected.pin_to_store(), Some("SHA256:a"));
+        assert_eq!(ProbeOutcome::Connected { fingerprint: String::new() }.pin_to_store(), None);
+        assert_eq!(auth.pin_to_store(), None);
+        assert_eq!(changed.pin_to_store(), None);
+
+        assert_eq!(changed.fingerprint(), Some("SHA256:b"));
+        assert_eq!(down.fingerprint(), None);
+        assert!(auth.message().contains("authorized_keys"));
+
+        let mut body = json!({ "id": "x", "status": "error" });
+        changed.apply_to(&mut body);
+        assert_eq!(body["status"], "host_key_changed");
+        assert_eq!(body["success"], false);
+        assert_eq!(body["fingerprint"], "SHA256:b");
+        assert_eq!(body["expected_fingerprint"], "SHA256:a");
+    }
+
+    #[test]
+    fn credentials_prefer_the_saved_key_then_follow_auth_type() {
+        let vault = Some((Some("VAULT".to_string()), Some("pp".to_string())));
+        assert_eq!(describe(pick_credentials("password", vault, Some("INLINE".into()), Some("pw".into()))), "key:VAULT:pp");
+        assert_eq!(describe(pick_credentials("key", Some((None, None)), None, None)), "err:MissingPrivateKey");
+        assert_eq!(describe(pick_credentials("key", None, Some("INLINE".into()), Some("pw".into()))), "key:INLINE:");
+        assert_eq!(describe(pick_credentials("private_key", None, None, Some("pw".into()))), "err:MissingPrivateKey");
+        assert_eq!(describe(pick_credentials("password", None, None, Some("pw".into()))), "password:pw");
+        assert_eq!(describe(pick_credentials("password", None, Some("INLINE".into()), None)), "key:INLINE:");
+        assert_eq!(describe(pick_credentials("password", None, None, None)), "err:MissingPassword");
+    }
+
+    #[test]
+    fn auth_type_is_normalized() {
+        assert_eq!(normalize_auth_type(None, false), "password");
+        assert_eq!(normalize_auth_type(None, true), "key");
+        assert_eq!(normalize_auth_type(Some("private_key"), false), "key");
+        assert_eq!(normalize_auth_type(Some("password"), true), "password");
+        assert_eq!(normalize_auth_type(Some("weird"), true), "key");
+    }
+
+    #[tokio::test]
+    async fn saved_host_is_a_computer_connect_reports_unreachable_and_delete_removes_both() {
+        ensure_test_key();
+        let temp = tempfile::tempdir().unwrap();
+        let state = crate::test_helpers::app_state(temp.path()).await;
+        let user = test_user("u-ssh");
+        let conn = state.db.connect().unwrap();
+        let sealed_key = crate::ssh_key_routes::seal_ssh_secret(Some("-----BEGIN OPENSSH PRIVATE KEY-----\nnot-real\n-----END OPENSSH PRIVATE KEY-----"))
+            .unwrap()
+            .unwrap();
+        conn.execute(
+            "INSERT INTO ssh_keys (id, user_id, name, public_key, private_key, fingerprint) VALUES ('key-1', 'u-ssh', 'laptop', 'ssh-ed25519 AAAA', ?1, 'aa')",
+            [&sealed_key],
+        )
+        .unwrap();
+        // A local port with nothing listening: connect is refused at once.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let create = |key_id: Option<&str>, password: Option<&str>| CreateSsh {
+            name: None,
+            host: "127.0.0.1".into(),
+            port: Some(port as i64),
+            username: "root".into(),
+            auth_type: None,
+            key_id: key_id.map(Into::into),
+            private_key: None,
+            password: password.map(Into::into),
+        };
+
+        // A key that isn't this user's is refused.
+        let resp = create_ssh(State(state.clone()), Extension(test_user("someone-else")), HeaderMap::new(), Json(create(Some("key-1"), None)))
+            .await
+            .into_response();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        // key_id is stored, and the host is listed as a byo_vps computer.
+        let resp = create_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Json(create(Some("key-1"), None)))
+            .await
+            .into_response();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let keyed = body_json(resp).await;
+        assert_eq!(keyed["key_id"], "key-1");
+        assert_eq!(keyed["auth_type"], "key");
+        assert_eq!(keyed["name"], "127.0.0.1");
+        let keyed_id = keyed["id"].as_str().unwrap().to_string();
+        let computer_id = keyed["computer_id"].as_str().unwrap().to_string();
+        let (kind, provider, native_id, status): (String, String, String, String) = conn
+            .query_row(
+                "SELECT kind, provider, native_id, status FROM computers WHERE id = ?1",
+                [&computer_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((kind.as_str(), provider.as_str(), native_id.as_str(), status.as_str()), ("byo_vps", "ssh", keyed_id.as_str(), "stopped"));
+
+        // The saved key isn't a real key: refused before dialling, no key text echoed.
+        let resp = connect_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Path(keyed_id.clone()))
+            .await
+            .into_response();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!body_json(resp).await.to_string().contains("not-real"));
+
+        // A password is sealed at rest.
+        let resp = create_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Json(create(None, Some("hunter2"))))
+            .await
+            .into_response();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let pw_id = body_json(resp).await["id"].as_str().unwrap().to_string();
+        let stored: String = conn
+            .query_row("SELECT encrypted_password FROM ssh_connections WHERE id = ?1", [&pw_id], |r| r.get(0))
+            .unwrap();
+        assert!(crate::token_crypto::is_sealed(&stored));
+        assert!(!stored.contains("hunter2"));
+
+        // Nothing listening: `unreachable`, HTTP 200, no secret in the body.
+        let resp = connect_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Path(pw_id.clone()))
+            .await
+            .into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_json(resp).await;
+        assert_eq!(body["status"], "unreachable");
+        assert_eq!(body["success"], false);
+        assert!(body["message"].as_str().unwrap().contains(&port.to_string()));
+        assert!(!body.to_string().contains("hunter2"));
+        assert_eq!(body["host_key_fingerprint"], Value::Null);
+
+        // Trust on first use: the first success pins, a later one never replaces it.
+        let mut conn = state.db.connect().unwrap();
+        record_outcome(&mut conn, &pw_id, "u-ssh", None, &ProbeOutcome::AuthFailed {
+            fingerprint: Some("SHA256:first".into()),
+            username: "root".into(),
+            method: AuthMethod::Password,
+        })
+        .unwrap();
+        let pin = |conn: &rusqlite::Connection| -> Option<String> {
+            conn.query_row("SELECT host_key_fingerprint FROM ssh_connections WHERE id = ?1", [&pw_id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(pin(&conn), None);
+        record_outcome(&mut conn, &pw_id, "u-ssh", None, &ProbeOutcome::Connected { fingerprint: "SHA256:first".into() }).unwrap();
+        record_outcome(&mut conn, &pw_id, "u-ssh", None, &ProbeOutcome::Connected { fingerprint: "SHA256:other".into() }).unwrap();
+        assert_eq!(pin(&conn).as_deref(), Some("SHA256:first"));
+        let computer_status: String = conn
+            .query_row("SELECT status FROM computers WHERE provider = 'ssh' AND native_id = ?1", [&pw_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(computer_status, "running");
+
+        // Delete removes the connection and its computer row.
+        let resp = delete_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Path(keyed_id.clone()))
+            .await
+            .into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM ssh_connections WHERE id = ?1", [&keyed_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+        let status: String = conn.query_row("SELECT status FROM computers WHERE id = ?1", [&computer_id], |r| r.get(0)).unwrap();
+        assert_eq!(status, "deleted");
+    }
 }

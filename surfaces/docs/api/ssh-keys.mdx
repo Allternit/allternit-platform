@@ -7,6 +7,8 @@ description: 'Store, generate, import, and manage SSH keys for use with SSH conn
 
 The SSH Keys API stores SSH public/private key pairs, generates new keys with `ssh-keygen`, imports existing private keys to derive their public keys, and returns fingerprints for key identification. Keys are scoped to the authenticated user.
 
+Private keys and passphrases are sealed at rest with AES-256-GCM, using the runtime's encryption key. The seal is strict: if the runtime has no encryption key, the API refuses to store a private key (`503 encryption_unavailable`) instead of writing it as plain text. Keys stored before this change still work. No endpoint returns a stored private key; `generate` returns the new private key once, in its own response. `import` derives the public key in memory, without writing the private key to a temporary file.
+
 ## Base URL
 
 ```
@@ -153,6 +155,7 @@ Response:
 | 401 | — | Missing or invalid authentication. |
 | 404 | `SSH key not found` | Key does not exist. |
 | 500 | `internal error` / `ssh-keygen failed` | Unexpected server error, or key generation failed. |
+| 503 | `encryption_unavailable` | The runtime has no encryption key, so the private key was not stored. |
 
 ## Related links
 

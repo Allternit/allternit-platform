@@ -149,6 +149,23 @@ pub fn seal(plain: &str) -> String {
     }
 }
 
+/// Strict seal: the `enc:v1:` ciphertext of `plain`, or `None` when no
+/// encryption key is configured. Unlike [`seal`] it never returns a `plain:`
+/// value, so secrets that must not touch disk unsealed (credential vault
+/// values, SSH private keys, passphrases, passwords) use this one.
+pub fn seal_strict(plain: &str) -> Option<String> {
+    if !encryption_enabled() {
+        return None;
+    }
+    let sealed = seal(plain);
+    sealed.starts_with(ENC_PREFIX).then_some(sealed)
+}
+
+/// True when `stored` is ciphertext written by [`seal`] or a [`Keyring`].
+pub fn is_sealed(stored: &str) -> bool {
+    stored.starts_with(ENC_PREFIX) || stored.starts_with(ENC_V2_PREFIX)
+}
+
 pub fn open(stored: &str) -> String {
     if stored.is_empty() {
         return String::new();

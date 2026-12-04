@@ -287,6 +287,9 @@ struct VPSServersManagerView: View {
         case .disconnected: return ("Disconnected", Color("TextSecondary"))
         case .connecting: return ("Connecting", Theme.statusWarning)
         case .error: return ("Error", Theme.statusError)
+        case .authFailed: return ("Sign-in refused", Theme.statusError)
+        case .unreachable: return ("Unreachable", Theme.statusWarning)
+        case .hostKeyChanged: return ("Host key changed", Theme.statusError)
         }
     }
 
