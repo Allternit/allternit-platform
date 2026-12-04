@@ -349,11 +349,18 @@ impl Mapper {
             let always = given.as_ref().is_some_and(|o| o.iter().any(|x| x["kind"] == "approve_always"));
             variant = if always { "allow3" } else { "approve" };
         }
-        let options = if variant == "handoff" {
+        let mut options = if variant == "handoff" {
             Vec::new()
         } else {
             given.unwrap_or_else(|| default_options(variant))
         };
+        // Money and send-as-you actions are never remembered (the respond path
+        // would only allow once), so the card is not offered "Always allow".
+        // The event is the detail: tool, summary and the money flags ride on it.
+        let what_text = first_str(ev, &["what", "action", "summary"]).unwrap_or_default();
+        if crate::gateway_runner::never_standing(what_text, ev) {
+            options.retain(|o| o["kind"] != "approve_always");
+        }
         let action = if variant == "handoff" {
             open.or_else(|| ev.get("action").filter(|a| a["kind"] == "open_app")).map_or(Value::Null, |o| {
                 json!({ "kind": "open_app", "label": clip(o["label"].as_str().unwrap_or("Open app"), 80), "url": o["url"].as_str().unwrap_or_default() })
@@ -1043,4 +1050,16 @@ mod tests {
         assert!(items_from_rows(&[other], None).is_empty());
     }
 
+    #[test]
+    fn runtime_session_gateway_items_a_money_approval_is_not_offered_always_allow() {
+        let money = json!({ "type": "agent.approval.requested", "approvalId": "ap_m", "variant": "allow3", "title": "Needs your approval", "what": "Pay the invoice with your card" });
+        let browse = json!({ "type": "agent.approval.requested", "approvalId": "ap_b", "variant": "allow3", "title": "Needs your approval", "what": "Browse docs.example.com", "tool": "browse" });
+        let items = items_from_events(&[money, browse], None);
+        let kinds = |i: usize| -> Vec<String> { items[i]["options"].as_array().unwrap().iter().map(|o| o["kind"].as_str().unwrap().to_string()).collect() };
+        assert_eq!(kinds(0), ["approve", "deny"]);
+        assert_eq!(kinds(1), ["approve", "approve_always", "deny"]);
+        let flagged = json!({ "type": "agent.approval.requested", "approvalId": "ap_f", "variant": "allow3", "what": "Do the thing", "sendAsYou": true });
+        let items = items_from_events(&[flagged], None);
+        assert!(items[0]["options"].as_array().unwrap().iter().all(|o| o["kind"] != "approve_always"));
+    }
 }
