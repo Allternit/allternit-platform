@@ -350,10 +350,13 @@ impl TaskStore for PgTaskStore {
     }
 
     async fn transition(&self, id: &str, from: &[&str], to: &str, input_requests: &Value, result: Option<&Value>, error: Option<&str>) -> Result<bool, String> {
+        use sqlx::Row;
+        let progress_tick = to == "working" && from == ["working"];
         let from: Vec<String> = from.iter().map(|s| s.to_string()).collect();
-        sqlx::query(
+        let row = sqlx::query(
             "UPDATE mcp_tasks SET status = $3, input_requests = $4, result = $5, error = $6, updated_at = now() \
-             WHERE id = $1 AND status = ANY($2)",
+             WHERE id = $1 AND status = ANY($2) \
+             RETURNING owner_id, tool, (EXTRACT(EPOCH FROM updated_at) * 1000000)::BIGINT AS stamp",
         )
         .bind(id)
         .bind(&from)
@@ -361,10 +364,17 @@ impl TaskStore for PgTaskStore {
         .bind(sqlx::types::Json(input_requests))
         .bind(result.map(sqlx::types::Json))
         .bind(error)
-        .execute(&self.db)
+        .fetch_optional(&self.db)
         .await
-        .map(|r| r.rows_affected() == 1)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        let Some(row) = row else { return Ok(false) };
+        // A progress write while it keeps working is not a state change.
+        if !progress_tick {
+            if let (Ok(owner), Ok(tool), Ok(stamp)) = (row.try_get::<String, _>("owner_id"), row.try_get::<String, _>("tool"), row.try_get::<i64, _>("stamp")) {
+                super::allternit_events::emit_task_updated(&self.db, &owner, id, &tool, to, error, stamp).await;
+            }
+        }
+        Ok(true)
     }
 
     async fn purge_expired(&self, owner_id: &str) -> Result<(), String> {
