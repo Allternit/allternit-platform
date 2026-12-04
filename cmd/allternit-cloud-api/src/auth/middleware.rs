@@ -352,6 +352,30 @@ pub async fn auth_middleware(
         }
     }
 
+    // The console's Runs and Schedules pages read the two list routes with the
+    // person's Clerk session. Only those two GETs accept it; the handlers
+    // scope the result to the caller (runs by tenant, schedules: none, since
+    // schedules carry no tenant). Every other run/schedule route stays
+    // API-token only.
+    if request.method() == axum::http::Method::GET
+        && matches!(request.uri().path(), "/api/v1/runs" | "/api/v1/schedules")
+    {
+        if let Some(jwt) = token.as_deref().filter(|t| t.split('.').count() == 3 && !t.starts_with("alt_") && !t.starts_with("allternit_")) {
+            if let Ok(user) = crate::auth::clerk::user_from_token(jwt).await {
+                let mut request = request;
+                request.extensions_mut().insert(AuthContext {
+                    user: AuthenticatedUser {
+                        user_id: user.id,
+                        token_id: CLERK_SESSION_TOKEN_ID.to_string(),
+                        permissions: vec!["read".to_string()],
+                    },
+                    is_development: false,
+                });
+                return next.run(request).await;
+            }
+        }
+    }
+
     match token {
         Some(token) => {
             // Validate against database. An `alt_…` key past its expiry is a

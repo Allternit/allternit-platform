@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Megaphone01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { api } from "@/lib/api-client";
+import { hasComputer } from "@/lib/compute-status";
 
 interface Announcement {
   id: string;
@@ -33,6 +34,8 @@ export function AnnouncementModal(): React.ReactNode {
     let active = true;
     (async () => {
       try {
+        // Announcements are served by the account's computer; skip without one.
+        if (!(await hasComputer())) return;
         const payload = await api.get<Announcement[] | { announcements: Announcement[] }>(
           "/api/v1/console/announcements"
         );

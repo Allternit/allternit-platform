@@ -9,7 +9,7 @@ export const NO_RUNTIME_DOCS_URL = "https://docs.allternit.com/byoc/managed-agen
 
 /**
  * Shown in place of an error banner when cloud-api answers 428
- * (no data-plane node for this account). Pages check `isNoRuntime(error)`
+ * (no data-plane node for this account) or 409 compute_required (no computer, plan or credits). Pages check `isNoRuntime(error)`
  * from `@/lib/api-client` and render this; every other error keeps the
  * page's normal banner.
  */
@@ -34,26 +34,24 @@ export function NoRuntimeState({
         <HugeiconsIcon icon={ComputerIcon} size={compact ? 22 : 28} />
       </div>
       <h3 className="m-0 mb-1 text-[15px] font-semibold text-[var(--text-primary)]">
-        Managed Agents run on a computer you connect.
+        Agents need a computer.
       </h3>
       <p className="m-0 max-w-sm text-[13px] leading-relaxed text-[var(--text-secondary)]">
-        Pair your Mac, PC or a cloud computer to run agents, sessions and vaults.
+        Link your own, subscribe to a plan, or buy credits to run agents, sessions and vaults.
       </p>
       <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
         <Link
           to="/devices"
           className="inline-flex items-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-[13px] font-semibold text-[var(--ui-text-inverse)] no-underline transition-colors hover:brightness-110"
         >
-          Connect a device
+          Link your computer
         </Link>
-        <a
-          href={NO_RUNTIME_DOCS_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={cn(QUIET_BUTTON_CLASS, "no-underline")}
-        >
-          Docs
-        </a>
+        <Link to="/plans" className={cn(QUIET_BUTTON_CLASS, "no-underline")}>
+          See plans
+        </Link>
+        <Link to="/billing" className={cn(QUIET_BUTTON_CLASS, "no-underline")}>
+          Buy credits
+        </Link>
       </div>
     </div>
   );

@@ -5,7 +5,7 @@ description: "How customer money and model provider balances line up, the fundin
 
 **Status: AVAILABLE (internal, admin only).** cloud-api (`api.allternit.com`) watches the prepaid balance Allternit holds at each model provider, compares it with what customers hold in their wallets, alerts the team when a provider runs short, and routes around a provider that falls under its floor.
 
-Code: `cmd/allternit-cloud-api/src/services/upstream_funding.rs` (poller, math, router cache), `src/routes/admin_funding.rs` (admin routes), migration `migrations_pg/104_upstream_funding.sql`. Admin page: `platform.allternit.com/admin/funding`.
+Code: `cmd/allternit-cloud-api/src/services/upstream_funding.rs` (poller, math, router cache), `src/routes/admin_funding.rs` (admin routes), migration `migrations_pg/104_upstream_funding.sql`. Admin page: `admin.allternit.com/funding`. The company admin sits behind Cloudflare Access and staff sign-in; it is not part of the customer console at `platform.allternit.com` (old `platform.allternit.com/admin/*` links redirect there).
 
 ## How the money flows
 
