@@ -329,9 +329,11 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         page = ShellPage.Home
         codeStore.openTerminal(terminalId, "Terminal") { codeRoute = it }
     }
-    // A first-party card's `allternit://connect/<pack>` link: Apps & Extensions (the Connect kit), where the pack signs in.
-    val openConnectForPack: (String) -> Unit = { _ ->
-        page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected))
+    // A first-party card's `allternit://connect/<pack>` link: the Connect kit sheet, opened on that pack's product so it signs in.
+    // The ids are the registry's runtimes of the pack; the sheet matches them to its product list.
+    var connectPackIds by remember { mutableStateOf<List<String>?>(null) }
+    val openConnectForPack: (String) -> Unit = { pack ->
+        connectPackIds = com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.filter { it.isVendorBot && it.gatewayPack == pack }.map { it.id }
     }
     // A pack the vendor catalog carries: a gateway runtime of the registry names it.
     val isKnownVendorPack: (String) -> Boolean = { pack ->
@@ -1202,6 +1204,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         )
                     }
                     if (codeUsageSheet) com.allternit.feature.settings.UsageHybridSheet(onDismiss = { codeUsageSheet = false })
+                    connectPackIds?.let { ids -> com.allternit.feature.bots.VendorConnectSheet(offerMain = false, onDismiss = { connectPackIds = null }, focusRuntimeIds = ids) { _, _ -> } }
                     codeRoute?.let { r ->
                         Box(Modifier.fillMaxSize().testTag("codeRoute")) {
                             com.allternit.feature.code.CodeRouteScreen(
