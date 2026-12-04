@@ -164,6 +164,7 @@ pub fn connector_events_router() -> Router<Arc<AppState>> {
 pub fn connector_events_router_with(ctx: Ctx) -> Router<Arc<AppState>> {
     Router::new()
         .merge(crate::mcp_event_automations::router())
+        .merge(crate::mcp_event_templates::router())
         .route("/connectors/:id/events", get(list_h).post(subscribe_h))
         .route("/connectors/:id/events/subscriptions/:sid", delete(unsubscribe_h))
         .route("/skills", get(skills_h))
