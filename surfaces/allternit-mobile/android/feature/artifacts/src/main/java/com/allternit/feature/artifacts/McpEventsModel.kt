@@ -113,15 +113,25 @@ fun parseEventsOverview(e: JsonElement?): EventsOverview {
 fun parseEventWebhooks(e: JsonElement?): List<EventWebhook> = parseEventsOverview(JsonObject(mapOf("webhooks" to (((e as? JsonObject)?.get("webhooks")) ?: JsonArray(emptyList()))))).webhooks
 
 /** One line of `GET mcp/watches/:id/history` (C10), newest first. */
-data class WatchHistoryLine(val at: String, val kind: String, val text: String?, val eventCount: Int?)
+data class WatchHistoryLine(val at: String, val kind: String, val text: String?, val eventCount: Int?, val state: String? = null)
 
 fun parseWatchHistory(e: JsonElement?): List<WatchHistoryLine> = e.list("history").mapNotNull { o ->
     val at = o.s("at") ?: return@mapNotNull null
-    WatchHistoryLine(at, o.s("kind") ?: "state", o.s("text"), o.i("eventCount"))
+    WatchHistoryLine(at, o.s("kind") ?: "state", o.s("text"), o.i("eventCount"), o.s("state"))
 }
 
-/** The last five lines (M8 A), each as words: the server's text, else "Woke (N events)" or the kind. */
-fun historyWords(h: List<WatchHistoryLine>): List<Pair<String, String>> = h.take(5).map { it.at to (it.text?.takeIf { t -> t.isNotBlank() } ?: if (it.kind == "wake") "Woke (${it.eventCount ?: 1} ${if ((it.eventCount ?: 1) == 1) "event" else "events"})" else it.kind) }
+/** The line shown: the server's text, else a plain fallback by kind (iOS McpWatchHistoryEntry.line, web WatchSheet). */
+fun historyLine(h: WatchHistoryLine): String = h.text?.takeIf { it.isNotBlank() } ?: when (h.kind) {
+    "wake" -> "Woke (${h.eventCount ?: 1} ${if ((h.eventCount ?: 1) == 1) "event" else "events"})"
+    "error" -> "Something went wrong"
+    else -> h.state?.let { "Watch $it" } ?: "Changed"
+}
+
+/** The last five lines (M8 A), each as words. */
+fun historyWords(h: List<WatchHistoryLine>): List<Pair<String, String>> = h.take(5).map { it.at to historyLine(it) }
+
+/** Every line of a watch's History sheet, newest first whatever order the server sent. */
+fun historyAll(h: List<WatchHistoryLine>): List<Pair<String, String>> = h.sortedByDescending { runCatching { java.time.Instant.parse(it.at).toEpochMilli() }.getOrDefault(0L) }.map { it.at to historyLine(it) }
 
 /** `POST mcp/connectors/:id/events/reauth` (C10): `{ok, authUrl?}`. The sign-in page to open, or null when it signed in on its own. */
 fun reauthUrl(e: JsonElement?): String? = (e as? JsonObject)?.s("authUrl")?.takeIf { it.isNotBlank() }

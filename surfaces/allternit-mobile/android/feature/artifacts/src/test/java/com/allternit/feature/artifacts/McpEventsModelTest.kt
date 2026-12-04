@@ -120,6 +120,12 @@ class McpEventsModelTest {
         assertEquals("Woke (2 events)", words[1].second)
     }
 
+    @Test fun fullHistoryIsNewestFirstWithIosFallbackWords() {
+        val j = """{"history":[{"at":"2026-12-04T01:00:00Z","kind":"state","state":"paused"},{"at":"2026-12-04T03:00:00Z","kind":"error"},{"at":"2026-12-04T02:00:00Z","kind":"state"},{"at":"2026-12-04T00:00:00Z","kind":"state","text":"Watch started"}]}"""
+        val all = historyAll(parseWatchHistory(Json.parseToJsonElement(j)))
+        assertEquals(listOf("Something went wrong", "Changed", "Watch paused", "Watch started"), all.map { it.second })
+    }
+
     @Test fun reauthGivesAnUrlOnlyWhenTheServerSendsOne() {
         assertEquals("https://x/y", reauthUrl(Json.parseToJsonElement("""{"ok":true,"authUrl":"https://x/y"}""")))
         assertEquals(null, reauthUrl(Json.parseToJsonElement("""{"ok":true}""")))

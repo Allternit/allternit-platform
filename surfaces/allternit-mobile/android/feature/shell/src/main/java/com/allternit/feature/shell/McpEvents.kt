@@ -50,7 +50,9 @@ import com.allternit.feature.artifacts.EventWatch
 import com.allternit.feature.artifacts.EventsOverview
 import com.allternit.feature.artifacts.LibraryHeader
 import com.allternit.feature.artifacts.LibraryNet
+import com.allternit.feature.artifacts.historyAll
 import com.allternit.feature.artifacts.isAllternitEventSource
+import com.allternit.feature.artifacts.parseWatchHistory
 import com.allternit.feature.artifacts.mcpAppLabel
 import com.allternit.feature.artifacts.mcpEventTitle
 import com.allternit.feature.artifacts.parseEventTemplates
@@ -84,6 +86,8 @@ internal fun McpEventsPage(onBack: () -> Unit, onConnect: () -> Unit = {}) {
     var overview by remember { mutableStateOf<EventsOverview?>(null) }
     var templates by remember { mutableStateOf<List<EventTemplate>?>(null) }
     var failed by remember { mutableStateOf(false) }
+    var templatesFailed by remember { mutableStateOf(false) }
+    var historyFor by remember { mutableStateOf<EventWatch?>(null) }
     var connected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var bots by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var using by remember { mutableStateOf<EventTemplate?>(null) }
@@ -94,7 +98,9 @@ internal fun McpEventsPage(onBack: () -> Unit, onConnect: () -> Unit = {}) {
         val o = LibraryNet.get("mcp/events/overview")
         failed = o !is ApiResult.Ok
         overview = (o as? ApiResult.Ok)?.let { parseEventsOverview(it.value) }
-        templates = parseEventTemplates((LibraryNet.get("mcp/events/templates") as? ApiResult.Ok)?.value)
+        val tr = LibraryNet.get("mcp/events/templates")
+        templatesFailed = tr !is ApiResult.Ok
+        templates = parseEventTemplates((tr as? ApiResult.Ok)?.value)
         (LibraryNet.get("agents") as? ApiResult.Ok)?.let { r ->
             val rows = (((r.value as? JsonObject)?.get("agents") as? JsonArray) ?: (r.value as? JsonArray)).orEmpty().mapNotNull { it as? JsonObject }
             bots = rows.mapNotNull { o2 -> val id = (o2["id"] as? JsonPrimitive)?.contentOrNull; val n = (o2["name"] as? JsonPrimitive)?.contentOrNull; if (id != null && n != null) id to n else null }.toMap()
@@ -129,13 +135,19 @@ internal fun McpEventsPage(onBack: () -> Unit, onConnect: () -> Unit = {}) {
                         o.subscriptions.forEach { s -> item("sub-${s.id}") { SubRow(s, s.botId?.let { bots[it] } ?: "a bot", busy == s.id, { reauth(s) }, { stopSub(s) }) } }
                         item("g2") { GroupTitle("Watches") }
                         if (o.watches.isEmpty()) item("g2e") { Text("Nothing is being watched.", color = c.textSecondary, fontSize = 13.sp) }
-                        o.watches.forEach { w -> item("watch-${w.watchId}") { WatchRowCard(w, busy == w.watchId) { stopWatch(w) } } }
+                        o.watches.forEach { w -> item("watch-${w.watchId}") { WatchRowCard(w, busy == w.watchId, { historyFor = w }) { stopWatch(w) } } }
                     }
                 }
             }
             item("tpl") { GroupTitle("Templates", big = true) }
             val tpl = templates
             if (tpl == null) item("tplL") { Text("Loading templates\u2026", color = c.textSecondary, fontSize = 13.sp) }
+            else if (templatesFailed) item("tplF") {
+                Column {
+                    Text("Couldn\u2019t load the templates.", color = c.textSecondary, fontSize = 13.sp)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Try loading the templates again") { templatesFailed = false; templates = null; reload++ }, verticalAlignment = Alignment.CenterVertically) { Text("Try again", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+                }
+            }
             else {
                 item("official") { GroupTitle("A://TERNIT OFFICIAL") }
                 tpl.filter { it.official }.forEach { t -> item("t-${t.id}") { TemplateRow(t, connected) { if (templateNeedsConnect(t, connected)) onConnect() else using = t } } }
@@ -152,6 +164,7 @@ internal fun McpEventsPage(onBack: () -> Unit, onConnect: () -> Unit = {}) {
         }
         Box(Modifier.statusBarsPadding()) { LibraryHeader(title = "Events", onBack = onBack, glass = true) }
     }
+    historyFor?.let { w -> WatchHistorySheet(w) { historyFor = null } }
     using?.let { t -> WatchEventSheet(sessionId = null, onDismiss = { using = null; reload++ }, template = t) }
 }
 
@@ -198,11 +211,12 @@ private fun SubRow(s: EventSub, botName: String, busy: Boolean, onReauth: () -> 
 }
 
 @Composable
-private fun WatchRowCard(w: EventWatch, busy: Boolean, onStop: () -> Unit) {
+private fun WatchRowCard(w: EventWatch, busy: Boolean, onHistory: () -> Unit, onStop: () -> Unit) {
     val title = mcpEventTitle(w.event)
     val app = if (isAllternitEventSource(w.server)) "Allternit" else mcpAppLabel(w.server)
     val line = "${if (w.mode == "webhook") "Keeps watching when closed" else "While the chat is open"} \u00b7 ${w.lastEventAt?.let { "Last event ${agoWords(it)} (${w.eventCount})" } ?: "No events yet"}"
     RowCard(title, "$app \u00b7 ${eventSourceLabel(w.server)} \u00b7 ${watchStateWords(w.state)}", line, w.stopped, "mcpEventWatch_${w.watchId}") {
+        Pill("History", "History for $title", onClick = onHistory)
         Pill(if (busy) "Stopping\u2026" else "Stop", "Stop watching $title", enabled = !busy, onClick = onStop)
     }
 }
@@ -213,5 +227,31 @@ private fun TemplateRow(t: EventTemplate, connected: Set<String>, onUse: () -> U
     val app = if (t.connector == "allternit") "Allternit event" else mcpAppLabel(t.connector)
     RowCard(t.title, if (t.official) "A://TERNIT OFFICIAL \u00b7 $app" else "By ${t.author} \u00b7 $app", t.description, false, "mcpEventTemplate_${t.id}") {
         Pill(action, "$action ${t.title}", primary = true, onClick = onUse)
+    }
+}
+
+/** A watch's history (iOS McpWatchHistorySheet, web "History" panel): `GET mcp/watches/:id/history`, newest first. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun WatchHistorySheet(w: EventWatch, onDismiss: () -> Unit) {
+    val c = AllternitTheme.colors
+    var lines by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(w.watchId) {
+        val r = LibraryNet.get("mcp/watches/${LibraryNet.escape(w.watchId)}/history")
+        if (r is ApiResult.Ok) lines = historyAll(parseWatchHistory(r.value)) else failed = true
+    }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgPrimary) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp).testTag("mcpWatchHistory"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("History \u00b7 ${mcpEventTitle(w.event)}", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
+            val l = lines
+            when {
+                failed -> Text("Couldn\u2019t load the history.", color = com.allternit.core.design.AllternitStatic.StatusError, fontSize = 14.sp)
+                l == null -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.textSecondary)
+                l.isEmpty() -> Text("Nothing has happened yet.", color = c.textSecondary, fontSize = 14.sp)
+                else -> LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(l.size) { i -> Text("${agoWords(l[i].first)} \u00b7 ${l[i].second}", color = c.textPrimary, fontSize = 13.sp) } }
+            }
+            Box(Modifier.padding(top = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.fillNeutral).clickable(role = Role.Button, onClick = onDismiss).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) { Text("Done", color = c.textPrimary, fontSize = 14.sp) }
+        }
     }
 }
