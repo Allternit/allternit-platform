@@ -7,7 +7,7 @@ import SwiftUI
 ///
 /// Team board (vendor bot cards, contract 4e): three views over the same cards,
 /// Board (columns), Needs you and By bot; a Blocked badge; Pause chain / Resume;
-/// "Open live card"; and Mark done, which only the owner sees and only in In
+/// "Open live card"; and Approve / Request changes, which only the owner sees and only in In
 /// review (a bot's `report_result` never closes a task). Cards flow into a
 /// grid on iPad widths (regular size class).
 struct TasksBoardScreen: View {
@@ -243,7 +243,7 @@ struct TasksBoardScreen: View {
             || (viewerIsOwner && card.column == .inReview && card.status != "failed")
     }
 
-    /// Open live card, Pause chain / Resume, Mark done. Pause, Resume and Mark done are the owner's tap only.
+    /// Open live card, Pause chain / Resume, Approve, Request changes. Pause, Resume, Approve and Request changes are the owner's tap only.
     @ViewBuilder
     private func cardActions(_ card: TaskBoardCard) -> some View {
         if let sessionId = card.runtimeSessionId {
@@ -256,8 +256,12 @@ struct TasksBoardScreen: View {
             .disabled(busyId == card.id)
         }
         if viewerIsOwner, card.column == .inReview, card.status != "failed" {
-            actionButton("Mark done", systemImage: "checkmark.circle") {
+            actionButton("Approve", systemImage: "checkmark.circle") {
                 Task { await run(card) { try await TaskBoardClient.markDone(nodeId: card.taskNode) } }
+            }
+            .disabled(busyId == card.id)
+            actionButton("Request changes", systemImage: "arrow.uturn.backward.circle") {
+                Task { await run(card) { try await TaskBoardClient.requestChanges(nodeId: card.taskNode) } }
             }
             .disabled(busyId == card.id)
         }
@@ -489,7 +493,7 @@ struct TaskBoardCard: Decodable, Identifiable, Hashable {
 enum TaskBoardClient {
     struct Result {
         let cards: [TaskBoardCard]
-        /// `viewer.isOwner` (or `canReview`): only the owner sees Mark done and Pause chain.
+        /// `viewer.isOwner` (or `canReview`): only the owner sees Approve, Request changes and Pause chain.
         let viewerIsOwner: Bool
     }
 
@@ -540,6 +544,12 @@ enum TaskBoardClient {
     static func markDone(nodeId: String) async throws {
         let escaped = nodeId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? nodeId
         try await post("factory/tasks/nodes/\(escaped)/move", body: try JSONEncoder().encode(["column": "done"]))
+    }
+
+    /// In review back to In progress with the note "Changes requested" (same `move` route Android calls).
+    static func requestChanges(nodeId: String) async throws {
+        let escaped = nodeId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? nodeId
+        try await post("factory/tasks/nodes/\(escaped)/move", body: try JSONEncoder().encode(["column": "in-progress", "note": "Changes requested"]))
     }
 }
 
