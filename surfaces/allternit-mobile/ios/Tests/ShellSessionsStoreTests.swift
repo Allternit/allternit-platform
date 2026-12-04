@@ -86,3 +86,35 @@ final class ShellSessionsStoreTests: XCTestCase {
         XCTAssertNotEqual(morning, nextDay)
     }
 }
+
+
+/// Shell IA 2026-12-04 contract constants (CONTRACT.md "2026-12-04 Shell IA").
+final class ShellIASpecTests: XCTestCase {
+    func testHostParseVectors() {
+        for v in ShellIA.hostParseVectors {
+            XCTAssertEqual(ShellIA.parseHost(v.input), v.expected, v.input)
+        }
+    }
+
+    func testHostParseRejectsBadPorts() {
+        XCTAssertNil(ShellIA.parseHost("box:0"))
+        XCTAssertNil(ShellIA.parseHost("box:65536"))
+    }
+
+    func testViewIdsOrderAndTargets() {
+        XCTAssertEqual(ShellIA.aciViewIds.count, 12)
+        XCTAssertEqual(ShellIA.aciViewIds.first, "browser")
+        XCTAssertEqual(ShellIA.aciViewIds.last, "phones")
+        XCTAssertEqual(Set(ShellIA.aciViewTargets.keys), Set(ShellIA.aciViewIds))
+    }
+
+    func testDefaultsAndMenu() {
+        XCTAssertEqual(ShellIA.shellModes.map(\.rawValue), ["home", "code", "aci"])
+        XCTAssertEqual(ShellIA.aciDefaultBig, ["browser", "computers"])
+        XCTAssertEqual(ShellIA.aciDefaultLayout, .grid)
+        XCTAssertEqual(ShellIA.recentsOptions, [3, 5, 10])
+        XCTAssertEqual(ShellIA.recentsDefault, 10)
+        XCTAssertEqual(ShellIA.newMenuItems.map(\.label),
+                       ["New chat", "New Code session", "New automation task", "New project", "New section"])
+    }
+}
