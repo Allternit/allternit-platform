@@ -25,7 +25,6 @@ use std::{convert::Infallible, sync::Arc, time::Duration};
 use crate::auth::AuthUser;
 use crate::AppState;
 
-const POLL: Duration = Duration::from_millis(1500);
 const BATCH: i64 = 100;
 
 pub fn events_feed_router() -> Router<Arc<AppState>> {
@@ -287,10 +286,14 @@ async fn stream(
     let mut app_phone_events = crate::phone_app::subscribe();
     let s: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> = Box::pin(async_stream::stream! {
         let mut cursor = start;
-        let mut tick = tokio::time::interval(POLL);
+        // Wake on a ledger append (ledger_signal); the 30 s fallback covers a missed signal.
+        let mut ledger = crate::ledger_signal::subscribe();
+        let mut primed = false;
         loop {
             let app_event = tokio::select! {
-                _ = tick.tick() => None,
+                _ = async {
+                    if primed { ledger.wait(crate::ledger_signal::FALLBACK).await } else { primed = true }
+                } => None,
                 event = app_phone_events.recv() => match event {
                     Ok(event) if event.account == uid => Some(event),
                     _ => continue,

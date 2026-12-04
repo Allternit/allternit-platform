@@ -162,7 +162,7 @@ async fn create_board(
             &user.user_id,
         ],
     ) {
-        Ok(_) => (StatusCode::CREATED, Json(json!({"item": {"id": id, "title": body.title, "status": body.status.unwrap_or_else(|| "backlog".to_string())}}))).into_response(),
+        Ok(_) => { crate::ledger_signal::notify_board(); (StatusCode::CREATED, Json(json!({"item": {"id": id, "title": body.title, "status": body.status.unwrap_or_else(|| "backlog".to_string())}}))).into_response() },
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Failed to create"}))).into_response(),
     }
 }
@@ -295,6 +295,7 @@ async fn update_board(
         if affected == 0 {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
+        crate::ledger_signal::notify_board();
         Ok::<_, rusqlite::Error>(())
     })
     .await;
@@ -346,6 +347,7 @@ async fn delete_board(
         if affected == 0 {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
+        crate::ledger_signal::notify_board();
         Ok::<_, rusqlite::Error>(())
     })
     .await;
@@ -404,6 +406,7 @@ async fn assign_board(
         if affected == 0 {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
+        crate::ledger_signal::notify_board();
         Ok::<_, rusqlite::Error>(())
     })
     .await;
