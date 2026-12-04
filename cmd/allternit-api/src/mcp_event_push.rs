@@ -75,11 +75,11 @@ fn with_target(mut data: Value, thread: Option<&str>, bot: Option<&str>) -> Valu
 }
 
 /// A run waits for Approve or Deny. Pushes unless the user muted `mcp_event_approval`.
-pub fn approval_needed(c: &Connection, sink: &dyn PushSink, user: &str, run_id: &str, rule_id: &str, connector: &str, summary: &str, thread: Option<&str>, bot: Option<&str>) -> bool {
+pub fn approval_needed(c: &Connection, sink: &dyn PushSink, user: &str, run_id: &str, subscription_id: &str, rule_id: &str, connector: &str, summary: &str, thread: Option<&str>, bot: Option<&str>) -> bool {
     if !wants_push(c, user, KEY_APPROVAL) {
         return false;
     }
-    let data = json!({ "kind": "mcp_event_approval", "run_id": run_id, "rule_id": rule_id, "connector": connector, "summary": summary });
+    let data = json!({ "kind": "mcp_event_approval", "run_id": run_id, "subscription_id": subscription_id, "rule_id": rule_id, "connector": connector, "summary": summary });
     sink.send(user, with_target(data, thread, bot));
     true
 }
@@ -258,21 +258,21 @@ pub async fn raw_event_bg(state: &Arc<AppState>, own: bool, user: &str, connecto
 /// marker is stored (`approval_push_marker`, V333), so a restart never repeats it.
 pub fn approvals_needed(c: &Connection, sink: &dyn PushSink) {
     let Ok(mut q) = c.prepare(
-        "SELECT id, rule_id, user_id, connector_id, thread_id, json_extract(config,'$.botId'), json_extract(config,'$.instructions') \
+        "SELECT id, rule_id, subscription_id, user_id, connector_id, thread_id, json_extract(config,'$.botId'), json_extract(config,'$.instructions') \
          FROM mcp_event_jobs WHERE status='awaiting_approval' AND created_at >= datetime('now','-2 hours')",
     ) else {
         return;
     };
-    let rows: Vec<(String, String, String, String, Option<String>, Option<String>, Option<String>)> = q
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
+    let rows: Vec<(String, String, String, String, String, Option<String>, Option<String>, Option<String>)> = q
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
         .map(|it| it.flatten().collect())
         .unwrap_or_default();
-    for (job, rule, user, connector, thread, bot, instructions) in rows {
+    for (job, rule, sub, user, connector, thread, bot, instructions) in rows {
         if c.execute("INSERT OR IGNORE INTO approval_push_marker(job_id) VALUES(?1)", params![job]).unwrap_or(0) == 0 {
             continue;
         }
         let summary = instructions.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "A bot is waiting for your OK".to_string());
-        approval_needed(c, sink, &user, &job, &rule, &connector, &summary.chars().take(300).collect::<String>(), thread.as_deref(), bot.as_deref());
+        approval_needed(c, sink, &user, &job, &sub, &rule, &connector, &summary.chars().take(300).collect::<String>(), thread.as_deref(), bot.as_deref());
     }
 }
 
@@ -352,12 +352,13 @@ mod tests {
     #[tokio::test]
     async fn needed_approval_sends_mcp_event_approval() {
         let (c, sink) = (db().await, Mock::default());
-        assert!(approval_needed(&c, &sink, "u1", "run1", "rule1", "gmail", "Send reply?", Some("t1"), Some("bot1")));
+        assert!(approval_needed(&c, &sink, "u1", "run1", "sub1", "rule1", "gmail", "Send reply?", Some("t1"), Some("bot1")));
         let sent = sink.sent();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].0, "u1");
         assert_eq!(sent[0].1["kind"], "mcp_event_approval");
         assert_eq!((sent[0].1["run_id"].as_str(), sent[0].1["thread_id"].as_str()), (Some("run1"), Some("t1")));
+        assert_eq!(sent[0].1["subscription_id"], "sub1");
     }
 
     #[tokio::test]
@@ -366,7 +367,7 @@ mod tests {
         watch(&c, "w1");
         set_pref(&c, KEY_APPROVAL, "mute");
         set_pref(&c, KEY_ATTENTION, "mute");
-        assert!(!approval_needed(&c, &sink, "u1", "run1", "rule1", "gmail", "Send reply?", None, None));
+        assert!(!approval_needed(&c, &sink, "u1", "run1", "sub1", "rule1", "gmail", "Send reply?", None, None));
         assert!(!watch_attention(&c, &sink, "w1", "budget"));
         assert!(sink.sent().is_empty());
     }

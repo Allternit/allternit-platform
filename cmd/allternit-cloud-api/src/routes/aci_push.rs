@@ -11,7 +11,7 @@
 //! MCP Events (C6) adds three more through the same route and `build`:
 //!
 //! * `mcp_event`: `{kind, watch_id, connector, event, line, thread_id?, bot_id?}` (line clipped to 160). Category `MCP_EVENT` (OPEN).
-//! * `mcp_event_approval`: `{kind, run_id, rule_id, connector, summary, thread_id?, bot_id?}`. Category `MCP_EVENT_APPROVAL`
+//! * `mcp_event_approval`: `{kind, run_id, subscription_id, rule_id, connector, summary, thread_id?, bot_id?}`. Category `MCP_EVENT_APPROVAL`
 //!   (APPROVE needs auth, DENY is destructive).
 //! * `mcp_watch_attention`: `{kind, watch_id, reason: reauth|lapsed|budget, thread_id?, bot_id?}`. Category `MCP_WATCH` (OPEN).
 //!
@@ -120,14 +120,15 @@ fn build_mcp(kind: &'static str, raw: &Value) -> Option<PushMessage> {
         }
         "mcp_event_approval" => {
             let (run_id, rule_id) = (clip(raw.get("run_id"), 128), clip(raw.get("rule_id"), 128));
-            if run_id.is_empty() {
+            let subscription_id = clip(raw.get("subscription_id"), 128);
+            if run_id.is_empty() || subscription_id.is_empty() {
                 return None;
             }
             let summary = clip(raw.get("summary"), 300);
             (
                 "A bot needs your OK".to_string(),
                 summary.clone(),
-                json!({ "kind": kind, "run_id": run_id, "rule_id": rule_id, "connector": connector, "summary": summary }),
+                json!({ "kind": kind, "run_id": run_id, "subscription_id": subscription_id, "rule_id": rule_id, "connector": connector, "summary": summary }),
                 format!("mcp-approval-{run_id}"),
                 target.clone(),
                 "needs_you",
@@ -305,7 +306,7 @@ mod tests {
         let secret = "tok-secret-123";
         for raw in [
             json!({ "kind": "mcp_event", "watch_id": "w1", "connector": "github", "event": "pr.opened", "line": "x", "token": secret, "payload": { "t": secret } }),
-            json!({ "kind": "mcp_event_approval", "run_id": "r1", "rule_id": "u1", "connector": "gmail", "summary": "Send reply?", "access_token": secret, "body": secret }),
+            json!({ "kind": "mcp_event_approval", "run_id": "r1", "subscription_id": "s1", "rule_id": "u1", "connector": "gmail", "summary": "Send reply?", "access_token": secret, "body": secret }),
             json!({ "kind": "mcp_watch_attention", "watch_id": "w1", "reason": "reauth", "password": secret, "connector": "x" }),
         ] {
             let m = mcp_all(&raw);
@@ -313,6 +314,12 @@ mod tests {
             assert!(!all.contains(secret), "{all}");
             assert!(!fcm::message(&m, "tok").to_string().contains(secret));
         }
+        // subscription_id passes through; an unknown field is dropped.
+        let ap = mcp_all(&json!({ "kind": "mcp_event_approval", "run_id": "r1", "subscription_id": "s1", "summary": "x", "extra": "y" }));
+        assert_eq!(ap.data["subscription_id"], "s1");
+        assert!(ap.data.get("extra").is_none());
+        // subscription_id is required alongside run_id.
+        assert!(build(&json!({ "kind": "mcp_event_approval", "run_id": "r1", "summary": "x" }), "").is_none());
         // An unknown reason falls back; a missing id is refused.
         assert_eq!(mcp_all(&json!({ "kind": "mcp_watch_attention", "watch_id": "w", "reason": "<script>" })).data["reason"], "lapsed");
         assert!(build(&json!({ "kind": "mcp_event", "connector": "github" }), "").is_none());
@@ -323,7 +330,7 @@ mod tests {
     fn mcp_category_ids_and_actions_match_across_apns_fcm_and_web_push() {
         let cases = [
             (json!({ "kind": "mcp_event", "watch_id": "w", "connector": "c", "event": "e", "line": "l" }), "MCP_EVENT", vec!["OPEN"]),
-            (json!({ "kind": "mcp_event_approval", "run_id": "r", "rule_id": "u", "connector": "c", "summary": "s" }), "MCP_EVENT_APPROVAL", vec!["APPROVE", "DENY"]),
+            (json!({ "kind": "mcp_event_approval", "run_id": "r", "subscription_id": "s", "rule_id": "u", "connector": "c", "summary": "s" }), "MCP_EVENT_APPROVAL", vec!["APPROVE", "DENY"]),
             (json!({ "kind": "mcp_watch_attention", "watch_id": "w", "reason": "budget" }), "MCP_WATCH", vec!["OPEN"]),
         ];
         for (raw, cat, ids) in cases {
