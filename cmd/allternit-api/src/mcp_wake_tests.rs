@@ -20,6 +20,7 @@ fn offer_for(watch: &str, owner: &str, line: &str) -> Offer {
         server_name: "Mail".into(),
         instruction: None,
         when_json: None,
+        digest_window_seconds: 0,
         line: line.into(),
         event_id: Some(format!("ev-{line}")),
         event_body: json!({ "eventId": format!("ev-{line}"), "data": { "message": line } }),
@@ -188,4 +189,41 @@ async fn a_woken_turn_runs_with_permissions_set_to_ask() {
     assert_eq!(meta["tools"]["toolAccess"], "on_demand");
     assert!(meta.get("automation_run").is_none(), "not unattended: questions wait for the person");
     assert_eq!(meta["mcp_wake"]["id"], json!(t.id), "the wake origin rides on the turn");
+}
+
+#[tokio::test]
+async fn an_event_failing_the_watch_when_is_dropped_before_any_wake() {
+    let db = db();
+    let when = json!([{ "path": "priority", "op": "eq", "value": "high" }]).to_string();
+    let mut low = offer_for("w-when", "u-when", "low one");
+    low.when_json = Some(when.clone());
+    low.event_body = json!({ "eventId": "e-low", "data": { "priority": "low", "message": "low one" } });
+    assert_eq!(intake(&db, low).await, None, "the filter stops it");
+    {
+        let c = db.connect().unwrap();
+        assert_eq!(next_due(&c).unwrap(), None, "nothing was queued, so no wake");
+    }
+    let mut high = offer_for("w-when", "u-when", "high one");
+    high.when_json = Some(when);
+    high.event_body = json!({ "eventId": "e-high", "data": { "priority": "high", "message": "high one" } });
+    assert!(intake(&db, high).await.is_some());
+    let c = db.connect().unwrap();
+    assert!(next_due(&c).unwrap().is_some(), "the passing event is queued");
+}
+
+#[tokio::test]
+async fn a_digest_window_batches_a_watch_into_one_turn_per_window() {
+    let db = db();
+    let c = db.connect().unwrap();
+    for (i, line) in ["a", "b", "c"].iter().enumerate() {
+        let mut o = offer_for("w-digest", "u-digest", line);
+        o.digest_window_seconds = 300;
+        // Even an urgent event does not cut the digest short.
+        offer(&c, &o, Triage::Act, T0 + i as i64 * 100_000).unwrap();
+    }
+    assert!(turns(flush(&c, T0 + BATCH_WINDOW_MS).unwrap()).is_empty(), "the 60 s batch does not apply");
+    assert!(turns(flush(&c, T0 + 299_999).unwrap()).is_empty(), "nothing before the window ends");
+    let woke = turns(flush(&c, T0 + 300_000).unwrap());
+    assert_eq!(woke.len(), 1, "one turn for the window");
+    assert!(woke[0].text.starts_with("3 email.received events from Mail:"), "{}", woke[0].text);
 }

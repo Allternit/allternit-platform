@@ -53,6 +53,7 @@ use tracing::{debug, info, warn};
 
 use crate::auth::AuthUser;
 use crate::mcp_apps::{self, Connector};
+use crate::mcp_events_overview::ALLTERNIT_SOURCE;
 use crate::relay_auth::{RelaySecret, RelayedAuth};
 use crate::AppState;
 
@@ -165,6 +166,7 @@ pub fn connector_events_router_with(ctx: Ctx) -> Router<Arc<AppState>> {
     Router::new()
         .merge(crate::mcp_event_automations::router())
         .merge(crate::mcp_event_templates::router())
+        .merge(crate::mcp_events_overview::router())
         .route("/connectors/:id/events", get(list_h).post(subscribe_h))
         .route("/connectors/:id/events/subscriptions/:sid", delete(unsubscribe_h))
         .route("/skills", get(skills_h))
@@ -410,6 +412,10 @@ fn list_cache() -> &'static ListCache {
 
 /// `(supported, events)` from the connector, live, reused for [`LIST_CACHE`].
 pub async fn connector_events(state: &Arc<AppState>, ctx: &Ctx, user: &str, connector_id: &str) -> Result<(bool, Vec<Value>), Failure> {
+    // C13: Allternit's own events, from the owner ledger (no MCP server).
+    if connector_id == ALLTERNIT_SOURCE {
+        return Ok((true, crate::mcp_events_overview::allternit_event_defs()));
+    }
     let key = (state.db.path().to_string_lossy().into_owned(), user.to_string(), connector_id.to_string());
     if let Some((at, hit)) = list_cache().lock().ok().and_then(|c| c.get(&key).cloned()) {
         if at.elapsed() < LIST_CACHE {
@@ -511,6 +517,9 @@ pub async fn subscribe(
     if !crate::bot_event_routes::verify_bot_ownership(state, user, &req.bot_id).await {
         return Err(Refused::NotFound("bot_not_found"));
     }
+    if connector_id == ALLTERNIT_SOURCE {
+        return subscribe_allternit(state, user, &name, req, mode).await;
+    }
     let connector = mcp_apps::load_connector(state, user, connector_id, ctx.allow_private)
         .await
         .ok()
@@ -569,6 +578,35 @@ pub async fn subscribe(
         .ok()
         .flatten()
         .ok_or(Refused::NotFound("subscription_not_found"))
+}
+
+/// A subscription on the Allternit source (C13): stored `active` at once, no
+/// cloud receiver and no `events/subscribe` (the owner ledger is local);
+/// [`crate::mcp_events_overview::pump`] feeds it through [`ingest`].
+async fn subscribe_allternit(state: &Arc<AppState>, user: &str, name: &str, req: SubscribeRequest, mode: String) -> Result<SubRow, Refused> {
+    if !crate::mcp_events_overview::is_allternit_event(name) {
+        return Err(Refused::NotFound("event_not_found"));
+    }
+    let id = ev::subscription_id(user, "allternit://events", name, &req.arguments);
+    let (sid, user_s, name_s, args, bot, sealed, automation) = (id.clone(), user.to_string(), name.to_string(), ev::canonical_json(&req.arguments), req.bot_id.clone(), crate::token_crypto::seal(&new_secret()), req.automation.clone());
+    blocking(state, move |c| {
+        let tx = c.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO mcp_event_subscriptions (id, user_id, connector_id, name, arguments, bot_id, execution_mode, secret, status, had_auth, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'active', 0, ?9, ?9)
+             ON CONFLICT(id) DO UPDATE SET bot_id = excluded.bot_id, execution_mode = excluded.execution_mode, status = 'active',
+                error_code = NULL, error_reason = NULL, error_message = NULL, updated_at = excluded.updated_at",
+            params![sid, user_s, ALLTERNIT_SOURCE, name_s, args, bot, mode, sealed, now()],
+        )?;
+        if let Some(rule) = &automation {
+            crate::mcp_event_automations::store_rule(&tx, &user_s, &sid, &format!("{sid}:default"), rule)?;
+        }
+        tx.commit()?;
+        Ok(())
+    })
+    .await
+    .map_err(Refused::BadRequest)?;
+    get_row(state, &id).await.ok().flatten().ok_or(Refused::NotFound("subscription_not_found"))
 }
 
 /// Register `secret` with the cloud, then `events/subscribe` with it. Leaves
@@ -690,6 +728,13 @@ pub async fn refresh(state: &Arc<AppState>, ctx: &Ctx, row: &SubRow) -> bool {
 /// unauthorized), then remove at the cloud and delete the row. A failed cloud
 /// removal leaves the row `ended` for [`run`] to finish.
 pub async fn unsubscribe(state: &Arc<AppState>, ctx: &Ctx, row: &SubRow) {
+    if row.connector_id == ALLTERNIT_SOURCE {
+        // Nothing registered anywhere: the row is all there is.
+        let id = row.id.clone();
+        let _ = blocking(state, move |c| c.execute("DELETE FROM mcp_event_subscriptions WHERE id = ?1", params![id])).await;
+        forget_list(state, &row.user_id, &row.connector_id);
+        return;
+    }
     if let Some(url) = row.callback_url.as_deref() {
         match session(state, ctx, &row.user_id, &row.connector_id).await {
             Ok((_c, client)) => {
@@ -813,6 +858,10 @@ pub async fn tick(state: &Arc<AppState>, ctx: &Ctx) -> usize {
     };
     let mut acted = 0;
     for row in rows {
+        // The Allternit source has no connector, receiver or refresh.
+        if row.connector_id == ALLTERNIT_SOURCE {
+            continue;
+        }
         if row.status == "ended" {
             end_at_cloud(state, ctx, &row).await;
             acted += 1;
@@ -907,7 +956,7 @@ pub async fn run(state: Arc<AppState>) {
         crate::mcp_wake::drive(state.db.clone(), runner)
     };
     // A slow bot turn must not prevent subscription renewal or access revocation.
-    tokio::select! {_=lifecycle=>{},_=work=>{},_=wakes=>{},_=crate::mcp_event_push::run_digests(state.clone())=>{}}
+    tokio::select! {_=lifecycle=>{},_=work=>{},_=wakes=>{},_=crate::mcp_event_push::run_digests(state.clone())=>{},_=crate::mcp_events_overview::pump(state.clone())=>{}}
 }
 
 // ---------------------------------------------------------------- ingest
@@ -1170,7 +1219,8 @@ fn err(status: StatusCode, code: &str, message: &str) -> Response {
 }
 
 async fn list_h(State(state): State<Arc<AppState>>, Extension(ctx): Extension<Ctx>, Extension(user): Extension<AuthUser>, Path(id): Path<String>) -> Response {
-    let exists = mcp_apps::load_connector(&state, &user.user_id, &id, ctx.allow_private).await.ok().flatten().is_some();
+    // The Allternit source (C13) always exists; it has no connector row.
+    let exists = id == ALLTERNIT_SOURCE || mcp_apps::load_connector(&state, &user.user_id, &id, ctx.allow_private).await.ok().flatten().is_some();
     let subs = rows_where(&state, "user_id = ?1 AND connector_id = ?2 AND status <> 'ended'", vec![user.user_id.clone(), id.clone()]).await.unwrap_or_default();
     let archived=crate::mcp_event_automations::archived(&state,&user.user_id,&id).unwrap_or_default();
     if !exists && subs.is_empty() && archived.is_empty() {
@@ -1375,6 +1425,8 @@ struct WakeTarget {
     owned_subscription: Option<String>,
     /// The watch's C8 filters (`mcp_watches.when_json`), for the `when` seam.
     when_json: Option<String>,
+    /// The watch's C8 digest window (`mcp_watches.digest_window_seconds`).
+    digest_window_seconds: u32,
     last_woke_at: Mutex<Option<String>>,
     /// Why the last wake started no turn, in plain words; cleared by the next
     /// turn that runs.
@@ -1400,6 +1452,7 @@ impl WakeTarget {
             instruction: instruction.map(|i| i.trim().chars().take(INSTRUCTION_CHARS).collect::<String>()).filter(|i| !i.is_empty()),
             owned_subscription,
             when_json: None,
+            digest_window_seconds: 0,
             last_woke_at: Mutex::new(None),
             last_wake_error: Mutex::new(None),
             budget_reached: Mutex::new(None),
@@ -1410,8 +1463,9 @@ impl WakeTarget {
         }
     }
 
-    fn with_when(mut self, when_json: Option<String>) -> Self {
+    fn with_when(mut self, when_json: Option<String>, digest_window_seconds: u32) -> Self {
         self.when_json = when_json;
+        self.digest_window_seconds = digest_window_seconds;
         self
     }
 }
@@ -1425,12 +1479,17 @@ const INSTRUCTION_CHARS: usize = 2000;
 const LINE_RING: usize = 500;
 const LINE_CHARS: usize = 200;
 const LIVE_POLL_MS: u64 = 2000;
+/// The `next_poll_ms` a stream read reports: the loop re-reads at once.
+const STREAM_POLL_MS: u64 = 1;
 
 /// The last [`LINE_RING`] event lines of one watch; `n` counts from 1.
 #[derive(Default)]
 struct LineRing {
     total: u64,
     buf: std::collections::VecDeque<(u64, String, String)>,
+    /// `(n, eventId)` of recent lines that came from an event, so the overview
+    /// can tell a line from the same event the ledger also holds.
+    ids: std::collections::VecDeque<(u64, String)>,
 }
 
 impl LineRing {
@@ -1440,6 +1499,21 @@ impl LineRing {
         while self.buf.len() > LINE_RING {
             self.buf.pop_front();
         }
+    }
+
+    /// A line from an event; its `eventId` is kept beside it when it has one.
+    fn push_event(&mut self, text: String, event_id: Option<&str>) {
+        self.push(text);
+        if let Some(id) = event_id {
+            self.ids.push_back((self.total, id.to_string()));
+            while self.ids.len() > LINE_RING {
+                self.ids.pop_front();
+            }
+        }
+    }
+
+    fn event_id_of(&self, n: u64) -> Option<&str> {
+        self.ids.iter().find(|(m, _)| *m == n).map(|(_, id)| id.as_str())
     }
 }
 
@@ -1482,7 +1556,8 @@ impl WatchEntry {
             "eventCount": self.event_count.load(std::sync::atomic::Ordering::Relaxed),
             "lastEventAt": self.last_event_at.lock().ok().and_then(|g| g.clone()),
             "mode": self.mode(),
-            "pollMs": Some(self.poll_ms.load(Relaxed)).filter(|m| *m > 0 && self.delivery == "poll"),
+            // A stream has no poll interval: null, with mode "live".
+            "pollMs": Some(self.poll_ms.load(Relaxed)).filter(|m| *m > 0 && *m != STREAM_POLL_MS && self.delivery == "poll"),
             "tail": tail,
             "lineCount": total,
             "lastWokeAt": self.wake.as_ref().and_then(|w| w.last_woke_at.lock().ok().and_then(|g| g.clone())),
@@ -1519,13 +1594,16 @@ struct LoopParts {
     cursor: Option<String>,
     /// Where each new cursor is stored: (database, watch id).
     store: Option<(DbHandle, String)>,
+    /// Renew the lease after every batch (a watch with no chat open).
+    keep_alive: bool,
 }
 
 /// The poll loop: runs until `token` is cancelled or the lease lapses.
 /// Returns true when it ended because the lease lapsed.
 async fn poll_loop<P: EventPoller>(mut poller: P, parts: LoopParts) -> bool {
-    let LoopParts { token, lease_until, sink, timing, lines, truncated, mut cursor, store } = parts;
+    let LoopParts { token, lease_until, sink, timing, lines, truncated, mut cursor, store, keep_alive } = parts;
     let mut delay = Duration::ZERO;
+    let mut lease_written = Instant::now();
     let mut fails = 0u32;
     let mut lapsed = false;
     loop {
@@ -1567,6 +1645,19 @@ async fn poll_loop<P: EventPoller>(mut poller: P, parts: LoopParts) -> bool {
                     cursor = Some(next);
                 }
                 delay = Duration::from_millis(batch.next_poll_ms);
+                if keep_alive {
+                    if let Ok(mut l) = lease_until.lock() {
+                        *l = Instant::now() + WATCH_LEASE;
+                    }
+                    // The stored lease, at most every 10 min.
+                    if lease_written.elapsed() >= Duration::from_secs(600) {
+                        lease_written = Instant::now();
+                        if let Some((db, id)) = &store {
+                            let (id, until) = (id.clone(), lease_deadline());
+                            store::spawn_write(db, "lease", move |c| store::set_lease(c, &id, until));
+                        }
+                    }
+                }
             }
             Err(e) => {
                 fails = (fails + 1).min(10);
@@ -1592,7 +1683,7 @@ fn spawn_watch<P: EventPoller + 'static>(user_id: &str, server: &str, event: &st
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn spawn_watch_with<P: EventPoller + 'static>(user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, poller: P, sink: Sink, wake: Option<(WakeTarget, WakeFn)>) -> String {
-    let spec = WatchSpec { id: new_watch_id(), user_id: user_id.to_string(), server: server.to_string(), event: event.to_string(), arguments, session_id: session_id.to_string(), cursor: None, lease: WATCH_LEASE, store: None };
+    let spec = WatchSpec { id: new_watch_id(), user_id: user_id.to_string(), server: server.to_string(), event: event.to_string(), arguments, session_id: session_id.to_string(), cursor: None, lease: WATCH_LEASE, store: None, keep_alive: false };
     spawn_watch_spec(spec, poller, sink, wake)
 }
 
@@ -1614,10 +1705,12 @@ struct WatchSpec {
     lease: Duration,
     /// The database holding the watch's row; cursor and state go there.
     store: Option<DbHandle>,
+    /// Renew the lease after every batch (a watch with no chat open).
+    keep_alive: bool,
 }
 
 fn spawn_watch_spec<P: EventPoller + 'static>(spec: WatchSpec, poller: P, sink: Sink, wake: Option<(WakeTarget, WakeFn)>) -> String {
-    let WatchSpec { id, user_id, server, event, arguments, session_id, cursor, lease, store: db } = spec;
+    let WatchSpec { id, user_id, server, event, arguments, session_id, cursor, lease, store: db, keep_alive } = spec;
     let (user_id, server, event, session_id) = (user_id.as_str(), server.as_str(), event.as_str(), session_id.as_str());
     let (wake, on_wake) = match wake {
         Some((t, f)) => (Some(t), Some(f)),
@@ -1643,7 +1736,7 @@ fn spawn_watch_spec<P: EventPoller + 'static>(spec: WatchSpec, poller: P, sink: 
                 event_line(&e)
             };
             if let Ok(mut l) = lines.lock() {
-                l.push(line.clone());
+                l.push_event(line.clone(), e.get("eventId").and_then(Value::as_str));
             }
             count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Ok(mut l) = last.lock() {
@@ -1685,7 +1778,7 @@ fn spawn_watch_spec<P: EventPoller + 'static>(spec: WatchSpec, poller: P, sink: 
         w.insert(id.clone(), entry);
     }
     let reg_id = id.clone();
-    let parts = LoopParts { token, lease_until: lease_until.clone(), sink: counted, timing: (poll_ms, first_poll_ms), lines, truncated, cursor, store: db.clone().map(|d| (d, id.clone())) };
+    let parts = LoopParts { token, lease_until: lease_until.clone(), sink: counted, timing: (poll_ms, first_poll_ms), lines, truncated, cursor, store: db.clone().map(|d| (d, id.clone())), keep_alive };
     tokio::spawn(async move {
         let lapsed = poll_loop(poller, parts).await;
         // Only this run's entry: a resume may already hold the same id.
@@ -1717,12 +1810,12 @@ fn register_webhook_watch(user_id: &str, server: &str, event: &str, arguments: V
 /// after a restart or a resume), with the database holding its row.
 #[allow(clippy::too_many_arguments)]
 fn register_webhook_watch_as(id: String, db: Option<DbHandle>, user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, bot_id: &str, server_name: &str, instruction: Option<String>, owned_subscription: Option<String>) -> String {
-    register_webhook_watch_when(id, db, user_id, server, event, arguments, session_id, bot_id, server_name, instruction, owned_subscription, None)
+    register_webhook_watch_when(id, db, user_id, server, event, arguments, session_id, bot_id, server_name, instruction, owned_subscription, None, 0)
 }
 
-/// [`register_webhook_watch_as`] with the watch's C8 filters (`when_json`).
+/// [`register_webhook_watch_as`] with the watch's C8 filters (`when_json`, digest window).
 #[allow(clippy::too_many_arguments)]
-fn register_webhook_watch_when(id: String, db: Option<DbHandle>, user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, bot_id: &str, server_name: &str, instruction: Option<String>, owned_subscription: Option<String>, when_json: Option<String>) -> String {
+fn register_webhook_watch_when(id: String, db: Option<DbHandle>, user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, bot_id: &str, server_name: &str, instruction: Option<String>, owned_subscription: Option<String>, when_json: Option<String>, digest_window_seconds: u32) -> String {
     let entry = WatchEntry {
         id: id.clone(),
         user_id: user_id.to_string(),
@@ -1739,7 +1832,7 @@ fn register_webhook_watch_when(id: String, db: Option<DbHandle>, user_id: &str, 
         poll_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         first_poll_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         lines: Arc::new(Mutex::new(LineRing::default())),
-        wake: Some(WakeTarget::new(bot_id, server_name, instruction, owned_subscription).with_when(when_json)),
+        wake: Some(WakeTarget::new(bot_id, server_name, instruction, owned_subscription).with_when(when_json, digest_window_seconds)),
         too_large: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         truncated: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         store: db,
@@ -1764,7 +1857,7 @@ fn bump_webhook_watches(owner: &str, connector_id: &str, event_name: &str, event
         }
         let line = event_line(event);
         if let Ok(mut l) = e.lines.lock() {
-            l.push(line.clone());
+            l.push_event(line.clone(), event.get("eventId").and_then(Value::as_str));
         }
         renew_lease(e);
         out.extend(offer_for(e, owner, event, &line));
@@ -1834,21 +1927,21 @@ async fn persist(state: &Arc<AppState>, row: &WatchRow) {
 /// connector poller from `cursor`, the ingest sink, and a wake when the row
 /// has a bot (a chat with no bot still gets the lines).
 async fn start_poll_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, max_age_ms: Option<u64>, lease: Duration) -> String {
-    let poller = ConnectorPoller {
-        state: state.clone(),
-        ctx: ctx.clone(),
-        user: row.user_id.clone(),
-        connector_id: row.connector_id.clone(),
-        event: row.event.clone(),
-        arguments: row.arguments.clone(),
-        max_age_ms,
-        client: None,
-    };
+    // A watch with no chat and no bot ("just notify me", C6) pushes each
+    // event by the user's notify prefs; the ledger keeps the rest.
+    let notify_only = row.session_id.is_empty() && row.bot_id.is_none();
     let sink: Sink = {
-        let (state, owner, connector, event) = (state.clone(), row.user_id.clone(), row.connector_id.clone(), row.event.clone());
+        let (state, owner, connector, event, when_json) = (state.clone(), row.user_id.clone(), row.connector_id.clone(), row.event.clone(), row.when_json.clone());
         Arc::new(move |e: Value| {
-            let (state, owner, connector, event) = (state.clone(), owner.clone(), connector.clone(), event.clone());
-            Box::pin(async move { wake_from_poll(&state, &owner, &connector, &event, e).await })
+            let (state, owner, connector, event, when_json) = (state.clone(), owner.clone(), connector.clone(), event.clone(), when_json.clone());
+            Box::pin(async move {
+                // A "just notify me" watch has no wake pipeline: its `when` applies here.
+                if notify_only && crate::mcp_wake::when_passes(when_json.as_deref(), &e) {
+                    let name = server_name(&state, &owner, &connector).await;
+                    crate::mcp_event_push::raw_event_bg(&state, false, &owner, &connector, &name, &event, &event_line(&e)).await;
+                }
+                wake_from_poll(&state, &owner, &connector, &event, e).await
+            })
         })
     };
     let wake = match row.bot_id.as_deref() {
@@ -1858,7 +1951,7 @@ async fn start_poll_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, max_ag
                 let state = state.clone();
                 Arc::new(move |o: Offer| offer_to_pipeline(&state, o))
             };
-            Some((WakeTarget::new(bot_id, &name, row.instruction.clone(), None).with_when(row.when_json.clone()), on_wake))
+            Some((WakeTarget::new(bot_id, &name, row.instruction.clone(), None).with_when(row.when_json.clone(), row.digest_window_seconds), on_wake))
         }
         None => None,
     };
@@ -1872,8 +1965,14 @@ async fn start_poll_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, max_ag
         cursor: row.cursor.clone(),
         lease,
         store: Some(state.db.clone()),
+        // A watch with no chat runs until it is stopped (nothing renews it).
+        keep_alive: row.session_id.is_empty(),
     };
-    spawn_watch_spec(spec, poller, sink, wake)
+    if row.connector_id == ALLTERNIT_SOURCE {
+        let poller = AllternitPoller { db: state.db.clone(), owner: row.user_id.clone(), event: row.event.clone() };
+        return spawn_watch_spec(spec, poller, sink, wake);
+    }
+    spawn_watch_spec(spec, ConnectorPoller::new(state, ctx, row, max_age_ms), sink, wake)
 }
 
 /// Put a stored row back to work. Poll rows restart from the stored cursor
@@ -1884,7 +1983,7 @@ async fn attach_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, lease: Dur
     if row.delivery == "webhook" {
         let Some(bot_id) = row.bot_id.as_deref() else { return false };
         let name = server_name(state, &row.user_id, &row.connector_id).await;
-        register_webhook_watch_when(row.id.clone(), Some(state.db.clone()), &row.user_id, &row.connector_id, &row.event, row.arguments.clone(), &row.session_id, bot_id, &name, row.instruction.clone(), row.subscription_id.clone(), row.when_json.clone());
+        register_webhook_watch_when(row.id.clone(), Some(state.db.clone()), &row.user_id, &row.connector_id, &row.event, row.arguments.clone(), &row.session_id, bot_id, &name, row.instruction.clone(), row.subscription_id.clone(), row.when_json.clone(), row.digest_window_seconds);
         return true;
     }
     start_poll_row(state, ctx, row, row.resume_max_age_ms(chrono::Utc::now()), lease).await;
@@ -1931,6 +2030,7 @@ fn offer_for(e: &WatchEntry, owner: &str, event: &Value, line: &str) -> Option<O
         server_name: t.server_name.clone(),
         instruction: t.instruction.clone(),
         when_json: t.when_json.clone(),
+        digest_window_seconds: t.digest_window_seconds,
         line: line.to_string(),
         event_id: event.get("eventId").and_then(Value::as_str).map(String::from),
         event_body: event.clone(),
@@ -2019,12 +2119,25 @@ async fn run_flushed(state: &Arc<AppState>, flushed: Flushed) {
         crate::mcp_wake::finish_async(&state.db, t, Some("watch stopped".into())).await;
         return;
     }
-    if !session_open(state, &session, &bot).await {
+    // A watch with no chat wakes its bot in a new chat of that bot.
+    let session = if session.is_empty() {
+        match no_chat_session(state, &bot).await {
+            Ok(s) => s,
+            Err(e) => {
+                warn!(watch = %watch_id, "mcp watch: no chat for the woken bot: {e}");
+                set_wake_result(&watch_id, Some(wake_error_message(&e)), false);
+                crate::mcp_wake::finish_async(&state.db, t, Some(e)).await;
+                return;
+            }
+        }
+    } else if !session_open(state, &session, &bot).await {
         debug!(watch = %watch_id, "mcp watch: session closed or gone, line only");
         set_wake_result(&watch_id, Some("Chat is closed".to_string()), false);
         crate::mcp_wake::finish_async(&state.db, t, Some("chat closed".into())).await;
         return;
-    }
+    } else {
+        session
+    };
     if let Some(why) = cannot_ask(state, &owner, &bot, &session).await {
         set_wake_result(&watch_id, Some(why.to_string()), false);
         crate::mcp_wake::finish_async(&state.db, t, Some(why.into())).await;
@@ -2043,6 +2156,14 @@ async fn run_flushed(state: &Arc<AppState>, flushed: Flushed) {
         crate::mcp_event_push::wake_finished(state, &watch_id, &t.batch.server_name, &t.batch.event, t.batch.lines.first().map(String::as_str).unwrap_or("")).await;
     }
     crate::mcp_wake::finish_async(&state.db, t, error).await;
+}
+
+/// A new chat of `bot` for a wake of a watch with no chat open.
+async fn no_chat_session(state: &Arc<AppState>, bot: &str) -> Result<String, String> {
+    let b = bot.to_string();
+    let name = blocking(state, move |c| c.query_row("SELECT name FROM agents WHERE id = ?1", params![b], |r| r.get::<_, String>(0)).optional()).await?.unwrap_or_else(|| bot.to_string());
+    // A thread of the bot (not its main chat), as the web client's "+ New thread" makes.
+    crate::agent_session_routes::create_bot_thread_session(&state.db, bot, &name, "App event", false, None).await
 }
 
 /// `mcp_watches.state_reason` of a watch the budget paused (C5).
@@ -2158,7 +2279,184 @@ fn stop_watch(user_id: &str, id: &str) -> Option<Option<String>> {
     Some(owned.filter(|_| !shared))
 }
 
-/// The real poller: one session to the connector, reopened after a failure.
+// ---- shared connector sessions and streams (MCP Events step 4.2)
+
+/// Most `events/stream` streams one connector session carries. A watch past
+/// it polls instead (4.1's client does not enforce a cap; this does).
+pub(crate) const MAX_STREAMS_PER_CONNECTOR: usize = 4;
+/// Longest a stream watch waits for the next item before it hands the poll
+/// loop an empty batch (so the loop checks its lease and cancellation).
+const STREAM_WAIT: Duration = Duration::from_secs(60);
+/// Most stream items handed over in one batch.
+const STREAM_BATCH: usize = 100;
+
+/// `(user, connector)`.
+type PoolKey = (String, String);
+
+struct Pooled<C> {
+    client: C,
+    /// Bumped each time the key gets a new session, so a holder of an old
+    /// one can neither release nor drop the new one.
+    gen: u64,
+    users: usize,
+    streams: usize,
+}
+
+/// One client session per `(user, connector)`, shared by every watch on that
+/// connector (poll and stream), with a count of the streams it carries.
+pub(crate) struct SessionPool<C: Clone> {
+    inner: tokio::sync::Mutex<(u64, HashMap<PoolKey, Pooled<C>>)>,
+}
+
+impl<C: Clone> SessionPool<C> {
+    pub(crate) fn new() -> Self {
+        SessionPool { inner: tokio::sync::Mutex::new((0, HashMap::new())) }
+    }
+
+    /// The shared session for `key` and its generation, opened with `open`
+    /// when there is none. Pair every acquire with [`Self::release`].
+    pub(crate) async fn acquire<F, Fut>(&self, key: &PoolKey, open: F) -> Result<(C, u64), String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<C, String>>,
+    {
+        let mut g = self.inner.lock().await;
+        if let Some(p) = g.1.get_mut(key) {
+            p.users += 1;
+            return Ok((p.client.clone(), p.gen));
+        }
+        // Opened under the lock, so two watches never open two sessions.
+        let client = open().await?;
+        g.0 += 1;
+        let gen = g.0;
+        g.1.insert(key.clone(), Pooled { client: client.clone(), gen, users: 1, streams: 0 });
+        Ok((client, gen))
+    }
+
+    /// One holder is done. Returns the session to close when it was the last.
+    pub(crate) async fn release(&self, key: &PoolKey, gen: u64) -> Option<C> {
+        let mut g = self.inner.lock().await;
+        let p = g.1.get_mut(key).filter(|p| p.gen == gen)?;
+        p.users = p.users.saturating_sub(1);
+        if p.users == 0 && p.streams == 0 {
+            return g.1.remove(key).map(|p| p.client);
+        }
+        None
+    }
+
+    /// The session failed: the next acquire opens a fresh one. Returns the
+    /// failed session to close. Other holders find out on their next call.
+    pub(crate) async fn invalidate(&self, key: &PoolKey, gen: u64) -> Option<C> {
+        let mut g = self.inner.lock().await;
+        if g.1.get(key).is_some_and(|p| p.gen == gen) {
+            return g.1.remove(key).map(|p| p.client);
+        }
+        None
+    }
+
+    /// Room for one more stream on this session? Takes a slot when there is.
+    pub(crate) async fn try_stream(&self, key: &PoolKey, gen: u64) -> bool {
+        let mut g = self.inner.lock().await;
+        match g.1.get_mut(key).filter(|p| p.gen == gen) {
+            Some(p) if p.streams < MAX_STREAMS_PER_CONNECTOR => {
+                p.streams += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A stream on this session ended: its slot is free again.
+    pub(crate) async fn end_stream(&self, key: &PoolKey, gen: u64) {
+        let mut g = self.inner.lock().await;
+        if let Some(p) = g.1.get_mut(key).filter(|p| p.gen == gen) {
+            p.streams = p.streams.saturating_sub(1);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn counts(&self, key: &PoolKey) -> Option<(usize, usize)> {
+        self.inner.lock().await.1.get(key).map(|p| (p.users, p.streams))
+    }
+}
+
+fn session_pool() -> &'static SessionPool<McpClient> {
+    static P: OnceLock<SessionPool<McpClient>> = OnceLock::new();
+    P.get_or_init(SessionPool::new)
+}
+
+/// How a watch takes its events from a connector: a stream while the server
+/// offers push and the session has a free stream slot, else polling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Delivery {
+    Stream,
+    Poll,
+}
+
+/// Whether the event definition lists push (`events/stream`) delivery.
+pub(crate) fn offers_push(def: Option<&Value>) -> bool {
+    def.and_then(|d| d.get("delivery")).and_then(Value::as_array).is_some_and(|d| d.iter().any(|m| m.as_str() == Some("push")))
+}
+
+/// Stream when push is offered and a stream slot is free on the shared
+/// session; the fifth stream on a connector polls.
+pub(crate) async fn choose_delivery<C: Clone>(pool: &SessionPool<C>, key: &PoolKey, gen: u64, push: bool) -> Delivery {
+    if push && pool.try_stream(key, gen).await {
+        Delivery::Stream
+    } else {
+        Delivery::Poll
+    }
+}
+
+/// What one batch read from an [`mcp_client::EventStream`] gave.
+enum StreamRead {
+    Batch(PollBatch),
+    /// The stream ended (`Terminated`, `GaveUp`, closed); `fresh` = reopen it
+    /// on a fresh client (GaveUp), `push_gone` = the server no longer streams
+    /// this event (Unsupported), so poll from now on.
+    Ended { reason: String, fresh: bool, push_gone: bool },
+}
+
+/// Wait up to [`STREAM_WAIT`] for stream items, then take what else is ready.
+async fn read_stream(stream: &mut mcp_client::EventStream) -> StreamRead {
+    use futures::FutureExt;
+    use mcp_client::EventStreamItem as I;
+    let mut events = Vec::new();
+    let mut truncated = false;
+    let first = match tokio::time::timeout(STREAM_WAIT, stream.next()).await {
+        Ok(item) => item,
+        // Quiet: an empty batch keeps the loop checking its lease.
+        Err(_) => return StreamRead::Batch(PollBatch { events, cursor: stream.cursor(), next_poll_ms: STREAM_POLL_MS, truncated }),
+    };
+    let mut next = first;
+    loop {
+        match next {
+            None => return StreamRead::Ended { reason: "stream closed".into(), fresh: true, push_gone: false },
+            Some(I::Event(e)) => events.push(e),
+            Some(I::Active { truncated: t, .. }) => truncated |= t,
+            Some(I::Heartbeat { .. }) | Some(I::Reconnecting { .. }) => {}
+            Some(I::Error { code, message, .. }) => debug!(code, "mcp events: stream error: {message}"),
+            Some(I::Terminated { kind, message, .. }) => {
+                let push_gone = matches!(kind, Some(mcp_protocol::events::EventErrorKind::Unsupported));
+                return StreamRead::Ended { reason: format!("stream terminated: {message}"), fresh: false, push_gone };
+            }
+            Some(I::GaveUp { reason }) => return StreamRead::Ended { reason: format!("stream gave up: {reason}"), fresh: true, push_gone: false },
+        }
+        if events.len() >= STREAM_BATCH {
+            break;
+        }
+        match stream.next().now_or_never() {
+            Some(item) => next = item,
+            None => break,
+        }
+    }
+    StreamRead::Batch(PollBatch { events, cursor: stream.cursor(), next_poll_ms: STREAM_POLL_MS, truncated })
+}
+
+/// The real poller: the connector's shared session (one per user and
+/// connector), streaming when the server offers `events/stream` and a slot
+/// is free (max [`MAX_STREAMS_PER_CONNECTOR`]), polling otherwise. A stream
+/// that gives up is reopened on a fresh client from the last cursor.
 struct ConnectorPoller {
     state: Arc<AppState>,
     ctx: Ctx,
@@ -2168,31 +2466,119 @@ struct ConnectorPoller {
     arguments: Value,
     /// Sent as `maxAgeMs` only when the caller asked for it.
     max_age_ms: Option<u64>,
-    client: Option<McpClient>,
+    /// The shared session this watch holds, with its pool generation.
+    held: Option<(McpClient, u64)>,
+    /// The open stream, holding one of the session's stream slots.
+    stream: Option<mcp_client::EventStream>,
+    /// Whether the event is offered by push; `None` until first checked.
+    push: Option<bool>,
+}
+
+impl ConnectorPoller {
+    fn new(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, max_age_ms: Option<u64>) -> Self {
+        ConnectorPoller {
+            state: state.clone(),
+            ctx: ctx.clone(),
+            user: row.user_id.clone(),
+            connector_id: row.connector_id.clone(),
+            event: row.event.clone(),
+            arguments: row.arguments.clone(),
+            max_age_ms,
+            held: None,
+            stream: None,
+            push: None,
+        }
+    }
+
+    fn key(&self) -> PoolKey {
+        (self.user.clone(), self.connector_id.clone())
+    }
+
+    /// Drop the stream (freeing its slot) and the session; `broken` = the
+    /// session failed, so the next call opens a fresh one.
+    async fn let_go(&mut self, broken: bool) {
+        let key = self.key();
+        let Some((_, gen)) = self.held.take() else { return };
+        if self.stream.take().is_some() {
+            session_pool().end_stream(&key, gen).await;
+        }
+        let spare = if broken { session_pool().invalidate(&key, gen).await } else { session_pool().release(&key, gen).await };
+        if let Some(c) = spare {
+            mcp_apps::close_session(c).await;
+        }
+    }
 }
 
 #[async_trait]
 impl EventPoller for ConnectorPoller {
     async fn poll(&mut self, cursor: Option<&str>) -> Result<PollBatch, String> {
-        if self.client.is_none() {
-            let (_c, client) = session(&self.state, &self.ctx, &self.user, &self.connector_id).await.map_err(|f| f.message)?;
-            self.client = Some(client);
+        let key = self.key();
+        if self.held.is_none() {
+            let (state, ctx, user, cid) = (self.state.clone(), self.ctx.clone(), self.user.clone(), self.connector_id.clone());
+            let held = session_pool().acquire(&key, || async move { session(&state, &ctx, &user, &cid).await.map(|(_, c)| c).map_err(|f| f.message) }).await?;
+            self.held = Some(held);
         }
-        let r = self.client.as_ref().expect("opened above").poll_events_max_age(&self.event, &self.arguments, cursor, self.max_age_ms).await;
+        let (client, gen) = self.held.clone().expect("held above");
+        if self.push.is_none() {
+            let push = match connector_events(&self.state, &self.ctx, &self.user, &self.connector_id).await {
+                Ok((true, defs)) => client.supports_events() && offers_push(defs.iter().find(|d| d.get("name").and_then(Value::as_str) == Some(self.event.as_str()))),
+                _ => false,
+            };
+            self.push = Some(push);
+        }
+        if self.stream.is_none() && choose_delivery(session_pool(), &key, gen, self.push == Some(true)).await == Delivery::Stream {
+            let config = mcp_client::EventStreamConfig { max_age_ms: if cursor.is_none() { self.max_age_ms } else { None }, ..Default::default() };
+            self.stream = Some(client.events_stream(&self.event, self.arguments.clone(), cursor.map(String::from), config));
+        }
+        if let Some(stream) = self.stream.as_mut() {
+            return match read_stream(stream).await {
+                StreamRead::Batch(b) => Ok(b),
+                StreamRead::Ended { reason, fresh, push_gone } => {
+                    if push_gone {
+                        self.push = Some(false);
+                    }
+                    if self.stream.take().is_some() {
+                        session_pool().end_stream(&key, gen).await;
+                    }
+                    if fresh {
+                        // GaveUp: the next call reopens it on a fresh client.
+                        self.let_go(true).await;
+                    }
+                    Err(reason)
+                }
+            };
+        }
+        let r = client.poll_events_max_age(&self.event, &self.arguments, cursor, self.max_age_ms).await;
         match r {
             Ok(b) => Ok(b),
             Err(e) => {
-                if let Some(c) = self.client.take() {
-                    mcp_apps::close_session(c).await;
-                }
+                self.let_go(true).await;
                 Err(e.to_string())
             }
         }
     }
     async fn close(&mut self) {
-        if let Some(c) = self.client.take() {
-            mcp_apps::close_session(c).await;
-        }
+        self.let_go(false).await;
+    }
+}
+
+/// The Allternit source (C13): the owner ledger read from a cursor, no MCP
+/// server ([`crate::mcp_events_overview::events_after`]).
+struct AllternitPoller {
+    db: DbHandle,
+    owner: String,
+    event: String,
+}
+
+#[async_trait]
+impl EventPoller for AllternitPoller {
+    async fn poll(&mut self, cursor: Option<&str>) -> Result<PollBatch, String> {
+        let (db, owner, event, cursor) = (self.db.clone(), self.owner.clone(), self.event.clone(), cursor.map(String::from));
+        let (events, next) = tokio::task::spawn_blocking(move || db.connect().and_then(|c| crate::mcp_events_overview::events_after(&c, &owner, &event, cursor.as_deref())))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        Ok(PollBatch { events, cursor: Some(next), next_poll_ms: crate::mcp_events_overview::ALLTERNIT_POLL_MS, truncated: false })
     }
 }
 
@@ -2200,7 +2586,14 @@ impl EventPoller for ConnectorPoller {
 struct WatchRequest {
     server: String,
     event: String,
+    /// The watching chat; empty = a watch with no chat open (C5/C6): it
+    /// wakes `bot_id`, or with no bot just notifies (push and feed).
+    #[serde(default)]
     session_id: String,
+    /// The bot a watch wakes: needed for a webhook watch with no chat; in a
+    /// chat it defaults to the chat's bot.
+    #[serde(default, alias = "botId")]
+    bot_id: Option<String>,
     #[serde(default = "empty_object")]
     arguments: Value,
     /// `"poll"` (default) or `"webhook"`.
@@ -2212,19 +2605,40 @@ struct WatchRequest {
     /// Poll watches: sent to the server as `maxAgeMs` when given.
     #[serde(default, alias = "maxAgeMs")]
     max_age_ms: Option<u64>,
+    /// C8 filters: an event must pass every one to wake the watch (max 8).
+    #[serde(default)]
+    when: Vec<crate::mcp_wake::WhenFilter>,
+    /// C8 digest window: 0 (off) or 300 to 86400 seconds.
+    #[serde(default, rename = "digestWindowSeconds", alias = "digest_window_seconds")]
+    digest_window_seconds: u32,
 }
 
-/// `POST /api/v1/mcp/watches {server, event, session_id}` → `{watch_id}`.
-/// Posting the same (server, event, arguments, session) again returns the
-/// same id and renews its lease.
+/// The C8 part of a watch request, as the row stores it: the `when` filters
+/// as JSON (none when empty) and the digest window, checked like a rule's.
+fn watch_filters(when: &[crate::mcp_wake::WhenFilter], digest_window_seconds: u32) -> Result<Option<String>, String> {
+    crate::mcp_wake::validate_when(when)?;
+    crate::mcp_wake::validate_digest_window(digest_window_seconds)?;
+    Ok((!when.is_empty()).then(|| serde_json::to_string(when).unwrap_or_default()))
+}
+
+/// `POST /api/v1/mcp/watches {server, event, session_id, bot_id?}` →
+/// `{watch_id}`. Posting the same (server, event, arguments, session) again
+/// returns the same id and renews its lease. An empty `session_id` is a
+/// watch with no chat open: it wakes `bot_id` in a new chat of that bot, or
+/// with no bot only notifies. Connector `allternit` is Allternit's own
+/// events, read from the owner ledger (C13).
 async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Extension<Ctx>, Extension(user): Extension<AuthUser>, Json(req): Json<WatchRequest>) -> Response {
-    if req.server.is_empty() || req.event.is_empty() || req.session_id.is_empty() {
-        return err(StatusCode::BAD_REQUEST, "bad_request", "server, event and session_id are required");
+    if req.server.is_empty() || req.event.is_empty() {
+        return err(StatusCode::BAD_REQUEST, "bad_request", "server and event are required");
     }
     if !req.arguments.is_object() {
         return err(StatusCode::BAD_REQUEST, "bad_request", "arguments must be an object");
     }
-    let webhook = match req.delivery.as_deref() {
+    let when_json = match watch_filters(&req.when, req.digest_window_seconds) {
+        Ok(w) => w,
+        Err(m) => return err(StatusCode::BAD_REQUEST, "bad_request", &m),
+    };
+    let mut webhook = match req.delivery.as_deref() {
         None | Some("poll") => false,
         Some("webhook") => true,
         Some(_) => return err(StatusCode::BAD_REQUEST, "bad_request", "delivery must be poll or webhook"),
@@ -2232,11 +2646,22 @@ async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Exten
     if let Some(r) = compute_required(&state) {
         return r;
     }
-    let want = if webhook { "webhook" } else { "poll" };
+    let no_chat = req.session_id.is_empty();
+    let bot_id = match req.bot_id.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        Some(b) => {
+            if !crate::bot_event_routes::verify_bot_ownership(&state, &user.user_id, b).await {
+                return err(StatusCode::NOT_FOUND, "bot_not_found", "bot not found");
+            }
+            Some(b.to_string())
+        }
+        None if no_chat => None,
+        None => crate::mcp_user_proxy::session_bot(&state, &req.session_id).await,
+    };
     {
         let w = watches().lock().unwrap_or_else(|p| p.into_inner());
+        let wanted = if webhook { "webhook" } else { "poll" };
         if let Some(e) = w.values().find(|e| {
-            e.user_id == user.user_id && e.server == req.server && e.event == req.event && e.session_id == req.session_id && e.delivery == want && ev::canonical_json(&e.arguments) == ev::canonical_json(&req.arguments)
+            e.user_id == user.user_id && e.server == req.server && e.event == req.event && e.session_id == req.session_id && e.delivery == wanted && ev::canonical_json(&e.arguments) == ev::canonical_json(&req.arguments)
         }) {
             renew_lease(e);
             return Json(json!({ "watch_id": e.id })).into_response();
@@ -2245,28 +2670,43 @@ async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Exten
             return err(StatusCode::TOO_MANY_REQUESTS, "too_many_watches", "stop a watch before starting another");
         }
     }
-    match connector_events(&state, &ctx, &user.user_id, &req.server).await {
+    let modes: Vec<String> = match connector_events(&state, &ctx, &user.user_id, &req.server).await {
         Ok((true, events)) => {
             let def = events.iter().find(|e| e.get("name").and_then(Value::as_str) == Some(req.event.as_str()));
             let Some(def) = def else { return err(StatusCode::NOT_FOUND, "event_not_found", "the server has no such event") };
-            let offered = def.get("delivery").and_then(Value::as_array).map_or(true, |d| d.iter().any(|m| m.as_str() == Some(want)));
-            if !offered {
-                return if webhook {
-                    err(StatusCode::UNPROCESSABLE_ENTITY, "webhook_unsupported", "this event is not offered by webhook")
-                } else {
-                    err(StatusCode::UNPROCESSABLE_ENTITY, "poll_unsupported", "this event is only offered by webhook")
-                };
-            }
+            // No list = every mode (older servers).
+            def.get("delivery").and_then(Value::as_array).map_or_else(|| vec!["poll".into(), "webhook".into(), "push".into()], |d| d.iter().filter_map(|m| m.as_str().map(String::from)).collect())
         }
         Ok((false, _)) => return err(StatusCode::UNPROCESSABLE_ENTITY, "unsupported", "the server has no events"),
         Err(f) if f.reason == "connector_not_found" => return err(StatusCode::NOT_FOUND, "connector_not_found", "connector not found"),
         Err(f) => return err(StatusCode::BAD_GATEWAY, &f.reason, &f.message),
+    };
+    let offers = |m: &str| modes.iter().any(|x| x == m);
+    // A stream is polling with the server pushing; a watch that polls can take either.
+    let pollable = offers("poll") || offers("push");
+    if webhook && bot_id.is_none() {
+        // No bot to wake: "just notify me" runs as a polling watch; in a chat,
+        // the chat needs a bot.
+        if !no_chat {
+            return err(StatusCode::UNPROCESSABLE_ENTITY, "no_bot", "this session has no bot to wake");
+        }
+        if !pollable {
+            return err(StatusCode::UNPROCESSABLE_ENTITY, "no_bot", "pick a bot to wake: this app only sends this event by webhook");
+        }
+        webhook = false;
+    }
+    if webhook && !offers("webhook") {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "webhook_unsupported", "this event is not offered by webhook");
+    }
+    if !webhook && !pollable {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "poll_unsupported", "this event is only offered by webhook");
+    }
+    // The Allternit source has no app to call it: its watches read the ledger.
+    if req.server == ALLTERNIT_SOURCE {
+        webhook = false;
     }
     if webhook {
-        // Registers through the existing subscribe; the bot is the session's bot.
-        let Some(bot_id) = crate::mcp_user_proxy::session_bot(&state, &req.session_id).await else {
-            return err(StatusCode::UNPROCESSABLE_ENTITY, "no_bot", "this session has no bot to wake");
-        };
+        let bot_id = bot_id.expect("checked above");
         // A subscription the user already had stays when this watch stops.
         let existing = rows_where(&state, "user_id = ?1 AND connector_id = ?2 AND name = ?3", vec![user.user_id.clone(), req.server.clone(), req.event.clone()])
             .await
@@ -2289,14 +2729,18 @@ async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Exten
         let name = server_name(&state, &user.user_id, &req.server).await;
         let mut stored = WatchRow::new(&new_watch_id(), &user.user_id, &req.server, &req.event, &req.arguments, &req.session_id, Some(bot_id.as_str()), "webhook", req.instruction.as_deref(), lease_deadline());
         stored.subscription_id = owned.clone();
+        stored.when_json = when_json.clone();
+        stored.digest_window_seconds = req.digest_window_seconds;
         persist(&state, &stored).await;
-        let id = register_webhook_watch_as(stored.id, Some(state.db.clone()), &user.user_id, &req.server, &req.event, req.arguments, &req.session_id, &bot_id, &name, req.instruction, owned);
+        let (when_json, digest) = (stored.when_json.clone(), stored.digest_window_seconds);
+        let id = register_webhook_watch_when(stored.id, Some(state.db.clone()), &user.user_id, &req.server, &req.event, req.arguments, &req.session_id, &bot_id, &name, req.instruction, owned, when_json, digest);
         return Json(json!({ "watch_id": id })).into_response();
     }
-    // A poll watch wakes its chat like a webhook watch does. A chat with no
-    // bot still gets the lines.
-    let bot_id = crate::mcp_user_proxy::session_bot(&state, &req.session_id).await;
-    let row = WatchRow::new(&new_watch_id(), &user.user_id, &req.server, &req.event, &req.arguments, &req.session_id, bot_id.as_deref(), "poll", req.instruction.as_deref(), lease_deadline());
+    // A polling (or streaming) watch wakes its bot like a webhook watch does.
+    // A chat with no bot still gets the lines.
+    let mut row = WatchRow::new(&new_watch_id(), &user.user_id, &req.server, &req.event, &req.arguments, &req.session_id, bot_id.as_deref(), "poll", req.instruction.as_deref(), lease_deadline());
+    row.when_json = when_json;
+    row.digest_window_seconds = req.digest_window_seconds;
     persist(&state, &row).await;
     let id = start_poll_row(&state, &ctx, &row, req.max_age_ms, WATCH_LEASE).await;
     Json(json!({ "watch_id": id })).into_response()
@@ -2461,18 +2905,24 @@ struct WatchQuery {
 /// watches, then the stored ones that can be resumed (lapsed or paused, with
 /// `state`, `stateReason` and `resumable: true`).
 async fn watches_list_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, axum::extract::Query(q): axum::extract::Query<WatchQuery>) -> Response {
+    Json(json!({ "watches": watch_views(&state, &user.user_id, q.session_id.as_deref()).await })).into_response()
+}
+
+/// `user`'s watches as the UI reads them: running first (oldest first), then
+/// the stored ones that can be resumed. `session` narrows to one chat.
+pub(crate) async fn watch_views(state: &Arc<AppState>, user: &str, session: Option<&str>) -> Vec<Value> {
     let (mut views, live): (Vec<Value>, std::collections::HashSet<String>) = {
         let w = watches().lock().unwrap_or_else(|p| p.into_inner());
-        let mut list: Vec<&WatchEntry> = w.values().filter(|e| e.user_id == user.user_id && q.session_id.as_deref().map_or(true, |s| e.session_id == s)).collect();
+        let mut list: Vec<&WatchEntry> = w.values().filter(|e| e.user_id == user && session.map_or(true, |s| e.session_id == s)).collect();
         list.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.id.cmp(&b.id)));
         (list.iter().map(|e| e.view()).collect(), list.iter().map(|e| e.id.clone()).collect())
     };
-    let (uid, sid) = (user.user_id.clone(), q.session_id.clone());
-    let stored = blocking(&state, move |c| store::resumable_for(c, &uid, sid.as_deref())).await.unwrap_or_default();
+    let (uid, sid) = (user.to_string(), session.map(String::from));
+    let stored = blocking(state, move |c| store::resumable_for(c, &uid, sid.as_deref())).await.unwrap_or_default();
     views.extend(stored.iter().filter(|r| !live.contains(&r.id)).map(WatchRow::view));
-    let owner = user.user_id.clone();
+    let owner = user.to_string();
     let base = views.clone();
-    let filled = blocking(&state, move |c| {
+    let filled = blocking(state, move |c| {
         let now = chrono::Utc::now().timestamp_millis();
         for v in views.iter_mut() {
             let Some(id) = v["watchId"].as_str().map(str::to_string) else { continue };
@@ -2489,8 +2939,52 @@ async fn watches_list_h(State(state): State<Arc<AppState>>, Extension(user): Ext
         Ok(views)
     })
     .await;
-    let views = filled.unwrap_or(base);
-    Json(json!({ "watches": views })).into_response()
+    filled.unwrap_or(base)
+}
+
+/// The latest lines of `user`'s running watches, for the overview's `recent`
+/// (`{at, connectorId, event, text, watchId}`).
+pub(crate) fn recent_watch_lines(user: &str) -> Vec<Value> {
+    let w = watches().lock().unwrap_or_else(|p| p.into_inner());
+    let mut out = Vec::new();
+    for e in w.values().filter(|e| e.user_id == user) {
+        let l = e.lines.lock().unwrap_or_else(|p| p.into_inner());
+        out.extend(l.buf.iter().rev().take(crate::mcp_events_overview::RECENT_MAX).map(|(n, at, text)| {
+            // `eventId` is only for `merge_recent`'s de-duplication; it is not in the shape.
+            json!({ "at": at, "connectorId": e.server, "event": e.event, "text": text, "watchId": e.id, "subscriptionId": null, "eventId": l.event_id_of(*n) })
+        }));
+    }
+    out
+}
+
+/// `user`'s subscriptions that have not ended, newest first, in their view shape.
+pub(crate) fn subscription_views(c: &rusqlite::Connection, user: &str) -> rusqlite::Result<Vec<Value>> {
+    let mut stmt = c.prepare(&format!("SELECT {COLS} FROM mcp_event_subscriptions WHERE user_id = ?1 AND status <> 'ended' ORDER BY created_at DESC, id"))?;
+    let rows = stmt.query_map(params![user], read_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.iter().map(SubRow::view).collect())
+}
+
+/// The line text of a received event (`data.line`, `message` or `text`), if any.
+pub(crate) fn event_text(payload: &Value) -> Option<String> {
+    let data = payload.get("data")?;
+    ["line", "message", "text"].iter().find_map(|k| data.get(*k).and_then(Value::as_str)).map(|t| t.chars().take(LINE_CHARS).collect())
+}
+
+/// Reauth (C10): retry now every subscription `user` has on `connector_id`
+/// that needs sign-in or failed, with a fresh secret. Returns the connector's
+/// subscriptions as they are afterwards.
+pub(crate) async fn retry_connector(state: &Arc<AppState>, ctx: &Ctx, user: &str, connector_id: &str) -> Vec<Value> {
+    let stuck = rows_where(state, "user_id = ?1 AND connector_id = ?2 AND status IN ('needs_reauth', 'error')", vec![user.to_string(), connector_id.to_string()]).await.unwrap_or_default();
+    for row in &stuck {
+        activate(state, ctx, &row.id, &new_secret()).await;
+    }
+    forget_list(state, user, connector_id);
+    rows_where(state, "user_id = ?1 AND connector_id = ?2 AND status <> 'ended'", vec![user.to_string(), connector_id.to_string()])
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(SubRow::view)
+        .collect()
 }
 
 // ---------------------------------------------------------------- wake limits (C5, decision B)
@@ -2598,6 +3092,67 @@ mod watch_tests {
 
     fn noop_sink() -> Sink {
         Arc::new(|_| Box::pin(async {}))
+    }
+
+    fn key(c: &str) -> PoolKey {
+        ("pool-user".to_string(), c.to_string())
+    }
+
+    #[tokio::test]
+    async fn three_watches_on_one_connector_share_one_session() {
+        let pool: SessionPool<u32> = SessionPool::new();
+        let opened = Arc::new(AtomicUsize::new(0));
+        let open = |o: Arc<AtomicUsize>| move || async move { Ok::<u32, String>(o.fetch_add(1, Ordering::SeqCst) as u32 + 100) };
+        let a = pool.acquire(&key("conn"), open(opened.clone())).await.unwrap();
+        let b = pool.acquire(&key("conn"), open(opened.clone())).await.unwrap();
+        let c = pool.acquire(&key("conn"), open(opened.clone())).await.unwrap();
+        assert_eq!(opened.load(Ordering::SeqCst), 1, "one session for three watches");
+        assert!(a == b && b == c, "every watch holds the same session");
+        assert_eq!(pool.counts(&key("conn")).await, Some((3, 0)));
+        // Another connector gets its own.
+        let other = pool.acquire(&key("other"), open(opened.clone())).await.unwrap();
+        assert_eq!((opened.load(Ordering::SeqCst), other.0 != a.0), (2, true));
+        // The session closes only when the last watch lets go.
+        assert_eq!(pool.release(&key("conn"), a.1).await, None);
+        assert_eq!(pool.release(&key("conn"), b.1).await, None);
+        assert_eq!(pool.release(&key("conn"), c.1).await, Some(a.0));
+        // A failed (or given-up) session is replaced; the old holder's release touches nothing.
+        let d = pool.acquire(&key("other"), open(opened.clone())).await.unwrap();
+        assert_eq!(pool.invalidate(&key("other"), other.1).await, Some(other.0));
+        let fresh = pool.acquire(&key("other"), open(opened.clone())).await.unwrap();
+        assert!(fresh.1 != d.1 && opened.load(Ordering::SeqCst) == 3, "a fresh client after a failure");
+        assert_eq!(pool.release(&key("other"), d.1).await, None);
+        assert_eq!(pool.counts(&key("other")).await, Some((1, 0)));
+    }
+
+    #[tokio::test]
+    async fn a_fifth_stream_on_a_connector_falls_back_to_poll() {
+        let pool: SessionPool<u32> = SessionPool::new();
+        let (_, gen) = pool.acquire(&key("conn"), || async { Ok::<u32, String>(7) }).await.unwrap();
+        let mut got = Vec::new();
+        for _ in 0..5 {
+            got.push(choose_delivery(&pool, &key("conn"), gen, true).await);
+        }
+        assert_eq!(got, vec![Delivery::Stream, Delivery::Stream, Delivery::Stream, Delivery::Stream, Delivery::Poll]);
+        assert_eq!(pool.counts(&key("conn")).await, Some((1, MAX_STREAMS_PER_CONNECTOR)));
+        // A server that does not push always polls.
+        assert_eq!(choose_delivery(&pool, &key("conn"), gen, false).await, Delivery::Poll);
+        // One stream ends: the next watch streams again.
+        pool.end_stream(&key("conn"), gen).await;
+        assert_eq!(choose_delivery(&pool, &key("conn"), gen, true).await, Delivery::Stream);
+        // Push is read from the event's delivery list.
+        assert!(offers_push(Some(&json!({ "delivery": ["poll", "push"] }))));
+        assert!(!offers_push(Some(&json!({ "delivery": ["webhook", "poll"] }))));
+        assert!(!offers_push(None));
+    }
+
+    #[tokio::test]
+    async fn a_streaming_watch_has_no_poll_interval() {
+        let id = spawn_watch("stream-user", "conn", "log.stream", json!({}), "s", Lines(STREAM_POLL_MS, vec![json!({ "data": { "line": "x" } })]), noop_sink());
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let view = watches().lock().unwrap()[&id].view();
+        assert_eq!(view["mode"], "live");
+        assert!(view["pollMs"].is_null(), "{view}");
     }
 
     #[tokio::test]
@@ -2751,7 +3306,7 @@ mod watch_tests {
     }
 
     fn spec_from(row: &WatchRow, db: &DbHandle) -> WatchSpec {
-        WatchSpec { id: row.id.clone(), user_id: row.user_id.clone(), server: row.connector_id.clone(), event: row.event.clone(), arguments: row.arguments.clone(), session_id: row.session_id.clone(), cursor: row.cursor.clone(), lease: row.lease_left(chrono::Utc::now()), store: Some(db.clone()) }
+        WatchSpec { id: row.id.clone(), user_id: row.user_id.clone(), server: row.connector_id.clone(), event: row.event.clone(), arguments: row.arguments.clone(), session_id: row.session_id.clone(), cursor: row.cursor.clone(), lease: row.lease_left(chrono::Utc::now()), store: Some(db.clone()), keep_alive: false }
     }
 
     #[tokio::test]
