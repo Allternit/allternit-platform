@@ -79,7 +79,27 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
     }
 
+    /** MCP event approval buttons (C6): `POST …/events/subscriptions/:subscription_id/runs/:run_id/(approve|deny)` on the push's own computer. */
+    private suspend fun resolveMcpEvent(context: Context, action: String, data: Map<String, String>): Result {
+        val call = McpEventPush.runCall(data["category"], action, data) ?: return Result.Invalid
+        AllternitAuth.start(context)
+        if (AllternitAuth.tokenProvider.bearerToken().isNullOrBlank()) return Result.SignedOut
+        val runtime = data["runtimeId"] ?: data["runtime_id"]
+        return when (val r = ChatBackends.create(context).runtimeJson("POST", call.path, "{}", targetRuntimeId = runtime)) {
+            is RuntimeCall.Ok -> Result.Done
+            is RuntimeCall.Http -> when (r.status) {
+                404, 409 -> Result.AlreadyHandled
+                401, 403 -> Result.SignedOut
+                502, 503, 504 -> Result.Offline
+                else -> Result.Failed
+            }
+            else -> Result.Offline
+        }
+    }
+
     private suspend fun resolve(context: Context, action: String, data: Map<String, String>, reply: String?): Result {
+        // Before the ACI check: an MCP approval also carries run_id.
+        if (data["category"] == McpEventPush.MCP_EVENT_APPROVAL) return resolveMcpEvent(context, action, data)
         if (data["approval_id"] != null || data["run_id"] != null) return resolveAci(context, action, data)
         val inboxId = data["inboxId"].orEmpty()
         val sessionId = data["sessionId"] ?: data["threadSessionId"]
