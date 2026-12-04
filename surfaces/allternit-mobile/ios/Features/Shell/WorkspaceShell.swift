@@ -10,7 +10,7 @@ import UIKit
 /// Arc drawer (HistorySidebarView): min(80% of the screen, 360) wide (D5). It
 /// springs in from the left edge and the page pushes right with it, scaled to
 /// 0.94 with ~36 pt corners (the menu button rides on the page). It closes
-/// with a tap on the visible page strip or a drag/flick back to the edge. The drawer's mode orb opens the four-mode pill; only a hold on the composer (or ACI) mode orb opens Shelves. Cowork is NOT a mode; it's a composer-level toggle inside Home.
+/// with a tap on the visible page strip or a drag/flick back to the edge. The drawer's mode orb opens the three-mode pill (Home · Code · ACI; Bots is a rail, AppModeStore.botsRail); only a hold on the composer (or ACI) mode orb opens Shelves. Cowork is NOT a mode; it's a composer-level toggle inside Home.
 struct MainWorkspaceView: View {
     @EnvironmentObject private var modeStore: AppModeStore
     @ObservedObject private var computeGate = ComputeStatusStore.shared
@@ -123,6 +123,7 @@ struct MainWorkspaceView: View {
             if isModeHubPresented {
                 ModeHubSheet(isPresented: $isModeHubPresented,
                              currentMode: modeStore.shellMode,
+                             baseMode: modeStore.pickedMode,
                              items: hubItems,
                              enabledFlags: meetings.isEnabled ? ["meetings"] : [],
                              onOpen: openHubSection,
@@ -276,7 +277,8 @@ struct MainWorkspaceView: View {
                 modeStore.selectBarItem(ModeBarItem.tab(for: mode))
                 modeStore.mode = mode
             }
-            // `-shell-mode <home|bots|code|aci>` (DEBUG only): pick the dial mode.
+            // `-shell-mode <home|code|aci>` (DEBUG only): pick the orb mode. A legacy
+            // `bots` opens Home with the Bots rail (Shell IA decision 2, setShellMode).
             if let shellArg = UserDefaults.standard.string(forKey: "shell-mode"),
                let shell = ShellMode(rawValue: shellArg) {
                 modeStore.setShellMode(shell)
@@ -312,6 +314,7 @@ struct MainWorkspaceView: View {
                 modeStore.selectBarItem(.models)
             }
             if launchArgumentEnabled("open-agent-hub") || launchArgumentEnabled("open-bots") {
+                // The Bots root opens the Bots rail over Home (Shell IA decision 2).
                 modeStore.selectBarItem(.agents)
             }
             if launchArgumentEnabled("open-aci") {
@@ -371,13 +374,6 @@ struct MainWorkspaceView: View {
             return rows.prefix(4).map {
                 ModeHubItem(id: $0.id, title: $0.displayTitle)
             }
-        case "main-bot", "bots":
-            let bots = section.id == "main-bot" ? hubBots.bots.filter(\.isMainBot) : hubBots.bots
-            return bots.prefix(4).map { ModeHubItem(id: $0.id, title: $0.botDisplayName) }
-        case "bot-projects":
-            return hubBots.projects.prefix(4).map { ModeHubItem(id: $0.id, title: $0.title) }
-        case "groups":
-            return hubBots.groups.prefix(4).map { ModeHubItem(id: $0.id, title: $0.name) }
         default:
             return [] // Sections without a loaded preview still open their real list.
         }
@@ -399,27 +395,6 @@ struct MainWorkspaceView: View {
             }
         case .meetingsSheet:
             isMeetingsPresented = true
-        case .bots(let part):
-            modeStore.selectBarItem(.agents)
-            // The mode pick above asked for the Bots home; this row's own
-            // target wins (openPendingBot pops home after opening a bot).
-            hubBots.pendingHome = false
-            switch part {
-            case .mainBot:
-                if let bot = hubBots.bots.first(where: \.isMainBot) {
-                    hubBots.pendingOpenBotId = bot.id
-                } else { hubBots.pendingHome = true }
-            case .launchpad:
-                if let item { hubBots.pendingOpenBotId = item.id }
-                else { hubBots.pendingHome = true }
-            case .groups:
-                hubBots.pendingRoute = item.map { .group($0.id) } ?? .groups
-            case .office: hubBots.pendingRoute = .office
-            case .projects:
-                if let item, let project = hubBots.projects.first(where: { $0.id == item.id }) {
-                    hubBots.pendingRoute = .project(project)
-                } else { modeStore.selectBarItem(.projects) }
-            }
         case .aci(let part):
             modeStore.selectBarItem(.aci)
             switch part {

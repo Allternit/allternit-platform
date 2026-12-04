@@ -244,13 +244,13 @@ struct ComposerView: View {
         modeStore.shellMode == .home && mode == .chat && chatBot == nil && topDeck == nil && artifactKind == nil
     }
 
-    /// The gate's switch: drops the typed "@query", moves to Bot mode and
-    /// opens the picked bot there (nil = just the Bots home).
+    /// The gate's switch: drops the typed "@query", opens the Bots rail and
+    /// the picked bot there (nil = just the Bots home).
     private func openInBotMode(_ botId: String?) {
         ComposerEditorView.active?.dropMentionQuery()
         mentionQuery = nil
         Haptics.selection()
-        modeStore.setShellMode(.bots)
+        modeStore.openBotsRail()
         if let botId { BotModeStore.shared.pendingOpenBotId = botId }
     }
 

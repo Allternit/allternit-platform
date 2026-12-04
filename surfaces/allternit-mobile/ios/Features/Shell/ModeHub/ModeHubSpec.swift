@@ -17,11 +17,6 @@ import SwiftUI
 // | Home  | meetings      | MeetingsView (sheet, as the drawer opens it); flag-gated         |
 // | Home  | customize     | CustomizeScreen (.customize)                                    |
 // | Home  | freeweights   | ModelsTabView + FreeweightsBrowseView (.models)                  |
-// | Bots  | main-bot      | BotsModeRootView -> BotRoute.chat(botId, nil) / .page           |
-// | Bots  | bots          | BotsModeRootView / BotLaunchpadView (.agents)                   |
-// | Bots  | groups        | BotRoute.groups -> GroupChatView                                |
-// | Bots  | office        | OfficeFloorView (Features/Office/Floor)                         |
-// | Bots  | bot-projects  | BotRoute.project -> BotProjectPage                              |
 // | Code  | sessions      | CodeModeView (.code)                                            |
 // | Code  | code-projects | ProjectsListView (.projects)                                    |
 // | Code  | code-artifacts| ArtifactsLibraryView (.artifacts)                               |
@@ -30,18 +25,24 @@ import SwiftUI
 // | ACI   | extensions    | ACIExtensionsView (inside ACITabView)                           |
 // | ACI   | teach         | TeachView (inside ACITabView)                                   |
 //
-// Sub-screens inside Bots and ACI are reached by the host (later step) through
-// BotRoute / ACITabView's own destination; if a host cannot route to one, it
-// falls back to the mode's root tab, never a new screen.
+// Shell IA 2026-12-04: Bots left the hub. It is a rail (AppModeStore.botsRail)
+// opened from the A://BOTS row, so the hub has no Bots mode or sections.
+//
+// Sub-screens inside ACI are reached by the host through ACITabView's own
+// destination; if a host cannot route to one, it falls back to the mode's
+// root tab, never a new screen.
 //
 // The shell hosts Shelves. Only a hold on the mode orb opens it: the composer's
 // orb, or ACI's floating orb (ACI has no composer). The drawer's orb is tap-only
-// and opens the four-mode pill.
+// and opens the three-mode pill.
 // Header New is removed; overview lists keep their bottom New action.
 
 // MARK: - Modes
 
 extension ShellMode {
+    // `hubId`, `newMainLabel` keep a `bots` value: it is the Bots rail's scope
+    // (mode-arrive "from", the New pill there), never a hub mode.
+
     /// Contract id (web MODE_BUTTONS ids): chat, bot, code, browser.
     var hubId: String {
         switch self {
@@ -52,7 +53,7 @@ extension ShellMode {
         }
     }
 
-    /// Label in the hub (contract "Modes": Home, Bots, Code, ACI).
+    /// Label in the hub (contract "Modes": Home, Code, ACI).
     var hubLabel: String { label }
 
     /// Main item of the New orb (contract "New orb").
@@ -71,10 +72,8 @@ extension ShellMode {
 enum ModeHubTarget: Equatable, Sendable {
     case tab(ModeBarItem)
     case meetingsSheet
-    case bots(BotsPart)
     case aci(ACIPart)
 
-    enum BotsPart: String, Sendable { case mainBot, launchpad, groups, office, projects }
     enum ACIPart: String, Sendable { case computers, extensions, teach }
 
     /// The tab the host switches to first.
@@ -82,7 +81,6 @@ enum ModeHubTarget: Equatable, Sendable {
         switch self {
         case .tab(let t): return t
         case .meetingsSheet: return nil
-        case .bots: return .agents
         case .aci: return .aci
         }
     }
@@ -108,6 +106,9 @@ struct ModeHubSection: Identifiable, Equatable, Sendable {
 }
 
 enum ModeHubSpec {
+    /// The hub's modes, in order: Home · Code · ACI (no Bots, Shell IA 12-04).
+    static var modes: [ShellMode] { ShellMode.pickable }
+
     static let sections: [ModeHubSection] = [
         // Home
         .init(id: "recents", mode: .home, label: "Recents", short: "Recents", phosphor: "ClockCounterClockwise", symbol: "clock.arrow.circlepath", more: "All chats", requires: nil, target: .tab(.chats)),
@@ -117,12 +118,6 @@ enum ModeHubSpec {
         .init(id: "meetings", mode: .home, label: "Meetings", short: "Meetings", phosphor: "VideoCamera", symbol: "video", more: "Open Meetings", requires: "meetings", target: .meetingsSheet),
         .init(id: "customize", mode: .home, label: "Catalog", short: "Catalog", phosphor: "SlidersHorizontal", symbol: "slider.horizontal.3", more: "Open Catalog", requires: nil, target: .tab(.customize)),
         .init(id: "freeweights", mode: .home, label: "Freeweights Studio", short: "Freeweights", phosphor: "Barbell", symbol: "dumbbell", more: "Open Freeweights", requires: nil, target: .tab(.models)),
-        // Bots
-        .init(id: "main-bot", mode: .bots, label: "Main bot", short: "Main bot", phosphor: "Star", symbol: "star", more: "Open main bot", requires: nil, target: .bots(.mainBot)),
-        .init(id: "bots", mode: .bots, label: "Bots", short: "Bots", phosphor: "Robot", symbol: "cpu", more: "All bots", requires: nil, target: .bots(.launchpad)),
-        .init(id: "groups", mode: .bots, label: "Group chats", short: "Groups", phosphor: "UsersThree", symbol: "person.3", more: "All group chats", requires: nil, target: .bots(.groups)),
-        .init(id: "office", mode: .bots, label: "Office", short: "Office", phosphor: "Buildings", symbol: "building.2", more: "Open Office", requires: nil, target: .bots(.office)),
-        .init(id: "bot-projects", mode: .bots, label: "Projects", short: "Projects", phosphor: "Folder", symbol: "folder", more: "All projects", requires: nil, target: .bots(.projects)),
         // Code
         .init(id: "sessions", mode: .code, label: "Sessions", short: "Sessions", phosphor: "TerminalWindow", symbol: "terminal", more: "All sessions", requires: nil, target: .tab(.code)),
         .init(id: "code-projects", mode: .code, label: "Projects", short: "Projects", phosphor: "Folder", symbol: "folder", more: "All projects", requires: nil, target: .tab(.projects)),
@@ -212,7 +207,7 @@ enum ModeHubSpec {
     static let modeArrive = Notification.Name("allternit:mode-arrive")
 }
 
-// MARK: - Shell IA 2026-12-04 (additive; ModeHubSpec.modes keeps Bots until step I1)
+// MARK: - Shell IA 2026-12-04 (ModeHubSpec.modes = shellModes since step I1)
 //
 // Mirrors CONTRACT.md section "2026-12-04 Shell IA" and allternit-ai
 // src/shell/mode-hub/contract.ts (#1644). Same ids, order and strings on every surface.
