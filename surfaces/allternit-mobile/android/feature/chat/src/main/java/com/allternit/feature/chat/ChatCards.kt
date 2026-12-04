@@ -400,7 +400,18 @@ internal fun ToolKindIcon(icon: Int, running: Boolean, done: Boolean, size: andr
 }
 
 @Composable
-internal fun ToolCallsRail(calls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend? = null) {
+internal fun ToolCallsRail(allCalls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend? = null) {
+    // Computer subagents get their own line (Agents wall P9), always visible, not folded into "Used N tools".
+    val computerCalls = allCalls.filter { it.isComputerSubagent }
+    val calls = if (computerCalls.isEmpty()) allCalls else allCalls.filter { !it.isComputerSubagent }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (calls.isNotEmpty()) ToolCallsRailBody(calls, streaming, waiting, backend)
+        computerCalls.forEach { androidx.compose.runtime.key(it.id) { ComputerSubagentLine(it, streaming, backend) } }
+    }
+}
+
+@Composable
+private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend?) {
     val c = AllternitTheme.colors
     var open by remember { mutableStateOf(false) }
     // Wave E: a reply that handed work to other agents opens the run tree (iOS AgentRunTreeSheet from MessageRow).

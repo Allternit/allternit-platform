@@ -183,6 +183,16 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     var quickTaskOpen by remember { mutableStateOf(launch.sheet == "quick-task") }
     var cliPickerSurface by remember { mutableStateOf(if (launch.sheet == "continue-cli") (if (mode == ShellMode.Code) "code" else "chat") else null) }
     // A notification tap while the workspace is up (iOS DeepLinkRouter): open what it points at.
+    // Agents wall P9: the chat's computer subagent line reads live status from the Computers module, and its Open
+    // (AciNav.focusAgent) switches to ACI; the Computers pane scrolls to that agent's tile.
+    remember { com.allternit.feature.chat.ComputerSubagents.source = com.allternit.feature.computer.ComputerAgentsHub }
+    LaunchedEffect(com.allternit.feature.computer.AciNav.focusRunId) {
+        if (com.allternit.feature.computer.AciNav.focusRunId != null && mode != ShellMode.Aci) {
+            mode = ShellMode.Aci
+            ShellModePrefs.save(context, ShellMode.Aci)
+            page = ShellPage.Home
+        }
+    }
     LaunchedEffect(launch.nonce) {
         if (launch.nonce == 0L) return@LaunchedEffect
         launch.mode?.let { mode = it }
