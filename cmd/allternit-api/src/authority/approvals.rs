@@ -359,7 +359,37 @@ impl SqlAuthority {
         )
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
+        // Kernel-origin only: the adapters (Factory, Gateway, Cowork, ...) already ledger their own events.
+        if body.source_store == SourceStore::Kernel {
+            self.announce(
+                &caller.principal,
+                "approval.requested",
+                json!({ "approvalId": request_id, "summary": body.action_summary, "run_id": body.run_id, "action": enum_str(body.action_class), "source": "kernel" }),
+                format!("kernel:approval.requested:{request_id}"),
+            );
+        }
         Ok(body)
+    }
+
+    fn announce_resolved(&self, caller: &Caller, req: &ApprovalRequestV1, state: &str, note: Option<&str>) {
+        if req.source_store != SourceStore::Kernel {
+            return;
+        }
+        let id = req.request_id.clone().unwrap_or_default();
+        let mut payload = json!({ "approvalId": id, "decision": state, "state": state, "source": "kernel" });
+        if let Some(n) = note.filter(|n| !n.is_empty()) {
+            payload["reason"] = json!(n);
+        }
+        self.announce(&caller.principal, "approval.resolved", payload, format!("kernel:approval.resolved:{id}"));
+    }
+
+    /// Best effort: put an owner-level event on the runtime ledger so the cloud backbone hears
+    /// about it. A failed write never fails the approval. Idempotent per key.
+    fn announce(&self, owner: &str, event: &str, payload: Value, key: String) {
+        let written = self.connect().ok().map(|c| crate::runtime_events::record_user_event(&c, owner, event, None, &payload, Some(&key)));
+        if let Some(Err(e)) = written {
+            tracing::warn!(error = %e, "could not write the {event} event");
+        }
     }
 
     /// Refuse an approve that came through the Desktop window without a user-presence proof
@@ -467,6 +497,7 @@ impl SqlAuthority {
                     return Err(self.deny(&caller.principal, &chain, ErrorCode::Conflict, "request changed while resolving", ctx));
                 }
                 tx.commit().map_err(db_err)?;
+                self.announce_resolved(caller, &stored.request, "approved", body.note.as_deref());
                 Ok(Resolution::Approved(token))
             }
             Decision::Deny => {
@@ -484,6 +515,7 @@ impl SqlAuthority {
                     return Err(self.deny(&caller.principal, &chain, ErrorCode::Conflict, "request changed while resolving", ctx));
                 }
                 tx.commit().map_err(db_err)?;
+                self.announce_resolved(caller, &stored.request, "denied", body.note.as_deref());
                 let mut out = stored.request;
                 out.status = Some(ApprovalStatus::Denied);
                 out.resolved_at = Some(resolved_at);
@@ -870,6 +902,48 @@ mod tests {
             .query_row("SELECT prev_hash FROM kernel_receipts WHERE run_id = 'run_1' AND idx = 0", [], |r| r.get(0))
             .unwrap();
         assert_eq!(first_prev, super::super::GENESIS_HASH);
+    }
+
+    fn ledger(k: &SqlAuthority, ty: &str) -> Vec<Value> {
+        let c = k.db.connect().unwrap();
+        let mut st = c.prepare("SELECT payload FROM runtime_user_events WHERE user_id = ?1 AND event_type = ?2 ORDER BY rowid").unwrap();
+        st.query_map(params![OWNER, ty], |r| r.get::<_, String>(0)).unwrap().map(|p| serde_json::from_str(&p.unwrap()).unwrap()).collect()
+    }
+
+    #[test]
+    fn kernel_request_and_decision_reach_the_owner_ledger_once() {
+        let k = kernel();
+        let req = k.request(&run(), body(None)).unwrap();
+        let id = req.request_id.clone().unwrap();
+        let asked = ledger(&k, "approval.requested");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["approvalId"], id.as_str());
+        assert_eq!(asked[0]["summary"], "Send invoice in_1 for $10");
+        k.resolve(&human(), ResolveBody { request_id: id.clone(), decision: Decision::Deny, note: Some("too much".into()) }).unwrap();
+        let done = ledger(&k, "approval.resolved");
+        assert_eq!(done.len(), 1);
+        assert_eq!((done[0]["approvalId"].as_str(), done[0]["decision"].as_str(), done[0]["reason"].as_str()), (Some(id.as_str()), Some("denied"), Some("too much")));
+    }
+
+    #[test]
+    fn approve_emits_approved_and_a_refused_resolve_emits_nothing() {
+        let k = kernel();
+        let (req, _token) = approved(&k, None);
+        let done = ledger(&k, "approval.resolved");
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0]["state"], "approved");
+        let again = k.resolve(&human(), ResolveBody { request_id: req.request_id.unwrap(), decision: Decision::Approve, note: None });
+        assert!(again.is_err());
+        assert_eq!(ledger(&k, "approval.resolved").len(), 1, "a refused resolve writes no event");
+    }
+
+    #[test]
+    fn adapter_requests_do_not_double_emit() {
+        let k = kernel();
+        let mut b = body(None);
+        b.source_store = SourceStore::Factory;
+        k.request(&run(), b).unwrap();
+        assert!(ledger(&k, "approval.requested").is_empty());
     }
 
     #[test]
