@@ -2,7 +2,10 @@ import * as React from 'react'
 import { Box, Text, useInput } from '../../ink'
 import type { LocalJSXCommandCall } from '../../types/command'
 import { listInbox, resolveInbox, snoozeInbox, type InboxItem } from '@/runtime/services/api/inbox'
-import { dismissInbox, fetchReadyInbox, markReadySeen, type ReadyInbox } from '@/runtime/services/api/inbox-ready'
+import {
+  answerReadyApprove, answerReadyReply, answerReadyResolve, dismissInbox, fetchReadyInbox, markReadySeen,
+  readyAnswerOf, reviewItems, ReadyChangedError, type ReadyInbox, type ReadyItem,
+} from '@/runtime/services/api/inbox-ready'
 import { AnswerCardBox } from '../../components/AnswerCardBox'
 import { shouldShowReady } from '../../components/answerCardModel'
 import { openBrowser } from '../../utils/browser'
@@ -15,41 +18,113 @@ type State =
 
 type DoneFn = (text: string, next?: { nextInput: string }) => void
 
-/** Ready-for-you cards first, one at a time with number keys. Answering all of them, or `s`, posts the seen marker. */
-function ReadyReview({ ready, onFinished, onDone }: { ready: ReadyInbox; onFinished: () => void; onDone: DoneFn }) {
-  const cards = ready.items.filter(i => i.card)
+/** An item with no card: its title and the keys for its `readyAnswer`. */
+function PlainReady({ item, notice, draft, typing }: { item: ReadyItem; notice?: string; draft: string; typing: boolean }) {
+  const answer = readyAnswerOf(item)
+  const hints =
+    answer === 'approve' || answer === 'resolve' ? 'y approve · n deny · s skip all · Esc close'
+    : answer === 'reply' ? 'r reply · s skip all · Esc close'
+    : 'o open · s skip all · Esc close'
+  return (
+    <Box flexDirection="column">
+      <Text>{item.title ?? item.action_summary ?? item.id}</Text>
+      {item.kind && <Text dimColor>{item.kind} · {item.id}</Text>}
+      {typing && <Text>Reply: {draft}<Text dimColor>▏ (Enter send · Esc cancel)</Text></Text>}
+      {notice && <Text color="warning">{notice}</Text>}
+      {!typing && <Text dimColor>{hints}</Text>}
+    </Box>
+  )
+}
+
+/** Ready-for-you items one at a time. Answering all of them, or `s`, posts the seen marker. */
+function ReadyReview({ ready: initial, onFinished, onDone }: { ready: ReadyInbox; onFinished: () => void; onDone: DoneFn }) {
+  const [ready, setReady] = React.useState(initial)
+  const cards = React.useMemo(() => reviewItems(ready), [ready])
   const [index, setIndex] = React.useState(0)
+  const [notice, setNotice] = React.useState<string | undefined>()
+  const [typing, setTyping] = React.useState(false)
+  const [draft, setDraft] = React.useState('')
+  const busy = React.useRef(false)
   const item = cards[index]
   const finish = React.useCallback(() => {
     void markReadySeen(ready.ready.newestSeq)
     onFinished()
   }, [ready, onFinished])
-  const next = React.useCallback(() => (index + 1 >= cards.length ? finish() : setIndex(index + 1)), [index, cards.length, finish])
+  const next = React.useCallback(() => {
+    setNotice(undefined)
+    index + 1 >= cards.length ? finish() : setIndex(index + 1)
+  }, [index, cards.length, finish])
+  const run = (work: () => Promise<string>) => {
+    if (busy.current) return
+    busy.current = true
+    work()
+      .then(text => { setNotice(text); setTimeout(next, 600) })
+      .catch(async e => {
+        if (e instanceof ReadyChangedError) {
+          const fresh = await fetchReadyInbox()
+          if (fresh) setReady(fresh)
+          setNotice('This changed. Review it again.')
+        } else setNotice(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => { busy.current = false })
+  }
   useInput((input, key) => {
-    if (key.escape || input === 'q') onDone('Inbox closed.')
-    else if (input === 's') finish()
+    if (typing) {
+      if (key.escape) { setTyping(false); setDraft('') }
+      else if (key.return) {
+        const text = draft.trim()
+        if (!text || !item) return
+        setTyping(false)
+        setDraft('')
+        run(async () => { await answerReadyReply(item, text); return 'Sent.' })
+      } else if (key.backspace || key.delete) setDraft(d => d.slice(0, -1))
+      else if (input && !key.ctrl && !key.meta) setDraft(d => d + input)
+      return
+    }
+    if (key.escape || input === 'q') { onDone('Inbox closed.'); return }
+    if (input === 's') { finish(); return }
+    if (!item || item.card) return
+    const answer = readyAnswerOf(item)
+    if ((answer === 'approve' || answer === 'resolve') && (input === 'y' || input === 'n')) {
+      const decision = input === 'y' ? 'approve' : 'deny'
+      run(async () => {
+        await (answer === 'approve' ? answerReadyApprove(item, decision) : answerReadyResolve(item, decision))
+        return decision === 'approve' ? 'Approved.' : 'Denied.'
+      })
+    } else if (answer === 'reply' && input === 'r') setTyping(true)
+    else if (input === 'o' && answer === 'open') {
+      const url = item.url ?? `allternit://inbox/${item.id}`
+      if (/^https?:/.test(url)) void openBrowser(url)
+      setNotice(`Open: ${url}`)
+    }
   })
-  if (!item?.card) return null
+  if (!item) return null
   return (
     <Box flexDirection="column">
       <Text bold>Ready for you ({index + 1}/{cards.length})</Text>
-      <AnswerCardBox
-        key={item.id}
-        card={item.card}
-        onReply={text => onDone('Inbox closed.', { nextInput: text })}
-        onMutation={async action => {
-          await resolveInbox(item.id, 'approve')
-          return `Allowed: ${action.label}`
-        }}
-        onInbox={async action => {
-          if (action.role === 'dismiss') { await dismissInbox(item.id); return 'Dismissed.' }
-          await snoozeInbox(item.id, new Date(Date.now() + 60 * 60_000).toISOString())
-          return 'Snoozed for an hour.'
-        }}
-        onOpen={url => void openBrowser(url)}
-        onSettled={() => setTimeout(next, 600)}
-      />
-      <Text dimColor>1-4 act · o open · s skip all · Esc close</Text>
+      {item.card ? (
+        <>
+          <AnswerCardBox
+            key={item.id}
+            card={item.card}
+            onReply={text => onDone('Inbox closed.', { nextInput: text })}
+            onMutation={async action => {
+              await resolveInbox(item.id, 'approve')
+              return `Allowed: ${action.label}`
+            }}
+            onInbox={async action => {
+              if (action.role === 'dismiss') { await dismissInbox(item.id); return 'Dismissed.' }
+              await snoozeInbox(item.id, new Date(Date.now() + 60 * 60_000).toISOString())
+              return 'Snoozed for an hour.'
+            }}
+            onOpen={url => void openBrowser(url)}
+            onSettled={() => setTimeout(next, 600)}
+          />
+          <Text dimColor>1-4 act · o open · s skip all · Esc close</Text>
+        </>
+      ) : (
+        <PlainReady item={item} notice={notice} draft={draft} typing={typing} />
+      )}
     </Box>
   )
 }
@@ -125,7 +200,7 @@ function InboxScreen({ onDone }: { onDone: DoneFn }) {
   const [skipped, setSkipped] = React.useState(false)
   React.useEffect(() => { void fetchReadyInbox().then(r => setReady(r)) }, [])
   if (ready === undefined) return <Text dimColor>Loading your inbox…</Text>
-  if (!skipped && ready && shouldShowReady(ready.ready) && ready.items.some(i => i.card)) {
+  if (!skipped && ready && shouldShowReady(ready.ready) && reviewItems(ready).length > 0) {
     return <ReadyReview ready={ready} onFinished={() => setSkipped(true)} onDone={onDone} />
   }
   return <InboxList onDone={onDone} />

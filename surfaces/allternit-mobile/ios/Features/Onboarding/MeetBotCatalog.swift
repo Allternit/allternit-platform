@@ -197,8 +197,7 @@ struct MeetPrimaryTile: View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
                 .fill(Color(hex: "#141413"))
-            Text("A://")
-                .font(.system(size: size * 0.3, weight: .bold, design: .monospaced))
+            AProtocolMark(height: size * 0.22)
                 .foregroundColor(.white)
         }
         .frame(width: size, height: size)

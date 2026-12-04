@@ -137,6 +137,8 @@ The picker's second column shows each model's thinking level. It reads the same 
 
 The level you pick reaches the model. A CLI brain gets it as its own flag (Claude Code runs with `--effort xhigh`). Allternit Cloud and other providers get the vendor's own option. `/effort <level>` sets it from the prompt and accepts every level in the table: none, minimal, low, medium, high, xhigh, max and ultra. A level the current model doesn't take is ignored and the model's default applies. The footer shows the level in the vendor's words, for example `effort: extra high`.
 
+On Claude Opus 5.5, Sonnet 5.5 and the Fable 5 models with your own Anthropic key, Gizzi also asks Claude for the short notes it writes between tool calls ("Found the config, checking the tests next"). They show in the thinking area. Claude's thinking is sent back to it unchanged on every step, so it keeps its reasoning across a long task. These models don't take temperature or top_p, so Gizzi leaves out an agent's `temperature` and `top_p` for them.
+
 ## Pick a model at launch
 
 ```bash

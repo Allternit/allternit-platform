@@ -180,8 +180,19 @@ enum SampleWorkspaceAPI {
                 return ["path": query["path"] ?? "", "entries": [Any]()]
             case ["skills", "catalog", "installed"]:
                 return ["skills": [Any]()]
+            // ACIMcpAppsView: the installed Harbor Bakery MCP apps (install records
+            // joined to their connectors); Discover reads `connectors` above.
+            case ["mcp-app-installs"]:
+                return ["items": SampleMcpApps.apps.map {
+                    ["appId": "mcp:\($0.nameId)", "connectorId": $0.id, "permissionMode": $0.mode]
+                }]
+            case ["mcp", "connectors"]:
+                return ["connectors": SampleMcpApps.apps.map {
+                    ["id": $0.id, "name": $0.name, "name_id": $0.nameId, "url": $0.url,
+                     "enabled": true, "oauth_status": "connected", "needs_reauth": false] as [String: Any]
+                }]
             case ["connectors"]:
-                return ["connectors": SampleWorkspace.connectors]
+                return ["connectors": SampleWorkspace.connectors, "total": SampleWorkspace.connectors.count]
             default:
                 return nil
             }
@@ -855,4 +866,15 @@ final class SampleArtifactCollab: @unchecked Sendable {
         }
         return nil
     }
+}
+
+
+/// Sample MCP apps for `-sample-workspace` (Harbor Bakery): what the MCP Apps
+/// page lists as installed.
+private enum SampleMcpApps {
+    static let apps: [(id: String, name: String, nameId: String, url: String, mode: String)] = [
+        ("conn-menu-board", "Menu board", "menu-board", "https://mcp.harborbakery.example/menu", "ask_before_changes"),
+        ("conn-order-tracker", "Order tracker", "order-tracker", "https://mcp.harborbakery.example/orders", "always_ask"),
+        ("conn-supplier-sheet", "Supplier sheet", "supplier-sheet", "https://mcp.harborbakery.example/suppliers", "ask_before_changes"),
+    ]
 }

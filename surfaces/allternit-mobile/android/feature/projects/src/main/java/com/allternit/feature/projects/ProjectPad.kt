@@ -329,7 +329,7 @@ fun ProjectPadCard(
                     }
                 }
             }
-            (store.status ?: store.error)?.let { Text(it, color = c.textTertiary, fontSize = 12.sp) }
+            (store.status ?: store.error)?.let { Text(it, color = c.textTertiary, fontSize = 12.sp, softWrap = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) }
         }
     }
 }
@@ -599,7 +599,7 @@ fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit, section: String?
             ) { Text(if (yours.saving) "Saving…" else "Save as template") }
             yours.message?.let { Text(it, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp)) }
             }
-            (store.status ?: store.error)?.let { Text(it, color = c.textTertiary, fontSize = 12.sp) }
+            (store.status ?: store.error)?.let { Text(it, color = c.textTertiary, fontSize = 12.sp, softWrap = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) }
         }
     }
     if (naming) androidx.compose.material3.AlertDialog(

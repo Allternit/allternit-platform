@@ -6,6 +6,9 @@
 //! in the next turn.
 //!
 //! Sources:
+//! - Catalog skills (`<plugin>:<skill>`, e.g. `allternit-essentials:summarize`)
+//!   come from the embedded `catalog/` folder (see `catalog_routes`); the
+//!   catalog decides which ids exist, so new catalog skills need no code here.
 //! - Allternit's own skills ship inside this binary (`.agents/skills/…`).
 //! - Anthropic's public skills are fetched from `anthropics/skills` when the
 //!   user installs them (never bundled: several are source-available, not
@@ -59,8 +62,13 @@ enum Source {
     GitHub { repo: String, git_ref: String, path: String },
 }
 
-/// Directory id → (installed folder name, source).
+/// Directory id → (installed folder name, source). Catalog ids
+/// (`<plugin>:<skill>`) resolve through `catalog.json`; the older directory
+/// ids below keep working for installs made before the Catalog.
 fn resolve(id: &str) -> Option<(String, Source)> {
+    if id.contains(':') {
+        return crate::catalog_routes::catalog_skill_dir(id).map(|(name, dir)| (name, Source::Embedded(dir)));
+    }
     let embedded = |name: &str, dir: &'static Dir<'static>| Some((name.to_string(), Source::Embedded(dir)));
     match id {
         "allternit-alabs-course-pipeline" => embedded("alabs-course-pipeline", &ALABS_COURSE_PIPELINE),
@@ -170,16 +178,19 @@ async fn collect_files(source: &Source) -> Result<(Vec<(PathBuf, Vec<u8>)>, Opti
     match source {
         Source::Embedded(dir) => {
             let mut out = Vec::new();
-            fn walk(dir: &Dir<'_>, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+            fn walk(root: &Path, dir: &Dir<'_>, out: &mut Vec<(PathBuf, Vec<u8>)>) {
                 for f in dir.files() {
-                    out.push((f.path().to_path_buf(), f.contents().to_vec()));
+                    let rel = f.path().strip_prefix(root).unwrap_or(f.path());
+                    out.push((rel.to_path_buf(), f.contents().to_vec()));
                 }
                 for d in dir.dirs() {
-                    walk(d, out);
+                    walk(root, d, out);
                 }
             }
-            walk(dir, &mut out);
-            // include_dir paths are relative to the embedded root already.
+            // include_dir paths are relative to the embedded root: empty for a
+            // skill embedded on its own, `<plugin>/skills/<skill>` for a
+            // catalog skill. Strip it so SKILL.md lands at the folder top.
+            walk(dir.path(), dir, &mut out);
             Ok((out, None))
         }
         Source::GitHub { repo, git_ref, path } => {
@@ -856,6 +867,9 @@ mod tests {
         assert!(matches!(resolve("codex-clone-website"), Some((n, Source::Embedded(_))) if n == "clone-website"));
         assert!(resolve("claude-../etc").is_none());
         assert!(resolve("unknown").is_none());
+        // Catalog skills resolve through catalog.json, with SKILL.md at the top.
+        assert!(matches!(resolve("allternit-essentials:summarize"), Some((n, Source::Embedded(_))) if n == "summarize"));
+        assert!(resolve("allternit-essentials:../summarize").is_none());
     }
 
     #[test]
@@ -883,6 +897,14 @@ mod tests {
         // Reinstalling identical content changes nothing.
         let again = write_skill(root, &versions, "codex-clone-website", &name, &files, info).unwrap();
         assert!(again.unchanged);
+
+        // A catalog skill installs with SKILL.md at its folder top, not under
+        // the plugin's path inside the catalog.
+        let Some((cname, csource)) = resolve("allternit-essentials:summarize") else { panic!() };
+        let (cfiles, _) = collect_files(&csource).await.unwrap();
+        let cinfo = source_info(&csource, None);
+        let out = write_skill(root, &versions, "allternit-essentials:summarize", &cname, &cfiles, cinfo).unwrap();
+        assert!(out.path.join("SKILL.md").exists());
 
         // A folder the user made by hand is never overwritten.
         std::fs::create_dir_all(root.join("mine")).unwrap();

@@ -308,6 +308,8 @@ internal fun SRow(
     logoName: String? = null,
     logoId: String? = null,
     interactionSource: MutableInteractionSource? = null,
+    /** Drawn where the icon tile goes (a plugin's Office tile, the Computer Agent mark). */
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     val view = LocalView.current
@@ -322,6 +324,7 @@ internal fun SRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (icon != null) STile(icon, tint, playKey = playKey)
+        leading?.invoke()
         if (logoName != null) com.allternit.core.design.AppLogo(logoName, id = logoId, size = 32.dp)
         Column(Modifier.weight(1f)) {
             Text(title, color = if (enabled) tint else c.textTertiary, fontSize = 16.sp)

@@ -370,3 +370,99 @@ struct InstalledCapability: Identifiable, Equatable, Sendable {
 
     var id: String { dirPath }
 }
+
+// MARK: - Catalog › Commands and CLI tools
+
+/// A slash command or CLI tool found on the computer (web CapabilityScanner
+/// `scanCommands` / `scanCliTools`). Read-only on the phone: they're added
+/// and edited on the computer.
+struct ComputerCatalogEntry: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let description: String
+    let author: String
+}
+
+extension CapabilitiesClient {
+    /// Command files the web reads: JSON records, then gizzi's and Claude's markdown commands.
+    static let commandJSONRoots = ["~/.allternit/commands", "~/.agents/commands", "~/.codex/commands"]
+    static let commandMarkdownRoots = ["~/.config/gizzi-code/command", "~/.config/gizzi-code/commands", "~/.claude/commands"]
+    /// Where Customize's "Add CLI tool" records a tool (one JSON file each).
+    static let cliToolRoots = ["~/.allternit/cli-tools", "~/.agents/cli-tools", "~/.codex/cli-tools"]
+
+    /// Slash commands, deduplicated by trigger ("/plan"), first folder wins.
+    func scanCommands() async throws -> [ComputerCatalogEntry] {
+        var out: [ComputerCatalogEntry] = []
+        var seen = Set<String>()
+        var anySucceeded = false
+        var lastError: Error?
+        func add(_ entry: ComputerCatalogEntry) {
+            if seen.insert(entry.name.lowercased()).inserted { out.append(entry) }
+        }
+        for root in Self.commandJSONRoots {
+            let entries: [FileEntry]
+            do { entries = try await list(root); anySucceeded = true } catch { lastError = error; continue }
+            for file in entries where !file.isDirectory && file.name.hasSuffix(".json") {
+                let config = Self.jsonObject(try? await read(file.path))
+                let base = String(file.name.dropLast(5))
+                let trigger = Self.string(config["trigger"]) ?? "/\(Self.string(config["name"]) ?? base)"
+                add(ComputerCatalogEntry(
+                    id: file.path,
+                    name: trigger.hasPrefix("/") ? trigger : "/\(trigger)",
+                    description: Self.string(config["description"]) ?? "Slash command \(base)",
+                    author: Self.string(config["author"]) ?? "You"))
+            }
+        }
+        for root in Self.commandMarkdownRoots {
+            let entries: [FileEntry]
+            do { entries = try await list(root); anySucceeded = true } catch { lastError = error; continue }
+            for file in entries where !file.isDirectory && file.name.lowercased().hasSuffix(".md") {
+                let base = String(file.name.dropLast(3))
+                let markdown = (try? await read(file.path)) ?? ""
+                add(ComputerCatalogEntry(
+                    id: file.path,
+                    name: "/\(base)",
+                    description: Self.markdownSummary(markdown) ?? "Slash command \(base)",
+                    author: root.contains("gizzi-code") ? "gizzi" : "Claude CLI"))
+            }
+        }
+        if !anySucceeded, let lastError { throw lastError }
+        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// CLI tools added in Customize (web `scanCliTools`' first source).
+    func scanCliTools() async throws -> [ComputerCatalogEntry] {
+        var out: [ComputerCatalogEntry] = []
+        var seen = Set<String>()
+        var anySucceeded = false
+        var lastError: Error?
+        for root in Self.cliToolRoots {
+            let entries: [FileEntry]
+            do { entries = try await list(root); anySucceeded = true } catch { lastError = error; continue }
+            for file in entries where !file.isDirectory && file.name.hasSuffix(".json") {
+                let record = Self.jsonObject(try? await read(file.path))
+                let name = Self.string(record["command"]) ?? Self.string(record["name"]) ?? String(file.name.dropLast(5))
+                guard seen.insert(name.lowercased()).inserted else { continue }
+                out.append(ComputerCatalogEntry(
+                    id: file.path,
+                    name: name,
+                    description: Self.string(record["description"]) ?? "CLI tool",
+                    author: Self.string(record["author"]) ?? "You"))
+            }
+        }
+        if !anySucceeded, let lastError { throw lastError }
+        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// The frontmatter description, else the first plain line of the body.
+    static func markdownSummary(_ markdown: String) -> String? {
+        if let description = frontmatter(markdown).description, !description.isEmpty { return description }
+        var body = markdown
+        if body.hasPrefix("---"), let end = body.range(of: "\n---", range: body.index(body.startIndex, offsetBy: 3)..<body.endIndex) {
+            body = String(body[end.upperBound...])
+        }
+        return body.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty && !$0.hasPrefix("#") }
+    }
+}

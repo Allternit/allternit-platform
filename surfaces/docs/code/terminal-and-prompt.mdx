@@ -13,9 +13,10 @@ Terminal mode is the regular Code view with a terminal session where the thread 
 
 On the Code home, the top right has three bare icons, with no capsule: **Sessions** (the Code sessions overview), **Code / Terminal** (a menu to switch) and **Pages** (Projects, Library and Automation, the same views as the rail rows). **What's new** sits right-aligned under them. On a phone these icons are not shown.
 
-In a session, the top right is **Sessions · Activity · Panes**, and the left is the session name: click it to rename, or open **⌄ More options** for Open in, Share, Fork, View and the rest. There is no line under the header. See [Session panel](/code/session-panel).
+In a session, the top right is **Sessions · Activity · Panes**, and the left is the session name. There is no second row of icons under the header. Click the name, or its **⌄** caret, for the session menu: **Share** (shown only inside a session), **Teleport to cloud**, **Open in**, **Pin to rail**, **Mark unread**, **Mark completed**, **Rename**, **Fork**, **Send to my devices**, **Copy link**, **Move to**, **Continue as project**, **Archive**, **Canvas mode**, **Background**, **Leave worktree** and **Delete** (hold to confirm). On a phone web layout the title opens the same menu. See [Session panel](/code/session-panel).
 
 - **The session line** at the top shows the session's name, then `zsh` and the repo and branch for a shell, or the bot's address for a Terminal bot. With the left rail collapsed, it starts after the window's back, forward and sidebar buttons.
+- **One composer.** The terminal screen, the session line and the prompt share one centred column, 600 px wide, with no rule above the prompt. When a coding agent runs, Allternit reads its screen and clips the agent's own prompt box, so you see one composer, not two. This holds in bot panes too.
 - **The session** fills the rest of the view. On Desktop it is always dark, in light and dark mode, like the terminal cards in the Code overview. The prompt and status row sit on the same dark surface, and the prompt's dashed frame stays visible on it.
 - **The prompt types into the session.** What you run goes to the shell (or the bot's CLI) as a line, followed by Enter. You can also click the session and type in it directly.
 - **A Terminal bot** opened from the overview is shown as the session. **Shell** on the session line goes back to your own shell.
@@ -48,22 +49,46 @@ When a coding agent runs in a Code terminal, Allternit hides the agent's own inp
 - **A chip on the composer's top edge** shows the agent and its state: **Idle**, **Working** or **Needs you**. While it works, **Stop** (Esc) interrupts the turn.
 - **Permission and choice prompts become buttons.** **Yes**, **No** or the numbered options replace the agent's dialog, and a click presses that key (or moves the selection) in the agent.
 - **A mode button** in the bottom bar shows the agent's own mode (such as **Bypass permissions** or **Plan mode**). A click cycles it, the same as Shift+Tab in the agent.
-- **Slash and @ menus still open**, just above the composer, because what you type is mirrored into the agent as you type.
+- **The `/` menu lists the running agent's own commands**, so a command goes to the agent and never to Allternit. See [The / menu](#the-menu).
+- **The @ menu still opens**, just above the composer, because what you type is mirrored into the agent as you type.
 - **A screen Allternit does not recognise shows the full terminal**, including the agent's own box. Nothing is hidden when Allternit cannot tell where the input box is.
 - **`exit` brings the full shell back.** When the agent quits, the composer returns to the normal terminal prompt.
 
 On a phone, the same state shows as question buttons and **Stop** above the keys strip. See [Code on a phone](/code/on-a-phone#terminal).
 
+### The / menu
+
+<a id="the-menu"></a>
+
+What `/` lists depends on where you are.
+
+| Where | What `/` lists | What happens on pick |
+| --- | --- | --- |
+| Terminal mode, Claude Code running | Claude Code's commands (`/clear`, `/compact`, `/model`, `/resume`, `/mcp`…) | The command is typed into the terminal. Press **Enter** and Claude Code runs it. |
+| Terminal mode, Codex running | Codex's commands (`/model`, `/approvals`, `/new`, `/review`…) | The same: typed, then **Enter**. |
+| Terminal mode, Gizzi running | Gizzi Code's commands | The same. |
+| Terminal mode, a plain shell or an agent Allternit has no list for | Nothing. `/` just types, so a path such as `/usr/bin` works. | n/a |
+| Code mode (a thread) | A **Gizzi** group: the commands your local Gizzi runtime lists (the built-ins `init` and `review`, your own command files and MCP prompts), next to Allternit's own | A Gizzi command runs in the runtime for this session. |
+
+Allternit's own commands do not appear in Terminal mode. Before, they caught `/clear` before the agent could. If the runtime can't be reached, the Gizzi group is left out instead of showing commands that can't run. While a menu is open, Gizzi steps aside so it does not cover the list.
+
+On iPhone and Android the same rules apply. See [Code on a phone](/code/on-a-phone#commands-this-computer-and-peek).
+
 ### Type "/" to open a runtime
 
-In the next release, at a plain shell (no agent running in the focused terminal), `/` in the Code composer lists your runtimes: set up first, then **Set up**. Pick one and the real CLI starts in that terminal. The same session shows as a card in the Code session's chat, so the terminal and the card are one session. While an agent runs, `/` goes to the agent. See [Runtimes as MCP apps](/guides/runtime-views).
+In the next release, a plain shell (no agent running in the focused terminal) changes the row above: `/` in the Code composer lists your runtimes, set up first, then **Set up**. A path such as `/usr/bin` still types: the list closes as soon as nothing matches. Pick one and the real CLI starts in that terminal. The same session shows as a card in the Code session's chat, so the terminal and the card are one session. While an agent runs, `/` goes to the agent. See [Runtimes as MCP apps](/guides/runtime-views).
 
 ### Tabs, the Terminals menu and live cards
 
 - **Tabs (Desktop).** Each terminal is a tab. **New** opens another terminal and **Close** ends one. A tab takes the agent's name once it runs, for example "Claude Code".
 - **The Terminals menu** (the switcher at the top right in Terminal mode) lists **Your shell**, your Terminal bots and every terminal, each with its title, folder and status (**Working**, **Needs you** or **Idle**), such as `claude · allternit-platform · Working`. A row opens that exact terminal, with its history. The menu is fully opaque.
 - **Live cards.** In the Code overview, every terminal, plain shells included, is a live card in **List**, **Grid** or **Deck**: its title, folder, the agent and its state, and the last lines of the screen above the agent's input box. A runtime that cannot list terminals still shows "Terminal session". The cards update only while the overview is open.
-- **On this Mac.** The menu, the overview and the phone sessions sheet also list every agent session running outside Allternit (Terminal, iTerm2, Ghostty), with **Move here**, **Open a copy** and **New session here**. See [Move a session into Allternit](/guides/live-sessions#move-a-session-into-allternit).
+- **On this Mac.** Agent sessions running outside Allternit (Terminal, iTerm2, Ghostty) show in two places on Desktop: an **On this Mac** group in the Code rail's Recents, and under **Terminal sessions** in the Code sessions overview (List, Grid and Deck; the tab count includes them). A rail row shows the CLI's own logo (or the computer's), not a letter, and leads with what the session is doing. Click a row for a panel with **Move here**, **Open a copy** and **New session here**. A card has a structured body (folder, app and pid, how long ago it started, one line of status) and one footer line: **Move here** as text, then small icons. **Tell it what to do** opens a small panel to steer a session that supports it. See [Move a session into Allternit](/guides/live-sessions#move-a-session-into-allternit).
+- **Gizzi icon.** Gizzi and Gizzi Code sessions wear the compact Gizzi Code mark in the rail, the menus and the cards, never the mascot.
+
+### Hover preview
+
+Point at a session for about 0.4 seconds and a card shows its last messages. It works on a row in the shell rail's Recents, on a row or card in the Sessions overview and on a card in the Code sessions overview, for Code threads and terminal sessions alike. Click still opens the session. The card is a preview only. Actions stay on click, not on hover. Escape or moving away closes it. A touch screen has no hover, so on a phone you hold a row to peek ([Code on a phone](/code/on-a-phone#commands-this-computer-and-peek)).
 
 ### Delete, reuse and names
 
@@ -92,7 +117,7 @@ Move and Open a copy keep the flags the old process was started with (such as `-
 
 ## Prompt
 
-In Code, the prompt is one input line in a dashed frame across the whole width of the Code view. On the line: **+** (attach), `❯`, the text you type, voice and run. On the frame's top edge, the prompt cache's state (**cache warm**, **cache expiring** or **cache cold**) is at the left, and the model with its status dot is at the right. The cache state shows only when the provider reports it. As you type more, the line grows upward (up to about ten lines). Press **Enter** to run, **Shift+Enter** for a new line.
+In Code, the prompt is one input line in a dashed frame across the whole width of the Code view. On the line: **+** (attach), `❯`, the text you type, voice and run. On the frame's top edge, the prompt cache's state (**cache warm**, **cache expiring** or **cache cold**) is at the left, and the model with its status dot is at the right. The cache state shows only when the provider reports it. As you type more, the line grows upward (up to about ten lines). The prompt keeps one place: it sits at the same height at rest, open and while you type, and nothing shifts when you start typing. Gizzi stands on the frame's top-left edge. Press **Enter** to run, **Shift+Enter** for a new line.
 
 Directly under the line is the status row:
 
@@ -124,10 +149,14 @@ Code mode can show the same moving background as bot chats. Each workspace can h
 - Terminal hygiene: `UnifiedTerminal.tsx` drops xterm report replies (CPR, DA, OSC colour) unless the view is the focused interactive one and not replaying scrollback. `UnifiedTerminal.tsx` and `CodeTerminalCanvas.tsx` reuse an existing idle shell for the place before starting one. Names come from `src/lib/sessions/session-display-title.ts`. Delete and Close use the shared hold-to-confirm button.
 - Collapsed rail: `.code-terminal-session-line[data-at-top]` (launchpad) and `CodeSessionHeader` pad by `--titlebar-controls-w` under `[data-rail-collapsed=true]`.
 - Dashed frame: `.code-terminal-dark` sets `--polish-hairline` / `--polish-hairline-strong` for `composer-terminal-input`.
-- The shown Terminal bot is `useCodeTerminalStore.botId` (null = your shell). The Gizzi companion sits above the prompt line (`bottom: 100%`) and hides in Terminal mode.
+- The shown Terminal bot is `useCodeTerminalStore.botId` (null = your shell). The Gizzi companion sits in `ChatComposer`'s `companion` slot (absolute, `bottom: calc(100% - 17px)`, left 14 px), so its feet land on the card's top dashed line; both Code mounts pass it, the phone has none, and it hides in Terminal mode.
 - The `<ConsoleDrawer />` mount in `src/shell/ShellApp.tsx` is commented out, not deleted.
 - Mounts: `src/views/code/CodeCanvas.tsx` (launchpad and conversation). Both drop their padding while `terminalCanvasOpen` is true; the docked `CodeSessionPanel` stays available.
 - iPhone app: `surfaces/allternit-mobile/ios/Features/Code/CodeComposer.swift` (`CodePromptEdge`, `CodeContextBar`, `CodeRunUsage`). Usage comes from the chat stream's finish frame, so the app shows it only for runs in the open session, not for threads loaded from history. The preference is `allternit-code-composer-context-bar`.
 - Prompt: `src/views/chat/ChatComposer.tsx`, `codeTerminal` branch. `composer-terminal-line` stacks `composer-terminal-edge` (the frame's top edge, drawn in segments so a background shows through: `composer-terminal-cache`, then `model-picker-trigger`), `composer-terminal-input` (attach, text, voice, run), `composer-compact-controls` (the status row) and `composer-terminal-usage`. The last run's numbers come from the newest `metadata.telemetry` in the session (`src/views/code/code-composer-status.tsx`), and the position preference is `useCodeComposerPrefs` (`allternit-code-composer-v1`). `ComposerContextBar` in `src/components/usage/ContextUsage.tsx` replaces `ComposerUsageMeter` when it is **Above**, and both take `panelFooter` for `ContextBarPlacement`. `bottomDockContent` fills its left side (`CodeBottomStatusBar` with `CodeWorkspaceBar` as `leading`), and `bottomDockTrailing` its right end. The textarea auto-grows from 24 to 200 px.
 - Agent composer: `src/lib/terminal/agent-frame.ts` reads the visible rows of the terminal and returns an `AgentFrame` (`agent`, `hideFrom`, `status`, `dialog`, `mode`) or `null` for an unrecognised screen; `agentNameFrom` names the agent from the screen or terminal title. `src/views/code/agent-composer.tsx` draws the status chip, Stop, the dialog buttons and the mode button, and the composer placeholder. The Swift and Kotlin ports (`Features/Code/AgentFrame.swift`, `feature/code/.../AgentFrame.kt`) are checked against the shared fixture corpus in `surfaces/allternit-mobile/agent-frame-fixtures/`; the TypeScript fixtures are `src/lib/terminal/__fixtures__/agent-frame/`.
 - Terminals menu, cards and On this Mac: `src/views/code/terminal-sessions.store.ts` (`useTerminalSessions`, `useTerminalSessionsPolling`, `selectAgentFor`, `selectExternalSessions`), `src/lib/agents/live-sessions-api.ts` (`listLiveSessions`, `adopt`, `getAdoptJob`), `src/components/session-overview/TerminalPreview.tsx` and `src/views/code/OnThisComputerRows.tsx`. Terminals are paired with Terminal bot panes by `pane_id` on `/terminal/list`.
+- Slash commands: `src/lib/terminal/agent-slash-commands.ts` (`agentSlashCommands(agent)`, keyed by the agent name `agent-frame.ts` reads; a shell gets `[]`, so `/` types). In Terminal mode the menu lists only these and the pick is typed into the terminal. Code mode: `src/lib/gizzi/gizzi-commands.ts` reads the runtime's `GET /v1/command/list` once (`useGizziCommands`) and `knownGizziCommand` sends a known `/name args` to `POST /v1/session/:id/command`.
+- One composer: the terminal screen and session line use the composer's 600 px column (`code-terminal.css`); `PaneMirrorView.tsx` clips the agent's own prompt box in bot panes.
+- On this Mac: `src/views/code/OnThisComputerRows.tsx` (cards, footer, steer panel) and `src/shell/rail/useRailRecents.ts` (the rail group and CLI logos via `provider-registry.ts`). The compact Gizzi mark is `public/brand/gizzi/gizzi-mark-compact.svg`.
+- Hover preview: `src/components/session-overview/SessionHoverPreview.tsx` (400 ms, never on a coarse pointer); `ThreadsView.tsx` uses it for Code sessions cards.

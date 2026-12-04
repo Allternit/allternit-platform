@@ -285,10 +285,12 @@ Debug builds also read the iOS launch arguments as intent extras, for Maestro (`
 | `open-tab <id>` | Opens a section: a drawer row id (`projects`, `artifacts-library`, `automation-tasks`, `customize`, …) or an iOS tab name (`artifacts`, `automation`, `models`), or `settings`, `search`, `chats` (the session overview). |
 | `sidebar` | Starts with the drawer open (also `calm-drawer-open`). |
 | `shell-mode <home\|bots\|code\|aci>` | Starts in that mode (also the flags `chat`, `code`, `bots`, `browser`, `open-aci`). |
+| `sample-workspace` | Fills the app with the Harbor Bakery sample (bots, threads, projects, connectors, a computer) for review. Debug builds only. |
 | `open-inbox`, `open-quick-task`, `open-continue-cli` | Opens that sheet on launch. `inbox-item <id>` marks the Inbox item a link asked for. |
 
 ```bash
 adb shell am start -n com.allternit.app.ondevice/com.allternit.feature.shell.MainActivity --ez skip-auth true --es open-tab projects --ez sidebar true
+adb shell am start -n com.allternit.app.ondevice/com.allternit.feature.shell.MainActivity --ez sample-workspace true
 ```
 
 #### After the switch
@@ -323,9 +325,9 @@ Pick **Code** in the Shelves hub. The home shows the folder and branch your comp
 
 #### ACI (Computer)
 
-Pick **ACI** in the Shelves hub to open ACI mode. The drawer's ACI rows pick the view: **MCP Apps**, **ACI Extensions**, **Computers** and **Teach**.
+Pick **ACI** in the Shelves hub to open ACI mode. The drawer's ACI rows pick the view: **Computers**, **ACI Extensions** and **Teach**. MCP Apps are not an ACI row; they live in **Catalog › MCP Apps**.
 
-- **MCP Apps:** tabs **Installed**, **Discover** and **Build**, plus **Add by URL** and **Mini Apps**. Tap an installed app to set when it asks (Always ask, Ask before changes, Ask before important changes), see what it can do, and Remove it. Discover lists the Allternit catalog and the vendors' official servers; tap one to add it and sign in.
+- **MCP Apps (in Catalog):** tabs **Installed**, **Discover** and **Build**, plus **Add by URL** and **Mini Apps**. Tap an installed app to set when it asks (Always ask, Ask before changes, Ask before important changes), see what it can do, and Remove it. Discover lists the Allternit catalog and the vendors' official servers; tap one to add it and sign in.
 - **ACI Extensions:** your extensions with an on/off switch, the **Marketplace**, a category filter and **Upload Extension**. The list is kept on this phone.
 - **Teach:** the skills the agent can replay, saved on your computer. Open a skill to edit its goal, steps and inputs, **Run** it (the agent replays it in the ACI browser), or **Delete** it. **Import** a .har recording, then **Analyze** to make a new skill. Teach needs a connected computer.
 - **Mini Apps:** search, pick a category, **Open** an app or **Pin** it.
@@ -339,7 +341,8 @@ Pick **ACI** in the Shelves hub to open ACI mode. The drawer's ACI rows pick the
 - **Computers:** **Add a computer** (the three pairing steps), **View a computer's screen** (any computer on the account: cloud, a bot's or a paired Mac), your paired computers with online state and last seen, linked phones (with call audio for a cable-bridged phone), cloud computer backups and the workflow specs on a paired computer. Tap a computer to open its live screen.
 - **A computer's screen:** the native VNC viewer. The bar says who drives. **Take control** gives you the pointer and keyboard; **Release** hands it back. An off computer shows **Start**. Pinch to zoom, drag to pan when zoomed, tap to click, two-finger tap or long-press to right-click, drag to move with the button held. The keyboard button shows the keyboard while you drive. A Mac's screen sharing asks for that Mac's account name and password; other VNC servers ask for a password. The sign-in stays in memory only.
 - **A bot's desktop:** the bot's **Computer** page shows its desktop (running or not, and who controls it), **View desktop**, **Take over**, **Watch without pausing**, **Hand back** and **Start a desktop**, plus the computers assigned to the bot. The desktop viewer is the same VNC viewer; input only goes out while you control it.
-- **Not yet on Android:** MCP Apps, ACI Extensions, Teach, mini apps and the Files drive rows of a computer. Use Allternit Desktop, the web or the iPhone app for these for now.
+- **ACI Extensions and Teach** are ACI pages, after Computers. **MCP Apps** live in Catalog › MCP Apps; **Build and review apps** there opens the apps manager (installed, discover, build, pinned apps).
+- **Not yet on Android:** the Files drive rows of a computer. Use Allternit Desktop, the web or the iPhone app for these for now.
 
 #### Automation
 
