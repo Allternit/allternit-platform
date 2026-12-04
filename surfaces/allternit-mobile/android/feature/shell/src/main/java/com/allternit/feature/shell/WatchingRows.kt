@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -52,7 +54,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 
 /** MCP 2027 UI item 6: one row per watch this chat holds (`GET mcp/watches?session_id=`), above the composer. */
-private data class WatchRow(
+internal data class WatchRow(
     val id: String,
     val server: String,
     val event: String,
@@ -63,7 +65,18 @@ private data class WatchRow(
     val wakes: Boolean,
     val lastWokeAt: String? = null,
     val lastWakeError: String? = null,
-)
+    /** C4 fields. Older servers omit all of them (a running watch). */
+    val state: String? = null,
+    val stateReason: String? = null,
+    val stateAt: String? = null,
+    val lastEventAt: String? = null,
+    val eventCount: Int? = null,
+    val truncated: Boolean = false,
+    val resumable: Boolean? = null,
+) {
+    /** A stored row (lapsed or server-paused) that is not running. */
+    val isStored get() = state == "lapsed" || state == "paused"
+}
 
 private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
 
@@ -86,8 +99,39 @@ private fun parseWatches(e: JsonElement): List<WatchRow> {
             wakes = (o["wakes"] as? JsonPrimitive)?.contentOrNull != "false",
             lastWokeAt = o.s("lastWokeAt"),
             lastWakeError = o.s("lastWakeError"),
+            state = o.s("state"), stateReason = o.s("stateReason"), stateAt = o.s("stateAt"), lastEventAt = o.s("lastEventAt"),
+            eventCount = (o["eventCount"] as? JsonPrimitive)?.intOrNull,
+            truncated = (o["truncated"] as? JsonPrimitive)?.contentOrNull == "true",
+            resumable = (o["resumable"] as? JsonPrimitive)?.contentOrNull?.let { it == "true" },
         )
     }
+}
+
+/** Plain words for `stateReason` (same wording as web and iOS). */
+internal fun lapsedReason(reason: String?): String = when (reason) {
+    "lease_expired" -> "The watch timed out while this chat was closed"
+    "restart" -> "The watch stopped when the app restarted"
+    "compute_required" -> "No computer was running this watch"
+    "stopped" -> "The watch was stopped"
+    else -> "The watch stopped"
+}
+
+/** Plain words for a refused Resume, read from the status and wire code. [ended] = Resume is gone for good (409 not_resumable). */
+internal fun resumeProblem(r: ApiResult<*>): Pair<String, Boolean> {
+    if (r is ApiResult.HttpError) {
+        if (r.code == "compute_required" || com.allternit.core.api.NoComputerRule.isGate(r)) {
+            return "Watches run on your own computer: Desktop, an Allternit cloud computer or a self-hosted server." to false
+        }
+        if (r.code == "not_resumable") return "This watch has ended. Stop it and start a new one." to true
+        if (r.code == "no_bot" || r.status == 422) return "This chat has no bot to wake, so the watch can't start again." to false
+        if (r.status == 409) return "This watch has ended. Stop it and start a new one." to true
+    }
+    return "Couldn't resume this watch. Try again." to false
+}
+
+private fun agoText(iso: String?): String? {
+    val ms = iso?.takeIf { it.isNotBlank() }?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: return null
+    return android.text.format.DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()
 }
 
 private data class PausedWatch(val key: String, val server: String, val event: String, val eventCount: Int)
@@ -109,12 +153,36 @@ internal fun WatchingRows(sessionId: String?, modifier: Modifier = Modifier) {
             delay(if (anyLive) 2_000 else 15_000)
         }
     }
-    if (watches.isEmpty() && paused.isEmpty()) return
+    // Stored rows the server lists but does not run (C4). Ended rows are not shown (as on web).
+    val running = watches.filter { !it.isStored && it.state != "ended" }
+    val stored = watches.filter { it.isStored }
+    var ended by remember(sessionId) { mutableStateOf<Set<String>>(emptySet()) }
+    var error by remember(sessionId) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    if (running.isEmpty() && stored.isEmpty() && paused.isEmpty()) return
     Column(modifier.fillMaxWidth().padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        watches.forEach { w ->
+        running.forEach { w ->
             WatchingRow(sessionId, w, onChanged = { refresh++ }, onPaused = { pausedStore[sessionId] = paused + PausedWatch(w.id, w.server, w.event, w.lineCount) })
         }
+        stored.forEach { w ->
+            StoredWatchRow(
+                w, canResume = w.resumable != false && w.id !in ended,
+                onResume = {
+                    scope.launch {
+                        error = null
+                        val r = LibraryNet.send("POST", "mcp/watches/${LibraryNet.escape(w.id)}/resume")
+                        if (r is ApiResult.Ok) refresh++ else {
+                            val (text, gone) = resumeProblem(r)
+                            error = text
+                            if (gone) ended = ended + w.id
+                        }
+                    }
+                },
+                onStop = { scope.launch { LibraryNet.send("DELETE", "mcp/watches/${LibraryNet.escape(w.id)}"); refresh++ } },
+            )
+        }
         paused.forEach { p -> PausedRow(sessionId, p, paused, onChanged = { refresh++ }) }
+        error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.sp) }
     }
 }
 
@@ -150,6 +218,7 @@ private fun WatchingRow(sessionId: String, w: WatchRow, onChanged: () -> Unit, o
             Column(Modifier.weight(1f)) {
                 Text(w.event.ifBlank { w.server }, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(label, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (w.truncated) MissedLine()
                 if (w.mode == "webhook") {
                     wokeText(w.lastWokeAt)?.let { Text(it, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     w.lastWakeError?.takeIf { it.isNotBlank() }?.let { Text(it, color = AllternitStatic.StatusWarning, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -175,6 +244,48 @@ private fun WatchingRow(sessionId: String, w: WatchRow, onChanged: () -> Unit, o
                 }
             }.padding(vertical = 12.dp),
         )
+    }
+}
+
+@Composable
+private fun MissedLine() {
+    Text("Some events were missed", color = AllternitStatic.StatusWarning, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/** A lapsed or server-paused watch: "Stopped: <event>", why, when, and Resume + Stop (M1 pick A). Same row as iOS storedRow. */
+@Composable
+internal fun StoredWatchRow(w: WatchRow, canResume: Boolean, onResume: () -> Unit, onStop: () -> Unit) {
+    val c = AllternitTheme.colors
+    val isPaused = w.state == "paused"
+    val count = w.eventCount ?: w.lineCount
+    val reason = (if (isPaused) "Paused" else lapsedReason(w.stateReason)) + (agoText(w.stateAt ?: w.lastEventAt)?.let { " · $it" } ?: "")
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.bgPrimary).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Grey stopped dot, same as iOS (8 dp, textSecondary at 50%); static.
+        Box(Modifier.size(8.dp).clip(CircleShape).background(c.textSecondary.copy(alpha = 0.5f)))
+        Icon(painterResource(DesignR.drawable.ph_eye), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
+        Column(Modifier.weight(1f)) {
+            Text("${if (isPaused) "Paused" else "Stopped"}: ${w.event.ifBlank { w.server }}", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${w.server} · $count event${if (count == 1) "" else "s"}", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(reason, color = c.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (w.truncated) MissedLine()
+        }
+        if (canResume) WatchAction("Resume", DesignR.drawable.ph_play_fill, true, onResume)
+        WatchAction("Stop", DesignR.drawable.ph_stop_fill, true, onStop)
+    }
+}
+
+/** Fixture for the train's preview/screenshot pass: lapsed + truncated, active + truncated, plain lapsed. The @Preview
+ *  annotation is not wired because no module has compose ui-tooling yet; add it with the first tooling dependency. */
+@Composable
+internal fun WatchingRowsFixture() {
+    val c = AllternitTheme.colors
+    Column(Modifier.background(c.bgPrimary).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        StoredWatchRow(WatchRow("w1", "Stripe", "invoice.paid", "poll", null, emptyList(), 3, true, state = "lapsed", stateReason = "lease_expired", stateAt = "2026-12-04T12:00:00Z", eventCount = 3, truncated = true, resumable = true), true, {}, {})
+        WatchingRow("preview", WatchRow("w2", "GitHub", "pull_request.opened", "poll", null, emptyList(), 1, true, state = "active", truncated = true), {}, {})
+        StoredWatchRow(WatchRow("w3", "Sentry", "issue.created", "poll", null, emptyList(), 0, true, state = "lapsed", stateReason = "restart", eventCount = 0, resumable = true), true, {}, {})
     }
 }
 
@@ -210,7 +321,7 @@ private fun PausedRow(sessionId: String, p: PausedWatch, all: List<PausedWatch>,
 private fun WatchAction(title: String, icon: Int, enabled: Boolean, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     Row(
-        Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Icon(painterResource(icon), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
