@@ -93,7 +93,7 @@ private fun wokeText(iso: String?, lastWakeCount: Int? = null): String? {
 
 /** Dark amber on light, amber on dark (matches iOS); the daily-limit note and its error line. */
 @Composable
-private fun limitWarnColor() = if (AllternitTheme.colors == com.allternit.core.design.AllternitColors.Dark) androidx.compose.ui.graphics.Color(0xFFFBBF24) else androidx.compose.ui.graphics.Color(0xFFB45309)
+internal fun limitWarnColor() = if (AllternitTheme.colors == com.allternit.core.design.AllternitColors.Dark) androidx.compose.ui.graphics.Color(0xFFFBBF24) else androidx.compose.ui.graphics.Color(0xFFB45309)
 
 /** State of Raise limit on one row (web useWakeLimit): the user's limits are read once, only when a limit was reached. */
 private class WakeLimitState(val w: WatchRow, val kind: String?, val limits: WakeLimits?, val err: String?, val saving: Boolean, val raise: (then: (suspend () -> Unit)?) -> Unit) {

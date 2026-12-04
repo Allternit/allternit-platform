@@ -92,6 +92,8 @@ class SettingsHost(
     val startChat: ((String) -> Unit)? = null,
     /** Catalog > MCP Apps > "Build and review apps": opens the full-screen app manager (Build, Review, Apps shelf). Null hides the row. */
     val openAppManager: (() -> Unit)? = null,
+    /** Settings > MCP servers > Events (MCP Events 4.12): the Events list lives in :feature:shell with the watch sheet. Null hides the row. */
+    val eventsPage: (@Composable (onBack: () -> Unit) -> Unit)? = null,
 )
 
 /** One page in Settings (iOS SettingsPageID + `phone: {section, order}`). */

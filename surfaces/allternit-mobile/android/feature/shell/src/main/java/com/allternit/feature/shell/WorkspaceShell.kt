@@ -1107,6 +1107,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 // Files & devices → Open Cowork workspace (iOS sets the mode to Cowork; Android opens the Cowork section).
                                 openCowork = { page = ShellPage.Section(RailRow("cowork", "Cowork", DesignR.drawable.ph_desktop)) },
                                 startChat = startChatWithPrompt,
+                                eventsPage = { onBack -> McpEventsPage(onBack) },
                             ),
                         )
                         ShellPage.AllChats -> SessionOverviewScreen(
