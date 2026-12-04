@@ -67,6 +67,8 @@ struct ComposerView: View {
     var accentBorder: Color? = nil
     /// Content on the mode orb's row, right of the orb (Bots home To: chip).
     var orbRowTrailing: AnyView? = nil
+    /// The host's own "To:" row shows the runtime target (Bots home): no second chip here.
+    var hidesRuntimeChip = false
     /// "Permission · Auto ›" in the + sheet (chat only; the Bots home and bot
     /// threads have none). The composer row has no permission pill (C2).
     var showsPermission: Bool = true
@@ -216,8 +218,13 @@ struct ComposerView: View {
         SFSpeechRecognizer()?.isAvailable ?? false
     }
 
+    /// A runtime "To:" chip sends text only: files already staged block send (never dropped) until removed or the chip is cleared.
+    private var runtimeFilesBlocked: Bool {
+        runtimeTargetStore.target != nil && !isTerminal && !attachmentStore.attachments.isEmpty
+    }
+
     private var canSend: Bool {
-        hasDraft && !isSendDisabled && !isUsageLocked
+        hasDraft && !isSendDisabled && !isUsageLocked && !runtimeFilesBlocked
     }
 
     /// Launch screen: rotating suggestions (web useRotatingPlaceholder);
@@ -235,6 +242,7 @@ struct ComposerView: View {
     }
 
     @ObservedObject private var serverSkills = ServerSkillsStore.shared
+    @ObservedObject private var runtimeTargetStore = RuntimeTargetStore.shared
 
     /// Chat runs as the main bot, so another bot can't take a chat message:
     /// the @ list says so and opens that bot in Bot mode instead (web
@@ -287,6 +295,27 @@ struct ComposerView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
+            }
+
+            // Contract E: after @ a runtime, messages go to it until the chip is cleared.
+            if let runtimeTarget = runtimeTargetStore.target, !isTerminal {
+                if !hidesRuntimeChip {
+                    HStack {
+                        RuntimeTargetChip(name: runtimeTarget.name) { runtimeTargetStore.clear() }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, runtimeFilesBlocked ? 2 : 6)
+                }
+                if runtimeFilesBlocked {
+                    Text(RuntimeTextOnly.hint)
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 6)
+                        .accessibilityIdentifier("composerRuntimeTextOnly")
+                }
             }
 
             // The computer chip (C4): no computer, can't reach it, waking, or a
@@ -1619,7 +1648,7 @@ enum ComposerToggle: String, CaseIterable, Sendable {
 /// An @ mention picked from + Use or the @ picker. On send it is the same
 /// "@Name" text the backend already reads.
 struct ComposerMention: Hashable, Sendable {
-    enum Kind: String, Sendable { case connector, skill, plugin, bot }
+    enum Kind: String, Sendable { case connector, skill, plugin, bot, runtime }
     let kind: Kind
     let id: String
     let name: String
@@ -1632,6 +1661,7 @@ struct ComposerMention: Hashable, Sendable {
         case .skill: return "graduationcap"
         case .plugin: return "puzzlepiece"
         case .bot: return "person.crop.circle"
+        case .runtime: return "terminal"
         }
     }
 
@@ -1678,6 +1708,10 @@ enum ComposerTokens {
     /// An @ picker or + Use pick: a mention pill, or the artifact pill.
     static func pick(_ item: MentionPickerItem) {
         switch item.payload {
+        case .mention(let mention) where mention.kind == .runtime:
+            // A runtime is not a pill in the text: it becomes the sticky "To:" target.
+            ComposerEditorView.active?.dropMentionQuery()
+            RuntimeTargetStore.shared.set(RuntimeTarget(id: mention.id, name: mention.name))
         case .mention(let mention):
             insertMention(mention)
         case .artifact(let artifact):
@@ -1970,7 +2004,7 @@ extension Notification.Name {
 // MARK: - @ picker (I18)
 
 enum MentionPickerTab: String, CaseIterable, Identifiable {
-    case all = "All", connectors = "Connectors", skills = "Skills", plugins = "Plugins", artifacts = "Artifacts", bots = "Bots"
+    case all = "All", connectors = "Connectors", skills = "Skills", plugins = "Plugins", artifacts = "Artifacts", bots = "Bots", runtimes = "Runtimes"
     var id: String { rawValue }
 
     /// Web `atItemPicture`: only skill and plugin rows whose name is one of the
@@ -2022,6 +2056,7 @@ final class MentionPickerSource: ObservableObject {
 
     func load() {
         ServerSkillsStore.shared.loadIfNeeded()
+        RuntimeRegistryStore.shared.refreshIfNeeded()
         AgentHubStore.shared.fetchAgentsIfNeeded()
         if ArtifactLibraryStore.shared.phase == .idle { Task { await ArtifactLibraryStore.shared.reload() } }
         if let fetchedAt, Date().timeIntervalSince(fetchedAt) < 300 { return }
@@ -2081,6 +2116,17 @@ final class MentionPickerSource: ObservableObject {
                     tab: .bots, key: $0.id, title: $0.botDisplayName, subtitle: "Bot",
                     payload: .mention(ComposerMention(kind: .bot, id: $0.id, name: $0.botDisplayName)))
             }
+        case .runtimes:
+            // Contract E: runtimes installed on the computer first, then a "Set up" group.
+            let store = RuntimeRegistryStore.shared
+            let rows = store.runtimes.filter { $0.category != "native" }
+            func isInstalled(_ entry: RuntimeEntry) -> Bool { store.installed?[entry.id]?.installed == true }
+            return (rows.filter(isInstalled) + rows.filter { !isInstalled($0) }).map { entry in
+                MentionPickerItem(
+                    tab: .runtimes, key: entry.id, title: entry.name,
+                    subtitle: isInstalled(entry) ? "Runtime" : "Set up",
+                    payload: .mention(ComposerMention(kind: .runtime, id: entry.id, name: entry.name)))
+            }
         }
     }
 
@@ -2107,6 +2153,9 @@ struct MentionPickerRow: View {
             Group {
                 if item.tab == .connectors {
                     AppLogoView(id: item.key, name: item.title, url: item.connectorURL, size: 28)
+                } else if item.tab == .runtimes {
+                    // The runtime's own logo (Claude Code = the Claude mark), like the To: row; none = the terminal glyph.
+                    ModelProviderMark(providerId: item.key, size: 26)
                 } else if let kind = item.artifactKind {
                     Image(ArtifactV2Kind.iconAsset(for: kind)).resizable().scaledToFit().frame(width: 22, height: 22)
                 } else if item.tab == .skills || item.tab == .plugins, let asset = MentionPickerTab.tileAsset(forName: item.title) {
@@ -2170,6 +2219,7 @@ struct AtMentionPicker: View {
     @ObservedObject private var skills = ServerSkillsStore.shared
     @ObservedObject private var artifacts = ArtifactLibraryStore.shared
     @ObservedObject private var bots = BotModeStore.shared
+    @ObservedObject private var runtimes = RuntimeRegistryStore.shared
     @State private var tab: MentionPickerTab = .all
 
     private var tabs: [MentionPickerTab] { MentionPickerTab.allCases }
@@ -2254,5 +2304,56 @@ struct AtMentionPicker: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color("BorderSubtle")))
         .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
         .onAppear { source.load() }
+    }
+}
+
+
+// MARK: - Sticky "To:" runtime target (contract E)
+
+/// Shown while a "To:" runtime chip is set and files are (or would be) attached. Same words as web and Android.
+enum RuntimeTextOnly {
+    static let hint = "Runtimes take text only. Clear To: to attach files"
+}
+
+struct RuntimeTarget: Equatable, Sendable {
+    let id: String
+    let name: String
+}
+
+/// The runtime the next messages go to. Sticky until cleared; ChatView clears
+/// it when a chat opens or closes so it never leaks into another chat.
+@MainActor
+final class RuntimeTargetStore: ObservableObject {
+    static let shared = RuntimeTargetStore()
+    @Published private(set) var target: RuntimeTarget?
+
+    func set(_ target: RuntimeTarget) { self.target = target }
+    func clear() { if target != nil { target = nil } }
+}
+
+/// The "To: Claude Code ✕" chip above the composer text.
+struct RuntimeTargetChip: View {
+    let name: String
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "terminal").font(.system(size: 11, weight: .semibold))
+            Text("To: \(name)").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Button(action: onClear) {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Stop sending to \(name)")
+        }
+        .foregroundColor(Color("TextPrimary"))
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .background(Color("FillNeutral"), in: Capsule())
+        .overlay(Capsule().stroke(Color("BorderSubtle")))
+        .accessibilityElement(children: .combine)
     }
 }

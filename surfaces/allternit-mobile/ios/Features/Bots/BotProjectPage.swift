@@ -36,6 +36,8 @@ struct BotProjectPage: View {
     @State private var status: String?
     @State private var draft = ""
     @State private var sending = false
+    /// Holds the thread being created for a "To: <runtime>" send until it opens.
+    @State private var runtimeThread: ChatViewModel?
     @State private var dictationBase = ""
     @State private var isDictating = false
     @State private var startingBotId: String?
@@ -693,6 +695,42 @@ struct BotProjectPage: View {
     private func send(_ staged: [StagedAttachment]) {
         let raw = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty, !sending else { Task { attachments.restore(staged) }; return }
+        // Contract E: a "To: <runtime>" chip sends this project's message to that runtime
+        // (the same picker, chip and `sendToRuntime` path as chat), in a new thread of the project.
+        if staged.isEmpty, let runtimeId = RuntimeTargetStore.shared.target?.id {
+            guard let bot = team.first ?? store.bots.first else {
+                status = "Add a bot to this project to send to a runtime."
+                return
+            }
+            sending = true
+            status = nil
+            draft = ""
+            let model = ChatViewModel()
+            runtimeThread = model
+            model.sessionContext.originSurface = "cowork"
+            model.sessionContext.projectId = projectId
+            model.sessionContext.agentId = bot.id
+            model.sessionContext.agentName = bot.botDisplayName
+            model.sendToRuntime(
+                raw, runtimeId: runtimeId,
+                onStarted: { session in
+                    sending = false
+                    runtimeThread = nil
+                    guard let session else { return }
+                    // As startThread: the thread joins this project before its chat opens.
+                    ProjectFolderStore.shared.remember(sessionId: session.id, projectId: projectId)
+                    Task { try? await BotProjectClient.shared.adoptThread(botId: bot.id, title: "New thread", sessionId: session.id, projectId: projectId) }
+                    navigator.open(.chat(botId: bot.id, sessionId: session.id))
+                },
+                onFailed: { message in
+                    sending = false
+                    runtimeThread = nil
+                    draft = raw
+                    status = FriendlyErrorMessage.from(message)
+                }
+            )
+            return
+        }
         let text = decorated(raw)
         sending = true
         status = nil
