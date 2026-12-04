@@ -21,6 +21,9 @@ Both advertise `"events": { "listChanged": false }` in `server/discover`. The ed
 | `approval.requested` | An agent is waiting for you to approve an action. | `bot_id`, `thread_id` |
 | `approval.resolved` | An approval was granted or denied. | `bot_id`, `thread_id` |
 | `agent.run.completed` | An agent run finished. | `bot_id` |
+| `routine.failed` | A routine run failed. `data` has `routineId`, `title`, `trigger`, `error`, `durationMs`. | `bot_id` |
+| `routine.paused` | A routine was paused after repeated failures. `data` has `routineId`, `title`, `consecutiveFailures`, `reason`. | `bot_id` |
+| `computer.alert` | A computer crossed one of your alert rules (offline, high CPU, full disk). `data` has `computerId`, `rule`, `value`. | `computerId` |
 | `thread.needs_user` | A bot's thread needs you (a question, a held email, a blocked task). | `bot_id`, `thread_id` |
 | `message.received` | A new inbound message on one of your bots' channels. | `bot_id`, `thread_id`, `channel` |
 | `call.ended` | A phone or in-app call with a bot ended. | `bot_id` |
@@ -168,16 +171,20 @@ curl -X DELETE https://api.allternit.com/api/v1/mcp/events/subscriptions/sub_3f2
 
 **A webhook watch wakes its chat.** When an event arrives, the watch starts one assistant turn in its chat session. The turn starts from the note `Event <name> from <server>: <line>`, then the watch's standing instruction if you gave one (`instruction` on `POST`). The event text is marked as untrusted data. The turn runs on the chat owner's account and is billed like a normal turn. It uses the chat's own permission mode, and tools still ask for approval. A watch starts at most one turn per minute. Events that arrive during that minute only add lines. If the chat is archived, ended or deleted, the event adds a line and starts no turn. Stop the watch (`DELETE /api/v1/mcp/watches/:id`) to end the turns. Stopping a webhook watch also removes the subscription it created (`events/unsubscribe` at the app, removal at the cloud). A subscription you already had before the watch is kept.
 
-## Errors
+## Error codes
 
-| Code | Name | When |
-|---|---|---|
-| `-32602` | InvalidParams | Unknown argument, bad URL, or bad secret. |
-| `-32011` | NotFound | The event isn't offered by this server. |
-| `-32012` | Forbidden | Another bot's events on a bot connector. |
-| `-32013` | ResourceExhausted | Too many subscriptions (`data.limit`, `data.max`). |
-| `-32014` | Unsupported | A delivery mode other than `webhook`. |
-| `-32015` | CallbackEndpointError | Verification failed (`data.reason`). |
+Every `events/*` error uses one of two code sets. The server picks per request: the **official** set when the request has an `Mcp-Name` header, declares the `io.modelcontextprotocol/events` extension in its `_meta` client capabilities, or uses protocol version 2026-07-28 or later. Every other request gets the **legacy** set. Both sets mean the same thing; a client should map either to the same error.
+
+| Name | Official | Legacy | When |
+|---|---|---|---|
+| InvalidParams | `-32602` | `-32602` | Unknown argument, bad URL, or bad secret. |
+| NotFound | `-32023` | `-32011` | The event isn't offered by this server. |
+| Forbidden | `-32024` | `-32012` | Another bot's events on a bot connector. |
+| ResourceExhausted | `-32025` | `-32013` | Too many subscriptions (`data.limit`, `data.max`). |
+| Unsupported | `-32026` | `-32014` | A delivery mode other than `webhook`. |
+| CallbackEndpointError | `-32027` | `-32015` | Verification failed (`data.reason`). |
+
+A subscription that ends later (access removed, or ended by you) sends its `terminated` message with the legacy Forbidden code for now; `data.reason` tells you why.
 
 ## For runtime developers: forwarding events to the cloud
 
