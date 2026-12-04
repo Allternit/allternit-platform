@@ -34,6 +34,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -144,6 +148,29 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         }
     }
 
+    // Take over on a needs-you tile: the existing take-control call, same as the run view's Take over.
+    val takingOver = remember { mutableStateListOf<String>() }
+    val takeScope = rememberCoroutineScope()
+    val takeOver: (ComputerAgent) -> Unit = { a ->
+        val computer = a.computerId
+        if (computer != null && a.runId !in takingOver) {
+            takingOver += a.runId
+            takeScope.launch {
+                val ok = runCatching { withContext(Dispatchers.IO) { AciAgentClient(host.backend).takeControl(computer, a.runtimeId ?: computer) } }.getOrDefault(false)
+                takingOver -= a.runId
+                if (ok) Haptics.perform(view, Haptics.Kind.Success) else Haptics.perform(view, Haptics.Kind.Warning)
+                Toast.makeText(layoutContext, if (ok) "You have control. Hand it back from the run view when you are done." else "Couldn't take control", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    // A chat line's Open: reveal the tile (Recent opens when it ended) and scroll to it. Dropped when the agent is not in the list.
+    val focusRunId = AciNav.focusRunId
+    LaunchedEffect(focusRunId, agents.agents) {
+        val id = focusRunId ?: return@LaunchedEffect
+        if (agents.agents.any { it.runId == id && !it.isActive }) showEnded = true
+        if (agents.loaded && agents.agents.none { it.runId == id }) AciNav.focusRunId = null
+    }
+
     val scroll = rememberScrollState()
     // G1 + item 9 + item 19: plain Search and Filter icons in the ACI bar; Search drops the field in at the top, Filter
     // holds Status (All, Online, Offline). A picked status sets the dot.
@@ -186,6 +213,7 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                 AciAgentsSection(
                     agents, showEnded, { showEnded = !showEnded }, onStop = { agentsStore.stopRun(it.runId) },
                     onReplay = { replayAgent = it }, loadFrame = { agentsStore.frame(it.runId, 480) },
+                    onTakeOver = takeOver, takingOver = takingOver, focusRunId = focusRunId, onFocused = { AciNav.focusRunId = null },
                 )
             }
             AciWideButton(DesignR.drawable.ph_desktop, "View a computer's screen", "aciViewScreen") { pickerOpen = true }
@@ -279,14 +307,25 @@ private fun AciAgentsSection(
     onStop: (ComputerAgent) -> Unit,
     onReplay: (ComputerAgent) -> Unit,
     loadFrame: suspend (ComputerAgent) -> ByteArray?,
+    onTakeOver: (ComputerAgent) -> Unit,
+    takingOver: List<String>,
+    focusRunId: String?,
+    onFocused: () -> Unit,
 ) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     val ended = s.ended
-    @Composable fun tile(a: ComputerAgent) = AciAgentTile(
-        a, s.cursors[a.runId], a.runId in s.stopping, onStop = { Haptics.perform(view, Haptics.Kind.Tap); onStop(a) },
-        onReplay = { onReplay(a) }, loadFrame = loadFrame,
-    )
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+    @Composable fun tile(a: ComputerAgent) = androidx.compose.runtime.key(a.runId) {
+        val req = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        val focused = focusRunId == a.runId
+        LaunchedEffect(focused) { if (focused) { delay(250); req.bringIntoView(); onFocused() } }
+        AciAgentTile(
+            a, s.cursors[a.runId], a.runId in s.stopping, onStop = { Haptics.perform(view, Haptics.Kind.Tap); onStop(a) },
+            onReplay = { onReplay(a) }, loadFrame = loadFrame, modifier = Modifier.bringIntoViewRequester(req),
+            onTakeOver = { onTakeOver(a) }, isTakingOver = a.runId in takingOver,
+        )
+    }
     Column(Modifier.fillMaxWidth().padding(bottom = 20.dp).testTag("aciAgentsSection"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Agents", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)

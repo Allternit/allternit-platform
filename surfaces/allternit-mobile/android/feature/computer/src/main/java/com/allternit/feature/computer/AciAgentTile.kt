@@ -100,6 +100,9 @@ internal fun AciAgentTile(
     onReplay: () -> Unit,
     loadFrame: suspend (ComputerAgent) -> ByteArray?,
     modifier: Modifier = Modifier,
+    /** "Take over" on the needs-you banner (the existing take-control call). */
+    onTakeOver: () -> Unit = {},
+    isTakingOver: Boolean = false,
 ) {
     val c = AllternitTheme.colors
     val shape = RoundedCornerShape(14.dp)
@@ -138,6 +141,26 @@ internal fun AciAgentTile(
                 ) {
                     Box(Modifier.heightIn(min = 32.dp).widthIn(min = 44.dp).clip(CircleShape).background(c.fillNeutral).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                         Text1(if (isStopping) "Stopping" else "Stop", if (isStopping) c.textSecondary else c.textPrimary, 13, FontWeight.Medium, softWrap = false)
+                    }
+                }
+            }
+        }
+        if (agent.status == "needs_you") {
+            // "Scout needs you · reason" with one Take over button (iOS needsYouBanner).
+            val view = LocalView.current
+            Row(Modifier.fillMaxWidth().background(c.fillNeutral).padding(horizontal = 12.dp, vertical = 8.dp).testTag("aciAgentNeedsYou"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val reason = agent.step?.trim()?.takeIf { it.isNotEmpty() }
+                androidx.compose.material3.Text("${agent.displayName} needs you" + (reason?.let { " · $it" } ?: ""), color = c.textPrimary, fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp)
+                        .clickable(enabled = !isTakingOver, onClickLabel = "Take over from ${agent.displayName}") { Haptics.perform(view, Haptics.Kind.Tap); onTakeOver() }
+                        .testTag("aciAgentTakeOver"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.heightIn(min = 36.dp).clip(CircleShape).background(c.textPrimary).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                        Text1(if (isTakingOver) "Taking over" else "Take over", c.bgPrimary, 13, FontWeight.SemiBold, softWrap = false)
                     }
                 }
             }

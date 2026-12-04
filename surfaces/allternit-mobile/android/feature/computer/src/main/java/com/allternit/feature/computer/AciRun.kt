@@ -132,6 +132,9 @@ class AciRunModel(
         private set
     val traceLines = mutableStateListOf<AciTraceLine>()
 
+    /** A one-shot sentence for the person (iOS `lastMessage`): the server's note on an approve, or "Approve from your signed-in app." */
+    var lastMessage by mutableStateOf<String?>(null)
+
     /** What the run is waiting on: a credential or action approval, a "needs you", or a block. Null when nothing. */
     var gate by mutableStateOf<AciRunGate?>(null)
         private set
@@ -259,7 +262,12 @@ class AciRunModel(
     fun approveGate(scope: String?) {
         val g = gate as? AciRunGate.Approval ?: return
         gate = null
-        io { client.approveHandoff(g.request.approvalId, scope, target) }
+        val t = target
+        this.scope.launch {
+            // "For this task" was asked but the server approved once, or only the signed-in app may approve: say so.
+            val r = withContext(Dispatchers.IO) { runCatching { client.approveHandoffResult(g.request.approvalId, scope, t) }.getOrNull() }
+            r?.message?.let { lastMessage = it }
+        }
     }
 
     fun denyGate() {
@@ -696,6 +704,9 @@ private fun TakeOverKeys(onType: (String) -> Unit, onKey: (String) -> Unit) {
 
 @Composable
 private fun RunGateHost(model: AciRunModel) {
+    // Before the early return: the gate is already cleared when an approve answers.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    model.lastMessage?.let { m -> LaunchedEffect(m) { android.widget.Toast.makeText(context, m, android.widget.Toast.LENGTH_LONG).show(); model.lastMessage = null } }
     val g = model.gate ?: return
     AciRunGateSheet(
         gate = g, botName = model.botName,

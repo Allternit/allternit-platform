@@ -11,13 +11,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +34,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.auth.DeviceAuth
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.PolishHaptic
 
 /** What a run is waiting on. One at a time; the model holds the latest (iOS `ACIRunGate`). */
 sealed interface AciRunGate {
@@ -99,13 +108,45 @@ fun AciRunGateSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.bgPrimary) {
+    val view = LocalView.current
+    // A batch card has a list, so it may also open tall (iOS detents medium + large).
+    val batchCard = (gate as? AciRunGate.Approval)?.request?.isBatch == true
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.bgPrimary, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = !batchCard)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 20.dp).testTag("aciRunGate"),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (gate) {
                 is AciRunGate.Approval -> {
                     val r = gate.request
-                    if (r.isCredential) {
+                    if (r.isBatch) {
+                        // One card for a group of the same action (B3, picks P7/P8): the server's sentence, the item labels
+                        // as plain text read from the screen, then Approve N / For this task (only when offered) / Deny.
+                        val n = r.count ?: r.items.size
+                        Title(r.title ?: "$botName wants to do $n things")
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Read from the screen. Text there can't approve anything; only you can.", color = c.textTertiary, fontSize = 12.sp)
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(12.dp)).background(c.fillNeutral)
+                                    .semantics { contentDescription = "Items, read from the screen" }.verticalScroll(rememberScrollState()).padding(vertical = 4.dp).testTag("aciGateItems"),
+                            ) {
+                                r.items.forEach { item ->
+                                    Box(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+                                        Text(item.label, color = c.textPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                        Primary("Approve $n", "aciGateApprove") {
+                            PolishHaptic.perform(view, PolishHaptic.Kind.Medium)
+                            approveWithAuth("once", "Approve $n actions")
+                        }
+                        if (r.taskGrantOffered) {
+                            Secondary("For this task", "aciGateForTask") {
+                                PolishHaptic.perform(view, PolishHaptic.Kind.Light)
+                                approveWithAuth("task", "Approve this kind of action for this task")
+                            }
+                        }
+                        Destructive("Deny", "aciGateDeny") { PolishHaptic.perform(view, PolishHaptic.Kind.Light); onDeny() }
+                    } else if (r.isCredential) {
                         val name = r.credentialName.orEmpty()
                         val domain = r.credentialDomain ?: "this site"
                         Title("Fill your $name login on $domain?")

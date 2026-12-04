@@ -323,6 +323,11 @@ class ComputerAgentsClient(private val backend: ChatBackend) {
     }
 }
 
+/** The latest `computer.subtask` of a child run (B4): the chat line reads goal, phase and the report back from it. */
+data class ComputerSubtask(val phase: String, val runId: String, val parentRunId: String?, val goal: String?, val message: String?) {
+    val finished: Boolean get() = phase == "finished"
+}
+
 /** Everything a screen draws, in one immutable value (replace, never mutate). */
 data class ComputerAgentsState(
     val agents: List<ComputerAgent> = emptyList(),
@@ -342,7 +347,10 @@ data class ComputerAgentsState(
     val cursors: Map<String, ComputerAgentCursor> = emptyMap(),
     /** Cloud merged list only: runtimes that did not answer. */
     val unreachable: List<String> = emptyList(),
+    /** Latest `computer.subtask` per CHILD run id (the chat line's key; never the tool input's run_id, which is the parent). */
+    val subtasks: Map<String, ComputerSubtask> = emptyMap(),
 ) {
+    fun agent(runId: String): ComputerAgent? = agents.firstOrNull { it.runId == runId }
     val active: List<ComputerAgent> get() = agents.filter { it.isActive }
     val ended: List<ComputerAgent> get() = agents.filter { !it.isActive }
     val needsYouCount: Int get() = counts.needsYou
@@ -516,7 +524,11 @@ class ComputerAgentsStore(
                 }
             }
             is ComputerAgentEvent.BreakerChanged -> state = state.copy(breaker = e.breaker)
-            is ComputerAgentEvent.Subtask -> Unit // The chat line reads these from [ComputerAgentsClient.events] (step A3).
+            is ComputerAgentEvent.Subtask -> e.runId?.let { id ->
+                val before = state.subtasks[id]
+                // Later phases may omit the goal; keep what an earlier one said.
+                state = state.copy(subtasks = state.subtasks + (id to ComputerSubtask(e.phase, id, e.parentRunId ?: before?.parentRunId, e.goal ?: before?.goal, e.message ?: before?.message)))
+            }
         }
     }
 
