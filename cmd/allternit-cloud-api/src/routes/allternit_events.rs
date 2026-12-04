@@ -96,6 +96,9 @@ impl EventType {
 const BOT: (&str, &str) = ("bot_id", "Only events for this bot (agent id).");
 const THREAD: (&str, &str) = ("thread_id", "Only events in this thread.");
 
+const COMPUTER: (&str, &str) = ("computer_id", "Only events for this computer.");
+const STATUS: (&str, &str) = ("status", "Only events with this status.");
+
 const P_BOT: (&str, &str) = ("bot_id", "The bot (agent) the event belongs to.");
 const P_THREAD: (&str, &str) = ("thread_id", "The thread, when there is one.");
 
@@ -421,6 +424,28 @@ pub static REGISTRY: &[EventType] = &[
         payload: &[("computer_id", "The computer."), ("conflict", "The ConflictInfo: original_item_id, base_rev, current_rev, conflict_item, conflict_name.")],
         runtime_aliases: &["files.conflict"],
     },
+    EventType {
+        name: "task.updated",
+        title: "Background task updates",
+        description: "A background tool call (an MCP task) changed state: it needs input, resumed, finished, failed or was cancelled. Progress ticks while it keeps working are not events.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[STATUS],
+        payload: &[("task_id", "The task id (taskId in tasks/get)."), ("tool", "The tool the task runs."), ("status", "working, input_required, completed, failed or cancelled."), ("client", "The connected app the call came from."), ("error", "Why it failed, when it failed.")],
+        runtime_aliases: &[],
+    },
+    EventType {
+        name: "computer.status.changed",
+        title: "Computer status changes",
+        description: "A cloud computer started running or stopped (stopped by you, by a plan or credit limit, by the provider, or removed).",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[COMPUTER, STATUS],
+        payload: &[("computer_id", "The computer."), ("status", "running or stopped."), ("reason", "Why it stopped (user_stopped, credits_exhausted, provider_stopped, deleted ...); absent when it started.")],
+        runtime_aliases: &[],
+    },
 ];
 
 /// Event types a Platform API webhook can subscribe to: the 051 list, the P3
@@ -521,6 +546,46 @@ pub async fn emit_user_event(
     .await?;
     tx.commit().await?;
     Ok(Some(id))
+}
+
+/// `task.updated` data. `owner_id` is `mcp_tasks.owner_id` (`user|client|target`);
+/// returns the user it belongs to and the payload.
+pub fn task_updated_data(owner_id: &str, task_id: &str, tool: &str, status: &str, error: Option<&str>) -> (String, Value) {
+    let mut parts = owner_id.splitn(3, '|');
+    let user = parts.next().unwrap_or_default().to_string();
+    let client = parts.next().unwrap_or_default();
+    let mut data = json!({ "task_id": task_id, "tool": tool, "status": status, "client": client });
+    if let Some(e) = error {
+        data["error"] = json!(e);
+    }
+    (user, data)
+}
+
+/// Put a task state change on the backbone. `stamp` (the row's update time)
+/// keeps one change to one event, even when the call is repeated. A failure is
+/// logged, never returned: the task already moved.
+pub async fn emit_task_updated(db: &PgPool, owner_id: &str, task_id: &str, tool: &str, status: &str, error: Option<&str>, stamp: i64) {
+    let (user, data) = task_updated_data(owner_id, task_id, tool, status, error);
+    if user.is_empty() {
+        return;
+    }
+    let source_id = format!("{task_id}:{status}:{stamp}");
+    if let Err(e) = emit_user_event(db, &user, "task.updated", &data, None, "mcp-task", Some(&source_id)).await {
+        tracing::warn!("task.updated event: {e}");
+    }
+}
+
+/// Put a cloud computer's status change on the backbone. `change_id` is the
+/// usage session id plus the direction, so one change is one event. A failure
+/// is logged, never returned.
+pub async fn emit_computer_status(db: &PgPool, user_id: &str, computer_id: &str, status: &str, reason: Option<&str>, change_id: &str) {
+    let mut data = json!({ "computer_id": computer_id, "status": status });
+    if let Some(r) = reason {
+        data["reason"] = json!(r);
+    }
+    if let Err(e) = emit_user_event(db, user_id, "computer.status.changed", &data, None, "computer-status", Some(change_id)).await {
+        tracing::warn!("computer.status.changed event: {e}");
+    }
 }
 
 /// The servers that offer an event, as `GET /api/v1/events/catalog` names them:
@@ -631,5 +696,46 @@ mod tests {
         assert_eq!(expired["servers"], json!(["platform"]));
         let msg = events.iter().find(|e| e["name"] == "message.received").unwrap();
         assert_eq!(msg["servers"], json!(["agents", "bot", "platform"]));
+    }
+
+    #[test]
+    fn registry_lists_task_updated_and_computer_status_changed() {
+        let agents: Vec<_> = mcp_list(Audience::Agents).into_iter().map(|e| e.name).collect();
+        assert!(agents.contains(&"task.updated") && agents.contains(&"computer.status.changed"));
+        let c = catalog();
+        let names: Vec<_> = c["events"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"task.updated") && names.contains(&"computer.status.changed"));
+    }
+
+    #[test]
+    fn task_updated_payload_names_task_status_and_owner() {
+        let (user, data) = task_updated_data("user_a|claude|agents", "t1", "run_code", "failed", Some("boom"));
+        assert_eq!(user, "user_a");
+        assert_eq!(data, json!({ "task_id": "t1", "tool": "run_code", "status": "failed", "client": "claude", "error": "boom" }));
+    }
+
+    #[tokio::test]
+    async fn a_task_state_change_emits_one_event_and_a_repeat_adds_none() {
+        let db = crate::routes::test_support::test_pool().await;
+        crate::routes::test_support::events_backbone_schema(&db).await;
+        emit_task_updated(&db, "user_a|claude|agents", "t1", "run_code", "completed", None, 100).await;
+        emit_task_updated(&db, "user_a|claude|agents", "t1", "run_code", "completed", None, 100).await;
+        let rows: Vec<(String, Value)> = sqlx::query_as("SELECT type, data FROM platform_events WHERE subject = 'user' AND user_id = 'user_a'").fetch_all(&db).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "task.updated");
+        assert_eq!(rows[0].1["task_id"], "t1");
+        assert_eq!(rows[0].1["status"], "completed");
+    }
+
+    #[tokio::test]
+    async fn a_computer_status_change_emits_one_event_with_the_reason() {
+        let db = crate::routes::test_support::test_pool().await;
+        crate::routes::test_support::events_backbone_schema(&db).await;
+        emit_computer_status(&db, "user_a", "pi_1", "stopped", Some("credits_exhausted"), "pus_1:stopped").await;
+        emit_computer_status(&db, "user_a", "pi_1", "stopped", Some("credits_exhausted"), "pus_1:stopped").await;
+        let rows: Vec<(String, Value)> = sqlx::query_as("SELECT type, data FROM platform_events WHERE subject = 'user' AND user_id = 'user_a'").fetch_all(&db).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "computer.status.changed");
+        assert_eq!(rows[0].1, json!({ "computer_id": "pi_1", "status": "stopped", "reason": "credits_exhausted" }));
     }
 }
