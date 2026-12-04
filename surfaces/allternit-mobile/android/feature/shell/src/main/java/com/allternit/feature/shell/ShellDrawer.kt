@@ -121,6 +121,8 @@ internal fun ShellDrawer(
      * cannot be reached from here without a cycle the other way. Non-null in Bots mode replaces Recents.
      */
     botsRail: (LazyListScope.() -> Unit)? = null,
+    /** The Bots rail's one mounted bottom row (Group chats), above the footer; drawn only with [botsRail]. */
+    botsBottom: (@Composable () -> Unit)? = null,
     /** The "+" on the BOTS label: create a bot. */
     onCreateBot: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -303,8 +305,10 @@ internal fun ShellDrawer(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, c.bgPrimary))),
             )
             }
-            // Mounted bottom: More (opens ACI) on Home and Code, then the footer. No divider.
+            // Mounted bottom: More (opens ACI) on Home and Code, Group chats on the Bots rail, then the footer. No divider.
             if (mode == ShellMode.Home || mode == ShellMode.Code) MoreRow(onClick = onMore)
+            // Bots rail: Group chats is the one bottom row (A4), same mounting as More.
+            if (rail != null) botsBottom?.invoke()
             DrawerFooter(
                 mode = mode,
                 account = account,
@@ -419,7 +423,7 @@ private fun DrawerHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // ShellWordmark: A://TERNIT on Home; Bots and ACI show their word alone (Eoj 2026-11-24).
+        // ShellWordmark: A://TERNIT on Home; ACI shows its word alone (Eoj 2026-11-24); the Bots rail shows A://BOTS.
         Box(
             modifier = Modifier.padding(start = 8.dp).weight(1f).heightIn(min = 44.dp).testTag("shellWordmark${mode.raw}"),
             contentAlignment = Alignment.CenterStart,
@@ -427,6 +431,11 @@ private fun DrawerHeader(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 when {
                     mode == ShellMode.Code -> GizziCodeWordmark(height = 15.dp)
+                    // The Bots rail: pixel A:// mark + BOTS, matching the A://BOTS row that opens it (Shell IA 12-04).
+                    mode == ShellMode.Bots -> {
+                        com.allternit.core.design.AProtocolMark(height = 16.dp)
+                        PixelWordmark(height = 16.dp, suffix = "BOTS", wordOnly = true)
+                    }
                     mode.wordmarkSuffix.isNotEmpty() -> PixelWordmark(height = 16.dp, suffix = mode.wordmarkSuffix, wordOnly = true)
                     else -> PixelWordmark(height = 16.dp)
                 }
