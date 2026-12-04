@@ -439,7 +439,7 @@ export class AaiHost {
 const VENDOR_NAMES: Record<string, string> = {
   grok: "Grok", xai: "Grok", openai: "ChatGPT", chatgpt: "ChatGPT", anthropic: "Claude", claude: "Claude",
   kimi: "Kimi", moonshot: "Kimi", google: "Gemini", gemini: "Gemini", copilot: "Copilot", microsoft: "Copilot", github: "Copilot",
-  abacusai: "Abacus.AI", "abacus-ai": "Abacus.AI", "gemini-spark": "Gemini Spark", "claude-duet": "Claude Duet",
+  abacusai: "Abacus.AI", "abacus-ai": "Abacus.AI", "gemini-spark": "Gemini Spark", "claude-duet": "Claude Duet", meta: "Muse", "meta-muse": "Muse",
 };
 const vendorName = (v: string) => VENDOR_NAMES[v.toLowerCase()] ?? (v ? v[0].toUpperCase() + v.slice(1) : "vendor");
 
@@ -448,6 +448,7 @@ export { botExecutionBindingSchema };
 /**
  * Registration point for vendor adapters. Next waves add here (each a `host.register({ provider, pacing, fixtures })`):
  * grok-bot, claude, chatgpt-dots, muse, openclaw.
+ * meta-muse-web (Muse web lane, 12-04) registers through adapters/meta-muse-web/aai.ts like the rest: no code here beyond its name above.
  */
 /**
  * Vendor adapters register themselves: any `adapters/<id>/aai.js` (or `aai.ts`) that exports
