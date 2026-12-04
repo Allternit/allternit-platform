@@ -15,9 +15,6 @@
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
-use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 /// Safety mode: disabled, audit-only (log but allow), or enforce (default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,114 +249,15 @@ pub fn extract_urls(text: &str) -> Vec<String> {
         .collect()
 }
 
-// ─── Circuit-breaker / rate-limit state ─────────────────────────────────────
-
-#[derive(Debug, Default)]
-struct WindowState {
-    actions: Vec<Instant>,
-    consecutive_errors: u32,
-    cooldown_until: Option<Instant>,
-}
-
-/// In-memory rate limiter keyed by organization/user id.
-pub struct CircuitBreaker {
-    max_per_minute: u32,
-    max_per_hour: u32,
-    cooldown_after_burst_ms: u64,
-    cooldown_after_errors_ms: u64,
-    consecutive_error_threshold: u32,
-    state: Mutex<HashMap<String, WindowState>>,
-}
-
-impl CircuitBreaker {
-    pub fn from_env() -> Self {
-        Self {
-            max_per_minute: env_u32("ALLTERNIT_ACI_MAX_ACTIONS_PER_MINUTE", 30),
-            max_per_hour: env_u32("ALLTERNIT_ACI_MAX_ACTIONS_PER_HOUR", 300),
-            cooldown_after_burst_ms: env_u64("ALLTERNIT_ACI_BURST_COOLDOWN_MS", 5000),
-            cooldown_after_errors_ms: env_u64("ALLTERNIT_ACI_ERROR_COOLDOWN_MS", 10000),
-            consecutive_error_threshold: env_u32("ALLTERNIT_ACI_ERROR_THRESHOLD", 5),
-            state: Mutex::new(HashMap::new()),
-        }
-    }
-
-    pub fn check(&self, key: &str) -> Result<(), String> {
-        let mut store = self.state.lock().unwrap();
-        let entry = store.entry(key.to_string()).or_default();
-        let now = Instant::now();
-
-        // Prune old actions.
-        let one_minute_ago = now - Duration::from_secs(60);
-        let one_hour_ago = now - Duration::from_secs(3600);
-        entry.actions.retain(|t| *t > one_hour_ago);
-
-        // Check cooldown.
-        if let Some(until) = entry.cooldown_until {
-            if now < until {
-                let wait = (until - now).as_secs();
-                return Err(format!("rate limited: cooldown for {} more seconds", wait));
-            }
-            entry.cooldown_until = None;
-        }
-
-        // Enforce limits.
-        let last_minute = entry.actions.iter().filter(|t| **t > one_minute_ago).count();
-        if last_minute >= self.max_per_minute as usize {
-            entry.cooldown_until = Some(now + Duration::from_millis(self.cooldown_after_burst_ms));
-            return Err(format!(
-                "rate limit exceeded: {} actions per minute",
-                self.max_per_minute
-            ));
-        }
-        let last_hour = entry.actions.len();
-        if last_hour >= self.max_per_hour as usize {
-            return Err(format!(
-                "rate limit exceeded: {} actions per hour",
-                self.max_per_hour
-            ));
-        }
-
-        entry.actions.push(now);
-        Ok(())
-    }
-
-    pub fn record_error(&self, key: &str) {
-        let mut store = self.state.lock().unwrap();
-        let entry = store.entry(key.to_string()).or_default();
-        entry.consecutive_errors += 1;
-        if entry.consecutive_errors >= self.consecutive_error_threshold {
-            entry.cooldown_until =
-                Some(Instant::now() + Duration::from_millis(self.cooldown_after_errors_ms));
-            entry.consecutive_errors = 0;
-        }
-    }
-
-    pub fn record_success(&self, key: &str) {
-        let mut store = self.state.lock().unwrap();
-        if let Some(entry) = store.get_mut(key) {
-            entry.consecutive_errors = 0;
-        }
-    }
-}
-
-fn env_u32(name: &str, default: u32) -> u32 {
-    std::env::var(name)
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(default)
-}
-
-fn env_u64(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(default)
-}
+// ─── Run-start rate limit ───────────────────────────────────────────────────
+//
+// The run-start limit (30 a minute, 300 an hour, burst and error cooldowns,
+// env `ALLTERNIT_ACI_*`) lives in the one breaker:
+// `computer_breaker::StartLimiter`.
 
 // ─── Global enforcer ────────────────────────────────────────────────────────
 
 pub(crate) static HOST_POLICY: Lazy<HostPolicy> = Lazy::new(HostPolicy::from_env);
-static BREAKER: Lazy<CircuitBreaker> = Lazy::new(CircuitBreaker::from_env);
 
 /// Evaluate an ACI run request against the backend safety policy.
 ///
@@ -396,7 +294,7 @@ pub fn evaluate_request(goal: &str, actor_key: &str) -> SafetyDecision {
     }
 
     // Rate limit check.
-    if let Err(reason) = BREAKER.check(actor_key) {
+    if let Err(reason) = crate::computer_breaker::check_run_start(actor_key) {
         if mode == SafetyMode::Enforce {
             return SafetyDecision {
                 allowed: false,
@@ -436,14 +334,6 @@ pub fn evaluate_request(goal: &str, actor_key: &str) -> SafetyDecision {
         handoff_required: false,
         sensitive_actions: Vec::new(),
     }
-}
-
-pub fn record_aci_error(actor_key: &str) {
-    BREAKER.record_error(actor_key);
-}
-
-pub fn record_aci_success(actor_key: &str) {
-    BREAKER.record_success(actor_key);
 }
 
 // ─── Confirmation taxonomy (product-scoped, all entry routes) ───────────────
@@ -747,22 +637,6 @@ mod tests {
         assert!(policy.allows("https://app.safe.com/bar"));
         assert!(!policy.allows("https://evil.com"));
         assert!(!policy.allows("https://other.com"));
-    }
-
-    #[test]
-    fn test_circuit_breaker_limits() {
-        let breaker = CircuitBreaker {
-            max_per_minute: 2,
-            max_per_hour: 10,
-            cooldown_after_burst_ms: 10,
-            cooldown_after_errors_ms: 10,
-            consecutive_error_threshold: 2,
-            state: Mutex::new(HashMap::new()),
-        };
-        let key = "org:user";
-        assert!(breaker.check(key).is_ok());
-        assert!(breaker.check(key).is_ok());
-        assert!(breaker.check(key).is_err());
     }
 
     #[test]
