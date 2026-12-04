@@ -7,7 +7,7 @@
   --tint: rgba(255,255,255,.7); --rule: rgba(60,50,110,.12); --ok: #1a7f37; --err: #cf222e;
   --sk-user-bg: #e6e4f0; --sk-user-fg: #1c1b22; --sk-line: rgba(60,50,110,.12); --sk-quiet: #8d8a9a; --sk-card: #ebe9f1;
   font-family: -apple-system, "SF Pro Text", "Inter", BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 21px;
-  background: linear-gradient(180deg, #ebe4fc 0%, #f6f3fd 38%, #ffffff 100%); color: var(--fg); border-radius: 22px; border: 1px solid var(--sk-line); padding: 12px 14px; gap: 8px;
+  background: linear-gradient(180deg, #e2d8fb 0%, #f1ecfd 40%, #ffffff 100%); color: var(--fg); border-radius: 22px; border: 1px solid var(--sk-line); padding: 12px 14px; gap: 8px;
 }
 :host([data-theme="dark"]) .card[data-vendor="abacusai-bot"] {
   --bg: #17151f; --fg: #f1eff7; --mu: #a29fb2; --ac: #9a82ff; --ac2: #9a82ff; --fill: #8b6cf6; --tint: rgba(255,255,255,.07); --rule: rgba(255,255,255,.1);
@@ -16,7 +16,7 @@
 [data-vendor="abacusai-bot"] .rc-header { flex-direction: column; align-items: center; justify-content: center; position: relative; padding: 0 0 4px; min-height: 36px; gap: 2px; }
 [data-vendor="abacusai-bot"] .rc-header::before { content: "\2630"; position: absolute; left: 0; top: 0; width: 34px; height: 34px; border-radius: 50%; background: var(--tint); box-shadow: 0 1px 4px rgba(60,50,110,.12); display: flex; align-items: center; justify-content: center; font-size: 15px; color: var(--mu); }
 [data-vendor="abacusai-bot"] .rc-who { flex: none; gap: 6px; justify-content: center; }
-[data-vendor="abacusai-bot"] .rc-mark { width: 20px; height: 20px; border-radius: 50%; overflow: hidden; background: var(--tint); }
+[data-vendor="abacusai-bot"] .rc-mark { width: 22px; height: 22px; border-radius: 50%; overflow: hidden; background: #2a2540; }
 [data-vendor="abacusai-bot"] .rc-mark img { width: 100%; height: 100%; object-fit: cover; }
 [data-vendor="abacusai-bot"] .rc-name { font-size: 14px; font-weight: 500; }
 [data-vendor="abacusai-bot"] .rc-name::after { content: " \2303"; font-size: 11px; color: var(--mu); }

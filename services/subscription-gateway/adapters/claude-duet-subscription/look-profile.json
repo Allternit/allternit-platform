@@ -13,7 +13,14 @@
     "surfaceDark": "#262624",
     "textDark": "#faf9f5",
     "accentDark": "#d97757",
-    "borderDark": "rgba(250,249,245,.12)"
+    "borderDark": "rgba(250,249,245,.12)",
+    "userBubble": "#f7bca8",
+    "botBubble": "#e9e7e4",
+    "userBubbleDark": "#8f4a35",
+    "botBubbleDark": "#30302e",
+    "composerFill": "#ffffff",
+    "sendButton": "#141413",
+    "sendButtonDark": "#faf9f5"
   },
   "threadHeader": "bot_name_with_status",
   "activityView": "inline_working_indicator",
@@ -42,6 +49,21 @@
   "skin": "claude-duet",
   "sources": [
     "Real: 4 App Store shots refs/claude-duet + Claude.app tokens. Dark inferred from Claude.app dark tokens. 12-04: squiggle session separator per the owner.",
-    "Claude Duet skin. SOURCE (real): 4 App Store shots refs/claude-duet/appstore-1..4 (iOS, light): cream page #f9f8f5, peach user bubble (sampled ~#f7bca8), grey bot bubble ~#e9e7e4 radius ~20px, composer pill (white, \"+\", mic, black round waveform button), approval card white with soft shadow + pill \"Not now\" (outline) / \"Order\" (black), centered round clay-mark avatar + round menu button at left. Tokens (real, Claude.app): refs/claude-duet/tokens.md - clay #d97757, ink #141413, cream #faf9f5, dark #262624/#faf9f5. INFERRED: dark mode = Claude.app dark tokens (no Duet dark shot). Font: Anthropic Sans is proprietary and not bundled; system sans used. GAPS: approval labels stay Approve/Deny (adapter words, real says Not now/Order); channel chips (\"Milk suppliers\") and quick-reply chips have no runtime data; 3-tab bar (Chat/Tasks/Make) is not in the card (view switch is a different thing). Mark is drawn approximately."
-  ]
+    "Claude Duet skin. SOURCE (real): 4 App Store shots refs/claude-duet/appstore-1..4 (iOS, light): cream page #f9f8f5, peach user bubble (sampled ~#f7bca8), grey bot bubble ~#e9e7e4 radius ~20px, composer pill (white, \"+\", mic, black round waveform button), approval card white with soft shadow + pill \"Not now\" (outline) / \"Order\" (black), centered round clay-mark avatar + round menu button at left. Tokens (real, Claude.app): refs/claude-duet/tokens.md - clay #d97757, ink #141413, cream #faf9f5, dark #262624/#faf9f5. INFERRED: dark mode = Claude.app dark tokens (no Duet dark shot). Font: Anthropic Sans is proprietary and not bundled; system sans used. GAPS: approval labels stay Approve/Deny (adapter words, real says Not now/Order); channel chips (\"Milk suppliers\") and quick-reply chips have no runtime data; 3-tab bar (Chat/Tasks/Make) is not in the card (view switch is a different thing). Mark is drawn approximately.",
+    "12-04 hand tune (step 5): light tokens, bubble colours (peach ~#f7bca8 sampled, grey ~#e9e7e4), black round waveform send button and clay-mark avatar read from the 4 App Store shots. Dark stays Claude.app dark tokens (no dark shot). Anthropic Sans/Serif are proprietary: system stand-ins (store headline is a serif). Avatar mark drawn approximately, no vendor file used."
+  ],
+  "typographyHints": {
+    "sans": "system-ui, -apple-system, sans-serif",
+    "display": "Georgia, 'Times New Roman', serif"
+  },
+  "inferred": {
+    "surfaceDark": true,
+    "textDark": true,
+    "accentDark": true,
+    "borderDark": true,
+    "userBubbleDark": true,
+    "botBubbleDark": true,
+    "sendButtonDark": true,
+    "typographyHints": true
+  }
 }
