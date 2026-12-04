@@ -181,6 +181,12 @@ private fun agoText(iso: String?): String? {
     return android.text.format.DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()
 }
 
+/** "invoice.paid" -> "Invoice paid" (web fallbackEventTitle, iOS McpWatchStrip.eventTitle). */
+internal fun eventTitle(name: String): String {
+    val words = name.replace(Regex("[._]+"), " ").trim()
+    return if (words.isEmpty()) name else words.replaceFirstChar { it.uppercase() }
+}
+
 private data class PausedWatch(val key: String, val server: String, val event: String, val eventCount: Int)
 
 private val pausedStore = androidx.compose.runtime.mutableStateMapOf<String, List<PausedWatch>>()
@@ -266,7 +272,7 @@ private fun WatchingRow(sessionId: String, w: WatchRow, onChanged: () -> Unit, o
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(painterResource(icon), null, tint = c.textSecondary, modifier = Modifier.size(20.dp).mcpPop(tick))
             Column(Modifier.weight(1f)) {
-                Text(w.event.ifBlank { w.server }, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(eventTitle(w.event).ifBlank { w.server }, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(label, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (w.truncated) MissedLine()
                 if (w.mode == "webhook") {
@@ -323,7 +329,7 @@ internal fun StoredWatchRow(w: WatchRow, canResume: Boolean, onResume: () -> Uni
         Box(Modifier.size(8.dp).clip(CircleShape).background(c.textSecondary.copy(alpha = 0.5f)))
         Icon(painterResource(DesignR.drawable.ph_eye), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
-            Text("${if (isPaused) "Paused" else "Stopped"}: ${w.event.ifBlank { w.server }}", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${if (isPaused) "Paused" else "Stopped"}: ${eventTitle(w.event).ifBlank { w.server }}", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${w.server} · $count event${if (count == 1) "" else "s"}", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(reason, color = if (budget) limitWarnColor() else c.textSecondary, fontSize = 12.sp, maxLines = if (budget) 3 else 2, overflow = TextOverflow.Ellipsis)
             wl.err?.let { Text(it, color = limitWarnColor(), fontSize = 12.sp) }
@@ -360,8 +366,8 @@ private fun PausedRow(sessionId: String, p: PausedWatch, all: List<PausedWatch>,
     ) {
         Icon(painterResource(DesignR.drawable.ph_pause_fill), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
-            Text("Watching ${p.event}", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (failed) "Couldn't resume this watch. Try again." else "${p.server} · Paused · ${p.eventCount} events", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Watching ${eventTitle(p.event)}", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (failed) "Couldn't resume this watch. Try again." else "${p.server} · Paused · ${p.eventCount} event${if (p.eventCount == 1) "" else "s"}", color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         WatchAction("Resume", DesignR.drawable.ph_play_fill, !busy) {
             scope.launch {

@@ -108,10 +108,11 @@ internal fun EventNotifyPrefs.withMode(key: String, mode: EventMode) = copy(item
 /** `<connectorId>:<event>` keys that are not one of the fixed rows, shown as their own rows. */
 internal fun EventNotifyPrefs.appKeys(): List<String> = items.map { it.key }.filter { it.contains(':') && EVENT_ROWS.none { r -> r.key == it } }
 
-/** `<connectorId>:<event>` as a row: the event name, with the app id as its description. */
+/** `<connectorId>:<event>` as a row: the event title ("Invoice paid"), with the app name ("From Stripe.") as its description. */
 internal fun appEventRow(key: String): Pair<String, String> {
     val i = key.indexOf(':')
-    return key.substring(i + 1) to "From ${key.substring(0, i)}."
+    val title = key.substring(i + 1).replace(Regex("[._]+"), " ").trim().replaceFirstChar { it.uppercase() }
+    return title to "From ${key.substring(0, i).replaceFirstChar { it.uppercase() }}."
 }
 
 @Composable

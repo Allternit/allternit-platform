@@ -44,7 +44,7 @@ class EventNotifyPrefsTest {
     fun appRowsExcludeTheFixedKeysAndNameTheApp() {
         val p = EventNotifyPrefs(listOf(EventNotifyItem("app_event", EventMode.Mute), EventNotifyItem("stripe:invoice.paid", EventMode.Push)), 3600)
         assertEquals(listOf("stripe:invoice.paid"), p.appKeys())
-        assertEquals("invoice.paid" to "From stripe.", appEventRow("stripe:invoice.paid"))
+        assertEquals("Invoice paid" to "From Stripe.", appEventRow("stripe:invoice.paid"))
         assertEquals("1 hour", windowLabel(3600))
         assertEquals("10 minutes", windowLabel(600))
     }
