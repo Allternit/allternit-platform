@@ -71,7 +71,9 @@ struct AllternitApp: App {
         WindowGroup {
             Group {
                 #if DEBUG
-                if RuntimeCardGallery.isEnabled {
+                if let name = McpWatchFixtureRender.outputName {
+                    Color.white.task { McpWatchFixtureRender.renderAndExit(name) }
+                } else if RuntimeCardGallery.isEnabled {
                     // -RuntimeCardFixture / -TasksFixture: vendor cards without a signed-in session.
                     RuntimeCardGalleryView()
                 } else if CalmGallery.isEnabled {
