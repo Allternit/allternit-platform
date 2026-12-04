@@ -255,6 +255,7 @@ object PlayPurchases {
         if (busyProductId != null) return
         if (!isSignedIn()) { notice = StorePurchaseNotice.SignedOut; return }
         if (products[item.productId] == null) { notice = StorePurchaseNotice.StoreUnavailable; return }
+        com.allternit.core.api.ActivityClient.id(item.productId)?.let { com.allternit.core.api.ActivityClient.track("checkout.started", "plan_id" to it) }
         busyProductId = item.productId
         notice = null
         retryItem = null

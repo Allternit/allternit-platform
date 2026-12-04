@@ -72,6 +72,9 @@ class MainActivity : ComponentActivity() {
     /** Debug launch extras for the workspace (iOS `-open-tab`, `-sidebar`, …); default in release. */
     private var shellLaunch by mutableStateOf(ShellLaunch())
 
+    /** A gift-email link read before sign-in finished: (`template` or `connect`, ids). Sent as deeplink.opened once signed in. */
+    private var pendingDeeplink by mutableStateOf<Pair<String, String>?>(null)
+
     /** A Settings section a setup checklist fix asked for, opened once the workspace is up. */
     private var openSettingsOnStart by mutableStateOf(false)
 
@@ -103,6 +106,8 @@ class MainActivity : ComponentActivity() {
         com.allternit.feature.push.AllternitPush.start(applicationContext)
         // Sign-out clears the person's Files key material, Files drive and voice keys (iOS clearsPersonData).
         com.allternit.feature.settings.SettingsPersonData.start(applicationContext)
+        // Product activity: flush the queue while the leaving account's token still works, then clear it.
+        AllternitAuth.addSignOutHook { com.allternit.core.api.ActivityClient.detach() }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
@@ -112,6 +117,23 @@ class MainActivity : ComponentActivity() {
             // again after each sign-in. Nothing is bought here.
             LaunchedEffect(state is AuthState.SignedIn) {
                 if (state is AuthState.SignedIn) com.allternit.feature.billing.PlayPurchases.start(applicationContext)
+            }
+            // Product activity (signed in only): start collecting after sign-in; "signed_in" when this process saw the sign-in happen.
+            var sawSignedOut by remember { mutableStateOf(false) }
+            LaunchedEffect(state) { if (state is AuthState.SignedOut) sawSignedOut = true }
+            LaunchedEffect(state is AuthState.SignedIn) {
+                if (state is AuthState.SignedIn) {
+                    val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+                    com.allternit.core.api.ActivityClient.attach(application, ShellApi.okHttp, com.allternit.core.api.ApiConfig().cloudBaseUrl, version)
+                    if (sawSignedOut) { sawSignedOut = false; com.allternit.core.api.ActivityClient.track("signed_in") }
+                }
+            }
+            LaunchedEffect(state is AuthState.SignedIn, pendingDeeplink) {
+                val link = pendingDeeplink
+                if (state is AuthState.SignedIn && link != null) {
+                    pendingDeeplink = null
+                    com.allternit.core.api.ActivityClient.track("deeplink.opened", "link" to link.first, "target_id" to link.second)
+                }
             }
             val firstRun = remember { FirstRunStore(applicationContext) }
             LaunchedEffect(firstRun) { firstRun.load() }
@@ -205,6 +227,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun readSystemLink(intent: Intent) {
         val uri = intent.data ?: return
+        if (readGiftLink(intent, uri)) return
         if (intent.action != Intent.ACTION_VIEW || uri.scheme != com.allternit.feature.system.SystemLinks.SCHEME) return
         val segments = listOfNotNull(uri.host) + uri.pathSegments
         // Island bar (lane 36): allternit://bar?app=&tool=&v.<key>= opens the translucent bar over the app.
@@ -230,6 +253,32 @@ class MainActivity : ComponentActivity() {
             else -> ShellLaunch(mode = ShellMode.Home, nonce = nonce)
         }
         intent.data = null
+    }
+
+    /**
+     * Gift-email app links (CONTRACT section 5): `https://ai.allternit.com/?allternit_template=<ids>` opens the bot
+     * templates (the first known id is picked, an unknown id leaves the gallery open) and
+     * `?allternit_connect=<id>` opens Apps & Extensions. Signed out, the sign-in screen shows first and the link
+     * is applied once the workspace is up (the launch is held in [shellLaunch]). Each open sends `deeplink.opened`.
+     */
+    private fun readGiftLink(intent: Intent, uri: android.net.Uri): Boolean {
+        if (intent.action != Intent.ACTION_VIEW || uri.scheme != "https" || uri.host != "ai.allternit.com") return false
+        val template = uri.getQueryParameter("allternit_template")
+        val connect = uri.getQueryParameter("allternit_connect")
+        if (template == null && connect == null) return false
+        val ok = Regex("^[a-z0-9._:-]{1,64}$")
+        val nonce = System.nanoTime()
+        if (template != null) {
+            val ids = template.lowercase().split(',').map { it.trim() }.filter { ok.matches(it) }.take(8)
+            shellLaunch = ShellLaunch(mode = ShellMode.Bots, templateIds = ids, nonce = nonce)
+            pendingDeeplink = "template" to (ids.firstOrNull() ?: "unknown")
+        } else {
+            val id = connect.orEmpty().lowercase().takeIf { ok.matches(it) } ?: "unknown"
+            shellLaunch = ShellLaunch(tab = "connectors", nonce = nonce)
+            pendingDeeplink = "connect" to id
+        }
+        intent.data = null
+        return true
     }
 
     /**

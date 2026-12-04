@@ -119,6 +119,7 @@ internal class ModelStore(context: Context) {
         }
 
     fun select(id: String?) {
+        if (id != null && id != selectedId) com.allternit.core.api.ActivityClient.id(id.substringAfter('/'))?.let { com.allternit.core.api.ActivityClient.track("model.switched", "model_id" to it) }
         selectedId = id
         prefs.edit().putString(KEY_SELECTED, id).apply()
     }

@@ -399,7 +399,7 @@ internal class BotPauseModel(private val backend: ChatBackend) {
 enum class RosterLayout(val raw: String, val label: String) { List("list", "List"), Grid("grid", "Grid"), Deck("deck", "Deck") }
 
 /** Where the shell asks Bots mode to go on open (iOS BotModeStore.pendingOpenBotId / pendingRoute). */
-class BotsLaunch(val openBotId: String? = null, val route: BotRoute? = null, val projectId: String? = null, val openMain: Boolean = false, val openSessionId: String? = null, val resetRoot: Boolean = false, val createBot: Boolean = false)
+class BotsLaunch(val openBotId: String? = null, val route: BotRoute? = null, val projectId: String? = null, val openMain: Boolean = false, val openSessionId: String? = null, val resetRoot: Boolean = false, val createBot: Boolean = false, val templateIds: List<String>? = null)
 
 /**
  * Bots mode root (iOS BotsModeRootView): header "Bots" with search and the options sheet, the
@@ -419,10 +419,13 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     var projectsOpen by remember { mutableStateOf(false) }
     // The drawer rail's "+" (and New pill > Create bot) asks the launchpad to open its new-bot sheet.
     var createBotTick by remember { mutableStateOf(0) }
+    // A gift-email link opens the template sheet (launch.templateIds, picked first known id).
+    var templateTick by remember { mutableStateOf(0) }
 
     LaunchedEffect(launch) {
         if (launch.resetRoot || launch.createBot) nav.reset()
         if (launch.createBot) createBotTick++
+        if (launch.templateIds != null) { nav.reset(); templateTick++ }
         launch.openBotId?.let { nav.reset(BotRoute.Chat(it, launch.openSessionId)) }
         launch.route?.let { nav.reset(it) }
         // allternit://call/main (iOS .callMain): the main bot's chat, or the bots list when there is none.
@@ -502,7 +505,7 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
                 actionTitle = "Sign in", onAction = host.openSignIn,
             ) { Icon(painterResource(com.allternit.core.design.R.drawable.ph_house), null, tint = c.accentPrimary, modifier = Modifier.size(28.dp)) }
         } else {
-            BotLaunchpad(host, store, nav, query, Modifier.weight(1f), createBotTick)
+            BotLaunchpad(host, store, nav, query, Modifier.weight(1f), createBotTick, templateTick, launch.templateIds.orEmpty())
         }
     }
 
@@ -575,7 +578,7 @@ private fun BotsOptionsSheet(
  * coordinates.
  */
 @Composable
-private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator, query: String, modifier: Modifier, createBotTick: Int = 0) {
+private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator, query: String, modifier: Modifier, createBotTick: Int = 0, templateTick: Int = 0, templateIds: List<String> = emptyList()) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var selectedBotId by remember { mutableStateOf<String?>(null) }
@@ -618,6 +621,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
 
     val bots = store.bots
     LaunchedEffect(createBotTick) { if (createBotTick > 0) { newBotPicker = bots.isEmpty(); newBotOpen = true } }
+    LaunchedEffect(templateTick) { if (templateTick > 0) templatesOpen = true }
     val mainBot = bots.firstOrNull { it.isMainBot }
     val mainName = mainBot?.displayName ?: "Gizzi"
     // 68: with no main-bot record after a good load, the 65 setup opens once on its own (Desktop BotModeRail.tsx:150-153).
@@ -910,7 +914,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         scope.launch { store.refreshAll() }
         (main ?: first)?.let { nav.open(BotRoute.Chat(it, null)) }
     }
-    if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }) { t -> templatesOpen = false; createFromTemplate(t) }
+    if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }, preselectIds = templateIds) { t -> templatesOpen = false; createFromTemplate(t) }
     accountPage?.let { b ->
         LibrarySheet(title = b.title, testTag = "botsAccountPage", onDismiss = { accountPage = null }, trailing = LibrarySheetAction("Done", bold = true) { accountPage = null }) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

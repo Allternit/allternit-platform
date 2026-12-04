@@ -322,7 +322,10 @@ object BotsApi {
         get("agents/${esc(id)}", "load this bot") { j -> BotRecord(j.obj?.child("agent") ?: j.obj ?: JsonObject(emptyMap())) }
 
     /** `POST agents`; a runtime that rejects the full body gets the minimal fields (iOS MeetAgentsAPI.create). */
-    suspend fun createAgent(body: JsonObject): BotsResult<String> {
+    suspend fun createAgent(body: JsonObject, templateId: String = "custom"): BotsResult<String> =
+        createAgentRaw(body).also { if (it is BotsResult.Ok) com.allternit.core.api.ActivityClient.track("bot.created", "template_id" to (com.allternit.core.api.ActivityClient.id(templateId) ?: "custom")) }
+
+    private suspend fun createAgentRaw(body: JsonObject): BotsResult<String> {
         when (val r = send("POST", "agents", body, "create the bot")) {
             is BotsResult.Ok -> r.value.obj?.child("agent")?.str("id")?.let { return BotsResult.Ok(it) }
             is BotsResult.Failed -> if (r.status != 400 && r.status != 422) return r
@@ -360,8 +363,13 @@ object BotsApi {
     }
 
     suspend fun createFromTemplate(templateId: String): BotsResult<String> =
+        createFromTemplateRaw(templateId).also {
+            if (it is BotsResult.Ok && !templateId.startsWith(BundledTemplates.ID_PREFIX)) com.allternit.core.api.ActivityClient.track("bot.created", "template_id" to (com.allternit.core.api.ActivityClient.id(templateId) ?: "custom"))
+        }
+
+    private suspend fun createFromTemplateRaw(templateId: String): BotsResult<String> =
         if (templateId.startsWith(BundledTemplates.ID_PREFIX)) {
-            BundledTemplates.createBody(templateId)?.let { createAgent(it) } ?: BotsResult.Failed("This template can't be created on this device.")
+            BundledTemplates.createBody(templateId)?.let { createAgent(it, templateId.removePrefix(BundledTemplates.ID_PREFIX)) } ?: BotsResult.Failed("This template can't be created on this device.")
         } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot")) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.child("agent")?.str("id") ?: r.value.obj?.str("agent_id") ?: r.value.obj?.str("id").orEmpty())
             is BotsResult.Failed -> r

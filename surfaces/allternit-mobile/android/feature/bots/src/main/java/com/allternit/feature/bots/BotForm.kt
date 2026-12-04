@@ -688,7 +688,7 @@ internal fun BotModelRow(bot: BotRecord, backend: com.allternit.feature.chat.Cha
 
 /** New from Template (iOS AgentTemplateSheet): pick one, confirm, create with the default model. */
 @Composable
-fun AgentTemplateSheet(onDismiss: () -> Unit, teamStarter: TeamTemplateStarter? = null, onConfirm: (AgentTemplate) -> Unit) {
+fun AgentTemplateSheet(onDismiss: () -> Unit, teamStarter: TeamTemplateStarter? = null, preselectIds: List<String> = emptyList(), onConfirm: (AgentTemplate) -> Unit) {
     val c = AllternitTheme.colors
     val catalog = BundledTemplates.get(LocalContext.current)
     var openTeam by remember { mutableStateOf<TeamTemplate?>(null) }
@@ -706,6 +706,12 @@ fun AgentTemplateSheet(onDismiss: () -> Unit, teamStarter: TeamTemplateStarter? 
         loading = false
     }
     LaunchedEffect(Unit) { load() }
+    // A gift-email link: the first id the bundled catalog knows is set up ready to confirm; none known leaves the gallery.
+    LaunchedEffect(preselectIds) {
+        val b = preselectIds.firstNotNullOfOrNull { id -> catalog.bots.firstOrNull { it.id == id } }
+        if (b != null) pending = AgentTemplate(BundledTemplates.ID_PREFIX + b.id, b.name, b.tagline, b.category)
+        else preselectIds.firstNotNullOfOrNull { id -> catalog.teams.firstOrNull { it.id == id } }?.let { openTeam = it }
+    }
     LibrarySheet(title = "New from Template", testTag = "agentTemplateSheet", onDismiss = onDismiss, leading = LibrarySheetAction("Close", onClick = onDismiss)) {
         Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             BundledTemplatesSection(catalog, onPickBot = { b -> pending = AgentTemplate(BundledTemplates.ID_PREFIX + b.id, b.name, b.tagline, b.category) }, onPickTeam = { openTeam = it })
