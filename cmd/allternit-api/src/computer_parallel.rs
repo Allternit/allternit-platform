@@ -437,7 +437,9 @@ async fn run_one(state: &Arc<AppState>, user: &AuthUser, p: &Planned, left: Dura
         return json!({ "status": "refused", "error": "audit_unavailable", "reason": "The action log couldn't be written, so the subtask did not run." });
     }
     crate::computer_routes::touch_computer_activity(&state.db, &p.computer.id);
-    let out = crate::computer_subtask::run_body(state, user, &p.computer, &p.target, &input, run_id).await;
+    // The child row (`parent_run_id` = the fan-out's run) and its
+    // `computer.subtask` events start here, once the subtask really runs.
+    let out = crate::computer_subtask::run_body(state, user, &p.computer, &p.target, &input, run_id, parent).await;
     emit_action(&p.computer, Toolset::Computer, "run_subtask", None, None, Some(run_id), &run_actor(run_id), out.is_ok());
     out.unwrap_or_else(|f| match f.code {
         Some(code @ ("run_stopped" | "breaker_paused")) => json!({ "status": if code == "run_stopped" { "stopped" } else { "paused" }, "error": code, "reason": f.message }),

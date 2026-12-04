@@ -776,8 +776,10 @@ paths:
         - `agent.step`: `ComputerAgentStepEventData`, one per executed step.
         - `agent.ended` `{run_id, status, stop_reason, agent}` (`agent` is null for a stopped phone run with no row).
         - `breaker.changed` `{breaker: ComputerBreaker}`: a pause, resume, trip or stop-all.
-        Clients ignore types they don't know (`computer.subtask` joins this
-        stream later). The same frames go out on
+        - `computer.subtask`: `ComputerSubtaskEventData`, a `run_subtask` /
+          `run_skill` / `run_parallel` child run started, ran a step, or
+          finished (with its summary as `message`).
+        Clients ignore types they don't know. The same frames go out on
         `/ws/computer-agents/events?token=` (token from
         `POST /computer-agents/ws-token`), which also sends `{type: "ping"}`
         every 25 s.
@@ -2255,10 +2257,10 @@ components:
         session_id: { type: [string, "null"] }
         thread_id: { type: [string, "null"] }
         project_id: { type: [string, "null"] }
-        parent_run_id: { type: [string, "null"] }
+        parent_run_id: { type: [string, "null"], description: "Set on a subtask child run (`run_subtask`, `run_skill`, `run_parallel`): the run that started it. Stopping the parent stops its children." }
         app: { type: [string, "null"], description: "The app or site of the latest step (display only)." }
         status: { type: string, enum: [working, needs_you, paused, stopped, done, failed] }
-        stop_reason: { type: [string, "null"], description: "`idle` for a run ended by the 120 s sweep." }
+        stop_reason: { type: [string, "null"], description: "`idle` for a run ended by the 120 s sweep; `api_restart` for a server-driven run (ACU, phone web, subtask child) whose task an API restart ended; for a subtask child that handed back to its planner, `escalated`, `use_api` or `needs_confirmation`." }
         step_count: { type: integer }
         step: { type: [string, "null"], description: "The latest step's few words (masked), or the run's goal before its first step." }
         frame_step_id: { type: [string, "null"], description: "The newest history step with a snapshot; a change means a new frame." }
@@ -2325,7 +2327,7 @@ components:
       description: One owner-wide agent event. `data` depends on `type`.
       required: [type, ts, data]
       properties:
-        type: { type: string, description: "agent.upserted | agent.step | agent.ended | breaker.changed (more later; ignore unknown types)" }
+        type: { type: string, description: "agent.upserted | agent.step | agent.ended | breaker.changed | computer.subtask (more later; ignore unknown types)" }
         ts: { type: string }
         data: { type: object, x-kotlin-raw: true }
     ComputerAgentStepEventData:
@@ -2344,6 +2346,19 @@ components:
         screen_h: { type: [integer, "null"] }
         frame_step_id: { type: [string, "null"] }
         at: { type: string, description: The row's new updated_at. }
+    ComputerSubtaskEventData:
+      type: object
+      description: |
+        computer_agents.rs `SubtaskRun`. One subtask child run's progress; the
+        child is also a ComputerAgent row (with `parent_run_id`), so
+        `agent.upserted` / `agent.ended` arrive for it too.
+      required: [phase, run_id, parent_run_id, goal]
+      properties:
+        phase: { type: string, enum: [started, step, finished] }
+        run_id: { type: string, description: "The child run (`<parent>:s1` for run_parallel, `<parent>:r1` for best-of-N, `<parent>:t<hex>` for run_subtask / run_skill)." }
+        parent_run_id: { type: string }
+        goal: { type: string, description: The subtask's goal, masked (secrets and key=value credentials redacted). Plain text. }
+        message: { type: string, description: "step: plain server words for the kind of step (\"Reading the screen\"). finished: the child's one-line summary (\"Done in 2 actions.\"), masked. Absent on started." }
     ComputerHistoryStep:
       type: object
       description: computer_history.rs `Step`.
