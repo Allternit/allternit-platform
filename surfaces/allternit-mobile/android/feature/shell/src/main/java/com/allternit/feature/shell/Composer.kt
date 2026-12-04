@@ -649,8 +649,8 @@ internal fun Composer(
         if (phoneArmed) {
             Row(Modifier.padding(bottom = 6.dp)) { PhoneArmedChip(onClear = onClearPhone) }
         }
-        runtimeTarget?.let { (_, name) ->
-            if (onHostRuntimeTarget == null) Row(Modifier.padding(bottom = 6.dp)) { RuntimeTargetChip(name, onClear = { setRuntimeTarget(null) }) }
+        runtimeTarget?.let { (id, name) ->
+            if (onHostRuntimeTarget == null) Row(Modifier.padding(bottom = 6.dp)) { RuntimeTargetChip(id, name, onClear = { setRuntimeTarget(null) }) }
             if (runtimeFilesBlocked) {
                 Text(RUNTIME_TEXT_ONLY_HINT, color = AllternitTheme.colors.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp).testTag("composerRuntimeTextOnly"))
             }
@@ -720,7 +720,7 @@ internal fun Composer(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (agentChips != null) agentChips(false) else {
                                 if (runtimeTarget == null) PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
-                                ModelChip(models = models, open = pickerOpen, iconOnly = false, runtimeName = runtimeTarget?.second) { pickerOpen = true }
+                                ModelChip(models = models, open = pickerOpen, iconOnly = false, runtimeName = runtimeTarget?.second, runtimeId = runtimeTarget?.first) { pickerOpen = true }
                             }
                         }
                     }
@@ -825,7 +825,7 @@ internal fun Composer(
                 if (rest) {
                     if (agentChips != null) agentChips(true) else {
                         if (runtimeTarget == null) PlainChatRuntimeChip(models, iconOnly = true, terminalSwitch = terminalSwitch)
-                        ModelChip(models = models, open = pickerOpen, iconOnly = true, runtimeName = runtimeTarget?.second) { pickerOpen = true }
+                        ModelChip(models = models, open = pickerOpen, iconOnly = true, runtimeName = runtimeTarget?.second, runtimeId = runtimeTarget?.first) { pickerOpen = true }
                     }
                     if (deck != ComposerDeck.None) ControlGlyph(DesignR.drawable.ph_sliders_horizontal,
                         "Show tools", "composerTools") { setDeckFolded(false) }
@@ -995,7 +995,7 @@ private fun ControlGlyph(icon: Int, label: String, testTag: String, enabled: Boo
 
 /** Model chip: the matrix mark, the model's short name or "Pick a brain", and ▾ (iOS modelChip). */
 @Composable
-private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = false, runtimeName: String? = null, onClick: () -> Unit) {
+private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = false, runtimeName: String? = null, runtimeId: String? = null, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val turn by animateFloatAsState(if (open) 180f else 0f, tween(180), label = "chipTurn")
     // A runtime target (To: Claude Code) brings its own model: the chip names the runtime and has no picker.
@@ -1013,7 +1013,8 @@ private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = fal
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
         if (runtimeName != null) {
-            Icon(painterResource(com.allternit.core.design.R.drawable.ph_desktop), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
+            // The runtime's own logo (Claude Code = Claude mark); no official logo = the neutral terminal glyph.
+            com.allternit.core.design.ProviderLogoMark(runtimeId ?: runtimeName, 18.dp)
             if (!iconOnly) Text(label, color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
         } else if (models.isLoading && models.chatModels.isEmpty()) {
             CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
@@ -1098,7 +1099,7 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
 
 /** Contract E: "To: <runtime> ✕". The target stays until the X clears it, then sends go to the chat's own assistant again. */
 @Composable
-private fun RuntimeTargetChip(name: String, onClear: () -> Unit) {
+private fun RuntimeTargetChip(id: String, name: String, onClear: () -> Unit) {
     val c = AllternitTheme.colors
     Row(
         modifier = Modifier
@@ -1109,7 +1110,7 @@ private fun RuntimeTargetChip(name: String, onClear: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Icon(painterResource(com.allternit.core.design.R.drawable.ph_desktop), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(12.dp))
+        com.allternit.core.design.ProviderLogoMark(id, 16.dp)
         Text("To: $name", color = c.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Send to Allternit again", onClick = onClear), contentAlignment = Alignment.Center) {
             Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), contentDescription = "Clear runtime target", tint = c.textPrimary, modifier = Modifier.size(10.dp))
@@ -2065,6 +2066,9 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                         val pic = if (item.tab == AtTab.Skills || item.tab == AtTab.Connectors) atItemPicture(item.name) else null
                         if (pic != null) {
                             androidx.compose.foundation.Image(painterResource(pic), contentDescription = null, modifier = Modifier.size(28.dp))
+                        } else if (item.tab == AtTab.Runtimes) {
+                            // Runtime rows carry the runtime's own logo (web/iOS @ list); none = the neutral terminal glyph.
+                            com.allternit.core.design.ProviderLogoMark(item.id, 28.dp)
                         } else Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
                             Icon(painterResource(item.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
                         }
