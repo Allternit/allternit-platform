@@ -10,10 +10,13 @@
 //!
 //! MCP Events (C6) adds three more through the same route and `build`:
 //!
-//! * `mcp_event`: `{kind, watch_id, connector, event, line}` (line clipped to 160). Category `MCP_EVENT` (OPEN).
-//! * `mcp_event_approval`: `{kind, run_id, subscription_id, rule_id, connector, summary}`. Category `MCP_EVENT_APPROVAL`
+//! * `mcp_event`: `{kind, watch_id, connector, event, line, thread_id?, bot_id?}` (line clipped to 160). Category `MCP_EVENT` (OPEN).
+//! * `mcp_event_approval`: `{kind, run_id, subscription_id, rule_id, connector, summary, thread_id?, bot_id?}`. Category `MCP_EVENT_APPROVAL`
 //!   (APPROVE needs auth, DENY is destructive).
-//! * `mcp_watch_attention`: `{kind, watch_id, reason: reauth|lapsed|budget}`. Category `MCP_WATCH` (OPEN).
+//! * `mcp_watch_attention`: `{kind, watch_id, reason: reauth|lapsed|budget, thread_id?, bot_id?}`. Category `MCP_WATCH` (OPEN).
+//!
+//! The tap target of all three is the watch's or approval's chat thread, `/?allternit_thread=<thread_id>&bot=<bot_id>`
+//! (the same link as a thread push), or `/?allternit_open=inbox` when the runtime sent no thread.
 //!
 //! The data is rebuilt from an allowlist, so a credential value (`value`, `password`, a token, anything
 //! unlisted) never reaches a device even when the runtime sends one. Web push and FCM carry the same
@@ -94,6 +97,11 @@ fn static_kind(kind: &str) -> Option<&'static str> {
 fn build_mcp(kind: &'static str, raw: &Value) -> Option<PushMessage> {
     let (cat, actions) = category(kind)?;
     let connector = clip(raw.get("connector"), 80);
+    // The chat thread the push opens (`?allternit_thread=<t>&bot=<b>`), else the Needs-you inbox.
+    let id_ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'));
+    let (thread_id, bot_id) = (clip(raw.get("thread_id"), 128), clip(raw.get("bot_id"), 128));
+    let threaded = id_ok(&thread_id) && id_ok(&bot_id);
+    let target = if threaded { format!("/?allternit_thread={thread_id}&bot={bot_id}") } else { "/?allternit_open=inbox".to_string() };
     let (title, body, mut data, tag, url, level) = match kind {
         "mcp_event" => {
             let (watch_id, event) = (clip(raw.get("watch_id"), 128), clip(raw.get("event"), 120));
@@ -106,7 +114,7 @@ fn build_mcp(kind: &'static str, raw: &Value) -> Option<PushMessage> {
                 line.clone(),
                 json!({ "kind": kind, "watch_id": watch_id, "connector": connector, "event": event, "line": line }),
                 format!("mcp-event-{watch_id}"),
-                format!("/mcp/events?watch={watch_id}"),
+                target.clone(),
                 "normal",
             )
         }
@@ -122,7 +130,7 @@ fn build_mcp(kind: &'static str, raw: &Value) -> Option<PushMessage> {
                 summary.clone(),
                 json!({ "kind": kind, "run_id": run_id, "subscription_id": subscription_id, "rule_id": rule_id, "connector": connector, "summary": summary }),
                 format!("mcp-approval-{run_id}"),
-                format!("/mcp/events?run={run_id}"),
+                target.clone(),
                 "needs_you",
             )
         }
@@ -142,11 +150,15 @@ fn build_mcp(kind: &'static str, raw: &Value) -> Option<PushMessage> {
                 body.to_string(),
                 json!({ "kind": kind, "watch_id": watch_id, "reason": reason }),
                 format!("mcp-watch-{watch_id}"),
-                format!("/mcp/events?watch={watch_id}"),
+                target.clone(),
                 "needs_you",
             )
         }
     };
+    if threaded {
+        data["thread_id"] = json!(thread_id);
+        data["bot_id"] = json!(bot_id);
+    }
     data["type"] = json!(kind);
     data["category"] = json!(cat);
     data["actions"] = actions;

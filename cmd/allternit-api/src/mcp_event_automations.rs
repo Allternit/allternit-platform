@@ -850,6 +850,7 @@ fn finish(
 /// Terminal results and their notices commit together; retrying notice delivery is idempotent.
 fn flush_notices(st: &AppState) -> Result<(), String> {
     let c = conn(st)?;
+    crate::mcp_event_push::approvals_needed(&c, &crate::mcp_event_push::CloudSink);
     let rows = {
         let mut q=c.prepare("SELECT id,bot_id,thread_id,session_id,run_id,event_type,payload FROM mcp_event_notices WHERE delivered=0 ORDER BY rowid LIMIT 100").map_err(|e|e.to_string())?;
         let rows = q
