@@ -2730,7 +2730,7 @@ components:
         run_id: { type: string }
         computer_id: { type: string }
         approval_id: { type: string, description: "aci_approval only." }
-        approval_kind: { type: string, enum: [action, credential, batch], description: "aci_approval only. cloud-api's allowlist (`routes/aci_push.rs`) sends `batch` on as `action`; the body text is the batch title." }
+        approval_kind: { type: string, enum: [action, credential, batch], description: "aci_approval only. cloud-api's allowlist (`routes/aci_push.rs`) passes `batch` and `count` through (platform #3651); the body text is the batch title." }
         count: { type: integer, description: "aci_approval with `approval_kind: batch`: how many calls it covers." }
         credential: { $ref: "#/components/schemas/CredentialRef" }
         message: { type: string, description: "aci_approval only." }
