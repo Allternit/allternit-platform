@@ -1236,7 +1236,7 @@ mod tests {
     fn discord_component_interactions_parse_and_defer() {
         let p = json!({
             "id": "1180000000000000001", "application_id": "1170000000000000000", "type": 3,
-            "token": "aW50ZXJhY3Rpb24tdG9rZW4", "version": 1, "guild_id": "1100", "channel_id": "1200",
+            "token": "test-interaction-token", "version": 1, "guild_id": "1100", "channel_id": "1200",
             "member": { "user": { "id": "1300", "username": "dana", "global_name": "Dana" }, "roles": [] },
             "message": { "id": "1400", "channel_id": "1200", "content": "" },
             "data": { "custom_id": "ca:0a1b2c3d:y", "component_type": 2 }

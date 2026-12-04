@@ -30,7 +30,7 @@ internal fun ProjectEditorFrame(
         LibrarySheet(title, testTag, onDismiss, leading, trailing, content = content)
     } else {
         Column(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary)) {
-            LibraryHeader(title, onBack = onDismiss)
+            // Hosted by ProjectCustomizeScreen, which already draws the one header (feedback 12-02 M2).
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 // Editors supply their actual save action; no substitute local save.
                 trailing?.let { action ->

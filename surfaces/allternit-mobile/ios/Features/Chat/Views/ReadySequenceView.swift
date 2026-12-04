@@ -49,6 +49,11 @@ final class ReadySequenceModel: ObservableObject {
     private let fetch: () async -> ReadyInbox?
     private let markSeen: (Int) async -> Void
     private let approve: (String, String?) async throws -> String?
+    private let deny: (String, String?) async throws -> Void
+    /// reply: (bot thread id, text) goes to the bot thread.
+    private let reply: (String, String) async throws -> Void
+    /// resolve: (kernel request id, approve) goes through the kernel resolve route.
+    private let resolve: (String, Bool) async throws -> Void
     private let snooze: (String) async throws -> Void
     private let dismiss: (String) async throws -> Void
     /// Fires once per sequence, as it starts to glide home.
@@ -60,12 +65,24 @@ final class ReadySequenceModel: ObservableObject {
         approve: @escaping (String, String?) async throws -> String? = { id, hash in
             try await InboxClient.shared.approveReviewed(id, contentHash: hash)
         },
+        deny: @escaping (String, String?) async throws -> Void = { id, hash in
+            try await InboxClient.shared.denyReviewed(id, contentHash: hash)
+        },
+        reply: @escaping (String, String) async throws -> Void = { threadId, text in
+            try await BotModeClient.shared.sendUserMessage(sessionId: threadId, text: text)
+        },
+        resolve: @escaping (String, Bool) async throws -> Void = { id, approve in
+            try await InboxClient.shared.resolveKernelRequest(id, approve: approve)
+        },
         snooze: @escaping (String) async throws -> Void = { try await InboxClient.shared.snooze($0) },
         dismiss: @escaping (String) async throws -> Void = { try await InboxClient.shared.dismiss($0) }
     ) {
         self.fetch = fetch
         self.markSeen = markSeen
         self.approve = approve
+        self.deny = deny
+        self.reply = reply
+        self.resolve = resolve
         self.snooze = snooze
         self.dismiss = dismiss
     }
@@ -102,18 +119,75 @@ final class ReadySequenceModel: ObservableObject {
 
     // MARK: Moves
 
-    /// Answer on the row below the card (the item's primary action).
+    /// Answer on the row below the card, by the item's `readyAnswer`: approve sends the
+    /// content hash, resolve goes through the kernel route, open leaves the sequence on Skip.
     func answer() async {
         guard !busy, let item, item.approveInline != false else { return }
+        switch item.answerKind {
+        case .approve: await perform(item) { _ = try await self.approve(item.id, item.contentHash) }
+        case .resolve:
+            guard let kernel = item.kernel else { return }
+            await perform(item) { try await self.resolve(kernel.requestId, true) }
+        case .reply, .open: return
+        }
+    }
+
+    /// Deny (approve and resolve cards): the item is answered, the next card arrives.
+    func denyCurrent() async {
+        guard !busy, let item else { return }
+        switch item.answerKind {
+        case .approve: await perform(item) { try await self.deny(item.id, item.contentHash) }
+        case .resolve:
+            guard let kernel = item.kernel else { return }
+            await perform(item) { try await self.resolve(kernel.requestId, false) }
+        case .reply, .open: return
+        }
+    }
+
+    /// Reply card: the text goes to the bot thread.
+    func sendReply(_ text: String) async {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !busy, let item, item.answerKind == .reply, let thread = item.threadId, !text.isEmpty else { return }
+        await perform(item) { try await self.reply(thread, text) }
+    }
+
+    /// Open card: the item is answered in Inbox; the sequence moves on.
+    func openCurrent() {
+        guard !busy, let item else { return }
+        DeepLinkRouter.shared.enqueue(.inboxItem(item.id))
+        cardAnswered(from: index, settle: false)
+    }
+
+    private func perform(_ item: InboxItem, _ work: () async throws -> Void) async {
         busy = true
         error = nil
         defer { busy = false }
         do {
-            _ = try await approve(item.id, item.contentHash)
+            try await work()
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             cardAnswered(from: index, settle: false)
         } catch {
-            // 409 = the item changed since it was drafted; say so and let the person skip it.
-            self.error = FriendlyErrorMessage.from(error.localizedDescription)
+            if Self.isConflict(error) { await reloadCurrent(item) }
+            else { self.error = FriendlyErrorMessage.from(error.localizedDescription) }
+        }
+    }
+
+    static func isConflict(_ error: Error) -> Bool {
+        if case APIError.httpError(let status, _) = error { return status == 409 }
+        return false
+    }
+
+    /// 409: the item changed after it was drafted. Reload it; a card that is gone leaves the queue.
+    func reloadCurrent(_ stale: InboxItem) async {
+        let fresh = await fetch()?.items.first { $0.id == stale.id && $0.isReady }
+        guard index < queue.count, queue[index].id == stale.id else { return }
+        if let fresh {
+            queue[index] = fresh
+            error = "This changed after it was drafted. Check it again."
+        } else {
+            queue.remove(at: index)
+            error = nil
+            if index >= queue.count { finish(instant: false) }
         }
     }
 
@@ -301,57 +375,157 @@ struct ReadySequenceView: View {
     }
 
     private func card(_ item: InboxItem) -> some View {
+        ReadyKindCard(model: model, item: item)
+    }
+}
+
+/// One card per `readyAnswer` (Ready v2; the web's ReadyKindCard.tsx): approve (content,
+/// Approve / Deny), reply (a reply box for a bot question), resolve (a kernel approval) and
+/// open (title, summary, Open). A v1 item is an approve card. The sequence owns the header
+/// and what happens after an answer.
+struct ReadyKindCard: View {
+    @ObservedObject var model: ReadySequenceModel
+    let item: InboxItem
+    @State private var text = ""
+    @FocusState private var replyFocused: Bool
+
+    private var kind: ReadyAnswerKind {
+        // A reply card needs its thread; without one it can only be opened.
+        item.answerKind == .reply && item.threadId == nil ? .open : item.answerKind
+    }
+
+    private var denyLabel: String {
+        item.kind == "email_draft" ? "Don't send" : item.kind == "suggestion" ? "Not now" : "Deny"
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let envelope = item.answerCard {
+            if item.kind == "ready_action", let envelope = item.answerCard {
                 AnswerCardView(card: envelope)
                     .environment(\.answerCardHost, model.host(for: item, at: model.index))
             } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.person.map { "\(item.botName) · \($0)" } ?? item.botName)
-                        .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
-                    Text(item.summary)
-                        .font(.system(size: 14))
-                        .foregroundColor(Color("TextPrimary"))
-                }
+                head
             }
+            if kind == .reply { replyBox }
             if let error = model.error {
                 Text(error)
                     .font(.system(size: 12.5))
                     .foregroundColor(Color("TextSecondary"))
                     .accessibilityAddTraits(.isStaticText)
             }
-            HStack(spacing: 8) {
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    Task { await model.answer() }
-                } label: {
-                    Text(item.primary.label.isEmpty ? "Approve" : item.primary.label)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(Color("BgPrimary"))
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
-                        .background(Capsule().fill(Color("TextPrimary")))
-                }
-                .disabled(model.busy || item.approveInline == false)
-                .opacity(model.busy || item.approveInline == false ? 0.5 : 1)
-                Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    model.skip()
-                } label: {
-                    Text("Skip")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                }
-                .disabled(model.busy)
-            }
+            HStack(spacing: 8) { actions }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color("BgPrimary")))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color("BorderStrong").opacity(0.4), lineWidth: 1))
+        .accessibilityIdentifier("ready-kind-\(kind.rawValue)")
+    }
+
+    private var head: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(item.person.map { "\(item.botName) · \($0)" } ?? item.botName)
+                .font(.system(size: 12))
+                .foregroundColor(Color("TextSecondary"))
+            if let kernel = item.kernel {
+                Text(kernel.actionSummary ?? item.summary)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(Color("TextPrimary"))
+                if let line = kernelLine(kernel) {
+                    Text(line)
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("TextSecondary"))
+                }
+            } else {
+                Text(item.summary)
+                    .font(.system(size: 14))
+                    .foregroundColor(Color("TextPrimary"))
+            }
+            if let body = item.text, !body.isEmpty, body != item.summary {
+                Text(body)
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextSecondary"))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("TextPrimary").opacity(0.05)))
+                    .padding(.top, 4)
+            }
+        }
+    }
+
+    private func kernelLine(_ kernel: InboxItem.ReadyKernel) -> String? {
+        let word = kernel.actionClass.map { $0.replacingOccurrences(of: "_", with: " ").capitalized }
+        let only = kernel.humanOnly == true ? "only you can approve" : nil
+        let parts = [word, only].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var replyBox: some View {
+        TextField("Reply", text: $text, axis: .vertical)
+            .lineLimit(1...4)
+            .font(.system(size: 14))
+            .focused($replyFocused)
+            .disabled(model.busy)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderStrong").opacity(0.6), lineWidth: 1))
+            .accessibilityLabel("Your reply")
+    }
+
+    @ViewBuilder private var actions: some View {
+        switch kind {
+        case .reply:
+            primary("Send", disabled: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                let t = text
+                Task { await model.sendReply(t) }
+            }
+        case .resolve:
+            primary(item.kernel == nil ? "Open" : "Approve") {
+                if item.kernel == nil { model.openCurrent() } else { Task { await model.answer() } }
+            }
+            if item.kernel != nil { quiet("Deny") { Task { await model.denyCurrent() } } }
+        case .approve:
+            if item.canApprove && item.approveInline != false {
+                primary(item.primary.label.isEmpty ? "Approve" : item.primary.label) { Task { await model.answer() } }
+                quiet(denyLabel) { Task { await model.denyCurrent() } }
+            } else {
+                primary("Open") { model.openCurrent() }
+            }
+        case .open:
+            primary("Open") { model.openCurrent() }
+        }
+        quiet("Skip") { model.skip() }
+    }
+
+    private func primary(_ title: String, disabled: Bool = false, _ run: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            run()
+        } label: {
+            Text(title)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(Color("BgPrimary"))
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .background(Capsule().fill(Color("TextPrimary")))
+        }
+        .disabled(model.busy || disabled)
+        .opacity(model.busy || disabled ? 0.5 : 1)
+    }
+
+    private func quiet(_ title: String, _ run: @escaping () -> Void) -> some View {
+        Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            run()
+        } label: {
+            Text(title)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(Color("TextSecondary"))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+        }
+        .disabled(model.busy)
     }
 }
 

@@ -257,7 +257,7 @@ private fun mcpTabIcon(t: McpTab): Int = when (t) {
 /** ACI › MCP Apps (iOS ACIMcpAppsView): Installed, Discover and Build tabs, Add by URL, and the installed app's sheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AciMcpAppsView(host: AciHost) {
+fun AciMcpAppsView(host: AciHost) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

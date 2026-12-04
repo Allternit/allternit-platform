@@ -1,0 +1,93 @@
+---
+title: Answer pages API
+description: List the pages the answer-me-with-html tool built on your computer, and read one page's HTML.
+---
+
+## Overview
+
+Agents that answer with a page (the answer-me-with-html tool, `am`) build it on your
+computer and can publish it to `https://artifacts.allternit.com`. That site has no
+public index: pages are unlisted. The list of your pages lives on your computer, so the
+Allternit runtime on that computer serves it. The app's Artifacts page shows it under
+the **Pages** chip.
+
+<Note>
+These routes are served by the Allternit API on your computer (Desktop, or your paired
+computer through the relay). The hosted Cloud API has no `am` home, so there the list is
+empty.
+</Note>
+
+## Where the data comes from
+
+The runtime reads the `am` home: `$AM_HOME`, else `~/.answer-me-with-html`.
+
+| Source | What it gives |
+|--------|---------------|
+| `artifacts-manifest.json` | Every published page: `title`, `file`, `publishedAt`, and when present `updatedAt`, `kind`, `lead`, `unlisted`. The HTML is the published copy in `published/<file>`. The public URL is `https://artifacts.allternit.com/<file>`. |
+| `pages/*.html`, `plans/*.html` | Pages `am render` wrote, named `<slug>-YYYYMMDD-HHMMSS.html`. A page whose slug matches a published file is that page's source and is not listed again. Of the rest, the newest render per slug is listed as a local page. |
+
+A manifest entry whose published copy is missing is left out, because its URL would not
+load. No `am` home gives an empty list, not an error.
+
+## Endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/answer-pages` | Pages, newest first. Query: `limit` (1-200, default 50), `cursor`, `q`. |
+| `GET` | `/api/v1/answer-pages/:id/html` | The HTML of one listed page. |
+
+## List pages
+
+`q` matches the title or file name, ignoring case. Pass `nextCursor` back as `cursor`
+for the next page.
+
+```json
+{
+  "pages": [
+    {
+      "id": "Bot-strip-avatars-drawn-zoomed-in",
+      "title": "Bot strip avatars drawn zoomed in",
+      "file": "Bot-strip-avatars-drawn-zoomed-in.html",
+      "publishedAt": "2026-10-17T15:17:48.840Z",
+      "updatedAt": "2026-10-17T15:17:48.840Z",
+      "url": "https://artifacts.allternit.com/Bot-strip-avatars-drawn-zoomed-in.html",
+      "local": false,
+      "unlisted": false,
+      "kind": "review",
+      "lead": null,
+      "size": 48213
+    }
+  ],
+  "nextCursor": "50",
+  "total": 533
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `id` | The file name without `.html`. The key for the HTML route. |
+| `url` | The public URL. `null` for a local page. |
+| `local` | `true` when the page is only on this computer (never published). |
+| `unlisted` | Published under an unguessable name and left out of the site's own lists. |
+| `kind` | `am`'s page kind when known, for example `plan`. |
+| `size` | Bytes. Clients skip a live preview of very large pages. |
+
+## Read one page
+
+Returns `text/html` with `Cache-Control: no-store` and
+`Content-Security-Policy: sandbox allow-scripts allow-popups`, so a page opened straight
+from the runtime never runs with the runtime's origin. The `id` must be one the list
+returns. It is compared, never joined onto a path, so an id like `../secret` answers 404.
+
+## Error codes
+
+| Status | Code | Description |
+|--------|------|-------------|
+| `401` | `Unauthorized` | Missing or invalid bearer token. |
+| `404` | `not_found` | No listed page has that id. |
+| `413` | `too_large` | The page is over 32 MB. Open its public URL instead. |
+
+## Related pages
+
+- [Artifacts guide](/guides/artifacts)
+- [Artifacts v2 API](/api/artifacts-v2)

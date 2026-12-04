@@ -464,6 +464,10 @@ async fn main() {
     // §3: every workspace in the store gets the default Al and Gizzi
     // principals (idempotent; credentials are provisioned separately, once).
     seed_default_principals(&db).await;
+    // Catalog plugins: write the embedded catalog as Gizzi's `allternit`
+    // marketplace and turn on every defaultOn plugin the user hasn't turned
+    // off (plugin_catalog_install.rs). Off the startup path; files only.
+    let _ = tokio::task::spawn_blocking(allternit_api::plugin_catalog_install::seed_at_startup);
     // Bot-thread kickoff turns ran in the previous process; nothing is
     // running them now, so don't leave their threads showing "working".
     let stranded = allternit_api::coordinator_routes::interrupt_orphaned_turns(&db);
@@ -1223,6 +1227,10 @@ async fn main() {
         .merge(allternit_api::sandbox_template_routes::router())
         .merge(allternit_api::skills_routes::skills_router())
         .merge(allternit_api::skill_catalog_install::skill_catalog_router())
+        .merge(allternit_api::catalog_routes::catalog_router())
+        .merge(allternit_api::plugin_catalog_install::plugin_catalog_router())
+        // Pages the answer-me-with-html tool built on this computer (Artifacts → Pages).
+        .merge(allternit_api::answer_pages::router())
         .merge(allternit_api::agent_capability_import::agent_import_router())
         .merge(allternit_api::long_running_task_routes::long_running_task_router())
         .merge(allternit_api::bot_desktop_templates::router())

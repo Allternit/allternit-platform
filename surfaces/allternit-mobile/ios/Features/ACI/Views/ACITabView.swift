@@ -2,13 +2,12 @@ import SwiftUI
 
 /// ACI mode, as the web phone draws it (allternit-ai
 /// src/fabric-session/phone/screens/AciScreen.tsx): a ☰-only header, then
-/// one of four views the drawer's ACI rail picks (`ACINavStore.tab`):
+/// one of three views the drawer's ACI rail picks (`ACINavStore.tab`):
 ///
 ///   - `.agent` — the computer agent: the "Computer the agent uses" picker,
 ///     the browser landing (BrowserPane.tsx: Navigator's Deck, search/URL
 ///     bar, "Allternit Computer Agent" toggle, shortcuts), the in-app
 ///     browser, a live agent run, or a browser-stamped chat from the drawer.
-///   - `.apps` — MCP Apps (`ACIMcpAppsView`).
 ///   - `.computers` — paired computers, phones, backups, workflows, keys.
 ///   - `.extensions` — ACI Extensions.
 ///
@@ -113,7 +112,6 @@ struct ACITabView: View {
                 Group {
                     switch nav.tab {
                     case .agent: agentPane
-                    case .apps: ACIMcpAppsView(onMenu: { isSidebarOpen.toggle() })
                     case .computers: ACIComputersPane(onMenu: { isSidebarOpen.toggle() })
                     case .extensions: ACIExtensionsView(onMenu: { isSidebarOpen.toggle() })
                     }
@@ -146,10 +144,6 @@ struct ACITabView: View {
             // for screenshot/send-path verification.
             if launchArgumentEnabled("open-browser-chat") {
                 destination = .chat(sessionId: nil)
-            }
-            // `-open-mcp-app <id>` (DEBUG only): MCP Apps, with that app's page (ACIMcpAppsView).
-            if UserDefaults.standard.string(forKey: "open-mcp-app") != nil {
-                nav.open(.apps)
             }
             #endif
         }
