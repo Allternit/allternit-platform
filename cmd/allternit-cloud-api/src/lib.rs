@@ -60,6 +60,8 @@ pub const DEFAULT_CORS_ORIGINS: &[&str] = &[
     "https://bots.allternit.com",
     // Allternit Mobile (phone PWA), formerly fabrictransport.allternit.com.
     "https://m.allternit.com",
+    // Company admin SPA (Cloudflare Access + Clerk; /api/v1/admin/* checks ALLTERNIT_ADMIN_USER_IDS).
+    "https://admin.allternit.com",
 ];
 
 /// Production CORS decision: any configured origin on any route, or a
@@ -657,6 +659,8 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         .merge(routes::billing_webhooks::routes())
         .merge(routes::clerk_webhooks::routes())
         .merge(routes::admin_customers::routes())
+        // Product activity, usage prefs, email unsubscribe/newsletter links and the admin activity views (migration 176).
+        .merge(routes::product_activity::routes())
         // Upstream funding coverage (admin only): provider balances, burn, wallet liability.
         .merge(routes::admin_funding::routes())
         .merge(routes::admin_open_lane::routes())
