@@ -26,7 +26,7 @@
 //! * **D6 error map** ([`map_error`]): every AAI error becomes card state.
 //! * **Connect actions** (`POST …/connect`): `sign_in` (local gateway login
 //!   window, or the cloud computer's browser through `gateway_vendor_host`),
-//!   `check`, `pick_agent`, `relaunch_app`.
+//!   `check`, `pick_agent`, `relaunch_app`, `show_window`.
 //! * **Window input** (`POST …/window/input`, contract 4c O5): forwarded to the
 //!   lane's gateway (`v1/accounts/<gateway account>/window/input`, PR #3617),
 //!   locally through `subscription_routes::forward` or through the cloud relay.
@@ -133,7 +133,7 @@ pub struct GatewayBody {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectBody {
-    /// `sign_in` | `check` | `pick_agent` | `relaunch_app`.
+    /// `sign_in` | `check` | `pick_agent` | `relaunch_app` | `show_window`.
     pub action: String,
     #[serde(default)]
     pub external_agent_id: Option<String>,
@@ -1221,8 +1221,8 @@ pub async fn connect(
     if !is_gateway_record(&record) {
         return Err(fail(StatusCode::CONFLICT, "not_gateway", "This card is not a vendor bot."));
     }
-    if !matches!(body.action.as_str(), "sign_in" | "check" | "pick_agent" | "relaunch_app") {
-        return Err(fail(StatusCode::BAD_REQUEST, "unknown_action", "action is sign_in, check, pick_agent or relaunch_app."));
+    if !matches!(body.action.as_str(), "sign_in" | "check" | "pick_agent" | "relaunch_app" | "show_window") {
+        return Err(fail(StatusCode::BAD_REQUEST, "unknown_action", "action is sign_in, check, pick_agent, relaunch_app or show_window."));
     }
     // The account may have been connected in the Connect kit since: look again.
     let facts = facts_for(db, owner, &record);
@@ -1355,6 +1355,15 @@ pub async fn connect(
                     set_state(r, "idle", Value::Null, Value::Null, Value::Null);
                 }),
             }
+        }
+        // `show_window`: bring a minimized lane window (Safari cannot capture one) onto the
+        // screen, then start the capture. A human click on the owner's own card (first party).
+        "show_window" => {
+            for action in ["show", "start"] {
+                let path = window_path(db, owner, &record, &facts, action);
+                lane_call(relay, local, auth, &record, &facts, Method::POST, &path, Some(json!({}))).await.map_err(|e| window_failure(id, e))?;
+            }
+            Ok(json!({ "session": public_view(&record), "window": "shown" }))
         }
         // `relaunch_app`: a human click on the owner's own card (the route is first party).
         _ => {
@@ -1672,6 +1681,12 @@ async fn lane_call(
     }
 }
 
+/// The gateway says the window cannot be captured right now (`error` or `reason`
+/// is `frames_unavailable`): the Safari lane's window is parked minimized.
+fn frames_unavailable(v: &Value) -> bool {
+    v["error"] == "frames_unavailable" || v["reason"] == "frames_unavailable"
+}
+
 /// A gateway refusal of a frame read or start as the card's answer.
 fn window_failure(id: &str, (status, v): (u16, Value)) -> Failure {
     if status == 503 || v["error"] == "runtime_offline" || v["error"] == "runtime_warming" {
@@ -1749,7 +1764,21 @@ pub async fn window_frame(
     }
     let wait = wait_ms.min(MAX_WINDOW_WAIT_MS);
     let path = format!("{}?after={after}&wait={wait}", window_path(db, owner, &record, &facts, "frame"));
-    let answer = lane_call(relay, local, auth, &record, &facts, Method::GET, &path, None).await.map_err(|e| window_failure(id, e))?;
+    let answer = match lane_call(relay, local, auth, &record, &facts, Method::GET, &path, None).await {
+        Ok(a) => a,
+        // A minimized window cannot be captured (Safari lane): a normal state, never an error.
+        Err((_, v)) if frames_unavailable(&v) => {
+            mark_window_read(db, owner, id)?;
+            with_record(db, owner, id, |_, r| {
+                if r["windowRev"].is_null() {
+                    r["windowRev"] = json!(after);
+                }
+                Ok(())
+            })?;
+            return Ok(Some(json!({ "frame": null, "rev": after, "unavailable": "frames_unavailable", "hint": "show_window" })));
+        }
+        Err(e) => return Err(window_failure(id, e)),
+    };
     mark_window_read(db, owner, id)?;
     let frame = answer.is_object() && answer["data"].is_string();
     let rev = if frame { answer["rev"].as_u64().unwrap_or(after) } else { after };
@@ -2386,6 +2415,8 @@ mod tests {
     struct FakeLane {
         calls: std::sync::Mutex<Vec<String>>,
         frames: std::sync::Mutex<std::collections::VecDeque<Value>>,
+        /// When set, every frame read is refused with this `(status, body)`.
+        frame_error: std::sync::Mutex<Option<(u16, Value)>>,
     }
 
     #[async_trait]
@@ -2393,6 +2424,9 @@ mod tests {
         async fn call(&self, method: Method, path: &str, _body: Option<Value>) -> Result<Value, (u16, Value)> {
             self.calls.lock().unwrap().push(format!("{method} {path}"));
             if path.contains("/window/frame") {
+                if let Some(e) = self.frame_error.lock().unwrap().clone() {
+                    return Err(e);
+                }
                 return Ok(self.frames.lock().unwrap().pop_front().unwrap_or(Value::Null));
             }
             Ok(json!({ "available": true }))
@@ -2577,6 +2611,41 @@ mod tests {
         let err = window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap_err();
         assert_eq!((err.0, err.1["error"].as_str()), (StatusCode::NOT_FOUND, Some("window_not_available")));
         assert!(lane.calls.lock().unwrap().is_empty(), "nothing reached the gateway");
+    }
+
+    #[tokio::test]
+    async fn runtime_session_gateway_frames_unavailable_is_a_200_state_not_an_error() {
+        let db = DbHandle::new_memory().unwrap();
+        let id = window_card(&db);
+        let lane = FakeLane::default();
+        *lane.frame_error.lock().unwrap() = Some((409, json!({ "error": "frames_unavailable" })));
+        let relay = crate::gateway_vendor_host::HttpCloudRelay::from_env();
+        let auth = Auth::from_headers(&HeaderMap::new());
+        let out = window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap().unwrap();
+        assert_eq!(out, json!({ "frame": null, "rev": 0, "unavailable": "frames_unavailable", "hint": "show_window" }));
+        // Still a read (the card is watching) and not started a second time.
+        assert!(get_one(&db, "u1", &id).unwrap()[WINDOW_READ_AT].is_i64());
+        window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap().unwrap();
+        assert_eq!(lane.calls.lock().unwrap().iter().filter(|c| c.ends_with("/window/start")).count(), 1);
+        // Any other refusal is still an error.
+        *lane.frame_error.lock().unwrap() = Some((502, json!({ "error": "window_unavailable" })));
+        assert_eq!(window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap_err().0, StatusCode::BAD_GATEWAY);
+    }
+
+    #[tokio::test]
+    async fn runtime_session_gateway_show_window_shows_then_starts_and_is_owner_only() {
+        let db = DbHandle::new_memory().unwrap();
+        let id = window_card(&db);
+        let lane = FakeLane::default();
+        let relay = crate::gateway_vendor_host::HttpCloudRelay::from_env();
+        let auth = Auth::from_headers(&HeaderMap::new());
+        let body = || ConnectBody { action: "show_window".into(), external_agent_id: None };
+        let out = connect(&db, &NoTx, &relay, &lane, &auth, "u1", &id, false, body()).await.unwrap();
+        assert_eq!(out["window"], "shown");
+        assert_eq!(*lane.calls.lock().unwrap(), ["POST v1/accounts/pab_w/window/show", "POST v1/accounts/pab_w/window/start"]);
+        let err = connect(&db, &NoTx, &relay, &lane, &auth, "u2", &id, false, body()).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::NOT_FOUND);
+        assert_eq!(lane.calls.lock().unwrap().len(), 2, "the other owner reached nothing");
     }
 
     #[test]
