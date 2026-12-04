@@ -33,7 +33,7 @@ Failures: usage allowance banner => `RATE_LIMITED` (cooldown that outlives the b
 
 ## Live window (needs PR #3617)
 `browser-driver.ts` exposes `cdpSession()` and `WINDOW_SOURCE_KEY = "meta-muse-web"`. This PR does not touch `hidden_chrome.ts`, `pool.ts`, `_shared/screencast.ts` or `window-input.ts` (step 8a, #3617, `feat/gateway-window`). Once #3617 is merged, `aai.ts` registers the source the same way Grok Bot does:
-`registerWindowSource(WINDOW_SOURCE_KEY, () => driver.cdpSession())`, plus the off-screen launch flag in the shared hidden-Chrome code.
+`registerWindowSource(WINDOW_SOURCE_KEY, () => driver.cdpSession())` (done in `aai.ts`), plus the off-screen launch flag in the shared hidden-Chrome code.
 
 ## Still to do (live session, plan step 28)
 Confirm the signed-in host (G-Muse-1), record the real selectors, rewrite `selectors.ts` and the fixtures from them, fix the wording guesses (Approve/Deny, Stop, Activity, Goals), and add `look-profile.json` (plan step 5).

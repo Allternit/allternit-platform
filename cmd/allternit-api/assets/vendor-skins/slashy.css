@@ -11,9 +11,9 @@
   --bg: #11152b; --fg: #eef0fb; --mu: #9aa3cf; --ac: #8da0ff; --ac2: #8da0ff; --fill: #5a6df0; --tint: #1b2142; --rule: rgba(141,160,255,.2); --sk-line: rgba(141,160,255,.2); --sk-quiet: #7c86b8;
   background: linear-gradient(180deg, #1c2550 0, #11152b 90px);
 }
-[data-vendor="slashy"] .rc-mark { width: 24px; height: 24px; border-radius: 6px; overflow: hidden; background: var(--fill); color: #fff; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+[data-vendor="slashy"] .rc-mark { width: 24px; height: 24px; border-radius: 6px; overflow: hidden; background: var(--fill); color: transparent; font-size: 0; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 [data-vendor="slashy"] .rc-mark img { display: none; }
-[data-vendor="slashy"] .rc-name { font-size: 20px; font-weight: 500; letter-spacing: -.04em; color: var(--ac); text-transform: lowercase; }
+[data-vendor="slashy"] .rc-name { font-size: 24px; font-weight: 500; letter-spacing: -.04em; padding-right: 4px; overflow: visible; color: var(--ac); text-transform: lowercase; }
 [data-vendor="slashy"] .rc-name { word-spacing: 0; }
 [data-vendor="slashy"] .rc-sub { display: none; }
 [data-vendor="slashy"] .rc-status, [data-vendor="slashy"] .rc-viewcap { font-size: 12px; color: var(--mu); }

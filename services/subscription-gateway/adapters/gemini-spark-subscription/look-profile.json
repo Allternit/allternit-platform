@@ -13,7 +13,15 @@
     "surfaceDark": "#000000",
     "textDark": "#e3e3e3",
     "accentDark": "#8ab4f8",
-    "borderDark": "rgba(227,227,227,.14)"
+    "borderDark": "rgba(227,227,227,.14)",
+    "userBubble": "#e9eef6",
+    "botBubble": "transparent",
+    "userBubbleDark": "#1e1f20",
+    "botBubbleDark": "transparent",
+    "composerFill": "#f0f4f9",
+    "composerFillDark": "#1a1a1c",
+    "sendButton": "#0b57d0",
+    "sendButtonDark": "#2745d1"
   },
   "threadHeader": "bot_name_with_status",
   "activityView": "inline_working_indicator",
@@ -43,6 +51,25 @@
   "skin": "gemini-spark",
   "sources": [
     "Real: Google Gemini iOS App Store shots (dark) in refs/gemini-spark. Light inferred. Spark has no shot of its own.",
-    "Gemini Spark skin (Spark lives inside the Google Gemini app). SOURCE (real): Google Gemini iOS App Store shots refs/gemini-spark/appstore-1..4 (iOS, DARK): black page, round hamburger button + \"Gemini Flash\" with chevron at top-left, user messages in dark-grey rounded bubbles (~#1e1f20, radius ~24px) right-aligned, assistant text with NO bubble in near-white, feedback row (thumbs, redo, more) + \"Gemini is AI and can make mistakes.\" caption, composer pill ~#1a1a1c with \"+\", \"Ask Gemini\", mic and a round blue (~#2745d1) waveform button. Blue accent ~#8ab4f8 on dark. INFERRED: the light theme (the shots are dark only): white page, user bubble #e9eef6, accent #0b57d0, black glyphs, from Google's public Material look. Spark has no screenshot of its own; this is the Gemini app look. FONT: Google Sans is not free to bundle; system sans (SF/Roboto-like) used instead. GAPS: approval card has no Gemini source (styled as a Gemini dark card, inferred); thumbs/redo row and AI-disclaimer are not drawn (no runtime data)."
-  ]
+    "Gemini Spark skin (Spark lives inside the Google Gemini app). SOURCE (real): Google Gemini iOS App Store shots refs/gemini-spark/appstore-1..4 (iOS, DARK): black page, round hamburger button + \"Gemini Flash\" with chevron at top-left, user messages in dark-grey rounded bubbles (~#1e1f20, radius ~24px) right-aligned, assistant text with NO bubble in near-white, feedback row (thumbs, redo, more) + \"Gemini is AI and can make mistakes.\" caption, composer pill ~#1a1a1c with \"+\", \"Ask Gemini\", mic and a round blue (~#2745d1) waveform button. Blue accent ~#8ab4f8 on dark. INFERRED: the light theme (the shots are dark only): white page, user bubble #e9eef6, accent #0b57d0, black glyphs, from Google's public Material look. Spark has no screenshot of its own; this is the Gemini app look. FONT: Google Sans is not free to bundle; system sans (SF/Roboto-like) used instead. GAPS: approval card has no Gemini source (styled as a Gemini dark card, inferred); thumbs/redo row and AI-disclaimer are not drawn (no runtime data).",
+    "12-04 hand tune (step 5): the shots are DARK only: surfaceDark #000, textDark, user bubble ~#1e1f20, composer ~#1a1a1c, blue ~#2745d1 send button, accent ~#8ab4f8 and the assistant text with no bubble are read. The whole light theme is inferred from Google's public Material look. Spark has no shot of its own (it lives in the Gemini app). Google Sans not bundled: system stand-in."
+  ],
+  "typographyHints": {
+    "sans": "system-ui, -apple-system, Roboto, sans-serif"
+  },
+  "inferred": {
+    "surface": true,
+    "text": true,
+    "textMuted": true,
+    "border": true,
+    "accent": true,
+    "accentForeground": true,
+    "surfaceMuted": true,
+    "orb": true,
+    "userBubble": true,
+    "composerFill": true,
+    "sendButton": true,
+    "botBubble": true,
+    "typographyHints": true
+  }
 }

@@ -68,3 +68,5 @@
 [data-vendor="gemini-spark"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
 [data-vendor="gemini-spark"] .trow .when, [data-vendor="gemini-spark"] .rc-step-status { white-space: nowrap; flex: none; }
 [data-vendor="gemini-spark"] .rc-name { white-space: nowrap; }
+
+[data-vendor="gemini-spark"] .rc-hright { margin-left: auto; }

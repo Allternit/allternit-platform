@@ -13,7 +13,15 @@
     "surfaceDark": "#11152b",
     "textDark": "#eef0fb",
     "accentDark": "#8da0ff",
-    "borderDark": "rgba(141,160,255,.2)"
+    "borderDark": "rgba(141,160,255,.2)",
+    "userBubble": "#4458d6",
+    "botBubble": "#e9edf9",
+    "userBubbleDark": "#5a6df0",
+    "botBubbleDark": "#1b2142",
+    "composerFill": "#ffffff",
+    "sendButton": "#4458d6",
+    "sendButtonDark": "#5a6df0",
+    "pageGradient": "linear-gradient(180deg,#dfe6f7 0,#f7f8fd 90px)"
   },
   "threadHeader": "bot_name_with_status",
   "activityView": "inline_working_indicator",
@@ -42,6 +50,32 @@
   "skin": "slashy",
   "sources": [
     "BRAND ONLY: refs/slashy/og.jpg colours + wordmark; no real UI source",
-    "Slashy: BRAND ONLY (no real app screen found; refs/slashy/og.jpg is the site share image). Taken from it: lowercase \"s/ashy\" wordmark in electric blue #4458d6 (a grotesk sans, tight) over a painterly periwinkle sky (#8da6dc to #c9d3ee). Everything else (bubble shapes, composer, rows) is a plain neutral chat layout, NOT claimed to be Slashy's UI."
-  ]
+    "Slashy: BRAND ONLY (no real app screen found; refs/slashy/og.jpg is the site share image). Taken from it: lowercase \"s/ashy\" wordmark in electric blue #4458d6 (a grotesk sans, tight) over a painterly periwinkle sky (#8da6dc to #c9d3ee). Everything else (bubble shapes, composer, rows) is a plain neutral chat layout, NOT claimed to be Slashy's UI.",
+    "12-04 hand tune (step 5): BRAND ONLY. Only the royal blue ~#4458d6 of the wordmark and the sky-blue backdrop of og.jpg are read; there is no screenshot of Slashy's app, so every other value is inferred from that blue. The card shows the lowercase wordmark and a plain blue rounded-square mark (no vendor logo file)."
+  ],
+  "typographyHints": {
+    "sans": "'Helvetica Neue', -apple-system, Arial, sans-serif",
+    "wordmark": "lowercase, slightly negative tracking, medium weight"
+  },
+  "inferred": {
+    "surface": true,
+    "surfaceMuted": true,
+    "border": true,
+    "text": true,
+    "textMuted": true,
+    "surfaceDark": true,
+    "textDark": true,
+    "accentDark": true,
+    "borderDark": true,
+    "userBubble": true,
+    "botBubble": true,
+    "userBubbleDark": true,
+    "botBubbleDark": true,
+    "composerFill": true,
+    "sendButton": true,
+    "sendButtonDark": true,
+    "pageGradient": true,
+    "typographyHints": true,
+    "accentForeground": true
+  }
 }
