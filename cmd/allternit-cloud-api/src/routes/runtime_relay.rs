@@ -1404,6 +1404,15 @@ async fn runtime_socket(socket: WebSocket, state: Arc<ApiState>, expected_id: St
         relay_hub().write().await.remove(&runtime_id);
         return;
     }
+    // Agents wall B5: a runtime that missed a Stop all while offline gets the
+    // owner's newest stop epoch now (it applies it once, to runs it started
+    // before the epoch). Spawned: the request rides this connection's pump.
+    {
+        let (db, rid) = (state.db.clone(), runtime_id.clone());
+        tokio::spawn(async move {
+            let _ = super::computer_agents::on_runtime_connected(&db, &rid).await;
+        });
+    }
 
     let mut ping = tokio::time::interval(Duration::from_secs(25));
     loop {

@@ -3,8 +3,8 @@
 //!
 //! Three kinds, each a short title and body plus data the app opens the run with:
 //!
-//! * `aci_approval`: `{kind, run_id, computer_id, approval_id, approval_kind: "action"|"credential",
-//!   credential?: {name, domain}, message}`. APNs category `ACI_APPROVAL` (APPROVE needs auth, DENY is destructive).
+//! * `aci_approval`: `{kind, run_id, computer_id, approval_id, approval_kind: "action"|"credential"|"batch",
+//!   credential?: {name, domain}, count? (batch: how many calls), message}`. APNs category `ACI_APPROVAL` (APPROVE needs auth, DENY is destructive).
 //! * `aci_human`: `{kind, run_id, computer_id, reason, secret}`. Category `ACI_HUMAN` (CONTINUE, STOP).
 //! * `aci_blocked`: `{kind, run_id, computer_id, domain, block_kind, rerun_targets}`. Category `ACI_BLOCKED` (OPEN).
 //!
@@ -91,9 +91,16 @@ pub fn build(raw: &Value, bot: &str) -> Option<PushMessage> {
             if approval_id.is_empty() {
                 return None;
             }
-            let approval_kind = one_of(raw.get("approval_kind"), &["action", "credential"], "action");
+            let approval_kind = one_of(raw.get("approval_kind"), &["action", "credential", "batch"], "action");
             let message = clip(raw.get("message"), 300);
             let mut data = json!({ "kind": kind, "run_id": run_id, "computer_id": computer_id, "approval_id": approval_id, "approval_kind": approval_kind, "message": message });
+            // A grouped approval (Agents wall B3): how many calls it covers. The body is
+            // its server-written title, e.g. "Ada wants to delete 10 items in Reminders".
+            if approval_kind == "batch" {
+                if let Some(n) = raw.get("count").and_then(Value::as_u64).filter(|n| (1..=10_000).contains(n)) {
+                    data["count"] = json!(n);
+                }
+            }
             let mut body = message;
             if approval_kind == "credential" {
                 let (name, domain) = (clip(raw.pointer("/credential/name"), 80), clip(raw.pointer("/credential/domain"), 120));
@@ -209,5 +216,24 @@ mod tests {
         assert!(!all.contains("hunter2-secret") && m.data.get("value").is_none() && m.data.get("password").is_none());
         // The FCM and APNs bodies are built from this same data.
         assert!(!fcm::message(&m, "tok").to_string().contains("hunter2-secret"));
+    }
+
+    /// A grouped approval (B3 sends `approval_kind: "batch"` + `count`, the title in
+    /// `message`) keeps both, so the phone says what the batch does.
+    #[test]
+    fn routes_computer_agents_push_allowlist_keeps_batch_and_count() {
+        let raw = json!({
+            "kind": "aci_approval", "run_id": "r", "computer_id": "c", "approval_id": "a1",
+            "approval_kind": "batch", "count": 10, "message": "Ada wants to delete 10 items in Reminders", "items": ["secret label"]
+        });
+        let m = build(&raw, "Ada").unwrap();
+        assert_eq!((m.data["approval_kind"].as_str(), m.data["count"].as_u64()), (Some("batch"), Some(10)));
+        assert_eq!((m.title.as_str(), m.body.as_str()), ("Ada needs your OK", "Ada wants to delete 10 items in Reminders"));
+        assert!(m.data.get("items").is_none(), "only allowlisted fields reach a phone");
+        // A count on a single action is dropped; an unknown kind still reads as action.
+        let one = build(&json!({ "kind": "aci_approval", "run_id": "r", "computer_id": "c", "approval_id": "a2", "approval_kind": "action", "count": 3 }), "Ada").unwrap();
+        assert!(one.data.get("count").is_none());
+        let odd = build(&json!({ "kind": "aci_approval", "run_id": "r", "computer_id": "c", "approval_id": "a3", "approval_kind": "everything" }), "Ada").unwrap();
+        assert_eq!(odd.data["approval_kind"], "action");
     }
 }

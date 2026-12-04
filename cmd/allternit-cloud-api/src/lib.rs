@@ -643,6 +643,9 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         // AllternitOS kernel approval relay to phones (step 18): runtime signature on
         // /requests, Clerk session only on the phone routes; self-authenticating.
         .merge(routes::kernel_relay::routes())
+        // Agents wall B5: cross-runtime Stop all (person's session or runtime
+        // signature) and the merged agents list (session); self-authenticating.
+        .merge(routes::computer_agents::routes())
         // API keys verify the Clerk session per-request and store only hashes.
         .merge(routes::api_keys::routes())
         // Allternit Platform API (/v1/accounts, /v1/usage, … plus console
