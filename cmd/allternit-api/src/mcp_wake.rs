@@ -175,11 +175,107 @@ pub fn mark_own(c: &Connection, owner: &str, event: &mut Value, now_ms: i64) -> 
 
 // ---------------------------------------------------------------- `when` filter
 
-/// The C8 `when` filter seam. Step 3.2 fills this in (ops eq, ne, contains,
-/// gt, lt, exists over dotted paths into `event.data`); until then every
-/// event passes.
-pub fn when_passes(_when_json: Option<&str>, _event: &Value) -> bool {
-    true
+/// One C8 filter: `{path, op, value}`. The path is dotted, into `event.data`.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WhenFilter {
+    pub path: String,
+    pub op: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+}
+
+pub const WHEN_MAX_FILTERS: usize = 8;
+pub const WHEN_MAX_DEPTH: usize = 5;
+
+/// C8 validation shared by rules and watches: at most 8 filters, a known op,
+/// a dotted path of 1 to 5 segments, and a value for every op but `exists`.
+pub fn validate_when(filters: &[WhenFilter]) -> Result<(), String> {
+    if filters.len() > WHEN_MAX_FILTERS {
+        return Err(format!("At most {WHEN_MAX_FILTERS} when filters"));
+    }
+    for f in filters {
+        let depth = f.path.split('.').count();
+        if f.path.is_empty() || f.path.split('.').any(str::is_empty) || depth > WHEN_MAX_DEPTH {
+            return Err(format!("when path must be 1 to {WHEN_MAX_DEPTH} dotted segments"));
+        }
+        match f.op.as_str() {
+            "exists" => {
+                if f.value.as_ref().is_some_and(|v| !v.is_boolean()) {
+                    return Err("when exists takes true or false".into());
+                }
+            }
+            "eq" | "ne" | "contains" | "gt" | "lt" => match &f.value {
+                None => return Err(format!("when {} needs a value", f.op)),
+                Some(v) if matches!(f.op.as_str(), "gt" | "lt") && !v.is_number() => {
+                    return Err(format!("when {} needs a number", f.op));
+                }
+                _ => {}
+            },
+            _ => return Err("when op is eq, ne, contains, gt, lt or exists".into()),
+        }
+    }
+    Ok(())
+}
+
+/// Digest window: 0 (off), or 300 to 86400 seconds.
+pub fn validate_digest_window(seconds: u32) -> Result<(), String> {
+    if seconds == 0 || (300..=86400).contains(&seconds) {
+        Ok(())
+    } else {
+        Err("digestWindowSeconds is 0, or 300 to 86400".into())
+    }
+}
+
+fn json_eq(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+fn data_at<'a>(event: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut cur = event.get("data")?;
+    for seg in path.split('.') {
+        cur = match cur {
+            Value::Array(a) => a.get(seg.parse::<usize>().ok()?)?,
+            _ => cur.get(seg)?,
+        };
+    }
+    Some(cur)
+}
+
+fn filter_passes(f: &WhenFilter, event: &Value) -> bool {
+    let found = data_at(event, &f.path);
+    let want = f.value.as_ref();
+    match f.op.as_str() {
+        "exists" => {
+            let present = found.is_some_and(|v| !v.is_null());
+            present == want.and_then(Value::as_bool).unwrap_or(true)
+        }
+        "eq" => matches!((found, want), (Some(a), Some(b)) if json_eq(a, b)),
+        "ne" => !matches!((found, want), (Some(a), Some(b)) if json_eq(a, b)),
+        "contains" => match (found, want) {
+            (Some(Value::String(a)), Some(Value::String(b))) => a.contains(b.as_str()),
+            (Some(Value::Array(a)), Some(b)) => a.iter().any(|x| json_eq(x, b)),
+            _ => false,
+        },
+        "gt" => matches!((found.and_then(Value::as_f64), want.and_then(Value::as_f64)), (Some(a), Some(b)) if a > b),
+        "lt" => matches!((found.and_then(Value::as_f64), want.and_then(Value::as_f64)), (Some(a), Some(b)) if a < b),
+        _ => false,
+    }
+}
+
+/// The C8 `when` filter: every filter must pass (AND). No filters passes;
+/// stored filters that no longer parse fail closed.
+pub fn when_passes(when_json: Option<&str>, event: &Value) -> bool {
+    let Some(raw) = when_json.map(str::trim).filter(|r| !r.is_empty() && *r != "null") else {
+        return true;
+    };
+    match serde_json::from_str::<Vec<WhenFilter>>(raw) {
+        Ok(filters) => filters.iter().all(|f| filter_passes(f, event)),
+        Err(_) => false,
+    }
 }
 
 // ---------------------------------------------------------------- triage
