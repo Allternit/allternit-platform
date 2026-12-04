@@ -5,12 +5,18 @@ import { RuntimeLocked, RuntimePicker, type RuntimePick } from '../../components
 import { COMMON_HELP_ARGS } from '../../constants/xml'
 import { getActiveBotChat, setActiveBotChat } from '../../bootstrap/state'
 import { Select } from '../../components/CustomSelect/select'
-import { Text } from '../../ink'
+import { Text, useInput } from '../../ink'
 import instances from '../../ink/instances.js'
 import { getSessionId } from '../../bootstrap/state'
 import {
   fetchRuntimeCard,
   formatRuntimeCard,
+  approvalOptionLabel,
+  connectRuntimeSession,
+  pendingApprovals,
+  respondRuntimeApproval,
+  vendorPacks,
+  type ApprovalOption,
   agoLabel,
   listRuntimeSessions,
   runtimeOpenArgv,
@@ -205,19 +211,117 @@ function RuntimeSessions({ onDone }: { onDone: LocalJSXCommandOnDone }) {
   )
 }
 
+
+/** Vendor bots in the registry: the gateway runtimes, with their official vendor name. */
+function vendorBotRuntimes(): RuntimeEntry[] {
+  return listRuntimes().filter(r => r.adapter.kind === 'gateway')
+}
+
+/** `/runtime bots`: each vendor bot with its vendor and the state of its card, as text. */
+function VendorBots({ onDone }: { onDone: LocalJSXCommandOnDone }) {
+  useEffect(() => {
+    void (async () => {
+      const bots = vendorBotRuntimes()
+      if (!bots.length) return onDone('No vendor bots in this catalog yet.', { display: 'system' })
+      const sessions = await listRuntimeSessions()
+      const lines = bots.map(r => {
+        const s = sessions.find(x => x.runtimeId === r.id)
+        const state = s ? s.state.replace(/_/g, ' ') : 'not started'
+        return `  ${r.name} (${r.vendor}) · ${state}  /runtime open ${r.id}`
+      })
+      onDone(['Vendor bots', ...lines].join('\n'), { display: 'system' })
+    })().catch(e => onDone(`Could not list vendor bots: ${(e as Error).message}`, { display: 'system' }))
+  }, [])
+  return <Text dimColor={true}>Loading vendor bots…</Text>
+}
+
+/**
+ * `/runtime respond <session>`: answer a pending approval by key press.
+ * Human-only: this runs in the person's own interactive session and is not a
+ * tool. Number picks an option, y confirms, esc cancels. Nothing is sent
+ * without the confirm key.
+ */
+function RespondApproval({ sessionId, onDone }: { sessionId: string; onDone: LocalJSXCommandOnDone }) {
+  const [approval, setApproval] = useState<{ approvalId: string; title: string; options: ApprovalOption[] } | null | undefined>()
+  const [picked, setPicked] = useState<ApprovalOption>()
+  useEffect(() => {
+    void fetchRuntimeCard(sessionId).then(c => {
+      const a = pendingApprovals(c?.items)[0]
+      setApproval(a ? { approvalId: a.approvalId!, title: a.title ?? 'Approval', options: a.options ?? [] } : null)
+    })
+  }, [])
+  useEffect(() => {
+    if (approval === null) onDone('Nothing is waiting for you on that session.', { display: 'system' })
+  }, [approval])
+  useInput((input, key) => {
+    if (!approval) return
+    if (key.escape) return onDone('Left it waiting.', { display: 'system' })
+    const n = Number(input)
+    if (Number.isInteger(n) && n >= 1 && n <= approval.options.length) return setPicked(approval.options[n - 1])
+    if (input === 'y' && picked) {
+      void respondRuntimeApproval(sessionId, approval.approvalId, picked.id).then(r =>
+        onDone(r.ok ? `Sent: ${approvalOptionLabel(picked)}.` : r.status === 403 ? 'Refused: only you can answer, from your own signed-in session.' : 'Could not send the answer.', { display: 'system' }),
+      )
+    }
+  })
+  if (approval === undefined) return <Text dimColor={true}>Loading approval…</Text>
+  if (!approval) return null
+  return (
+    <Text>
+      {[approval.title, ...approval.options.map((o, i) => `  ${i + 1}  ${approvalOptionLabel(o)}`), picked ? `Send "${approvalOptionLabel(picked)}"? y confirm · esc cancel` : 'Press a number · esc cancel'].join('\n')}
+    </Text>
+  )
+}
+
+/** `/runtime connect <pack>`: start sign-in for that vendor's bot. Prints the viewer link; opens nothing. */
+function ConnectPack({ pack, onDone }: { pack: string; onDone: LocalJSXCommandOnDone }) {
+  useEffect(() => {
+    void (async () => {
+      const packs = vendorPacks(listRuntimes() as ReadonlyArray<{ gateway?: { pack?: string } | null }>)
+      if (!packs.includes(pack)) return onDone(`Unknown vendor '${pack}'. Known: ${packs.join(', ') || 'none'}.`, { display: 'system' })
+      const rt = vendorBotRuntimes().find(r => (r as { gateway?: { pack?: string } }).gateway?.pack === pack)
+      const sessions = await listRuntimeSessions()
+      const s = sessions.find(x => x.runtimeId === rt?.id)
+      if (!s) return onDone(`Start the bot first: /runtime open ${rt?.id}`, { display: 'system' })
+      const r = await connectRuntimeSession(s.id, 'sign_in')
+      onDone(r ? `Sign-in started for ${pack}.${r.viewerUrl ? `\nOpen this link to finish: ${r.viewerUrl}` : '\nFinish in the vendor window on the computer.'}` : 'Could not start sign-in.', { display: 'system' })
+    })().catch(e => onDone(`Could not connect: ${(e as Error).message}`, { display: 'system' }))
+  }, [])
+  return <Text dimColor={true}>Starting sign-in…</Text>
+}
+
 export const call: LocalJSXCommandCall = async (onDone, _context, args) => {
   args = args?.trim() || ''
   if (COMMON_HELP_ARGS.includes(args)) {
-    onDone('Run /runtime to choose the runtime (how it works), then the brain (how it thinks). /runtime <id> starts on that runtime. /runtime open <id> hands the terminal to the real CLI (back here when it exits). /runtime sessions lists runtime sessions to pick up. /runtime stop <session> stops a running one. List the ready ones with gizzi agents harness runtimes, and everything with --all (gizzi runtime catalog --all for the full registry).', {
+    onDone('Run /runtime to choose the runtime (how it works), then the brain (how it thinks). /runtime <id> starts on that runtime. /runtime open <id> hands the terminal to the real CLI (back here when it exits). /runtime sessions lists runtime sessions to pick up. /runtime bots lists vendor bots and their state. /runtime respond <session> answers a waiting approval (you only, by key press). /runtime connect <vendor> starts sign-in. /runtime stop <session> stops a running one. List the ready ones with gizzi agents harness runtimes, and everything with --all (gizzi runtime catalog --all for the full registry).', {
       display: 'system',
     })
     return
   }
   const [verb, ...rest] = args.split(/\s+/)
   if (verb === 'sessions') return <RuntimeSessions onDone={onDone} />
+  if (verb === 'bots') return <VendorBots onDone={onDone} />
+  if (verb === 'respond') {
+    if (!rest[0] || !/^[A-Za-z0-9_-]+$/.test(rest[0])) {
+      onDone('Usage: /runtime respond <session id>. Answers a waiting approval by key press.', { display: 'system' })
+      return
+    }
+    return <RespondApproval sessionId={rest[0]} onDone={onDone} />
+  }
+  if (verb === 'connect') {
+    if (!rest[0]) {
+      onDone('Usage: /runtime connect <vendor>. Starts sign-in for that vendor bot.', { display: 'system' })
+      return
+    }
+    return <ConnectPack pack={rest[0]} onDone={onDone} />
+  }
   if (verb === 'open') {
     if (!rest[0]) {
       onDone('Usage: /runtime open <id>. Hands the terminal to the real CLI; it comes back when the CLI exits.', { display: 'system' })
+      return
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(rest[0])) {
+      onDone('That id has characters a runtime id cannot have.', { display: 'system' })
       return
     }
     return <OpenRuntime runtimeId={rest[0]} onDone={onDone} />
