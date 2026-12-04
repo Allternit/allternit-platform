@@ -726,7 +726,7 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
             return rpc_reply(&era, mcp_protocol::rpc_err(&id, mcp_protocol::codes::METHOD_NOT_FOUND, "Events are not available"));
         };
         let principal = crate::routes::mcp_events::Principal { user_id: caller.user_id.clone(), client: caller.client.clone(), target: target.approval_target() };
-        let reply = crate::routes::mcp_events::handle(store, &principal, &id, rpc_method, &request["params"], chrono::Utc::now()).await;
+        let reply = crate::routes::mcp_events::handle(store, &principal, &id, rpc_method, &request["params"], chrono::Utc::now(), crate::routes::mcp_events::pick_dialect(&era, &request["params"])).await;
         return rpc_reply(&era, mcp_protocol::finish(&spec, &era, rpc_method, reply));
     }
 

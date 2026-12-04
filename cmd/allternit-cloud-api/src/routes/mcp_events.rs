@@ -41,7 +41,7 @@ use rand::RngCore;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use mcp_protocol::events::{self as ev, codes, DeliveryMode};
+use mcp_protocol::events::{self as ev, codes_for, CodeSet, DeliveryMode, Dialect, EventErrorKind};
 
 use super::allternit_events::{self, Audience};
 use super::platform_v1::events::{post_vetted, standard_headers, PostError, KIND_MCP, SIGNER_STANDARD};
@@ -121,8 +121,41 @@ pub trait EventsStore: Send + Sync {
     async fn verify_callback(&self, url: &str, secret: &str, subscription_id: &str, challenge: &str) -> Result<(), CallbackError>;
 }
 
+/// Which error-code set this request gets. Official only when the client
+/// declared the events extension (`io.modelcontextprotocol/events`) in its
+/// client capabilities, which SEP-3415 clients do. Protocol version and the
+/// `Mcp-Name` header are not signals: ChatGPT speaks 2026-07-28 with its own
+/// events profile and documents -32015 for a failed callback check, so it
+/// must keep the Legacy set. There is no client-name detection (pin P13).
+pub fn pick_dialect(era: &mcp_protocol::Era, params: &Value) -> Dialect {
+    const EXT: &str = "io.modelcontextprotocol/events";
+    let in_meta = params
+        .get("_meta")
+        .and_then(|m| m.get(mcp_protocol::META_CLIENT_CAPABILITIES))
+        .and_then(|c| c.get("extensions"))
+        .and_then(|e| e.get(EXT))
+        .is_some();
+    let in_era = match era {
+        mcp_protocol::Era::Modern { client_capabilities, .. } => client_capabilities.get("extensions").and_then(|e| e.get(EXT)).is_some(),
+        mcp_protocol::Era::Legacy { .. } => false,
+    };
+    if in_meta || in_era {
+        Dialect::Official
+    } else {
+        Dialect::Legacy
+    }
+}
+
 fn err(id: &Value, code: i64, data: Value) -> Value {
-    mcp_protocol::rpc_err_data(id, code, ev::code_name(code), data)
+    let name = match ev::parse_error_code(code) {
+        Some(EventErrorKind::NotFound) => "NotFound",
+        Some(EventErrorKind::Forbidden) => "Forbidden",
+        Some(EventErrorKind::ResourceExhausted) => "ResourceExhausted",
+        Some(EventErrorKind::Unsupported) => "Unsupported",
+        Some(EventErrorKind::CallbackEndpointError) => "CallbackEndpointError",
+        None => ev::code_name(code),
+    };
+    mcp_protocol::rpc_err_data(id, code, name, data)
 }
 
 fn invalid(id: &Value, message: &str) -> Value {
@@ -137,7 +170,7 @@ fn random_hex(n: usize) -> String {
 
 /// Check the arguments against the event's filters and bind `bot_id` on a
 /// bot connector. Returns the arguments that identify the subscription.
-fn bind_arguments(principal: &Principal, event: &allternit_events::EventType, arguments: &Value) -> Result<Value, (i64, String)> {
+fn bind_arguments(principal: &Principal, event: &allternit_events::EventType, arguments: &Value, c: &CodeSet) -> Result<Value, (i64, String)> {
     let Some(obj) = arguments.as_object() else {
         return Err((mcp_protocol::codes::INVALID_PARAMS, "arguments must be an object".into()));
     };
@@ -147,7 +180,7 @@ fn bind_arguments(principal: &Principal, event: &allternit_events::EventType, ar
     for (k, v) in obj {
         if principal.bot().is_some() && k == "bot_id" {
             if v.as_str() != principal.bot() {
-                return Err((codes::FORBIDDEN, "this connector only sees its own bot's events".into()));
+                return Err((c.forbidden, "this connector only sees its own bot's events".into()));
             }
             continue;
         }
@@ -167,14 +200,14 @@ fn bind_arguments(principal: &Principal, event: &allternit_events::EventType, ar
 
 /// Answer one `events/*` request. `id` is the JSON-RPC id. The caller
 /// decorates the result for the request's era (`mcp_protocol::finish`).
-pub async fn handle(store: &dyn EventsStore, principal: &Principal, id: &Value, method: &str, params: &Value, now: DateTime<Utc>) -> Value {
+pub async fn handle(store: &dyn EventsStore, principal: &Principal, id: &Value, method: &str, params: &Value, now: DateTime<Utc>, dialect: Dialect) -> Value {
     match method {
         "events/list" => {
             let events = allternit_events::mcp_list(principal.audience());
             mcp_protocol::rpc_ok(id, json!({ "events": events }))
         }
-        "events/subscribe" => subscribe(store, principal, id, params, now).await,
-        "events/unsubscribe" => unsubscribe(store, principal, id, params).await,
+        "events/subscribe" => subscribe(store, principal, id, params, now, dialect).await,
+        "events/unsubscribe" => unsubscribe(store, principal, id, params, dialect).await,
         other => mcp_protocol::rpc_err(id, mcp_protocol::codes::METHOD_NOT_FOUND, format!("Method not found: {other}")),
     }
 }
@@ -184,26 +217,27 @@ fn store_failed(id: &Value, error: String) -> Value {
     mcp_protocol::rpc_err(id, -32603, "Internal error")
 }
 
-async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, params: &Value, now: DateTime<Utc>) -> Value {
+async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, params: &Value, now: DateTime<Utc>, dialect: Dialect) -> Value {
+    let c = codes_for(dialect);
     let p: ev::SubscribeParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => return invalid(id, &format!("invalid events/subscribe params: {e}")),
     };
     let Some(event) = allternit_events::find(&p.name).filter(|e| e.visible_to(principal.audience())) else {
-        return err(id, codes::NOT_FOUND, json!({ "kind": "event", "name": p.name }));
+        return err(id, c.not_found, json!({ "kind": "event", "name": p.name }));
     };
     if p.delivery.mode != DeliveryMode::Webhook {
         let mode = serde_json::to_value(p.delivery.mode).unwrap_or(Value::Null);
-        return err(id, codes::UNSUPPORTED, json!({ "feature": "deliveryMode", "value": mode }));
+        return err(id, c.unsupported, json!({ "feature": "deliveryMode", "value": mode }));
     }
     let (url, _) = match ev::validate_webhook(&p.delivery, true) {
         Ok(v) => v,
         Err(e) => return invalid(id, &e),
     };
     let secret = p.delivery.secret.clone().unwrap_or_default();
-    let arguments = match bind_arguments(principal, event, &p.arguments) {
+    let arguments = match bind_arguments(principal, event, &p.arguments, &c) {
         Ok(a) => a,
-        Err((code, msg)) if code == codes::FORBIDDEN => return err(id, code, json!({ "reason": msg })),
+        Err((code, msg)) if code == c.forbidden => return err(id, code, json!({ "reason": msg })),
         Err((_, msg)) => return invalid(id, &msg),
     };
     let sub_id = ev::subscription_id(&principal.key(), &url, event.name, &arguments);
@@ -214,7 +248,7 @@ async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, p
     };
     if existing.is_none() {
         match store.live_count(principal).await {
-            Ok(n) if n >= MAX_SUBSCRIPTIONS => return err(id, codes::RESOURCE_EXHAUSTED, json!({ "limit": "subscriptions", "max": MAX_SUBSCRIPTIONS })),
+            Ok(n) if n >= MAX_SUBSCRIPTIONS => return err(id, c.resource_exhausted, json!({ "limit": "subscriptions", "max": MAX_SUBSCRIPTIONS })),
             Ok(_) => {}
             Err(e) => return store_failed(id, e),
         }
@@ -228,7 +262,7 @@ async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, p
         match store.verify_callback(&url, &secret, &sub_id, &random_hex(24)).await {
             Ok(()) => verified_at = Some(now),
             Err(CallbackError::Invalid(msg)) => return invalid(id, &msg),
-            Err(CallbackError::Endpoint(reason)) => return err(id, codes::CALLBACK_ENDPOINT_ERROR, json!({ "reason": reason })),
+            Err(CallbackError::Endpoint(reason)) => return err(id, c.callback_endpoint_error, json!({ "reason": reason })),
         }
     }
     let ttl_ms = ev::grant_ttl_ms(p.ttl_ms);
@@ -274,7 +308,8 @@ async fn subscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, p
     )
 }
 
-async fn unsubscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, params: &Value) -> Value {
+async fn unsubscribe(store: &dyn EventsStore, principal: &Principal, id: &Value, params: &Value, dialect: Dialect) -> Value {
+    let c = codes_for(dialect);
     let p: ev::UnsubscribeParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => return invalid(id, &format!("invalid events/unsubscribe params: {e}")),
@@ -285,7 +320,7 @@ async fn unsubscribe(store: &dyn EventsStore, principal: &Principal, id: &Value,
     };
     // Unknown names and foreign bots can't match anything we hold: still `{}`.
     if let Some(event) = allternit_events::find(&p.name).filter(|e| e.visible_to(principal.audience())) {
-        if let Ok(arguments) = bind_arguments(principal, event, &p.arguments) {
+        if let Ok(arguments) = bind_arguments(principal, event, &p.arguments, &c) {
             let sub_id = ev::subscription_id(&principal.key(), &url, event.name, &arguments);
             if let Err(e) = store.remove(&sub_id, "unsubscribed").await {
                 return store_failed(id, e);
@@ -575,7 +610,8 @@ pub async fn owner_subscriptions(db: &PgPool, user_id: &str) -> Result<Vec<Owner
 /// The signed `terminated` envelope for one subscription.
 pub fn terminated_request(subscription_id: &str, secret: &str, reason: &str, now_unix: i64) -> Option<(Vec<(String, String)>, Vec<u8>)> {
     let key = mcp_protocol::webhooks::parse_secret(secret).ok()?;
-    let body = serde_json::to_vec(&ev::terminated_envelope(subscription_id, codes::FORBIDDEN, json!({ "reason": reason }))).ok()?;
+    // step 2.3: the dialect is not stored yet; use the stored one once migration 174 lands.
+    let body = serde_json::to_vec(&ev::terminated_envelope(subscription_id, codes_for(Dialect::Legacy).forbidden, json!({ "reason": reason }))).ok()?;
     let mut headers = standard_headers(&[&key], &format!("msg_terminated_{subscription_id}"), now_unix, &body);
     headers.push((ev::HEADER_SUBSCRIPTION_ID.to_string(), subscription_id.to_string()));
     headers.push(("user-agent".into(), "Allternit-Webhooks/1.0".into()));
@@ -640,6 +676,7 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
+    use mcp_protocol::events::codes;
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
     use std::collections::HashMap;
     use std::sync::Mutex;
@@ -665,17 +702,17 @@ mod tests {
     }
 
     async fn sub(store: &MemStore, p: &Principal, params: Value, now: DateTime<Utc>) -> Value {
-        handle(store, p, &json!(1), "events/subscribe", &params, now).await
+        handle(store, p, &json!(1), "events/subscribe", &params, now, Dialect::Legacy).await
     }
 
     #[tokio::test]
     async fn list_is_scoped_to_the_server() {
         let store = MemStore::default();
-        let a = handle(&store, &agents(), &json!(1), "events/list", &json!({}), t0()).await;
+        let a = handle(&store, &agents(), &json!(1), "events/list", &json!({}), t0(), Dialect::Legacy).await;
         let names: Vec<_> = a["result"]["events"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"approval.requested") && !names.contains(&"vendor.ticket.created"));
         assert_eq!(a["result"]["events"][0]["delivery"][0], "webhook");
-        let b = handle(&store, &bot("b1"), &json!(1), "events/list", &json!({}), t0()).await;
+        let b = handle(&store, &bot("b1"), &json!(1), "events/list", &json!({}), t0(), Dialect::Legacy).await;
         let names: Vec<_> = b["result"]["events"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"vendor.ticket.created") && !names.contains(&"approval.requested"));
     }
@@ -786,6 +823,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn another_bots_id_is_forbidden_with_the_code_set_of_the_dialect() {
+        let store = MemStore::default();
+        let params = sub_params("vendor.ticket.created", json!({ "bot_id": "b2" }), &secret(1), None);
+        let legacy = handle(&store, &bot("b1"), &json!(1), "events/subscribe", &params, t0(), Dialect::Legacy).await;
+        assert_eq!((legacy["error"]["code"].as_i64(), legacy["error"]["message"].as_str()), (Some(-32012), Some("Forbidden")));
+        let official = handle(&store, &bot("b1"), &json!(1), "events/subscribe", &params, t0(), Dialect::Official).await;
+        assert_eq!((official["error"]["code"].as_i64(), official["error"]["message"].as_str()), (Some(-32024), Some("Forbidden")));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_event_is_not_found_in_the_dialects_code() {
+        let store = MemStore::default();
+        let params = sub_params("nope.event", json!({}), &secret(1), None);
+        let legacy = handle(&store, &agents(), &json!(1), "events/subscribe", &params, t0(), Dialect::Legacy).await;
+        let official = handle(&store, &agents(), &json!(1), "events/subscribe", &params, t0(), Dialect::Official).await;
+        assert_eq!(legacy["error"]["code"], -32011);
+        assert_eq!((official["error"]["code"].as_i64(), official["error"]["message"].as_str()), (Some(-32023), Some("NotFound")));
+        // Invalid params stay -32602 in both.
+        let bad = handle(&store, &agents(), &json!(1), "events/subscribe", &json!({ "name": 5 }), t0(), Dialect::Official).await;
+        assert_eq!(bad["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn the_dialect_is_picked_from_the_request_not_the_client_name() {
+        use mcp_protocol::Era;
+        let legacy_era = Era::Legacy { version: Some("2025-06-18".into()) };
+        let modern = Era::Modern { version: "2026-07-28".into(), client_capabilities: json!({}) };
+        let none = json!({});
+        assert_eq!(pick_dialect(&legacy_era, &none), Dialect::Legacy);
+        assert_eq!(pick_dialect(&Era::Legacy { version: None }, &none), Dialect::Legacy);
+        // ChatGPT: 2026-07-28, no events extension declared -> keeps -32015 etc.
+        assert_eq!(pick_dialect(&modern, &none), Dialect::Legacy);
+        let declared = json!({ "_meta": { "io.modelcontextprotocol/clientCapabilities": { "extensions": { "io.modelcontextprotocol/events": {} } } } });
+        assert_eq!(pick_dialect(&legacy_era, &declared), Dialect::Official);
+        let modern_declared = Era::Modern { version: "2026-07-28".into(), client_capabilities: json!({ "extensions": { "io.modelcontextprotocol/events": {} } }) };
+        assert_eq!(pick_dialect(&modern_declared, &none), Dialect::Official);
+        let other_ext = json!({ "_meta": { "io.modelcontextprotocol/clientCapabilities": { "extensions": { "io.modelcontextprotocol/ui": {} } } } });
+        assert_eq!(pick_dialect(&legacy_era, &other_ext), Dialect::Legacy);
+    }
+
+    #[tokio::test]
+    async fn events_list_has_the_routine_and_alert_events_for_agents_only() {
+        let store = MemStore::default();
+        let names = |v: Value| v["result"]["events"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let a = names(handle(&store, &agents(), &json!(1), "events/list", &json!({}), t0(), Dialect::Official).await);
+        let b = names(handle(&store, &bot("b1"), &json!(1), "events/list", &json!({}), t0(), Dialect::Official).await);
+        for n in ["routine.failed", "routine.paused", "computer.alert"] {
+            assert!(a.iter().any(|x| x == n) && !b.iter().any(|x| x == n), "{n}");
+        }
+    }
+
+    #[tokio::test]
     async fn quota_is_per_principal() {
         let store = MemStore::default();
         for i in 0..MAX_SUBSCRIPTIONS {
@@ -804,11 +893,11 @@ mod tests {
         let store = MemStore::default();
         sub(&store, &bot("b1"), sub_params("thread.needs_user", json!({}), &secret(1), None), t0()).await;
         let un = json!({ "name": "thread.needs_user", "arguments": {}, "delivery": { "url": "https://cb.example.com/hook/1" } });
-        assert_eq!(handle(&store, &bot("b1"), &json!(2), "events/unsubscribe", &un, t0()).await["result"], json!({}));
+        assert_eq!(handle(&store, &bot("b1"), &json!(2), "events/unsubscribe", &un, t0(), Dialect::Legacy).await["result"], json!({}));
         assert!(store.subs.lock().unwrap().is_empty());
-        assert_eq!(handle(&store, &bot("b1"), &json!(3), "events/unsubscribe", &un, t0()).await["result"], json!({}));
+        assert_eq!(handle(&store, &bot("b1"), &json!(3), "events/unsubscribe", &un, t0(), Dialect::Legacy).await["result"], json!({}));
         let unknown = json!({ "name": "x.y", "delivery": { "url": "https://cb.example.com/hook/1" } });
-        assert_eq!(handle(&store, &bot("b1"), &json!(4), "events/unsubscribe", &unknown, t0()).await["result"], json!({}));
+        assert_eq!(handle(&store, &bot("b1"), &json!(4), "events/unsubscribe", &unknown, t0(), Dialect::Legacy).await["result"], json!({}));
     }
 
     #[test]
@@ -895,7 +984,7 @@ mod tests {
             let store = PgOk(PgEventsStore { db });
             let mut params = sub_params(name, args, secret, None);
             params["delivery"]["url"] = json!(url);
-            let r = handle(&store, p, &json!(1), "events/subscribe", &params, now).await;
+            let r = handle(&store, p, &json!(1), "events/subscribe", &params, now, Dialect::Legacy).await;
             r["result"]["id"].as_str().unwrap_or_else(|| panic!("{r}")).to_string()
         }
 
