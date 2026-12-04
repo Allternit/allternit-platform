@@ -7,6 +7,10 @@ import { fail, ok, type AaiResult } from "@allternit/agent-gateway";
 import { APP_NAME } from "./manifest.js";
 import { DriverError, type ClickOptions, type GrokDriver } from "./driver.js";
 import { SELECTORS } from "./selectors.js";
+import { registerWindowSource, type CdpLike } from "../_shared/screencast.js";
+
+/** Key the Live window is served under: /v1/accounts/grok-bot/window/* (routes/window.ts). */
+export const GROK_WINDOW_KEY = "grok-bot";
 
 const pexec = promisify(execFile);
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
@@ -18,8 +22,26 @@ export class CdpGrokDriver implements GrokDriver {
   private ws: WebSocket | null = null;
   private seq = 0;
   private pending = new Map<number, Pending>();
+  private listeners = new Map<string, Set<(params: any) => void>>();
   constructor(private o: CdpOptions) {
     if (!LOOPBACK.has(o.host ?? "127.0.0.1")) throw new Error("CdpGrokDriver only attaches to loopback");
+    // The same Live window as the browser lanes: screencast frames out, CDP input in.
+    registerWindowSource(GROK_WINDOW_KEY, async () => {
+      await this.connect();
+      return this.window();
+    });
+  }
+  /** This renderer as a CDP session (events + commands), for the Live window. */
+  window(): CdpLike {
+    return {
+      send: (method, params) => this.send(method, params ?? {}),
+      on: (event, handler) => {
+        let set = this.listeners.get(event);
+        if (!set) this.listeners.set(event, (set = new Set()));
+        set.add(handler);
+      },
+      off: (event, handler) => void this.listeners.get(event)?.delete(handler),
+    };
   }
   private get base() { return `http://${this.o.host ?? "127.0.0.1"}:${this.o.port}`; }
 
@@ -44,7 +66,8 @@ export class CdpGrokDriver implements GrokDriver {
       ws.onerror = () => reject(new DriverError("unreachable", "CDP websocket failed"));
       ws.onclose = () => { this.ws = null; for (const p of this.pending.values()) p.reject(new DriverError("unreachable", "CDP closed")); this.pending.clear(); };
       ws.onmessage = (ev) => {
-        const m = JSON.parse(String(ev.data)) as { id?: number; result?: unknown; error?: { message: string } };
+        const m = JSON.parse(String(ev.data)) as { id?: number; result?: unknown; error?: { message: string }; method?: string; params?: unknown };
+        if (m.method) for (const h of this.listeners.get(m.method) ?? []) h(m.params);
         const p = m.id !== undefined ? this.pending.get(m.id) : undefined;
         if (!p) return; this.pending.delete(m.id!);
         m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result);
