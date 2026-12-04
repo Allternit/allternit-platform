@@ -454,7 +454,12 @@
         "NSDownloadsFolderUsageDescription": "Allternit reads files you choose from Downloads.",
         "NSRemovableVolumesUsageDescription": "Allternit opens projects you choose on external drives.",
         "NSNetworkVolumesUsageDescription": "Allternit opens projects you choose on network drives.",
-        "NSSpeechRecognitionUsageDescription": "Allternit uses speech recognition to transcribe your voice during calls."
+        "NSSpeechRecognitionUsageDescription": "Allternit uses speech recognition to transcribe your voice during calls.",
+        "NSLocalNetworkUsageDescription": "Allternit looks for SSH servers on your local network when you add a computer.",
+        "NSBonjourServices": [
+          "_ssh._tcp",
+          "_sftp-ssh._tcp"
+        ]
       }
     },
     "dmg": {
