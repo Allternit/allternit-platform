@@ -36,6 +36,65 @@ data class RuntimeConnect(val reason: String, val message: String, val action: R
 
 data class RuntimeBanner(val version: String?, val model: String?, val plan: String?, val cwd: String?)
 
+/** `avatar` of a vendor-bot session (contract 4b): `official` | `fighter` | `<packId>/<spriteId>`; the official icon is a corner badge when not `official`. */
+data class RuntimeAvatar(val choice: String, val badge: Boolean)
+
+/** `gateway` of a vendor-bot session (contract 4b): the fields the app reads. [guarantee] is exact | best_effort | read_only. */
+data class RuntimeGateway(val pack: String?, val adapterId: String?, val agentName: String?, val guarantee: String?, val verified: String?)
+
+/** `window` of a vendor-bot session: whether the Live window look exists and takes input. */
+data class RuntimeWindow(val available: Boolean, val inputSupported: Boolean)
+
+/** An `approval` item (contract 4d). Human-only: only the owner's tap on the host confirm answers it. */
+data class RuntimeApproval(
+    val approvalId: String,
+    /** allow3 | askfirst | approve | handoff */
+    val variant: String?,
+    val title: String?,
+    val detail: String?,
+    val what: String?,
+    val options: List<RuntimeApprovalOption>,
+    /** pending | approved | denied | cancelled | expired */
+    val status: String?,
+)
+
+/** [kind] is approve | approve_always | deny. */
+data class RuntimeApprovalOption(val id: String, val label: String, val kind: String?)
+
+/** A `handoff` item (contract 4d): one bot-to-bot link, drawn as a strip row. */
+data class RuntimeHandoff(
+    val seq: Long,
+    val linkId: String,
+    /** out | in */
+    val direction: String,
+    val peerSessionId: String?,
+    val peerName: String,
+    /** sent | delivered | read | answered | failed (last receipt) */
+    val state: String,
+    val flagged: Int,
+    val traceId: String?,
+    val taskId: String?,
+) {
+    /** "Sent to Muse · Delivered", or "Held for you. Nothing was sent" for a flagged payload. Names and states only. */
+    val line: String
+        get() {
+            val out = direction == "out"
+            if (flagged > 0) return "${if (out) "To" else "From"} $peerName · Held for you. Nothing was sent"
+            val label = mapOf("sent" to "Sent", "delivered" to "Delivered", "read" to "Read", "answered" to "Answered", "failed" to "Failed")[state]
+                ?: state.replaceFirstChar { it.uppercase() }
+            return "${if (out) "Sent to" else "From"} $peerName · $label"
+        }
+
+    companion object {
+        /** One row per link: the newest item of each `linkId` wins. */
+        fun latest(rows: List<RuntimeHandoff>): List<RuntimeHandoff> {
+            val byLink = LinkedHashMap<String, RuntimeHandoff>()
+            for (h in rows) if ((byLink[h.linkId]?.seq ?: -1L) <= h.seq) byLink[h.linkId] = h
+            return byLink.values.sortedBy { it.seq }
+        }
+    }
+}
+
 /** One runtime session (contract section B "Session"). [state] is idle, live, connect, ... as the server sends it. */
 data class RuntimeSession(
     val id: String,
@@ -58,7 +117,14 @@ data class RuntimeSession(
     val anchorSeq: Long,
     val createdAt: String?,
     val lastActiveAt: String?,
-)
+    /** Vendor-bot sessions only (`driver == "gateway"`, contract 4b). */
+    val avatar: RuntimeAvatar? = null,
+    val gateway: RuntimeGateway? = null,
+    val window: RuntimeWindow? = null,
+) {
+    /** A vendor bot's card (a gateway lane), not a CLI runtime. */
+    val isVendorBot: Boolean get() = driver == "gateway" || gateway != null
+}
 
 /** One recorded item of a session: kind user, step or text (a port of session-pack.ts items). */
 data class RuntimeSessionItem(
@@ -70,6 +136,10 @@ data class RuntimeSessionItem(
     val result: String?,
     val status: String?,
     val final: Boolean,
+    /** `approval` items (contract 4d). */
+    val approval: RuntimeApproval? = null,
+    /** `handoff` items (contract 4d). */
+    val handoff: RuntimeHandoff? = null,
 )
 
 /** The pane engine's visible rows while a terminal is attached. */
@@ -149,6 +219,15 @@ class RuntimeSessionsClient(private val backend: ChatBackend) {
     /** `POST /runtime-sessions/:id/stop`: stops the turn; the session goes idle, never away. */
     suspend fun stop(id: String): ApiResult<Unit> =
         ApiCall.executeUnit(okHttp, json, ApiCall.request("POST", url(id, "stop"), "{}"))
+
+    /**
+     * The server's own record of one approval (contract 4d), read by `approvalId` from the events feed. The host confirm for
+     * `runtime_session_respond` draws from this and never from the card's words. Null when it is not in the feed.
+     */
+    suspend fun approval(sessionId: String, approvalId: String): RuntimeApproval? {
+        val r = events(sessionId, after = 0L, waitSeconds = 0) as? ApiResult.Ok ?: return null
+        return r.value.items.asReversed().mapNotNull { it.approval }.firstOrNull { it.approvalId == approvalId }
+    }
 
     /** `POST /runtime-sessions/:id/terminal {cols, rows}` → terminalId: attach (starts the real CLI with resume). */
     suspend fun attachTerminal(id: String, cols: Int, rows: Int): ApiResult<String> =
@@ -238,17 +317,47 @@ class RuntimeSessionsClient(private val backend: ChatBackend) {
                 anchorSeq = o.long("anchorSeq") ?: 0L,
                 createdAt = o.str("createdAt"),
                 lastActiveAt = o.str("lastActiveAt"),
+                avatar = o.obj("avatar")?.let { a ->
+                    val choice = a.str("choice") ?: "official"
+                    RuntimeAvatar(choice, a.bool("badge") ?: (choice != "official"))
+                },
+                gateway = o.obj("gateway")?.let { g ->
+                    RuntimeGateway(g.str("pack"), g.str("adapterId"), g.str("agentName"), g.str("guarantee"), g.str("verified"))
+                },
+                window = o.obj("window")?.let { w ->
+                    RuntimeWindow(w.bool("available") ?: false, w.obj("input")?.bool("supported") ?: false)
+                },
             )
         }
 
         fun parseEvents(o: JsonObject): RuntimeSessionEvents {
             val items = o.arr("items").mapNotNull { e ->
                 val i = e as? JsonObject ?: return@mapNotNull null
+                val kind = i.str("kind") ?: return@mapNotNull null
+                val seq = i.long("seq") ?: 0L
+                val approvalId = i.str("approvalId")
+                val linkId = i.str("linkId")
+                val peer = i.obj("peer")
                 RuntimeSessionItem(
-                    seq = i.long("seq") ?: 0L,
-                    kind = i.str("kind") ?: return@mapNotNull null,
+                    seq = seq,
+                    kind = kind,
                     text = i.str("text"), tool = i.str("tool"), arg = i.str("arg"), result = i.str("result"), status = i.str("status"),
                     final = i.bool("final") ?: false,
+                    approval = if (kind == "approval" && approvalId != null) RuntimeApproval(
+                        approvalId = approvalId, variant = i.str("variant"), title = i.str("title"), detail = i.str("detail"), what = i.str("what"),
+                        options = i.arr("options").mapNotNull { e ->
+                            val op = e as? JsonObject ?: return@mapNotNull null
+                            RuntimeApprovalOption(op.str("id") ?: return@mapNotNull null, op.str("label").orEmpty(), op.str("kind"))
+                        },
+                        status = i.str("status"),
+                    ) else null,
+                    handoff = if (kind == "handoff" && linkId != null && peer != null) RuntimeHandoff(
+                        seq = seq, linkId = linkId, direction = i.str("direction") ?: "out",
+                        peerSessionId = peer.str("runtimeSessionId"), peerName = peer.str("name").orEmpty(),
+                        state = (i.arr("receipts").lastOrNull() as? JsonObject)?.str("state") ?: "sent",
+                        flagged = i.obj("screened")?.long("flagged")?.toInt() ?: 0,
+                        traceId = i.str("traceId"), taskId = i.str("taskId"),
+                    ) else null,
                 )
             }
             val screen = o.obj("screen")?.let { s ->

@@ -66,7 +66,12 @@ data class RuntimeEntry(
     val docs: String?,
     /** Subscription plans allowed inside this runtime (registry `plans`); null on an older server, see [plansOf]. */
     val plans: List<String>? = null,
+    /** A vendor bot's pack (`openai`, `xai`, ...) from the registry's `gateway.pack`; null for a CLI runtime. */
+    val gatewayPack: String? = null,
 ) {
+    /** A vendor bot (a gateway lane), not a CLI runtime. */
+    val isVendorBot: Boolean get() = adapterKind == "gateway"
+
     /** The tokens for [look] (falls back to the other look, like web `runtimeTokens`). */
     fun tokens(look: String? = null): LookTokens? {
         val want = look ?: lookDefault

@@ -1132,7 +1132,7 @@ private fun ModelChip(models: ModelStore, open: Boolean, iconOnly: Boolean = fal
     ) {
         if (runtimeName != null) {
             // The runtime's own logo (Claude Code = Claude mark); no official logo = the neutral terminal glyph.
-            com.allternit.core.design.ProviderLogoMark(runtimeId ?: runtimeName, 18.dp)
+            com.allternit.core.design.ProviderLogoMark(vendorBotLogoKeyOf(runtimeId ?: runtimeName), 18.dp)
             if (!iconOnly) Text(label, color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
         } else if (models.isLoading && models.chatModels.isEmpty()) {
             CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = c.textSecondary)
@@ -1215,6 +1215,12 @@ private fun PhoneArmedChip(onClear: () -> Unit) {
     }
 }
 
+/** The official icon a runtime id draws: a vendor bot wears its vendor pack's mark when it has none of its own. */
+private fun vendorBotLogoKeyOf(id: String): String {
+    val e = com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.firstOrNull { it.id == id }
+    return com.allternit.core.design.vendorBotLogoKey(id, e?.gatewayPack, e?.vendor)
+}
+
 /** Contract E: "To: <runtime> ✕". The target stays until the X clears it, then sends go to the chat's own assistant again. */
 @Composable
 private fun RuntimeTargetChip(id: String, name: String, onClear: () -> Unit) {
@@ -1228,7 +1234,7 @@ private fun RuntimeTargetChip(id: String, name: String, onClear: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        com.allternit.core.design.ProviderLogoMark(id, 16.dp)
+        com.allternit.core.design.ProviderLogoMark(vendorBotLogoKeyOf(id), 16.dp)
         Text("To: $name", color = c.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Send to Allternit again", onClick = onClear), contentAlignment = Alignment.Center) {
             Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), contentDescription = "Clear runtime target", tint = c.textPrimary, modifier = Modifier.size(10.dp))
@@ -2098,8 +2104,9 @@ internal class AtSources {
             if (context != null) runCatching { com.allternit.feature.bots.runtimes.RuntimeRegistry.load(context) }
             val installed = com.allternit.feature.bots.runtimes.RuntimeRegistry.installed.value
             val all = com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.filter { it.id != "allternit" && it.category != "native" }
-            val (ready, setUp) = all.partition { it.id in installed }
-            runtimes = (ready.map { AtItem(AtTab.Runtimes, it.id, it.name, "Installed", DesignR.drawable.ph_desktop) } +
+            // Vendor bots (Grok Bot, dots, Claude Duet, Muse, ...) are rows in this group too; they are not CLIs, so no install step.
+            val (ready, setUp) = all.partition { it.id in installed || it.isVendorBot }
+            runtimes = (ready.map { AtItem(AtTab.Runtimes, it.id, it.name, if (it.isVendorBot) "Vendor bot" else "Installed", DesignR.drawable.ph_desktop) } +
                 setUp.map { AtItem(AtTab.Runtimes, it.id, it.name, "Set up", DesignR.drawable.ph_desktop) })
                 .also { if (it.isEmpty()) note(AtTab.Runtimes, "No runtimes yet.") }
         }
@@ -2220,7 +2227,7 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                             androidx.compose.foundation.Image(painterResource(pic), contentDescription = null, modifier = Modifier.size(28.dp))
                         } else if (item.tab == AtTab.Runtimes) {
                             // Runtime rows carry the runtime's own logo (web/iOS @ list); none = the neutral terminal glyph.
-                            com.allternit.core.design.ProviderLogoMark(item.id, 28.dp)
+                            com.allternit.core.design.ProviderLogoMark(vendorBotLogoKeyOf(item.id), 28.dp)
                         } else Box(Modifier.size(28.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
                             Icon(painterResource(item.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
                         }

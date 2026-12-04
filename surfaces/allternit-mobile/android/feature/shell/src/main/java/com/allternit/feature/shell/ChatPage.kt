@@ -80,6 +80,9 @@ internal fun ChatPage(
     onOpenArtifact: ((com.allternit.feature.chat.ArtifactRecord) -> Unit)? = null,
     /** A runtime card's terminal link: the shell attaches the Code terminal and switches to Code. */
     onOpenTerminal: ((String) -> Unit)? = null,
+    onOpenConnect: ((String) -> Unit)? = null,
+    onOpenSession: ((String) -> Unit)? = null,
+    isKnownPack: (String) -> Boolean = { false },
     /** Opened from the home composer's voice button: start voice mode once, then [onVoiceStarted]. */
     startVoice: Boolean = false,
     onVoiceStarted: () -> Unit = {},
@@ -130,6 +133,9 @@ internal fun ChatPage(
             onShareLink = { shareOpen = true },
             onOpenArtifact = onOpenArtifact,
             onOpenTerminal = onOpenTerminal,
+            onOpenConnect = onOpenConnect,
+            onOpenSession = onOpenSession,
+            isKnownPack = isKnownPack,
         )
     }
 

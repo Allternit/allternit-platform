@@ -329,6 +329,14 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         page = ShellPage.Home
         codeStore.openTerminal(terminalId, "Terminal") { codeRoute = it }
     }
+    // A first-party card's `allternit://connect/<pack>` link: Apps & Extensions (the Connect kit), where the pack signs in.
+    val openConnectForPack: (String) -> Unit = { _ ->
+        page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected))
+    }
+    // A pack the vendor catalog carries: a gateway runtime of the registry names it.
+    val isKnownVendorPack: (String) -> Boolean = { pack ->
+        com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.any { it.isVendorBot && it.gatewayPack == pack }
+    }
     // C-H: the composer's usage meter opens the usage card as a sheet (it replaces the Code usage page entry).
     var codeUsageSheet by remember { mutableStateOf(false) }
     // A blocked Factory pane's push (data.openUrl): the terminal opens in Code; a Factory address opens
@@ -673,6 +681,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         openTerminal = { id -> openCodeTerminal(id) },
         backdrop = { botId, hex -> BotBackdrop(botId, hex) },
         openConnections = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
+        openSession = { id -> openSessionId(id) },
         replayIntro = { ModeIntroGate.replay(ShellMode.Bots) },
         openSignIn = { page = ShellPage.Settings },
         openArtifact = { a -> page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = page) },
@@ -846,6 +855,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onPickPdf = onPickPdf,
                             onOpenArtifactId = openArtifactId,
                             onOpenTerminal = openCodeTerminal,
+                            onOpenConnect = openConnectForPack,
+                            onOpenSession = { id -> openSessionId(id) },
+                            isKnownPack = isKnownVendorPack,
                             attachmentUploads = homeUploads,
                             onStageAttachment = { a, modelId -> stageComposerAttachment(chat, a, modelId) },
                             onRemoveAttachment = chat::removeAttachment,
@@ -898,6 +910,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onPickPdf = onPickPdf,
                             onOpenArtifactId = openArtifactId,
                             onOpenTerminal = openCodeTerminal,
+                            onOpenConnect = openConnectForPack,
+                            onOpenSession = { id -> openSessionId(id) },
+                            isKnownPack = isKnownVendorPack,
                             onOpenArtifact = { a ->
                                 page = ShellPage.Artifact(com.allternit.feature.artifacts.ArtifactRecordInput(a.id, a.kind, a.title, a.url, a.content), back = current)
                             },
@@ -1035,6 +1050,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                     menuButton = shellMenuButton,
                                     openSignIn = { page = ShellPage.Settings },
                                     introStore = introStore,
+                                    openSession = { id -> openSessionId(id) },
                                 ),
                             )
                             // Wave F4a: Cowork (iOS CoworkWorkspaceView; the tasks sheet from the composer's plus), Models, Phones.
