@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { Webhook } from "standardwebhooks";
 import {
   EventsErrorCode,
+  OfficialEventsErrorCode,
+  codesFor,
+  eventsErrorKind,
   SecretError,
   VerifyError,
   canonicalJson,
@@ -159,5 +162,21 @@ describe("deliverWebhook", () => {
     expect(headers.get("x-mcp-subscription-id")).toBe("sub_1");
     expect(v(key, headers, seen!.init.body as string).msgId).toBe("e1");
     await expect(deliverWebhook({ url: "https://127.0.0.1/x", key, subscriptionId: "s", msgId: "m", body: gapEnvelope("c"), fetch: fake })).rejects.toThrow(/private/);
+  });
+});
+
+describe("events error codes", () => {
+  it("maps official and legacy codes to the same kind", () => {
+    expect(Object.values(OfficialEventsErrorCode)).toEqual([-32023, -32024, -32025, -32026, -32027]);
+    for (const kind of Object.keys(EventsErrorCode) as (keyof typeof EventsErrorCode)[]) {
+      expect(eventsErrorKind(EventsErrorCode[kind])).toBe(kind);
+      expect(eventsErrorKind(OfficialEventsErrorCode[kind])).toBe(kind);
+    }
+    expect(codesFor("legacy").Forbidden).toBe(-32012);
+    expect(codesFor("official").Forbidden).toBe(-32024);
+  });
+  it("returns undefined for unknown codes", () => {
+    expect(eventsErrorKind(-32000)).toBeUndefined();
+    expect(eventsErrorKind(0)).toBeUndefined();
   });
 });
