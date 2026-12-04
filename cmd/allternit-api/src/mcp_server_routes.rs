@@ -432,20 +432,23 @@ fn carries_tunnel_headers(headers: &axum::http::HeaderMap) -> bool {
 async fn handle_rpc(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
     peer: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
     headers: axum::http::HeaderMap,
     Json(req): Json<JsonRpcRequest>,
 ) -> axum::response::Response {
     let gateway_token = state.config.internal_service_token();
     let local_dev_bypass = state.config.local_dev_bypass();
-    handle_rpc_gated(&state, user, peer, headers, req, gateway_token.as_deref(), local_dev_bypass).await
+    handle_rpc_gated(&state, user, credential.as_ref().map(|c| &c.0), peer, headers, req, gateway_token.as_deref(), local_dev_bypass).await
 }
 
 /// [`handle_rpc`] with the gateway credential passed in (tests pass it
 /// directly instead of racing on the process-wide env var).
+#[allow(clippy::too_many_arguments)]
 async fn handle_rpc_gated(
     state: &Arc<AppState>,
     user: AuthUser,
+    credential: Option<&crate::enterprise_auth::CredentialContext>,
     peer: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
     headers: axum::http::HeaderMap,
     req: JsonRpcRequest,
@@ -501,7 +504,9 @@ async fn handle_rpc_gated(
                 Ok(v) => v,
                 Err(resp) => return resp,
             };
-            handle_rpc_inner(state, &user.user_id, org_id, req, agents_only).await
+            // The bot a Team board call acts as comes from the request, never the arguments (gap 29).
+            let caller = crate::mcp_board_tools::Caller::from_request(&headers, credential);
+            handle_rpc_inner(state, &user.user_id, org_id, req, agents_only, &caller).await
         }
         Err(result) => (
             StatusCode::UNAUTHORIZED,
@@ -544,7 +549,10 @@ pub async fn mcp_tools_internal(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     match user_id {
-        Some(user_id) => handle_rpc_inner(&state, &user_id, org_id.as_deref(), req, false).await,
+        Some(user_id) => {
+            let caller = crate::mcp_board_tools::Caller::from_request(&headers, None);
+            handle_rpc_inner(&state, &user_id, org_id.as_deref(), req, false, &caller).await
+        }
         None => (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": "x-allternit-user-id header is required"})),
@@ -573,7 +581,7 @@ pub async fn mcp_tools_internal_stdio(state: &Arc<AppState>, user_id: &str, line
         return None;
     }
 
-    let response = handle_rpc_inner_value(state, user_id, None, req, false).await;
+    let response = handle_rpc_inner_value(state, user_id, None, req, false, &crate::mcp_board_tools::Caller::Owner).await;
     Some(serde_json::to_string(&response).unwrap_or_default())
 }
 
@@ -585,6 +593,7 @@ async fn handle_rpc_inner(
     org_id: Option<&str>,
     req: JsonRpcRequest,
     agents_only: bool,
+    caller: &crate::mcp_board_tools::Caller,
 ) -> axum::response::Response {
     // JSON-RPC notifications (no `id`) get no response body — the caller
     // isn't waiting on one. `notifications/initialized` is the only one this
@@ -594,7 +603,7 @@ async fn handle_rpc_inner(
     }
 
     let (method, params) = (req.method.clone(), req.params.clone());
-    rpc_response(&method, &params, handle_rpc_inner_value(state, user_id, org_id, req, agents_only).await)
+    rpc_response(&method, &params, handle_rpc_inner_value(state, user_id, org_id, req, agents_only, caller).await)
 }
 
 /// The agents server for a call the cloud edge already verified (OAuth token
@@ -602,7 +611,7 @@ async fn handle_rpc_inner(
 /// any OAuth caller. See [`crate::mcp_edge_relay`].
 pub async fn relayed_agents_rpc(state: &Arc<AppState>, user_id: &str, body: &[u8]) -> axum::response::Response {
     match serde_json::from_slice::<JsonRpcRequest>(body) {
-        Ok(req) => handle_rpc_inner(state, user_id, None, req, true).await,
+        Ok(req) => handle_rpc_inner(state, user_id, None, req, true, &crate::mcp_board_tools::Caller::Owner).await,
         Err(e) => Json(rpc_error(serde_json::Value::Null, -32700, format!("Parse error: {e}"))).into_response(),
     }
 }
@@ -615,6 +624,7 @@ async fn handle_rpc_inner_value(
     org_id: Option<&str>,
     req: JsonRpcRequest,
     agents_only: bool,
+    caller: &crate::mcp_board_tools::Caller,
 ) -> Value {
     let id = req.id.clone().unwrap_or_default();
     let spec = server_spec();
@@ -623,7 +633,7 @@ async fn handle_rpc_inner_value(
         return done;
     }
     let method = req.method.clone();
-    let response = dispatch_method(state, user_id, org_id, req, agents_only, id).await;
+    let response = dispatch_method(state, user_id, org_id, req, agents_only, id, caller).await;
     mcp_protocol::finish(&spec, &era, &method, response)
 }
 
@@ -636,6 +646,7 @@ async fn dispatch_method(
     req: JsonRpcRequest,
     agents_only: bool,
     id: Value,
+    caller: &crate::mcp_board_tools::Caller,
 ) -> Value {
     match req.method.as_str() {
         "tools/list" => {
@@ -709,6 +720,7 @@ async fn dispatch_method(
                     timeout: None,
                     workspace_id: None,
                     approval_token,
+                    board_caller: caller.clone(),
                     ..Default::default()
                 };
                 execute_tool_internal(state, &exec_request, user_id, org_id).await
@@ -725,13 +737,17 @@ async fn dispatch_method(
                         "isError": false
                     }),
                 ),
-                Err(err) => success(
-                    id,
-                    json!({
+                Err(err) => {
+                    let mut out = json!({
                         "content": [{ "type": "text", "text": err }],
                         "isError": true
-                    }),
-                ),
+                    });
+                    // A board call naming a bot it is not signed in as: 403 identity_mismatch (gap 29).
+                    if let Some(r) = crate::mcp_board_tools::refusal(&err) {
+                        out["structuredContent"] = r;
+                    }
+                    success(id, out)
+                }
             }
         }
 
@@ -903,7 +919,7 @@ mod tests {
         assert_eq!(l["approvals"].as_array().unwrap().len(), 1);
         // The tool call also flows through the JSON-RPC dispatcher.
         let req: JsonRpcRequest = serde_json::from_value(json!({ "id": 1, "method": "tools/call", "params": { "name": "thread_events", "arguments": { "thread_id": "th-vendor" } } })).unwrap();
-        let out = handle_rpc_inner_value(&st, "user-a", None, req, false).await;
+        let out = handle_rpc_inner_value(&st, "user-a", None, req, false, &crate::mcp_board_tools::Caller::Owner).await;
         assert_eq!(out["result"]["isError"], false);
     }
 
@@ -1032,7 +1048,7 @@ mod tests {
             );
         }
         let req: JsonRpcRequest = serde_json::from_value(json!({ "id": 1, "method": "ping" })).unwrap();
-        let resp = handle_rpc_gated(state, signed_in_user(), None, headers, req, Some(GATEWAY_TOKEN), false).await;
+        let resp = handle_rpc_gated(state, signed_in_user(), None, None, headers, req, Some(GATEWAY_TOKEN), false).await;
         let status = resp.status();
         let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
         (status, serde_json::from_slice(&body).unwrap())
@@ -1162,5 +1178,28 @@ mod tests {
         assert_eq!((allowed.len(), held.len()), (1, 0));
         let open: i64 = c.query_row("SELECT COUNT(*) FROM attention_items WHERE kind = 'tool_changed' AND resolved_at IS NULL", [], |r| r.get(0)).unwrap();
         assert_eq!(open, 0);
+    }
+    /// Gap 29: a runtime-session caller on `/mcp` cannot claim as a proactive bot
+    /// it is not. The owner's session naming one gets 403 identity_mismatch; a
+    /// session bound to a plain bot naming the proactive one is refused too, and
+    /// acting as itself it is still not allowed to claim.
+    #[tokio::test]
+    async fn board_identity_a_runtime_session_cannot_claim_as_a_proactive_bot() {
+        use crate::mcp_board_tools::{tests as board, Caller};
+        let st = board::setup().await;
+        board::task(&st, "t-open", true).await;
+        let claim = |args: Value| -> JsonRpcRequest { serde_json::from_value(json!({ "id": 1, "method": "tools/call", "params": { "name": "claim_task", "arguments": args } })).unwrap() };
+        for caller in [Caller::Owner, Caller::Bot("bot-b".into())] {
+            let out = handle_rpc_inner_value(&st, "user-a", None, claim(json!({ "taskId": "t-open", "fromBotId": "bot-a" })), false, &caller).await;
+            assert_eq!(out["result"]["isError"], true, "{caller:?}: {out}");
+            assert_eq!(out["result"]["structuredContent"]["error"], "identity_mismatch", "{caller:?}: {out}");
+            assert_eq!(out["result"]["structuredContent"]["status"], 403, "{caller:?}: {out}");
+        }
+        let out = handle_rpc_inner_value(&st, "user-a", None, claim(json!({ "taskId": "t-open" })), false, &Caller::Bot("bot-b".into())).await;
+        assert_eq!(out["result"]["isError"], true, "{out}");
+        assert!(out["result"]["content"][0]["text"].as_str().unwrap().contains("proactive"), "{out}");
+        let events = crate::cowork_nodes::ledger_events(&st.rails).await.unwrap();
+        let (_, node) = crate::cowork_nodes::find(&events, "user-a", "t-open").unwrap();
+        assert_eq!(crate::cowork_nodes::state_of(&node, "claim_owner_id"), None, "nobody claimed it");
     }
 }

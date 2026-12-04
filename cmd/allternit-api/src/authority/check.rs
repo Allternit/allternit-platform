@@ -278,6 +278,13 @@ fn native_class(tool: &str) -> Option<ActionClass> {
         | "bash" | "code_execution" | "computer_shell" => FileWrite,
         "http.get" | "http.post" | "url_to_markdown" | "api_capture_replay" => Network,
         "file.remove" => Irreversible,
+        // Team board (`mcp_board_tools`, gap 30). Reads see only tasks released to bots or held.
+        "list_tasks" | "read_file" => Read,
+        // Board writes change the owner's own board and hand work between the owner's own
+        // bots: `run_control`, as `agent_send` to one's own bot. Never `read`. The board's own
+        // rules (proactive-only claim, holder-only change, injection screen, hop cap, never
+        // Done) run after this check; the owner reviews in the app.
+        "claim_task" | "move_task" | "comment" | "attach_file" | "tag_bot" | "report_result" => RunControl,
         // computer_create / clone / resize spend compute: ask until budgets land (step 12).
         _ => return None,
     })
@@ -671,6 +678,21 @@ mod tests {
             classify(&c, &Action::new(Source::Computer, "act", &json!({})).with_risk(Some("irreversible"))).class,
             ActionClass::Irreversible
         );
+    }
+
+    /// Gap 30: every Team board tool has an explicit class (none falls to the default ask), the
+    /// two reads are `read` and the six writes are never `read`.
+    #[test]
+    fn board_tools_are_classified_reads_as_read_and_writes_as_run_control() {
+        let db = DbHandle::new_memory().unwrap();
+        let c = ctx(&db);
+        for tool in crate::mcp_board_tools::TOOLS {
+            let got = classify(&c, &Action::new(Source::Native, tool, &json!({ "taskId": "t-1" })));
+            assert!(!got.forced_ask, "{tool} must be in the native table");
+            assert_eq!(got.by, "native_table", "{tool}");
+            let want = if matches!(tool, "list_tasks" | "read_file") { ActionClass::Read } else { ActionClass::RunControl };
+            assert_eq!(got.class, want, "{tool}");
+        }
     }
 
     #[test]

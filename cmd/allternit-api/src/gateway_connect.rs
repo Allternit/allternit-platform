@@ -859,7 +859,7 @@ async fn ensure_bot(state: &Arc<AppState>, user: &AuthUser, p: &Product, aid: &s
         external_agent_name: agent["name"].as_str().map(str::to_string),
         external_agent_avatar: agent["avatarUrl"].as_str().map(str::to_string),
         directing_bot_id: None,
-        capabilities: (p.sign_in == SignIn::Channel).then(|| json!({ "identity": { "who": "Muse" } })),
+        capabilities: pack_capabilities(p),
         health: None,
         harness: None,
         machine: None,
@@ -874,6 +874,20 @@ async fn ensure_bot(state: &Arc<AppState>, user: &AuthUser, p: &Product, aid: &s
         set_exec_state(&state.db, &conn, owner, &row, "READY", "connect: vendor reachable").map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// The capabilities a catalog pack sets on the binding it creates. Claude Duet
+/// is Anthropic's proactive agent: its pack sets `proactive`, the one source
+/// `mcp_board_tools::bot_may_act` reads to let a bot claim and move released
+/// Team board tasks (Eoj 12-04, gap 32).
+fn pack_capabilities(p: &Product) -> Option<Value> {
+    if p.sign_in == SignIn::Channel {
+        Some(json!({ "identity": { "who": "Muse" } }))
+    } else if p.id == "claude-duet" {
+        Some(json!({ "proactive": true }))
+    } else {
+        None
+    }
 }
 
 /// "ChatGPT", "Code Reviewer (GPT)", "Muse".

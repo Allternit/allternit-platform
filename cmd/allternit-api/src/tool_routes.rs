@@ -118,6 +118,10 @@ pub struct ExecuteToolRequest {
     /// The run this call belongs to (receipt chain context).
     #[serde(default)]
     pub run_id: Option<String>,
+    /// Who a Team board call is authenticated as. Set by the server from the
+    /// request (credential, runtime headers), never read from the body (gap 29).
+    #[serde(skip)]
+    pub board_caller: crate::mcp_board_tools::Caller,
 }
 
 #[derive(Debug, Serialize)]
@@ -161,9 +165,11 @@ fn request_network_host(args: &Value) -> Option<String> {
 
 async fn execute_tool(
     State(state): State<Arc<AppState>>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
     headers: HeaderMap,
-    Json(body): Json<ExecuteToolRequest>,
+    Json(mut body): Json<ExecuteToolRequest>,
 ) -> impl IntoResponse {
+    body.board_caller = crate::mcp_board_tools::Caller::from_request(&headers, credential.as_ref().map(|c| &c.0));
     let user = match headers
         .get("x-allternit-user-id")
         .and_then(|v| v.to_str().ok())
@@ -262,6 +268,10 @@ async fn execute_tool(
             out["tool"] = json!(body.tool);
             out["kernel"] = json!(true);
             return (StatusCode::ACCEPTED, Json(out));
+        }
+        // A board call that names a bot it is not signed in as (gap 29).
+        Err(e) if e.starts_with(crate::mcp_board_tools::IDENTITY_MISMATCH) => {
+            return (StatusCode::FORBIDDEN, Json(json!({ "error": crate::mcp_board_tools::IDENTITY_MISMATCH, "message": e, "tool": body.tool })));
         }
         Err(e) => {
             warn!("Tool '{}' failed: {}", body.tool, e);
@@ -481,7 +491,7 @@ async fn execute_tool_unredacted(
         "url_to_markdown" => url_to_markdown(state, request).await,
 
         // ── Team board (vendor bot cards step 11) ────────────────────────────
-        board if crate::mcp_board_tools::is_tool(board) => crate::mcp_board_tools::call_for_owner(state, user_id, board, &request.args).await,
+        board if crate::mcp_board_tools::is_tool(board) => crate::mcp_board_tools::call_as(state, user_id, &request.board_caller, board, &request.args).await,
 
         // ── Time ─────────────────────────────────────────────────────────────
         "time.now" => time_now(request).await,
@@ -2110,7 +2120,7 @@ mod tests {
             args: json!({ "message": "hi" }),
             ..Default::default()
         };
-        let response = execute_tool(State(state), user_headers(), Json(body)).await;
+        let response = execute_tool(State(state), None, user_headers(), Json(body)).await;
         assert_eq!(response.into_response().status(), StatusCode::OK);
     }
 
@@ -2133,7 +2143,7 @@ mod tests {
             args: json!({ "command": "echo hi" }),
             ..Default::default()
         };
-        let response = execute_tool(State(state), user_headers(), Json(body)).await.into_response();
+        let response = execute_tool(State(state), None, user_headers(), Json(body)).await.into_response();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         let json = response_json(response).await;
         assert_eq!(json["tool"], "bash");
@@ -2159,7 +2169,7 @@ mod tests {
             args: json!({ "path": "/etc/test.txt", "content": "x" }),
             ..Default::default()
         };
-        let response = execute_tool(State(state.clone()), user_headers(), Json(body))
+        let response = execute_tool(State(state.clone()), None, user_headers(), Json(body))
             .await
             .into_response();
         assert_eq!(response.status(), StatusCode::ACCEPTED);
