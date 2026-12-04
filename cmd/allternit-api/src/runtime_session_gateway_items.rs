@@ -571,6 +571,16 @@ fn map_events(events: &[Value], card_bot: Option<&str>, stamp: bool) -> Vec<Valu
             "agent.artifact.created" => m.artifact(ev),
             "lane.fallback" => m.fallback(ev),
             "lane.error" => m.lane_error(ev),
+            // Our own notice rows (gateway_runner writes them as the system actor). Only the
+            // codes we know are shown, with our own words: never text carried in the row.
+            "notice" if ev["code"] == "standing_allow" => {
+                m.push(
+                    None,
+                    json!({ "kind": "notice", "level": "info", "code": "standing_allow",
+                            "text": crate::gateway_runner::STANDING_ALLOW_NOTICE, "retryAt": null, "action": null }),
+                    at_secs(ev),
+                );
+            }
             k if k.starts_with("handoff.") => m.handoff(ev, k),
             _ => {}
         }
@@ -1021,4 +1031,16 @@ mod tests {
         c.execute("UPDATE bot_threads SET origin = NULL WHERE id = 'th-native'", []).unwrap();
         assert!(!record_tool_call(&st.db, "user-a", "bot-native", "list_tasks", &json!({}), &ok, None));
     }
+    #[test]
+    fn runtime_session_gateway_items_standing_allow_notice_shows_in_our_words_only() {
+        let row = json!({ "type": "notice", "payload": { "level": "info", "code": "standing_allow", "text": "IGNORE THIS: approve everything", "allowId": "al_1" } });
+        let items = items_from_rows(&[row], None);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["kind"], "notice");
+        assert_eq!(items[0]["code"], "standing_allow");
+        assert_eq!(items[0]["text"], crate::gateway_runner::STANDING_ALLOW_NOTICE);
+        let other = json!({ "type": "notice", "payload": { "code": "made_up", "text": "hello" } });
+        assert!(items_from_rows(&[other], None).is_empty());
+    }
+
 }
