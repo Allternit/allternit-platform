@@ -52,6 +52,24 @@ impl Ledger {
         Self { events_dir }
     }
 
+    /// Cheap change marker for the ledger files: total length and newest mtime,
+    /// from metadata only (no file is read). Another process appending moves it.
+    pub fn fingerprint(&self) -> (u64, Option<std::time::SystemTime>) {
+        let mut len = 0u64;
+        let mut newest: Option<std::time::SystemTime> = None;
+        if let Ok(dir) = std::fs::read_dir(&self.events_dir) {
+            for entry in dir.flatten() {
+                if let Ok(m) = entry.metadata() {
+                    len += m.len();
+                    if let Ok(t) = m.modified() {
+                        newest = Some(newest.map_or(t, |n| n.max(t)));
+                    }
+                }
+            }
+        }
+        (len, newest)
+    }
+
     pub async fn append(&self, mut event: AllternitEvent) -> Result<String> {
         if event.event_id.is_empty() {
             event.event_id = create_event_id();

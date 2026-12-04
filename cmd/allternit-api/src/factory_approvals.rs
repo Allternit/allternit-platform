@@ -1642,7 +1642,7 @@ mod tests {
         let _g = SERIAL.lock().await;
         let state = setup().await;
         let (dag, node) = waiting_node(&state, &[]).await;
-        state.rails.ledger.append(status_event(&dag, &node, "FAILED", "evt-ended-1")).await.unwrap();
+        state.rails.ledger.append(status_event(&dag, &node, "DONE", "evt-ended-1")).await.unwrap();
         for _ in 0..3 {
             sync_from_ledger(&state).await.unwrap();
         }
