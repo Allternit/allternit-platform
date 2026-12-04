@@ -224,6 +224,7 @@ pub async fn metrics(State(state): State<Arc<ApiState>>) -> impl IntoResponse {
         None,
     );
 
+    metrics_output.push_str(&crate::routes::platform_v1::events::DELIVERY_METRICS.text());
     // Add timestamp
     let timestamp = Utc::now().timestamp();
     metrics_output.push_str(&format!("\n# Scrape timestamp: {}\n", timestamp));

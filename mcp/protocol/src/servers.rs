@@ -33,8 +33,8 @@ pub fn vendor_bot(version: &'static str) -> ServerSpec {
 }
 
 /// Advertise the MCP Events extension (`"events": {"listChanged": false}`):
-/// the edge answers `events/list|subscribe|unsubscribe` itself for both
-/// servers, webhook delivery only.
+/// the edge answers `events/list|subscribe|unsubscribe|poll|stream` itself for
+/// both servers (delivery by webhook, poll and stream).
 pub fn with_events(mut spec: ServerSpec) -> ServerSpec {
     if let Some(caps) = spec.capabilities.as_object_mut() {
         caps.insert("events".into(), json!({ "listChanged": false }));
