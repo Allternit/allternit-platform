@@ -77,6 +77,7 @@ pub mod bot_desktop_stream;
 pub mod bot_event_routes;
 pub mod pr_ledger;
 pub mod events_feed;
+pub mod ledger_signal;
 pub mod event_notify_prefs;
 pub mod floor_routes;
 pub mod floor_autopilot;
