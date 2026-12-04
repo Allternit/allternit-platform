@@ -64,6 +64,7 @@ struct SettingsView: View {
     #if DEBUG
     @State private var isPlatformPresented = false
     @State private var isBrainSpikePresented = false
+    @State private var isNBProbePresented = false
     @State private var isMeetingsPresented = false
     #endif
 
@@ -121,6 +122,7 @@ struct SettingsView: View {
             #if DEBUG
             .navigationDestination(isPresented: $isPlatformPresented) { PlatformSettingsView() }
             .navigationDestination(isPresented: $isBrainSpikePresented) { BrainSpikeView() }
+            .navigationDestination(isPresented: $isNBProbePresented) { NBProbeView() }
             .navigationDestination(isPresented: $isMeetingsPresented) { MeetingsSettingsView() }
             #endif
             .sheet(isPresented: $isCustomizePresented) { CustomizeSheet() }
@@ -853,6 +855,8 @@ struct SettingsView: View {
             #if DEBUG
             PhoneCardDivider()
             actionRow("Brain Spike (debug)", systemImage: "arrow.triangle.branch") { isBrainSpikePresented = true }
+            PhoneCardDivider()
+            actionRow("Native Bridge Probe (debug)", systemImage: "tray.and.arrow.down") { isNBProbePresented = true }
             #else
             EmptyView()
             #endif
