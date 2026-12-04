@@ -31,6 +31,7 @@ pub mod email_otp;
 pub mod phone_seen_routes;
 pub mod agent_preferences_routes;
 pub mod answer_shapes;
+pub mod answer_pages;
 pub mod agent_cloud_routes;
 pub mod agent_routes;
 pub mod bot_brain;
@@ -465,6 +466,10 @@ pub mod sandbox_template_routes;
 pub mod scim_routes;
 pub mod skills_routes;
 pub mod skill_catalog_install;
+// Plugin Catalog (`GET /api/v1/catalog`), embedded from the repo's catalog/ folder.
+pub mod catalog_routes;
+// Catalog plugins on/off for Gizzi (local `allternit` marketplace + enabledPlugins).
+pub mod plugin_catalog_install;
 pub mod agent_capability_import;
 pub mod server_tool_routes;
 pub mod session_memory_service;

@@ -973,7 +973,7 @@ PUT /api/v1/me/flags
 scope. `GET` also accepts a paired computer's runtime device credential and
 answers as its owner; a `PUT` with a device credential is `403`.
 
-`GET` returns `{ "flags": { ... } }` with all 9 time keys below (an ISO-8601
+`GET` returns `{ "flags": { ... } }` with all 10 time keys below (an ISO-8601
 time string, or `null` when unset), plus the read-only server booleans
 `meetings` and `files_drive`.
 
@@ -988,6 +988,7 @@ time string, or `null` when unset), plus the read-only server booleans
 | `introAutomationSeenAt` | Automation mode intro |
 | `introCustomizeSeenAt` | Customize mode intro |
 | `introFreeweightsSeenAt` | Freeweights (models) mode intro |
+| `mainBotSetupSeenAt` | "Set up your main bot" closed without picking; Bot Mode stops opening it by itself |
 
 `PUT` takes a non-empty JSON object of those keys and returns the same shape
 as `GET`.

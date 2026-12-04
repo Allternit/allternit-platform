@@ -14,6 +14,8 @@ pub mod share_link_usage;
 // Admin kill / flag for share links (lane 8).
 pub mod admin_share_links;
 pub mod gateway_catalog;
+// Plugin Catalog (catalog/catalog.json): GET /api/v1/catalog.
+pub mod catalog;
 pub mod runtimes;
 // Shared thinking table (public, static, ETag): GET /api/v1/models/thinking.
 pub mod model_thinking;

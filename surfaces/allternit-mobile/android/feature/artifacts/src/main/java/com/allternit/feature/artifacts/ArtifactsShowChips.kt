@@ -8,7 +8,7 @@ import androidx.compose.ui.Modifier
  * Everything, Apps, Plans, Shared. They replace the Owner part of the filter sheet. Plans is a placeholder
  * until 6.6 lands the plans list.
  */
-enum class ShowChip(val label: String) { Everything("Everything"), Apps("Apps"), Plans("Plans"), Shared("Shared") }
+enum class ShowChip(val label: String) { Everything("Everything"), Apps("Apps"), Plans("Plans"), Pages("Pages"), Shared("Shared") }
 
 @Composable
 fun ArtifactsShowChips(value: ShowChip, onChange: (ShowChip) -> Unit, modifier: Modifier = Modifier) {

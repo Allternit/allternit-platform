@@ -65,11 +65,7 @@ struct FeaturePluginDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 12) {
-                        Image(systemName: "puzzlepiece.extension")
-                            .font(.system(size: 18))
-                            .foregroundColor(Color("TextSecondary"))
-                            .frame(width: 44, height: 44)
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color("BorderSubtle"), lineWidth: 1))
+                        FeaturePluginMark(id: item.id, size: 44)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.name)
                                 .font(.system(size: 18, weight: .semibold))
@@ -108,5 +104,48 @@ struct FeaturePluginDetailView: View {
                 }
             }
         }
+    }
+}
+
+/// A built-in plugin's real icon (D): the Office tiles for Word, Excel and
+/// PowerPoint (ArtifactKindIcon), the Computer Agent mark for Chrome, the
+/// plugin glyph for the rest. Never an emoji.
+struct FeaturePluginMark: View {
+    let id: String
+    var size: CGFloat = 36
+
+    private var officeKind: ArtifactStudioKind? {
+        switch id {
+        case "allternit-office-word": return .docs
+        case "allternit-office-excel": return .sheets
+        case "allternit-office-powerpoint": return .slides
+        default: return nil
+        }
+    }
+
+    static func has(_ id: String) -> Bool {
+        ["allternit-office-word", "allternit-office-excel", "allternit-office-powerpoint", "allternit-chrome"].contains(id)
+    }
+
+    var body: some View {
+        Group {
+            if let officeKind {
+                ArtifactKindIcon(kind: officeKind, size: size)
+            } else if id == "allternit-chrome" {
+                Image("MatrixLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .padding(size * 0.2)
+                    .frame(width: size, height: size)
+                    .background(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).fill(Color("BgPrimary")))
+                    .overlay(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+            } else {
+                PhIcon("puzzle-piece", size: size * 0.45)
+                    .foregroundColor(Color("TextSecondary"))
+                    .frame(width: size, height: size)
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

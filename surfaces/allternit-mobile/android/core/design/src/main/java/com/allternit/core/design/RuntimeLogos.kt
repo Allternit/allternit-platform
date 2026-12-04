@@ -40,6 +40,8 @@ private val byId: Map<String, Int> by lazy {
         "qwenpaw" to R.drawable.rl_qwenpaw, "reasonix" to R.drawable.rl_reasonix, "traecli" to R.drawable.rl_traecli,
         "dsh" to R.drawable.rl_dsh_logo, "omp" to R.drawable.rl_omp, "mcode" to R.drawable.rl_mcode, "dim" to R.drawable.rl_dim,
         "aider" to R.drawable.rl_aider_logo, "amp" to R.drawable.rl_amp_logo, "goose" to R.drawable.rl_goose_logo,
+        // Gizzi Code: the compact mark (Brand/Gizzi/mark/gizzi-mark-compact.svg), never the mascot. gizzi-tui = a Gizzi terminal session.
+        "gizzi" to R.drawable.gizzi_mark_compact, "gizzi-code" to R.drawable.gizzi_mark_compact, "gizzi-tui" to R.drawable.gizzi_mark_compact,
         "allternit" to R.drawable.rl_allternit_logo, "allternit-local-engine" to R.drawable.rl_allternit_logo, "allternit-devices" to R.drawable.rl_allternit_logo,
         "cloud" to R.drawable.rl_allternit_logo,
         "llm-cli" to R.drawable.rl_llm_cli, "aichat-cli" to R.drawable.rl_aichat_cli, "ollama-cli" to R.drawable.rl_ollama_logo, "qwen-code" to R.drawable.rl_qwen_cli,

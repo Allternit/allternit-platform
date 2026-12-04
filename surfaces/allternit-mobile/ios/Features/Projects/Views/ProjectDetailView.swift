@@ -381,7 +381,10 @@ struct ProjectDetailView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) { Rectangle().fill(Color("BorderSubtle")).frame(height: 1) }
+        // A solid band with a crisp 1 px edge, no fade into the page (Desktop R64).
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.black.opacity(0.10)).frame(height: 1)
+        }
     }
 
     /// Customize appearance · settings · pin · ⋮ (BaseProjectView headerActions).
@@ -551,7 +554,20 @@ struct ProjectDetailView: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 6)
-        .background(Color("BgPrimary"))
+        // Desktop R64: solid only up to ~52 pt above the bottom, transparent by
+        // ~96 pt, so the page never sits under a tall fog.
+        .background(alignment: .bottom) {
+            LinearGradient(stops: [
+                .init(color: Color("BgPrimary"), location: 0),
+                .init(color: Color("BgPrimary"), location: 52.0 / 96.0),
+                .init(color: Color("BgPrimary").opacity(0), location: 1),
+            ], startPoint: .bottom, endPoint: .top)
+            .frame(height: 96)
+            .allowsHitTesting(false)
+        }
+        .background(alignment: .bottom) {
+            Color("BgPrimary").frame(height: 52).ignoresSafeArea(edges: .bottom)
+        }
     }
 
     /// Files upload first and ride the send. The composer empties its strip as

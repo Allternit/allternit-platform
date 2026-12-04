@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Gizzi Code compact mark (Brand/Gizzi/mark/gizzi-mark-compact.svg): head, hands and face panel, no legs.
+  For 32 px and below; the logo for Gizzi sessions in rows and cards (never the mascot).
+  The SVG's face-panel mask is drawn as an even-odd hole in the head path. viewBox 6 4 84 66.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="22dp"
+    android:viewportWidth="84"
+    android:viewportHeight="66">
+    <group android:translateX="-6" android:translateY="-4">
+        <path android:fillColor="#D97757" android:pathData="M46,8H50A2,2 0 0 1 52,10V11A2,2 0 0 1 50,13H46A2,2 0 0 1 44,11V10A2,2 0 0 1 46,8Z" />
+        <path android:fillColor="#141413" android:pathData="M27,15H38A3,3 0 0 1 41,18V19A3,3 0 0 1 38,22H27A3,3 0 0 1 24,19V18A3,3 0 0 1 27,15Z" />
+        <path android:fillColor="#141413" android:pathData="M58,15H69A3,3 0 0 1 72,18V19A3,3 0 0 1 69,22H58A3,3 0 0 1 55,19V18A3,3 0 0 1 58,15Z" />
+        <path
+            android:fillColor="#141413"
+            android:fillType="evenOdd"
+            android:pathData="M25,23H71L78,30V56L72,63H24L18,56V30L25,23Z M33,29H63A9,9 0 0 1 72,38V51A9,9 0 0 1 63,60H33A9,9 0 0 1 24,51V38A9,9 0 0 1 33,29Z" />
+        <path android:fillColor="#141413" android:pathData="M18,40H14V44H10V48H14V52H18V56H22V40H18Z" />
+        <path android:fillColor="#141413" android:pathData="M78,40H82V44H86V48H82V52H78V56H74V40H78Z" />
+        <path android:fillColor="#141413" android:pathData="M35,36H39A2,2 0 0 1 41,38V44A2,2 0 0 1 39,46H35A2,2 0 0 1 33,44V38A2,2 0 0 1 35,36Z" />
+        <path android:fillColor="#141413" android:pathData="M61,36H65A2,2 0 0 1 67,38V44A2,2 0 0 1 65,46H61A2,2 0 0 1 59,44V38A2,2 0 0 1 61,36Z" />
+        <path android:fillColor="#D97757" android:pathData="M44.5,52L48,42L51.5,52H49.6L48.8,49.5H47.2L46.4,52H44.5ZM47.75,47.7H48.25L48,46.65L47.75,47.7Z" />
+        <path android:fillColor="#D97757" android:pathData="M46.7,47.2H49.3A0.7,0.7 0 0 1 50,47.9A0.7,0.7 0 0 1 49.3,48.6H46.7A0.7,0.7 0 0 1 46,47.9A0.7,0.7 0 0 1 46.7,47.2Z" />
+    </group>
+</vector>

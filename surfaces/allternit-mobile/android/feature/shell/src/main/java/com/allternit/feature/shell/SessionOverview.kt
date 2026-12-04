@@ -237,6 +237,15 @@ internal fun SessionOverviewScreen(
         if (!visible.containsAll(selected)) selected = selected intersect visible
     }
 
+    // Code: coding-agent sessions running outside Allternit on the computer (R45.3/R51/R52), polled while the view is
+    // open. Hidden off All, while selecting, on a runtime without the route (404), with no computer, or signed out.
+    val live = com.allternit.feature.code.rememberComputerSessions(enabled = mode == ShellMode.Code && viewFilter == OverviewView.All)
+    val liveShown = if (live == null || mode != ShellMode.Code || viewFilter != OverviewView.All || selecting || group != null) emptyList() else live.rows.filter {
+        needle.isEmpty() || com.allternit.feature.code.OnYourComputer.displayName(it).lowercase().contains(needle) || it.cwd.lowercase().contains(needle)
+    }
+    val liveTitle = com.allternit.feature.code.OnYourComputer.sectionTitle(liveShown)
+    val openLive: (String, String) -> Unit = { id, _ -> openComputerTerminal(context, id, closeDrawer = false) }
+
     val emptyText = when (viewFilter) {
         OverviewView.Pinned -> "No pinned ${if (mode == ShellMode.Code) "threads" else "chats"} yet."
         OverviewView.Archived -> "Nothing archived."
@@ -420,21 +429,21 @@ internal fun SessionOverviewScreen(
         Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(barScroll)) {
             when {
                 !store.hasLoaded && store.isLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp, color = c.textSecondary)
-                shown.isEmpty() && query.isNotEmpty() -> FriendlyState(
+                shown.isEmpty() && liveShown.isEmpty() && query.isNotEmpty() -> FriendlyState(
                     style = FriendlyStyle.Empty,
                     title = "Nothing matches “$query”.",
                     message = "",
                     art = EmptyArtKind.Search,
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp).testTag("overviewEmpty"),
                 ) {}
-                shown.isEmpty() && viewFilter == OverviewView.Archived -> FriendlyState(
+                shown.isEmpty() && liveShown.isEmpty() && viewFilter == OverviewView.Archived -> FriendlyState(
                     style = FriendlyStyle.Empty,
                     title = emptyText,
                     message = "",
                     art = EmptyArtKind.Archive,
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp).testTag("overviewEmpty"),
                 ) {}
-                shown.isEmpty() -> FriendlyState(
+                shown.isEmpty() && liveShown.isEmpty() -> FriendlyState(
                     style = FriendlyStyle.Empty,
                     title = emptyText,
                     message = "",
@@ -443,6 +452,13 @@ internal fun SessionOverviewScreen(
                 ) {}
                 layout == OverviewLayout.List -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = 4.dp, bottom = com.allternit.feature.artifacts.LibraryOrbClearance)) {
                     if (!selecting) item(key = "dock-title") { Spacer(Modifier.height(titleRoom)) }
+                    if (live != null && liveShown.isNotEmpty()) {
+                        item(key = "live-label") { LiveGroupLabel(liveTitle, Modifier.padding(horizontal = 20.dp)) }
+                        items(liveShown, key = { "live-${it.sessionId}" }) { ls ->
+                            com.allternit.feature.code.ComputerSessionCard(ls, live, openLive, SessionCardLayout.List)
+                        }
+                        if (shown.isNotEmpty()) item(key = "sessions-label") { LiveGroupLabel("Sessions", Modifier.padding(horizontal = 20.dp)) }
+                    }
                     items(shown, key = { it.id }) { s ->
                         OverviewListRow(
                             s,
@@ -464,6 +480,13 @@ internal fun SessionOverviewScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "dock-title", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(titleRoom)) }
+                    if (live != null && liveShown.isNotEmpty()) {
+                        item(key = "live-label", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { LiveGroupLabel(liveTitle) }
+                        items(liveShown, key = { "live-${it.sessionId}" }) { ls ->
+                            com.allternit.feature.code.ComputerSessionCard(ls, live, openLive, SessionCardLayout.Grid, Modifier.fillMaxWidth())
+                        }
+                        if (shown.isNotEmpty()) item(key = "sessions-label", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { LiveGroupLabel("Sessions") }
+                    }
                     items(shown, key = { it.id }) { s ->
                         OverviewCard(s, tall = false, working = working(s.id), actions = cardActions, onTap = { tap(s) })
                     }
@@ -473,6 +496,14 @@ internal fun SessionOverviewScreen(
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp + titleRoom, bottom = 96.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (live != null) items(liveShown, key = { "live-${it.sessionId}" }) { ls ->
+                        val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+                        val cardW = minOf(screenW - 64, 320).coerceAtLeast(200)
+                        com.allternit.feature.code.ComputerSessionCard(
+                            ls, live, openLive, SessionCardLayout.Deck,
+                            Modifier.width(cardW.dp).height((cardW * 1.2f).roundToInt().dp),
+                        )
+                    }
                     items(shown, key = { it.id }) { s ->
                         DeckCard(s, working = working(s.id), actions = cardActions, onTap = { tap(s) }, onSwipeClose = { close(s) })
                     }
@@ -533,6 +564,15 @@ internal fun SessionOverviewScreen(
 }
 
 private const val LAYOUT_KEY = "allternit-phone-overview-layout"
+
+/** "On this Mac" / "On <computer>" over the live cards, and "Sessions" over the threads after them. */
+@Composable
+private fun LiveGroupLabel(title: String, modifier: Modifier = Modifier) {
+    Text(
+        title, color = AllternitTheme.colors.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+        modifier = modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).semantics { heading() },
+    )
+}
 
 /** What a card can do (open, rename in place, archive). Hold (long-press) opens the lifted preview with Pin, Rename, Share, Archive. */
 private class CardActions(

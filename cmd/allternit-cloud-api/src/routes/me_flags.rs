@@ -56,6 +56,8 @@ pub(crate) const ALLOWED_FLAGS: &[&str] = &[
     "introAutomationSeenAt",
     "introCustomizeSeenAt",
     "introFreeweightsSeenAt",
+    // "Set up your main bot" closed without picking: Bot Mode stops auto-opening it.
+    "mainBotSetupSeenAt",
 ];
 
 /// Longest accepted value (an ISO time with millis and offset is ~29).
@@ -379,7 +381,7 @@ mod tests {
 
     #[test]
     fn intro_keys_are_allowed_and_null_clears() {
-        assert_eq!(ALLOWED_FLAGS.len(), 9);
+        assert_eq!(ALLOWED_FLAGS.len(), 10);
         for key in [
             "introHomeSeenAt", "introCodeSeenAt", "introAciSeenAt", "introProjectsSeenAt",
             "introArtifactsSeenAt", "introAutomationSeenAt", "introCustomizeSeenAt", "introFreeweightsSeenAt",
@@ -398,7 +400,7 @@ mod tests {
         ));
         let user = json!({ "unsafe_metadata": { "introHomeSeenAt": "2026-11-23T12:00:00Z" } });
         let flags = flags_response(&user);
-        assert_eq!(flags["flags"].as_object().unwrap().len(), 9);
+        assert_eq!(flags["flags"].as_object().unwrap().len(), 10);
         assert_eq!(flags["flags"]["introHomeSeenAt"], "2026-11-23T12:00:00Z");
         assert_eq!(flags["flags"]["introCodeSeenAt"], Value::Null);
     }

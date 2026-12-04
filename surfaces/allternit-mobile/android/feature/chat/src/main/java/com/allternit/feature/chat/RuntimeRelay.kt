@@ -8,7 +8,6 @@ import com.allternit.core.api.ApiResult
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
-import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 
 /** One of the user's computers (iOS RelayRuntimeDevice, `GET {cloud}/api/v1/runtime-devices`). */
@@ -58,12 +57,6 @@ class RuntimeRelay(private val okHttp: OkHttpClient, private val config: ApiConf
     var selectedRuntimeId: String?
         get() = prefs.getString(KEY_SELECTED, null)
         set(value) { prefs.edit().putString(KEY_SELECTED, value).apply() }
-
-    fun proxyUrl(runtimeId: String): HttpUrl = config.cloudBaseUrl.newBuilder()
-        .addPathSegments("api/v1/runtime-devices")
-        .addPathSegment(runtimeId)
-        .addPathSegment("proxy")
-        .build()
 
     fun markUnreachable(runtimeId: String) {
         unreachableAt[runtimeId] = System.currentTimeMillis()

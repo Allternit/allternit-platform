@@ -10,7 +10,7 @@ The card lives in `allternit-ai/src/components/bots/meet/`. One build serves All
 | `setup` | `FirstRunSetup.tsx` at the `mainbot` step (desktop, phone layout, `PhoneOnboardingFlow`) | start · team · main · routines · job · done |
 | `botmode` | `BotLaunchpadView.tsx` through `MeetYourBotsOverlay` (desktop and the phone `BotsScreen`) when a main bot exists and the intro hasn't been seen | start · team · routines · job · done |
 
-With no main bot, `BotModeRail` still opens **Set up your main bot** first; the card follows once there is one.
+With no main bot, `BotModeRail` opens **Set up your main bot** first, unless it was closed before: closing it sets the `mainBotSetupSeenAt` intro flag (`src/lib/intros/intro-seen.ts`, localStorage plus `PUT /api/v1/me/flags` on Desktop), and the rail waits for that flag before it opens anything. The card follows once there is a main bot.
 
 ## Files
 

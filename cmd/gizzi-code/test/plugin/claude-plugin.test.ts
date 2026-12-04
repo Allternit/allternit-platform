@@ -684,70 +684,73 @@ describe("discovery: ~/.claude/plugins/cache/ (legacy read-only fallback)", () =
   })
 })
 
-// ── bundled plugins: allBuiltin() content validation ─────────────────────────
-// Test the built-in knowledge-work plugins directly via the loader.
-// Avoids bootstrapping the full app runtime (@allternit/sdk dependency chain).
+// ── Allternit catalog (replaces the 13 placeholder "builtin" plugins) ───────────
+// The catalog is a Gizzi directory marketplace. Guards the bug found in R60:
+// the first catalog contract's plugin.json (author as a string, skills as
+// {name, path} objects, hooks as a boolean) failed Gizzi's manifest schema, so
+// Gizzi would have refused to load every catalog plugin.
 
-const BUILTIN_DIR = path.join(import.meta.dir, "../../src/runtime/plugins/builtin")
-
-describe("bundled plugins: allBuiltin() content", () => {
-  test("allBuiltin() returns 13 plugins", async () => {
-    const { allBuiltin, invalidate } = await import("../../src/runtime/integrations/plugin/claude/loader")
-    invalidate()
-    const plugins = await allBuiltin(true)
-    expect(plugins.length).toBe(13)
-  })
-
-  test("allBuiltin() total commands is 68, total skills is 70", async () => {
-    const { allBuiltin } = await import("../../src/runtime/integrations/plugin/claude/loader")
-    const plugins = await allBuiltin()
-    const cmds = plugins.reduce((n, p) => n + p.commands.length, 0)
-    const skills = plugins.reduce((n, p) => n + p.skills.length, 0)
-    expect(cmds).toBe(68)
-    expect(skills).toBe(70)
-  })
-
-  test("allBuiltin() skills include all CC domain skill names", async () => {
-    const { allBuiltin } = await import("../../src/runtime/integrations/plugin/claude/loader")
-    const plugins = await allBuiltin()
-    const names = new Set(plugins.flatMap((p) => p.skills.map((s) => s.name)))
-    // legal
-    expect(names.has("contract-review")).toBe(true)
-    expect(names.has("nda-triage")).toBe(true)
-    // engineering
-    expect(names.has("code-review")).toBe(true)
-    expect(names.has("incident-response")).toBe(true)
-    // data
-    expect(names.has("sql-queries")).toBe(true)
-    expect(names.has("data-visualization")).toBe(true)
-    // enterprise-search
-    expect(names.has("knowledge-synthesis")).toBe(true)
-  })
-
-  test("allBuiltin() commands include CC domain slash commands", async () => {
-    const { allBuiltin } = await import("../../src/runtime/integrations/plugin/claude/loader")
-    const plugins = await allBuiltin()
-    const names = new Set(plugins.flatMap((p) => p.commands.map((c) => c.name)))
-    expect(names.has("review-contract")).toBe(true)   // legal
-    expect(names.has("incident")).toBe(true)           // engineering
-    expect(names.has("write-query")).toBe(true)        // data
-    expect(names.has("review-pr")).toBe(false)         // NOT from builtin (that's a user plugin)
-  })
-
-  test("each builtin plugin has a valid manifest with Anthropic author", async () => {
-    const { allBuiltin } = await import("../../src/runtime/integrations/plugin/claude/loader")
-    const plugins = await allBuiltin()
-    for (const p of plugins) {
-      expect(p.manifest.name).toBeTruthy()
-      expect((p.manifest.author as any)?.name).toBe("Anthropic")
+describe("Allternit catalog", () => {
+  test("every catalog plugin.json passes Gizzi's PluginManifestSchema, and marketplace.json its PluginMarketplaceSchema", async () => {
+    const { walkCatalog } = await import("../../src/runtime/plugins/catalogFiles")
+    const { PluginManifestSchema, PluginMarketplaceSchema } = await import("../../src/shared/utils/plugins/schemas")
+    const snap = walkCatalog()
+    expect(snap).not.toBeNull()
+    const marketplace = JSON.parse(snap!.files.find((f) => f.path === ".claude-plugin/marketplace.json")!.data)
+    const parsed = PluginMarketplaceSchema().safeParse(marketplace)
+    expect(parsed.success ? "ok" : parsed.error.message).toBe("ok")
+    expect(marketplace.name).toBe("allternit")
+    expect(snap!.catalog.plugins.length).toBeGreaterThan(0)
+    for (const plugin of snap!.catalog.plugins) {
+      const file = snap!.files.find((f) => f.path === `${plugin.path}/.claude-plugin/plugin.json`)
+      expect(file?.path).toBe(`${plugin.path}/.claude-plugin/plugin.json`)
+      const manifest = PluginManifestSchema().safeParse(JSON.parse(file!.data))
+      expect(manifest.success ? manifest.data.name : manifest.error.message).toBe(plugin.id)
+      expect(marketplace.plugins.find((m: { name: string }) => m.name === plugin.id)?.source).toBe(`./${plugin.path}`)
     }
   })
 
-  test("each builtin plugin has .mcp.json loaded", async () => {
-    const { allBuiltin } = await import("../../src/runtime/integrations/plugin/claude/loader")
-    const plugins = await allBuiltin()
-    for (const p of plugins) {
-      expect(Object.keys(p.mcpServers).length).toBeGreaterThan(0)
+  test("first run turns defaultOn plugins on, a second start is a no-op, a removed plugin stays removed", async () => {
+    const home = await makeTmp()
+    const saved = { gizzi: process.env.GIZZI_CONFIG_DIR, claude: process.env.CLAUDE_CONFIG_DIR }
+    process.env.GIZZI_CONFIG_DIR = path.join(home, ".gizzi")
+    process.env.CLAUDE_CONFIG_DIR = path.join(home, ".claude")
+    const { resetSettingsCache } = await import("../../src/shared/utils/settings/settingsCache")
+    resetSettingsCache()
+    try {
+      const catalog = await import("../../src/runtime/plugins/catalog")
+      const ids = catalog.listCatalog().filter((p) => p.defaultOn).map((p) => p.id)
+      expect(ids.length).toBeGreaterThan(0)
+
+      expect((await catalog.ensureCatalog()).sort()).toEqual([...ids].sort())
+      const settingsPath = path.join(home, ".gizzi", "settings.json")
+      const settings = JSON.parse(await fs.readFile(settingsPath, "utf8"))
+      expect(settings.extraKnownMarketplaces.allternit.source).toEqual({
+        source: "directory",
+        path: path.join(home, ".gizzi", "allternit-catalog"),
+      })
+      for (const id of ids) expect(settings.enabledPlugins[`${id}@allternit`]).toBe(true)
+      const marketplaceFile = path.join(home, ".gizzi", "allternit-catalog", ".claude-plugin", "marketplace.json")
+      expect(JSON.parse(await fs.readFile(marketplaceFile, "utf8")).name).toBe("allternit")
+      // A second start is a no-op: nothing copied, settings.json not rewritten.
+      const before = [(await fs.stat(settingsPath)).mtimeMs, (await fs.stat(marketplaceFile)).mtimeMs]
+      expect(await catalog.ensureCatalog()).toEqual([])
+      expect([(await fs.stat(settingsPath)).mtimeMs, (await fs.stat(marketplaceFile)).mtimeMs]).toEqual(before)
+      // Claude Code's file is never written.
+      expect(await fs.access(path.join(home, ".claude", "settings.json")).then(() => true, () => false)).toBe(false)
+
+      await catalog.removeCatalogPlugin(ids[0])
+      expect(await catalog.ensureCatalog()).toEqual([])
+      expect(catalog.listCatalog().find((p) => p.id === ids[0])?.installed).toBe(false)
+      await catalog.addCatalogPlugin(ids[0])
+      expect(catalog.listCatalog().find((p) => p.id === ids[0])?.installed).toBe(true)
+    } finally {
+      if (saved.gizzi === undefined) delete process.env.GIZZI_CONFIG_DIR
+      else process.env.GIZZI_CONFIG_DIR = saved.gizzi
+      if (saved.claude === undefined) delete process.env.CLAUDE_CONFIG_DIR
+      else process.env.CLAUDE_CONFIG_DIR = saved.claude
+      resetSettingsCache()
+      await fs.rm(home, { recursive: true, force: true })
     }
   })
 })

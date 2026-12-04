@@ -29,6 +29,8 @@ final class BotModeStore: ObservableObject {
     /// The drawer's New pill in Bots mode: start a thread with the top bot
     /// of the rail (pinned first, then most recent).
     @Published var pendingNewThread = false
+    /// New pill → Incognito in Bot mode: a private thread with the main bot.
+    @Published var pendingIncognitoThread = false
     /// The drawer's Phones list: a bot whose phone (its channels and the
     /// conversations on them) Bots mode should open next.
     @Published var pendingOpenPhoneBotId: String?
@@ -360,10 +362,13 @@ final class BotModeStore: ObservableObject {
     }
 
     /// Starts a fresh thread chat with the bot (the "New thread" action).
-    func newThreadSession(for bot: AgentRecord, title: String = "New thread") async throws -> String {
+    /// `incognito` stamps `metadata.ephemeral`, so it stays out of history.
+    func newThreadSession(for bot: AgentRecord, title: String = "New thread", incognito: Bool = false) async throws -> String {
+        var metadata = ["botThreadOf": bot.id]
+        if incognito { metadata["ephemeral"] = "true" }
         let session = try await client.createBotSession(
             botId: bot.id, botName: bot.botDisplayName, name: title,
-            metadata: ["botThreadOf": bot.id]
+            metadata: metadata
         )
         return session.id
     }
