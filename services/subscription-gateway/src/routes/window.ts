@@ -6,6 +6,8 @@
 //   GET  /v1/accounts/:id/window/frame?after=<rev>&wait=<ms>   → frame | 204
 //   POST /v1/accounts/:id/window/input    { rev, interacting: true, events: [...] } → { accepted, rejected, rev }
 //   POST /v1/accounts/:id/window/stop
+//   POST /v1/accounts/:id/window/show     → { shown }  move the off-screen window onto the main display, front, for sign-in
+//   POST /v1/accounts/:id/window/hide     → { hidden } put it back off screen
 //
 // First party only (scope accounts:manage, the same token the app's own relay
 // holds). Frames are never stored or logged. Input refuses a password field or
@@ -14,6 +16,7 @@ import { Router, type Request, type Response } from "express";
 import { requireScope, type GatewayDeps } from "../http/server.js";
 import { getAccount } from "../store/queries.js";
 import { ScreencastSession, windowSources, type CdpLike, type CdpSource } from "../../adapters/_shared/screencast.js";
+import { OFFSCREEN_POSITION } from "../worker/hidden_chrome.js";
 import { applyWindowInput, parseEvents, RateWindow } from "../../adapters/_shared/window-input.js";
 
 interface Live {
@@ -47,6 +50,39 @@ async function drop(id: string): Promise<void> {
   live.delete(id);
   await l?.session?.stop();
   await l?.cdp?.detach?.().catch(() => {});
+}
+
+const [OFF_LEFT, OFF_TOP] = OFFSCREEN_POSITION.split(",").map(Number);
+
+/**
+ * Place the lane's own Chrome window on the main display (sign-in) or back off
+ * screen. Window geometry only: no cookies, storage or profile data are read.
+ * Exported for the test.
+ */
+export async function placeWindow(cdp: CdpLike, mode: "show" | "hide"): Promise<void> {
+  const { windowId } = (await cdp.send("Browser.getWindowForTarget")) as { windowId: number };
+  if (mode === "hide") {
+    await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+    await cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: OFF_LEFT, top: OFF_TOP } });
+    return;
+  }
+  let sw = 1440;
+  let sh = 900;
+  try {
+    const r = await cdp.send("Runtime.evaluate", { expression: "[screen.availWidth, screen.availHeight]", returnByValue: true });
+    const v = r?.result?.value;
+    if (Array.isArray(v) && v[0] > 0 && v[1] > 0) [sw, sh] = v as number[];
+  } catch {
+    /* keep the default screen size */
+  }
+  const width = Math.max(480, Math.min(1100, sw - 80));
+  const height = Math.max(400, Math.min(800, sh - 80));
+  await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+  await cdp.send("Browser.setWindowBounds", {
+    windowId,
+    bounds: { left: Math.round((sw - width) / 2), top: Math.round((sh - height) / 2), width, height },
+  });
+  await cdp.send("Page.bringToFront");
 }
 
 export function windowRouter(deps: GatewayDeps): Router {
@@ -139,6 +175,20 @@ export function windowRouter(deps: GatewayDeps): Router {
     await drop(req.params.id);
     res.json({ ok: true });
   });
+
+  for (const mode of ["show", "hide"] as const) {
+    router.post(`/v1/accounts/:id/window/${mode}`, requireScope("accounts:manage"), async (req, res) => {
+      const r = resolve(req, res);
+      if (!r) return;
+      try {
+        const { cdp } = await sessionFor(r.id, r.source);
+        await placeWindow(cdp, mode);
+        res.json(mode === "show" ? { shown: true } : { hidden: true });
+      } catch {
+        res.status(502).json({ error: "window_unavailable" });
+      }
+    });
+  }
 
   return router;
 }
