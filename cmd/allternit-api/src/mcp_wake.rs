@@ -94,6 +94,9 @@ pub struct Offer {
     pub instruction: Option<String>,
     /// The watch's C8 filters (`when_json`); see [`when_passes`].
     pub when_json: Option<String>,
+    /// The watch's C8 digest window in seconds (0 = off): its events collect
+    /// into one turn per window instead of the 60 s batch.
+    pub digest_window_seconds: u32,
     /// The event's line as the watch shows it.
     pub line: String,
     pub event_id: Option<String>,
@@ -176,11 +179,107 @@ pub fn mark_own(c: &Connection, owner: &str, event: &mut Value, now_ms: i64) -> 
 
 // ---------------------------------------------------------------- `when` filter
 
-/// The C8 `when` filter seam. Step 3.2 fills this in (ops eq, ne, contains,
-/// gt, lt, exists over dotted paths into `event.data`); until then every
-/// event passes.
-pub fn when_passes(_when_json: Option<&str>, _event: &Value) -> bool {
-    true
+/// One C8 filter: `{path, op, value}`. The path is dotted, into `event.data`.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WhenFilter {
+    pub path: String,
+    pub op: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+}
+
+pub const WHEN_MAX_FILTERS: usize = 8;
+pub const WHEN_MAX_DEPTH: usize = 5;
+
+/// C8 validation shared by rules and watches: at most 8 filters, a known op,
+/// a dotted path of 1 to 5 segments, and a value for every op but `exists`.
+pub fn validate_when(filters: &[WhenFilter]) -> Result<(), String> {
+    if filters.len() > WHEN_MAX_FILTERS {
+        return Err(format!("At most {WHEN_MAX_FILTERS} when filters"));
+    }
+    for f in filters {
+        let depth = f.path.split('.').count();
+        if f.path.is_empty() || f.path.split('.').any(str::is_empty) || depth > WHEN_MAX_DEPTH {
+            return Err(format!("when path must be 1 to {WHEN_MAX_DEPTH} dotted segments"));
+        }
+        match f.op.as_str() {
+            "exists" => {
+                if f.value.as_ref().is_some_and(|v| !v.is_boolean()) {
+                    return Err("when exists takes true or false".into());
+                }
+            }
+            "eq" | "ne" | "contains" | "gt" | "lt" => match &f.value {
+                None => return Err(format!("when {} needs a value", f.op)),
+                Some(v) if matches!(f.op.as_str(), "gt" | "lt") && !v.is_number() => {
+                    return Err(format!("when {} needs a number", f.op));
+                }
+                _ => {}
+            },
+            _ => return Err("when op is eq, ne, contains, gt, lt or exists".into()),
+        }
+    }
+    Ok(())
+}
+
+/// Digest window: 0 (off), or 300 to 86400 seconds.
+pub fn validate_digest_window(seconds: u32) -> Result<(), String> {
+    if seconds == 0 || (300..=86400).contains(&seconds) {
+        Ok(())
+    } else {
+        Err("digestWindowSeconds is 0, or 300 to 86400".into())
+    }
+}
+
+fn json_eq(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+fn data_at<'a>(event: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut cur = event.get("data")?;
+    for seg in path.split('.') {
+        cur = match cur {
+            Value::Array(a) => a.get(seg.parse::<usize>().ok()?)?,
+            _ => cur.get(seg)?,
+        };
+    }
+    Some(cur)
+}
+
+fn filter_passes(f: &WhenFilter, event: &Value) -> bool {
+    let found = data_at(event, &f.path);
+    let want = f.value.as_ref();
+    match f.op.as_str() {
+        "exists" => {
+            let present = found.is_some_and(|v| !v.is_null());
+            present == want.and_then(Value::as_bool).unwrap_or(true)
+        }
+        "eq" => matches!((found, want), (Some(a), Some(b)) if json_eq(a, b)),
+        "ne" => !matches!((found, want), (Some(a), Some(b)) if json_eq(a, b)),
+        "contains" => match (found, want) {
+            (Some(Value::String(a)), Some(Value::String(b))) => a.contains(b.as_str()),
+            (Some(Value::Array(a)), Some(b)) => a.iter().any(|x| json_eq(x, b)),
+            _ => false,
+        },
+        "gt" => matches!((found.and_then(Value::as_f64), want.and_then(Value::as_f64)), (Some(a), Some(b)) if a > b),
+        "lt" => matches!((found.and_then(Value::as_f64), want.and_then(Value::as_f64)), (Some(a), Some(b)) if a < b),
+        _ => false,
+    }
+}
+
+/// The C8 `when` filter: every filter must pass (AND). No filters passes;
+/// stored filters that no longer parse fail closed.
+pub fn when_passes(when_json: Option<&str>, event: &Value) -> bool {
+    let Some(raw) = when_json.map(str::trim).filter(|r| !r.is_empty() && *r != "null") else {
+        return true;
+    };
+    match serde_json::from_str::<Vec<WhenFilter>>(raw) {
+        Ok(filters) => filters.iter().all(|f| filter_passes(f, event)),
+        Err(_) => false,
+    }
 }
 
 // ---------------------------------------------------------------- triage
@@ -285,6 +384,19 @@ impl Budget {
             Budget::WatchDay => Some("This watch reached its wakes for today"),
             Budget::UserDay => Some("You reached your event wakes for today"),
             Budget::Spend => Some("Event wakes reached today's spending limit"),
+        }
+    }
+}
+
+impl Budget {
+    /// Which limit stopped a wake, for the watch view's `budgetReached`:
+    /// "watch", "user" or "spend" (None when it is not stopped).
+    pub fn kind(self) -> Option<&'static str> {
+        match self {
+            Budget::Ok => None,
+            Budget::WatchDay => Some("watch"),
+            Budget::UserDay => Some("user"),
+            Budget::Spend => Some("spend"),
         }
     }
 }
@@ -467,10 +579,25 @@ pub fn add_session_spend(c: &Connection, owner: &str, watch: Option<&str>, sessi
     Ok(spent)
 }
 
-/// Why a watch's wakes are stopped today, if they are (the watch view's
-/// `budgetReached`).
+/// Why a watch's wakes are stopped today, if they are (plain words).
 pub fn budget_reached(c: &Connection, owner: &str, watch: &str, now_ms: i64) -> rusqlite::Result<Option<&'static str>> {
     Ok(check(c, owner, Some(watch), now_ms)?.reason())
+}
+
+/// Which limit stops a watch's wakes today (the watch view's `budgetReached`:
+/// "watch" | "user" | "spend"), None when none does.
+pub fn budget_reached_kind(c: &Connection, owner: &str, watch: &str, now_ms: i64) -> rusqlite::Result<Option<&'static str>> {
+    Ok(check(c, owner, Some(watch), now_ms)?.kind())
+}
+
+/// The watch view's wake counts: (effective wakes per day, wakes used today).
+pub fn watch_counts(c: &Connection, owner: &str, watch: &str, now_ms: i64) -> rusqlite::Result<(i64, i64)> {
+    Ok((watch_limit(c, owner, watch)?, counters(c, &watch_scope(watch), &day_of(now_ms))?.0))
+}
+
+/// How many events the watch's most recent woken turn carried.
+pub fn last_wake_count(c: &Connection, watch: &str) -> rusqlite::Result<Option<i64>> {
+    c.query_row("SELECT lines FROM mcp_wake_turns WHERE watch_id=?1 AND origin='watch' ORDER BY started_ms DESC LIMIT 1", params![watch], |r| r.get(0)).optional()
 }
 
 // ---------------------------------------------------------------- batch window
@@ -486,6 +613,8 @@ pub fn offer(c: &Connection, o: &Offer, t: Triage, now_ms: i64) -> rusqlite::Res
         return Ok(None);
     }
     // Never two wakes of one watch inside one window.
+    let digest = o.digest_window_seconds > 0;
+    let window_ms = if digest { i64::from(o.digest_window_seconds) * 1000 } else { BATCH_WINDOW_MS };
     let earliest = last_turn_ms(c, &o.watch_id)?.map_or(now_ms, |l| (l + BATCH_WINDOW_MS).max(now_ms));
     let open: Option<(String, i64, i64)> = c
         .query_row("SELECT lines_json, total, due_ms FROM mcp_wake_queue WHERE watch_id=?1", params![o.watch_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -496,7 +625,8 @@ pub fn offer(c: &Connection, o: &Offer, t: Triage, now_ms: i64) -> rusqlite::Res
             if lines.len() < MAX_LINES {
                 lines.push(o.line.clone());
             }
-            let due = if t == Triage::Act { due.min(earliest) } else { due };
+            // A digest keeps its window: an urgent event does not cut it short.
+            let due = if t == Triage::Act && !digest { due.min(earliest) } else { due };
             c.execute(
                 "UPDATE mcp_wake_queue SET lines_json=?2, total=?3, due_ms=?4, session_id=?5, bot_id=?6, instruction=?7 WHERE watch_id=?1",
                 params![o.watch_id, serde_json::to_string(&lines).unwrap_or_else(|_| "[]".into()), total + 1, due, o.session_id, o.bot_id, o.instruction],
@@ -504,7 +634,7 @@ pub fn offer(c: &Connection, o: &Offer, t: Triage, now_ms: i64) -> rusqlite::Res
             due
         }
         None => {
-            let due = if t == Triage::Act { earliest } else { (now_ms + BATCH_WINDOW_MS).max(earliest) };
+            let due = if t == Triage::Act && !digest { earliest } else { (now_ms + window_ms).max(earliest) };
             c.execute(
                 "INSERT INTO mcp_wake_queue(watch_id, user_id, session_id, bot_id, event, server_name, instruction, lines_json, total, opened_ms, due_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,?9,?10)",
                 params![o.watch_id, o.owner, o.session_id, o.bot_id, o.event, o.server_name, o.instruction, json!([o.line]).to_string(), now_ms, due],
@@ -583,7 +713,7 @@ pub struct WakeTurn {
 pub enum Flushed {
     Turn(WakeTurn),
     /// The budget stopped it; the lines stay on the watch.
-    Stopped { watch_id: String, reason: &'static str },
+    Stopped { watch_id: String, reason: &'static str, limit: &'static str },
 }
 
 /// Take every batch due at `now_ms`: each becomes one turn, or is stopped
@@ -615,7 +745,7 @@ pub fn flush(c: &Connection, now_ms: i64) -> rusqlite::Result<Vec<Flushed>> {
         tx.execute("DELETE FROM mcp_wake_queue WHERE watch_id=?1", params![b.watch_id])?;
         let budget = take(&tx, &b.user_id, Some(&b.watch_id), now_ms)?;
         if let Some(reason) = budget.reason() {
-            out.push(Flushed::Stopped { watch_id: b.watch_id, reason });
+            out.push(Flushed::Stopped { watch_id: b.watch_id, reason, limit: budget.kind().unwrap_or("user") });
             continue;
         }
         let id = format!("wak_{}", uuid::Uuid::new_v4().simple());

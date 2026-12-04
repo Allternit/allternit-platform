@@ -1,0 +1,212 @@
+{
+  "templates": [
+    {
+      "origin": "allternit",
+      "author": "Allternit",
+      "id": "github-pr-opened-review",
+      "title": "Review new pull requests",
+      "description": "Wake a bot to read each pull request someone opens and leave a first review. Drafts are skipped.",
+      "source": {
+        "kind": "connector",
+        "connector": "github"
+      },
+      "event": "pull_request.opened",
+      "mode": "wake",
+      "when": [
+        {
+          "path": "pull_request.draft",
+          "op": "eq",
+          "value": false
+        }
+      ],
+      "instruction": "Read this pull request: the description, the changed files and the diff. Write a short review that says what it changes, what looks risky and what is missing (tests, docs). Do not approve or merge."
+    },
+    {
+      "origin": "allternit",
+      "author": "Allternit",
+      "id": "github-check-run-failed",
+      "title": "Watch failed checks",
+      "description": "Watch for a check run that finished with a failure and collect failures into one digest.",
+      "source": {
+        "kind": "connector",
+        "connector": "github"
+      },
+      "event": "check_run.completed",
+      "mode": "watch",
+      "when": [
+        {
+          "path": "check_run.conclusion",
+          "op": "eq",
+          "value": "failure"
+        }
+      ],
+      "digestWindowSeconds": 300,
+      "instruction": "List each failed check with its repository, branch and the first error line. Say which failures look related."
+    },
+    {
+      "origin": "allternit",
+      "author": "Allternit",
+      "id": "linear-issue-assigned",
+      "title": "Pick up assigned issues",
+      "description": "Wake a bot when a Linear issue is assigned to someone, to draft a plan.",
+      "source": {
+        "kind": "connector",
+        "connector": "linear"
+      },
+      "event": "issue.assigned",
+      "mode": "wake",
+      "when": [
+        {
+          "path": "issue.assignee.id",
+          "op": "exists",
+          "value": true
+        }
+      ],
+      "instruction": "Read this issue and write a short plan: what is asked, what to check first and open questions. Do not change the issue."
+    },
+    {
+      "origin": "allternit",
+      "author": "Allternit",
+      "id": "gmail-from-client",
+      "title": "Client emails",
+      "description": "Wake a bot when mail arrives from a client. Replace the address in the filter with your client's domain before you start.",
+      "source": {
+        "kind": "connector",
+        "connector": "gmail"
+      },
+      "event": "message.received",
+      "mode": "wake",
+      "when": [
+        {
+          "path": "from.address",
+          "op": "contains",
+          "value": "@client.example"
+        }
+      ],
+      "instruction": "Summarize this email in two lines, say what the client wants and by when, and draft a reply for review. Do not send it."
+    },
+    {
+      "origin": "allternit",
+      "author": "Allternit",
+      "id": "stripe-payment-failed",
+      "title": "Watch failed payments",
+      "description": "Watch for Stripe invoices whose payment failed and collect them into one digest.",
+      "source": {
+        "kind": "connector",
+        "connector": "stripe"
+      },
+      "event": "invoice.payment_failed",
+      "mode": "watch",
+      "when": [
+        {
+          "path": "data.object.amount_due",
+          "op": "gt",
+          "value": 0
+        }
+      ],
+      "digestWindowSeconds": 300,
+      "instruction": "List each failed payment with the customer, amount and attempt count. Do not contact customers or change any invoice."
+    },
+    {
+      "origin": "allternit",
+      "author": "Allternit",
+      "id": "sentry-issue-created",
+      "title": "New error issues",
+      "description": "Wake a bot when Sentry opens a new error-level issue.",
+      "source": {
+        "kind": "connector",
+        "connector": "sentry"
+      },
+      "event": "issue.created",
+      "mode": "wake",
+      "when": [
+        {
+          "path": "data.issue.level",
+          "op": "eq",
+          "value": "error"
+        }
+      ],
+      "instruction": "Read this issue and its stack trace. Say the likely cause, which file to look at first and how to reproduce it. Do not change code."
+    },
+    {
+      "origin": "allternit",
+      "author": "Allternit",
+      "id": "approval-requested",
+      "title": "Watch approval requests",
+      "description": "Watch for an agent waiting on your approval, so nothing sits unseen.",
+      "source": {
+        "kind": "allternit"
+      },
+      "event": "approval.requested",
+      "mode": "watch",
+      "when": [
+        {
+          "path": "approval_id",
+          "op": "exists",
+          "value": true
+        }
+      ],
+      "instruction": "List what each agent wants to do and which bot asked. Do not approve anything."
+    },
+    {
+      "origin": "allternit",
+      "author": "Allternit",
+      "id": "factory-run-completed",
+      "title": "Watch finished runs",
+      "description": "Watch for Factory runs whose nodes have all ended.",
+      "source": {
+        "kind": "allternit"
+      },
+      "event": "factory.run.completed",
+      "mode": "watch",
+      "when": [
+        {
+          "path": "status",
+          "op": "ne",
+          "value": "cancelled"
+        }
+      ],
+      "instruction": "Say whether the run finished or failed, how many nodes failed, and the one thing to look at first."
+    },
+    {
+      "origin": "allternit",
+      "author": "Allternit",
+      "id": "intention-due",
+      "title": "Reminders that come due",
+      "description": "Wake a bot when a reminder you set comes due.",
+      "source": {
+        "kind": "allternit"
+      },
+      "event": "intention.due",
+      "mode": "wake",
+      "when": [
+        {
+          "path": "title",
+          "op": "exists",
+          "value": true
+        }
+      ],
+      "instruction": "Read this reminder and do the small step it asks for, or write what is needed to do it. Ask before sending anything to anyone."
+    },
+    {
+      "origin": "allternit",
+      "author": "Allternit",
+      "id": "computer-stopped",
+      "title": "Watch stopped computers",
+      "description": "Watch for a cloud computer that stops.",
+      "source": {
+        "kind": "allternit"
+      },
+      "event": "computer.status.changed",
+      "mode": "watch",
+      "when": [
+        {
+          "path": "status",
+          "op": "eq",
+          "value": "stopped"
+        }
+      ],
+      "instruction": "Say which computer stopped, the reason, and the link to start it again. Do not start it."
+    }
+  ]
+}
