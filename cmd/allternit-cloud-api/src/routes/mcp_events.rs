@@ -2,7 +2,8 @@
 //! `events/subscribe`, `events/unsubscribe`, answered by the edge itself
 //! (never relayed to a runtime) after its token and approval checks.
 //!
-//! Webhook delivery only (what ChatGPT implements). Profile:
+//! Webhook delivery is below; poll and push (`events/poll`, `events/stream`,
+//! contract C7) read the same backbone and live in [`stream`]. Profile:
 //!
 //! * **Principal** = verified user + OAuth client (or `cli-key:<id>`) + edge
 //!   target (`agents` | `bot:<id>`). Subscription id =
@@ -35,6 +36,9 @@
 //!   and ends one ([`end_owner_subscription`], `DELETE
 //!   /api/v1/mcp/events/subscriptions/:id`, reason `ended_by_owner`, same
 //!   signed `terminated` envelope).
+
+#[path = "mcp_events_stream.rs"]
+pub mod stream;
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use rand::RngCore;
@@ -460,6 +464,8 @@ pub async fn verify_callback_http(url: &str, secret: &str, subscription_id: &str
 /// background (one attempt; the subscription is gone either way). Returns
 /// how many ended.
 pub async fn terminate_principal(db: &PgPool, user_id: &str, client: &str, target: &str, reason: &'static str) -> Result<usize, sqlx::Error> {
+    // Open `events/stream` requests of this principal end too (`notifications/events/terminated`).
+    stream::end_streams(&Principal { user_id: user_id.into(), client: client.into(), target: target.into() }, reason);
     let subs: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT id, url, secret FROM platform_webhooks WHERE kind = 'mcp_subscription' AND deleted_at IS NULL AND user_id = $1 AND client_id = $2 AND target = $3",
     )
@@ -674,7 +680,7 @@ mod tests {
         let a = handle(&store, &agents(), &json!(1), "events/list", &json!({}), t0()).await;
         let names: Vec<_> = a["result"]["events"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"approval.requested") && !names.contains(&"vendor.ticket.created"));
-        assert_eq!(a["result"]["events"][0]["delivery"][0], "webhook");
+        assert_eq!(a["result"]["events"][0]["delivery"], json!(["webhook", "poll", "push"]));
         let b = handle(&store, &bot("b1"), &json!(1), "events/list", &json!({}), t0()).await;
         let names: Vec<_> = b["result"]["events"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"vendor.ticket.created") && !names.contains(&"approval.requested"));
