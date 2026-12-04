@@ -449,6 +449,37 @@ const filesDriveAPI = {
   },
 };
 
+// ─── Stop all hotkey (Agents wall W9) ─────────────────────────────────────────
+// main/stop-all-hotkey.ts. Settings → Computers → Safety shows whether the
+// key is live ("Hotkey unavailable: taken by another app") and offers Resume
+// for this computer's driver after a Stop all or a person-input pause.
+
+/** Mirrors main/stop-all-hotkey.ts StopAllHotkeyStatus. */
+interface StopAllHotkeyStatus {
+  /** The key the owner picked (or the default), Electron accelerator spelling ("Control+Alt+Command+."). */
+  accelerator: string;
+  /** The key the OS gave us; null when none is registered. */
+  active: string | null;
+  reason: 'ok' | 'fallback' | 'taken' | 'invalid' | 'wayland' | 'off';
+  /** Plain words for Settings; null when the picked key is live. */
+  message: string | null;
+  /** A Stop all is waiting to reach Allternit (retried every 10 s for 2 min). */
+  retrying: boolean;
+  /** This computer's driver: `halted` after Stop all until Resume; `off` = no driver here. */
+  localDriver: 'running' | 'halted' | 'paused_for_person' | 'off';
+}
+
+const stopAllHotkeyAPI = {
+  status: (): Promise<StopAllHotkeyStatus> => ipcRenderer.invoke('stop-all-hotkey:status'),
+  /** Clear a halt or person pause on this computer's driver. Call only from a person's Resume. */
+  resumeLocalDriver: (): Promise<StopAllHotkeyStatus> => ipcRenderer.invoke('stop-all-hotkey:resume-local-driver'),
+  onStatusChanged: (callback: (status: StopAllHotkeyStatus) => void): (() => void) => {
+    const listener = (_: IpcRendererEvent, status: unknown) => callback(status as StopAllHotkeyStatus);
+    ipcRenderer.on('stop-all-hotkey:status-changed', listener);
+    return () => ipcRenderer.removeListener('stop-all-hotkey:status-changed', listener);
+  },
+};
+
 // ─── Island bar (lane 28) ─────────────────────────────────────────────────────
 // Global hotkey + bar window (main/island-hotkey.ts, main/island-bar-window.ts).
 // Shortcuts use the Settings recorder's spelling ("alt+space", "mod+shift+k").
@@ -1529,6 +1560,10 @@ const allternitDesktopAPI = {
   filesDrive: filesDriveAPI,
   shell: shellAPI,
   islandBar: islandBarAPI,
+  /** `window.allternit.stopAllHotkey` — Stop all hotkey status for Safety settings. */
+  stopAllHotkey: stopAllHotkeyAPI,
+  /** Short form for the Safety settings: the Stop all hotkey's current status. */
+  stopAllHotkeyStatus: stopAllHotkeyAPI.status,
   office: officeAPI,
   officeAddins: officeAddinsAPI,
   theme: themeAPI,
