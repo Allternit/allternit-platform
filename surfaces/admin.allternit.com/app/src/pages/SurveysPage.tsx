@@ -20,7 +20,7 @@ import { CARD, Chip, ErrorLine, INPUT, PRIMARY_BUTTON, PageHeader, QUIET_BUTTON,
 // Our own surveys (CONTRACT.md §10): GET/POST /api/v1/admin/surveys,
 // GET /api/v1/admin/surveys/:id/responses. Answers link to the customer record.
 
-const TYPE_LABEL: Record<QuestionType, string> = { multi: "Pick any", scale: "1–5", text: "Text", yes_no: "Yes / no" };
+const TYPE_LABEL: Record<QuestionType, string> = { multi: "Pick any", scale_1_5: "1–5", text: "Text", yes_no: "Yes / no" };
 const STATUS_TONE: Record<SurveyStatus, string> = {
   draft: "text-[var(--text-secondary)]",
   open: "text-[var(--status-success)]",

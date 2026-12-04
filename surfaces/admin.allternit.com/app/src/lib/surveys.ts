@@ -1,7 +1,7 @@
 // Surveys (CONTRACT.md §10). Response shapes are read tolerantly (camelCase or snake_case)
 // because §10 names the routes but not every field.
 
-export type QuestionType = "multi" | "scale" | "text" | "yes_no";
+export type QuestionType = "multi" | "scale_1_5" | "text" | "yes_no";
 
 export interface SurveyQuestion {
   id: string;
@@ -78,7 +78,7 @@ export const THANKS_SURVEY_SEED: { id: string; title: string; questions: SurveyQ
         "something else",
       ],
     },
-    { id: "how_its_going", text: "How has it gone so far?", type: "scale" },
+    { id: "how_its_going", text: "How has it gone so far?", type: "scale_1_5" },
     { id: "in_the_way", text: "What got in your way?", type: "text", optional: true },
     { id: "build_next", text: "What should we build next?", type: "text", optional: true },
     { id: "may_email", text: "May we email you about your answers?", type: "yes_no" },
