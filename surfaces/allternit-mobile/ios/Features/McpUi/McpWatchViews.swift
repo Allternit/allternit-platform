@@ -153,7 +153,7 @@ struct McpWatchStrip: View {
                     .symbolEffect(.pulse, options: .nonRepeating, value: reduceMotion ? 0 : tick)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Watching \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    Text("\(w.server) · \(note(w)) · \(w.eventCount ?? 0) events")
+                    Text("\(w.server) · \(note(w)) · \(McpWatchStrip.eventCountText(w.eventCount ?? 0))")
                         .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if w.truncated == true { missedLine }
                     if w.budgetReached != nil { limitWarning(Self.limitNote(w)) }
@@ -196,6 +196,9 @@ struct McpWatchStrip: View {
         .foregroundColor(Color("TextPrimary"))
         .padding(.vertical, 6)
     }
+
+    /// "1 event", "3 events".
+    static func eventCountText(_ n: Int) -> String { n == 1 ? "1 event" : "\(n) events" }
 
     /// "invoice.paid" -> "Invoice paid" (web fallbackEventTitle).
     static func eventTitle(_ name: String) -> String {
@@ -302,7 +305,7 @@ struct McpWatchStrip: View {
             Image(systemName: "pause.circle").font(.system(size: 16))
             VStack(alignment: .leading, spacing: 1) {
                 Text("Watching \(Self.eventTitle(p.event))").font(.footnote.weight(.medium)).lineLimit(1)
-                Text("\(p.server) · Paused · \(p.eventCount ?? 0) events")
+                Text("\(p.server) · Paused · \(McpWatchStrip.eventCountText(p.eventCount ?? 0))")
                     .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
             }
             Spacer(minLength: 4)

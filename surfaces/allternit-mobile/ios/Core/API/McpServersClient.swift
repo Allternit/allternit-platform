@@ -574,6 +574,15 @@ struct EventNotifyPrefs: Codable, Equatable, Sendable {
     static let windows: [(seconds: Int, label: String)] = [
         (300, "5 minutes"), (900, "15 minutes"), (3600, "1 hour"), (21600, "6 hours"), (86400, "24 hours"),
     ]
+    /// A window not in the list (set elsewhere): "2 hours", "1 hour", "45 minutes".
+    static func windowText(_ seconds: Int) -> String {
+        if seconds >= 3600 && seconds % 3600 == 0 {
+            let h = seconds / 3600
+            return h == 1 ? "1 hour" : "\(h) hours"
+        }
+        let m = max(1, Int((Double(seconds) / 60).rounded()))
+        return m == 1 ? "1 minute" : "\(m) minutes"
+    }
     private static let pushByDefault: Set<String> = [
         "mcp_event_approval", "mcp_watch_attention", "act.wake.finished", "approval.requested",
         "phone.approval.requested", "subscription.login_needed", "thread.needs_user", "agent.message.sent",

@@ -344,7 +344,7 @@ struct EventsFromAppsSection: View {
     private func windowMenu(_ prefs: EventNotifyPrefs) -> some View {
         let current = prefs.digestWindowSeconds
         let known = EventNotifyPrefs.windows.contains { $0.seconds == current }
-        let label = EventNotifyPrefs.windows.first { $0.seconds == current }?.label ?? "\(Int((Double(current) / 60).rounded())) minutes"
+        let label = EventNotifyPrefs.windows.first { $0.seconds == current }?.label ?? EventNotifyPrefs.windowText(current)
         return Menu {
             Picker("Digest window", selection: Binding(get: { current }, set: { v in
                 var next = prefs; next.digestWindowSeconds = v; Task { await save(next) }

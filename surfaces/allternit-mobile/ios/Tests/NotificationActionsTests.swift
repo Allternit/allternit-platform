@@ -135,6 +135,14 @@ final class NotificationActionsTests: XCTestCase {
 
 /// MCP Events 3.11B: Raise limit picks the route per kind, and a notify-pref change sends the key with its mode.
 final class McpEventsSettingsTests: XCTestCase {
+    func testCountsAndWindowLabelsReadNaturally() {
+        XCTAssertEqual(McpWatchStrip.eventCountText(1), "1 event")
+        XCTAssertEqual(McpWatchStrip.eventCountText(3), "3 events")
+        XCTAssertEqual(EventNotifyPrefs.windowText(7200), "2 hours")
+        XCTAssertEqual(EventNotifyPrefs.windowText(3600), "1 hour")
+        XCTAssertEqual(EventNotifyPrefs.windowText(2700), "45 minutes")
+    }
+
     private func json<T: Encodable>(_ value: T) throws -> [String: Any] {
         let data = try JSONEncoder().encode(value)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
