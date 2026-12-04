@@ -1273,6 +1273,11 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     onBots = { openBotsRail() },
                     // More opens ACI, which holds every view.
                     onMore = { pickMode(ShellMode.Aci); setDrawer(false) },
+                    // A section's ACI view item opens that view's existing page (Browser opens ACI; Files opens Computers).
+                    onOpenView = { id ->
+                        val row = RailViews.row(id, mode)
+                        if (row != null) openPage(ShellPage.Section(row)) else { pickMode(ShellMode.Aci); setDrawer(false) }
+                    },
                     onPhones = { openPage(ShellPage.Section(RailRow("phones", "Phones", DesignR.drawable.ph_device_mobile))) },
                     onInbox = { inboxOpen = true },
                     inboxCount = inbox.badgeCount,

@@ -557,3 +557,187 @@ internal object RailPinPrefs {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putStringSet(KEY, ids).apply()
     }
 }
+
+/** One entry in a rail section: an ACI view (`kind` "view", id = ShellIA.aciViewIds) or a chat ("session"). */
+internal data class RailSectionItem(val kind: String, val id: String) {
+    val isView: Boolean get() = kind == KIND_VIEW
+
+    companion object {
+        const val KIND_VIEW = "view"
+        const val KIND_SESSION = "session"
+    }
+}
+
+/** A user-made rail section (Shell IA 12-04). Same JSON shape as web/iOS: `{id, name, items:[{kind,id}], open}`. */
+internal data class RailSection(val id: String, val name: String, val items: List<RailSectionItem> = emptyList(), val open: Boolean = true)
+
+/**
+ * Rail sections and the Recents count, device-local in SharedPreferences (keys `allternit:rail:sections` and
+ * `allternit:rail:recents-count`, [ShellIA.Keys]). Reading is safe: bad JSON, wrong types or an unknown count
+ * fall back to no sections / 10. Ships with no sections. The operations are pure so they can be tested.
+ */
+internal object RailSectionsPrefs {
+    const val FILE = "allternit_shell"
+    const val DEFAULT_NAME = "New section"
+
+    fun load(prefs: SharedPreferences): List<RailSection> = parse(prefs.getString(ShellIA.Keys.SECTIONS, null))
+
+    fun save(prefs: SharedPreferences, sections: List<RailSection>) {
+        prefs.edit().putString(ShellIA.Keys.SECTIONS, encode(sections)).apply()
+    }
+
+    fun recentsCount(prefs: SharedPreferences): Int {
+        val raw = prefs.all[ShellIA.Keys.RECENTS_COUNT]?.toString()?.trim()?.removeSuffix(".0")?.toIntOrNull()
+        return raw?.takeIf { it in ShellIA.recentsOptions } ?: ShellIA.RECENTS_DEFAULT
+    }
+
+    fun setRecentsCount(prefs: SharedPreferences, count: Int) {
+        if (count !in ShellIA.recentsOptions) return
+        prefs.edit().putString(ShellIA.Keys.RECENTS_COUNT, count.toString()).apply()
+    }
+
+    fun parse(raw: String?): List<RailSection> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val root = MiniJson.parse(raw) as? List<*> ?: return emptyList()
+        val seen = HashSet<String>()
+        return root.mapNotNull { node ->
+            val o = node as? Map<*, *> ?: return@mapNotNull null
+            val id = o["id"] as? String ?: return@mapNotNull null
+            val name = o["name"] as? String ?: return@mapNotNull null
+            if (!seen.add(id)) return@mapNotNull null
+            val items = (o["items"] as? List<*>).orEmpty().mapNotNull { i ->
+                val m = i as? Map<*, *> ?: return@mapNotNull null
+                val kind = m["kind"] as? String
+                val itemId = m["id"] as? String
+                if ((kind != RailSectionItem.KIND_VIEW && kind != RailSectionItem.KIND_SESSION) || itemId == null) null
+                else RailSectionItem(kind, itemId)
+            }.distinct()
+            RailSection(id, name, items, open = o["open"] != false)
+        }
+    }
+
+    fun encode(sections: List<RailSection>): String = sections.joinToString(",", "[", "]") { s ->
+        val items = s.items.joinToString(",", "[", "]") { """{"kind":${MiniJson.quote(it.kind)},"id":${MiniJson.quote(it.id)}}""" }
+        """{"id":${MiniJson.quote(s.id)},"name":${MiniJson.quote(s.name)},"items":$items,"open":${s.open}}"""
+    }
+
+    fun add(list: List<RailSection>, name: String, id: String = "sec-${System.currentTimeMillis().toString(36)}"): List<RailSection> =
+        list + RailSection(id, name.trim().ifEmpty { DEFAULT_NAME })
+
+    fun remove(list: List<RailSection>, id: String) = list.filter { it.id != id }
+
+    /** A blank name keeps the old one. */
+    fun rename(list: List<RailSection>, id: String, name: String): List<RailSection> {
+        val next = name.trim()
+        if (next.isEmpty()) return list
+        return list.map { if (it.id == id) it.copy(name = next) else it }
+    }
+
+    fun toggle(list: List<RailSection>, id: String) = list.map { if (it.id == id) it.copy(open = !it.open) else it }
+
+    fun move(list: List<RailSection>, from: Int, to: Int): List<RailSection> = moved(list, from, to)
+
+    fun moveItem(list: List<RailSection>, id: String, from: Int, to: Int): List<RailSection> =
+        list.map { if (it.id == id) it.copy(items = moved(it.items, from, to)) else it }
+
+    /** Adds the item once; adding it again changes nothing. */
+    fun addItem(list: List<RailSection>, id: String, item: RailSectionItem): List<RailSection> =
+        list.map { if (it.id == id && item !in it.items) it.copy(items = it.items + item) else it }
+
+    fun removeItem(list: List<RailSection>, id: String, item: RailSectionItem): List<RailSection> =
+        list.map { if (it.id == id) it.copy(items = it.items - item) else it }
+
+    private fun <T> moved(list: List<T>, from: Int, to: Int): List<T> {
+        if (from == to || from !in list.indices || to !in list.indices) return list
+        return list.toMutableList().also { it.add(to, it.removeAt(from)) }
+    }
+}
+
+/** A small JSON reader/writer (the unit tests run on the JVM, where org.json is a stub). Returns null on any error. */
+internal object MiniJson {
+    fun quote(s: String): String = buildString {
+        append('"')
+        for (ch in s) when {
+            ch == '"' -> append("\\\"")
+            ch == '\\' -> append("\\\\")
+            ch == '\n' -> append("\\n")
+            ch == '\r' -> append("\\r")
+            ch == '\t' -> append("\\t")
+            ch < ' ' -> append("\\u%04x".format(ch.code))
+            else -> append(ch)
+        }
+        append('"')
+    }
+
+    fun parse(text: String): Any? = try {
+        val r = Reader(text)
+        val v = r.value()
+        r.skip()
+        if (r.i == text.length) v else null
+    } catch (_: Exception) {
+        null
+    }
+
+    private class Reader(val s: String) {
+        var i = 0
+        fun skip() { while (i < s.length && s[i].isWhitespace()) i++ }
+        fun value(): Any? {
+            skip()
+            return when (s[i]) {
+                '[' -> {
+                    i++
+                    val out = ArrayList<Any?>()
+                    skip()
+                    if (s[i] == ']') { i++; return out }
+                    while (true) {
+                        out.add(value()); skip()
+                        if (s[i] == ',') i++ else if (s[i] == ']') { i++; return out } else error("array")
+                    }
+                    out
+                }
+                '{' -> {
+                    i++
+                    val out = LinkedHashMap<String, Any?>()
+                    skip()
+                    if (s[i] == '}') { i++; return out }
+                    while (true) {
+                        skip()
+                        val k = string(); skip()
+                        if (s[i++] != ':') error("colon")
+                        out[k] = value(); skip()
+                        if (s[i] == ',') i++ else if (s[i] == '}') { i++; return out } else error("object")
+                    }
+                    out
+                }
+                '"' -> string()
+                else -> {
+                    val start = i
+                    while (i < s.length && s[i] !in ",]} \t\r\n") i++
+                    when (val w = s.substring(start, i)) {
+                        "true" -> true
+                        "false" -> false
+                        "null" -> null
+                        else -> w.toDoubleOrNull() ?: error("token")
+                    }
+                }
+            }
+        }
+        fun string(): String {
+            if (s[i++] != '"') error("string")
+            val sb = StringBuilder()
+            while (true) {
+                val ch = s[i++]
+                when (ch) {
+                    '"' -> return sb.toString()
+                    '\\' -> when (val e = s[i++]) {
+                        'n' -> sb.append('\n'); 'r' -> sb.append('\r'); 't' -> sb.append('\t')
+                        'b' -> sb.append('\b'); 'f' -> sb.append('\u000c')
+                        'u' -> { sb.append(s.substring(i, i + 4).toInt(16).toChar()); i += 4 }
+                        else -> sb.append(e)
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+        }
+    }
+}
