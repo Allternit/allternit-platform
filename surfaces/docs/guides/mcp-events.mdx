@@ -116,6 +116,8 @@ X-MCP-Subscription-Id: sub_3f2a…
 - `webhook-id` equals `eventId` and stays the same on every retry. Deduplicate on it.
 - Any `2xx` within 10 seconds is delivered. Other answers and network errors are retried with backoff (30 s, 2 min, 10 min, 30 min, 1 h, then every 2 h) for 24 hours.
 - `410 Gone` ends the subscription. `413` drops that event without retrying. Bodies are never larger than 256 KiB.
+- Delivery is **at-least-once**: a retry, or a restart while a post was in flight, can send the same event again with the same `webhook-id`. Deduplicate on it.
+- Deliveries to one endpoint go one at a time, oldest event first. Up to 8 endpoints are served at once, so one slow receiver does not hold up the others. Order is kept only inside one endpoint.
 
 ## When access ends
 
@@ -125,6 +127,18 @@ If you remove the app's approval in Allternit (or revoke a connected bot CLI key
 { "type": "terminated", "subscriptionId": "sub_3f2a…",
   "error": { "code": -32012, "message": "Forbidden", "data": { "reason": "approval_revoked" } } }
 ```
+
+The error code follows the dialect the subscription was made in. A client that declared the events extension gets `-32024`; every other client gets `-32012`.
+
+The notice is durable. It is queued in the same step that ends the subscription, so a restart cannot end one without telling its callback. If your endpoint is down, it is retried with the same backoff as events for 24 hours, and every attempt carries the same `webhook-id` (`msg_terminated_` plus a hex id). Deduplicate on it like any other delivery. `410 Gone` or `413` stops the retries.
+
+### When a subscription expires
+
+A subscription that passes `refreshBefore` without being renewed gets one `terminated` notice: `NotFound` (`-32011`, or `-32023` in the official dialect) with `data.reason` set to `"expired"`. `NotFound` tells the client to subscribe again. Each subscription lifetime gets at most one notice, so a subscription that expires and is then stopped by its owner sends one, not two. Subscribing again starts a new lifetime. The row stays in the owner's list as not active, and renewing works as before.
+
+### Delivery metrics
+
+`GET /api/v1/metrics` includes counters for webhook delivery: `allternit_webhook_deliveries_total` (labelled `kind`, `event` or `control`, and `outcome`, `delivered`, `retry` or `failed`), `allternit_webhook_posts_total`, `allternit_webhook_post_seconds_total`, `allternit_webhook_posts_in_flight`, and `allternit_mcp_terminated_queued_total` (labelled `cause`, `ended` or `expired`). They count since the process started.
 
 `events/unsubscribe` with the same name, arguments and URL ends one subscription. It always answers `{}`.
 
@@ -166,7 +180,31 @@ curl -X DELETE https://api.allternit.com/api/v1/mcp/events/subscriptions/sub_3f2
 
 `GET /api/v1/mcp/watches/:id/lines?after=<n>` returns `{ lines: [{ n, at, text }], next }`. Pass `next` as `after` on the next call. Each watch keeps its last 500 lines. A line is `data.line`, else `data.message`, else `data.text`, else the data as compact JSON, cut to 200 characters. Only the watch's owner can read it.
 
-**A webhook watch wakes its chat.** When an event arrives, the watch starts one assistant turn in its chat session. The turn starts from the note `Event <name> from <server>: <line>`, then the watch's standing instruction if you gave one (`instruction` on `POST`). The event text is marked as untrusted data. The turn runs on the chat owner's account and is billed like a normal turn. It uses the chat's own permission mode, and tools still ask for approval. A watch starts at most one turn per minute. Events that arrive during that minute only add lines. If the chat is archived, ended or deleted, the event adds a line and starts no turn. Stop the watch (`DELETE /api/v1/mcp/watches/:id`) to end the turns. Stopping a webhook watch also removes the subscription it created (`events/unsubscribe` at the app, removal at the cloud). A subscription you already had before the watch is kept.
+**A webhook watch wakes its chat.** When an event arrives, the watch starts one assistant turn in its chat session. The turn starts from the note `Event <name> from <server>: <line>`, then the watch's standing instruction if you gave one (`instruction` on `POST`). The event text is marked as untrusted data. The turn runs on the chat owner's account and is billed like a normal turn. It uses the chat's own permission mode, and tools still ask for approval. A watch starts at most one turn per minute. Events that arrive during that minute only add lines. If the chat is archived, ended or deleted, the event adds a line and starts no turn. Stop the watch (`DELETE /api/v1/mcp/watches/:id`) to end the turns. Stopping a webhook watch also removes the subscription it created (`events/unsubscribe` at the app, removal at the cloud). A subscription you already had before the watch is kept. Stop works the same after a restart, and for a watch that is lapsed or paused.
+
+### Watch states and restarts
+
+Watches are stored, so they survive a restart of the runtime. Each watch has a `state`, with a plain-words `stateReason` when it is not active:
+
+| State | Meaning |
+|-------|---------|
+| `active` | Running. |
+| `paused` | Not running, and can be resumed. |
+| `lapsed` | Stopped without you asking: its lease ran out (`lease_expired`), the runtime restarted and could not run it (`restart`), or this runtime is not your own computer (`compute_required`). Can be resumed. |
+| `ended` | Stopped on purpose (`stopped`). Cannot be resumed; start a new watch. |
+
+On start, a watch whose lease (2 hours) is still valid picks up again from its stored cursor, asking the server for events no older than the age of that cursor, at most 24 hours. Every other active watch becomes `lapsed`. Paused, lapsed and ended watches are left as they were. `GET /api/v1/mcp/watches` lists running watches and then the lapsed and paused ones, each with `state`, `stateReason`, `truncated` and `resumable`.
+
+`truncated` becomes `true` when the server could not replay everything the watch missed, and stays `true` for the life of the watch. The watch then shows the line `Some events were missed`.
+
+`POST /api/v1/mcp/watches/:id/resume` starts a lapsed or paused watch again from its stored cursor with a fresh lease. It answers `{ watch_id, watch }`. A watch that is already running just gets a fresh lease. A webhook watch keeps its stored subscription while that is still active and subscribes again otherwise.
+
+| Answer | When |
+|--------|------|
+| `404 watch_not_found` | The watch is not yours, or does not exist. |
+| `409 not_resumable` | The watch has ended. Start a new one. |
+| `422 no_bot` | A webhook watch whose chat has no bot to wake. |
+| `409 compute_required` | This runtime is not your own computer (Desktop, an Allternit cloud computer or a self-hosted server). Watches only run there, and this answer also applies when you start one. A plan chat with no computer gets it. |
 
 ## Errors
 
@@ -209,6 +247,7 @@ Allternit is also an MCP Events **client**. When a server you connected as a con
 - [Wake a bot from a connected app's events](/guides/wake-a-bot-from-app-events)
 - [MCP Servers API](/api/mcp-servers)
 - [Platform API webhooks](/api/platform/webhooks), which can use the same Standard Webhooks signatures
+- [Webhook Subscriptions API](/api/webhook-subscriptions), whose deliveries now carry Standard Webhooks headers too
 
 
 ## ChatGPT interoperability
