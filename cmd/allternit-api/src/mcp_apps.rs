@@ -881,7 +881,8 @@ async fn app_bridge(
     // The person proof of this request rides into the runtimes connector's
     // in-process calls (an outside client's request stays that client's).
     let origin = crate::mcp_runtimes::Origin::from_request(&headers, oauth.as_ref().map(|Extension(t)| t), credential.as_ref().map(|Extension(c)| c));
-    let outcome = run_bridge(&state, &user.user_id, &origin, &body, allow_private_hosts()).await;
+    let board_origin = crate::mcp_board::Origin::from_request(&headers, oauth.as_ref().map(|Extension(t)| t), credential.as_ref().map(|Extension(c)| c));
+    let outcome = run_bridge_from(&state, &user.user_id, &origin, &board_origin, &body, allow_private_hosts()).await;
 
     let (status, code) = match &outcome {
         Ok(_) => (StatusCode::OK, "ok"),
@@ -911,6 +912,18 @@ async fn run_bridge(
     body: &BridgeBody,
     allow_private: bool,
 ) -> Result<Value, AppsError> {
+    run_bridge_from(state, user_id, origin, &Default::default(), body, allow_private).await
+}
+
+/// [`run_bridge`] with the request's board origin (its person proof, for the Team board connector).
+async fn run_bridge_from(
+    state: &Arc<AppState>,
+    user_id: &str,
+    origin: &crate::mcp_runtimes::Origin,
+    board_origin: &crate::mcp_board::Origin,
+    body: &BridgeBody,
+    allow_private: bool,
+) -> Result<Value, AppsError> {
     if !ALLOWED_ACTIONS.contains(&body.action.as_str()) {
         return Err(AppsError::new(
             StatusCode::FORBIDDEN,
@@ -928,6 +941,15 @@ async fn run_bridge(
             Forward::ReadResource { uri } => ("resources/read", json!({ "uri": uri })),
         };
         return crate::mcp_runtimes::bridge(state, user_id, origin, method, &params).await;
+    }
+    if body.connector_id == crate::mcp_board::CONNECTOR_ID {
+        // Built-in Team board connector (contract 4e): answered in-process, never a row.
+        let (method, params) = match forward {
+            Forward::List { method, .. } => (method, json!({})),
+            Forward::ToolCall { name, arguments } => ("tools/call", json!({ "name": name, "arguments": arguments })),
+            Forward::ReadResource { uri } => ("resources/read", json!({ "uri": uri })),
+        };
+        return crate::mcp_board::bridge(state, user_id, board_origin, method, &params).await;
     }
     let connector = load_connector(state, user_id, &body.connector_id, allow_private)
         .await?
