@@ -104,6 +104,8 @@ A vendor bot (Grok Bot, dots, Claude Duet, Muse and others) has `driver: "gatewa
 | PATCH | `/runtime-sessions/:id` | Also takes `{ "look": "window" }` and `{ "avatar": "official" }`, `"fighter"` or `"<packId>/<spriteId>"`. A look not in `looks` is `422 look_not_available`; an unknown avatar is `422 avatar_not_available`. |
 | POST | `/runtime-sessions/:id/connect` | `{ "action": "sign_in" \| "check" \| "pick_agent" \| "relaunch_app", "externalAgentId"? }`. Returns `{ session, viewerUrl? }`. `relaunch_app` needs a human click and the Desktop consent dialog. |
 | POST | `/runtime-sessions/:id/approvals/:approvalId/respond` | `{ "optionId" }`. Human only: OAuth clients, API keys and bot tokens get `403 human_only`. |
+| GET | `/runtime-sessions/:id/allows` | `{ allows: [{ id, botId, tool, target, createdAt, uses }] }`: the active standing allows for this card's bot. Owner only. A stranger gets `404`; an OAuth client, API key or bot gets `403 human_only`. |
+| DELETE | `/runtime-sessions/:id/allows/:allowId` | Revokes one allow. Returns `{ revoked: true, allows }`. `404 allow_not_found` when it is not active on this card. Same `403 human_only` rule. |
 | GET | `/runtime-sessions/:id/window?after=REV&wait=MS` | The newest Live window frame, or `204` when nothing is newer. `wait` is at most 25000. A non-owner gets `404`. |
 | POST | `/runtime-sessions/:id/window/input` | `{ "rev", "interacting": true, "events": [] }`. Returns `{ accepted, rejected, rev }`. |
 
@@ -134,19 +136,34 @@ Gateway events add item kinds `approval`, `task`, `handoff`, `note`, `notice` an
 
 ## Team board
 
-Owner-authed routes under `/api/factory/tasks`:
+Owner-authed routes under `/api/factory/tasks`. `:node` is the task node id (`task-t-100`, or `t-100`).
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/board?view=board\|needs_you\|by_bot` | The board, the Needs you list or tasks by bot. |
-| POST | `/nodes/:node/claim` | `{ agentId }`. A second claim is `409 already_claimed`. |
-| POST | `/nodes/:node/move` | `{ column, note? }`. |
-| POST | `/nodes/:node/tag` | `{ agentId, note }`. Returns `202 { wake }`: `started`, `waiting`, `held`, `paused` or `hop_limit`. |
+| GET | `/board?view=board\|needs_you\|by_bot` | The board in one view. Each card adds `owner`, `botsMayPickUp`, `blocked`, `needsYou`, `needsYouWhy`, `runtimeSessionId`, `files` and `chain`. `board` also returns `columns[]` and `viewer { isOwner, canReview, canPause, canRelease }`. `needs_you` returns `cards`; `by_bot` returns `bots` and `unassigned`. Another `view` is `400 bad_view`. |
+| POST | `/nodes/:node/claim` | `{ agentId }`. `404 bot_not_found` if the bot is not yours. A second claim is `409 already_claimed` with the holder in `owner`. |
+| POST | `/nodes/:node/move` | `{ column, note? }`. Only a person may move to `done`. For any other caller the move goes through the bot rules and a move to Done is refused. |
+| POST | `/nodes/:node/tag` | `{ agentId, note }`. Returns `202 { wake }`: `started`, `waiting`, `held`, `paused` or `hop_limit`. `400 tag_failed` on a refusal. |
 | POST | `/nodes/:node/release` | `{ botsMayPickUp }`. Owner only. |
-| POST | `/chains/:chain/pause`, `/resume` | Owner only. |
-| PATCH | `/chains/:chain` | `{ limit }`. Owner only. |
+| POST | `/nodes/:node/hold` | `{ held, note? }`. Puts a hold on the task or lifts any hold. Owner only. |
+| POST | `/nodes/:node/review` | `{ decision: "approve" \| "changes", note? }` on a task In review. `approve` moves it to Done; `changes` moves it to In progress. Owner only. `409 not_in_review`, `400 bad_decision`. |
+| POST | `/nodes/:node/report` | A bot's `report_result` body: exactly `taskId`, `status`, `result`, `nextBot`. A bad shape is `400 invalid_report` and writes nothing. `done` lands in In review. |
+| POST | `/chains/:chain/pause`, `/chains/:chain/resume` | Owner only. Pause drops pending wakes and makes later tags answer `paused`. Returns `{ chain, droppedWakes }`. `404 chain_not_found`. |
+| PATCH | `/chains/:chain` | `{ limit }`, 1 to 100 (default 10). Owner only. `400 bad_limit`. Raising the limit above the hops used lifts a hop-limit stop. |
 
-The default chain limit is 10 hops. The server enforces one owner per task, the hop limit, scoped handoffs, Pause chain and a strict `report_result`. See [Team board](/guides/team-board).
+Errors:
+
+- `403 human_only` on release, hold, review, pause, resume and the limit when the caller is an outside OAuth client, an API key or a bot. The owner's own app is the only caller.
+- `404` when the task or chain is not yours. A missing task and a task you may not see look the same.
+- `403 identity_mismatch` when a board call names a bot (`fromBotId`) other than the one signed in. A bot's identity comes from its `vendor-bot:ID` key or the session the runtime bound it to (`x-allternit-agent-id`), never from arguments. With neither, the caller is the owner's own session and never acts as a bot.
+
+Task files hold text up to 64000 characters, 20 per task. Comments are notes on the task. Both are scoped to the task.
+
+### Bot tools
+
+The eight bot tools (`list_tasks`, `claim_task`, `move_task`, `comment`, `attach_file`, `read_file`, `tag_bot`, `report_result`) are one list shared by vendor bots, Allternit bots and runtime sessions. A bot sees only tasks released to bots or held by it. Only a proactive or skip-permissions bot may claim. A proactive bot is one whose binding capabilities carry `proactive` or `skipPermissions`; Claude Duet gets `proactive` when it connects. Every write's arguments are screened: a flagged write returns `held_for_review` with `reason: injection_hold` and writes a Needs you item instead of running. Gizzi bot sessions send their bot id in `x-allternit-agent-id`, taken from the runtime environment.
+
+The default chain limit is 10 hops, counted once per handoff. See [Team board](/guides/team-board) and [MCP servers](/api/mcp-servers#team-board-mcp-server).
 
 ## Related
 

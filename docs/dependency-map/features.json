@@ -5584,6 +5584,61 @@
       ]
     },
     {
+      "id": "feature:vendor-bot-cards",
+      "label": "Vendor bot cards (live runtime cards)",
+      "product": "product:digital-twin",
+      "status": "building",
+      "description": "Grok Bot, dots, Claude Duet, Muse and other vendor bots as live runtime cards: Connect account, App look and Live window, approvals only the person answers, standing allows (Always allow, never money or send-as-you, revocable), Reopen app, handoff strip. Bot identity comes from its key or session, never arguments (identity_mismatch 403). Not live yet; only Claude Duet and dots checked by hand.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/runtime_sessions.rs",
+        "allternit/cmd/allternit-api/src/runtime_session_gateway.rs",
+        "allternit/cmd/allternit-api/src/gateway_runner.rs",
+        "allternit/cmd/allternit-api/src/mcp_vendor_bots.rs",
+        "allternit/cmd/allternit-api/src/mcp_runtimes.rs",
+        "allternit/cmd/allternit-api/assets/runtime-card.v1.html",
+        "allternit/cmd/gizzi-code/src/runtime/tools/mcp/bundled.ts",
+        "allternit/surfaces/docs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Docs match the server PRs 3656 to 3668: standing allows with GET and DELETE /runtime-sessions/:id/allows, money and send-as-you never covered; bot identity from key or session (identity_mismatch); proactive set in binding capabilities (Duet at connect); runtime_session_chain app-only tool (Pause chain from the card); Gizzi bot sessions send their bot id. Train-ready PRs, not live."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/vendor-bot-cards.mdx",
+        "allternit/surfaces/docs/api/runtime-sessions.mdx",
+        "allternit/surfaces/docs/api/mcp-servers.mdx"
+      ]
+    },
+    {
+      "id": "feature:team-board",
+      "label": "Team board",
+      "product": "product:digital-twin",
+      "status": "building",
+      "description": "One Tasks board for the owner and their bots, shown as board, needs_you and by_bot views on every surface. Only the owner reviews, approves, moves to Done, releases, holds and pauses or resumes a chain (403 human_only for others). Proactive or skip-permissions bots may claim and move; others read and comment; propose_task lands in Needs you. Handoffs are screened, scoped, capped at 10 hops per chain and pausable. MCP app at /mcp/board (board_view, propose_task, app-only board_act). Not live yet.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/factory_tasks.rs",
+        "allternit/cmd/allternit-api/src/task_chain.rs",
+        "allternit/cmd/allternit-api/src/cowork_nodes.rs",
+        "allternit/cmd/allternit-api/src/mcp_board.rs",
+        "allternit/cmd/allternit-api/src/mcp_board_tools.rs",
+        "allternit/cmd/allternit-api/assets/team-board.v1.html",
+        "allternit/surfaces/docs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Docs match PRs 3656 to 3668: board views and routes under /api/factory/tasks (claim, move, tag, release, hold, review, report, chain pause, resume, limit); eight bot tools; /mcp/board with OAuth discovery (scope board:act); propose_task writes proposed_by in the same write; owner-only actions are human_only; board_act is app-only. Train-ready PRs, not live."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/team-board.mdx",
+        "allternit/surfaces/docs/api/runtime-sessions.mdx",
+        "allternit/surfaces/docs/api/mcp-servers.mdx"
+      ]
+    },
+    {
       "id": "feature:aci-local-images",
       "label": "Device-local ACI ChatGPT image generation",
       "product": "product:ai-allternit",

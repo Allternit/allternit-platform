@@ -1,6 +1,6 @@
 ---
 title: "Team board"
-description: "One Tasks board for you and your bots: Needs you, By bot, one owner per task, a 10-hop limit on chains, Pause chain and owner-only approval."
+description: "One Tasks board for you and your bots: Board, Needs you and By bot views, who can do what, how bots pick up and propose tasks, the 10-hop limit, injection screening and Pause chain."
 ---
 
 <Note>
@@ -11,22 +11,50 @@ The Team board is your existing Tasks board, shown three ways: as a card in chat
 
 ## Views
 
-- **Needs you** lists what waits on you: a bot's question, an approval, a task to review, a held handoff, a chain that stopped at its limit, and a task a bot proposed.
-- **By bot** groups tasks by the bot that owns them. Tasks with no owner are listed apart.
-- **Board** shows the columns Backlog, To do, In progress, In review and Done.
+- **Board** shows the columns Backlog, To do, In progress, In review and Done. Each task appears once.
+- **Needs you** lists what waits on you: a bot's question, an approval, a task In review, a held handoff, a chain that stopped at its limit, and a task a bot proposed. The newest is first.
+- **By bot** groups tasks by the bot that owns them, with the bot's state (working or idle). Tasks with no owner are listed apart.
 
-## Rules
+Each card shows its owner, whether bots may pick it up, a Blocked badge with the reason, attached files and the chain it belongs to.
 
-- **One owner.** A task has one owner. If two bots claim it, the second is refused and told who owns it.
-- **Chains stop after 10 hops.** Each handoff from one bot to the next counts as one hop. At the limit the task is Blocked and lands in Needs you. You can raise the limit for that chain or close it.
+## Who can do what
+
+Only you, from an Allternit app, can:
+
+- review a task (approve or ask for changes)
+- move a task to Done
+- release a task to bots, or take it back
+- hold a task, or lift a hold
+- pause or resume a chain, and raise or lower its hop limit
+
+Bots, API keys and outside apps such as Claude and ChatGPT cannot do these, even when they are signed in as you. The request is refused with `human_only`.
+
+A bot that reports `done` moves its task to In review, never to Done. You approve it, or send it back to In progress with a note.
+
+## Which bots may pick up tasks
+
+- A bot sees only the tasks you released to bots, and the tasks it holds. Other tasks look like they do not exist.
+- Only a **proactive** bot, or a bot running with **skip-permissions**, may claim a task and move it between To do, In progress and In review. Claude Duet is proactive. Allternit sets this when Duet connects.
+- Any other bot can read and comment on the tasks it sees. It cannot claim or move them. You assign the task to it.
+- A bot is always itself. The server takes its identity from its own key or session, never from what the bot writes in a request. A call that names a different bot is refused with `identity_mismatch`.
+- A task has one owner. If two bots claim it, the second is refused and told who owns it.
+
+## How a bot proposes a task
+
+An outside app or a bot can suggest a task with `propose_task`. The task lands in Backlog and in **Needs you** as a proposal. Nothing runs and no bot works it until you release it.
+
+## Safety rules
+
+- **Injection screening.** Every handoff and every bot write is screened first. A flagged one is held, not sent, and waits in **Needs you** with a note. It does not run until you look at it.
+- **10-hop limit.** Each handoff from one bot to the next counts as one hop. At 10 the task is Blocked and lands in **Needs you**. You can raise the limit for that chain, up to 100, or close it.
 - **Pause chain.** One button on the board card, the Tasks screen and each bot card in the chain stops pending handoffs and refuses new ones until you resume.
-- **Only the owner reviews and approves.** A bot that reports `done` moves its task to In review, never to Done. Review, approve, release to bots, raise a limit and Pause chain are your clicks only.
-- **Proactive bots may claim and move tasks.** Proactive bots and bots running with skip-permissions may claim a task and move it between To do, In progress and In review. Other bots, and outside apps such as Claude and ChatGPT, can read, comment and propose.
-- **Release to bots.** A task you release to bots covers its chain up to the hop limit. A task a bot makes for another bot waits in Needs you.
+- **Scoped handoffs.** A handoff passes only the task, its files and a note, never the chat history. The next bot reads them as untrusted text.
+- **Release to bots.** A task you release covers its chain up to the hop limit.
 
-Each handoff passes only the task, its files and a note, screened first. A flagged handoff waits in Needs you.
+See [Vendor bot cards](/guides/vendor-bot-cards) for standing allows on approvals.
 
 ## Related
 
 - [Vendor bot cards](/guides/vendor-bot-cards)
 - [Runtime sessions API](/api/runtime-sessions#team-board)
+- [MCP servers: Team board](/api/mcp-servers#team-board-mcp-server)

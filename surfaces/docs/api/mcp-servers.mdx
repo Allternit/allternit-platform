@@ -297,15 +297,28 @@ Available in the next release. `https://mcp.allternit.com/mcp/runtimes` serves r
 | `send_to_runtime_session` | model and app | Sends text. |
 | `stop_runtime_session` | model and app | Stops the turn. |
 | `runtime_session_events`, `runtime_session_set_look`, `runtime_session_terminal` | app only | What the card View calls. |
+| `runtime_session_chain` | app only | Pause chain or Resume from a vendor bot card: `{ runtimeSessionId, action: "pause" \| "resume", chainId }`. Human only. A chain that is not this card's bot's is `not_found`. |
 | `runtime_session_connect`, `runtime_session_respond`, `runtime_session_window`, `runtime_session_window_input` | app only | Vendor bot cards: sign in, answer an approval, read the Live window frame, send clicks and typing. Outside clients are refused. `runtime_session_respond` is human only and every host asks you to confirm. |
 
 The card is the MCP App resource `ui://allternit/runtime-card.v1.html`. A client may open and continue sessions you started. A new start from outside creates an approval in **Ready for you** (kind `runtime_start`) and starts nothing until you approve it; a client never changes a session's folder.
 
-### Lanes and board servers (next build)
+### Lanes server (next build)
 
-`https://mcp.allternit.com/mcp/lanes` (scope `lanes:act`) serves the browser lanes behind vendor bots: `lane_status`, `send`, `read_latest`, `open_signin`, and the app-only `window_frame` and `window_input`. `https://mcp.allternit.com/mcp/board` (scope `board:act`, connector `allternit-board`) serves the [Team board](/guides/team-board): `open_team_board`, `list_tasks`, `comment` and `propose_task` for the model, and the app-only `board_events` and `board_act`. Outside clients can read and propose; frames, input and owner actions are refused.
+`https://mcp.allternit.com/mcp/lanes` (scope `lanes:act`) serves the browser lanes behind vendor bots: `lane_status`, `send`, `read_latest`, `open_signin`, and the app-only `window_frame` and `window_input`. Outside clients cannot read frames or send input.
 
-Vendor bots reach the board through `mcp.allternit.com/mcp/bots/ID` (scope `bots:act`) with `list_tasks`, `claim_task`, `move_task`, `comment`, `attach_file`, `read_file`, `tag_bot` and `report_result`. Only proactive bots and skip-permissions bots may claim and move; `report_result` takes exactly `taskId`, `status`, `result` and `nextBot`.
+### Team board MCP server
+
+`https://mcp.allternit.com/mcp/board` (connector `allternit-board`, scope `board:act`) serves the [Team board](/guides/team-board) as an MCP app. The card is `ui://allternit/team-board.v1.html` with the views Board, Needs you and By bot.
+
+| Tool | Seen by | What it does |
+|---|---|---|
+| `board_view` | model and app, returns the card | `{ view?: "board" \| "needs_you" \| "by_bot" }`. Reads the board. |
+| `propose_task` | model | `{ title, note, botId? }`. Title up to 200 characters, note up to 2000. The task lands in Backlog and in Needs you as a proposal, with `proposed_by` set in the same write. Nothing runs until you release it. |
+| `board_act` | app only | The card's buttons: `action` is `claim`, `move`, `release`, `hold`, `review`, `pause`, `resume`, `limit` or `open_card`. It runs the [board routes](/api/runtime-sessions#team-board) as you. An outside client, an API key or a model call is refused `first_party_only`. Review, release, hold, pause, resume, the limit and a move to Done also need the person gate, else `human_only`. |
+
+An outside OAuth client needs scope `board:act` and a token whose audience is the server URL. An enterprise API key needs `board:act`. OAuth discovery is `GET /.well-known/oauth-protected-resource/mcp/board`, which names the resource and the authorization server. An unauthenticated `POST /mcp/board` gets a `401` whose challenge carries `resource_metadata` pointing at it.
+
+Vendor bots reach the board through `mcp.allternit.com/mcp/bots/ID` (scope `bots:act`), Allternit bots through their native tools, and runtime sessions through the `/mcp` server. All three use the eight bot tools: `list_tasks`, `claim_task`, `move_task`, `comment`, `attach_file`, `read_file`, `tag_bot` and `report_result`. Only proactive and skip-permissions bots may claim and move; `report_result` takes exactly `taskId`, `status`, `result` and `nextBot`. A call that names another bot than the one signed in is refused with `identity_mismatch` (an `isError` result with `status: 403`).
 
 ## Result schemas, feedback and connected apps (mcp.allternit.com)
 
