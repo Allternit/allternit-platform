@@ -2153,6 +2153,9 @@ struct MentionPickerRow: View {
             Group {
                 if item.tab == .connectors {
                     AppLogoView(id: item.key, name: item.title, url: item.connectorURL, size: 28)
+                } else if item.tab == .runtimes {
+                    // The runtime's own logo (Claude Code = the Claude mark), like the To: row; none = the terminal glyph.
+                    ModelProviderMark(providerId: item.key, size: 26)
                 } else if let kind = item.artifactKind {
                     Image(ArtifactV2Kind.iconAsset(for: kind)).resizable().scaledToFit().frame(width: 22, height: 22)
                 } else if item.tab == .skills || item.tab == .plugins, let asset = MentionPickerTab.tileAsset(forName: item.title) {
