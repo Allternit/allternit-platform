@@ -28,6 +28,17 @@ use crate::AppState;
 
 pub const KEY_APPROVAL: &str = "mcp_event_approval";
 pub const KEY_ATTENTION: &str = "mcp_watch_attention";
+/// Catch-all pref "New events from apps": used for a raw event with no `<connectorId>:<event>` row.
+pub const KEY_APP_EVENT: &str = "app_event";
+
+/// Mode for a raw event: the per-key row, else the user's `app_event` row, else Digest.
+fn raw_mode(c: &Connection, user: &str, key: &str) -> Mode {
+    let stored = |k: &str| -> Option<Mode> {
+        c.query_row("SELECT mode FROM event_notify_prefs WHERE user_id = ?1 AND key = ?2", params![user, k], |r| r.get::<_, String>(0))
+            .optional().ok().flatten().and_then(|m| Mode::parse(&m))
+    };
+    stored(key).or_else(|| stored(KEY_APP_EVENT)).unwrap_or(Mode::Digest)
+}
 pub const KEY_ACT_WAKE: &str = "act.wake.finished";
 
 /// The HTTP edge: one push to the owner's devices.
@@ -123,7 +134,7 @@ pub fn raw_event(c: &Connection, sink: &dyn PushSink, own: bool, user: &str, con
         return false;
     }
     let key = format!("{connector_id}:{event}");
-    match mode_for(c, user, &key).unwrap_or(Mode::Digest) {
+    match raw_mode(c, user, &key) {
         Mode::Push => {
             let data = json!({ "kind": "mcp_event", "watch_id": key, "connector": connector, "event": event, "line": line.chars().take(160).collect::<String>() });
             sink.send(user, data);
@@ -378,6 +389,19 @@ mod tests {
         assert!(sink.sent().is_empty());
         let n: i64 = c.query_row("SELECT COUNT(*) FROM event_digest_queue", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[tokio::test]
+    async fn app_event_mute_silences_raw_events_but_per_key_push_still_pushes() {
+        let (c, sink) = (db().await, Mock::default());
+        set_pref(&c, "app_event", "mute");
+        assert!(!raw_event(&c, &sink, false, "u1", "github", "GitHub", "pr.opened", "PR #1", T0));
+        assert!(sink.sent().is_empty());
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM event_digest_queue", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        set_pref(&c, "github:pr.opened", "push");
+        assert!(raw_event(&c, &sink, false, "u1", "github", "GitHub", "pr.opened", "PR #2", T0));
+        assert_eq!(sink.sent().len(), 1);
     }
 
     #[tokio::test]
