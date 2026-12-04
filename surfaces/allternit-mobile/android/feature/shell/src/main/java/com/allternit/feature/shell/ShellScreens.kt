@@ -163,8 +163,8 @@ internal const val MODE_HOME_PAGE = "home"
 
 /**
  * The Pages button's list for a main mode (SPEC batch 2 section 2), with the drawer rail rows' destinations. Home: Chat,
- * Projects, Artifacts, Automation Tasks, Catalog (the Customize page), Phones, Meetings; Bots: none (its own capsule
- * menu, RAIL-SPEC section 5); Code: Code home, Projects, Artifacts, Automation Tasks; ACI: Computers, ACI Extensions,
+ * Projects, Artifacts, Automation Tasks, Catalog (the Customize page), Phones, Meetings; the Bots rail (a scope, not
+ * a mode since Shell IA 12-04): none (its own capsule menu, RAIL-SPEC section 5); Code: Code home, Projects, Artifacts, Automation Tasks; ACI: Computers, ACI Extensions,
  * Teach, in that order (RAIL-SPEC section 7: no ACI home row; ACI home opens from the mode switcher). [onHome] goes to the mode's home (clearing a pushed page or an open session); [onOpen] opens a rail page.
  */
 internal fun pagesMenuOf(mode: ShellMode, meetings: Boolean, onHome: () -> Unit, onOpen: (RailRow) -> Unit): List<com.allternit.feature.artifacts.ModePage> {
@@ -175,7 +175,7 @@ internal fun pagesMenuOf(mode: ShellMode, meetings: Boolean, onHome: () -> Unit,
                 RailRow("phones", "Phones", com.allternit.core.design.R.drawable.ph_device_mobile),
                 if (meetings) RailRow("meetings", "Meetings", com.allternit.core.design.R.drawable.ph_video_camera) else null,
             )
-        // Bots: the pages live in Bots mode's own capsule menu (RAIL-SPEC section 5), so no shared rows here.
+        // The Bots rail: its pages live in the Bots root's own capsule menu (RAIL-SPEC section 5), so no shared rows here.
         ShellMode.Bots -> emptyList()
         else -> railRows(mode)
     }

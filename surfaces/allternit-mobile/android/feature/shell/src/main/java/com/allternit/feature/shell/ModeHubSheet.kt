@@ -76,7 +76,9 @@ internal data class HubItem(
 /**
  * The mode hub, phone variant of the mockup's `HubShelves` (base2.jsx): a glass sheet that rises from the
  * bottom edge. From top to bottom: "Mode > Section" with its More link, up to [ModeHubSpec.OPEN_ITEMS]
- * rows of the selected section, a row of section cards, and the four modes at the bottom.
+ * rows of the selected section, a row of section cards, and the three modes (Home · Code · ACI) at the bottom.
+ * Opened on the Bots rail ([currentMode] is [ShellMode.Bots]) it shows [baseMode]'s sections with no mode lit until
+ * a mode is tapped (Shell IA 12-04: Bots is a rail, not a hub mode).
  *
  * Touch rules: first tap on a card selects it, a second tap opens its screen. Tapping a mode that is not the
  * one on show browses it (selection haptic); tapping the one on show switches to it ([onPickMode]). Sections
@@ -96,7 +98,8 @@ internal fun ModeHubSheet(
     onOpenItem: (ShellMode, HubSection, HubItem) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    botsWaiting: Int = 0,
+    /** The picked mode under the Bots rail; its sections show when [currentMode] is [ShellMode.Bots]. */
+    baseMode: ShellMode = ShellMode.Home,
 ) {
     val reduced = rememberHubReducedMotion()
     BackHandler(enabled = visible, onBack = onDismiss)
@@ -122,7 +125,7 @@ internal fun ModeHubSheet(
             enter = if (reduced) fadeIn(snap()) else slideInVertically(spring(ModeHubSpec.SHEET_DAMPING_RATIO, ModeHubSpec.SHEET_STIFFNESS)) { it } + fadeIn(),
             exit = if (reduced) fadeOut(snap()) else slideOutVertically(spring(ModeHubSpec.SHEET_DAMPING_RATIO, ModeHubSpec.SHEET_STIFFNESS)) { it } + fadeOut(),
         ) {
-            HubPanel(currentMode, itemsFor, onPickMode, onOpenSection, onOpenItem, botsWaiting, reduced)
+            HubPanel(currentMode, baseMode, itemsFor, onPickMode, onOpenSection, onOpenItem, reduced)
         }
     }
 }
@@ -130,17 +133,20 @@ internal fun ModeHubSheet(
 @Composable
 private fun HubPanel(
     currentMode: ShellMode,
+    baseMode: ShellMode,
     itemsFor: (ShellMode, HubSection) -> List<HubItem>,
     onPickMode: (ShellMode) -> Unit,
     onOpenSection: (ShellMode, HubSection) -> Unit,
     onOpenItem: (ShellMode, HubSection, HubItem) -> Unit,
-    botsWaiting: Int,
     reduced: Boolean,
 ) {
     val c = AllternitTheme.colors
     val view = LocalView.current
-    var browse by remember { mutableStateOf(currentMode) }
-    var sectionId by remember { mutableStateOf(ModeHubSpec.sections(currentMode).first().id) }
+    val start = if (currentMode.isPickable) currentMode else baseMode.takeIf { it.isPickable } ?: ShellMode.Home
+    var browse by remember { mutableStateOf(start) }
+    // False while opened from the Bots rail until a mode is tapped: no mode is lit.
+    var modeLit by remember { mutableStateOf(currentMode.isPickable) }
+    var sectionId by remember { mutableStateOf(ModeHubSpec.sections(start).first().id) }
     val projectsSeen = ModeHubSpec.projectsNewSeen(androidx.compose.ui.platform.LocalContext.current)
     val sections = ModeHubSpec.sections(browse, projectsSeen)
     val section = sections.firstOrNull { it.id == sectionId } ?: sections.first()
@@ -185,7 +191,7 @@ private fun HubPanel(
         // Rows: fixed height so the sheet never changes size under the finger.
         Column(Modifier.fillMaxWidth().height((ModeHubSpec.OPEN_ITEMS * ModeHubSpec.ROW_HEIGHT_DP).dp)) {
             if (items.isEmpty()) {
-                if (section.id in setOf("recents", "sessions", "main-bot", "bots", "groups")) {
+                if (section.id in setOf("recents", "sessions")) {
                     InlineEmpty(text = "Nothing here yet", art = EmptyArtKind.Sheets, modifier = Modifier.padding(horizontal = 9.dp))
                 } else {
                     Box(Modifier.fillMaxWidth().height(ModeHubSpec.ROW_HEIGHT_DP.dp).padding(horizontal = 9.dp), contentAlignment = Alignment.CenterStart) {
@@ -228,20 +234,23 @@ private fun HubPanel(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             ModeHubSpec.modes.forEach { m ->
+                val on = modeLit && m == browse
                 ModeButton(
                     mode = m,
-                    on = m == browse,
-                    badge = if (m == ShellMode.Bots) botsWaiting else 0,
+                    on = on,
                     reduced = reduced,
                     modifier = Modifier.weight(1f),
                 ) {
-                    if (m == browse) {
+                    if (on) {
                         HubHaptic.Medium.play(view)
                         onPickMode(m)
                     } else {
                         HubHaptic.Selection.play(view)
-                        browse = m
-                        sectionId = ModeHubSpec.sections(m).first().id
+                        modeLit = true
+                        if (m != browse) {
+                            browse = m
+                            sectionId = ModeHubSpec.sections(m).first().id
+                        }
                     }
                 }
             }
@@ -306,7 +315,7 @@ private fun SectionCard(section: HubSection, on: Boolean, preview: List<HubItem>
 }
 
 @Composable
-private fun ModeButton(mode: ShellMode, on: Boolean, badge: Int, reduced: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ModeButton(mode: ShellMode, on: Boolean, reduced: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     // Item 56 (11-30): the selected mode wears the mode switcher's glass lens (not a filled strip); it fades between
     // modes, at once under reduced motion. The lens sits outside the clip so its shadow shows.
@@ -333,7 +342,6 @@ private fun ModeButton(mode: ShellMode, on: Boolean, badge: Int, reduced: Boolea
                     playKey = com.allternit.core.design.rememberPlayOnChange(on).let { if (on) it else 0 },
                 )
                 Text(mode.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
-                if (badge > 0) ModeDialBadge(badge)
             }
         }
     }

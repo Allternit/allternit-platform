@@ -27,11 +27,6 @@ import com.allternit.core.design.R as DesignR
  *  | Home  | meetings       | rail "meetings" (MeetingsScreen); drawer has it with no flag              |
  *  | Home  | customize      | rail "customize" (CustomizeRoot)                                          |
  *  | Home  | freeweights    | rail "models" (ModelsRoot, Catalog = Freeweights browse)                  |
- *  | Bots  | main-bot       | rail "bots" with BotsLaunch(openMain = true)                              |
- *  | Bots  | bots           | rail "bots" (BotsModeRoot launchpad)                                      |
- *  | Bots  | groups         | rail "bots" with BotsLaunch(route = BotRoute.Groups)                      |
- *  | Bots  | office         | rail "bots" with BotsLaunch(route = BotRoute.Office)                      |
- *  | Bots  | bot-projects   | rail "bots" (launchpad lists bot projects; BotRoute.Project needs a row)  |
  *  | Code  | sessions       | ShellPage.AllChats filtered to Code (the rail list)                       |
  *  | Code  | code-projects  | rail "projects"                                                           |
  *  | Code  | code-artifacts | rail "artifacts-library"                                                  |
@@ -43,17 +38,16 @@ import com.allternit.core.design.R as DesignR
  *  No contract section is "none": every row has a screen, so none is hidden. Icon gaps (no Phosphor drawable in
  *  core/design yet): Shapes, Timer, Barbell, Robot. A1 draws the nearest existing glyph (see [HubSection.icon]);
  *  adding the four drawables is a design-asset task, not part of this lane.
+ *
+ * Shell IA 2026-12-04 (step A1): Bots left the hub. It is a rail (ShellModeState.botsRail) opened from the
+ * A://BOTS row, so the hub has no Bots mode, sections or target.
  */
 
-/** How a section opens. A2/A3 map these onto ShellPage / BotsLaunch in WorkspaceShell. */
+/** How a section opens. WorkspaceShell maps these onto ShellPage. */
 internal sealed interface HubTarget {
     data object AllChats : HubTarget
     data class Rail(val id: String) : HubTarget
-    /** Bots mode root with a launch hint. */
-    data class Bots(val hint: BotsHint) : HubTarget
 }
-
-internal enum class BotsHint { Root, MainBot, Groups, Office }
 
 /** One contract row (CONTRACT.md "Sections per mode"). [more] is the "More" row label. */
 internal data class HubSection(
@@ -66,8 +60,8 @@ internal data class HubSection(
 )
 
 internal object ModeHubSpec {
-    /** MODE_BUTTONS order: Home, Bots, Code, ACI (ShellMode declaration order). */
-    val modes: List<ShellMode> = ShellMode.entries
+    /** The orb's and the hub's modes, in order: Home · Code · ACI (no Bots, Shell IA 12-04). */
+    val modes: List<ShellMode> = ShellMode.pickable
 
     private val clockBack = DesignR.drawable.ph_clock_counter_clockwise
     private val folder = DesignR.drawable.ph_folder
@@ -83,11 +77,6 @@ internal object ModeHubSpec {
         HubSection("customize", "Customize", "Customize", DesignR.drawable.ph_sliders_horizontal, HubTarget.Rail("customize"), "Open Customize"),
         HubSection("freeweights", "Freeweights Studio", "Freeweights", DesignR.drawable.ph_cpu /* Barbell: none */, HubTarget.Rail("models"), "Open Freeweights"),
     )
-    private val bots = listOf(
-        HubSection("main-bot", "Main bot", "Main bot", DesignR.drawable.ph_star, HubTarget.Bots(BotsHint.MainBot), "Open main bot"),
-        HubSection("bots", "Bots", "Bots", DesignR.drawable.ph_cpu /* Robot: none */, HubTarget.Bots(BotsHint.Root), "All bots"),
-        HubSection("groups", "Group chats", "Groups", DesignR.drawable.ph_users_three, HubTarget.Bots(BotsHint.Groups), "All group chats"),
-    )
     private val code = listOf(
         HubSection("sessions", "Sessions", "Sessions", DesignR.drawable.ph_terminal_window, HubTarget.AllChats, "All sessions"),
         HubSection("code-projects", "Projects", "Projects", folder, HubTarget.Rail("projects"), "All projects"),
@@ -100,10 +89,13 @@ internal object ModeHubSpec {
         HubSection("teach", "Teach", "Teach", DesignR.drawable.ph_record_fill, HubTarget.Rail("site-apis"), "Open Teach"),
     )
 
-    /** The sections shown on Android for [mode]; a section with no native screen would be filtered here (none today). */
+    /**
+     * The sections shown on Android for [mode]; a section with no native screen would be filtered here (none today).
+     * Bots is not a hub mode: the hub opened on the Bots rail shows the picked mode, so Bots never reaches here; it
+     * falls back to Home rather than an empty shelf.
+     */
     fun sections(mode: ShellMode, projectsNewSeen: Boolean = true): List<HubSection> = when (mode) {
-        ShellMode.Home -> home
-        ShellMode.Bots -> bots
+        ShellMode.Home, ShellMode.Bots -> home
         ShellMode.Code -> code
         ShellMode.Aci -> aci
     }.map { s ->
@@ -197,7 +189,7 @@ internal fun rememberHubReducedMotion(): Boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Shell IA 2026-12-04 (additive; ModeHubSpec keeps Bots until step A1).
+// Shell IA 2026-12-04 (ModeHubSpec.modes = ShellIA.ShellMode since step A1).
 // Mirrors CONTRACT.md "2026-12-04 Shell IA" and allternit-ai
 // src/shell/mode-hub/contract.ts (#1644). Same ids, order and strings on every surface.
 // Storage keys are the SharedPreferences key names.
