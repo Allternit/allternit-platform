@@ -28,6 +28,11 @@ Both advertise `"events": { "listChanged": false }` in `server/discover`. The ed
 | `subscription.login_needed` | A connected AI subscription needs you to sign in again. | `provider` |
 | `subscription.signed_in` | That subscription is signed in again. | `provider` |
 | `usage.threshold` | Your monthly cloud spend crossed your budget alert threshold, or reached the whole budget. Once per crossing; `data` is `{meter: "cloud_spend", percent, used, limit, period, currency}`. See [usage.threshold](/api/notifications#usage-alerts). | `meter` |
+| `task.updated` | A long-running tool call (a task) changed state. `data` is `{task_id, tool, status, client}`, plus `error` when it failed. | none |
+| `computer.status.changed` | One of your cloud computers started or stopped. `data` is `{computer_id, status}`, plus `reason` on a stop (for example `credits_exhausted`). | none |
+| `factory.node.updated` | A node in a Factory run changed status. `data` is `{dagId, nodeId, status}`. | none |
+| `factory.run.completed` | Every node of a Factory run has ended. `data` is `{dagId, status, nodes, failed}`; `status` is `done` or `failed`. | none |
+| `intention.due` | A reminder an agent set for you came due. `data` is `{intentionId, title, dueAt}`. | none |
 
 ### Connected bot connector
 
@@ -36,6 +41,8 @@ Both advertise `"events": { "listChanged": false }` in `server/discover`. The ed
 | `thread.needs_user` | One of this bot's threads needs attention. |
 | `message.received` | A new inbound message on this bot's channels. |
 | `vendor.ticket.created` | A ticket was opened for this bot: call `get_ticket`, do the work, then `post_result`. |
+
+Approvals asked for by the kernel emit `approval.requested` and `approval.resolved`, with `data` of `{approvalId, summary, source}` on request and `{approvalId, decision, reason}` on resolve. The newer sources are tasks, cloud computers, Factory runs and reminders. Each event fires once per change, so a repeat of the same change adds nothing. The sources that still do not emit are listed in [Event types](/reference/event-types#not-on-the-backbone).
 
 On a bot connector, `bot_id` is always that bot. Passing a different `bot_id` is refused with `-32012`. Filter arguments are optional strings; an event is delivered when its `data` has every value you passed. `events/list` returns each event's `inputSchema` and `payloadSchema`.
 

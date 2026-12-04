@@ -21,6 +21,20 @@ Two event vocabularies exist. They are related but not the same.
 
 Work-runtime runs have no public event stream today. The API event types are a published preview contract.
 
+## On the backbone
+
+| Event | What fires it | Data keys | Delivery |
+|-------|---------------|-----------|----------|
+| `approval.requested` | A kernel-origin approval request is created | `approvalId`, `summary`, `run_id`, `action`, `source` | Push by default; wakes watching bots |
+| `approval.resolved` | That request is approved or denied (a refused resolve emits nothing) | `approvalId`, `decision`, `state`, `source`, `reason` | Push by default |
+| `task.updated` | A long-running tool call changes state | `task_id`, `tool`, `status`, `client`, `error` | App event feed; watchable |
+| `computer.status.changed` | A cloud computer session starts or stops | `computer_id`, `status`, `reason` | App event feed; watchable |
+| `factory.node.updated` | A Factory run node changes status | `dagId`, `nodeId`, `status`, `cause`, `eventId` | App event feed; watchable |
+| `factory.run.completed` | Every node of a Factory run has ended | `dagId`, `status`, `nodes`, `failed` | App event feed; watchable |
+| `intention.due` | A sleep reminder with a due time comes due | `intentionId`, `title`, `dueAt` | App event feed; watchable |
+
+Each event is written once per change, keyed so a repeat adds nothing. Guide: [MCP events](/guides/mcp-events).
+
 ## Not on the backbone
 
 The app event backbone (the events that `events/list` shows at mcp.allternit.com) only carries events that something emits. These sources do not emit yet, so you cannot watch or subscribe to them. Each row says why.
@@ -31,7 +45,6 @@ The app event backbone (the events that `events/list` shows at mcp.allternit.com
 | Pull request routines | A routine opened, merged or failed a pull request | The pull request ledger is only read, never written as an event. |
 | Meetings | A meeting started, ended or has notes | The Meetings feature has no producer. |
 | Status page | A service went down or recovered | The status page has no producer. Ops gateway site checks cover `site.down` and `site.recovered` for operators only. |
-| Cloud computers | A computer changed status | No producer yet. Step 5.3 of the MCP Events program adds `computer.status.changed`. |
 | Project thread results | The owner approved a thread result | This is a result sign-off, not an agent waiting for approval, so it is not reported as `approval.resolved`. |
 | Adapter approvals (Factory, Gateway, Cowork) | Already emitted by their own stores | Not a gap. The kernel does not emit a second copy; only kernel-origin requests emit `approval.requested` and `approval.resolved`. |
 | Bookings | A booking was created | Left out on purpose. It is an internal pipeline, not something users get. |
